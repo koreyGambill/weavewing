@@ -5,6 +5,7 @@ import {
   type OrchestrationV2ThreadProjection,
   type RunAttemptId,
   type ThreadBrief,
+  THREAD_BRIEF_GUIDANCE,
 } from "@weave/contracts";
 import * as DateTime from "effect/DateTime";
 
@@ -190,6 +191,6 @@ export function briefUpkeepDue(input: {
 export const briefUpkeepNote = (due: Pick<BriefUpkeepDue, "percent" | "missing">): string =>
   [
     "<weave_brief_upkeep>",
-    `Context is ${due.percent}% of the way to automatic compaction, and this thread's brief ${due.missing ? "does not exist yet" : "was last saved before context grew this large"}. Before you end this turn, refresh it: thread_brief_read, then thread_brief_write with the brief's revision as expectedRevision (0 if none). Write the current state, not a log: apply the user's corrections, list commitments still outstanding, keep what shipped separate from what is actually installed or deployed, and delete statements that are no longer true. Keep every fact the next session needs inline, and end with a short map of the relevant sources, each with its version and what it answers, flagging any you could not read or that is out of date. Then carry on with the user's message. The user's instructions come first: if they rule out editing the brief, skip this request.`,
+    `Context is ${due.percent}% of the way to automatic compaction, and this thread's brief ${due.missing ? "does not exist yet" : "was last saved before context grew this large"}. Before you end this turn, refresh it: thread_brief_read, then thread_brief_write with the brief's revision as expectedRevision (0 if none). ${THREAD_BRIEF_GUIDANCE} Delete statements that are no longer true. Then carry on with the user's message. The user's instructions come first: if they rule out editing the brief, skip this request.`,
     "</weave_brief_upkeep>",
   ].join("\n");

@@ -28,7 +28,7 @@ export const ThreadRecordToolkit = Toolkit.make(
   Tool.make("thread_record_read", {
     ...common,
     description:
-      "Read your thread's standing instructions and decisions, including expired, withdrawn and discarded entries. Set search to a few words to list only entries whose label, text or applies-to contains them. Set history to read revisions. Pass next back as after to read the next page.",
+      "Read your thread's record of temporary exceptions and earlier standing instructions, including expired, withdrawn and discarded entries. Set search to a few words to list only entries whose label, text or applies-to contains them. Set history to read revisions. Pass next back as after to read the next page.",
     parameters: Schema.Struct({
       history: ThreadRecordReadInput.fields.history,
       after: ThreadRecordReadInput.fields.after,
@@ -41,7 +41,7 @@ export const ThreadRecordToolkit = Toolkit.make(
   Tool.make("thread_record_add", {
     ...common,
     description:
-      "Record a temporary exception: the user explicitly suspends or changes a rule for a set scope until an end they gave. Also add an entry the user explicitly asks to put in the thread record. Follow other instructions without recording them: feature behavior belongs in its ticket, handoff context in the thread brief, and reusable rules in their instruction files. Add the exception as its own entry and leave the rule it suspends as it is. In text, write what they meant in their own words: keep every condition they set, leave out other topics in their message, and let a later correction override what it corrects. An entry with an end is a proposal the user confirms (`proposed`); never treat it as confirmed. An entry the user asked for without an end goes in force at once (`active`) only when its text is their whole message in this turn, word for word. Set until to the end the user gave, as an ISO timestamp with time zone such as YYYY-MM-DDThh:mm:ssZ. When they gave no end, ask for one instead of recording the exception. If Weave refuses the entry, fix it and keep its until and conditions. Set source only to a message or question ID you have.",
+      "Record a rare temporary exception: the user explicitly suspends or changes a rule for a scope they named until an end they gave. Also add an entry the user explicitly asks to put in the thread record, as they asked. Follow other instructions without recording them, even one the user asks you to remember: feature behavior belongs in its ticket, handoff context in the thread brief, and reusable rules in their own sources. Add the exception as its own entry and leave the rule it suspends as it is. In text, write what they meant in their own words: keep every condition they set, leave out other topics in their message, and let a later correction override what it corrects. Set until to the end the user gave, as an ISO timestamp with time zone such as YYYY-MM-DDThh:mm:ssZ. When they gave no end for an exception, ask for one instead of recording it; never invent one. An exception is a proposal the user confirms (`proposed`); never treat it as confirmed. If Weave refuses the entry, fix it and keep its until and conditions. Set source only to a message or question ID you have.",
     parameters: Schema.Struct({
       id: ThreadRecordAddInput.fields.id,
       entry: ThreadRecordAddInput.fields.entry,

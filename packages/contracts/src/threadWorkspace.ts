@@ -285,6 +285,13 @@ export const ThreadQuestionSentNote = Schema.Struct({
 });
 export type ThreadQuestionSentNote = typeof ThreadQuestionSentNote.Type;
 export const THREAD_BRIEF_MAX_LENGTH = 8_000;
+/**
+ * What a brief refresh writes and reconciles. Every request to refresh the brief (the tool
+ * description, the upkeep reminder, the automation template and the editor's Refresh) carries it,
+ * so the four cannot drift apart.
+ */
+export const THREAD_BRIEF_GUIDANCE =
+  "Write the current state, not a log. Keep inline every fact the next session needs to act, with its reason: the objective, the user's current corrections, decisions and rejected options, constraints, status (what landed versus what is installed or deployed), blockers and the next action. End with a short map of the sources, each with its version and what it answers, and flag any you could not read or that is out of date. Before saving, reconcile what changed since the last save with the tickets, goals, artifacts and documents it affects that you may edit, and leave unrelated ones and the user's own edits alone. After saving, check that the save succeeded.";
 const BriefText = Schema.String.check(Schema.isMaxLength(THREAD_BRIEF_MAX_LENGTH));
 export const ThreadBrief = Schema.Struct({
   text: BriefText,

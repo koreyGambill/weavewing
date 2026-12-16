@@ -9,6 +9,7 @@ import {
 import { useAtomValue } from "@effect/atom-react";
 import { useState } from "react";
 import { useComposerDraftStore } from "../../composerDraftStore";
+import { THREAD_BRIEF_REFRESH_REQUEST } from "../automations/threadBriefTemplatePrompt";
 import { useEnvironmentQuery } from "../../state/query";
 import { useEnvironmentScope } from "../../state/session";
 import { threadBriefUpdate, threadWorkspaceGet } from "../../state/threadWorkspace";
@@ -81,18 +82,19 @@ export function ThreadBriefEditor({ threadRef }: { threadRef: ScopedThreadRef })
   const draftRefresh = () => {
     const store = useComposerDraftStore.getState();
     const current = store.getComposerDraft(threadRef)?.prompt ?? "";
-    const request =
-      "Refresh the historical thread brief using the latest conversation and evidence. Write the current state, not a log: the objective, the user's current corrections, reasons and rejected choices, constraints, dependencies, evidence, what landed versus what is installed or deployed, blockers and the next action. A pointer never replaces a fact the next session needs. End with a short map of the relevant sources, each with its version and what it answers, and flag any you could not read or that is out of date. Preserve newer information. Read the current revision with thread_brief_read, then save with thread_brief_write.";
-    if (!current.includes(request)) {
-      store.setPrompt(threadRef, current ? `${current}\n\n${request}` : request);
+    if (!current.includes(THREAD_BRIEF_REFRESH_REQUEST)) {
+      store.setPrompt(
+        threadRef,
+        current ? `${current}\n\n${THREAD_BRIEF_REFRESH_REQUEST}` : THREAD_BRIEF_REFRESH_REQUEST,
+      );
     }
     setNotice("Refresh request added to the composer. Send it when ready.");
   };
   return (
     <div className="space-y-2 text-xs">
       <p className="text-muted-foreground">
-        Record constraints and sources, decisions and reasons, rejected options, ideas, next steps,
-        and evidence.
+        The handoff a later session starts from: the current facts and their reasons, then a map of
+        their sources.
       </p>
       {conflicted ? (
         <p role="status">

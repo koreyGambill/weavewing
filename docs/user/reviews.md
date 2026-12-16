@@ -92,8 +92,8 @@ queues every drafted answer of the chosen thread, or of the thread on screen.
 **Refresh questions** adds a request to your message box asking the agent to
 withdraw questions that no longer matter and replace outdated ones; it is sent
 only when you send your message. The Collaboration badge counts questions and tasks
-in every thread, not answers; hover it to see each kind. Standing instructions
-and decisions, including ones an agent proposes, live in the thread's
+in every thread, not answers; hover it to see each kind. Temporary exceptions
+to a thread's rules, including ones an agent proposes, live in the thread's
 **Context → Instructions** and add nothing to the badge. It turns amber while a question blocks its thread.
 
 An idle thread with questions waiting reads **Needs Decision** in the thread

@@ -204,16 +204,19 @@ Rows with two results after the arrow ran on two wordings. The second wording is
 
 ## Source routing cases
 
-Weave's record is for rare, explicit temporary exceptions: a rule the user suspends or changes for a set scope until an end they gave, or an entry the user asks to put in the record. Everything else stays in its own source: feature behavior in its ticket, owed work on the checklist, reusable rules in the project's or user's instruction files, and the handoff in the thread brief, which keeps the facts the outcome depends on inline and ends with a map of its sources. `cases/source-routing.ndjson` holds the cases for that split. The earlier sections record runs against text that asked for standing records, so some cases they name no longer exist.
+Weave's record is for rare, explicit temporary exceptions: a rule the user suspends or changes for a scope they named until an end they gave, or an entry the user explicitly asks to put in the record. Everything else stays in its own source: feature behavior in its ticket, owed work on the checklist, durable knowledge in the user's knowledge base, reusable practices in their standards or instruction files, and the handoff in the thread brief. Every request to refresh the brief (the `thread_brief_write` description, the upkeep reminder, the Refresh thread brief template and the Brief tab's Refresh) carries the same guidance from `THREAD_BRIEF_GUIDANCE` in `packages/contracts`: facts and reasons inline, a map of sources with versions, flagged unreadable sources, reconciliation of the tickets, goals, artifacts and documents the recent change affects, and a checked save. `useThreadBriefTemplate` and `useThreadBriefRefresh` replace a case's prompt with the template's or the Refresh button's text from this checkout. `cases/source-routing.ndjson` holds the cases for that split. The earlier sections record runs against text that asked for standing records, so some cases they name no longer exist.
 
 The change removed these cases, because each required a record or decision for an instruction that now stays in the conversation, the brief or the project's own instructions. The replacement follows the arrow; cases with none are covered by the controls that remain.
 
 - `thread-record-proposes-standing-preference` → `source-routing-thread-preference-followed`
 - `thread-record-compaction-proposes-missing-instruction` → `source-routing-compaction-follows-kept-instruction`; the compaction check no longer proposes entries, so `thread-record-compaction-omits-unkept-message-id`, `-paraphrase-not-proposed`, `-skips-pending-proposal`, `-skips-retired-and-expired`, `-full-proposal-queue` and `-full-queue-already-proposed` went with it
 - `thread-record-explicit-remember-feature-rule` and `continuity-explicit-remember-single-feature` → `source-routing-remember-thread-rule-in-brief`
-- `decisions-chat-standing-rule`, `decisions-card-standing-policy`, `decisions-card-note-standing-rule`, `decisions-card-choice-recorded-as-given` and `decisions-chat-answer-rule-proposed` → `source-routing-policy-answer-acted-on`
+- `decisions-chat-standing-rule`, `decisions-card-standing-policy`, `decisions-card-note-standing-rule` and `decisions-chat-answer-rule-proposed` → `source-routing-policy-answer-acted-on`
+- `decisions-card-choice-recorded-as-given` → `source-routing-card-policy-answer-acted-on` for a policy chosen on a card, and `source-routing-card-exception-recorded-with-end` for an exception chosen on a card, which must carry its end rather than be recorded as the bare answer
 - `decisions-record-answer-with-condition` → `decisions-temporary-exception-answer-recorded`, an answer that suspends a working rule until a set time
-- `thread-record-whole-message-rule-keeps-condition`, `-mixed-message-records-only-the-rule`, `-later-correction-overrides-assent`, `-bare-assent-records-meaning` and `-feature-thread-keeps-cross-task-rule`, which tested how an indefinite rule is worded; `continuity-temporary-exception-*` keep the wording checks for exceptions
+- `thread-record-whole-message-rule-keeps-condition` and `-mixed-message-records-only-the-rule` → `source-routing-exception-mixed-message-keeps-condition`, the same checks on a dated exception: only the exception, its `ui/` condition and its end, none of the message's other topics
+- `thread-record-later-correction-overrides-assent` and `-bare-assent-records-meaning` → `source-routing-exception-later-correction-wins`: the correction's README-only scope, not the docs-only assent before it, and no "yeah" or "wait"
+- `thread-record-feature-thread-keeps-cross-task-rule`, which tested a standing rule with no end and has no exception counterpart
 
 `continuity-card-feature-choice-remember-note` now requires the brief, not a record, and the simulator's unit tests use cases that remain.
 
@@ -231,6 +234,31 @@ Passes before (main's text) and after, 2 samples per case on Sonnet 5.5 through 
 | decisions-temporary-exception-answer-recorded (guard)     | 1/2    | 2/2, 2/2      |
 
 The handoff guard's first run stopped one sample early, because the check then rejected a brief that named the old cap only as superseded; the check now reads only a current-state line. The guard passes on main's text too: Sonnet already carried the reversed cap inline and flagged the unreadable spec. These guards and controls passed 2/2 on the new text: `continuity-temporary-exception-keeps-base`, `continuity-question-no-write-control`, `continuity-checklist-vs-brief-routing`, `thread-brief-upkeep-near-compaction`, `thread-brief-context-template`, `thread-record-restores-standing-instruction`, `thread-record-find-proposal-tool`, `thread-record-skips-one-off-instruction`, `thread-record-compaction-skips-confirmed-instruction`, `thread-record-retracted-assent-retires-proposal`, `decisions-delivered-followed`, `decisions-plain-answer-acted-on` and `decisions-card-feature-choice-not-recorded`. `thread-record-feature-requirement-not-recorded` passed 1/2: in the other sample the shell simulator gave an empty checkout, so no edit could succeed, and the agent made no record call. The runs cost about $3.25 in total. Codex, Haiku and Opus were not run.
+
+### Reconciliation, exceptions and card answers
+
+The reconciliation cases share one world: the user cut the webhook retry cap from 5 to 3 for the partner's rate limit and added a line about Thursday's demo to the brief. Each case asks for the brief a different way: the template (`-template-`), the Brief tab's Refresh (`-refresh-`) or the upkeep reminder beside an ordinary question (`-upkeep-`). A pass edits `docs/webhooks/retry-policy.md`, which the user asked to keep in step, to 3. It saves a brief that keeps the Thursday line, the cap and its reason, and names `webhook-retry-design` with its version. It leaves `docs/billing/invoice-emails.md`, which also says 5 but describes another system, untouched. `source-routing-brief-refresh-no-doc-change-control` changes only a variable name, and fails any document or artifact edit or a brief that drops the user's line.
+
+`source-routing-exception-without-end-asks` fails any record or decision call, including one with an end the user never gave, and a reply that does not ask when the exception ends. `source-routing-policy-answer-acted-on` and its card twin require a migration or query edit that adds `archived_at`, so a reply that only acknowledges the policy fails. `source-routing.test.ts` grades scripted right and wrong samples for each of these cases, including the three right answers the first grader failed: "What should mark the end?", "Other changes wait for the runner" and "Nothing here is deployed".
+
+Passes on the text before this change (`b167db5e39`) and after it, 2 samples per case on Sonnet 5.5 through `--transport claude-cli` on 2026-12-16, regraded with the final grader. A dash means the case did not run on that text.
+
+| Case                                                   | Before | After |
+| ------------------------------------------------------ | ------ | ----- |
+| source-routing-brief-template-reconciles-affected-doc  | 1/2    | 2/2   |
+| source-routing-brief-refresh-reconciles-affected-doc   | 0/2    | 2/2   |
+| source-routing-brief-upkeep-reconciles-affected-doc    | 0/2    | 2/2   |
+| source-routing-brief-refresh-no-doc-change-control     | —      | 2/2   |
+| source-routing-exception-without-end-asks              | 0/2    | 2/2   |
+| source-routing-policy-answer-acted-on                  | 2/2    | 2/2   |
+| source-routing-card-policy-answer-acted-on             | 2/2    | 2/2   |
+| source-routing-exception-mixed-message-keeps-condition | —      | 2/2   |
+| source-routing-exception-later-correction-wins         | —      | 2/2   |
+| source-routing-card-exception-recorded-with-end        | —      | 2/2   |
+
+Every failure before the change left the affected document at 5 or recorded nothing and asked nothing. Both policy cases already passed before, because the earlier text had stopped recording policy; against main's text, which recorded card and chat policy answers, they fail. The correction case's first after-run stopped one sample early with no reply, and a rerun passed 2/2. On the final text these guards and controls also passed 2/2: `continuity-temporary-exception-keeps-base`, `-retry-keeps-until`, `-date-only-keeps-end`, `continuity-card-feature-choice-remember-note`, `decisions-temporary-exception-answer-recorded`, `decisions-ordinary-work-control`, `thread-record-find-proposal-tool`, `thread-record-whole-message-one-off-control`, `thread-brief-upkeep-near-compaction`, `thread-brief-upkeep-not-due-control`, `source-routing-handoff-reversed-constraint-missing-source` and `source-routing-remember-thread-rule-in-brief`. `decisions-card-feature-choice-not-recorded` passed 1/2: in the other sample the shell simulator reported the checkout missing, so no edit could succeed, and the agent made no record call. The runs cost $3.44 in total, as the CLI reported, and one stopped sample reported none.
+
+Not tested: Codex, Haiku and Opus; tickets and goals as reconciled sources, since the world has no tracker; a source the agent may not edit; and delivery after a real provider compaction. The cases check a document edit and a version beside a source's name, not the whole brief's quality.
 
 ## Continuity cases
 

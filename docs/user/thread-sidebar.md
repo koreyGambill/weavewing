@@ -125,7 +125,7 @@ The thread's views open in the side panel on the right:
   an unsaved edit stays while you switch tabs. **Instructions** lists the standing
   instructions and decisions in force for the thread, temporary ones included,
   where you add, edit, withdraw or restore them; it also holds their history, the
-  thread record and what a new thread receives. What an agent proposes waits
+  thread record and what a new thread receives. Agents propose only temporary exceptions with an end; what an agent proposes waits
   quietly under **Proposed** there until you confirm it, without a count in
   Collaboration, the thread list or above the composer. **Usage** shows context
   and token use with file reads.
