@@ -1,7 +1,7 @@
-import { CommentId, ThreadId, type CommentEntry } from "@weave/contracts";
+import { CommentId, MessageId, ThreadId, type Comment, type CommentEntry } from "@weave/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { commentExchanges, groupCommentMarkers } from "./comments.ts";
+import { commentCheckStatus, commentExchanges, groupCommentMarkers } from "./comments.ts";
 
 const at = "2026-12-16T00:00:00.000Z";
 const entry = (
@@ -34,6 +34,7 @@ describe("commentExchanges", () => {
         supersedes: 1,
         author: { kind: "check", threadId: ThreadId.make("fork") },
       }),
+      entry(5, "note", { answers: 0, author: { kind: "check", threadId: ThreadId.make("fork") } }),
     ]);
     expect(
       exchanges.map(({ asked, answer, earlier }) => [
@@ -59,5 +60,21 @@ describe("groupCommentMarkers", () => {
       [0, 2],
       [40, 1],
     ]);
+  });
+});
+
+describe("commentCheckStatus", () => {
+  it("offers to open a running check that waits for an approval", () => {
+    const comment = {
+      state: "open",
+      check: {
+        state: "running",
+        forkThreadId: ThreadId.make("fork"),
+        messageId: MessageId.make("turn"),
+        waiting: true,
+        updatedAt: at,
+      },
+    } as unknown as Comment;
+    expect(commentCheckStatus(comment)).toMatchObject({ tone: "attention", action: "open" });
   });
 });

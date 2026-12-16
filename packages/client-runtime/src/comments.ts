@@ -29,7 +29,8 @@ export interface CommentView {
 export interface CommentCheckStatus {
   readonly label: string;
   readonly tone: "pending" | "confirmed" | "revised" | "attention" | "muted";
-  readonly action: "retry" | "check" | null;
+  /** Retry a failed check, check one that is off, or open a check waiting for an approval. */
+  readonly action: "retry" | "check" | "open" | null;
 }
 
 export function commentCheckStatus(comment: Comment): CommentCheckStatus {
@@ -37,7 +38,9 @@ export function commentCheckStatus(comment: Comment): CommentCheckStatus {
     case "queued":
       return { label: "Waiting to check the code", tone: "pending", action: null };
     case "running":
-      return { label: "Checking the code", tone: "pending", action: null };
+      return comment.check.waiting === true
+        ? { label: "The check is waiting for your approval", tone: "attention", action: "open" }
+        : { label: "Checking the code", tone: "pending", action: null };
     case "confirmed":
       return { label: "Checked against the code", tone: "confirmed", action: null };
     case "revised":
@@ -65,7 +68,7 @@ export function commentExchanges(
 ): ReadonlyArray<CommentExchange> {
   const ordered = [...entries].sort((left, right) => left.ordinal - right.ordinal);
   return ordered
-    .filter((entry) => entry.kind !== "answer")
+    .filter((entry) => entry.kind === "question" || entry.kind === "reply")
     .map((asked) => {
       const answers = ordered.filter(
         (entry) => entry.kind === "answer" && entry.answers === asked.ordinal,

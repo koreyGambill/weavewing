@@ -275,7 +275,7 @@ export function CommentCard({
         ))}
       </div>
       <div className="flex min-h-5 items-center gap-1.5 text-xs">
-        {checking ? (
+        {checking && comment.check.waiting !== true ? (
           <span
             className="size-1.5 rounded-full bg-primary motion-safe:animate-pulse"
             aria-hidden
@@ -286,7 +286,12 @@ export function CommentCard({
         <span className={status.tone === "revised" ? "text-primary" : "text-muted-foreground"}>
           {status.label}
         </span>
-        {status.action !== null && canOperate ? (
+        {status.action === "open" ? (
+          <Button size="micro" variant="ghost" className="ml-auto" onClick={onPopOut}>
+            <PanelRightOpenIcon />
+            Open
+          </Button>
+        ) : status.action !== null && canOperate ? (
           <Button
             size="micro"
             variant="ghost"
