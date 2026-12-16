@@ -36,7 +36,6 @@ import {
   type OrchestrationV2HistoricalMessage,
   type OrchestrationV2ProviderSwitchSource,
   type OrchestrationV2ProviderThread,
-  type OrchestrationV2ProviderTurn,
   type OrchestrationV2Run,
   type OrchestrationV2RunAttempt,
   type OrchestrationV2TurnItem,
@@ -86,9 +85,9 @@ import { isActiveRun } from "./CommandPolicy.ts";
 import {
   briefUpkeepDue,
   briefUpkeepNote,
+  briefUpkeepWatched,
   conversationTurns,
   makeBriefUpkeepDeliveries,
-  nearCompaction,
 } from "./briefUpkeep.ts";
 import {
   handoffSizing,
@@ -3147,7 +3146,7 @@ export const layer: Layer.Layer<
               deliveredRecord,
               deliveredDecisions,
               deliveredGuidanceOrdinal,
-              deliveredUpkeepWindow,
+              deliveredUpkeep,
             } = promptFor({ ...promptShape, history: delivery.context });
             const { restartContinuationOfRunId: _resumedRunId, ...promptedInput } = turnInput;
             const startInput = noteContinuation ? promptedInput : turnInput;
@@ -3189,10 +3188,10 @@ export const layer: Layer.Layer<
             );
             // After provider acceptance, failed delivery bookkeeping must not stop live ingestion.
             const nativeThreadId = runningProviderThread.nativeThreadRef?.nativeId;
-            if (deliveredUpkeepWindow !== undefined) {
+            if (deliveredUpkeep !== undefined) {
               upkeepDeliveries.note(runningProviderThread, {
                 attemptId: attempt.id,
-                windowStart: deliveredUpkeepWindow,
+                ...deliveredUpkeep,
               });
             }
             yield* Effect.forEach(
@@ -3558,13 +3557,6 @@ export const layer: Layer.Layer<
         (message) =>
           message.scheduledTaskId !== undefined || message.origin?.kind === "scheduled-task",
       );
-      // Usage only grows within a window, so the latest report shows whether it crossed.
-      const latestUsage = conversationTurns(projection, providerThread)
-        .filter((turn) => turn.tokenUsage !== undefined)
-        .reduce<OrchestrationV2ProviderTurn | undefined>(
-          (latest, turn) => (latest === undefined || turn.ordinal > latest.ordinal ? turn : latest),
-          undefined,
-        );
       const upkeepPercent = yield* serverSettings.getSettings.pipe(
         Effect.map((settings) => settings.briefRefreshThresholdPercent),
         Effect.orElseSucceed(() => DEFAULT_BRIEF_REFRESH_THRESHOLD_PERCENT),
@@ -3576,8 +3568,12 @@ export const layer: Layer.Layer<
         session.providerSession.capabilities.tools.supportsMcpTools &&
         goalWritesAllowed &&
         !scheduledInput &&
-        latestUsage !== undefined &&
-        nearCompaction(latestUsage, upkeepShare);
+        briefUpkeepWatched({
+          turns: conversationTurns(projection, providerThread),
+          brief,
+          sent: upkeepDeliveries.get(providerThread),
+          share: upkeepShare,
+        });
       const readsHistory = resetContext || upkeepWatch;
       const compactItems = readsHistory
         ? yield* projectionStore
@@ -3820,7 +3816,8 @@ export const layer: Layer.Layer<
               : { ordinal: recordLatest, fingerprint: recordDelivery.fingerprint },
           deliveredGuidanceOrdinal: guidance === "" ? undefined : recordLatest,
           deliveredDecisions: decisionsContext === "" ? undefined : decisionDelivery,
-          deliveredUpkeepWindow: upkeep?.windowStart,
+          deliveredUpkeep:
+            upkeep === null ? undefined : { windowStart: upkeep.windowStart, stage: upkeep.stage },
         };
       };
       // A one-character history stands in so the separators history brings are measured too.

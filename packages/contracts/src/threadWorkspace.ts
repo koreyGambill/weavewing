@@ -292,6 +292,23 @@ export const THREAD_BRIEF_MAX_LENGTH = 8_000;
  */
 export const THREAD_BRIEF_GUIDANCE =
   "Write the current state, not a log. Keep inline every fact the next session needs to act, with its reason: the objective, the user's current corrections, decisions and rejected options, constraints, status (what landed versus what is installed or deployed), blockers and the next action. End with a short map of the sources, each with its version and what it answers, and flag any you could not read or that is out of date. Before saving, reconcile what changed since the last save with the tickets, goals, artifacts and documents it affects that you may edit, and leave unrelated ones and the user's own edits alone. After saving, check that the save succeeded.";
+/** The prompt of the Refresh thread brief automation template. */
+export const THREAD_BRIEF_TEMPLATE_PROMPT = `Context crossed 80%. Refresh the historical thread brief before compaction. Use thread_brief_read, then save with thread_brief_write using the saved brief revision as expectedRevision (0 if absent). ${THREAD_BRIEF_GUIDANCE} If the revision changed, read again and reconcile the edits before saving.`;
+// Automations saved from an earlier release keep that release's template text.
+const EARLIER_THREAD_BRIEF_TEMPLATE_PROMPTS = [
+  "Context crossed 80%. Refresh the historical thread brief before compaction. Use thread_brief_read, then save with thread_brief_write using the saved brief revision as expectedRevision (0 if absent). Include relevant constraints and sources, decisions and reasons, rejected options, ideas, next steps, and evidence. Preserve newer information. If the revision changed, read again and reconcile the edits before saving.",
+];
+/**
+ * Whether an automation prompt is the Refresh thread brief template as shipped, unedited. Only
+ * such a prompt does nothing beyond refreshing the brief, so only it may be skipped as redundant.
+ */
+export const isThreadBriefTemplatePrompt = (prompt: string) => {
+  const trimmed = prompt.trim();
+  return (
+    trimmed === THREAD_BRIEF_TEMPLATE_PROMPT ||
+    EARLIER_THREAD_BRIEF_TEMPLATE_PROMPTS.includes(trimmed)
+  );
+};
 const BriefText = Schema.String.check(Schema.isMaxLength(THREAD_BRIEF_MAX_LENGTH));
 export const ThreadBrief = Schema.Struct({
   text: BriefText,

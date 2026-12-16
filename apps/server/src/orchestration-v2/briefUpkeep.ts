@@ -9,18 +9,32 @@ import {
 } from "@weave/contracts";
 import * as DateTime from "effect/DateTime";
 
+/**
+ * Where in a compaction window a request was due: after a compaction restored an older brief,
+ * when usage crossed the configured share, or near the compaction point itself.
+ */
+export type BriefUpkeepStage = "restored" | "crossing" | "late";
+const STAGE_ORDER: Record<BriefUpkeepStage, number> = { restored: 0, crossing: 1, late: 2 };
+
 export interface BriefUpkeepDue {
   /** Context used, as a percent of the point the provider compacts at. */
   readonly percent: number;
   readonly missing: boolean;
   /** When the compaction window began, `-Infinity` before the first compaction. */
   readonly windowStart: number;
+  readonly stage: BriefUpkeepStage;
+  /**
+   * The brief was saved after this window's request point, or before the latest compaction, and
+   * turns came after the save: the agent updates it only where those turns changed something.
+   */
+  readonly reconcile: boolean;
 }
 
-/** A request the provider accepted: the attempt that carried it and the window it was for. */
+/** A request the provider accepted: the attempt that carried it and the point it was for. */
 interface BriefUpkeepSent {
   readonly attemptId: RunAttemptId;
   readonly windowStart: number;
+  readonly stage: BriefUpkeepStage;
 }
 
 const MAX_TRACKED_CONVERSATIONS = 512;
@@ -76,7 +90,7 @@ const usageShare = (turn: OrchestrationV2ProviderTurn) => {
 };
 
 /** Whether a turn's usage has reached `share` of its compaction point. */
-export const nearCompaction = (turn: OrchestrationV2ProviderTurn, share: number) =>
+const nearCompaction = (turn: OrchestrationV2ProviderTurn, share: number) =>
   (usageShare(turn) ?? 0) >= share;
 
 /**
@@ -146,10 +160,58 @@ export function conversationTurns(
     });
 }
 
+/** The second request point in a window, nearer compaction than the configured share. */
+const lateShare = (share: number) => Math.max(0.9, (1 + share) / 2);
+
+const startedMs = (turn: OrchestrationV2ProviderTurn) =>
+  turn.startedAt === null ? null : DateTime.toEpochMillis(turn.startedAt);
+
+/** Whether the provider accepted a request for this window at `stage` or later, and its turn completed. */
+const carriedFor = (
+  turns: ReadonlyArray<OrchestrationV2ProviderTurn>,
+  sent: BriefUpkeepSent | undefined,
+  windowStart: number,
+  stage: BriefUpkeepStage,
+) =>
+  sent !== undefined &&
+  sent.windowStart === windowStart &&
+  STAGE_ORDER[sent.stage] >= STAGE_ORDER[stage] &&
+  latestProviderTurnForAttempt(turns, sent.attemptId)?.status === "completed";
+
 /**
- * Whether an ordinary turn should ask the agent to refresh the brief before compaction: usage in
- * the window since the latest compaction crossed `share` of the compaction point, the brief
- * predates the crossing, and no attempt that carried the request in this window has completed.
+ * Whether a turn should look up compactions to decide on brief upkeep. Without reading them it
+ * holds when usage reached `share`, or when usage fell, as it does at a compaction, after the brief
+ * was saved and no request since the fall has completed.
+ */
+export function briefUpkeepWatched(input: {
+  readonly turns: ReadonlyArray<OrchestrationV2ProviderTurn>;
+  readonly brief: Pick<ThreadBrief, "updatedAt"> | null;
+  readonly sent: BriefUpkeepSent | undefined;
+  readonly share: number;
+}): boolean {
+  const measured = input.turns.filter((turn) => turn.tokenUsage !== undefined);
+  const latest = measured.at(-1);
+  if (latest === undefined) return false;
+  if (nearCompaction(latest, input.share)) return true;
+  if (input.brief === null) return false;
+  const fell = measured.findLast(
+    (turn, index) =>
+      index > 0 && turn.tokenUsage!.usedTokens < measured[index - 1]!.tokenUsage!.usedTokens,
+  );
+  const fellAt = fell === undefined ? null : startedMs(fell);
+  if (fell === undefined || fellAt === null || fellAt <= Date.parse(input.brief.updatedAt))
+    return false;
+  const carried =
+    input.sent === undefined
+      ? undefined
+      : latestProviderTurnForAttempt(input.turns, input.sent.attemptId);
+  return !(carried?.status === "completed" && carried.ordinal >= fell.ordinal);
+}
+
+/**
+ * Whether an ordinary turn should ask the agent to bring the brief up to date, at most once per
+ * window at each {@link BriefUpkeepStage}. A turn that carried a request is no proof of a save, so
+ * only the brief's own save time quiets one, and a brief no turn followed since is never asked for.
  */
 export function briefUpkeepDue(input: {
   /** The conversation's root turns, from {@link conversationTurns}. */
@@ -165,31 +227,39 @@ export function briefUpkeepDue(input: {
   const windowStart = Math.max(-Infinity, ...input.compactedAt);
   // The turn that compacted reported usage from before it, so the window starts after it.
   const window = input.turns
-    .filter(
-      (turn) => turn.startedAt !== null && DateTime.toEpochMillis(turn.startedAt) > windowStart,
-    )
+    .filter((turn) => (startedMs(turn) ?? -Infinity) > windowStart)
     .toSorted((left, right) => left.ordinal - right.ordinal);
+  const savedAt = input.brief === null ? null : Date.parse(input.brief.updatedAt);
+  const turnsSinceSave = savedAt !== null && window.some((turn) => startedMs(turn)! > savedAt);
+  const latest = Math.max(0, ...window.map((turn) => usageShare(turn) ?? 0));
+  const percent = Math.min(100, Math.round(latest * 100));
+  const due = (stage: BriefUpkeepStage, reconcile: boolean): BriefUpkeepDue | null =>
+    carriedFor(input.turns, input.sent, windowStart, stage)
+      ? null
+      : { percent, missing: input.brief === null, windowStart, stage, reconcile };
   const crossing = window.find((turn) => nearCompaction(turn, input.share));
-  if (crossing?.startedAt == null) return null;
-  const crossedAt = DateTime.toEpochMillis(crossing.startedAt);
-  if (input.brief !== null && Date.parse(input.brief.updatedAt) >= crossedAt) return null;
-  const carried =
-    input.sent !== undefined &&
-    input.sent.windowStart === windowStart &&
-    latestProviderTurnForAttempt(input.turns, input.sent.attemptId)?.status === "completed";
-  if (carried) return null;
-  const latest = Math.max(...window.map((turn) => usageShare(turn) ?? 0));
-  return {
-    percent: Math.min(100, Math.round(latest * 100)),
-    missing: input.brief === null,
-    windowStart,
-  };
+  const crossedAt = crossing === undefined ? null : startedMs(crossing);
+  if (crossedAt === null) {
+    return savedAt !== null && savedAt < windowStart && turnsSinceSave
+      ? due("restored", true)
+      : null;
+  }
+  const stage = latest >= lateShare(input.share) ? "late" : "crossing";
+  if (savedAt === null || savedAt < crossedAt) return due(stage, false);
+  return stage === "late" && turnsSinceSave ? due("late", true) : null;
 }
 
 /** The request an ordinary turn carries when {@link briefUpkeepDue} says the brief needs work. */
-export const briefUpkeepNote = (due: Pick<BriefUpkeepDue, "percent" | "missing">): string =>
+export const briefUpkeepNote = (
+  due: Pick<BriefUpkeepDue, "percent" | "missing"> & {
+    readonly stage?: BriefUpkeepStage | undefined;
+    readonly reconcile?: boolean | undefined;
+  },
+): string =>
   [
     "<weave_brief_upkeep>",
-    `Context is ${due.percent}% of the way to automatic compaction, and this thread's brief ${due.missing ? "does not exist yet" : "was last saved before context grew this large"}. Before you end this turn, refresh it: thread_brief_read, then thread_brief_write with the brief's revision as expectedRevision (0 if none). ${THREAD_BRIEF_GUIDANCE} Delete statements that are no longer true. Then carry on with the user's message. The user's instructions come first: if they rule out editing the brief, skip this request.`,
+    due.reconcile === true
+      ? `This thread's brief was saved ${due.stage === "restored" ? "before the conversation was last compacted" : `before the latest turns, and context is now ${due.percent}% of the way to automatic compaction`}. Before you end this turn, read it with thread_brief_read and compare it with what happened since it was saved: the user's corrections and clarifications, decisions, scope that was dropped or reversed, runs or results that replaced others, sources that changed or became unavailable, and the next action. If any of that makes the brief wrong or incomplete, save it with thread_brief_write using its revision as expectedRevision: change what is out of date and keep what is still true. ${THREAD_BRIEF_GUIDANCE} If nothing it says has changed, leave it as it is. Then carry on with the user's message. The user's instructions come first: if they rule out editing the brief, skip this request.`
+      : `Context is ${due.percent}% of the way to automatic compaction, and this thread's brief ${due.missing ? "does not exist yet" : "was last saved before context grew this large"}. Before you end this turn, refresh it: thread_brief_read, then thread_brief_write with the brief's revision as expectedRevision (0 if none). ${THREAD_BRIEF_GUIDANCE} Delete statements that are no longer true. Then carry on with the user's message. The user's instructions come first: if they rule out editing the brief, skip this request.`,
     "</weave_brief_upkeep>",
   ].join("\n");
