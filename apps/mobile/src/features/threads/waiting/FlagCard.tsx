@@ -100,8 +100,7 @@ export function FlagCard(props: {
       <View className="flex-row flex-wrap justify-end gap-2">
         {data === null ? null : (
           <>
-            {/* A written passage is its own card, shown here whole; a message is scrolled to. */}
-            {found?.flag.source.kind === "message" ? (
+            {found === null ? null : (
               <Button
                 label="Open in thread"
                 size="compact"
@@ -110,7 +109,7 @@ export function FlagCard(props: {
                   requestThreadMessageJump(scopedThreadKey(threadRef), found.messageId);
                 }}
               />
-            ) : null}
+            )}
             <Button
               label={copied ? "Copied" : "Copy"}
               size="compact"

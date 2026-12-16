@@ -121,16 +121,19 @@ describe("FlagCard", () => {
     }
   });
 
-  it("offers undo once received and restore once dismissed, and no jump for a written passage", async () => {
+  it("offers undo once received and restore once dismissed, and opens a written passage at its card", async () => {
     harness.source = {
       flag: { source: { kind: "passage" } },
       messageId: "c1",
       text: "Hi Dana",
     };
-    const received = await render("received");
+    const leave = vi.fn();
+    const received = await render("received", leave);
     try {
-      expect(received.button("Open in thread")).toBeUndefined();
       expect(received.button("Got it")).toBeUndefined();
+      await act(async () => received.button("Open in thread")!.click());
+      expect(leave).toHaveBeenCalledOnce();
+      expect(harness.jumps).toEqual([["env:chat", "c1"]]);
       await act(async () => received.button("Undo Got it")!.click());
     } finally {
       await received.unmount();
