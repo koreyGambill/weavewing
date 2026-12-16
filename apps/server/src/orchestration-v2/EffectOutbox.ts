@@ -1,4 +1,5 @@
 import {
+  CommentId,
   CheckpointId,
   CheckpointScopeId,
   CommandId,
@@ -156,6 +157,13 @@ export const OrchestrationEffectRequestV2 = Schema.Union([
     ),
   }),
   Schema.Struct({ type: Schema.Literal("message-summary.generate"), messageId: MessageId }),
+  Schema.Struct({
+    type: Schema.Literals(["comment.quick-answer", "comment.check"]),
+    commentId: CommentId,
+    ordinal: NonNegativeInt,
+    /** The person asked for this check, so it runs even when checks are on request. */
+    requested: Schema.optional(Schema.Boolean),
+  }),
 ]);
 export type OrchestrationEffectRequestV2 = typeof OrchestrationEffectRequestV2.Type;
 
@@ -173,6 +181,9 @@ export const REPLAY_SAFE_EFFECT_TYPES_AFTER_PROCESS_LOSS = [
   "delegated-tasks.stop",
   "delegated-tasks.settle",
   "message-summary.generate",
+  // A rerun rewrites the answer from the start and re-reads which checks may start.
+  "comment.quick-answer",
+  "comment.check",
 ] as const satisfies ReadonlyArray<OrchestrationEffectRequestV2["type"]>;
 
 /**
@@ -366,7 +377,7 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
         Array.from({ length: Math.min(64, Math.max(0, Math.floor(count))) }, () => undefined),
       ).pipe(Effect.asVoid);
     // Slow model calls queue among themselves so they never hold back a thread's turn work.
-    const textGenerationLane = sql`('thread-title.generate', 'message-summary.generate')`;
+    const textGenerationLane = sql`('thread-title.generate', 'message-summary.generate', 'comment.quick-answer', 'comment.check')`;
     // Retry backoff must block later effects so turns cannot race a pending rollback.
     const claimableCandidatePredicate = (
       availableBefore?: string,

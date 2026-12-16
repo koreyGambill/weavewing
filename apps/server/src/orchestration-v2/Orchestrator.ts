@@ -177,6 +177,11 @@ import { EventSinkV2 } from "./EventSink.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import { withCommandMetrics } from "../observability/Metrics.ts";
 import type { OrchestrationEffectRequestV2, PendingOrchestrationEffectV2 } from "./EffectOutbox.ts";
+import {
+  type CommentCommand,
+  decideCommentCommand,
+  isCommentDecisionError,
+} from "../comments/commentDecisions.ts";
 import * as IdAllocator from "@weave/provider-core/server/IdAllocator";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import {
@@ -876,6 +881,15 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "secret_request.record":
     case "link_request.record":
     case "message.summary.set":
+    case "comment.create":
+    case "comment.reply":
+    case "comment.resolve":
+    case "comment.reopen":
+    case "comment.check.retry":
+    case "comment.pop-out":
+    case "comment.entry.write":
+    case "comment.check.update":
+    case "comment.verdict.record":
       return command.threadId;
     case "thread.fork":
     case "thread.merge_back":
@@ -4832,6 +4846,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         parentThreadId: null,
         relationshipToParent: null,
         rootThreadId: command.threadId,
+        ...(command.commentAnswerer === true ? { commentAnswerer: true } : {}),
       },
       forkedFrom: null,
       createdAt: now,
@@ -7405,6 +7420,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         targetThreadId: command.targetThreadId,
         ...(command.title === undefined ? {} : { title: command.title }),
         ...(command.sideChat ? { sideChat: true } : {}),
+        ...(command.comment === undefined ? {} : { comment: command.comment }),
         forkHistoryPolicy: command.forkHistoryPolicy,
         ...(contextArchive === undefined
           ? {}
@@ -13023,6 +13039,70 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
     },
   );
+
+  const dispatchComment = Effect.fn("orchestrationV2.dispatch.comment")(function* (
+    command: CommentCommand,
+    events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
+    effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
+  ) {
+    const projectionError = (cause: unknown) =>
+      new OrchestratorProjectionError({ threadId: command.threadId, cause });
+    const { thread, messages } = yield* projectionStore
+      .getThreadRecords(
+        command.threadId,
+        ["messages"],
+        { messageIds: command.type === "comment.create" ? [command.anchor.messageId] : [] },
+      )
+      .pipe(Effect.mapError(projectionError));
+    const state = yield* projectionStore
+      .getThreadComments(command.threadId)
+      .pipe(Effect.mapError(projectionError));
+    const now = yield* DateTime.now;
+    const decision = decideCommentCommand({
+      command,
+      thread,
+      state,
+      message:
+        command.type === "comment.create"
+          ? (messages.find((message) => message.id === command.anchor.messageId) ?? null)
+          : null,
+      now: DateTime.formatIso(now),
+    });
+    if (isCommentDecisionError(decision)) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: decision.reason,
+      });
+    }
+    const emitEvent = emit(events, command);
+    for (const comment of decision.comments)
+      yield* emitEvent({
+        type: "comment.updated",
+        threadId: command.threadId,
+        occurredAt: now,
+        payload: comment,
+      });
+    for (const entry of decision.entries)
+      yield* emitEvent({
+        type: "comment-entry.updated",
+        threadId: command.threadId,
+        occurredAt: now,
+        payload: entry,
+      });
+    if (decision.effects.length > 0)
+      yield* Ref.update(effects, (existing) => [
+        ...existing,
+        ...decision.effects.map(
+          (request): PendingOrchestrationEffectV2 => ({
+            id: `effect:${request.type}:${command.threadId}:${request.commentId}:${request.ordinal}:${command.commandId}`,
+            commandId: command.commandId,
+            threadId: command.threadId,
+            request,
+          }),
+        ),
+      ]);
+  });
 
   const dispatchMessageSummarySet = Effect.fn("orchestrationV2.dispatch.messageSummarySet")(
     function* (
@@ -18847,6 +18927,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         break;
       case "message.summary.set":
         yield* dispatchMessageSummarySet(command, events);
+        break;
+      case "comment.create":
+      case "comment.reply":
+      case "comment.resolve":
+      case "comment.reopen":
+      case "comment.check.retry":
+      case "comment.pop-out":
+      case "comment.entry.write":
+      case "comment.check.update":
+      case "comment.verdict.record":
+        yield* dispatchComment(command, events, effects);
         break;
       default:
         return yield* dispatchUnsupported(command);
