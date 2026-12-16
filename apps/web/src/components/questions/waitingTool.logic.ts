@@ -257,6 +257,44 @@ export function splitSnoozedThreads(
   return { awake: part(true), snoozed: part(false) };
 }
 
+/**
+ * One listed flag row of each thread whose shell lists as many flags as it ever lists, in list
+ * order, so the thread's older flags can be read on request and shown like it.
+ */
+export function cappedFlagThreads(
+  lists: Pick<WaitingToolLists, "flags" | "settledFlags">,
+  cappedThreadKeys: ReadonlySet<string>,
+): ReadonlyArray<WaitingToolRow> {
+  const threads = new Map<string, WaitingToolRow>();
+  for (const row of [...lists.flags, ...lists.settledFlags])
+    if (cappedThreadKeys.has(row.threadKey) && !threads.has(row.threadKey))
+      threads.set(row.threadKey, row);
+  return [...threads.values()];
+}
+
+/** Flags a full shell left out, as rows like `like`, a listed flag row of the same thread. */
+export function earlierFlagRows(
+  like: WaitingToolRow,
+  flags: ReadonlyArray<ThreadFlagWaitingRow>,
+): ReadonlyArray<WaitingToolRow> {
+  return flags.map((flag) => ({
+    key: waitingRowKey(like.threadKey, "flags", { key: flag.ref }),
+    tab: "flags",
+    thread: like.thread,
+    threadKey: like.threadKey,
+    threadTitle: like.threadTitle,
+    projectId: like.projectId,
+    ref: flag.ref,
+    itemKey: flag.ref,
+    title: flag.reason,
+    since: flag.since,
+    blocksThread: false,
+    snoozedUntil: like.snoozedUntil,
+    flagState: flag.state,
+    ...(flag.targetGroupId === undefined ? {} : { targetGroupId: flag.targetGroupId }),
+  }));
+}
+
 /** What one tab counts: its rows, set-aside questions and settled flags left out. */
 export function waitingTabCount(lists: WaitingToolLists, tab: WaitingTab): number {
   return lists[tab].length;

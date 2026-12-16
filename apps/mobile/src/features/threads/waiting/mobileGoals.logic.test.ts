@@ -10,7 +10,7 @@ import {
 } from "@weave/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { goalSheetRows, goalSummaryParts } from "./mobileGoals.logic";
+import { goalFlagLinks, goalSheetRows, goalSummaryParts } from "./mobileGoals.logic";
 
 const environmentId = EnvironmentId.make("env-1");
 const at = "2026-12-09T00:00:00.000Z";
@@ -128,5 +128,29 @@ describe("goal summary", () => {
   it("says none open once every goal is finished", () => {
     const groups = [group(1, null), group(2, 1, "done")];
     expect(goalSummaryParts(rowsOf(groups, 2, []))).toEqual([{ text: "none open", tone: "muted" }]);
+  });
+});
+
+describe("goalFlagLinks", () => {
+  const thread = { environmentId, threadId: helper };
+  const flag = (ref: string, state: "open" | "received" | "dismissed") => ({
+    thread,
+    threadTitle: "Release notes",
+    flag: { ref, reason: `Send ${ref}`, state, since: at },
+  });
+
+  it("links each flag to its thread, open ones apart from received and dismissed ones", () => {
+    const links = goalFlagLinks([
+      flag("F3", "open"),
+      flag("F2", "received"),
+      flag("F1", "dismissed"),
+    ]);
+    expect(links.open).toEqual([
+      { key: "env-1:helper:F3", thread, label: "F3 Send F3", note: "Release notes" },
+    ]);
+    expect(links.settled.map((link) => [link.label, link.note])).toEqual([
+      ["F2 Send F2", "Release notes · Got it"],
+      ["F1 Send F1", "Release notes · Dismissed"],
+    ]);
   });
 });

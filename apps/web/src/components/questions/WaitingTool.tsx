@@ -42,7 +42,9 @@ import { turnAgeOf } from "../../state/userTurnAges.logic";
 import { buildThreadRouteParams, resolveThreadRouteRef } from "../../threadRoutes";
 import { formatRelativeTimeLabel } from "../../timestampFormat";
 import { TrackedAnswerBody } from "../answers/ThreadAnswerCard";
+import { EarlierFlags } from "../flags/EarlierFlags";
 import { FlagDetail } from "../flags/FlagDetail";
+import { goalFlagIndexAtom } from "../flags/threadFlags-web-state";
 import { useUpdateTrackedAsk } from "../answers/trackedAnswers-web-state";
 import { CheckedLabel } from "../ToolFilterMenuTrigger";
 import { SideToolEmpty, SideToolStrip, SideToolTabs } from "../SideToolFrame";
@@ -82,6 +84,8 @@ import {
   waitingToolListsAtom,
 } from "./waitingToolState";
 import {
+  cappedFlagThreads,
+  earlierFlagRows,
   filterWaitingLists,
   WAITING_TABS,
   waitingTabCount,
@@ -183,6 +187,15 @@ export function WaitingTool({
   const shown = threadKey === null ? everyThread : filterWaitingLists(lists, threadKey);
   const hiddenSnoozed = threadKey === null && !showSnoozed ? waitingTabCount(snoozed, tab) : 0;
   const rows = shown[tab];
+  const flagIndex = useAtomValue(goalFlagIndexAtom);
+  // Threads whose shell is full may hold older flags, read only when the user asks.
+  const capped =
+    tab === "flags"
+      ? cappedFlagThreads(
+          shown,
+          new Set(flagIndex.capped.map((shell) => `${shell.environmentId}:${shell.id}`)),
+        )
+      : [];
   // A row the list no longer shows, after a thread switch say, is not open.
   const listed =
     tab === "questions"
@@ -191,7 +204,9 @@ export function WaitingTool({
         ? [...rows, ...shown.settledFlags]
         : rows;
   const openKey =
-    storedOpenKey !== null && listed.some((row) => row.key === storedOpenKey)
+    storedOpenKey !== null &&
+    (listed.some((row) => row.key === storedOpenKey) ||
+      capped.some((row) => storedOpenKey.startsWith(`${row.threadKey}:flags:`)))
       ? storedOpenKey
       : tab !== "questions" || focusThreadKey === null
         ? null
@@ -412,6 +427,28 @@ export function WaitingTool({
               detailKeys={detailKeys}
             />
           ) : null}
+          {capped.map((like) => (
+            <EarlierFlags
+              key={like.threadKey}
+              thread={like.thread}
+              title={like.threadTitle}
+              listed={[...shown.flags, ...shown.settledFlags]
+                .filter((row) => row.threadKey === like.threadKey)
+                .map((row) => ({ ref: row.itemKey }))}
+              className="border-b border-border px-3 py-1.5"
+            >
+              {(earlier, refresh) => (
+                <WaitingRows
+                  rows={earlierFlagRows(like, earlier)}
+                  openKey={openKey}
+                  places={places}
+                  turnAges={turnAges}
+                  detailKeys={detailKeys}
+                  onFlagChanged={refresh}
+                />
+              )}
+            </EarlierFlags>
+          ))}
         </Tabs.Panel>
         {tab === "questions" && footerThread !== null ? (
           <AnswerFooter
@@ -456,6 +493,7 @@ function WaitingRows({
   turnAges,
   detailKeys,
   setAside = false,
+  onFlagChanged,
 }: {
   readonly rows: ReadonlyArray<WaitingToolRow>;
   readonly openKey: string | null;
@@ -465,6 +503,8 @@ function WaitingRows({
   readonly detailKeys: (keys: DetailKeys | null) => void;
   /** The rows are set-aside questions, which say how each comes back. */
   readonly setAside?: boolean;
+  /** Rereads the flags the rows were read from, once one of them changes. */
+  readonly onFlagChanged?: () => void;
 }) {
   return (
     <ul className="divide-y divide-border border-b border-border">
@@ -477,7 +517,13 @@ function WaitingRows({
             turns={turnAgeOf(turnAges, row.thread, row.since)}
             setAside={setAside}
           />
-          {row.key === openKey ? <WaitingRowDetail row={row} detailKeys={detailKeys} /> : null}
+          {row.key === openKey ? (
+            <WaitingRowDetail
+              row={row}
+              detailKeys={detailKeys}
+              {...(onFlagChanged === undefined ? {} : { onFlagChanged })}
+            />
+          ) : null}
         </li>
       ))}
     </ul>
@@ -628,14 +674,21 @@ function useOpenInThread() {
 function WaitingRowDetail({
   row,
   detailKeys,
+  onFlagChanged,
 }: {
   readonly row: WaitingToolRow;
   readonly detailKeys: (keys: DetailKeys | null) => void;
+  readonly onFlagChanged?: () => void;
 }) {
   if (row.tab === "flags")
     return (
       <div className="bg-accent/20 px-3 pt-1 pb-3" data-waiting-detail={row.key}>
-        <FlagDetail thread={row.thread} id={row.itemKey} state={row.flagState ?? "open"} />
+        <FlagDetail
+          thread={row.thread}
+          id={row.itemKey}
+          state={row.flagState ?? "open"}
+          {...(onFlagChanged === undefined ? {} : { onChanged: onFlagChanged })}
+        />
       </div>
     );
   return <WorkspaceRowDetail row={row} detailKeys={detailKeys} />;

@@ -1,4 +1,5 @@
 import { prioritizeGoalRows } from "@weave/client-runtime/goal-runtime";
+import type { GoalFlag } from "@weave/client-runtime/state/thread-flags";
 import {
   goalFinished,
   goalStripCounts,
@@ -53,5 +54,24 @@ export function goalSheetRows<R extends Pick<InitiativeGoalRow, "goal" | "attent
       context: context.has(row),
     })),
     finished: rows.filter((row) => goalFinished(row.goal.status)).length,
+  };
+}
+
+const SETTLED_FLAG_NOTE = { received: "Got it", dismissed: "Dismissed" } as const;
+
+/**
+ * A goal's flags as links to their threads, open ones apart from those received or dismissed,
+ * each named by its ref and reason and noted with its thread and how it was settled.
+ */
+export function goalFlagLinks(flags: ReadonlyArray<GoalFlag>) {
+  const link = ({ thread, threadTitle, flag }: GoalFlag) => ({
+    key: `${thread.environmentId}:${thread.threadId}:${flag.ref}`,
+    thread,
+    label: `${flag.ref} ${flag.reason}`,
+    note: flag.state === "open" ? threadTitle : `${threadTitle} · ${SETTLED_FLAG_NOTE[flag.state]}`,
+  });
+  return {
+    open: flags.filter((entry) => entry.flag.state === "open").map(link),
+    settled: flags.filter((entry) => entry.flag.state !== "open").map(link),
   };
 }

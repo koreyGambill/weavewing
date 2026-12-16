@@ -1,4 +1,12 @@
 import { RegistryContext } from "@effect/atom-react";
+import {
+  createMemoryHistory,
+  createRootRoute,
+  createRoute,
+  createRouter,
+  Outlet,
+  RouterProvider,
+} from "@tanstack/react-router";
 import type { GoalFlagThread } from "@weave/client-runtime/state/thread-flags";
 import {
   THREAD_FLAG_ROWS_LIMIT,
@@ -15,6 +23,8 @@ import { userEvent } from "vite-plus/test/browser";
 import "~/index.css";
 
 import { render } from "../../../test/render";
+import { useComposerDraftStore } from "../../composerDraftStore";
+import { messageRevealFromLocation } from "../../lib/assistantCitationNavigation";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 
 const ENV = "env-1" as EnvironmentId;
@@ -24,7 +34,7 @@ const flagged = { environmentId: ENV, threadId: "thread-b" as ThreadId };
 const harness = vi.hoisted(() => ({
   submit: vi.fn(async (_action: string, _id: string) => true),
   saveMark: vi.fn(async (_environmentId: string, _input: unknown) => ({ _tag: "Success" })),
-  reveal: vi.fn(),
+  openRelated: vi.fn(async (_host: unknown, _target: unknown, _options: unknown) => {}),
   refresh: vi.fn(),
   workspaceReads: vi.fn(),
   workspaceFlags: [] as ReadonlyArray<unknown>,
@@ -44,9 +54,12 @@ vi.mock(import("./threadFlags-web-state"), async (original) => {
     goalFlagIndexAtom: Atom.make((get) => goalFlagIndex(get(shells))),
     threadFlagSource: (() => null) as never,
     useUpdateThreadFlag: () => ({ canUpdate: true, submit: harness.submit }),
-    useRevealFlagSource: () => harness.reveal,
   };
 });
+vi.mock(import("../../lib/openRelatedThread"), async (original) => ({
+  ...(await original()),
+  openRelatedThread: harness.openRelated as never,
+}));
 // The passage as the server finds it again in its message.
 vi.mock(import("../../state/query"), async (original) => ({
   ...(await original()),
@@ -110,7 +123,7 @@ const shell = (flags: ReadonlyArray<ThreadFlagWaitingRow>): GoalFlagThread => ({
 function setup(flags: ReadonlyArray<ThreadFlagWaitingRow>, workspaceFlags: ThreadFlag[] = []) {
   harness.submit.mockClear();
   harness.saveMark.mockClear();
-  harness.reveal.mockClear();
+  harness.openRelated.mockClear();
   harness.refresh.mockClear();
   harness.workspaceReads.mockClear();
   harness.workspaceFlags = workspaceFlags;
@@ -122,6 +135,25 @@ const list = (goalThreadIds: ReadonlyArray<ThreadId> = []) => (
     <GoalFlagList environmentId={ENV} groupId={GOAL} goalThreadIds={goalThreadIds} />
   </RegistryContext.Provider>
 );
+
+/** The goal list beside the chat of the thread on screen, under real thread routes. */
+async function threadRouter(path: string) {
+  const root = createRootRoute({
+    component: () => (
+      <>
+        {list()}
+        <Outlet />
+      </>
+    ),
+  });
+  const thread = createRoute({ getParentRoute: () => root, path: "$environmentId/$threadId" });
+  const router = createRouter({
+    routeTree: root.addChildren([thread]),
+    history: createMemoryHistory({ initialEntries: [path] }),
+  });
+  await router.load();
+  return router;
+}
 
 it("opens a flag's passage in place, receives it and saves it to Marks without leaving the chat", async () => {
   setup([row("F1", "open")]);
@@ -145,13 +177,29 @@ it("opens a flag's passage in place, receives it and saves it to Marks without l
     todo: false,
   });
   await expect.element(screen.getByRole("button", { name: "Saved to Marks" })).toBeDisabled();
-
-  await userEvent.click(screen.getByRole("button", { name: "Open in thread" }));
-  expect(harness.reveal).toHaveBeenCalledWith(
-    flagged,
-    expect.objectContaining({ messageId: "message-1" }),
-  );
   expect(screen.router!.state.location.href).toBe(before);
+});
+
+it("opens another thread's passage in a tile beside the chat, keeping its route and draft", async () => {
+  setup([row("F1", "open")]);
+  const host = { environmentId: ENV, threadId: "thread-a" as ThreadId };
+  useComposerDraftStore.getState().setPrompt(host, "Half-written reply");
+  const router = await threadRouter("/env-1/thread-a");
+  await using screen = await render(<RouterProvider router={router} />, { router: false });
+  await userEvent.click(screen.getByRole("button", { name: /F1 Ready to send F1/ }));
+  await userEvent.click(screen.getByRole("button", { name: "Open in thread" }));
+
+  expect(harness.openRelated).toHaveBeenCalledWith(host, flagged, expect.anything());
+  await expect
+    .poll(() => messageRevealFromLocation(router.state.location.href))
+    .toEqual({
+      threadId: flagged.threadId,
+      messageId: "message-1",
+    });
+  expect(router.state.location.pathname).toBe("/env-1/thread-a");
+  expect(useComposerDraftStore.getState().getComposerDraft(host)?.prompt).toBe(
+    "Half-written reply",
+  );
 });
 
 it("keeps a goal with only dismissed flags, folded, with Restore", async () => {
@@ -192,12 +240,21 @@ it("reads a capped thread's older goal flags only when asked", async () => {
       runId: null,
       dismissedAt: "2026-12-15T11:00:00.000Z",
     },
+    {
+      id: "F40",
+      reason: "Ready to send another goal's reply",
+      source: { kind: "passage" },
+      createdAt: "2026-12-15T12:00:00.000Z",
+      runId: null,
+    },
   ]);
   await using screen = await render(list([flagged.threadId]), { router: "/env-1/thread-a" });
   await userEvent.click(screen.getByRole("button", { name: "Received and dismissed" }));
   expect(harness.workspaceReads).not.toHaveBeenCalled();
   await userEvent.click(screen.getByRole("button", { name: "Show" }));
   const older = screen.getByRole("button", { name: /F1 Ready to send the first reply.*Dismissed/ });
+  await expect.element(older).toBeVisible();
+  expect(document.body.textContent).not.toContain("another goal's reply");
   await userEvent.click(older);
   await userEvent.click(screen.getByRole("button", { name: "Restore" }));
   expect(harness.submit).toHaveBeenCalledWith("restore", "F1");

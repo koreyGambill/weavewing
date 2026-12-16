@@ -1,5 +1,6 @@
 import {
   EnvironmentId,
+  THREAD_FLAG_ROWS_LIMIT,
   MessageId,
   ThreadId,
   type TrackedAnswerWaitingRow,
@@ -21,6 +22,7 @@ const harness = vi.hoisted(() => ({
   marks: [] as ReadonlyArray<unknown>,
   openThread: vi.fn(),
   turnAges: new Map<string, number>() as ReadonlyMap<string, number>,
+  workspace: null as { flags?: ReadonlyArray<unknown> } | null,
 }));
 
 vi.mock("react-native", () => ({
@@ -89,6 +91,7 @@ vi.mock("../../../state/entities", () => ({
 }));
 vi.mock("../../../state/thread-questions", () => ({
   useWaitingCardsEnabled: () => harness.cardsOn,
+  useThreadQuestionsWorkspace: () => ({ workspace: harness.workspace }),
 }));
 vi.mock("../../../state/user-turn-ages", () => ({
   useThreadUserTurnAges: () => harness.turnAges,
@@ -533,6 +536,46 @@ it.each([
 describe("flagged passages", () => {
   afterEach(() => {
     harness.shell = {};
+    harness.workspace = null;
+  });
+
+  it("lists a full thread's older flags from its workspace, once each, open ones counted with the rest", async () => {
+    harness.shell = {
+      waitingFlags: Array.from({ length: THREAD_FLAG_ROWS_LIMIT }, (_, index) => ({
+        ref: `F${index + 3}`,
+        reason: `Reply ${index + 3}`,
+        state: index === 0 ? "open" : "received",
+        since: "2026-01-03T00:00:00.000Z",
+      })),
+    };
+    const flag = (id: string, extra: object = {}) => ({
+      id,
+      reason: `Older ${id}`,
+      source: { kind: "passage" },
+      createdAt: "2026-01-01T00:00:00.000Z",
+      runId: null,
+      ...extra,
+    });
+    harness.workspace = {
+      flags: [
+        flag("F1", { dismissedAt: "2026-01-02T00:00:00.000Z" }),
+        flag("F2"),
+        flag("F3", { reason: "Reply 3" }),
+      ],
+    };
+    const { container, unmount } = await renderOpenSheet();
+    try {
+      expect(container.textContent).toContain("Flagged 2");
+      expect(control(container, "F2: Older F2")).toBeDefined();
+      expect(control(container, "F1: Older F1, Dismissed")).toBeDefined();
+      expect(
+        [...container.querySelectorAll("button")].filter((item) =>
+          item.getAttribute("aria-label")?.startsWith("F3:"),
+        ),
+      ).toHaveLength(1);
+    } finally {
+      await unmount();
+    }
   });
 
   it("lists open flags with their count and reason in Collaboration, and settled ones under History", async () => {

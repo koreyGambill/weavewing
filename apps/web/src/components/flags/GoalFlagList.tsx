@@ -1,6 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
-  earlierGoalFlags,
   goalCappedFlagThreads,
   goalFlags,
   type GoalFlag,
@@ -11,9 +10,8 @@ import type { EnvironmentId, ThreadId } from "@weave/contracts";
 import { ChevronDownIcon, ChevronRightIcon, FlagIcon } from "lucide-react";
 import { useState, type ReactNode } from "react";
 
-import { useThreadQuestionsWorkspace } from "../../state/threadQuestions";
 import { RelativeTime } from "../RelativeTime";
-import { Button } from "../ui/button";
+import { EarlierFlags } from "./EarlierFlags";
 import { FlagDetail } from "./FlagDetail";
 import { goalFlagIndexAtom } from "./threadFlags-web-state";
 
@@ -93,10 +91,7 @@ export function GoalFlagList({
   );
 }
 
-/**
- * A capped thread's goal flags its shell no longer lists, read from its workspace only once the
- * user asks, so a goal never loses them and no thread is read unasked.
- */
+/** A capped thread's goal flags its shell no longer lists, read only once the user asks. */
 function EarlierGoalFlags({
   thread,
   groupId,
@@ -108,31 +103,26 @@ function EarlierGoalFlags({
   readonly listed: ReadonlyArray<GoalFlag>;
   readonly rows: (entries: ReadonlyArray<GoalFlag>, onChanged?: () => void) => ReactNode;
 }) {
-  const [asked, setAsked] = useState(false);
   const ref = { environmentId: thread.environmentId, threadId: thread.id };
-  const { workspace, error, refresh } = useThreadQuestionsWorkspace(ref, asked);
-  if (!asked)
-    return (
-      <div className="flex items-center gap-2 px-1 text-xs text-muted-foreground">
-        <span className="min-w-0 flex-1 break-words">Older flags in {thread.title}</span>
-        <Button size="xs" variant="ghost" onClick={() => setAsked(true)}>
-          Show
-        </Button>
-      </div>
-    );
-  if (workspace === null)
-    return (
-      <p role="status" className="px-1 text-xs text-muted-foreground">
-        {error ?? "Loading…"}
-      </p>
-    );
-  const earlier = earlierGoalFlags(listed, ref, thread.title, groupId, workspace.flags ?? []);
-  return earlier.length === 0 ? (
-    <p role="status" className="px-1 text-xs text-muted-foreground">
-      No older flags for this goal in {thread.title}.
-    </p>
-  ) : (
-    <ul className="space-y-1">{rows(earlier, refresh)}</ul>
+  const key = scopedThreadKey(ref);
+  return (
+    <EarlierFlags
+      thread={ref}
+      title={thread.title}
+      groupId={groupId}
+      listed={listed
+        .filter((entry) => scopedThreadKey(entry.thread) === key)
+        .map((entry) => entry.flag)}
+    >
+      {(earlier, refresh) => (
+        <ul className="space-y-1">
+          {rows(
+            earlier.map((flag) => ({ thread: ref, threadTitle: thread.title, flag })),
+            refresh,
+          )}
+        </ul>
+      )}
+    </EarlierFlags>
   );
 }
 

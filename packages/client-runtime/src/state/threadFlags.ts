@@ -44,9 +44,31 @@ export type GoalFlagThread = Pick<
 const groupKey = (environmentId: EnvironmentId, groupId: string) => `${environmentId}:${groupId}`;
 
 /** Open flags first, then the newest. */
-const byOpenThenNewest = (a: GoalFlag, b: GoalFlag) =>
-  Number(b.flag.state === "open") - Number(a.flag.state === "open") ||
-  b.flag.since.localeCompare(a.flag.since);
+const openThenNewest = (a: ThreadFlagWaitingRow, b: ThreadFlagWaitingRow) =>
+  Number(b.state === "open") - Number(a.state === "open") || b.since.localeCompare(a.since);
+const byOpenThenNewest = (a: GoalFlag, b: GoalFlag) => openThenNewest(a.flag, b.flag);
+
+/**
+ * Whether a thread's shell lists as many flags as it ever lists, so its older flags may be left
+ * out and only its workspace has them all.
+ */
+export const threadFlagRowsCapped = (rows: ReadonlyArray<ThreadFlagWaitingRow> | undefined) =>
+  (rows?.length ?? 0) >= THREAD_FLAG_ROWS_LIMIT;
+
+/**
+ * The flags in a thread's full workspace that its shell's rows, `listed`, leave out, open ones
+ * first, then the newest, so a full shell never hides a flag and none is listed twice.
+ */
+export function earlierThreadFlags(
+  listed: ReadonlyArray<Pick<ThreadFlagWaitingRow, "ref">>,
+  workspaceFlags: ReadonlyArray<ThreadFlag>,
+): ReadonlyArray<ThreadFlagWaitingRow> {
+  const known = new Set(listed.map((row) => row.ref));
+  return workspaceFlags
+    .filter((flag) => !known.has(flag.id))
+    .map(threadFlagWaitingRow)
+    .sort(openThenNewest);
+}
 
 export interface GoalFlagIndex {
   readonly byGroup: ReadonlyMap<string, ReadonlyArray<GoalFlag>>;
@@ -72,7 +94,7 @@ export function goalFlagIndex(threads: ReadonlyArray<GoalFlagThread>): GoalFlagI
     if (shell.archivedAt !== null) continue;
     const thread = { environmentId: shell.environmentId, threadId: shell.id };
     const rows = shell.waitingFlags ?? [];
-    if (rows.length >= THREAD_FLAG_ROWS_LIMIT) capped.push(shell);
+    if (threadFlagRowsCapped(rows)) capped.push(shell);
     for (const flag of rows) {
       if (flag.targetGroupId === undefined) continue;
       const key = groupKey(shell.environmentId, flag.targetGroupId);
@@ -111,30 +133,4 @@ export function goalCappedFlagThreads(
       (goalThreadIds.includes(shell.id) ||
         (shell.waitingFlags ?? []).some((flag) => flag.targetGroupId === groupId)),
   );
-}
-
-/**
- * The goal's flags in `thread`'s full workspace that its shell does not list, open ones first,
- * so none is lost to the shell's cap.
- */
-export function earlierGoalFlags(
-  listed: ReadonlyArray<GoalFlag>,
-  thread: ScopedThreadRef,
-  threadTitle: string,
-  groupId: string,
-  workspaceFlags: ReadonlyArray<ThreadFlag>,
-): ReadonlyArray<GoalFlag> {
-  const known = new Set(
-    listed
-      .filter(
-        (entry) =>
-          entry.thread.environmentId === thread.environmentId &&
-          entry.thread.threadId === thread.threadId,
-      )
-      .map((entry) => entry.flag.ref),
-  );
-  return workspaceFlags
-    .filter((flag) => flag.targetGroupId === groupId && !known.has(flag.id))
-    .map((flag) => ({ thread, threadTitle, flag: threadFlagWaitingRow(flag) }))
-    .sort(byOpenThenNewest);
 }

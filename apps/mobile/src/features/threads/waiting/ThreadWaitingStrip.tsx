@@ -1,4 +1,5 @@
 import { scopedThreadKey } from "@weave/client-runtime/environment";
+import { earlierThreadFlags, threadFlagRowsCapped } from "@weave/client-runtime/state/thread-flags";
 import {
   threadQuestionTitle,
   userTurnAgeLabel,
@@ -20,7 +21,10 @@ import { Button } from "../../../components/ui/Button";
 import { Sheet } from "../../../components/ui/Sheet";
 import { cn } from "../../../lib/cn";
 import { useThreadShell } from "../../../state/entities";
-import { useWaitingCardsEnabled } from "../../../state/thread-questions";
+import {
+  useThreadQuestionsWorkspace,
+  useWaitingCardsEnabled,
+} from "../../../state/thread-questions";
 import { useTrackedAnswers } from "../../../state/tracked-answers";
 import { useThreadUserTurnAges } from "../../../state/user-turn-ages";
 import { ThreadFollowUpsSheet, useActiveThreadFollowUps } from "../ThreadFollowUps";
@@ -138,7 +142,7 @@ function LocalControls(
   const rows = cardsOn ? withQuestionRows(shell?.waiting, props.questionRows) : undefined;
   const counts = cardsOn ? shell?.waitingCounts : undefined;
   const answerRows = cardsOn ? shell?.waitingAnswers : undefined;
-  const flagRows = cardsOn ? shell?.waitingFlags : undefined;
+  const flagRows = useThreadFlagRows(props.threadRef, cardsOn ? shell?.waitingFlags : undefined);
   const marks = useActiveThreadFollowUps(props.threadRef.environmentId, props.threadRef.threadId);
   const tabs = localControlTabs({
     summary: waitingSummary(rows, counts),
@@ -196,6 +200,19 @@ function LocalControls(
       )}
     </>
   );
+}
+
+/**
+ * The thread's flags: its shell's rows, and when they are full, the older ones its workspace
+ * holds, which the open thread already reads, so Collaboration never loses one to the cap.
+ */
+function useThreadFlagRows(
+  threadRef: ScopedThreadRef,
+  rows: ReadonlyArray<ThreadFlagWaitingRow> | undefined,
+): ReadonlyArray<ThreadFlagWaitingRow> | undefined {
+  const { workspace } = useThreadQuestionsWorkspace(threadRef);
+  if (rows === undefined || !threadFlagRowsCapped(rows) || workspace == null) return rows;
+  return [...rows, ...earlierThreadFlags(rows, workspace.flags ?? [])];
 }
 
 function LocalControlButton(props: {

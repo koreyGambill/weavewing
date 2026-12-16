@@ -12,8 +12,9 @@ import {
   goalCappedFlagThreads,
   goalFlagIndex,
   goalFlags,
-  earlierGoalFlags,
+  earlierThreadFlags,
   threadFlagMarkInput,
+  threadFlagRowsCapped,
   type GoalFlagThread,
 } from "./threadFlags.ts";
 
@@ -114,29 +115,36 @@ describe("goalCappedFlagThreads", () => {
   });
 });
 
-describe("earlierGoalFlags", () => {
-  const thread = { environmentId: ENV, threadId: "a" as ThreadId };
-  const flag = (id: string, extra: Partial<ThreadFlag> = {}, goal = true): ThreadFlag => ({
-    id,
-    reason: `${id} reason`,
-    source: { kind: "passage" },
-    ...(goal ? { targetGroupId: GOAL } : {}),
-    createdAt: "2026-01-01T00:00:00.000Z",
-    runId: null,
-    ...extra,
-  });
+const flag = (id: string, extra: Partial<ThreadFlag> = {}, goal = true): ThreadFlag => ({
+  id,
+  reason: `${id} reason`,
+  source: { kind: "passage" },
+  ...(goal ? { targetGroupId: GOAL } : {}),
+  createdAt: "2026-01-01T00:00:00.000Z",
+  runId: null,
+  ...extra,
+});
 
-  it("lists the goal's flags the shell left out, without repeating listed ones", () => {
-    const listed = [{ thread, threadTitle: "A", flag: row("F9", "open", GOAL) }];
-    const earlier = earlierGoalFlags(listed, thread, "A", GOAL, [
-      flag("F1", { dismissedAt: "2026-01-02T00:00:00.000Z" }),
-      flag("F2", {}, false),
-      flag("F3", { createdAt: "2026-01-03T00:00:00.000Z" }),
-      flag("F9"),
+describe("earlierThreadFlags", () => {
+  it("lists every flag a full shell left out, goal or none, open ones first, never a listed one", () => {
+    const listed = Array.from({ length: THREAD_FLAG_ROWS_LIMIT }, (_, index) =>
+      row(`F${index + 10}`, "received"),
+    );
+    expect(threadFlagRowsCapped(listed)).toBe(true);
+    expect(threadFlagRowsCapped(listed.slice(1))).toBe(false);
+    const earlier = earlierThreadFlags(listed, [
+      flag("F1", { receivedAt: "2026-01-02T00:00:00.000Z" }, false),
+      flag("F2", { createdAt: "2026-01-03T00:00:00.000Z" }, false),
+      flag("F3", {
+        createdAt: "2026-01-04T00:00:00.000Z",
+        dismissedAt: "2026-01-05T00:00:00.000Z",
+      }),
+      flag("F10"),
     ]);
-    expect(earlier.map((entry) => `${entry.flag.ref}:${entry.flag.state}`)).toEqual([
-      "F3:open",
-      "F1:dismissed",
+    expect(earlier.map((entry) => `${entry.ref}:${entry.state}`)).toEqual([
+      "F2:open",
+      "F3:dismissed",
+      "F1:received",
     ]);
   });
 });
