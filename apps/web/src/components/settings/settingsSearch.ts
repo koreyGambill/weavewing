@@ -966,6 +966,13 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: ["comment quick answer warm sessions pool haiku"],
   },
   {
+    id: "comment-rebuild-after",
+    title: "Comment rebuilds",
+    to: "/settings/threads",
+    scope: "environment-defaults",
+    searchTerms: ["comment rebuild digest absorb ledger review guide revise"],
+  },
+  {
     id: "thread-title-instructions",
     title: "Thread title instructions",
     to: "/settings/threads",
