@@ -1912,6 +1912,7 @@ export function PullRequestDetailPanel({
                   active={tab === "guide"}
                   title={detail.title}
                   threadId={threadRef?.threadId}
+                  commentThreadRef={commentsEnabled ? threadRef : null}
                   workspaceRoot={detail.workspaceRoot}
                   canComment={
                     detail.capabilities.review.inlineComment && detail.viewerPermissions.comment
