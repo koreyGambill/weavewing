@@ -75,10 +75,9 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
       ]);
       yield* writeKeybindingsConfig(keybindingsConfigPath, [...original]);
       yield* service.syncDefaultKeybindingsOnStartup;
-      assert.deepEqual(
-        (yield* readKeybindingsConfig(keybindingsConfigPath)).filter(panels),
-        original,
-      );
+      assert.deepEqual((yield* readKeybindingsConfig(keybindingsConfigPath)).filter(panels), [
+        ...original,
+      ]);
     }).pipe(Effect.provide(layerKeybindings())),
   );
 
@@ -97,7 +96,7 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
       ]);
       yield* service.syncDefaultKeybindingsOnStartup;
       const rules = yield* readKeybindingsConfig(keybindingsConfigPath);
-      assert.deepEqual(rules.slice(-2), custom);
+      assert.deepEqual(rules.slice(-2), [...custom]);
       assert.deepEqual(
         rules.filter((rule) => rule.command === "toolSidebar.toggle"),
         [{ key: "mod+alt+shift+b", command: "toolSidebar.toggle", when: "!isMac" }, custom[0]],
