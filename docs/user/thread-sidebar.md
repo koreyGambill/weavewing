@@ -738,9 +738,14 @@ learns more; **Updated comment** above the composer takes you to it.
 
 Commented text is underlined, with a marker beside the line; click either to open the comment.
 Reply to continue, **Go deeper** for a full answer, **Resolve** when you're done, or **Pop out**
-to open the check's conversation as a side chat tab. Checks run with the thread's permissions and
-are told to experiment only in scratch copies. Choose how often they run, and how many quick-answer
-sessions stay ready, under **Settings → Threads**. Quick answers need a Claude provider.
+to open the check's conversation as a side chat tab.
+
+Checks run in the thread's worktree with the thread's permissions, including **Full access**, so a
+check can run commands and change files just as the thread can. Each check is told to experiment
+only in scratch copies, but nothing enforces that. When a check needs your approval, the comment
+says so and **Open** takes you to the request. After 40 checks in a day, a thread checks only when
+you choose **Check**, **Retry** or **Pop out**. Choose how often checks run, and how many quick-answer sessions
+stay ready, under **Settings → Threads**. Quick answers need a Claude provider.
 
 ## Side chats
 
