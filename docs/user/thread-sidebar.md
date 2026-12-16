@@ -113,8 +113,8 @@ folder with the conversation carried over. Finish or stop any work before moving
 The thread's views open in the side panel on the right:
 
 - **Marks**: your bookmark to-dos, the agent's checklist, and tracked answers.
-- **Collaboration**: questions, answers to read and tasks waiting on you in
-  every thread, so you can answer from one list. A snoozed thread's items leave the badge
+- **Collaboration**: questions, answers, tasks and passages agents flagged for you
+  across threads. A snoozed thread's items leave the badge
   and the every-thread lists until it wakes; turn on **Show snoozed threads** in
   the filter to list them. You can then pick a snoozed thread in that filter.
 - **Library** has two tabs. **Links** collects files, web links, tickets, pull

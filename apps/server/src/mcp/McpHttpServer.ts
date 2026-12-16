@@ -110,6 +110,8 @@ import * as GuideHandlers from "./toolkits/guide/handlers.ts";
 import { GuideToolkit } from "./toolkits/guide/tools.ts";
 import * as Guide from "../guide/Guide.ts";
 import * as AnswerHandlers from "./toolkits/answers/handlers.ts";
+import * as FlagHandlers from "./toolkits/flags/handlers.ts";
+import { FlagToolkit } from "./toolkits/flags/tools.ts";
 import { AnswerToolkit } from "./toolkits/answers/tools.ts";
 import * as CommentHandlers from "./toolkits/comments/handlers.ts";
 import { CommentToolkit } from "./toolkits/comments/tools.ts";
@@ -1435,6 +1437,10 @@ const layerAnswerToolkit = toolkitRegistration(AnswerToolkit, AnswerHandlers.lay
   Layer.provide(questionToolsVisible.layer),
 );
 
+export const layerFlagToolkit = toolkitRegistration(FlagToolkit, FlagHandlers.layer).pipe(
+  Layer.provide(questionToolsVisible.layer),
+);
+
 // Only the hidden fork that checks a comment sees its tools.
 const commentCheckVisible = McpServer.visibility(
   Effect.gen(function* () {
@@ -1604,6 +1610,7 @@ export const layerTools = Layer.mergeAll(
   layerThreadRecordToolkit,
   layerDecisionToolkit,
   layerAnswerToolkit,
+  layerFlagToolkit,
   layerCommentToolkit,
   layerGuideToolkit,
   layerContextRewindToolkit,

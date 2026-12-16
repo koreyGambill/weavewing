@@ -17,6 +17,7 @@ import {
   type ThreadGoalsView,
 } from "@weave/client-runtime/goals";
 import type { EnvironmentThreadShell } from "@weave/client-runtime/state/models";
+import { goalFlagIndex, goalFlags, type GoalFlag } from "@weave/client-runtime/state/thread-flags";
 import type {
   EnvironmentId,
   Group,
@@ -38,6 +39,7 @@ import { useGroupProjection, useLiveShellEnvironments } from "../../../state/gro
 import { waitingCardsEnvironmentIdsAtom } from "../../../state/waiting-scopes";
 import { useDismissThenOpenThread } from "../useDismissThenOpenThread";
 import {
+  goalFlagLinks,
   goalLineDetail,
   goalSheetRows,
   goalSummaryParts,
@@ -114,6 +116,10 @@ function MobileGoalsContent(props: {
 
 type OpenThread = (thread: ScopedThreadRef) => void;
 
+/** A goal's flags, read from the shells the sheet already holds. */
+type FlagsFor = (groupId: string) => ReadonlyArray<GoalFlag>;
+const NO_FLAGS: FlagsFor = () => [];
+
 function HelpingGoal(props: {
   readonly goals: Extract<MobileThreadGoals, { kind: "helping" }>;
   readonly openThread: OpenThread;
@@ -158,6 +164,10 @@ function LeadGoals(props: {
     rows: initiativeGoals(projection, environmentId, initiative, threads, scope),
   }));
   const summary = goalSummaryParts(sections.flatMap(({ rows }) => rows));
+  // Flags show where waiting cards do, as each thread's Collaboration lists them.
+  const flagsFor: FlagsFor = scope.questionsOn.includes(environmentId)
+    ? (groupId) => goalFlags(goalFlagIndex(threads), environmentId, groupId)
+    : NO_FLAGS;
   return (
     <>
       <Text
@@ -177,6 +187,7 @@ function LeadGoals(props: {
           initiative={initiative}
           rows={rows}
           threads={threads}
+          flagsFor={flagsFor}
           openThread={props.openThread}
         />
       ))}
@@ -188,16 +199,24 @@ function InitiativeSection(props: {
   readonly initiative: Group;
   readonly rows: readonly InitiativeGoalRow[];
   readonly threads: readonly EnvironmentThreadShell[];
+  readonly flagsFor: FlagsFor;
   readonly openThread: OpenThread;
 }) {
   const [expanded, setExpanded] = useState<string | null>(null);
   const [showFinished, setShowFinished] = useState(false);
   const { rows, finished } = goalSheetRows(props.rows, showFinished);
+  // A flag tagged with the initiative itself belongs to none of its goals, so it shows here once.
+  const initiativeFlags = props.flagsFor(props.initiative.id);
   return (
     <View className="gap-1" accessibilityLabel={props.initiative.name}>
       <Text className="px-1 font-weave-bold text-xs text-foreground-muted" numberOfLines={2}>
         {props.initiative.name}
       </Text>
+      {initiativeFlags.length > 0 ? (
+        <View className="rounded-xl bg-card px-3 py-2">
+          <GoalFlagLinks flags={initiativeFlags} openThread={props.openThread} />
+        </View>
+      ) : null}
       <View className="overflow-hidden rounded-xl bg-card">
         {rows.length === 0 ? (
           <Text className="px-3 py-2.5 text-sm text-foreground-muted">No open goals.</Text>
@@ -211,6 +230,7 @@ function InitiativeSection(props: {
               expanded={expanded === row.goal.id}
               onToggle={() => setExpanded(expanded === row.goal.id ? null : row.goal.id)}
               threads={props.threads}
+              flagsFor={props.flagsFor}
               openThread={props.openThread}
             />
           ))
@@ -261,6 +281,7 @@ function GoalLine(props: {
   readonly expanded: boolean;
   readonly onToggle: () => void;
   readonly threads: readonly EnvironmentThreadShell[];
+  readonly flagsFor: FlagsFor;
   readonly openThread: OpenThread;
 }) {
   const { row } = props;
@@ -320,7 +341,12 @@ function GoalLine(props: {
         />
       </Pressable>
       {props.expanded ? (
-        <GoalDetails row={row} threads={props.threads} openThread={props.openThread} />
+        <GoalDetails
+          row={row}
+          threads={props.threads}
+          flags={props.flagsFor(row.goal.id)}
+          openThread={props.openThread}
+        />
       ) : null}
     </View>
   );
@@ -329,6 +355,7 @@ function GoalLine(props: {
 function GoalDetails(props: {
   readonly row: InitiativeGoalRow;
   readonly threads: readonly EnvironmentThreadShell[];
+  readonly flags: ReadonlyArray<GoalFlag>;
   readonly openThread: OpenThread;
 }) {
   const { row } = props;
@@ -357,9 +384,52 @@ function GoalDetails(props: {
           ))}
         </DetailSection>
       ) : null}
+      <GoalFlagLinks flags={props.flags} openThread={props.openThread} />
       <Assignments row={row} threads={props.threads} openThread={props.openThread} />
       <LeadNote goal={row.goal} />
     </View>
+  );
+}
+
+/**
+ * Passages flagged for the goal or initiative, each opening its thread, whose Collaboration shows the passage;
+ * received and dismissed ones fold below so they stay reachable.
+ */
+function GoalFlagLinks(props: {
+  readonly flags: ReadonlyArray<GoalFlag>;
+  readonly openThread: OpenThread;
+}) {
+  const [showSettled, setShowSettled] = useState(false);
+  if (props.flags.length === 0) return null;
+  const { open, settled } = goalFlagLinks(props.flags);
+  const links = (list: typeof open) =>
+    list.map((link) => (
+      <ThreadLinkRow
+        key={link.key}
+        label={link.label}
+        note={link.note}
+        onPress={() => props.openThread(link.thread)}
+      />
+    ));
+  return (
+    <DetailSection title="Flagged for you">
+      {links(open)}
+      {settled.length > 0 ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityState={{ expanded: showSettled }}
+          className="min-h-11 justify-center self-start"
+          onPress={() => setShowSettled(!showSettled)}
+        >
+          <Text className="text-xs text-primary-text">
+            {showSettled
+              ? "Hide received and dismissed"
+              : `${settled.length} received or dismissed`}
+          </Text>
+        </Pressable>
+      ) : null}
+      {showSettled ? links(settled) : null}
+    </DetailSection>
   );
 }
 
