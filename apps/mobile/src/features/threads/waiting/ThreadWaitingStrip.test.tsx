@@ -131,6 +131,13 @@ vi.mock("./TrackedAnswerCard", () => ({
     </button>
   ),
 }));
+vi.mock("./FlagCard", () => ({
+  FlagCard: (props: { flag: { ref: string; state: string } }) => (
+    <p>
+      Card {props.flag.ref} {props.flag.state}
+    </p>
+  ),
+}));
 vi.mock("./AnswerArtifact", () => ({
   AnswerArtifact: (props: { artifactId: string }) => <p>Artifact {props.artifactId}</p>,
 }));
@@ -522,3 +529,54 @@ it.each([
     }
   },
 );
+
+describe("flagged passages", () => {
+  afterEach(() => {
+    harness.shell = {};
+  });
+
+  it("lists open flags with their count and reason in Collaboration, and settled ones under History", async () => {
+    harness.shell = {
+      waitingFlags: [
+        {
+          ref: "F2",
+          reason: "Ready to send to the vendor",
+          state: "open",
+          since: "2026-01-02T00:00:00.000Z",
+        },
+        {
+          ref: "F1",
+          reason: "Release note draft",
+          state: "received",
+          since: "2026-01-01T00:00:00.000Z",
+        },
+      ],
+    };
+    const { container, unmount } = await renderOpenSheet();
+    try {
+      expect(container.textContent).toContain("Flagged 1");
+      expect(container.textContent).not.toContain("Nothing is waiting on you");
+      const open = control(container, "F2: Ready to send to the vendor");
+      expect(open).toBeDefined();
+      expect(control(container, "F1: Release note draft, Got it")).toBeDefined();
+      await act(async () => open!.click());
+      expect(container.textContent).toContain("Card F2 open");
+    } finally {
+      await unmount();
+    }
+  });
+
+  it("adds no control above the composer, so a flag never reads as waiting work", async () => {
+    harness.shell = {
+      waitingFlags: [
+        { ref: "F1", reason: "Ready to send", state: "open", since: "2026-01-01T00:00:00.000Z" },
+      ],
+    };
+    const { container, unmount } = await renderOpenSheet(false);
+    try {
+      expect(controls(container)).toEqual([]);
+    } finally {
+      await unmount();
+    }
+  });
+});
