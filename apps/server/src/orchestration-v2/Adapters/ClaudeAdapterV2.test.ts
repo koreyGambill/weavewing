@@ -540,6 +540,31 @@ describe("ClaudeAdapterV2 context rewind cut", () => {
 });
 
 describe("ClaudeAdapterV2 runtime query policy", () => {
+  it("gives a comment answerer no tools, MCP servers, hooks or user settings", async () => {
+    const options = ClaudeAdapterV2.makeClaudeQueryOptions({
+      modelSelection: CLAUDE_TEST_MODEL_SELECTION,
+      nativeThreadId: "comment-answerer",
+      resume: false,
+      cwd: "/workspace",
+      tools: [],
+      bareSystemPrompt: "Answer comments.",
+      mcpServers: { weave: { type: "http", url: "http://127.0.0.1:1/mcp" } },
+      canUseTool: async () => ({ behavior: "allow", updatedInput: {} }),
+    });
+    assert.deepEqual(options.settingSources, []);
+    assert.isTrue(options.strictMcpConfig);
+    assert.isUndefined(options.mcpServers);
+    assert.isUndefined(options.hooks);
+    assert.include(options.disallowedTools ?? [], "mcp__*");
+    assert.equal(options.systemPrompt, "Answer comments.");
+    const decision = await options.canUseTool?.("Bash", { command: "ls" }, {
+      signal: new AbortController().signal,
+      suggestions: [],
+      toolUseID: "tool-1",
+    } as never);
+    assert.equal(decision?.behavior, "deny");
+  });
+
   it.each([false, true])("pins the native Claude session identity with resume=%s", (resume) => {
     const options = ClaudeAdapterV2.makeClaudeQueryOptions({
       modelSelection: CLAUDE_TEST_MODEL_SELECTION,

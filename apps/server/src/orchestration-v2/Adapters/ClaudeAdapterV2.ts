@@ -2786,7 +2786,24 @@ export function makeClaudeQueryOptions(input: {
   ];
   const withDirectories =
     additionalDirectories.length === 0 ? options : { ...options, additionalDirectories };
-  return input.cwd === null ? withDirectories : { ...withDirectories, cwd: input.cwd };
+  const located = input.cwd === null ? withDirectories : { ...withDirectories, cwd: input.cwd };
+  return input.bareSystemPrompt === undefined ? located : lockedDownAnswerer(located);
+}
+
+/**
+ * \`tools: []\` only drops Claude Code's built-in tools. User, project and plugin settings can still
+ * add MCP servers and hooks, so an answerer loads no settings, accepts only the MCP servers it is
+ * given (none), refuses every MCP tool by name and denies any tool call that still gets through.
+ */
+function lockedDownAnswerer(options: ClaudeAgentSdkQueryOptions): ClaudeAgentSdkQueryOptions {
+  const { mcpServers: _mcpServers, hooks: _hooks, ...rest } = options;
+  return {
+    ...rest,
+    settingSources: [],
+    strictMcpConfig: true,
+    disallowedTools: [...(options.disallowedTools ?? []), "mcp__*"],
+    canUseTool: async () => ({ behavior: "deny", message: "Comment answers use no tools." }),
+  };
 }
 
 /**
@@ -13569,7 +13586,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             turnInput.nativeThreadHasTurns ?? turnInput.providerTurnOrdinal > 1;
           const shouldResume =
             resumeSessionAt !== undefined || openedWithResume || hasPersistedProviderTurn;
-          // A comment answerer writes short text answers; it gets no tools, MCP servers or hooks.
+          // A comment answerer only writes short answers; makeClaudeQueryOptions locks it down.
           const commentAnswerer = turnInput.appThread.lineage.commentAnswerer === true;
           const queryOptions = makeClaudeQueryOptions({
             modelSelection: turnInput.modelSelection,
