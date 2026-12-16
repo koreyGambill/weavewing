@@ -18,6 +18,7 @@ import { Toggle } from "../ui/toggle";
 import { Tooltip, TooltipTrigger, TooltipPopup } from "../ui/tooltip";
 import { GoalEditor, GoalRow, GoalStatusBadge } from "./GoalRows";
 import { GoalHistory } from "./GoalHistory";
+import { GoalFlagList } from "../flags/GoalFlagList";
 import { prioritizeGoalRows } from "@weave/client-runtime/goal-runtime";
 import {
   goalFinished,
@@ -302,6 +303,20 @@ function InitiativeGoals({
               </Toggle>
             </div>
           )}
+          <div className="px-2.5 pt-1 empty:hidden">
+            <GoalFlagList
+              environmentId={environmentId}
+              groupId={initiative.id}
+              goalThreadIds={[
+                ...(initiative.leadThread?.environmentId === environmentId
+                  ? [initiative.leadThread.threadId]
+                  : []),
+                ...rows.flatMap((row) =>
+                  row.assignments.map((assignment) => assignment.link.thread.threadId),
+                ),
+              ]}
+            />
+          </div>
         </>
       )}
       {adding && (

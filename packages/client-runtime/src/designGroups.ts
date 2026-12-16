@@ -163,7 +163,7 @@ export function collapseWaitingGroups(
  */
 export function waitingRowKey(
   threadKey: string,
-  tab: "questions" | "answers" | "tasks",
+  tab: "questions" | "answers" | "tasks" | "flags",
   item: { readonly key: string; readonly group?: string | undefined },
   setAside = false,
 ) {

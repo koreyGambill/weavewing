@@ -265,6 +265,7 @@ export type ProjectionSettlementCandidate = Pick<
   | "waiting"
   | "waitingCounts"
   | "waitingAnswers"
+  | "waitingFlags"
 > &
   Pick<OrchestrationV2AppThread, "lastSnoozeWakeAt"> & {
     readonly latestUserAuthoredMessageAt: DateTime.Utc | null;
@@ -1875,7 +1876,10 @@ function buildVisibleTurnItems(input: {
 // Absent until the thread's first waiting item, like the mirror it reads. Closed items stay on
 // the thread for the agent's turn context; the list shows only what still waits.
 const waitingShellFields = (
-  thread: Pick<OrchestrationV2AppThread, "waiting" | "waitingCounts" | "waitingAnswers">,
+  thread: Pick<
+    OrchestrationV2AppThread,
+    "waiting" | "waitingCounts" | "waitingAnswers" | "waitingFlags"
+  >,
 ) =>
   thread.waiting === undefined || thread.waitingCounts === undefined
     ? {}
@@ -1883,6 +1887,7 @@ const waitingShellFields = (
         waiting: waitingDisplayRows(thread.waiting),
         waitingCounts: thread.waitingCounts,
         ...(thread.waitingAnswers === undefined ? {} : { waitingAnswers: thread.waitingAnswers }),
+        ...(thread.waitingFlags === undefined ? {} : { waitingFlags: thread.waitingFlags }),
       };
 
 const proposalShellFields = (
