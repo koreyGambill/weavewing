@@ -118,12 +118,14 @@ const StopEdit = Schema.Struct({
         title: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(200)),
         body: Schema.String.check(Schema.isMaxLength(2_000)),
       }),
-    ).annotate({ description: "Notes to add on lines of the stop's files." }),
+    )
+      .check(Schema.isMaxLength(5))
+      .annotate({ description: "Notes to add on lines of the stop's files, at most 5." }),
   ),
   questions: Schema.optional(
-    Schema.Array(Schema.String.check(Schema.isMaxLength(500))).annotate({
-      description: "Review questions to add to the stop.",
-    }),
+    Schema.Array(Schema.String.check(Schema.isMaxLength(500)))
+      .check(Schema.isMaxLength(5))
+      .annotate({ description: "Review questions to add to the stop, at most 5." }),
   ),
 });
 

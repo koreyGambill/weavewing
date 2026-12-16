@@ -7,7 +7,12 @@ import {
 import { describe, expect, it } from "vite-plus/test";
 import * as Schema from "effect/Schema";
 
-import { reviseReviewGuide } from "./pullRequestReviewGuideRevise.ts";
+import {
+  GUIDE_EDIT_ADDITIONS_MAX,
+  GUIDE_REVISIONS_MAX,
+  GUIDE_STOP_NOTES_MAX,
+  reviseReviewGuide,
+} from "./pullRequestReviewGuideRevise.ts";
 
 const guide: PullRequestReviewGuide = {
   headSha: "abc1234",
@@ -68,5 +73,32 @@ describe("reviseReviewGuide", () => {
     expect(reviseReviewGuide(guide, [{ stop: 0, summary: "x" }, { stop: 3 }], revision)).toEqual({
       missingStops: [3],
     });
+  });
+
+  it("bounds what one edit adds, what a stop holds and how many revisions it keeps", () => {
+    const note = (index: number) => ({
+      path: "a.ts",
+      line: index + 1,
+      title: `Note ${index}`,
+      body: "",
+    });
+    let revised = guide;
+    for (let round = 0; round < GUIDE_REVISIONS_MAX + 3; round++) {
+      const next = reviseReviewGuide(
+        revised,
+        [{ stop: 0, notes: Array.from({ length: 8 }, (_, index) => note(round * 8 + index)) }],
+        { ...revision, revisedAt: `2026-12-16T01:${String(round).padStart(2, "0")}:00.000Z` },
+      );
+      if ("missingStops" in next) throw new Error("unexpected missing stop");
+      if (round === 0) expect(next.stops[0]!.notes).toHaveLength(GUIDE_EDIT_ADDITIONS_MAX);
+      revised = next;
+    }
+    expect(revised.stops[0]!.notes).toHaveLength(GUIDE_STOP_NOTES_MAX);
+    // The newest additions stay.
+    expect(revised.stops[0]!.notes.at(-1)!.title).toBe(`Note ${(GUIDE_REVISIONS_MAX + 2) * 8 + 4}`);
+    expect(revised.revisions).toHaveLength(GUIDE_REVISIONS_MAX);
+    expect(revised.revisions!.at(-1)!.revisedAt).toBe(
+      `2026-12-16T01:${String(GUIDE_REVISIONS_MAX + 2).padStart(2, "0")}:00.000Z`,
+    );
   });
 });
