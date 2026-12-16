@@ -13,20 +13,17 @@ import { useEffect, useEffectEvent, useRef, useState, type RefObject } from "rea
 import { resolveAssistantCitationRange } from "~/lib/assistantTextSelection";
 import { observeResize } from "~/lib/observeResize";
 import { cn } from "~/lib/utils";
-import { useRightPanelStore } from "~/rightPanelStore";
 import {
   markRevisionSeen,
   openCommentAtom,
   seenRevisionsAtom,
   useCanComment,
-  useCommentCommand,
   useThreadCommentViews,
-  whenThreadComments,
 } from "~/state/comments";
-import { getClientSettings } from "~/hooks/useSettings";
 import { Popover, PopoverPopup } from "../../ui/popover";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../../ui/tooltip";
 import { CommentCard } from "./CommentCard";
+import { useCommentPopOut } from "./useCommentPopOut";
 
 const HIGHLIGHT = {
   open: "weave-comment",
@@ -78,7 +75,9 @@ function observeCommentedPassages(
     const detached: Array<CommentView> = [];
     const rootTop = root.getBoundingClientRect().top;
     for (const view of views) {
-      const range = resolveAssistantCitationRange(root, view.comment.anchor);
+      const anchor = view.comment.anchor;
+      if (anchor.kind !== "message") continue;
+      const range = resolveAssistantCitationRange(root, anchor);
       const first = range
         ? Array.from(range.getClientRects()).find((rect) => rect.height > 0)
         : undefined;
@@ -133,7 +132,7 @@ export function MessageComments({
   const seen = useAtomValue(seenRevisionsAtom);
   const setSeen = useAtomSet(seenRevisionsAtom);
   const canOperate = useCanComment(threadRef.environmentId);
-  const send = useCommentCommand();
+  const popOutComment = useCommentPopOut(threadRef);
   const [placement, setPlacement] = useState<{
     readonly placed: ReadonlyArray<Placed>;
     readonly detached: ReadonlyArray<CommentView>;
@@ -231,31 +230,7 @@ export function MessageComments({
     markRevisionSeen(setSeen, seen, view.comment);
   };
   const close = () => setOpen(null);
-  const popOut = async (view: CommentView) => {
-    const forkThreadId = view.comment.check.forkThreadId;
-    if (forkThreadId === null) {
-      const result = await send(threadRef, { type: "comment.pop-out", commentId: view.comment.id });
-      if (result._tag !== "Success") return;
-      // Pop out starts the check that becomes the side chat; it opens once the fork exists.
-      whenThreadComments(
-        threadRef,
-        (current) =>
-          current.find((candidate) => candidate.comment.id === view.comment.id)?.comment.check
-            .forkThreadId ?? undefined,
-        (fork) => {
-          useRightPanelStore
-            .getState()
-            .openSideChat(threadRef, fork, getClientSettings().linkTileDestination);
-          setOpen(null);
-        },
-      );
-      return;
-    }
-    useRightPanelStore
-      .getState()
-      .openSideChat(threadRef, forkThreadId, getClientSettings().linkTileDestination);
-    close();
-  };
+  const popOut = (view: CommentView) => popOutComment(view, close);
 
   return (
     <>

@@ -1,12 +1,14 @@
 import {
   COMMENT_ANSWER_CLIP_CHARS,
   commentCheckStatus,
+  pendingCommentRebuild,
   type CommentExchange,
   type CommentView,
 } from "@weave/client-runtime/comments";
-import type { ScopedThreadRef } from "@weave/contracts";
+import { commentAuthor, type ScopedThreadRef } from "@weave/contracts";
 import {
   ArrowDownIcon,
+  BotIcon,
   CheckIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
@@ -20,7 +22,7 @@ import {
 import { useState } from "react";
 
 import { cn } from "~/lib/utils";
-import { useCommentCommand } from "~/state/comments";
+import { useCommentCommand, useThreadComments } from "~/state/comments";
 import ChatMarkdown from "../../ChatMarkdown";
 import { RelativeTime } from "../../RelativeTime";
 import { Button } from "../../ui/button";
@@ -80,7 +82,9 @@ function Exchange({
     <div className="flex flex-col gap-2">
       <div className="flex flex-col gap-0.5">
         <div className="flex items-baseline gap-1.5 text-xs">
-          <span className="font-medium text-foreground">You</span>
+          <span className="font-medium text-foreground">
+            {asked.author.kind === "agent" ? "Agent" : "You"}
+          </span>
           {asked.depth === "deep" && asked.kind === "reply" ? (
             <span className="text-muted-foreground">asked to go deeper</span>
           ) : null}
@@ -159,7 +163,7 @@ export function CommentCard({
   view: CommentView;
   threadRef: ScopedThreadRef;
   canOperate: boolean;
-  /** The commented text no longer resolves in the message. */
+  /** The commented text no longer resolves in the message, or the lines in the diff. */
   detached: boolean;
   /** A check revised the answer since this browser last opened the card. */
   updated: boolean;
@@ -174,6 +178,9 @@ export function CommentCard({
   const [reply, setReply] = useState("");
   const [sending, setSending] = useState(false);
   const status = commentCheckStatus(comment);
+  const rebuild = pendingCommentRebuild(useThreadComments(threadRef));
+  const anchor = comment.anchor;
+  const byAgent = commentAuthor(comment).kind === "agent";
   const checking = comment.check.state === "queued" || comment.check.state === "running";
   const resolved = comment.state === "resolved";
   const StatusIcon =
@@ -206,6 +213,26 @@ export function CommentCard({
     >
       <div className="flex items-center gap-1.5">
         <span className="text-xs font-medium text-muted-foreground">#{view.number}</span>
+        {anchor.kind === "diff" ? (
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <span className="min-w-0 truncate font-mono text-2xs text-muted-foreground">
+                  {anchor.start === anchor.end
+                    ? `L${anchor.start}`
+                    : `L${anchor.start} to L${anchor.end}`}
+                </span>
+              }
+            />
+            <TooltipPopup>{`${anchor.path}, ${anchor.side === "old" ? "deleted lines" : "lines"} ${anchor.start} to ${anchor.end}`}</TooltipPopup>
+          </Tooltip>
+        ) : null}
+        {byAgent ? (
+          <span className="flex items-center gap-1 rounded-sm bg-info/12 px-1.5 text-2xs font-medium text-info-foreground">
+            <BotIcon aria-hidden className="size-3" />
+            AI comment
+          </span>
+        ) : null}
         {updated ? (
           <span className="rounded-sm bg-primary/12 px-1.5 text-2xs font-medium text-primary">
             Updated
@@ -253,10 +280,21 @@ export function CommentCard({
         </div>
       </div>
       {detached ? (
-        <div className="flex flex-col gap-0.5 rounded-md bg-muted/60 px-2 py-1.5 text-xs">
-          <span className="font-medium text-muted-foreground">Text changed</span>
-          <span className="line-clamp-3 text-foreground">“{comment.anchor.text}”</span>
-        </div>
+        anchor.kind === "message" ? (
+          <div className="flex flex-col gap-0.5 rounded-md bg-muted/60 px-2 py-1.5 text-xs">
+            <span className="font-medium text-muted-foreground">Text changed</span>
+            <span className="line-clamp-3 text-foreground">“{anchor.text}”</span>
+          </div>
+        ) : (
+          <div className="flex min-w-0 flex-col gap-1 rounded-md bg-muted/60 px-2 py-1.5 text-xs">
+            <span className="font-medium text-muted-foreground">
+              Outdated: these lines changed in {anchor.path}
+            </span>
+            <pre className="max-h-24 overflow-auto font-mono text-2xs whitespace-pre text-foreground">
+              {anchor.lines}
+            </pre>
+          </div>
+        )
       ) : null}
       <div
         // The newest exchange is what the person came back for.
@@ -305,6 +343,35 @@ export function CommentCard({
           </Button>
         ) : null}
       </div>
+      {rebuild !== null ? (
+        <div className="flex min-h-5 items-center gap-1.5 text-xs text-muted-foreground">
+          {rebuild.status === "rebuilding" ? (
+            <>
+              <span
+                className="size-1.5 rounded-full bg-muted-foreground motion-safe:animate-pulse"
+                aria-hidden
+              />
+              <span>Folding {rebuild.absorbing.length} comments into the base</span>
+            </>
+          ) : (
+            <>
+              <CircleAlertIcon aria-hidden className="size-3.5 text-warning" />
+              <span>{rebuild.reason ?? "The comment rebuild failed"}</span>
+              {canOperate ? (
+                <Button
+                  size="micro"
+                  variant="ghost"
+                  className="ml-auto"
+                  onClick={() => void send(threadRef, { type: "comment-base.rebuild.retry" })}
+                >
+                  <RotateCcwIcon />
+                  Retry rebuild
+                </Button>
+              ) : null}
+            </>
+          )}
+        </div>
+      ) : null}
       {canOperate ? (
         <>
           {resolved ? null : (

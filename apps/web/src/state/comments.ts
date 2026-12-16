@@ -9,6 +9,7 @@ import {
   CommandId,
   WS_METHODS,
   type Comment,
+  type CommentAnchor,
   type CommentId,
   type EnvironmentId,
   type MessageCommentAnchor,
@@ -36,6 +37,14 @@ export function useCanComment(environmentId: EnvironmentId | null): boolean {
 const EMPTY_VIEWS: ReadonlyArray<CommentView> = [];
 const EMPTY_THREAD = Atom.make(null);
 
+/** A thread's comments as the server sent them, with its bases. */
+export function useThreadComments(threadRef: ScopedThreadRef | null) {
+  return useAtomValue(
+    threadRef === null ? EMPTY_THREAD : environmentThreadDetails.threadAtom(threadRef),
+    (thread) => thread?.projection.comments,
+  );
+}
+
 /** A thread's comments with their exchanges, in comment order. */
 export function useThreadCommentViews(
   threadRef: ScopedThreadRef | null,
@@ -50,9 +59,10 @@ export function useThreadCommentViews(
 type CommentCommandInput =
   | {
       readonly type: "comment.create";
-      readonly anchor: MessageCommentAnchor;
+      readonly anchor: CommentAnchor;
       readonly text: string;
     }
+  | { readonly type: "comment-base.rebuild.retry" }
   | {
       readonly type: "comment.reply";
       readonly commentId: CommentId;
@@ -90,10 +100,15 @@ export function useWarmComments() {
     void warm({ environmentId: threadRef.environmentId, input: { threadId: threadRef.threadId } });
 }
 
+/** Where a diff comment's card opens: the views that show diffs keep their own cards. */
+export type DiffCommentSurfaceKind = "pull-request-code" | "pull-request-guide" | "diff-panel";
+
 /** The comment card that is open, one at a time across the app. */
 export const openCommentAtom = Atom.make<{
   readonly threadKey: string;
   readonly commentId: CommentId;
+  /** For a diff comment, the view whose card is open. */
+  readonly surface?: DiffCommentSurfaceKind;
 } | null>(null);
 
 /** The new comment being written, anchored to the selection it was started from. */
