@@ -581,7 +581,8 @@ export interface EventFire {
 
 /**
  * The earliest due event, without consuming it: `settleEventFire` does that once dispatch is known.
- * Each attempt counts toward the hourly cap; over the cap, `cappedUntil` says when the next may run.
+ * Each attempt reserves a slot under the hourly cap, `reservation`, until `releaseEventReservation`
+ * gives it back; over the cap, `cappedUntil` says when the next may run.
  */
 export const peekDueEvent = Effect.fn("ScheduledTaskEventTriggers.peekDueEvent")(function* (
   taskId: ScheduledTaskId,
@@ -612,12 +613,13 @@ export const peekDueEvent = Effect.fn("ScheduledTaskEventTriggers.peekDueEvent")
       }>`SELECT subject, event_key, event_json, event_count FROM scheduled_task_event_subjects
         WHERE task_id = ${taskId} AND due_at IS NOT NULL AND due_at <= ${nowIso}
         ORDER BY due_at, subject LIMIT 1`;
-      if (row === undefined) return { fire: null, cappedUntil: null };
+      if (row === undefined) return { fire: null, cappedUntil: null, reservation: null };
       const oldest = fires[fires.length - cap];
       if (fires.length >= cap && oldest !== undefined) {
-        return { fire: null, cappedUntil: isoAfter(oldest.fired_at, HOUR_MS) };
+        return { fire: null, cappedUntil: isoAfter(oldest.fired_at, HOUR_MS), reservation: null };
       }
-      yield* sql`INSERT INTO scheduled_task_event_fires (task_id, fired_at) VALUES (${taskId}, ${nowIso})`;
+      const [reserved] = yield* sql<{ rowid: number }>`INSERT INTO scheduled_task_event_fires
+        (task_id, fired_at) VALUES (${taskId}, ${nowIso}) RETURNING rowid`;
       const event = decodeStoredEvent(row.event_json);
       const posts = event._tag === "Some" ? event.value.posts : undefined;
       const fire: EventFire = {
@@ -628,9 +630,17 @@ export const peekDueEvent = Effect.fn("ScheduledTaskEventTriggers.peekDueEvent")
           ? {}
           : { posts: { keys: posts.map((post) => post.key), count: row.event_count } }),
       };
-      return { fire, cappedUntil: null };
+      return { fire, cappedUntil: null, reservation: reserved?.rowid ?? null };
     }),
   );
+});
+
+/** Gives back the hourly-cap slot `peekDueEvent` reserved for a fire that ran nothing. */
+export const releaseEventReservation = Effect.fn(
+  "ScheduledTaskEventTriggers.releaseEventReservation",
+)(function* (reservation: number) {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`DELETE FROM scheduled_task_event_fires WHERE rowid = ${reservation}`;
 });
 
 /** Posts that arrived while a fire was dispatching stay pending without the ones it listed. */

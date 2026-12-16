@@ -105,7 +105,7 @@ it.effect("delimits record data without changing the stored wording", () =>
 );
 
 it.effect(
-  "asks after compaction for missing instructions only when the thread can propose them",
+  "tells the agent after compaction to follow kept instructions without proposing them",
   () =>
     Effect.gen(function* () {
       const threadId = ThreadId.make("record-compaction-check");
@@ -114,11 +114,9 @@ it.effect(
 
       const empty = (yield* record.compactionRestore(threadId, { check: true })).text;
       expect(empty).toMatch(/^<weave_record_check>\n[\s\S]+\n<\/weave_record_check>$/);
-      expect(empty).toContain("thread_record_add");
-      expect(empty).toContain("reports the record's limit, retire, revise and shorten nothing");
-      expect(empty).toContain("`search`");
-      expect(empty).not.toContain("following `next`");
-      expect(empty).not.toContain("unconfirmed proposals");
+      expect(empty).toContain("propose none of them to the record");
+      expect(empty).toContain("thread brief");
+      expect(empty).not.toContain("thread_record_add");
       expect((yield* record.compactionRestore(threadId, { check: false })).text).toBe("");
 
       yield* record.add({ threadId, entry: draft }, "user");
@@ -134,7 +132,7 @@ it.effect(
     }).pipe(Effect.provide(layer)),
 );
 
-it.effect("tells the agent after compaction not to propose into a full proposal queue", () =>
+it.effect("keeps a full proposal queue's wording out of the compaction restore", () =>
   Effect.gen(function* () {
     const threadId = ThreadId.make("record-compaction-full-queue");
     const record = yield* ThreadRecord.ThreadRecord;
@@ -143,12 +141,7 @@ it.effect("tells the agent after compaction not to propose into a full proposal 
       yield* record.add({ threadId, entry: { ...draft, label: `Proposal ${index}` } }, "agent");
     }
     const restored = (yield* record.compactionRestore(threadId, { check: true })).text;
-    expect(restored).toContain(
-      `already holds its limit of ${THREAD_RECORD_MAX_PROPOSALS} unconfirmed proposals, so do not call \`thread_record_add\``,
-    );
-    // A full queue never asks for an addition.
-    expect(restored).not.toMatch(/Propose it with|reports the record's limit/);
-    // Only the count reaches the model; unconfirmed wording stays out of the restore.
+    expect(restored).toContain("propose none of them to the record");
     expect(restored).not.toMatch(/Proposal \d/);
     expect(restored).not.toContain("Keep the exact wording.");
   }).pipe(Effect.provide(layer)),

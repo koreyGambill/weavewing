@@ -87,7 +87,8 @@ export const prune = Effect.fn("ScheduledTaskRunHistory.prune")(function* (
 });
 
 /**
- * A skipped check-in extends the newest row when that is a skip too, so idle tasks add one row.
+ * A skip extends the newest row when that is a skip with the same trigger, so idle tasks add one
+ * row while skips for different events keep their own.
  * It stamps the task's `last_run_ended_at`, so clients refetch the history.
  */
 export const recordSkip = Effect.fn("ScheduledTaskRunHistory.recordSkip")(function* (input: {
@@ -103,6 +104,7 @@ export const recordSkip = Effect.fn("ScheduledTaskRunHistory.recordSkip")(functi
         SET ended_at = ${input.at}, skip_count = skip_count + 1
         WHERE id = (SELECT id FROM scheduled_task_runs WHERE task_id = ${input.taskId}
           ORDER BY started_at DESC, rowid DESC LIMIT 1) AND status = 'skipped'
+          AND trigger_json = ${encodeTrigger(input.trigger)}
         RETURNING id`;
       yield* sql`UPDATE scheduled_tasks SET last_run_ended_at = ${input.at}
         WHERE task_id = ${input.taskId}`;

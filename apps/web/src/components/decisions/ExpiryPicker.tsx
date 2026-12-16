@@ -21,11 +21,13 @@ type Choice = "keep" | (typeof DECISION_EXPIRY_CHOICES)[number] | "day";
 /**
  * How long something applies: kept as it was, until replaced (or with no end, for an
  * instruction), one of the presets, or through a calendar day the user picks. Reports null while
- * the picked day is missing or already over, so the caller can hold its save.
+ * the picked day is missing or already over, so the caller can hold its save. With `requiresEnd`
+ * it offers no open-ended choice and starts on For a week, which the caller's first expiry matches.
  */
 export function ExpiryPicker({
   original,
   openLabel = DECISION_EXPIRY_LABEL.replaced,
+  requiresEnd = false,
   disabled,
   onChange,
 }: {
@@ -33,11 +35,14 @@ export function ExpiryPicker({
   readonly original: DecisionExpiry | undefined;
   /** The choice with no end date. */
   readonly openLabel?: string;
+  readonly requiresEnd?: boolean;
   readonly disabled?: boolean;
   readonly onChange: (expiry: DecisionExpiry | null) => void;
 }) {
   const keepsDate = original?.kind === "date";
-  const [choice, setChoice] = useState<Choice>(keepsDate ? "keep" : "replaced");
+  const [choice, setChoice] = useState<Choice>(
+    keepsDate ? "keep" : requiresEnd ? "week" : "replaced",
+  );
   const [today] = useState(() => localDay(new Date()));
   const [dayExpiry, setDayExpiry] = useState<DecisionExpiry | null>(null);
   const [day, setDay] = useState(() =>
@@ -45,7 +50,7 @@ export function ExpiryPicker({
   );
   const items: ReadonlyArray<{ readonly value: Choice; readonly label: string }> = [
     ...(keepsDate ? [{ value: "keep" as const, label: "Keep its end date" }] : []),
-    { value: "replaced", label: openLabel },
+    ...(requiresEnd ? [] : [{ value: "replaced" as const, label: openLabel }]),
     ...DECISION_EXPIRY_CHOICES.filter((value) => value !== "replaced").map((value) => ({
       value,
       label: DECISION_EXPIRY_LABEL[value],

@@ -12,7 +12,7 @@ import {
   ThreadRecordError,
   withoutInvisibleCharacters,
 } from "@weave/contracts";
-import { decisionScopeKey } from "@weave/client-runtime/decisions";
+import { decisionExpiryFromChoice, decisionScopeKey } from "@weave/client-runtime/decisions";
 import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
 import { useId, useState } from "react";
@@ -62,8 +62,11 @@ function Refusal({ message }: { readonly message: string | null }) {
   );
 }
 
-/** The user's own decision, in force once added; a scope beyond this thread asks first. */
-export function AddDecisionForm({
+/**
+ * The user's own override: a temporary exception with a scope and an end, in force once added. It
+ * always ends, so it never becomes permanent guidance; a scope beyond this thread asks first.
+ */
+export function AddOverrideForm({
   threadRef,
   scopes,
   onAdded,
@@ -83,7 +86,9 @@ export function AddDecisionForm({
   const scopeChoice = useDecisionScopeChoice(scopes, { kind: "thread" });
   const [text, setText] = useState("");
   const [conditionDraft, setConditionDraft] = useState("");
-  const [expiry, setExpiry] = useState<DecisionExpiry | null>({ kind: "replaced" });
+  const [expiry, setExpiry] = useState<DecisionExpiry | null>(() =>
+    decisionExpiryFromChoice("week", Date.now()),
+  );
   const [busy, setBusy] = useState(false);
   const [refusal, setRefusal] = useState<string | null>(null);
   const conditionId = useId();
@@ -115,9 +120,9 @@ export function AddDecisionForm({
   }
 
   return (
-    <section aria-label="Add decision" className="flex flex-col gap-2 border-b p-2.5 text-xs">
+    <section aria-label="Add override" className="flex flex-col gap-2 border-b p-2.5 text-xs">
       <CardReasonForm
-        label="Decision"
+        label="Override"
         showLabel
         value={text}
         maxLength={1_000}
@@ -128,8 +133,8 @@ export function AddDecisionForm({
           wording === "" ||
           expiry === null
         }
-        placeholder="What agents should do, in your words"
-        submitLabel="Add decision"
+        placeholder="What agents should do differently, and why, in your words"
+        submitLabel="Add override"
         onChange={setText}
         onCancel={onCancel}
         onSave={() => void add()}
@@ -150,9 +155,14 @@ export function AddDecisionForm({
           <dd>
             <DecisionScopeSelect choice={scopeChoice} disabled={!canAuthor || busy} />
           </dd>
-          <dt>Until</dt>
+          <dt>Ends</dt>
           <dd>
-            <ExpiryPicker original={undefined} disabled={!canAuthor || busy} onChange={setExpiry} />
+            <ExpiryPicker
+              original={undefined}
+              requiresEnd
+              disabled={!canAuthor || busy}
+              onChange={setExpiry}
+            />
           </dd>
         </dl>
         <DecisionWidenPrompt choice={scopeChoice} />
