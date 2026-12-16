@@ -324,6 +324,7 @@ it.effect(
         const tail = text.slice(text.lastIndexOf("</weave_decisions>"));
         assert.include(tail, EXCEPTION_TEXT);
         assert.notInclude(tail, DECISION_TEXT);
+        assert.lengthOf(text.split(EXCEPTION_TEXT), 2);
       };
 
       // The first turn after seeding carries the record and decisions, but not the brief.

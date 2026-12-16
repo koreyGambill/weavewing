@@ -35,6 +35,7 @@ import {
   DECISIONS_NONE_IN_FORCE,
   DECISIONS_PROMPT_MAX_BYTES,
   renderDecisions,
+  renderDecisionsBlock,
 } from "./renderDecisions.ts";
 
 const layer = Decisions.layer.pipe(
@@ -1284,6 +1285,51 @@ it("renders dated decisions after every standing decision", () => {
     expect.stringContaining("D-3"),
     expect.stringContaining("D-1"),
   ]);
+});
+
+it("names a temporary decision too long to show, with and without decision_list", () => {
+  const now = "2026-12-09T00:00:00.000Z";
+  const decision = (id: string, text: string, expiry: Decision["expiry"]): Decision => ({
+    id,
+    text,
+    scope: { kind: "thread" },
+    expiry,
+    source: { threadId: ThreadId.make("too-long") },
+    state: "confirmed",
+    createdAt: now,
+    updatedAt: now,
+  });
+  const long = decision("D-1", `Skip the full suite. ${"<step> ".repeat(140)}`, {
+    kind: "date",
+    at: "2026-12-31T00:00:00Z",
+  });
+  const tooLong = decision("D-4", `Skip the lint step. ${"<step> ".repeat(140)}`, {
+    kind: "date",
+    at: "2026-12-31T00:00:00Z",
+  });
+  const fits = decision("D-3", "Pause releases.", { kind: "date", at: "2026-12-31T00:00:00Z" });
+  const standing = decision("D-2", "Run the full suite before landing.", { kind: "replaced" });
+  const size = (text: string) => new TextEncoder().encode(text).byteLength;
+
+  const listed = renderDecisionsBlock([long, standing], { canList: true });
+  expect(listed.shown).toEqual(["D-2"]);
+  expect(size(listed.text)).toBeLessThanOrEqual(DECISIONS_PROMPT_MAX_BYTES);
+  expect(listed.text).toContain(
+    "- D-1 is a temporary decision in force that is too long to show here. It may change a decision or instruction given here; call decision_list to read it before you act on anything it could change.",
+  );
+  expect(listed.text.indexOf("D-2 (")).toBeLessThan(listed.text.indexOf("- D-1 is"));
+
+  const unlisted = renderDecisionsBlock([long, standing], { canList: false });
+  expect(unlisted.shown).toEqual(["D-2"]);
+  expect(unlisted.text).toContain(
+    "you cannot read it here, so tell the user and ask what it says before you act on anything it could change.",
+  );
+  expect(unlisted.text).not.toContain("call decision_list");
+
+  const mixed = renderDecisionsBlock([long, fits, standing, tooLong], { canList: true });
+  expect(mixed.shown).toEqual(["D-2", "D-3"]);
+  expect(mixed.text).toContain("- D-1, D-4 are temporary decisions in force that are too long");
+  expect(size(mixed.text)).toBeLessThanOrEqual(DECISIONS_PROMPT_MAX_BYTES);
 });
 
 it("names a decision's reach in fixed words, never the agent-editable project title", () => {

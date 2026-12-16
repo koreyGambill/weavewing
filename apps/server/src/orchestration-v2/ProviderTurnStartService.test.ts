@@ -1553,6 +1553,7 @@ function makeLocalCommandHarness(input: {
           promptRecord: () =>
             Effect.succeed({
               text: input.threadRecord ?? "",
+              standing: input.threadRecord ?? "",
               exceptions: input.recordExceptions ?? "",
               fingerprint: fingerprintOf(input.threadRecord ?? ""),
               expired: input.recordBefore?.expired ?? "",

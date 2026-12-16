@@ -1848,7 +1848,7 @@ export const buildMessages = (sample: Sample) => {
     // The record itself arrives through the compaction hook, so only its exceptions follow here.
     orderStandingGuidance({
       guidance: "",
-      record: "",
+      record: undefined,
       decisions: renderDecisions(testCase.setup.decisions ?? [], {
         canList: role === "top" && testCase.setup.questions !== undefined,
       }),

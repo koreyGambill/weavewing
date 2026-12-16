@@ -105,7 +105,7 @@ export function estimateRecordEntryTokens(entry: ThreadRecordEntry) {
 }
 
 const TEMPORARY_NOTE =
-  "Temporary entries follow, each in force until its date. Where one conflicts with a standing entry or a decision in force, follow the temporary entry until it ends; the other applies again after.";
+  "Temporary entries follow, each in force until its date and only where it applies. Where one conflicts with a standing entry or a decision in force, follow the temporary entry until it ends; the other applies again after. If the user has since explicitly corrected or withdrawn a temporary entry in this conversation, follow the user's latest word instead.";
 
 /**
  * Entries with an end date are the user's temporary exceptions. They read last, so a standing
@@ -149,19 +149,31 @@ export function renderThreadRecord(
 export const renderRecordExceptions = (entries: ReadonlyArray<ThreadRecordEntry>) =>
   renderThreadRecord(entries.filter((entry) => entry.until !== undefined)).text;
 
+/** The record without its exceptions, for a prompt that carries them after its decisions. */
+export const renderRecordStanding = (entries: ReadonlyArray<ThreadRecordEntry>) =>
+  renderThreadRecord(entries.filter((entry) => entry.until === undefined)).text;
+
 /**
  * The channel guidance, record and decisions a prompt carries, in delivery order. When decisions
- * follow the record, or guidance arrives without it, the record's exceptions are restated last so
- * no standing rule reads as overriding one.
+ * follow the record, or guidance arrives without it, the record's exceptions come last so no
+ * standing rule reads as overriding one; a record sent alongside then leaves them out, so they
+ * reach the model once.
  */
 export function orderStandingGuidance(parts: {
   readonly guidance: string;
-  readonly record: string;
+  readonly record: { readonly text: string; readonly standing: string } | undefined;
   readonly decisions: string;
   readonly exceptions: string;
 }): string {
-  const restate = parts.decisions !== "" || (parts.record === "" && parts.guidance !== "");
-  return [parts.guidance, parts.record, parts.decisions, restate ? parts.exceptions : ""]
+  const record = parts.record?.text ?? "";
+  const restate =
+    parts.exceptions !== "" && (parts.decisions !== "" || (record === "" && parts.guidance !== ""));
+  return [
+    parts.guidance,
+    restate ? (parts.record?.standing ?? "") : record,
+    parts.decisions,
+    restate ? parts.exceptions : "",
+  ]
     .filter((part) => part !== "")
     .join("\n\n");
 }
@@ -218,28 +230,34 @@ export function renderCompactionRestore(
  */
 export function recordToSend(input: {
   readonly text: string;
+  readonly standing: string;
   readonly fingerprint: string;
   readonly expired: string;
   readonly fresh: boolean;
   readonly covered: number | null;
   readonly latest: number;
   readonly delivered: string | null;
-}): { readonly text: string; readonly fingerprint: string } | undefined {
+}): { readonly text: string; readonly standing: string; readonly fingerprint: string } | undefined {
   const { fingerprint } = input;
-  const sent = (...parts: ReadonlyArray<string>) => ({
-    text: parts.filter((part) => part !== "").join("\n\n"),
+  const join = (parts: ReadonlyArray<string>) => parts.filter((part) => part !== "").join("\n\n");
+  // `standing` is the same delivery with the record's exceptions left for later in the prompt.
+  const sent = (withRecord: boolean, ...parts: ReadonlyArray<string>) => ({
+    text: join([withRecord ? input.text : "", ...parts]),
+    standing: join([withRecord ? input.standing : "", ...parts]),
     fingerprint,
   });
   if (input.fresh || (input.covered === null && input.delivered === null)) {
-    return input.text === "" ? undefined : sent(input.text);
+    return input.text === "" ? undefined : sent(true);
   }
   if (input.delivered === null) {
-    return sent(input.text === "" ? THREAD_RECORD_NONE_IN_FORCE : input.text);
+    return input.text === "" ? sent(false, THREAD_RECORD_NONE_IN_FORCE) : sent(true);
   }
   if (input.text === "") {
-    return input.delivered === "" ? undefined : sent(input.expired, THREAD_RECORD_NONE_IN_FORCE);
+    return input.delivered === ""
+      ? undefined
+      : sent(false, input.expired, THREAD_RECORD_NONE_IN_FORCE);
   }
   const reset = input.covered === null || input.latest > input.covered;
-  if (reset || input.delivered !== fingerprint) return sent(input.text, input.expired);
+  if (reset || input.delivered !== fingerprint) return sent(true, input.expired);
   return undefined;
 }
