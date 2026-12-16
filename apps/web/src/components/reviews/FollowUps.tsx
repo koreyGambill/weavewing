@@ -64,6 +64,7 @@ import {
   isBookmarkTodo,
   isOpenBookmarkTodo,
   isSnoozedBookmark,
+  shownThreadMarks,
   bookmarkToggle,
 } from "./bookmarks.logic";
 import { BookmarkNoteEditor } from "./BookmarkNoteEditor";
@@ -573,12 +574,14 @@ export function FollowUpSection({
   const filter = bookmarksSupported ? chosenFilter : "todo";
   if (query.error) return <p role="alert">{query.error}</p>;
   const scoped = threadId !== undefined;
-  const items =
-    query.data?.filter((item) => {
-      if (!isBookmarkTodo(item)) return false;
-      if (scoped) return showDone || item.doneAt === null;
-      return filter === "all" || (filter === "done") === (item.doneAt !== null);
-    }) ?? [];
+  const data = query.data ?? [];
+  const items = scoped
+    ? shownThreadMarks(data, showDone)
+    : data.filter(
+        (item) =>
+          isBookmarkTodo(item) &&
+          (filter === "all" || (filter === "done") === (item.doneAt !== null)),
+      );
   const filterControl =
     scoped || !bookmarksSupported ? null : (
       <ToggleGroup

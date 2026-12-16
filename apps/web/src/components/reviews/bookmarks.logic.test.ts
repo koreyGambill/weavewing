@@ -12,6 +12,7 @@ import {
   findOverlappingBookmark,
   isSnoozedBookmark,
   orderBookmarks,
+  shownThreadMarks,
   bookmarkNoteBlock,
   bookmarkToggle,
 } from "./bookmarks.logic";
@@ -240,5 +241,23 @@ describe("activeMarks", () => {
     expect(activeMarks([snoozed], Date.parse(snoozed.remindAt!)).map((item) => item.id)).toEqual([
       "snoozed",
     ]);
+  });
+
+  it("shows a thread's to-dos in Marks, snoozed included, and done ones only while done are shown", () => {
+    const marks = [
+      mark("open"),
+      mark("snoozed", { remindAt: "2026-03-01T13:00:00.000Z" }),
+      mark("done", { doneAt: "2026-03-01T11:00:00.000Z" }),
+      mark("plain", { todo: false }),
+    ];
+    expect(shownThreadMarks(marks, false).map((item) => item.id)).toEqual(["open", "snoozed"]);
+    expect(shownThreadMarks(marks, true).map((item) => item.id)).toEqual([
+      "open",
+      "snoozed",
+      "done",
+    ]);
+    expect(shownThreadMarks([mark("done", { doneAt: "2026-03-01T11:00:00.000Z" })], false)).toEqual(
+      [],
+    );
   });
 });
