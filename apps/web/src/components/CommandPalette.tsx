@@ -230,7 +230,8 @@ import { useQueuedRunEditTarget } from "./chat/useQueuedRunEdit";
 import { openTrackedAnswersSection } from "./answers/AnswersSection";
 import { openChannels } from "./channels/channelNavigation";
 import { openWaitingView } from "./waiting/threadList/WaitingOnYouRow";
-import { openThreadDecisions, openWaitingTile } from "./questions/openThreadQuestions";
+import { openThreadInstructions } from "./decisions/decisionReveal";
+import { openWaitingTile } from "./questions/openThreadQuestions";
 import { openWaitingList } from "./waiting/threadList/waitingListCommand";
 import { waitingThreadsAtom } from "./waiting/threadList/waitingOnYou";
 import {
@@ -2337,14 +2338,7 @@ function OpenCommandPaletteDialog(props: {
       kind: "action",
       value: "action:questions",
       title: "Open Collaboration on this thread's questions",
-      searchTerms: [
-        "collaboration",
-        "waiting",
-        "questions",
-        "decisions",
-        "answers",
-        "agent questions",
-      ],
+      searchTerms: ["collaboration", "waiting", "questions", "answers", "agent questions"],
       icon: <HourglassIcon className={ITEM_ICON_CLASS} />,
       run: async () => {
         openWaitingTile(scopeThreadRef(activeThread.environmentId, activeThread.id));
@@ -2400,9 +2394,10 @@ function OpenCommandPaletteDialog(props: {
     actionItems.push({
       kind: "action",
       value: "action:decisions",
-      title: "Open Collaboration on decisions",
+      title: "Open this thread's instructions",
       searchTerms: [
-        "collaboration",
+        "context",
+        "instructions",
         "decisions",
         "standing instructions",
         "thread record",
@@ -2415,7 +2410,7 @@ function OpenCommandPaletteDialog(props: {
       ],
       icon: <ScaleIcon className={ITEM_ICON_CLASS} />,
       run: async () => {
-        openThreadDecisions(scopeThreadRef(activeThread.environmentId, activeThread.id));
+        openThreadInstructions(scopeThreadRef(activeThread.environmentId, activeThread.id));
       },
     });
   }
@@ -2448,7 +2443,6 @@ function OpenCommandPaletteDialog(props: {
         "collaboration",
         "waiting",
         "waiting on you",
-        "decisions",
         "questions",
         "tasks",
         "notifications",

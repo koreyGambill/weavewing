@@ -432,14 +432,20 @@ export function AwaitingDecisionCard(props: {
 }
 
 /** A settled decision in one quiet row; it expands to its full wording and condition. */
-function SettledDecisionRow(props: {
+export function SettledDecisionRow(props: {
   readonly decision: Decision;
   /** The decision this card recorded, when `decision` has since replaced it. */
   readonly recordedAs: string | undefined;
+  /**
+   * The title of the thread the decision came from, when another thread recorded it. Such a row
+   * is read-only here; its own thread edits or withdraws it.
+   */
+  readonly inheritedFrom?: string;
   readonly threadRef: ScopedThreadRef;
   readonly onChanged: () => void;
 }) {
   const { decision } = props;
+  const inherited = props.inheritedFrom !== undefined;
   const { environmentId } = props.threadRef;
   const canWithdraw = useAtomValue(decisionsWithdraw.permissionAtom(environmentId));
   const canCorrect = useAtomValue(decisionsCorrect.permissionAtom(environmentId));
@@ -486,6 +492,7 @@ function SettledDecisionRow(props: {
         ? `Replaced by ${decision.replacedBy}`
         : DECISION_STATE_LABEL[decision.state],
     ...(props.recordedAs === undefined ? [] : [`Current version of ${props.recordedAs}`]),
+    ...(inherited ? [`From ${props.inheritedFrom}`] : []),
   ].join(" · ");
   return (
     <View className="mb-3 gap-2 rounded-2xl border border-border bg-card-alt px-3.5 py-2.5">
@@ -517,7 +524,7 @@ function SettledDecisionRow(props: {
             {outcome}
           </Text>
         </Pressable>
-        {decision.state === "confirmed" && canCorrect && editing === null ? (
+        {decision.state === "confirmed" && !inherited && canCorrect && editing === null ? (
           <Button
             label="Edit"
             size="compact"
@@ -533,7 +540,7 @@ function SettledDecisionRow(props: {
             }
           />
         ) : null}
-        {decision.state === "confirmed" && canWithdraw ? (
+        {decision.state === "confirmed" && !inherited && canWithdraw ? (
           <Button
             label="Withdraw"
             size="compact"

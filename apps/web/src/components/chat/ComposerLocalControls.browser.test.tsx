@@ -30,6 +30,7 @@ import { useThreadContextSidebarStore } from "../../threadContextSidebarStore";
 import { useRightPanelStore } from "../../rightPanelStore";
 import { useToolSidebarStore } from "../../toolSidebarStore";
 import { useWaitingToolStore } from "../questions/waitingToolState";
+import { openThreadInstructions } from "../decisions/decisionReveal";
 import type { ThreadGoals } from "../initiative/GoalsStrip";
 import {
   ENVIRONMENT_ID,
@@ -93,7 +94,8 @@ const item = (kind: "question" | "task", ref: string) => ({
   state: "open" as const,
 });
 
-// Here: a question, a task, a decision and a record proposal. Another thread waits on three more.
+// Here: a question, a task, and a decision and a record proposal that stay quiet. Another thread
+// waits on three more.
 const current: FakeThread = {
   ...threadWithHistory("local-current", 1),
   title: "Current thread",
@@ -114,6 +116,12 @@ const busy: FakeThread = {
   },
 };
 const threadRef = scopeThreadRef(ENVIRONMENT_ID, current.id);
+// The current thread with its task done.
+const withoutTasks: NonNullable<FakeThread["shell"]> = {
+  ...current.shell,
+  waitingCounts: { question: 1, task: 0, live: 1, liveQuestions: 1 },
+  waiting: [item("question", "Q1")],
+};
 
 async function mountApp(threadId = current.id) {
   setFakeServerSettings({ waitingCardsEnabled: true });
@@ -133,7 +141,7 @@ async function mountApp(threadId = current.id) {
 
 const questions = () => page.getByRole("button", { name: /^Questions:/ });
 const tasks = () => page.getByRole("button", { name: /^Tasks:/ });
-const decisions = () => page.getByRole("button", { name: /^Decisions:/ });
+const decisions = () => page.getByRole("button", { name: /^Decisions/ });
 const area = (name: string) => page.getByRole("region", { name });
 
 it("updates an open question’s turn age when the next user prompt arrives", async () => {
@@ -178,7 +186,7 @@ it("updates an open question’s turn age when the next user prompt arrives", as
   await expect.element(popup.getByText("This turn")).toBeVisible();
 });
 
-it("counts only this thread's items, one compact button per kind", async () => {
+it("counts only this thread's questions and tasks, leaving decisions and proposals quiet", async () => {
   using _environment = installFakeEnvironment([current, busy]);
   using _decisions = answerRpc(WS_METHODS.decisionsList, () => Effect.succeed(NO_DECISIONS));
   await using _app = await mountApp();
@@ -187,16 +195,14 @@ it("counts only this thread's items, one compact button per kind", async () => {
   await expect.element(questions()).toHaveTextContent("Questions1");
   await expect.element(tasks()).toHaveAccessibleName("Tasks: 1 task");
   await expect.element(tasks()).toHaveTextContent("Tasks1");
-  await expect
-    .element(decisions())
-    .toHaveAccessibleName("Decisions: 1 decision to confirm, 1 record proposal to review");
-  await expect.element(decisions()).toHaveTextContent("Decisions2");
+  // A decision to confirm and a record proposal get no button and no count.
+  await expect.element(decisions()).not.toBeInTheDocument();
+  const row = page.getByRole("group", { name: "This thread's items" });
+  expect(row.getByRole("button").elements()).toHaveLength(2);
   // Nothing from other threads, and no scope to choose.
   await expect.element(page.getByText("All threads")).not.toBeInTheDocument();
   await expect.element(page.getByText("This thread", { exact: true })).not.toBeInTheDocument();
   await expect.element(page.getByRole("button", { name: /^Goals/ })).not.toBeInTheDocument();
-  const row = questions().element().parentElement!;
-  expect(row.contains(tasks().element()) && row.contains(decisions().element())).toBe(true);
 });
 
 it("switches the one open area between kinds without closing it or losing the draft", async () => {
@@ -219,21 +225,12 @@ it("switches the one open area between kinds without closing it or losing the dr
     .element(area("Tasks in this thread").getByRole("button", { name: "T1: Item T1" }))
     .toBeVisible();
   await expect.element(page.getByRole("button", { name: "Q1: Item Q1" })).not.toBeInTheDocument();
-
-  await decisions().click();
-  const decisionArea = area("Decisions in this thread");
-  await expect
-    .element(decisionArea.getByRole("button", { name: "1 decision to confirm in Decisions" }))
-    .toBeVisible();
-  await expect
-    .element(decisionArea.getByRole("button", { name: "1 record proposal to review in Decisions" }))
-    .toBeVisible();
   expect(document.querySelectorAll("[data-composer-local-area]")).toHaveLength(1);
   await expect.element(page.getByTestId("composer-editor")).toHaveTextContent("Keep this draft");
 
   // The selected button closes the area, and Escape closes it back onto its button.
-  await decisions().click();
-  await expect.element(decisionArea).not.toBeInTheDocument();
+  await tasks().click();
+  await expect.element(area("Tasks in this thread")).not.toBeInTheDocument();
   await questions().click();
   await area("Questions in this thread").getByRole("button", { name: "Q1: Item Q1" }).click();
   await userEvent.keyboard("{Escape}");
@@ -250,28 +247,40 @@ it("keeps only the buttons with something to show, and no row once nothing here 
   await using _app = await mountApp();
   await expect.element(tasks()).toBeVisible();
 
-  await emitThreadShell({
-    ...current,
-    shell: { ...current.shell, recordDraftCount: 0, pendingDecisionCount: 0 },
-  });
-  await expect.element(decisions()).not.toBeInTheDocument();
+  await emitThreadShell({ ...current, shell: withoutTasks });
+  await expect.element(tasks()).not.toBeInTheDocument();
   await expect.element(questions()).toBeVisible();
 
-  await emitThreadShell({ ...current, shell: {} });
+  // A decision to confirm and a record proposal alone keep no row.
+  await emitThreadShell({
+    ...current,
+    shell: { pendingDecisionCount: 1, recordDraftCount: 1 },
+  });
   await expect.element(questions()).not.toBeInTheDocument();
   await expect.element(tasks()).not.toBeInTheDocument();
-  expect(document.querySelector("[data-composer-local-controls]")).toBeNull();
+  await vi.waitFor(() =>
+    expect(document.querySelector("[data-composer-local-controls]")).toBeNull(),
+  );
 });
 
-it("opens record proposals in the Decisions panel", async () => {
+it("leaves record proposals to Context's Instructions, keeping the draft", async () => {
   using _environment = installFakeEnvironment([current, busy]);
   using _decisions = answerRpc(WS_METHODS.decisionsList, () => Effect.succeed(NO_DECISIONS));
   await using _app = await mountApp();
-  const panel = page.getByRole("complementary", { name: "Side panel" });
+  act(() => useComposerDraftStore.getState().setPrompt(threadRef, "Keep this draft"));
+  await expect.element(questions()).toBeVisible();
+  await expect.element(decisions()).not.toBeInTheDocument();
 
-  await decisions().click();
-  await page.getByRole("button", { name: "1 record proposal to review in Decisions" }).click();
-  await expect.element(panel.getByRole("group", { name: "Decisions controls" })).toBeVisible();
+  act(() => openThreadInstructions(threadRef));
+  const panel = page.getByRole("complementary", { name: "Side panel" });
+  await expect
+    .element(panel.getByRole("tab", { name: "Instructions" }))
+    .toHaveAttribute("aria-selected", "true");
+  await expect.element(panel.getByRole("group", { name: "Instructions controls" })).toBeVisible();
+  await expect.element(page.getByTestId("composer-editor")).toHaveTextContent("Keep this draft");
+  // Questions and tasks keep their buttons beside the open panel.
+  await expect.element(questions()).toHaveAccessibleName("Questions: 1 question");
+  await expect.element(tasks()).toHaveAccessibleName("Tasks: 1 task");
 });
 
 it("keeps every button on screen and usable in a narrow composer", async () => {
@@ -279,14 +288,14 @@ it("keeps every button on screen and usable in a narrow composer", async () => {
   using _decisions = answerRpc(WS_METHODS.decisionsList, () => Effect.succeed(NO_DECISIONS));
   await using _app = await mountApp();
   await page.viewport(320, 760);
-  for (const button of [questions(), tasks(), decisions()]) {
+  for (const button of [questions(), tasks()]) {
     await expect.element(button).toBeVisible();
     await vi.waitFor(() =>
       expect(button.element().getBoundingClientRect().right).toBeLessThanOrEqual(window.innerWidth),
     );
   }
-  await decisions().click();
-  await expect.element(area("Decisions in this thread")).toBeVisible();
+  await tasks().click();
+  await expect.element(area("Tasks in this thread")).toBeVisible();
 });
 
 const answers = () => page.getByRole("button", { name: /^Answers:/ });
@@ -309,7 +318,8 @@ const mark = (
   ...extra,
 });
 
-// Every kind at once: a question, a ready and an owed answer, a task, and a decision.
+// Every kind at once: a question, a ready and an owed answer, and a task. Its decision and record
+// proposal add no button.
 const everything: FakeThread = {
   ...current,
   shell: {
@@ -344,7 +354,6 @@ it("counts answers ready on Answers alone and lists them apart from questions", 
     "Questions",
     "Answers",
     "Tasks",
-    "Decisions",
   ]);
 
   await questions().click();
@@ -470,15 +479,12 @@ it("keeps a kind closed when its content leaves and comes back", async () => {
   using _decisions = answerRpc(WS_METHODS.decisionsList, () => Effect.succeed(NO_DECISIONS));
   await using _app = await mountApp();
 
-  await decisions().click();
-  await expect.element(area("Decisions in this thread")).toBeVisible();
-  await emitThreadShell({
-    ...current,
-    shell: { ...current.shell, recordDraftCount: 0, pendingDecisionCount: 0 },
-  });
-  await expect.element(decisions()).not.toBeInTheDocument();
+  await tasks().click();
+  await expect.element(area("Tasks in this thread")).toBeVisible();
+  await emitThreadShell({ ...current, shell: withoutTasks });
+  await expect.element(tasks()).not.toBeInTheDocument();
   await emitThreadShell(current);
-  await expect.element(decisions()).toHaveAttribute("aria-expanded", "false");
+  await expect.element(tasks()).toHaveAttribute("aria-expanded", "false");
   expect(document.querySelector("[data-composer-local-area]")).toBeNull();
 });
 
@@ -491,11 +497,11 @@ it("moves focus into each kind's list and closes on Escape from the list or the 
 
     await tasks().click();
     await expect.element(page.getByRole("group", { name: "Tasks" })).toHaveFocus();
-    await decisions().click();
-    await expect.element(page.getByRole("group", { name: "Decisions" })).toHaveFocus();
+    await questions().click();
+    await expect.element(page.getByRole("group", { name: "Questions" })).toHaveFocus();
     await userEvent.keyboard("{Escape}");
-    await expect.element(area("Decisions in this thread")).not.toBeInTheDocument();
-    expect(document.activeElement).toBe(decisions().element());
+    await expect.element(area("Questions in this thread")).not.toBeInTheDocument();
+    expect(document.activeElement).toBe(questions().element());
 
     // Goals sits below the composer and has no list, so opening it from the keyboard hands the
     // area above the composer the keyboard.
@@ -513,13 +519,13 @@ it("moves focus into each kind's list and closes on Escape from the list or the 
   }
 });
 
-it("fits all five buttons on one line in a 390 px window", async () => {
+it("fits all four buttons on one line in a 390 px window", async () => {
   using _environment = installFakeEnvironment([everything, busy], { messageBookmarks: true });
   using _decisions = answerRpc(WS_METHODS.decisionsList, () => Effect.succeed(NO_DECISIONS));
   using _marks = answerRpc(WS_METHODS.messageFollowUpsList, () => Effect.succeed([mark("m1")]));
   await using _app = await mountApp();
   await page.viewport(390, 760);
-  const buttons = [questions(), answers(), tasks(), decisions(), marksButton()];
+  const buttons = [questions(), answers(), tasks(), marksButton()];
   for (const button of buttons) await expect.element(button).toBeVisible();
   await vi.waitFor(() => {
     const rects = buttons.map((button) => button.element().getBoundingClientRect());

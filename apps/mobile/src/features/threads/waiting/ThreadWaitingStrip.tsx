@@ -26,7 +26,6 @@ import { ThreadFollowUpsSheet, useActiveThreadFollowUps } from "../ThreadFollowU
 import { useDismissThenOpenThread } from "../useDismissThenOpenThread";
 import { AnswerArtifact } from "./AnswerArtifact";
 import { TrackedAnswerCard } from "./TrackedAnswerCard";
-import { WaitingDecisions } from "./WaitingDecisions";
 import { WaitingThreadRows } from "./WaitingThreadsSheet";
 import {
   ANSWER_STATE_LABEL,
@@ -60,7 +59,6 @@ const LOCAL_CONTROL_SYMBOL: Record<LocalControlKind, AppSymbolName> = {
   questions: WAITING_KIND_SYMBOL.question,
   answers: ANSWER_SYMBOL,
   tasks: WAITING_KIND_SYMBOL.task,
-  decisions: "checkmark.circle",
   marks: "flag",
 };
 
@@ -75,7 +73,6 @@ const SHEET_TITLE: Record<WaitingSheetView, string> = {
   questions: "Questions",
   answers: "Answers",
   tasks: "Tasks",
-  decisions: "Decisions",
 };
 
 interface WaitingSheetProps {
@@ -108,7 +105,7 @@ interface WaitingSheetProps {
 
 /**
  * One row of controls above the composer for what waits on the user in the current thread
- * alone: its questions, tracked answers, tasks, decisions and open marks, each opening a sheet
+ * alone: its questions, tracked answers, tasks and open marks, each opening a sheet
  * with only that kind. The row clears once nothing waits. `open` shows Collaboration: everything
  * with deferred, owed and history, and other threads waiting on the user.
  */
@@ -128,18 +125,14 @@ function LocalControls(
   },
 ) {
   const shell = useThreadShell(props.threadRef);
-  // Questions, tasks and answers are waiting cards; with cards off only decisions and drafts show.
+  // Questions, tasks and answers are waiting cards; with cards off only marks show.
   const cardsOn = useWaitingCardsEnabled(props.threadRef.environmentId) === true;
   const rows = cardsOn ? withQuestionRows(shell?.waiting, props.questionRows) : undefined;
   const counts = cardsOn ? shell?.waitingCounts : undefined;
   const answerRows = cardsOn ? shell?.waitingAnswers : undefined;
   const marks = useActiveThreadFollowUps(props.threadRef.environmentId, props.threadRef.threadId);
-  const recordDrafts = shell?.recordDraftCount ?? 0;
-  const pendingDecisions = shell?.pendingDecisionCount ?? 0;
   const tabs = localControlTabs({
     summary: waitingSummary(rows, counts),
-    decisions: pendingDecisions,
-    proposals: recordDrafts,
     marks: marks.length,
   });
   const [selected, setSelected] = useState<LocalControlKind | null>(null);
@@ -185,8 +178,6 @@ function LocalControls(
           counts={counts}
           answerRows={answerRows}
           cardsOn={cardsOn}
-          recordDrafts={recordDrafts}
-          pendingDecisions={pendingDecisions}
           onClose={() => {
             setSelected(null);
             if (props.open) props.onOpenChange(false);
@@ -240,8 +231,6 @@ function WaitingSheet(
     readonly counts: WaitingCounts | undefined;
     readonly answerRows: ReadonlyArray<TrackedAnswerWaitingRow> | undefined;
     readonly cardsOn: boolean;
-    readonly recordDrafts: number;
-    readonly pendingDecisions: number;
     readonly onClose: () => void;
   },
 ) {
@@ -358,15 +347,10 @@ function WaitingSheet(
     (view === "all" || view === "answers") && (answers.length > 0 || answersRead.error !== null);
   const empty =
     view === "all"
-      ? groups.length === 0 &&
-        answers.length === 0 &&
-        props.recordDrafts === 0 &&
-        props.pendingDecisions === 0
-      : view === "decisions"
-        ? props.recordDrafts === 0 && props.pendingDecisions === 0
-        : view === "answers"
-          ? answers.length === 0 && answersRead.error === null && !answersRead.isPending
-          : groups.length === 0;
+      ? groups.length === 0 && answers.length === 0
+      : view === "answers"
+        ? answers.length === 0 && answersRead.error === null && !answersRead.isPending
+        : groups.length === 0;
   return (
     <Sheet
       title={hidden ? "Artifact" : title}
@@ -437,13 +421,6 @@ function WaitingSheet(
             })}
           </View>
         ))}
-        {view === "all" || view === "decisions" ? (
-          <WaitingDecisions
-            threadRef={props.threadRef}
-            recordDrafts={props.recordDrafts}
-            pendingDecisions={props.pendingDecisions}
-          />
-        ) : null}
         {showsAnswers ? (
           <View className="gap-1">
             {view === "all" ? (

@@ -124,7 +124,7 @@ vi.mock("../../../state/use-atom-command", async () => {
   };
 });
 
-import { DecisionCard } from "./DecisionCard";
+import { DecisionCard, SettledDecisionRow } from "./DecisionCard";
 
 const threadRef: ScopedThreadRef = {
   environmentId: EnvironmentId.make("env-1"),
@@ -383,4 +383,22 @@ it("stops at a replacement that loops back or is not listed", async () => {
   await render();
   expect(container.textContent).toContain("Replaced by D-9");
   expect(container.textContent).not.toContain("Current version");
+});
+
+it("names another thread's decision in force here and offers neither Edit nor Withdraw on it", async () => {
+  const inherited: Decision = { ...awaiting, state: "confirmed" };
+  await act(async () =>
+    root.render(
+      <SettledDecisionRow
+        decision={inherited}
+        recordedAs={undefined}
+        inheritedFrom="Planning"
+        threadRef={threadRef}
+        onChanged={() => {}}
+      />,
+    ),
+  );
+  expect(container.textContent).toContain("From Planning");
+  expect(() => button("Edit D-3")).toThrow("Missing button");
+  expect(() => button("Withdraw D-3")).toThrow("Missing button");
 });

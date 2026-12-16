@@ -189,43 +189,21 @@ describe("waitingToolLists", () => {
   });
 });
 
-describe("waiting decisions", () => {
-  const deciding = thread("deciding", 3, {
-    pendingDecisionCount: 2,
-    recordDraftCount: 1,
-    waiting: [item("question", "Q1")],
-  });
-  const proposingOff = thread("proposing", 2, {
-    environmentId: OFF_ENV,
-    recordDraftCount: 1,
-    waiting: [item("question", "Q9")],
-  });
-  const archived = thread("archived", 4, { pendingDecisionCount: 5, archivedAt: "2026-01-01" });
+describe("proposed decisions and instructions", () => {
+  // A real shell carries these counts; Collaboration must ignore them.
+  const proposed = { pendingDecisionCount: 2, recordDraftCount: 1 };
+  const deciding = thread("deciding", 3, { ...proposed, waiting: [item("question", "Q1")] });
+  const onlyProposing = thread("proposing", 2, { ...proposed, waiting: [] });
 
-  it("lists each unarchived thread's decisions and proposals, even where waiting cards are off", () => {
-    const lists = waitingToolLists([deciding, proposingOff, archived], [ENV]);
-    expect(lists.decisions).toEqual([
-      expect.objectContaining({ threadKey: "env-a:deciding", decisions: 2, proposals: 1 }),
-      expect.objectContaining({ threadKey: "env-off:proposing", decisions: 0, proposals: 1 }),
-    ]);
+  it("leaves them out of every list, the thread filter and the badge", () => {
+    const lists = waitingToolLists([deciding, onlyProposing], [ENV]);
     expect(refs(lists.questions)).toEqual(["deciding/Q1"]);
-    expect(filterWaitingLists(lists, "env-off:proposing").decisions).toHaveLength(1);
-    expect(waitingFilterThreads(lists).map((entry) => entry.key)).toEqual([
-      "env-a:deciding",
-      "env-off:proposing",
-    ]);
-  });
-
-  it("badges every decision and proposal once beside questions and tasks, and names each part", () => {
-    expect(waitingBadge(waitingToolLists([deciding, proposingOff, archived], [ENV]))).toEqual({
-      count: 5,
-      blocking: true,
-      label: "1 question, 2 decisions to confirm, 2 record proposals to review",
-    });
-    expect(waitingBadge(waitingToolLists([proposingOff], []))).toEqual({
-      count: 1,
+    expect(waitingFilterThreads(lists).map((entry) => entry.key)).toEqual(["env-a:deciding"]);
+    expect(waitingBadge(lists)).toEqual({ count: 1, blocking: true, label: "1 question" });
+    expect(waitingBadge(waitingToolLists([onlyProposing], [ENV]))).toEqual({
+      count: 0,
       blocking: false,
-      label: "1 record proposal to review",
+      label: "",
     });
   });
 });
@@ -236,7 +214,6 @@ describe("snoozed threads", () => {
   const AFTER = "2026-03-01T12:00:01.000Z";
   const awakeThread = thread("awake", 1, {
     waiting: [item("question", "Q1"), item("task", "T1")],
-    pendingDecisionCount: 1,
   });
   const sleeping = thread("sleeping", 2, {
     snoozedUntil: WAKE,
@@ -244,8 +221,6 @@ describe("snoozed threads", () => {
     waitingAnswers: [
       { ref: "A1" as TrackedAnswerWaitingRow["ref"], title: "Ready", state: "answered" },
     ],
-    pendingDecisionCount: 2,
-    recordDraftCount: 1,
   });
 
   it("leaves a snoozed thread's rows out of the badge, its tone and its breakdown", () => {
@@ -254,14 +229,13 @@ describe("snoozed threads", () => {
       BEFORE,
     );
     expect(waitingBadge(awake)).toEqual({
-      count: 3,
+      count: 2,
       blocking: true,
-      label: "1 question, 1 task, 1 decision to confirm",
+      label: "1 question, 1 task",
     });
     expect(refs(snoozed.questions)).toEqual(["sleeping/Q2"]);
     expect(refs(snoozed.deferred)).toEqual(["sleeping/Q3"]);
     expect(refs(snoozed.answers)).toEqual(["sleeping/A1"]);
-    expect(waitingTabCount(snoozed, "decisions")).toBe(3);
     expect(waitingTabCount(awake, "answers")).toBe(0);
   });
 
@@ -272,15 +246,15 @@ describe("snoozed threads", () => {
     expect(waitingFilterThreads(awake)).toEqual([]);
     expect(waitingTabCount(snoozed, "questions")).toBe(1);
     expect(waitingTabCount(snoozed, "tasks")).toBe(1);
-    expect(waitingBadge(snoozed).count).toBe(5);
+    expect(waitingBadge(snoozed).count).toBe(2);
   });
 
   it("returns a thread's rows once its snooze ends", () => {
     const lists = waitingToolLists([awakeThread, sleeping], [ENV]);
     const { awake, snoozed } = splitSnoozedThreads(lists, AFTER);
     expect(awake).toBe(lists);
-    expect(waitingBadge(awake).count).toBe(8);
-    expect(waitingTabCount(snoozed, "decisions")).toBe(0);
+    expect(waitingBadge(awake).count).toBe(4);
+    expect(waitingTabCount(snoozed, "questions")).toBe(0);
   });
 
   it("treats a thread with no snooze time as awake", () => {

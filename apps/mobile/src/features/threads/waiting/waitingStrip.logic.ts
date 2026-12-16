@@ -76,7 +76,7 @@ export function waitingSummary(
 }
 
 /** What the row above the composer can open for the current thread. */
-export type LocalControlKind = "questions" | "answers" | "tasks" | "decisions" | "marks";
+export type LocalControlKind = "questions" | "answers" | "tasks" | "marks";
 
 export interface LocalControlTab {
   readonly kind: LocalControlKind;
@@ -89,9 +89,6 @@ export interface LocalControlTab {
 
 const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
 
-const spokenParts = (parts: ReadonlyArray<string | null>) =>
-  parts.filter((part) => part !== null).join(", ");
-
 /**
  * The controls above the composer, in a fixed order, for what waits on the user in this thread
  * alone. A kind shows only while it holds something to act on, so the row clears once the user
@@ -100,8 +97,6 @@ const spokenParts = (parts: ReadonlyArray<string | null>) =>
  */
 export function localControlTabs(input: {
   readonly summary: WaitingSummary | null;
-  readonly decisions: number;
-  readonly proposals: number;
   /** The thread's open to-do bookmarks not snoozed. */
   readonly marks: number;
 }): ReadonlyArray<LocalControlTab> {
@@ -134,21 +129,6 @@ export function localControlTabs(input: {
       label: "Tasks",
       count: todo,
       spoken: plural(todo, "task", "tasks"),
-    });
-  }
-  if (input.decisions + input.proposals > 0) {
-    tabs.push({
-      kind: "decisions",
-      label: "Decisions",
-      count: input.decisions + input.proposals,
-      spoken: spokenParts([
-        input.decisions > 0
-          ? plural(input.decisions, "decision", "decisions") + " to confirm"
-          : null,
-        input.proposals > 0
-          ? plural(input.proposals, "record proposal", "record proposals") + " to review"
-          : null,
-      ]),
     });
   }
   if (input.marks > 0) {
@@ -223,7 +203,7 @@ export function listedActionableCount(groups: ReturnType<typeof groupWaitingRows
   );
 }
 
-/** A thread row's spoken attention, such as "3 waiting on you: 1 question, 2 decisions". */
+/** A thread row's spoken attention, such as "3 waiting on you: 1 question, 2 tasks". */
 export function waitingBadgeLabel(attention: ThreadWaitingAttention): string | null {
   return attention.total === 0
     ? null
@@ -246,11 +226,9 @@ const ATTENTION_PARTS: ReadonlyArray<{
   { key: "questions", one: "question", many: "questions" },
   { key: "tasks", one: "task", many: "tasks" },
   { key: "answers", one: "answer to read", many: "answers to read" },
-  { key: "decisions", one: "decision", many: "decisions" },
-  { key: "proposals", one: "draft to review", many: "drafts to review" },
 ];
 
-/** What needs the user in words, such as "1 question, 2 decisions". */
+/** What needs the user in words, such as "1 question, 2 tasks". */
 export function waitingAttentionPhrase(attention: ThreadWaitingAttention): string {
   return ATTENTION_PARTS.flatMap(({ key, one, many }) =>
     attention[key] > 0 ? [`${attention[key]} ${attention[key] === 1 ? one : many}`] : [],
@@ -344,7 +322,7 @@ export function waitingThreadRows(
     .map(({ updatedAtMs: _updatedAtMs, ...row }) => row);
 }
 
-const ATTENTION_KEYS = ["questions", "tasks", "answers", "decisions", "proposals"] as const;
+const ATTENTION_KEYS = ["questions", "tasks", "answers"] as const;
 
 export const sameWaitingThreadRows = (
   a: ReadonlyArray<WaitingThreadRow>,

@@ -134,7 +134,7 @@ function CollaborationToggle({ threadRef }: { threadRef: ScopedThreadRef }) {
           ) : null}
         </ComposerControl>
       </TooltipTrigger>
-      <TooltipPopup>Questions, answers, tasks and decisions, with their history</TooltipPopup>
+      <TooltipPopup>Questions, answers and tasks, with their history</TooltipPopup>
     </Tooltip>
   );
 }

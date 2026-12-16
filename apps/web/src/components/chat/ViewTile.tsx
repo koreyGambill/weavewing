@@ -161,6 +161,9 @@ function ViewTileBody({ surface, owner }: { surface: ViewSurface; owner: ScopedT
             onInitiativeChange: (section) =>
               useRightPanelStore.getState().setViewInitiative(owner, surface.id, section),
             onLibraryTabChange: selectTab,
+            ...(surface.contextTab ? { contextTab: surface.contextTab } : {}),
+            onContextTabChange: (next) =>
+              useRightPanelStore.getState().setViewContextTab(owner, surface.id, next),
           })}
         </DeferEnvironmentQueries>
       )}

@@ -287,6 +287,7 @@ export function ThreadHeader(props: {
           projectName={props.projectName}
           computerName={props.computerName}
           parentChat={props.parentChat}
+          savedThread={!props.draft && props.hasSavedThread === true}
           onClose={() => setOpenSheet(null)}
         />
       ) : openSheet === "note" ? (

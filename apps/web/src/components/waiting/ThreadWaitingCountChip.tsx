@@ -14,11 +14,10 @@ import type { LucideIcon } from "lucide-react";
 import type { MouseEvent } from "react";
 
 import { buildThreadRouteParams } from "../../threadRoutes";
-import { openPendingDecisions } from "../decisions/decisionReveal";
 import { openThreadQuestions } from "../questions/openThreadQuestions";
 import { Badge } from "../ui/badge";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
-import { WAITING_KIND_ICON, WaitingAnswerIcon, WaitingDecisionIcon } from "./waitingKindIcon";
+import { WAITING_KIND_ICON, WaitingAnswerIcon } from "./waitingKindIcon";
 import {
   WAITING_KIND_HEADING,
   groupWaitingItems,
@@ -31,13 +30,11 @@ const ATTENTION_ICON: Record<WaitingAttentionKind, LucideIcon> = {
   questions: WAITING_KIND_ICON.question,
   answers: WaitingAnswerIcon,
   tasks: WAITING_KIND_ICON.task,
-  decisions: WaitingDecisionIcon,
 };
 
 /** Opens Collaboration beside the thread on the chosen tab. */
 function openAttention(threadRef: ScopedThreadRef, kind: WaitingAttentionKind) {
-  if (kind === "decisions") openPendingDecisions(threadRef, true);
-  else if (kind === "questions") openThreadQuestions(threadRef, true);
+  if (kind === "questions") openThreadQuestions(threadRef, true);
   else openThreadQuestions(threadRef, true, { tab: kind });
 }
 
@@ -62,7 +59,7 @@ export function ThreadWaitingCountChip({
   threadRef,
 }: {
   readonly attention: ThreadWaitingAttention;
-  /** Absent where waiting cards are off, so only decisions show. */
+  /** Absent where waiting cards are off. */
   readonly counts: WaitingCounts | undefined;
   readonly waiting: ReadonlyArray<WaitingItemSummary> | undefined;
   readonly answers?: ReadonlyArray<TrackedAnswerWaitingRow> | undefined;

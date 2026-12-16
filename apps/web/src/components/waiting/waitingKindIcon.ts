@@ -3,8 +3,6 @@ import {
   ListChecksIcon,
   MessageCircleQuestionIcon,
   MessageSquareReplyIcon,
-  NotebookPenIcon,
-  ScaleIcon,
   type LucideIcon,
 } from "lucide-react";
 
@@ -18,9 +16,3 @@ export const WAITING_KIND_ICON: Record<WaitingItemKind, LucideIcon> = {
 };
 
 export const WaitingAnswerIcon = MessageSquareReplyIcon;
-
-/** The decisions' icon, as their chat cards show it. */
-export const WaitingDecisionIcon = ScaleIcon;
-
-/** Thread-record proposals' icon, as the record's view shows it. */
-export const WaitingProposalIcon = NotebookPenIcon;

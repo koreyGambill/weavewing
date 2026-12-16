@@ -4,7 +4,7 @@ import { useRightPanelStore } from "../../rightPanelStore";
 import { readSelectedThreadRef } from "../../threadContextSidebar";
 import { readSideAreaContext, useToolSidebarStore } from "../../toolSidebarStore";
 import type { WaitingRowTab } from "./waitingTool.logic";
-import { focusWaitingDecisions, focusWaitingThread } from "./waitingToolState";
+import { focusWaitingThread } from "./waitingToolState";
 
 /**
  * Opens Waiting on the thread's first question, or on `row` when the caller names one or only a
@@ -25,18 +25,6 @@ export function openThreadQuestions(
     .getState()
     .dispatch({ type: "show", view: "questions", thread: ref, arriving });
   focusWaitingThread(ref, attachedTo, row);
-}
-
-/**
- * Opens Waiting's Decisions on `ref`, so its review and editing act on that thread. Pass `arriving`
- * when also navigating to `ref`, as for `openThreadQuestions`.
- */
-export function openThreadDecisions(ref: ScopedThreadRef, arriving = false) {
-  const attachedTo = readSelectedThreadRef(arriving ? ref : readSideAreaContext().route);
-  useToolSidebarStore
-    .getState()
-    .dispatch({ type: "show", view: "questions", thread: ref, arriving });
-  focusWaitingDecisions(ref, attachedTo);
 }
 
 /**

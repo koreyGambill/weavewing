@@ -38,12 +38,8 @@ export interface WaitingStripSummary {
   readonly hasQuestions: boolean;
 }
 
-export function decisionCountLabel(count: number): string {
-  return `${count} ${count === 1 ? "decision" : "decisions"} to confirm`;
-}
-
 /** The buttons above the composer: what in the current thread waits on the user to act. */
-export type LocalControlKind = "questions" | "answers" | "tasks" | "decisions" | "marks";
+export type LocalControlKind = "questions" | "answers" | "tasks" | "marks";
 
 /** What the area above the composer can show: a button's kind, or Goals from the row below. */
 export type LocalAreaKind = LocalControlKind | "goals";
@@ -66,8 +62,6 @@ const plural = (count: number, one: string, many: string) => `${count} ${count =
  */
 export function localControlTabs(input: {
   readonly summary: WaitingStripSummary | null;
-  readonly decisions: number;
-  readonly proposals: number;
   /** The thread's open personal to-dos that are not snoozed. */
   readonly marks: number;
 }): ReadonlyArray<LocalControlTab> {
@@ -99,17 +93,6 @@ export function localControlTabs(input: {
       count: todo,
       spoken: plural(todo, "task", "tasks"),
     });
-  if (input.decisions + input.proposals > 0) {
-    tabs.push({
-      kind: "decisions",
-      label: "Decisions",
-      count: input.decisions + input.proposals,
-      spoken: spokenParts([
-        input.decisions > 0 ? decisionCountLabel(input.decisions) : null,
-        input.proposals > 0 ? proposalCountLabel(input.proposals) : null,
-      ]),
-    });
-  }
   if (input.marks > 0)
     tabs.push({
       kind: "marks",
@@ -132,10 +115,6 @@ export function actionableWaitingGroups(
 
 const spokenParts = (parts: ReadonlyArray<string | null>) =>
   parts.filter((part) => part !== null).join(", ") || "nothing waiting on you";
-
-export function proposalCountLabel(count: number): string {
-  return `${count} ${count === 1 ? "record proposal" : "record proposals"} to review`;
-}
 
 export function trackedAnswerCountLabel(count: number, status: "to read" | "owed"): string {
   return `${count} ${count === 1 ? "answer" : "answers"} ${status}`;
@@ -214,7 +193,7 @@ export function groupWaitingItems(
 }
 
 /**
- * A thread row's spoken attention, such as "3 waiting on you: 1 question, 2 decisions to confirm".
+ * A thread row's spoken attention, such as "3 waiting on you: 1 question, 2 tasks".
  * It names every kind the row marks with an icon, in the same order.
  */
 export function waitingAttentionLabel(attention: ThreadWaitingAttention): string {
@@ -222,8 +201,6 @@ export function waitingAttentionLabel(attention: ThreadWaitingAttention): string
     attention.questions > 0 ? plural(attention.questions, "question", "questions") : null,
     attention.answers > 0 ? trackedAnswerCountLabel(attention.answers, "to read") : null,
     attention.tasks > 0 ? plural(attention.tasks, "task", "tasks") : null,
-    attention.decisions > 0 ? decisionCountLabel(attention.decisions) : null,
-    attention.proposals > 0 ? proposalCountLabel(attention.proposals) : null,
   ];
   return `${attention.total} waiting on you: ${spokenParts(parts)}`;
 }

@@ -14,7 +14,6 @@ const ATTENTION_SYMBOL: Record<WaitingAttentionKind, AppSymbolName> = {
   questions: "questionmark.bubble",
   answers: "text.bubble",
   tasks: "list.number",
-  decisions: "checkmark.circle",
 };
 
 /**

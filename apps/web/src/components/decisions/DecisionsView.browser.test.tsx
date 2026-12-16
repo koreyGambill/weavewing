@@ -276,7 +276,7 @@ async function withdrawD12() {
 it("keeps both Add buttons whole in the strip at every panel width", async () => {
   setup(fullOverview());
   await using screen = await render(view("w-[400px]"));
-  const strip = page.getByRole("group", { name: "Decisions controls" });
+  const strip = page.getByRole("group", { name: "Instructions controls" });
   await expect.element(strip).toBeVisible();
   for (let width = 400; width <= 760; width += 20) {
     (screen.container.firstElementChild as HTMLElement).style.width = `${width}px`;
@@ -309,7 +309,7 @@ it("groups In force by reach and names where a received decision came from", asy
     .toBeVisible();
   await expect.element(projectGroup().getByText("(archived)", { exact: false })).toBeVisible();
   await expect.element(page.getByText("2 decisions apply", { exact: false })).toBeVisible();
-  await expect.element(page.getByText("1 awaiting you", { exact: false })).toBeVisible();
+  await expect.element(page.getByText("1 proposed", { exact: false })).toBeVisible();
 });
 
 it("strips invisible characters from a source thread's title and truncates it at 280px", async () => {
@@ -708,7 +708,7 @@ it("says plainly when there is nothing in each view", async () => {
   await using _screen = await render(view());
 
   await expect
-    .element(page.getByText("No decisions apply to this thread yet.", { exact: false }))
+    .element(page.getByText("No instructions apply to this thread yet.", { exact: false }))
     .toBeVisible();
   await page.getByRole("tab", { name: /History/ }).click();
   await expect.element(page.getByText("No decisions yet.", { exact: false })).toBeVisible();
@@ -842,7 +842,7 @@ it("confirms a decision awaiting you from In force, with its scope and end date"
   };
   await using _screen = await render(view());
 
-  const awaiting = page.getByRole("region", { name: "Awaiting you" });
+  const awaiting = page.getByRole("region", { name: "Proposed" });
   const card = awaiting.getByRole("region", { name: "D-24: decision awaiting your confirmation" });
   await expect.element(card.getByRole("combobox", { name: "Applies to" })).toBeVisible();
   await expect.element(card.getByRole("combobox", { name: "Until" })).toBeVisible();
@@ -862,7 +862,7 @@ it("says how many turns ago each awaiting decision was proposed, above its card"
   turnAges.ages = new Map([[turnAgeKey(threadRef, d24.createdAt), 2]]);
   await using _screen = await render(view());
 
-  const awaiting = page.getByRole("region", { name: "Awaiting you" });
+  const awaiting = page.getByRole("region", { name: "Proposed" });
   await expect.element(awaiting.getByText("Proposed 2 turns ago")).toBeVisible();
   await expect
     .element(awaiting.getByRole("region", { name: "D-24: decision awaiting your confirmation" }))

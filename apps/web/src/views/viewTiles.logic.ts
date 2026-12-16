@@ -3,6 +3,7 @@ import { ScopedThreadRef } from "@weave/contracts";
 import * as Schema from "effect/Schema";
 
 import {
+  contextTab,
   DEFAULT_LIBRARY_TAB,
   DEFAULT_WORK_TAB,
   isGlobalViewId,
@@ -112,7 +113,8 @@ function normalizeStoredViewId(id: string): ViewId | null {
 /**
  * A stored view tab, or null when its view no longer exists, its shape is wrong, or every id it
  * could take is in `taken`. A Work tile's id names its tab; a tile stored with a tab its id
- * disagrees with keeps its id, or takes the id for that tab when its own is taken.
+ * disagrees with keeps its id, or takes the id for that tab when its own is taken. A retired view
+ * that became one of Context's tabs reopens as a Context tile on that tab.
  */
 export function restoreViewSurface(
   value: unknown,
@@ -137,16 +139,22 @@ export function restoreViewSurface(
     (candidate) => !taken.has(candidate),
   );
   if (free === undefined) return null;
+  const shownContextTab = view.view === "details" ? contextTab(view.section) : undefined;
   return {
     id: free as ViewSurface["id"],
     kind: "view",
     viewId: view.view,
     ...(threadRef ? { threadRef } : {}),
+    ...(shownContextTab ? { contextTab: shownContextTab } : {}),
   };
 }
 
 /** The stored form uses IDs a build before the view merge can reopen, without a tile's choices. */
-export function persistViewSurface({ initiative: _chosen, ...surface }: ViewSurface) {
+export function persistViewSurface({
+  initiative: _chosen,
+  contextTab: _shown,
+  ...surface
+}: ViewSurface) {
   const tab = viewTileTab(surface);
   const viewId =
     tab === "work-map:workmap" ||
