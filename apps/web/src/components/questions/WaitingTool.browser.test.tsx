@@ -192,6 +192,8 @@ vi.mock(import("./waitingToolState"), async (original) => {
     deferred: [row(here, "Q5", "Log each retry?")],
     answers: [],
     tasks: [],
+    flags: [],
+    settledFlags: [],
   };
   const { appAtomRegistry } = await import("../../rpc/atomRegistry");
   const listsAtom = Atom.make(lists).pipe(Atom.keepAlive);
@@ -204,6 +206,8 @@ vi.mock(import("./waitingToolState"), async (original) => {
       deferred: snooze(lists.deferred),
       answers: snooze(lists.answers),
       tasks: snooze(lists.tasks),
+      flags: snooze(lists.flags),
+      settledFlags: snooze(lists.settledFlags),
     });
   };
   return { ...actual, waitingToolListsAtom: listsAtom };

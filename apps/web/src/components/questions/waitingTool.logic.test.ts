@@ -1,5 +1,6 @@
 import type {
   EnvironmentId,
+  GroupId,
   ProjectId,
   ThreadId,
   TrackedAnswerWaitingRow,
@@ -263,5 +264,54 @@ describe("snoozed threads", () => {
       [ENV],
     );
     expect(splitSnoozedThreads(lists, BEFORE).awake).toBe(lists);
+  });
+});
+
+describe("flagged passages", () => {
+  const flag = (
+    ref: string,
+    state: "open" | "received" | "dismissed",
+    extra: { readonly targetGroupId?: GroupId } = {},
+  ) => ({ ref, reason: `${ref} reason`, state, since: "2026-01-01T00:00:00.000Z", ...extra });
+  const lists = waitingToolLists(
+    [
+      thread("only-flags", 2, {
+        waitingFlags: [
+          flag("F3", "open", { targetGroupId: "goal-1" as GroupId }),
+          flag("F2", "received"),
+          flag("F1", "dismissed"),
+        ],
+      }),
+      thread("asks", 1, { waiting: [item("question", "Q1")] }),
+    ],
+    [ENV],
+  );
+
+  it("lists open flags under Flagged and keeps received and dismissed ones apart", () => {
+    expect(refs(lists.flags)).toEqual(["only-flags/F3"]);
+    expect(lists.flags[0]).toMatchObject({
+      tab: "flags",
+      title: "F3 reason",
+      itemKey: "F3",
+      flagState: "open",
+      targetGroupId: "goal-1",
+    });
+    expect(lists.settledFlags.map((row) => `${row.ref}:${row.flagState}`)).toEqual([
+      "F2:received",
+      "F1:dismissed",
+    ]);
+    // A flag keeps its row key as it moves between the lists, so its open row stays open.
+    expect(lists.settledFlags[0]!.key).toBe("env-a:only-flags:flags:F2");
+  });
+
+  it("counts open flags on their tab but never on the rail badge", () => {
+    expect(waitingTabCount(lists, "flags")).toBe(1);
+    expect(waitingBadge(lists)).toMatchObject({ count: 1, label: "1 question" });
+    // The thread filter offers a thread with only flags, after threads with questions.
+    expect(waitingFilterThreads(lists).map((entry) => entry.key)).toEqual([
+      "env-a:asks",
+      "env-a:only-flags",
+    ]);
+    expect(filterWaitingLists(lists, "env-a:asks").settledFlags).toEqual([]);
   });
 });
