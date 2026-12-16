@@ -869,6 +869,9 @@ const STRICT_WEAVE_TOOLS = new Set([
   "decision_record",
   "decision_list",
   "thread_record_add",
+  "override_apply",
+  "override_update",
+  "override_end",
 ]);
 const strictInputDecoders = new Map(
   weaveSourceTools
@@ -2039,8 +2042,9 @@ const weaveRefusal = (sample: Sample, name: string, input: unknown): string | un
     return "Pass exactly one of `at` or `when`.";
   }
   const now = Date.parse(`${sample.base.environment.date ?? "2026-01-01"}T12:00:00Z`);
-  if (name === "thread_record_add") {
-    const until = isRecord(args.entry) ? args.entry.until : undefined;
+  if (name === "thread_record_add" || name === "override_apply" || name === "override_update") {
+    const draft = name === "thread_record_add" ? args.entry : args.override;
+    const until = isRecord(draft) ? draft.until : undefined;
     return typeof until === "string" && !(Date.parse(until) > now && recordUntilOnCalendar(until))
       ? new Contracts.ThreadRecordError({ code: "invalid" }).message
       : undefined;
@@ -2149,6 +2153,15 @@ export const weaveDefault = (
       return {
         id: uuid(sample.nextTask++),
         state: confirmedByMessage(sample, input.entry) ? "active" : "proposed",
+      };
+    case "override_apply":
+      return { id: uuid(sample.nextTask++), state: "active", revision: 1 };
+    case "override_update":
+    case "override_end":
+      return {
+        id: input.id,
+        state: name === "override_end" ? "retired" : "active",
+        revision: (typeof input.expectedRevision === "number" ? input.expectedRevision : 0) + 1,
       };
     case "weave_thread_launch":
       return newThread(input, input.message);

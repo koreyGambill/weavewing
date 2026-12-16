@@ -4,6 +4,7 @@ import {
   ProviderThreadId,
   ThreadId,
   ThreadRecordEntry,
+  ThreadRecordOverrideApplyInput,
   ThreadRecordPage,
   type ThreadRecordDraft,
 } from "@weave/contracts";
@@ -68,6 +69,12 @@ const encodePage = Schema.encodeEffect(Schema.fromJsonString(ThreadRecordPage));
 const decodeOlderPage = Schema.decodeEffect(Schema.fromJsonString(OlderPage));
 
 const ids = (entries: ReadonlyArray<ThreadRecordEntry>) => entries.map(({ id }) => id);
+
+// Entries as clients built before override changes decode them.
+const { overrideChange: _change, ...entryFieldsBeforeOverrides } = ThreadRecordEntry.fields;
+const decodeOlderEntries = Schema.decodeEffect(
+  Schema.fromJsonString(Schema.Array(Schema.Struct(entryFieldsBeforeOverrides))),
+);
 
 it.effect("decodes scoped and withdrawn entries with the entry schema of older clients", () =>
   Effect.gen(function* () {
@@ -1026,5 +1033,292 @@ it.effect("follows each fork copy to its own parent across fork chains", () =>
     const later = yield* fork(hidden.b, "chain-hidden-c", "chain-hidden");
     expect((yield* record.read({ threadId: later })).entries).toEqual([]);
     expect(yield* texts(later)).toEqual([draft.text]);
+  }).pipe(Effect.provide(layer)),
+);
+
+const override = (until: string, label = "Skip the full gate") => ({
+  label,
+  appliesTo: "Landing this batch",
+  text: "Land on the focused proof alone; run the full gate once the batch is in.",
+  until,
+});
+
+const later = Effect.map(DateTime.now, (now) => DateTime.formatIso(DateTime.add(now, { days: 3 })));
+
+it.effect("applies an agent's override at once for its own thread or project, never wider", () =>
+  Effect.gen(function* () {
+    const record = yield* ThreadRecord.ThreadRecord;
+    const lead = yield* createThread("override-lead");
+    const sibling = yield* createThread("override-sibling");
+    const elsewhere = yield* createThread("override-elsewhere", "project-b");
+    const until = yield* later;
+
+    const here = yield* record.applyOverride({
+      threadId: lead,
+      override: override(until),
+      reason: "The gate is broken on main.",
+    });
+    const project = yield* record.applyOverride({
+      threadId: lead,
+      override: override(until, "Pause releases"),
+      scope: "project",
+      reason: "Coordinating the batch.",
+    });
+
+    expect(here).toMatchObject({
+      threadId: lead,
+      kind: "decision",
+      state: "active",
+      author: "agent",
+      revision: 1,
+      until,
+      overrideChange: { action: "applied", reason: "The gate is broken on main." },
+    });
+    expect(here.scope).toBeUndefined();
+    expect(project.scope).toEqual(projectScope("project-a"));
+    expect(ids((yield* record.overview(lead)).inForce)).toEqual([here.id, project.id]);
+    expect(ids((yield* record.overview(sibling)).inForce)).toEqual([project.id]);
+    expect((yield* record.overview(elsewhere)).inForce).toEqual([]);
+    expect((yield* record.preview(lead)).text).toContain("| Applied by an agent");
+
+    const decodeApply = Schema.decodeUnknownEffect(ThreadRecordOverrideApplyInput);
+    const base = { threadId: lead, override: override(until), reason: "Why" };
+    expect((yield* decodeApply({ ...base, scope: "everywhere" }).pipe(Effect.flip))._tag).toBe(
+      "SchemaError",
+    );
+    const { until: _until, ...permanent } = override(until);
+    expect((yield* decodeApply({ ...base, override: permanent }).pipe(Effect.flip))._tag).toBe(
+      "SchemaError",
+    );
+    const past = DateTime.formatIso(DateTime.subtract(yield* DateTime.now, { minutes: 1 }));
+    const lapsed = yield* record
+      .applyOverride({ ...base, override: override(past) })
+      .pipe(Effect.flip);
+    expect(lapsed.code).toBe("invalid");
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("returns the first override on a retry and refuses an id reused for another", () =>
+  Effect.gen(function* () {
+    const record = yield* ThreadRecord.ThreadRecord;
+    const threadId = yield* createThread("override-retry");
+    const until = yield* later;
+    const id = "7d1f8f43-1c1e-4bb8-9f43-6d9c1b7f6a10";
+    const input = { threadId, id, override: override(until), reason: "Why" };
+
+    const first = yield* record.applyOverride(input);
+    expect(yield* record.applyOverride(input)).toEqual(first);
+    const reused = yield* record
+      .applyOverride({ ...input, override: override(until, "Other") })
+      .pipe(Effect.flip);
+    expect(reused.code).toBe("conflict");
+    const { id: _id, ...withoutId } = input;
+    expect(yield* record.applyOverride(withoutId)).toEqual(first);
+    expect((yield* record.overview(threadId)).inForce).toHaveLength(1);
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("lets an agent update and end only its own thread's overrides in force", () =>
+  Effect.gen(function* () {
+    const record = yield* ThreadRecord.ThreadRecord;
+    const threadId = yield* createThread("override-edit");
+    const other = yield* createThread("override-edit-other");
+    const until = yield* later;
+    const applied = yield* record.applyOverride({
+      threadId,
+      override: override(until),
+      scope: "project",
+      reason: "Why",
+    });
+    const changed = { ...override(until), text: "Run only the focused tests." };
+
+    const stale = yield* record
+      .updateOverride({
+        threadId,
+        id: applied.id,
+        expectedRevision: 2,
+        override: changed,
+        reason: "Narrower",
+      })
+      .pipe(Effect.flip);
+    const updated = yield* record.updateOverride({
+      threadId,
+      id: applied.id,
+      expectedRevision: 1,
+      override: changed,
+      reason: "Narrower",
+    });
+    const fromOtherThread = yield* record
+      .endOverride({ threadId: other, id: applied.id, expectedRevision: 2, reason: "Done" })
+      .pipe(Effect.flip);
+    const viaRecordTool = yield* record
+      .retire({ threadId, id: applied.id, expectedRevision: 2 }, "agent")
+      .pipe(Effect.flip);
+    const ended = yield* record.endOverride({
+      threadId,
+      id: applied.id,
+      expectedRevision: 2,
+      reason: "The batch landed.",
+    });
+    const endedAgain = yield* record
+      .endOverride({ threadId, id: applied.id, expectedRevision: 3, reason: "Again" })
+      .pipe(Effect.flip);
+
+    const standing = yield* record.add({ threadId, entry: draft }, "user");
+    const permanent = yield* record
+      .endOverride({ threadId, id: standing.id, expectedRevision: 1, reason: "Why" })
+      .pipe(Effect.flip);
+    const soon = DateTime.formatIso(DateTime.add(yield* DateTime.now, { seconds: 1 }));
+    const lapsing = yield* record.applyOverride({
+      threadId,
+      override: override(soon, "Short"),
+      reason: "Why",
+    });
+    yield* TestClock.adjust("1 second");
+    const lapsed = yield* record
+      .updateOverride({
+        threadId,
+        id: lapsing.id,
+        expectedRevision: 1,
+        override: override(until, "Short"),
+        reason: "Extend",
+      })
+      .pipe(Effect.flip);
+
+    expect(stale.code).toBe("conflict");
+    expect(updated).toMatchObject({
+      revision: 2,
+      author: "agent",
+      text: changed.text,
+      scope: projectScope("project-a"),
+      overrideChange: { action: "updated", reason: "Narrower" },
+    });
+    expect(fromOtherThread.code).toBe("not_found");
+    expect(viaRecordTool.code).toBe("permission");
+    expect(ended).toMatchObject({
+      revision: 3,
+      state: "retired",
+      retiredAs: "withdrawn",
+      overrideChange: { action: "ended", reason: "The batch landed." },
+    });
+    expect(endedAgain.code).toBe("permission");
+    expect(permanent.code).toBe("permission");
+    expect(lapsed.code).toBe("permission");
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("lists agent override changes where they reach, with safe undo through the user", () =>
+  Effect.gen(function* () {
+    const record = yield* ThreadRecord.ThreadRecord;
+    const lead = yield* createThread("activity-lead");
+    const sibling = yield* createThread("activity-sibling");
+    const elsewhere = yield* createThread("activity-elsewhere", "project-b");
+    const until = yield* later;
+    const shared = yield* record.applyOverride({
+      threadId: lead,
+      override: override(until),
+      scope: "project",
+      reason: "Batch",
+    });
+    const own = yield* record.applyOverride({
+      threadId: lead,
+      override: override(until, "Private"),
+      reason: "Only here",
+    });
+    const updated = yield* record.updateOverride({
+      threadId: lead,
+      id: shared.id,
+      expectedRevision: 1,
+      override: { ...override(until), text: "Narrower." },
+      reason: "Narrower",
+    });
+    const ended = yield* record.endOverride({
+      threadId: lead,
+      id: own.id,
+      expectedRevision: 1,
+      reason: "Done",
+    });
+    // A proposal an agent edits is no override change.
+    yield* record.add({ threadId: lead, entry: { ...draft, label: "Idea" } }, "agent");
+
+    const page = yield* record.activity({ threadId: lead });
+    expect(page.next).toBeNull();
+    expect(
+      page.items.map(({ entry, before, current }) => [
+        entry.id,
+        entry.overrideChange?.action,
+        before?.revision,
+        current.revision,
+      ]),
+    ).toEqual([
+      [own.id, "ended", 1, 2],
+      [shared.id, "updated", 1, 2],
+      [own.id, "applied", undefined, 2],
+      [shared.id, "applied", undefined, 2],
+    ]);
+    expect(page.items[1]?.before?.text).toBe(shared.text);
+    expect(
+      (yield* record.activity({ threadId: sibling })).items.map(({ entry }) => entry.id),
+    ).toEqual([shared.id, shared.id]);
+    expect((yield* record.activity({ threadId: elsewhere })).items).toEqual([]);
+
+    // Undo: put the ended one back, and revise the updated one to what it replaced.
+    const restored = yield* record.restore(
+      { threadId: lead, id: own.id, expectedRevision: ended.revision },
+      "user",
+    );
+    const reverted = yield* record.revise(
+      {
+        threadId: lead,
+        id: shared.id,
+        expectedRevision: updated.revision,
+        entry: { ...draft, kind: "decision", ...override(until) },
+      },
+      "user",
+    );
+    const staleUndo = yield* record
+      .restore({ threadId: lead, id: own.id, expectedRevision: ended.revision }, "user")
+      .pipe(Effect.flip);
+    expect(restored).toMatchObject({ state: "active", author: "user" });
+    expect(restored.overrideChange).toBeUndefined();
+    expect(reverted.overrideChange).toBeUndefined();
+    expect(staleUndo.code).toBe("conflict");
+    const after = yield* record.activity({ threadId: lead });
+    expect(after.items.map(({ current }) => current.revision)).toEqual([3, 3, 3, 3]);
+
+    // Narrowed back to its own thread, the shared override's history leaves the sibling.
+    yield* record.rescope(
+      { threadId: lead, id: shared.id, expectedRevision: 3, scope: { kind: "thread" } },
+      "user",
+    );
+    expect((yield* record.activity({ threadId: sibling })).items).toEqual([]);
+
+    // Clients built before override changes still decode the entries.
+    const older = yield* decodeOlderEntries(JSON.stringify(page.items.map(({ entry }) => entry)));
+    expect(older).toHaveLength(4);
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("tells other conversations an agent ended an override they were given", () =>
+  Effect.gen(function* () {
+    const record = yield* ThreadRecord.ThreadRecord;
+    const lead = yield* createThread("notice-lead");
+    const sibling = yield* createThread("notice-sibling");
+    const applied = yield* record.applyOverride({
+      threadId: lead,
+      override: override(yield* later),
+      scope: "project",
+      reason: "Batch",
+    });
+    const given = (yield* record.promptRecord(sibling, null)).fingerprint;
+    yield* record.endOverride({
+      threadId: lead,
+      id: applied.id,
+      expectedRevision: 1,
+      reason: "Done",
+    });
+    const next = yield* record.promptRecord(sibling, given);
+    expect(next.ended).toContain("The user or an agent withdrew");
+    expect(next.ended).toContain(applied.label);
   }).pipe(Effect.provide(layer)),
 );

@@ -49,6 +49,7 @@ describe("RPC authorization scopes", () => {
       WS_METHODS.threadWorkspaceGet,
       WS_METHODS.threadRecordRead,
       WS_METHODS.threadRecordPreview,
+      WS_METHODS.threadRecordActivity,
       WS_METHODS.decisionsList,
       WS_METHODS.decisionsOverview,
       WS_METHODS.decisionsHistory,

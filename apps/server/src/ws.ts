@@ -763,7 +763,13 @@ const ServerWsRpcGroup = WsRpcGroup.middleware(RpcInstrumentation);
 // crosses TypeScript's instantiation limit and the layer's requirements degrade to
 // `any`, so the handlers are registered as two disjoint, smaller groups.
 type ServerWsRpc = RpcGroup.Rpcs<typeof ServerWsRpcGroup>;
-const SPLIT_WS_RPC_PREFIXES = ["server", "pullRequests", "provider", "orchestration"] as const;
+const SPLIT_WS_RPC_PREFIXES = [
+  "server",
+  "pullRequests",
+  "provider",
+  "orchestration",
+  "threadRecord",
+] as const;
 type SplitWsRpc = Extract<
   ServerWsRpc,
   { readonly _tag: `${(typeof SPLIT_WS_RPC_PREFIXES)[number]}.${string}` }
@@ -3305,6 +3311,7 @@ export const layerWsRpc = (
         [WS_METHODS.threadRecordPreview]: ({ threadId }) => threadRecord.preview(threadId),
         [WS_METHODS.threadRecordRestore]: (input) => threadRecord.restore(input, "user"),
         [WS_METHODS.threadRecordRescope]: (input) => threadRecord.rescope(input, "user"),
+        [WS_METHODS.threadRecordActivity]: (input) => threadRecord.activity(input),
         [WS_METHODS.decisionsList]: (input) => decisions.list(input),
         [WS_METHODS.decisionsConfirm]: (input) => decisions.confirm(input),
         [WS_METHODS.decisionsCorrect]: (input) => decisions.correct(input),

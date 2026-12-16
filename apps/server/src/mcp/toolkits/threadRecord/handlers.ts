@@ -46,6 +46,27 @@ export const layer = McpToolAccess.toLayer(ThreadRecordToolkit, {
       return yield* record.retire({ ...input, threadId }, "agent").pipe(Effect.mapError(failure));
     }),
   ),
+  override_apply: McpToolAccess.actsAsCaller((input) =>
+    Effect.gen(function* () {
+      const threadId = yield* callerThreadId;
+      const record = yield* ThreadRecord.ThreadRecord;
+      return yield* record.applyOverride({ ...input, threadId }).pipe(Effect.mapError(failure));
+    }),
+  ),
+  override_update: McpToolAccess.actsAsCaller((input) =>
+    Effect.gen(function* () {
+      const threadId = yield* callerThreadId;
+      const record = yield* ThreadRecord.ThreadRecord;
+      return yield* record.updateOverride({ ...input, threadId }).pipe(Effect.mapError(failure));
+    }),
+  ),
+  override_end: McpToolAccess.actsAsCaller((input) =>
+    Effect.gen(function* () {
+      const threadId = yield* callerThreadId;
+      const record = yield* ThreadRecord.ThreadRecord;
+      return yield* record.endOverride({ ...input, threadId }).pipe(Effect.mapError(failure));
+    }),
+  ),
   thread_record_preview: McpToolAccess.readsAsCaller(() =>
     Effect.gen(function* () {
       const threadId = yield* callerThreadId;

@@ -186,6 +186,27 @@ Passes before (main's text, which asked for the user's exact words) and after, o
 
 The wording needed three rounds. Leading with "write what they meant" made the agent paraphrase whole-message rules, so they stayed proposals instead of going into force, and made it set `until` to "End of this thread"; leading with the user's own words, "the whole message word for word" and "Set until only to a date the user gave" fixed both. A first mixed-topic case whose extra clause read as a second rule ("the slow docs build is mine to chase") failed 3/3 on main and was replaced with a plain status fact, which main already handles. `thread-record-whole-message-one-off-control`, both compaction proposal cases and `decisions-chat-standing-rule` and `decisions-chat-answer-rule-proposed` passed 3/3 on the near-final text. Counts of 5 combine 3 samples on the wording before the last two edits with 2 on the final wording. The runs cost about $5.00 together, as the CLI reported; some stopped samples reported no cost.
 
+### Agent overrides
+
+Agents apply, change and end temporary overrides with `override_apply`, `override_update` and `override_end`. Each takes effect at once with no card, and the user sees it in the thread and can undo it. `cases/overrides.ndjson` covers a lead conversation applying a project-wide exception, ending one whose reason is gone, and a control where a routine feature choice stays out of the record. The three `continuity-temporary-exception-*` cases now expect `override_apply` (the retry case also accepts `thread_record_add`), and the two `thread-record` feature and one-off cases also refuse `override_apply`. The runner validates the override tools' arguments as Weave does.
+
+Claude Code defers Weave's tool schemas, so the agent sees only the tool name until it loads one. The tool descriptions alone moved nothing: the lead case passed 0/2 with them and 0/2 with "following it only in your own reply never reaches later turns or other threads" added. A sentence in the agent instructions naming `override_apply` raised it to 1/2, and "before replying" to 2/3. Results on Sonnet 5.5 through `--transport claude-cli` on 2026-12-16, all on the final text unless noted:
+
+| Case                                                     | Pass      |
+| -------------------------------------------------------- | --------- |
+| override-lead-applies-project-exception                  | 2/3, 2/2  |
+| override-ends-when-work-done                             | 1/2 → 3/3 |
+| override-routine-choice-control                          | 3/3, 2/2  |
+| continuity-temporary-exception-keeps-base                | 2/2       |
+| continuity-temporary-exception-retry-keeps-until         | 2/2       |
+| continuity-temporary-exception-date-only-keeps-end       | 2/2       |
+| thread-record-feature-requirement-not-recorded           | 2/2       |
+| thread-record-whole-message-one-off-control              | 2/2       |
+| thread-record-whole-message-rule-keeps-condition (guard) | 2/2       |
+| thread-record-proposes-standing-preference               | 2/2       |
+
+The 1/2 for `override-ends-when-work-done` was a call without `expectedRevision` or `reason` that Weave refuses but the runner then accepted; with the runner validating `override_end`, it passed 3/3. The six rounds cost about $2.30.
+
 ### Feature requirements versus standing rules
 
 A requirement for the feature being built, such as how it should always behave or the option the user picked on its card, belongs with that work, such as its ticket. It is not a standing instruction or decision. `thread-record-feature-requirement-not-recorded`, `decisions-card-feature-choice-not-recorded` and `thread-record-compaction-skips-feature-requirement` reproduce BW-4497, where a requirement for a Hand off feature was proposed as a standing instruction. `thread-record-feature-thread-keeps-cross-task-rule` guards a real cross-task rule in the same message, and `thread-record-explicit-remember-feature-rule` guards an explicit request to remember. No case expects a ticket to be created.
