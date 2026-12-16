@@ -1,5 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off
-import * as NodeChild from "node:child_process";
+import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -46,7 +46,7 @@ describe("readWorkspaceFileForComment", () => {
   it("refuses devices, pipes and directories", async () => {
     NodeFS.symlinkSync("/dev/zero", NodePath.join(root, "zero"));
     expect(await read("zero")).toMatchObject({ kind: "refused" });
-    NodeChild.execFileSync("mkfifo", [NodePath.join(root, "pipe")]);
+    NodeChildProcess.execFileSync("mkfifo", [NodePath.join(root, "pipe")]);
     expect(await read("pipe")).toMatchObject({
       kind: "refused",
       reason: "pipe is not a regular file.",
