@@ -144,7 +144,7 @@ collapsed on this device. A part loads when you scroll to it. Open the
 panel by clicking a view on the right edge of the window. Click that icon again to
 close the panel, or click another icon to switch views. The strip takes a small
 amount of space beside the tiles. **Toggle side panel** in the title bar or command
-palette hides the strip and closes any open view. Press `Cmd+Alt+Shift+B` on macOS
+palette hides the strip and closes any open view. Press `Cmd+Shift+B` on macOS
 or `Ctrl+Alt+Shift+B` on Windows and Linux to do the same. Toggle it again to show
 the strip. On narrow screens the toggle opens the panel directly, with a view
 picker in its header.
@@ -710,8 +710,8 @@ scripts, manage Git, or work with thread automations. Open **Changes** from the
 thread title menu, or select the line counts beside the branch when there are
 changes.
 
-**Open Context** under the composer, or `Cmd+Shift+B` on macOS and
-`Ctrl+Shift+B` on Windows and Linux, shows the thread's **Context** in the side panel.
+**Open Context** under the composer shows the thread's **Context** in the side panel.
+On Windows and Linux, `Ctrl+Shift+B` also opens Context.
 **Tools** and **Automations** sit in the same row; Automations counts the active
 automations that reach the thread. When the row is too narrow, wakes, the pull request
 and branch move into the thread menu (**⋯**) first, then Automations, then Tools; the
