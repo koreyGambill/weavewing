@@ -231,7 +231,13 @@ const sideChatShellsAtomFamily = Atom.family((key: string) => {
   let previous: ReadonlyArray<OrchestrationV2ThreadShell> = [];
   return Atom.make((get) => {
     const next = get(environmentThreadShells.environmentThreadsAtom(parent.environmentId))
-      .filter((shell) => shell.lineage.sideChat && shell.lineage.parentThreadId === parent.threadId)
+      .filter(
+        (shell) =>
+          shell.lineage.sideChat &&
+          shell.lineage.parentThreadId === parent.threadId &&
+          // A comment's check opens from its card, not as a branch of the conversation.
+          shell.lineage.comment === undefined,
+      )
       .map(
         (shell) =>
           get(

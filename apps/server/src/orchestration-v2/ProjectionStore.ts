@@ -7486,6 +7486,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                 AND anchor.run_id = json_extract(child.payload_json, '$.forkedFrom.runId')
               WHERE json_extract(child.payload_json, '$.lineage.sideChat') = 1
                 AND json_extract(child.payload_json, '$.lineage.contextArchive') IS NULL
+                -- A comment's check stays out of the conversation unless the person brings it in.
+                AND json_extract(child.payload_json, '$.lineage.comment') IS NULL
                 AND (parent.rewind_at IS NULL OR (
                   child.created_at >= parent.rewind_at
                   AND (anchor.ordinal IS NULL OR anchor.ordinal > parent.rewind_ordinal)
