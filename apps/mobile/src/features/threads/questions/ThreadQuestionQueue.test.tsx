@@ -509,3 +509,13 @@ it("stops the send when another answer reaches the message while the answers sav
   expect(harness.events).toEqual(["flush Q4", "flush Q5", "sync", "send Q5,Q4"]);
   expect(queue.onSent).toHaveBeenCalledOnce();
 });
+
+it("keeps an answer when opened directly on a deferred question", async () => {
+  await using queue = await renderQueue({ startQuestionId: "Q4" });
+  await queue.press("Add · next");
+  expect(queue.cards()).toEqual(["Q5"]);
+  await queue.press("Add · next");
+  expect(queue.container.textContent).toContain("Prompt Q4");
+  await queue.press("Send 2 answers");
+  expect(harness.events.at(-1)).toBe("send Q4,Q5");
+});
