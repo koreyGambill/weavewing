@@ -1,12 +1,15 @@
-import { use, useEffectEvent, type ReactNode } from "react";
+import { useEffectEvent, type ReactNode } from "react";
 import { View } from "react-native";
-import { GestureDetector, usePanGesture } from "react-native-gesture-handler";
+import {
+  GestureDetector,
+  GestureHandlerRootView,
+  usePanGesture,
+} from "react-native-gesture-handler";
 import { useKeyboardState } from "react-native-keyboard-controller";
 
-import { ChatEdgeSwipeGesture } from "../../layout/workspace/chat-edge-swipe-gesture";
 import { queueSwipeDirection } from "./questionQueue.logic";
 
-// The screen's edges keep their own swipes, such as the chat's edge swipe and the system's back.
+// The sheet's edges keep their own swipes, such as the system's back.
 const EDGE_INSET = 24;
 const ACTIVATION_DISTANCE = 16;
 const VERTICAL_FAIL_DISTANCE = 12;
@@ -22,7 +25,6 @@ export function QuestionQueueSwipe(props: {
   readonly children: ReactNode;
 }) {
   const keyboardVisible = useKeyboardState((keyboard) => keyboard.isVisible);
-  const edgeGesture = use(ChatEdgeSwipeGesture);
   const swipe = useEffectEvent((direction: "previous" | "next") => props.onSwipe(direction));
   const gesture = usePanGesture({
     enabled: props.enabled && !keyboardVisible,
@@ -30,7 +32,6 @@ export function QuestionQueueSwipe(props: {
     maxPointers: 1,
     activeOffsetX: [-ACTIVATION_DISTANCE, ACTIVATION_DISTANCE],
     failOffsetY: [-VERTICAL_FAIL_DISTANCE, VERTICAL_FAIL_DISTANCE],
-    requireToFail: edgeGesture,
     runOnJS: true,
     onDeactivate: (event) => {
       if (event.canceled) return;
@@ -38,11 +39,14 @@ export function QuestionQueueSwipe(props: {
       if (direction !== null) swipe(direction);
     },
   });
+  // The queue shows in a native sheet, outside the app's gesture root, so it brings its own.
   return (
-    <GestureDetector gesture={gesture}>
-      <View className="flex-1" collapsable={false}>
-        {props.children}
-      </View>
-    </GestureDetector>
+    <GestureHandlerRootView className="flex-1">
+      <GestureDetector gesture={gesture}>
+        <View className="flex-1" collapsable={false}>
+          {props.children}
+        </View>
+      </GestureDetector>
+    </GestureHandlerRootView>
   );
 }

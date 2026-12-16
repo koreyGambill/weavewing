@@ -1,4 +1,8 @@
-import { threadQuestionRefLabel, type ThreadQuestion } from "@weave/contracts";
+import {
+  threadQuestionRefLabel,
+  type ThreadQuestion,
+  type ThreadWorkspace,
+} from "@weave/contracts";
 import { useState, type ReactNode } from "react";
 import { Keyboard, Pressable, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -14,7 +18,12 @@ import {
   type QuestionThreadRef,
 } from "../../../state/thread-questions";
 import { closedQuestionOutcome } from "./questionCard.logic";
-import { useQuestionsInComposer } from "./questionComposer";
+import {
+  removeQuestionRecordFromComposer,
+  syncQuestionRecordsInComposer,
+  useQuestionsInComposer,
+} from "./questionComposer";
+import { questionDraft } from "./questionDrafts";
 import {
   adjacentQueueStep,
   nextQueuedQuestion,
@@ -63,18 +72,22 @@ export function ThreadQuestionQueue(props: {
   const { workspace, error } = useThreadQuestionsWorkspace(props.threadRef);
   const questions = workspace?.questions ?? [];
   const inComposer = useQuestionsInComposer(props.threadRef);
-  const [visited, setVisited] = useState<ReadonlySet<string>>(
+  const waiting = new Set(
+    questions.flatMap((question) => (questionWaitsInQueue(question) ? [question.id] : [])),
+  );
+  // Every question that waited while the queue was open keeps its place once another device
+  // answers, defers or dismisses it, so positions and counts hold still.
+  const [seen, setSeen] = useState<ReadonlySet<string>>(
     () => new Set(props.startQuestionId === undefined ? [] : [props.startQuestionId]),
   );
-  // Null follows the first open question without an answer in the message.
+  const unseen = [...waiting].filter((id) => !seen.has(id));
+  if (unseen.length > 0) setSeen(new Set([...seen, ...unseen]));
+  // Null picks the first open question without an answer in the message, which then stays shown.
   const [at, setAt] = useState<string | "review" | null>(props.startQuestionId ?? null);
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
 
-  const order = questionQueueOrder(questions, visited);
-  const waiting = new Set(
-    questions.flatMap((question) => (questionWaitsInQueue(question) ? [question.id] : [])),
-  );
+  const order = questionQueueOrder(questions, seen);
   const answered = new Set(
     [...inComposer].flatMap(([id, kind]) => (kind === "answer" ? [id] : [])),
   );
@@ -82,6 +95,7 @@ export function ThreadQuestionQueue(props: {
   const atQuestion = at !== null && at !== "review" && questions.some((entry) => entry.id === at);
   const currentId =
     at === "review" ? null : atQuestion ? at : nextQueuedQuestion(order, waiting, answered, null);
+  if (at === null && currentId !== null) setAt(currentId);
   const current = questions.find((question) => question.id === currentId);
   const others = questions.length - waiting.size;
   const steps = questionQueueSteps(questions, order, answered, current?.id ?? null);
@@ -91,20 +105,12 @@ export function ThreadQuestionQueue(props: {
   const previousStep = adjacentQueueStep(stepIds, here, "previous");
   const nextStep = adjacentQueueStep(stepIds, here, "next");
 
-  const next = (fromId: string) => {
-    setVisited((seen) => new Set(seen).add(fromId));
+  const next = (fromId: string) =>
     setAt(nextQueuedQuestion(order, waiting, answered, fromId) ?? "review");
-  };
   // Only moves: whatever the question held, chosen, typed or in the message, stays as it was.
   const goTo = (target: string | "review" | null) => {
     if (target === null || sending) return;
     Keyboard.dismiss();
-    setVisited((seen) => {
-      const updated = new Set(seen);
-      if (current !== undefined) updated.add(current.id);
-      if (target !== "review") updated.add(target);
-      return updated;
-    });
     setAt(target);
   };
   const swipe = (direction: "previous" | "next") =>
@@ -116,10 +122,12 @@ export function ThreadQuestionQueue(props: {
         accessibilityRole="button"
         accessibilityLabel={`Back to ${props.back.label}`}
         onPress={props.back.onPress}
-        className="min-h-11 flex-row items-center gap-1.5 rounded-xl px-2 active:bg-subtle"
+        className="min-h-11 max-w-full flex-row items-center gap-1.5 rounded-xl px-2 active:bg-subtle"
       >
         <SymbolView name="chevron.left" size={13} tintColorClassName="accent-primary-text" />
-        <Text className="font-weave-medium text-sm text-primary-text">{props.back.label}</Text>
+        <Text className="shrink font-weave-medium text-sm text-primary-text">
+          {props.back.label}
+        </Text>
       </Pressable>
     );
   const othersRow =
@@ -128,9 +136,9 @@ export function ThreadQuestionQueue(props: {
         accessibilityRole="button"
         accessibilityHint="Lists every question of the thread"
         onPress={props.onShowOthers}
-        className="min-h-11 flex-row items-center gap-1 rounded-xl px-2 active:bg-subtle"
+        className="min-h-11 max-w-full flex-row items-center gap-1 rounded-xl px-2 active:bg-subtle"
       >
-        <Text className="font-weave-medium text-sm text-primary-text">
+        <Text className="shrink font-weave-medium text-sm text-primary-text">
           Answered and deferred ({others})
         </Text>
         <SymbolView name="chevron.right" size={11} tintColorClassName="accent-primary-text" />
@@ -154,7 +162,7 @@ export function ThreadQuestionQueue(props: {
       style={{ paddingTop: barOverlap + 4 }}
     >
       {backLink === null && othersRow === null ? null : (
-        <View className="flex-row items-center justify-between gap-2">
+        <View className="flex-row flex-wrap items-center justify-between gap-x-2">
           {backLink ?? <View />}
           {othersRow}
         </View>
@@ -176,10 +184,7 @@ export function ThreadQuestionQueue(props: {
             <Text className="font-weave-bold text-sm tabular-nums text-foreground">{title}</Text>
           )}
           {progressParts.length === 0 ? null : (
-            <Text
-              numberOfLines={1}
-              className="font-sans text-xs tabular-nums text-foreground-muted"
-            >
+            <Text className="text-center font-sans text-xs tabular-nums text-foreground-muted">
               {progressParts.join(" · ")}
             </Text>
           )}
@@ -270,7 +275,11 @@ export function ThreadQuestionQueue(props: {
         workspaceRoot={props.workspaceRoot}
         composerActionsDisabled={props.composerActionsDisabled}
         onAddedToComposer={() => next(current.id)}
-        onSetAside={() => next(current.id)}
+        onSetAside={() => {
+          // Set aside means it is not answered now, so its answer leaves the message too.
+          removeQuestionRecordFromComposer(props.threadRef, current.id);
+          next(current.id);
+        }}
         renderFrame={(body, actions) =>
           frame(
             <View className="gap-3">{body}</View>,
@@ -313,13 +322,33 @@ export function ThreadQuestionQueue(props: {
 
   const answers = order.flatMap((id) => {
     const question = questions.find((entry) => entry.id === id);
-    return question !== undefined && answered.has(id) ? [question] : [];
+    return question !== undefined && waiting.has(id) && answered.has(id) ? [question] : [];
   });
   const skipped = order.filter((id) => waiting.has(id) && !answered.has(id)).length;
+  // The message carries what the review lists: edits still saving land first, a failed save
+  // stops the send, and answers to questions no longer waiting leave the message.
+  const settleAnswers = async (): Promise<string | null> => {
+    for (const id of answered) {
+      if (!waiting.has(id)) removeQuestionRecordFromComposer(props.threadRef, id);
+    }
+    const flushed = await Promise.all(
+      answers.map((question) => questionDraft(props.threadRef, question.id).flush()),
+    );
+    const failed = answers.find((_, index) => flushed[index] === null);
+    if (failed !== undefined)
+      return `${failed.id}'s answer did not save. Try again once the connection is back.`;
+    const newest = flushed.reduce<Pick<ThreadWorkspace, "revision" | "questions">>(
+      (latest, flush) =>
+        flush?.saved != null && flush.saved.revision > latest.revision ? flush.saved : latest,
+      workspace,
+    );
+    syncQuestionRecordsInComposer(props.threadRef, newest);
+    return null;
+  };
   const send = async () => {
     setSending(true);
     setSendError(null);
-    const refusal = await props.onSend();
+    const refusal = (await settleAnswers()) ?? (await props.onSend());
     setSending(false);
     if (refusal === null) props.onSent();
     else setSendError(refusal);
@@ -346,7 +375,7 @@ export function ThreadQuestionQueue(props: {
             {answers.length === 0 ? "Nothing to send yet" : "Ready to send"}
           </Text>
           {answers.map((question) => (
-            <AnswerSummary key={question.id} question={question} />
+            <AnswerSummary key={question.id} threadRef={props.threadRef} question={question} />
           ))}
           {answers.length === 0 ? (
             <Text className="px-1 font-sans text-sm text-foreground-secondary">
@@ -360,7 +389,7 @@ export function ThreadQuestionQueue(props: {
               <Text className="flex-1 font-sans text-sm text-foreground-secondary">
                 {skipped === 1 ? "1 question is" : `${skipped} questions are`} still open.
               </Text>
-              <Button label="Answer" onPress={() => setAt(null)} />
+              <Button label="Answer" disabled={sending} onPress={() => setAt(null)} />
             </View>
           ) : null}
           {sendError === null ? null : (
@@ -412,12 +441,18 @@ function StepButton(props: {
   );
 }
 
-function AnswerSummary({ question }: { readonly question: ThreadQuestion }) {
+function AnswerSummary(props: {
+  readonly threadRef: QuestionThreadRef;
+  readonly question: ThreadQuestion;
+}) {
+  const { question } = props;
+  // An edit still saving is what the user means to send, so it shows over the stored answer.
+  const answer = questionDraft(props.threadRef, question.id).pending() ?? question.answer;
   const chosen = question.options
-    .filter((option) => question.answer?.chosenOptionIds.includes(option.id) === true)
+    .filter((option) => answer?.chosenOptionIds.includes(option.id) === true)
     .map((option) => option.label)
     .join(", ");
-  const note = question.answer?.notes.trim() ?? "";
+  const note = answer?.notes.trim() ?? "";
   return (
     <View className="gap-1 rounded-2xl border border-border bg-card-alt px-3.5 py-3">
       <Text className="font-weave-medium text-sm text-foreground">
