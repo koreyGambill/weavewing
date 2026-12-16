@@ -952,6 +952,20 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: ["haiku summary one line card collapsed agent report delegated task message"],
   },
   {
+    id: "comment-checks",
+    title: "Comment checks",
+    to: "/settings/threads",
+    scope: "environment-defaults",
+    searchTerms: ["comment answer check verify code fork background agent review"],
+  },
+  {
+    id: "comment-answer-sessions",
+    title: "Comment answer sessions",
+    to: "/settings/threads",
+    scope: "environment-defaults",
+    searchTerms: ["comment quick answer warm sessions pool haiku"],
+  },
+  {
     id: "thread-title-instructions",
     title: "Thread title instructions",
     to: "/settings/threads",
