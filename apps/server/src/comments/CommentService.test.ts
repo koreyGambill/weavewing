@@ -24,8 +24,6 @@ import { ProjectStoreV2 } from "../orchestration-v2/ProjectStore.ts";
 import { PullRequestReviewGuideRepository } from "../persistence/PullRequestReviewGuides.ts";
 import { RepositoryIdentityResolver } from "../project/RepositoryIdentityResolver.ts";
 import { GitVcsDriver } from "../vcs/GitVcsDriver.ts";
-import * as FileSystem from "effect/FileSystem";
-import * as Path from "effect/Path";
 import { ThreadManagementService } from "../orchestration-v2/ThreadManagementService.ts";
 import { ProviderInstanceRegistry } from "../provider/ProviderInstanceRegistry.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
@@ -45,6 +43,7 @@ const owner = {
   deletedAt: null,
   projectId: "project-1",
   worktreePath: "/workspace",
+  pullRequests: [{ host: "github.com", repository: "acme/app", number: 412 }],
   lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: ownerId },
 } as unknown as OrchestrationV2AppThread;
 const fork = {
@@ -101,6 +100,8 @@ const withService = <A, E>(
     readonly recoverFork?: boolean;
     /** The rebuild the fork runs, when the fork is a rebuild rather than a check. */
     readonly base?: CommentBase;
+    readonly git?: object;
+    readonly identities?: object;
   },
   test: (harness: {
     readonly service: Comments.CommentService["Service"];
@@ -142,7 +143,11 @@ const withService = <A, E>(
                   ? (state.bases ?? [])
                   : decision.bases,
             };
-            return Effect.succeed({ storedEvents: decision.comments });
+            return Effect.succeed({
+              storedEvents: decision.comments.map((payload) => ({
+                event: { type: "comment.updated", payload },
+              })),
+            });
           }),
       } as never),
       Layer.succeed(ProjectionStoreV2, {
@@ -177,11 +182,9 @@ const withService = <A, E>(
           : Effect.succeed([])) as never),
       SecureRandom.layerWebCrypto,
       Layer.succeed(ProjectStoreV2, {} as never),
-      Layer.succeed(RepositoryIdentityResolver, {} as never),
+      Layer.succeed(RepositoryIdentityResolver, (input.identities ?? {}) as never),
       Layer.succeed(PullRequestReviewGuideRepository, {} as never),
-      Layer.succeed(GitVcsDriver, {} as never),
-      Layer.succeed(FileSystem.FileSystem, {} as never),
-      Path.layer,
+      Layer.succeed(GitVcsDriver, (input.git ?? {}) as never),
     );
     const context = yield* Layer.build(Comments.layer.pipe(Layer.provide(deps)));
     const service = yield* Comments.CommentService.pipe(Effect.provide(context));
@@ -341,8 +344,86 @@ it.effect("refuses agent posts from hidden threads and paths outside the workspa
         const escaped = yield* service
           .post({ callerThreadId: ownerId, path, start: 1, end: 1, text: "x" })
           .pipe(Effect.flip);
-        assert.include(escaped.reason, "stay inside it");
+        assert.match(escaped.reason, /relative to the workspace root|stay inside the workspace/);
       }
     }),
   ),
+);
+
+it.effect(
+  "reads a pull request post's lines at the fetched pull request head, not the working copy",
+  () => {
+    const calls: Array<ReadonlyArray<string>> = [];
+    const head = "0123456789abcdef0123456789abcdef01234567";
+    const git = {
+      resolvePrimaryRemoteName: () => Effect.succeed("origin"),
+      execute: (input: { readonly args: ReadonlyArray<string> }) =>
+        Effect.sync(() => {
+          calls.push(input.args);
+          const [command, flag] = input.args;
+          const stdout =
+            command === "rev-parse"
+              ? `${head}\n`
+              : command === "cat-file" && flag === "-t"
+                ? "blob\n"
+                : command === "cat-file" && flag === "-s"
+                  ? "24\n"
+                  : command === "cat-file"
+                    ? "line one\nline two at head\nline three\n"
+                    : "";
+          return {
+            exitCode: 0,
+            stdout,
+            stderr: "",
+            stdoutTruncated: false,
+            stderrTruncated: false,
+          };
+        }),
+    };
+    return withService(
+      {
+        runs: [{ userMessageId: claimedTurn, status: "running" }],
+        git,
+        identities: { resolve: () => Effect.succeed({ provider: "github" }) },
+      },
+      ({ service, dispatched }) =>
+        Effect.gen(function* () {
+          yield* service
+            .post({
+              callerThreadId: ownerId,
+              path: "src/a.ts",
+              start: 2,
+              end: 2,
+              text: "This line changed.",
+              pullRequest: 412,
+            })
+            .pipe(Effect.ignore);
+          assert.deepStrictEqual(calls[0], [
+            "fetch",
+            "--no-tags",
+            "--quiet",
+            "origin",
+            "refs/pull/412/head",
+          ]);
+          assert.deepStrictEqual(calls.at(-1), ["cat-file", "blob", `${head}:src/a.ts`]);
+          const posted = dispatched.find((command) => command.type === "comment.agent-post");
+          assert.deepStrictEqual(
+            posted?.type === "comment.agent-post"
+              ? { head: posted.anchor.target, lines: posted.anchor.lines }
+              : null,
+            {
+              head: {
+                type: "pullRequest",
+                projectId: "project-1",
+                host: "github.com",
+                repository: "acme/app",
+                number: 412,
+                headSha: head,
+              },
+              lines: "line two at head",
+            },
+          );
+        }),
+    );
+  },
 );
