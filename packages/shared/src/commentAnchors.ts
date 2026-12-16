@@ -100,11 +100,9 @@ export function isDiffCommentFile(
 }
 
 /**
- * Places a diff comment on the lines one side of a newer revision shows. Keeps its lines when
- * their text is unchanged there; otherwise finds the selected block and prefers the copy whose
- * surrounding context matches best, then the one nearest the old position. Two copies that tie
- * on both are ambiguous, so the comment is reported outdated rather than guessed onto one. A
- * selection that was cut short to fit is matched on the part it kept.
+ * Places a diff comment on a newer revision: its own lines when unchanged, else the copy whose
+ * context matches best, then the nearest. A tie on both is outdated rather than a guess. A
+ * selection cut short to fit matches on the part it kept.
  */
 export function resolveDiffCommentAnchor(
   anchor: Pick<DiffCommentAnchor, "start" | "end" | "lines" | "before" | "after">,
