@@ -3149,9 +3149,25 @@ effectIt.effect("asks once after a compaction to reconcile a brief saved before 
       at: "2026-12-01T14:00:00Z",
       usedTokens: 40_000,
       attempt: 4,
+      status: "interrupted",
+    });
+    expect(yield* turn(5)).toContain(reconcile);
+    turns.push({
+      ordinal: 5,
+      at: "2026-12-01T15:00:00Z",
+      usedTokens: 45_000,
+      attempt: 5,
       status: "completed",
     });
-    expect(yield* turn(5)).not.toContain("<weave_brief_upkeep>");
+    expect(yield* turn(6)).not.toContain("<weave_brief_upkeep>");
+    turns.push({
+      ordinal: 6,
+      at: "2026-12-01T16:00:00Z",
+      usedTokens: 50_000,
+      attempt: 6,
+      usage: claudeSession("2026-12-01T15:30:00Z"),
+    });
+    expect(yield* turn(7)).not.toContain("<weave_brief_upkeep>");
   }).pipe(Effect.provide(harness.layer));
 });
 

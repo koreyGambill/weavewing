@@ -135,52 +135,43 @@ export const conversationStartedAt = (
 
 /**
  * The root agent's turns in a provider thread's current native conversation, leaving out runs
- * that were rewound and turns from before the latest provider session.
+ * that were rewound. Completed requests still count after a provider session restarts.
  */
 export function conversationTurns(
   projection: Pick<OrchestrationV2ThreadProjection, "providerTurns" | "attempts" | "runs">,
   target: Pick<OrchestrationV2ProviderThread, "id" | "nativeThreadRef">,
 ): ReadonlyArray<OrchestrationV2ProviderTurn> {
   const turns = nativeConversationTurns(projection, target);
-  const session = turns.findLast((turn) => turn.tokenUsage !== undefined)?.tokenUsage
-    ?.claudeCompactionConfig?.sessionStartedAt;
   // Claude measures compaction at completion. An interrupted turn can still report fresh usage.
   let measured: OrchestrationV2ProviderTurn | undefined;
-  return turns
-    .filter(
-      (turn) =>
-        session === undefined ||
-        turn.tokenUsage === undefined ||
-        turn.tokenUsage.claudeCompactionConfig?.sessionStartedAt === session,
+  return turns.map((turn) => {
+    if (turn.contextBreakdown !== undefined) {
+      measured = turn;
+      return turn;
+    }
+    const usage = turn.tokenUsage;
+    const prior = measured?.contextBreakdown;
+    if (!usage || !prior) return turn;
+    if (
+      usage.claudeCompactionConfig?.sessionStartedAt !==
+      measured?.tokenUsage?.claudeCompactionConfig?.sessionStartedAt
+    ) {
+      measured = undefined;
+      return turn;
+    }
+    if (prior.autoCompactEnabled === false) return { ...turn, contextBreakdown: prior };
+    if (
+      usage.autoCompactThreshold !== undefined ||
+      prior.windowTokens !== usage.maxTokens ||
+      prior.windowTokens === undefined ||
+      prior.autoCompactThreshold === undefined
     )
-    .map((turn) => {
-      if (turn.contextBreakdown !== undefined) {
-        measured = turn;
-        return turn;
-      }
-      const usage = turn.tokenUsage;
-      const prior = measured?.contextBreakdown;
-      if (!usage || !prior) return turn;
-      if (
-        usage.claudeCompactionConfig?.sessionStartedAt !==
-        measured?.tokenUsage?.claudeCompactionConfig?.sessionStartedAt
-      ) {
-        measured = undefined;
-        return turn;
-      }
-      if (prior.autoCompactEnabled === false) return { ...turn, contextBreakdown: prior };
-      if (
-        usage.autoCompactThreshold !== undefined ||
-        prior.windowTokens !== usage.maxTokens ||
-        prior.windowTokens === undefined ||
-        prior.autoCompactThreshold === undefined
-      )
-        return turn;
-      return {
-        ...turn,
-        tokenUsage: { ...usage, autoCompactThreshold: prior.autoCompactThreshold },
-      };
-    });
+      return turn;
+    return {
+      ...turn,
+      tokenUsage: { ...usage, autoCompactThreshold: prior.autoCompactThreshold },
+    };
+  });
 }
 
 /** The second request point in a window, nearer compaction than the configured share. */
@@ -238,11 +229,19 @@ export function briefUpkeepDue(input: {
   readonly share: number;
 }): BriefUpkeepDue | null {
   // Requests anticipate automatic compaction; one the user ran with it off is theirs to follow up.
-  if (latestMeasured(input.turns) === undefined) return null;
+  const report = latestMeasured(input.turns);
+  if (report === undefined) return null;
+  const session = report.tokenUsage?.claudeCompactionConfig?.sessionStartedAt;
   const windowStart = Math.max(-Infinity, ...input.compactedAt);
   // The turn that compacted reported usage from before it, so the window starts after it.
   const window = input.turns
-    .filter((turn) => (startedMs(turn) ?? -Infinity) > windowStart)
+    .filter(
+      (turn) =>
+        (startedMs(turn) ?? -Infinity) > windowStart &&
+        (session === undefined ||
+          turn.tokenUsage === undefined ||
+          turn.tokenUsage.claudeCompactionConfig?.sessionStartedAt === session),
+    )
     .toSorted((left, right) => left.ordinal - right.ordinal);
   const savedAt = input.brief === null ? null : Date.parse(input.brief.updatedAt);
   const turnsSinceSave = savedAt !== null && window.some((turn) => startedMs(turn)! > savedAt);
