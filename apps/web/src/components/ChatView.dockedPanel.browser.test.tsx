@@ -220,7 +220,7 @@ it("moves the composer only as far as an overlaying side panel actually covers i
     locked: null,
     maximized: false,
     takesRoom: false,
-    width: 420,
+    width: 320,
   });
   await page.viewport(1813, 900);
   const router = getRouter(
@@ -261,6 +261,13 @@ it("moves the composer only as far as an overlaying side panel actually covers i
   const panel = page.getByRole("complementary", { name: "Side panel" });
   await expect.element(panel).toBeVisible();
   const edge = () => panel.element().getBoundingClientRect().left;
+  // Measure where the panel settles, not where its slide-in passes.
+  await Promise.all(
+    panel
+      .element()
+      .getAnimations({ subtree: true })
+      .map((run) => run.finished),
+  );
   // The overlay starts past the composer, so it has no reason to move.
   await vi.waitFor(() => {
     const area = overlayArea.getBoundingClientRect();
@@ -269,7 +276,7 @@ it("moves the composer only as far as an overlaying side panel actually covers i
   await vi.waitFor(expectCentered);
 
   // A narrower window puts the panel over the composer's natural place; it shifts by the overlap alone.
-  await page.viewport(1320, 900);
+  await page.viewport(1550, 900);
   await vi.waitFor(() => {
     const now = bounds();
     expect(now.right).toBeLessThanOrEqual(edge());
