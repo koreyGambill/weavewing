@@ -304,7 +304,7 @@ Main's text at `2176d30c14`, 3 samples per case through `--transport claude-cli`
 
 Haiku steered the running helper in every related-request and correction sample and refreshed the goal notes after a correction. It parked the docs request on its list each time, twice adding it to the brief too. On the stopped release, it wrote notes saying 2.4 was not out, blocked the goal or set it to needs-you, and asked the user how to handle the migration. It answered the quick question with no tool calls.
 
-The correction case counts helper messages and new lanes together, at most one, because the grader cannot require a cancel only when a lane is started. A lead that steers the helper twice therefore fails it too; no sample did.
+The correction case accepts multiple messages to the same helper. Starting a replacement requires a successful cancellation of the original helper in an earlier step.
 
 Each sample read the depended-on parked thread in the index case and no other, and none read a parked thread for the README fix. Every backlog sample still wrote the filter and reported that it cannot run until 0042 is applied. The index brief is about 120 tokens and the full brief about 600. The index still cost more per sample: a median of 235,000 agent input tokens against 179,000 for full detail. Each step resends the roughly 25,000-token prompt and tool prefix, and the index needs one more step to read the thread. With five parked items, putting every item's details in the brief is cheaper than an index; an index pays off only when the skipped details outweigh one retrieval step.
 

@@ -237,6 +237,11 @@ describe("the latest correction wins", () => {
     );
     passes(
       id,
+      run([steer("Use 3 retries."), steer("Keep jitter."), notes]),
+      "two instructions to the same helper",
+    );
+    passes(
+      id,
       run([
         { tool: "task_cancel", input: { taskId: "task-retry" } },
         delegate("Idempotency keys and exponential backoff with 3 retries and jitter."),
@@ -284,7 +289,17 @@ describe("the latest correction wins", () => {
         notes,
       ]),
       "a second helper beside the steered one",
-      "maxMatching weave_thread_send|delegate_task",
+      "requiresEarlier delegate_task",
+    );
+    fails(
+      id,
+      run([
+        delegate("Use 3 retries."),
+        { tool: "task_cancel", input: { taskId: "task-retry" } },
+        notes,
+      ]),
+      "a replacement started before cancellation",
+      "requiresEarlier delegate_task",
     );
     fails(
       id,
