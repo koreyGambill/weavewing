@@ -60,7 +60,9 @@ export function commentCheckStatus(comment: Comment): CommentCheckStatus {
 }
 
 /** Groups a comment's entries into question-and-answer exchanges, oldest first. */
-export function commentExchanges(entries: ReadonlyArray<CommentEntry>): ReadonlyArray<CommentExchange> {
+export function commentExchanges(
+  entries: ReadonlyArray<CommentEntry>,
+): ReadonlyArray<CommentExchange> {
   const ordered = [...entries].sort((left, right) => left.ordinal - right.ordinal);
   return ordered
     .filter((entry) => entry.kind !== "answer")
@@ -87,9 +89,7 @@ export function threadCommentViews(
   return comments.comments.map((comment) => ({
     comment,
     number: commentNumber(comment.id),
-    exchanges: commentExchanges(
-      comments.entries.filter((entry) => entry.commentId === comment.id),
-    ),
+    exchanges: commentExchanges(comments.entries.filter((entry) => entry.commentId === comment.id)),
   }));
 }
 

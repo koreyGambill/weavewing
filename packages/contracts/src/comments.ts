@@ -10,8 +10,8 @@ export const CommentId = TrimmedNonEmptyString.check(Schema.isPattern(/^C[1-9]\d
 export type CommentId = typeof CommentId.Type;
 
 export const COMMENT_TEXT_MAX_LENGTH = 4_000;
-export const COMMENT_ANSWER_MAX_LENGTH = 32_000;
-export const COMMENT_NOTE_MAX_LENGTH = 4_000;
+const COMMENT_ANSWER_MAX_LENGTH = 32_000;
+const COMMENT_NOTE_MAX_LENGTH = 4_000;
 /** A thread holds at most this many comments; the next create is rejected. */
 export const COMMENTS_PER_THREAD_LIMIT = 500;
 

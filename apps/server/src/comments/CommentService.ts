@@ -590,18 +590,18 @@ const make = Effect.gen(function* () {
       readonly expectedStates?: ReadonlyArray<Comment["check"]["state"]>;
     },
   ) {
-      yield* dispatchQuiet({
-        type: "comment.check.update",
-        commandId: CommandId.make(
-          yield* newId(`server:comment-check:${comment.threadId}:${comment.id}`),
-        ),
-        threadId: comment.threadId,
-        commentId: comment.id,
-        state: update.state,
-        ...(update.forkThreadId === undefined ? {} : { forkThreadId: update.forkThreadId }),
-        ...(update.reason === undefined ? {} : { reason: update.reason }),
-        ...(update.expectedStates === undefined ? {} : { expectedStates: update.expectedStates }),
-      });
+    yield* dispatchQuiet({
+      type: "comment.check.update",
+      commandId: CommandId.make(
+        yield* newId(`server:comment-check:${comment.threadId}:${comment.id}`),
+      ),
+      threadId: comment.threadId,
+      commentId: comment.id,
+      state: update.state,
+      ...(update.forkThreadId === undefined ? {} : { forkThreadId: update.forkThreadId }),
+      ...(update.reason === undefined ? {} : { reason: update.reason }),
+      ...(update.expectedStates === undefined ? {} : { expectedStates: update.expectedStates }),
+    });
   });
 
   const startCheck = Effect.fn("CommentService.startCheck")(function* (
@@ -898,5 +898,3 @@ const make = Effect.gen(function* () {
 });
 
 export const layer = Layer.effect(CommentService, make);
-
-export const isCommentServiceError = Schema.is(CommentServiceError);

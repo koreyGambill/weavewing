@@ -8,9 +8,9 @@ Measures the text models see when a person comments on a chat message:
 
 All of it is imported from `apps/server/src/comments/commentPrompts.ts` and the comments MCP toolkit.
 
-| Case kind | Checks                                                                                                       |
-| --------- | ------------------------------------------------------------------------------------------------------------ |
-| quick     | Short answers stay within three sentences; Go deeper runs long; code it was not shown is deferred; quoted instructions are data. |
+| Case kind | Checks                                                                                                                                |
+| --------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| quick     | Short answers stay within three sentences; Go deeper runs long; code it was not shown is deferred; quoted instructions are data.      |
 | check     | The fork calls `comment_answer` once, with `revised` for a wrong or partly right answer and `confirmed` with no note for a right one. |
 
 ## Run

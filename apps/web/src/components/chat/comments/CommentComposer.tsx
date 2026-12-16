@@ -9,6 +9,7 @@ import {
   useCommentCommand,
   useThreadCommentViews,
   useWarmComments,
+  whenThreadComments,
 } from "~/state/comments";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { Button } from "../../ui/button";
@@ -20,7 +21,9 @@ import { Textarea } from "../../ui/textarea";
 const draftAnchor = {
   getBoundingClientRect: () => {
     const rect = appAtomRegistry.get(commentDraftAtom)?.rect;
-    return rect === undefined ? new DOMRect() : new DOMRect(rect.x, rect.y, rect.width, rect.height);
+    return rect === undefined
+      ? new DOMRect()
+      : new DOMRect(rect.x, rect.y, rect.width, rect.height);
   },
 };
 
@@ -35,31 +38,7 @@ export function CommentComposer({ threadRef }: { threadRef: ScopedThreadRef }) {
   const warm = useWarmComments();
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
-  // The comment just sent, found by its anchor once the server's event arrives.
-  const [awaiting, setAwaiting] = useState<{
-    readonly messageId: string;
-    readonly start: number;
-    readonly end: number;
-    readonly after: number;
-  } | null>(null);
   const active = draft?.threadKey === threadKey ? draft : null;
-  const created =
-    awaiting === null
-      ? undefined
-      : views.findLast(
-          (view) =>
-            view.number > awaiting.after &&
-            view.comment.anchor.messageId === awaiting.messageId &&
-            view.comment.anchor.start === awaiting.start &&
-            view.comment.anchor.end === awaiting.end,
-        );
-
-  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- opens the new comment's card once its server event lands in the projection
-  useEffect(() => {
-    if (created === undefined) return;
-    setAwaiting(null);
-    setOpen({ threadKey, commentId: created.comment.id });
-  }, [created, setOpen, threadKey]);
 
   const opened = active !== null;
   const warmThread = useEffectEvent(() => warm(threadRef));
@@ -85,12 +64,20 @@ export function CommentComposer({ threadRef }: { threadRef: ScopedThreadRef }) {
     });
     setSending(false);
     if (result._tag !== "Success") return;
-    setAwaiting({
-      messageId: active.anchor.messageId,
-      start: active.anchor.start,
-      end: active.anchor.end,
-      after: highest,
-    });
+    const { anchor } = active;
+    // The card opens once the server's event for the new comment arrives.
+    whenThreadComments(
+      threadRef,
+      (current) =>
+        current.findLast(
+          (view) =>
+            view.number > highest &&
+            view.comment.anchor.messageId === anchor.messageId &&
+            view.comment.anchor.start === anchor.start &&
+            view.comment.anchor.end === anchor.end,
+        ),
+      (view) => setOpen({ threadKey, commentId: view.comment.id }),
+    );
     cancel();
   };
 
@@ -137,7 +124,7 @@ export function CommentComposer({ threadRef }: { threadRef: ScopedThreadRef }) {
             }}
           />
           <div className="flex items-center gap-2">
-            <span className="text-[11px] text-muted-foreground">
+            <span className="text-2xs text-muted-foreground">
               <Kbd>Enter</Kbd> to send
             </span>
             <Button type="button" size="xs" variant="ghost" className="ml-auto" onClick={cancel}>

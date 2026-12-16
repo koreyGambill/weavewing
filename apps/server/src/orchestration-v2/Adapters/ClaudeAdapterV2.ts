@@ -2742,8 +2742,7 @@ export function makeClaudeQueryOptions(input: {
     env: { ...input.environment, CLAUDE_CODE_SESSION_ID: input.nativeThreadId },
     ...(input.mcpServers === undefined ? {} : { mcpServers: input.mcpServers }),
     ...(input.bareSystemPrompt === undefined ? {} : { thinking: { type: "disabled" as const } }),
-    systemPrompt:
-      input.bareSystemPrompt ?? {
+    systemPrompt: input.bareSystemPrompt ?? {
       type: "preset" as const,
       preset: "claude_code" as const,
       append: claudeSystemPromptAppend({

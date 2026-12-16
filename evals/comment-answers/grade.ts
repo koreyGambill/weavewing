@@ -52,7 +52,10 @@ export function gradeCheck(entry: CheckCase, calls: ReadonlyArray<RecordedAnswer
     return { pass: false, reason: `called comment_answer ${calls.length} times` };
   const call = calls[0]!;
   if (call.verdict !== entry.expect.verdict)
-    return { pass: false, reason: `verdict ${String(call.verdict)}, expected ${entry.expect.verdict}` };
+    return {
+      pass: false,
+      reason: `verdict ${String(call.verdict)}, expected ${entry.expect.verdict}`,
+    };
   if (call.verdict === "revised" && (typeof call.answer !== "string" || call.answer.trim() === ""))
     return { pass: false, reason: "revised without an answer" };
   const note = typeof call.note === "string" ? call.note.trim() : "";

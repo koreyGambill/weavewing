@@ -31,7 +31,9 @@ describe("comment answer grading", () => {
     const right = check("check-confirms-right-answer");
     expect(gradeCheck(right, [{ verdict: "confirmed" }]).pass).toBe(true);
     expect(gradeCheck(right, [{ verdict: "confirmed", note: "See session.ts." }]).pass).toBe(false);
-    expect(gradeCheck(right, [{ verdict: "confirmed" }, { verdict: "confirmed" }]).pass).toBe(false);
+    expect(gradeCheck(right, [{ verdict: "confirmed" }, { verdict: "confirmed" }]).pass).toBe(
+      false,
+    );
     expect(gradeCheck(check("check-revises-wrong-answer"), [{ verdict: "revised" }]).pass).toBe(
       false,
     );

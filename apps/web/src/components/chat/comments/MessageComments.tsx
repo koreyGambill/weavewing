@@ -21,6 +21,7 @@ import {
   useCanComment,
   useCommentCommand,
   useThreadCommentViews,
+  whenThreadComments,
 } from "~/state/comments";
 import { getClientSettings } from "~/hooks/useSettings";
 import { Popover, PopoverPopup } from "../../ui/popover";
@@ -138,13 +139,6 @@ export function MessageComments({
     readonly detached: ReadonlyArray<CommentView>;
   }>({ placed: [], detached: [] });
   const markerRefs = useRef(new Map<number, HTMLButtonElement>());
-  // Pop out on a comment without a check starts one; its side chat opens once the fork exists.
-  const [pendingPopOut, setPendingPopOut] = useState<CommentId | null>(null);
-  const poppedFork =
-    pendingPopOut === null
-      ? null
-      : (views.find((view) => view.comment.id === pendingPopOut)?.comment.check.forkThreadId ??
-        null);
   const openId = open?.threadKey === threadKey ? open.commentId : null;
   const openView = views.find((view) => view.comment.id === openId) ?? null;
   // Changes only when a passage or its paint changes, not on every answer token.
@@ -167,7 +161,12 @@ export function MessageComments({
         : undefined;
       // The marker's own width keeps it uncovered when the card flips to the text's side.
       return marker !== undefined
-        ? new DOMRect(marker.left, line?.top ?? marker.top, marker.width, line?.height ?? marker.height)
+        ? new DOMRect(
+            marker.left,
+            line?.top ?? marker.top,
+            marker.width,
+            line?.height ?? marker.height,
+          )
         : new DOMRect(line?.right ?? 0, line?.top ?? 0, 0, line?.height ?? 0);
     },
   }));
@@ -203,16 +202,6 @@ export function MessageComments({
     return () => root.removeEventListener("click", onClick);
   }, [placement, rootRef, setOpen, threadKey]);
 
-  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- opens the side chat a pop-out asked for once the server created its fork
-  useEffect(() => {
-    if (poppedFork === null) return;
-    setPendingPopOut(null);
-    useRightPanelStore
-      .getState()
-      .openSideChat(threadRef, poppedFork, getClientSettings().linkTileDestination);
-    setOpen(null);
-  }, [poppedFork, setOpen, threadRef]);
-
   if (views.length === 0) return null;
 
   // Placement holds the views it measured; render the newest ones for the same comments.
@@ -246,7 +235,20 @@ export function MessageComments({
     const forkThreadId = view.comment.check.forkThreadId;
     if (forkThreadId === null) {
       const result = await send(threadRef, { type: "comment.pop-out", commentId: view.comment.id });
-      if (result._tag === "Success") setPendingPopOut(view.comment.id);
+      if (result._tag !== "Success") return;
+      // Pop out starts the check that becomes the side chat; it opens once the fork exists.
+      whenThreadComments(
+        threadRef,
+        (current) =>
+          current.find((candidate) => candidate.comment.id === view.comment.id)?.comment.check
+            .forkThreadId ?? undefined,
+        (fork) => {
+          useRightPanelStore
+            .getState()
+            .openSideChat(threadRef, fork, getClientSettings().linkTileDestination);
+          setOpen(null);
+        },
+      );
       return;
     }
     useRightPanelStore
@@ -283,7 +285,7 @@ export function MessageComments({
                     aria-label={label}
                     aria-expanded={active}
                     className={cn(
-                      "pointer-events-auto absolute right-0 flex h-4 min-w-4 items-center justify-center gap-0.5 rounded-sm border px-0.5 text-[10px] leading-none font-medium tabular-nums transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+                      "pointer-events-auto absolute right-0 flex h-4 min-w-4 items-center justify-center gap-0.5 rounded-sm border px-0.5 text-3xs leading-none font-medium tabular-nums transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset focus-visible:outline-none",
                       updated
                         ? "border-primary bg-primary text-primary-foreground"
                         : allResolved

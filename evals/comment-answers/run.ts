@@ -25,9 +25,9 @@ import {
 } from "../../apps/server/src/comments/commentPrompts.ts";
 import { advertisedJsonSchema } from "../../apps/server/src/mcp/advertisedJsonSchema.ts";
 import { CommentToolkit } from "../../apps/server/src/mcp/toolkits/comments/tools.ts";
-import { ISOLATION, runClaude, serveStubs } from "../shared/claude-cli.ts";
+import { ClaudeCliError, ISOLATION, runClaude, serveStubs } from "../shared/claude-cli.ts";
 import { cases, type CheckCase, type CommentAnswerCase, type QuickCase } from "./cases.ts";
-import { gradeCheck, gradeQuick, type RecordedAnswer } from "./grade.ts";
+import { gradeCheck, gradeQuick, type Grade, type RecordedAnswer } from "./grade.ts";
 
 const { values } = NodeUtil.parseArgs({
   options: {
@@ -236,9 +236,13 @@ if (values["dry-run"]) {
   const rows: Array<Record<string, unknown>> = [];
   for (const entry of selected)
     for (let sample = 0; sample < Number(values.samples); sample++) {
+      const sampled: Effect.Effect<Record<string, unknown> & Grade, ClaudeCliError> =
+        entry.kind === "quick" ? runQuick(entry) : runCheck(entry);
       const row = await Effect.runPromise(
-        (entry.kind === "quick" ? runQuick(entry) : runCheck(entry)).pipe(
-          Effect.catch((error) => Effect.succeed({ pass: false, reason: String(error) })),
+        sampled.pipe(
+          Effect.catch((error) =>
+            Effect.succeed<Record<string, unknown> & Grade>({ pass: false, reason: String(error) }),
+          ),
         ),
       );
       rows.push({ case: entry.id, sample, ...row });

@@ -47,28 +47,19 @@ export const isCommentDecisionError = Schema.is(CommentDecisionError);
 const NO_CHANGE: CommentDecision = { comments: [], entries: [], effects: [] };
 
 /** The question or reply an answer at `ordinal` would answer: the newest one before it. */
-export function latestAskedOrdinal(
-  entries: ReadonlyArray<CommentEntry>,
-): number {
+export function latestAskedOrdinal(entries: ReadonlyArray<CommentEntry>): number {
   return entries.reduce(
-    (latest, entry) =>
-      entry.kind === "answer" ? latest : Math.max(latest, entry.ordinal),
+    (latest, entry) => (entry.kind === "answer" ? latest : Math.max(latest, entry.ordinal)),
     0,
   );
 }
 
 function nextCommentId(comments: ReadonlyArray<Comment>): CommentId {
-  const highest = comments.reduce(
-    (max, comment) => Math.max(max, commentNumber(comment.id)),
-    0,
-  );
+  const highest = comments.reduce((max, comment) => Math.max(max, commentNumber(comment.id)), 0);
   return CommentId.make(`C${highest + 1}`);
 }
 
-function entriesOf(
-  state: ThreadComments,
-  commentId: CommentId,
-): ReadonlyArray<CommentEntry> {
+function entriesOf(state: ThreadComments, commentId: CommentId): ReadonlyArray<CommentEntry> {
   return state.entries.filter((entry) => entry.commentId === commentId);
 }
 
@@ -123,10 +114,7 @@ export function decideCommentCommand(input: {
     return new CommentDecisionError({ reason: "The thread was deleted." });
 
   if (command.type === "comment.create") {
-    if (
-      !isListedThreadLineage(thread.lineage) ||
-      thread.lineage.comment !== undefined
-    )
+    if (!isListedThreadLineage(thread.lineage) || thread.lineage.comment !== undefined)
       return new CommentDecisionError({
         reason: "Comments are only available in a main thread.",
       });
@@ -272,10 +260,7 @@ export function decideCommentCommand(input: {
     case "comment.pop-out": {
       if (isCheckActive(comment)) return NO_CHANGE;
       // Pop out opens the existing fork; only a comment without one needs a check to start it.
-      if (
-        command.type === "comment.pop-out" &&
-        comment.check.forkThreadId !== null
-      )
+      if (command.type === "comment.pop-out" && comment.check.forkThreadId !== null)
         return NO_CHANGE;
       const { reason: _reason, ...check } = comment.check;
       return {
@@ -329,12 +314,8 @@ export function decideCommentCommand(input: {
             check: {
               ...check,
               state: command.state,
-              ...(command.forkThreadId === undefined
-                ? {}
-                : { forkThreadId: command.forkThreadId }),
-              ...(command.reason === undefined
-                ? {}
-                : { reason: command.reason }),
+              ...(command.forkThreadId === undefined ? {} : { forkThreadId: command.forkThreadId }),
+              ...(command.reason === undefined ? {} : { reason: command.reason }),
               updatedAt: now,
             },
             updatedAt: now,
@@ -354,9 +335,7 @@ export function decideCommentCommand(input: {
           reason: `Comment ${comment.id} already has this check's verdict; answer once per turn.`,
         });
       const note =
-        command.note === undefined
-          ? comment.note
-          : { text: command.note, updatedAt: now };
+        command.note === undefined ? comment.note : { text: command.note, updatedAt: now };
       if (command.verdict !== "revised") {
         return {
           comments: [
@@ -365,8 +344,7 @@ export function decideCommentCommand(input: {
               note,
               check: {
                 ...comment.check,
-                state:
-                  command.verdict === "confirmed" ? "confirmed" : "no-verdict",
+                state: command.verdict === "confirmed" ? "confirmed" : "no-verdict",
                 updatedAt: now,
               },
               updatedAt: now,
@@ -393,8 +371,7 @@ export function decideCommentCommand(input: {
         author: { kind: "check", threadId: command.forkThreadId },
         answers: asked,
         ...(previous === undefined ? {} : { supersedes: previous.ordinal }),
-        depth:
-          entries.find((entry) => entry.ordinal === asked)?.depth ?? "short",
+        depth: entries.find((entry) => entry.ordinal === asked)?.depth ?? "short",
         status: "complete",
         text: answerText,
         createdAt: now,

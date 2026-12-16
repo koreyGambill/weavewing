@@ -1997,7 +1997,9 @@ export const ServerSettings = Schema.Struct({
   /** Summarize long messages from other threads and tasks into one line for their cards. */
   incomingCardSummaries: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   /** When a background agent checks each comment's quick answer against the code. */
-  commentChecks: CommentChecksMode.pipe(Schema.withDecodingDefault(Effect.succeed("always" as const))),
+  commentChecks: CommentChecksMode.pipe(
+    Schema.withDecodingDefault(Effect.succeed("always" as const)),
+  ),
   /** How many warm sessions answer comments at once, across threads. */
   commentAnswerPoolSize: CommentAnswerPoolSize.pipe(Schema.withDecodingDefault(Effect.succeed(3))),
   textGenerationModelSelection: ModelSelection.pipe(

@@ -16,7 +16,13 @@ export const layer = McpToolAccess.toLayer(CommentToolkit, {
       const scope = yield* McpInvocationContext.requireThreadScope(caller, "Comment answers");
       const comments = yield* CommentService.CommentService;
       const result = yield* comments
-        .recordVerdict({ callerThreadId: scope.thread.threadId, commentId: id, verdict, answer, note })
+        .recordVerdict({
+          callerThreadId: scope.thread.threadId,
+          commentId: id,
+          verdict,
+          answer,
+          note,
+        })
         .pipe(Effect.mapError(toFailure));
       return { id: result.commentId, state: result.state };
     }),

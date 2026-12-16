@@ -746,7 +746,8 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(weave-mo
     text-underline-offset: 3px;
   }
   ::highlight(weave-comment-resolved) {
-    text-decoration: underline 1px dotted color-mix(in oklab, var(--muted-foreground) 70%, transparent);
+    text-decoration: underline 1px dotted
+      color-mix(in oklab, var(--muted-foreground) 70%, transparent);
     text-underline-offset: 3px;
   }
   ::highlight(weave-bookmark) {

@@ -1274,7 +1274,6 @@ export function applyToProjection(
   }
 }
 
-
 type PayloadRow = {
   readonly payload_json: string;
 };

@@ -13048,11 +13048,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const projectionError = (cause: unknown) =>
       new OrchestratorProjectionError({ threadId: command.threadId, cause });
     const { thread, messages } = yield* projectionStore
-      .getThreadRecords(
-        command.threadId,
-        ["messages"],
-        { messageIds: command.type === "comment.create" ? [command.anchor.messageId] : [] },
-      )
+      .getThreadRecords(command.threadId, ["messages"], {
+        messageIds: command.type === "comment.create" ? [command.anchor.messageId] : [],
+      })
       .pipe(Effect.mapError(projectionError));
     const state = yield* projectionStore
       .getThreadComments(command.threadId)
@@ -13093,14 +13091,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     if (decision.effects.length > 0)
       yield* Ref.update(effects, (existing) => [
         ...existing,
-        ...decision.effects.map(
-          (request): PendingOrchestrationEffectV2 => ({
-            id: `effect:${request.type}:${command.threadId}:${request.commentId}:${request.ordinal}:${command.commandId}`,
-            commandId: command.commandId,
-            threadId: command.threadId,
-            request,
-          }),
-        ),
+        ...decision.effects.map((request): PendingOrchestrationEffectV2 => ({
+          id: `effect:${request.type}:${command.threadId}:${request.commentId}:${request.ordinal}:${command.commandId}`,
+          commandId: command.commandId,
+          threadId: command.threadId,
+          request,
+        })),
       ]);
   });
 

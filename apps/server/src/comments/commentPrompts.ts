@@ -21,7 +21,7 @@ const CLIPPED_ANSWER_CHARS = 400;
 const CLIPPED_QUESTION_CHARS = 200;
 const MINIMAL_CHARS = 80;
 /** About 24,000 tokens. */
-export const COMMENT_LEDGER_BUDGET_CHARS = 96_000;
+const COMMENT_LEDGER_BUDGET_CHARS = 96_000;
 
 const clip = (text: string, max: number, id: CommentId) =>
   text.length <= max

@@ -2223,7 +2223,7 @@ export function ThreadsSettingsPanel() {
           serverScoped
           settingKeys={["commentChecks"]}
           {...searchableSetting("comment-checks")}
-          description="After a comment's quick answer, a hidden side chat checks it against the code with the thread's model and updates the comment when it learns more. Each check is an agent turn; a thread runs at most 40 a day."
+          description="A hidden side chat checks each comment's quick answer against the code with the thread's model and updates the comment when it learns more. Each check is an agent turn, at most 40 a day per thread."
           resetAction={
             settings.commentChecks !== DEFAULT_UNIFIED_SETTINGS.commentChecks ? (
               <SettingResetButton
@@ -2293,13 +2293,13 @@ export function ThreadsSettingsPanel() {
                 <SelectValue>{(value: string) => value}</SelectValue>
               </SelectTrigger>
               <SelectPopup align="end" alignItemWithTrigger={false}>
-                {Array.from({ length: COMMENT_ANSWER_POOL_MAX }, (_, index) => String(index + 1)).map(
-                  (size) => (
-                    <SelectItem key={size} hideIndicator value={size}>
-                      {size}
-                    </SelectItem>
-                  ),
-                )}
+                {Array.from({ length: COMMENT_ANSWER_POOL_MAX }, (_, index) =>
+                  String(index + 1),
+                ).map((size) => (
+                  <SelectItem key={size} hideIndicator value={size}>
+                    {size}
+                  </SelectItem>
+                ))}
               </SelectPopup>
             </Select>
           }

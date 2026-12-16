@@ -61,7 +61,7 @@ export const CommentToolkit = Toolkit.make(
       "Read comments on the conversation this side chat checks, with every question, reply and answer in full. Use it when the ledger clipped an earlier comment you need.",
     parameters: Schema.Struct({
       ids: Schema.optional(
-        Schema.Array(CommentId).annotate({ description: "Comments to read, such as [\"C3\"]." }),
+        Schema.Array(CommentId).annotate({ description: 'Comments to read, such as ["C3"].' }),
       ),
       open: Schema.optional(
         Schema.Boolean.annotate({ description: "Read only comments that are not resolved." }),

@@ -17,19 +17,12 @@ import {
 import { Atom } from "effect/reactivity";
 
 import { randomUUID } from "../lib/utils";
+import { appAtomRegistry } from "../rpc/atomRegistry";
 import { connectionAtomRuntime } from "../connection/runtime";
-import { useServerConfigs } from "./entities";
 import { orchestrationEnvironment } from "./orchestration";
 import { environmentThreadDetails } from "./threads";
+import type { EnvironmentThread } from "@weave/client-runtime/state/shell";
 import { useAtomCommand } from "./use-atom-command";
-
-/** Whether the environment answers comments; older servers only offer Drill in. */
-export function useCommentsSupported(environmentId: EnvironmentId | null): boolean {
-  const configs = useServerConfigs();
-  return (
-    environmentId !== null && configs.get(environmentId)?.environment.capabilities.comments === true
-  );
-}
 
 /** Whether this connection may create and answer comments, as opposed to only reading them. */
 export function useCanComment(environmentId: EnvironmentId | null): boolean {
@@ -149,4 +142,33 @@ export function markRevisionSeen(
     // The marker clears for this session even when the browser blocks storage.
   }
   set(new Set(next));
+}
+
+/**
+ * Calls `then` once a thread's comments satisfy `find`, such as when the server's event for a
+ * comment just sent arrives. Gives up after two minutes.
+ */
+export function whenThreadComments<T>(
+  threadRef: ScopedThreadRef,
+  find: (views: ReadonlyArray<CommentView>) => T | undefined,
+  then: (found: T) => void,
+) {
+  const atom = environmentThreadDetails.threadAtom(threadRef);
+  let done = false;
+  let unsubscribe = () => {};
+  const timer = setTimeout(() => {
+    done = true;
+    unsubscribe();
+  }, 120_000);
+  const check = (thread: EnvironmentThread | null) => {
+    if (done) return;
+    const found = find(threadCommentViews(thread?.projection.comments));
+    if (found === undefined) return;
+    done = true;
+    clearTimeout(timer);
+    unsubscribe();
+    then(found);
+  };
+  unsubscribe = appAtomRegistry.subscribe(atom, check, { immediate: true });
+  if (done) unsubscribe();
 }

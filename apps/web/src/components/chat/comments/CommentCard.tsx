@@ -207,12 +207,12 @@ export function CommentCard({
       <div className="flex items-center gap-1.5">
         <span className="text-xs font-medium text-muted-foreground">#{view.number}</span>
         {updated ? (
-          <span className="rounded-sm bg-primary/12 px-1.5 text-[11px] font-medium text-primary">
+          <span className="rounded-sm bg-primary/12 px-1.5 text-2xs font-medium text-primary">
             Updated
           </span>
         ) : null}
         {resolved ? (
-          <span className="rounded-sm bg-muted px-1.5 text-[11px] text-muted-foreground">
+          <span className="rounded-sm bg-muted px-1.5 text-2xs text-muted-foreground">
             Resolved
           </span>
         ) : null}
@@ -228,7 +228,7 @@ export function CommentCard({
               >
                 <ChevronLeftIcon />
               </Button>
-              <span className="text-[11px] text-muted-foreground tabular-nums">
+              <span className="text-2xs text-muted-foreground tabular-nums">
                 {position.index + 1} of {position.count}
               </span>
               <Button

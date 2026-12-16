@@ -196,9 +196,7 @@ const COMMENT_COMMAND_TYPES: ReadonlySet<string> = new Set([
   "comment.reopen",
   "comment.check.retry",
   "comment.pop-out",
-] satisfies ReadonlyArray<
-  Extract<OrchestrationV2Command["type"], `comment.${string}`>
->);
+] satisfies ReadonlyArray<Extract<OrchestrationV2Command["type"], `comment.${string}`>>);
 
 export function clientRpcRequiredScopes(
   method: string,

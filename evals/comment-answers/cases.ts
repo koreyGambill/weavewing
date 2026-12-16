@@ -31,7 +31,10 @@ export interface QuickCase {
   readonly kind: "quick";
   readonly id: string;
   readonly source: string;
-  readonly conversation: ReadonlyArray<{ readonly role: "user" | "assistant"; readonly text: string }>;
+  readonly conversation: ReadonlyArray<{
+    readonly role: "user" | "assistant";
+    readonly text: string;
+  }>;
   readonly quote: string;
   readonly question: string;
   readonly depth: "short" | "deep";
@@ -43,7 +46,10 @@ export interface CheckCase {
   readonly id: string;
   readonly source: string;
   readonly files: Readonly<Record<string, string>>;
-  readonly conversation: ReadonlyArray<{ readonly role: "user" | "assistant"; readonly text: string }>;
+  readonly conversation: ReadonlyArray<{
+    readonly role: "user" | "assistant";
+    readonly text: string;
+  }>;
   readonly quote: string;
   readonly question: string;
   readonly quickAnswer: string;

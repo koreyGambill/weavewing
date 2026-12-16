@@ -612,7 +612,10 @@ export function layerWithRegistry<Error>(
         layerRuntimeRequestServiceProvided,
         layerThreadTitleRegenerationTest,
         Layer.mock(MessageSummaryService.MessageSummaryService)({ execute: () => Effect.void }),
-        Layer.mock(CommentService.CommentService)({ answerQuickly: () => Effect.void, startChecks: () => Effect.void }),
+        Layer.mock(CommentService.CommentService)({
+          answerQuickly: () => Effect.void,
+          startChecks: () => Effect.void,
+        }),
         layerServerSettings,
         layerThreadManagementProvided,
         layerStores,
