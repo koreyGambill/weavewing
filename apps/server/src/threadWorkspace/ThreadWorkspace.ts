@@ -2115,7 +2115,8 @@ const make = Effect.gen(function* () {
           ),
         );
         if (thread === null) continue;
-        const workspace = yield* enrich(yield* read(id).pipe(lock.withPermit));
+        const saved = yield* read(id).pipe(lock.withPermit);
+        const workspace = input.savedOnly === true ? saved : yield* enrich(saved);
         entries.push({
           threadId: id,
           threadTitle: thread.title,

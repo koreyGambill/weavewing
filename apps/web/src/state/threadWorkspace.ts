@@ -19,6 +19,12 @@ export const threadListRead = createEnvironmentRpcQueryAtomFamily(connectionAtom
   refreshIntervalMs: 5_000,
   ...queryOptions,
 });
+/** The list as saved, without live link states, shown while the polled read looks them up. */
+export const threadListSavedRead = createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime, {
+  label: "list:read-saved",
+  tag: WS_METHODS.threadListRead,
+  ...queryOptions,
+});
 export const sidebarWorkspaceGet = createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime, {
   label: "thread-context:workspace",
   tag: WS_METHODS.threadWorkspaceGet,

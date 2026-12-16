@@ -749,6 +749,45 @@ it.effect("reads and saves the brief while ticket lookups hold other workspace r
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
+it.live("lists saved items without waiting on a suspended ticket lookup", () =>
+  Effect.gen(function* () {
+    const h = yield* harness();
+    yield* h.service.update(
+      {
+        threadId,
+        expectedRevision: 0,
+        changes: [
+          {
+            id: "ticket",
+            text: "Implement sample",
+            state: "handed_off",
+            links: [{ type: "ticket", target: "BW-1" }],
+          },
+        ],
+      },
+      { by: "user" },
+    );
+    const lookupStarted = yield* Deferred.make<void>();
+    const release = yield* Deferred.make<void>();
+    h.hooks.beforeTicket = () =>
+      Deferred.succeed(lookupStarted, undefined).pipe(Effect.andThen(Deferred.await(release)));
+    const live = yield* h.service.listRead({ threadId, all: true }).pipe(Effect.forkScoped);
+    yield* Deferred.await(lookupStarted);
+    const saved = yield* h.service.listRead({ threadId, all: true, savedOnly: true }).pipe(
+      Effect.timeoutOrElse({
+        duration: "10 seconds",
+        orElse: () => Effect.die("Waited behind the suspended ticket lookup."),
+      }),
+    );
+    expect(saved[0]).toMatchObject({ revision: 1, items: [{ id: "ticket", state: "handed_off" }] });
+    expect(saved[0]?.items[0]?.linkStates).toBeUndefined();
+    yield* Deferred.succeed(release, undefined);
+    expect((yield* Fiber.join(live))[0]?.items[0]?.linkStates).toMatchObject([
+      { state: "open", title: "Sample ticket" },
+    ]);
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
 it.effect("requires handed_off while a ticket is open and reads its live state", () =>
   Effect.gen(function* () {
     const h = yield* harness();

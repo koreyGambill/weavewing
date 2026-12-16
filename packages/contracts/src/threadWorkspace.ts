@@ -395,6 +395,11 @@ export const ThreadListReadInput = Schema.Struct({
   threadId: Schema.optional(ThreadId),
   allThreads: Schema.optional(Schema.Boolean),
   all: Schema.optional(Schema.Boolean),
+  /**
+   * Returns items as saved, without looking up linked tickets and lanes, so their `linkStates` are
+   * absent. Servers that predate this option ignore it and return live link states.
+   */
+  savedOnly: Schema.optional(Schema.Boolean),
 });
 export type ThreadListReadInput = typeof ThreadListReadInput.Type;
 export const ThreadListEntry = Schema.Struct({
@@ -676,3 +681,18 @@ export const listItemNeedsHandoff = (item: Pick<ListItem, "linkStates">) =>
       (link.type === "ticket" && link.state !== "closed") ||
       (link.type === "thread" && link.state !== "needs_review"),
   ) ?? false;
+
+/** Linked tickets or lanes whose live state this copy of the item was read without. */
+export const listItemLinksPending = (item: Pick<ListItem, "links" | "linkStates">) =>
+  item.linkStates === undefined &&
+  item.links.some((link) => link.type === "ticket" || link.type === "thread");
+
+/** The newest of several reads of one list; on a tie the earliest given wins. */
+export const latestListEntry = <T extends { readonly revision: number }>(
+  entries: ReadonlyArray<T | null | undefined>,
+) =>
+  entries.reduce<T | undefined>(
+    (latest, entry) =>
+      entry != null && (latest === undefined || entry.revision > latest.revision) ? entry : latest,
+    undefined,
+  );
