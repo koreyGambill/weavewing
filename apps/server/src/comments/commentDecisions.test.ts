@@ -517,29 +517,18 @@ describe("decideCommentCommand", () => {
 
 describe("verdictTurn", () => {
   const comment = running(created()).comments[0]!;
-  const claimedRun = { userMessageId: turn };
 
-  it("names the claimed turn when the calling session is running it", () => {
-    expect(
-      verdictTurn({
-        comment,
-        callerProviderSessionId: "session-1",
-        run: claimedRun,
-        runProviderSessionId: "session-1",
-      }),
-    ).toEqual({ messageId: turn, ordinal: 0 });
+  it("names the claimed turn while the fork runs it", () => {
+    expect(verdictTurn({ comment, run: { userMessageId: turn } })).toEqual({
+      messageId: turn,
+      ordinal: 0,
+    });
   });
 
-  it("names no turn for another session, an unclaimed run or no running run", () => {
-    const base = { comment, callerProviderSessionId: "session-1" };
-    expect(verdictTurn({ ...base, run: claimedRun, runProviderSessionId: "session-2" })).toBeNull();
+  it("names no turn for an unclaimed run or no running run", () => {
     expect(
-      verdictTurn({
-        ...base,
-        run: { userMessageId: MessageId.make("fork-turn-0") },
-        runProviderSessionId: "session-1",
-      }),
+      verdictTurn({ comment, run: { userMessageId: MessageId.make("fork-turn-0") } }),
     ).toBeNull();
-    expect(verdictTurn({ ...base, run: undefined, runProviderSessionId: undefined })).toBeNull();
+    expect(verdictTurn({ comment, run: undefined })).toBeNull();
   });
 });

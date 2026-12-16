@@ -103,20 +103,16 @@ const isCheckActive = (comment: Comment) =>
   comment.check.state === "queued" || comment.check.state === "running";
 
 /**
- * The check turn a `comment_answer` call comes from: the fork's running run, when the calling
- * provider session runs it and it is the turn the check claimed. A provider session runs one turn
- * at a time, so this names the caller's own turn rather than guessing from the fork's runs.
+ * The check turn a `comment_answer` call from the fork answers for: the fork's running run, when it
+ * is the turn the check claimed. A thread runs one turn at a time, so that run is the caller's.
  */
 export function verdictTurn(input: {
   readonly comment: Comment;
-  readonly callerProviderSessionId: string;
   readonly run: { readonly userMessageId: MessageId | null } | undefined;
-  readonly runProviderSessionId: string | null | undefined;
 }): { readonly messageId: MessageId; readonly ordinal: number } | null {
   const { check } = input.comment;
   if (
     input.run === undefined ||
-    input.runProviderSessionId !== input.callerProviderSessionId ||
     input.run.userMessageId === null ||
     input.run.userMessageId !== check.messageId ||
     check.ordinal === undefined

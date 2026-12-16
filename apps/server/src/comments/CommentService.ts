@@ -95,8 +95,6 @@ export class CommentService extends Context.Service<
     /** Records a check's verdict; only the comment's own check fork may call it. */
     readonly recordVerdict: (input: {
       readonly callerThreadId: ThreadId;
-      /** The provider session that called; its running turn is the one answering. */
-      readonly callerProviderSessionId: string;
       readonly commentId: CommentId;
       readonly verdict: "confirmed" | "revised" | "unsure";
       readonly answer?: string | undefined;
@@ -745,13 +743,8 @@ const make = Effect.gen(function* () {
       });
     const running = yield* projections
       .getRunningTurnContext(input.callerThreadId)
-      .pipe(Effect.orElseSucceed(() => ({ run: undefined, providerThread: undefined })));
-    const turn = verdictTurn({
-      comment,
-      callerProviderSessionId: input.callerProviderSessionId,
-      run: running.run,
-      runProviderSessionId: running.providerThread?.providerSessionId,
-    });
+      .pipe(Effect.orElseSucceed(() => ({ run: undefined })));
+    const turn = verdictTurn({ comment, run: running.run });
     if (turn === null || comment.check.state !== "running")
       return yield* new CommentServiceError({
         reason: `No check of comment ${comment.id} is running in this turn, so there is nothing to answer.`,
@@ -877,19 +870,21 @@ const make = Effect.gen(function* () {
     `;
     for (const row of running) {
       const forkThreadId = ThreadId.make(row.fork_thread_id);
+      const comment = yield* projections
+        .getCommentByForkThread(forkThreadId)
+        .pipe(Effect.orElseSucceed(() => null));
+      const claim = comment?.check.messageId;
+      if (comment === null || claim === undefined) continue;
       const { runs } = yield* threads
         .getThreadRecords(forkThreadId, ["runs"])
         .pipe(Effect.orElseSucceed(() => ({ runs: [] })));
-      // A claim whose turn never started or already ended is settled as failed.
-      const latest = runs.at(-1);
-      if (latest === undefined || isTerminalRunStatus(latest.status)) {
-        const comment = yield* projections
-          .getCommentByForkThread(forkThreadId)
-          .pipe(Effect.orElseSucceed(() => null));
-        const claim = comment?.check.messageId;
-        if (comment !== null && claim !== undefined) yield* settle(comment, claim, "failed");
-        if (comment !== null) yield* startChecks({ threadId: comment.threadId });
-      }
+      // A claimed turn that never started, or whose run already ended, frees its slot.
+      const claimedRun = runs.find((run) => run.userMessageId === claim);
+      if (claimedRun === undefined) yield* settle(comment, claim, "failed");
+      else if (isTerminalRunStatus(claimedRun.status))
+        yield* settle(comment, claim, claimedRun.status === "completed" ? "no-verdict" : "failed");
+      else continue;
+      yield* startChecks({ threadId: comment.threadId });
     }
   }).pipe(
     Effect.catchCause((cause) =>

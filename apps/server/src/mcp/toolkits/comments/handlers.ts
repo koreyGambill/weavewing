@@ -18,7 +18,6 @@ export const layer = McpToolAccess.toLayer(CommentToolkit, {
       const result = yield* comments
         .recordVerdict({
           callerThreadId: scope.thread.threadId,
-          callerProviderSessionId: scope.thread.providerSessionId,
           commentId: id,
           verdict,
           answer,
