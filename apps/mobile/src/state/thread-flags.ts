@@ -3,9 +3,11 @@ import {
   createEnvironmentRpcQueryAtomFamily,
 } from "@weave/client-runtime/state/runtime";
 import { WS_METHODS, type ScopedThreadRef } from "@weave/contracts";
+import * as Effect from "effect/Effect";
 
 import { connectionAtomRuntime } from "../connection/runtime";
 import { useReadScopedQuery } from "./read-scoped-query";
+import { refreshThreadQuestions } from "./thread-questions";
 
 const readFlagSource = createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime, {
   label: "mobile:flag:source",
@@ -28,4 +30,13 @@ export function useThreadFlagSource(ref: ScopedThreadRef, id: string) {
 export const threadUpdateFlag = createEnvironmentRpcCommand(connectionAtomRuntime, {
   label: "mobile:flag:update",
   tag: WS_METHODS.threadUpdateFlag,
+  // A flag past the shell's rows shows from the workspace, and changing it can leave those rows
+  // as they were, so the shell's update would never reach it.
+  onSettled: (target, registry) =>
+    Effect.sync(() =>
+      refreshThreadQuestions(registry, {
+        environmentId: target.environmentId,
+        threadId: target.input.threadId,
+      }),
+    ),
 });

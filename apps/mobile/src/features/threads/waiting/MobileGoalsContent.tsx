@@ -205,11 +205,18 @@ function InitiativeSection(props: {
   const [expanded, setExpanded] = useState<string | null>(null);
   const [showFinished, setShowFinished] = useState(false);
   const { rows, finished } = goalSheetRows(props.rows, showFinished);
+  // A flag tagged with the initiative itself belongs to none of its goals, so it shows here once.
+  const initiativeFlags = props.flagsFor(props.initiative.id);
   return (
     <View className="gap-1" accessibilityLabel={props.initiative.name}>
       <Text className="px-1 font-weave-bold text-xs text-foreground-muted" numberOfLines={2}>
         {props.initiative.name}
       </Text>
+      {initiativeFlags.length > 0 ? (
+        <View className="rounded-xl bg-card px-3 py-2">
+          <GoalFlagLinks flags={initiativeFlags} openThread={props.openThread} />
+        </View>
+      ) : null}
       <View className="overflow-hidden rounded-xl bg-card">
         {rows.length === 0 ? (
           <Text className="px-3 py-2.5 text-sm text-foreground-muted">No open goals.</Text>
@@ -394,7 +401,7 @@ function GoalDetails(props: {
 }
 
 /**
- * Passages flagged for the goal, each opening its thread, whose Collaboration shows the passage;
+ * Passages flagged for the goal or initiative, each opening its thread, whose Collaboration shows the passage;
  * received and dismissed ones fold below so they stay reachable.
  */
 function GoalFlagLinks(props: {
