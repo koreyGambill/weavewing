@@ -742,14 +742,13 @@ it("keeps the project label readable beside a draft and mixed collaboration icon
   await expect.element(screen.getByText("Decision", { exact: true })).not.toBeInTheDocument();
   await expect.element(screen.getByLabelText("Unsent draft")).toBeInTheDocument();
   const row = screen.getByTestId("sidebar-row-card").element();
-  for (const name of [
-    "Open Questions (2)",
-    "Open Answers (1)",
-    "Open Tasks (1)",
-    "Open Decisions (3)",
-  ]) {
+  for (const name of ["Open Questions (2)", "Open Answers (1)", "Open Tasks (1)"]) {
     await expect.element(screen.getByRole("button", { name })).toBeVisible();
   }
+  // Record proposals stay in Instructions, with no mark on the row.
+  await expect
+    .element(screen.getByRole("button", { name: /^Open Decisions/ }))
+    .not.toBeInTheDocument();
   // Every icon shows whole or not at all, never cut to a sliver by a clipping parent.
   for (const icon of row.querySelectorAll<SVGElement>("svg")) {
     const box = icon.getBoundingClientRect();

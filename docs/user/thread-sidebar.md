@@ -836,5 +836,5 @@ with the label **until you wake it** and choose **Wake thread** to bring it back
 Snoozed threads can keep working in the background. An approval, a new question,
 a failed run, or a message or answer you send can bring a thread back early.
 You can snooze an existing question and answer it when the thread wakes.
-While a thread sleeps, its questions, tasks and decisions stay out of the
-Collaboration badge.
+While a thread sleeps, its questions and tasks stay out of the Collaboration
+badge.
