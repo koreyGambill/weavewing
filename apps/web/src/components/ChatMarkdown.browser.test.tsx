@@ -17,6 +17,8 @@ import {
 import { setMarkdownTaskChecked } from "@weave/shared/markdownTaskList";
 import { HostImageUrlContext } from "./chat/hostImageUrl";
 import { getSyntaxHighlighterPromise } from "~/lib/syntaxHighlighting";
+import { resolveAssistantCitationRange } from "~/lib/assistantTextSelection";
+import { markdownQuoteSelector } from "~/lib/markdownQuoteSelector";
 
 const { workspaceSearch, filesystemMetadata, filesystemBrowse } = vi.hoisted(() => ({
   workspaceSearch: vi.fn(),
@@ -1140,5 +1142,78 @@ describe("ChatMarkdown host media", () => {
       expect(screen.container.textContent).toContain(MISSING_FILE_ACCESS_MESSAGE),
     );
     expect(screen.container.textContent).not.toContain("Retry video");
+  });
+});
+
+describe("ChatMarkdown flagged passages", () => {
+  // Anchors a quote in the message's Markdown, as a flag saves it.
+  const sourceAnchor = (markdown: string, quote: string) => {
+    const start = markdown.indexOf(quote);
+    const end = start + quote.length;
+    return {
+      text: quote,
+      start,
+      end,
+      prefix: markdown.slice(Math.max(0, start - 32), start),
+      suffix: markdown.slice(end, end + 32),
+    };
+  };
+  const shown = (range: Range | null) => range?.toString().replace(/\s+/g, " ").trim() ?? null;
+
+  it.each([
+    {
+      name: "blockquote",
+      markdown: "Send this:\n\n> Hi Dana, v2.3 is live.\n> Thanks for waiting.\n\nDone.",
+      quote: "> Hi Dana, v2.3 is live.\n> Thanks for waiting.",
+      rendered: "Hi Dana, v2.3 is live. Thanks for waiting.",
+    },
+    {
+      name: "emphasis",
+      markdown: "Release notes: **v2.3** is live, and *soon* more.",
+      quote: "**v2.3** is live, and *soon*",
+      rendered: "v2.3 is live, and soon",
+    },
+    {
+      name: "link",
+      markdown: "Read the [changelog](https://example.com/changes) before you ship.",
+      quote: "[changelog](https://example.com/changes) before",
+      rendered: "changelog before",
+    },
+    {
+      name: "inline code",
+      markdown: "Turn on `csvExport` for the beta group.",
+      quote: "`csvExport` for the beta",
+      rendered: "csvExport for the beta",
+    },
+    {
+      name: "list",
+      markdown: "Steps:\n\n- Build signed\n- Ship to staging\n- Announce\n",
+      quote: "- Build signed\n- Ship to staging",
+      rendered: "Build signed Ship to staging",
+    },
+  ])("finds a Markdown quote in a $name as rendered", async ({ markdown, quote, rendered }) => {
+    setup();
+    await using screen = await renderText(markdown);
+    await expect.element(screen.getByText(/./).first()).toBeVisible();
+    const anchor = sourceAnchor(markdown, quote);
+    const selector = markdownQuoteSelector(markdown, anchor);
+    expect(shown(resolveAssistantCitationRange(screen.container, selector!))).toBe(rendered);
+  });
+
+  it("keeps the quote's place when its rendered text repeats", async () => {
+    setup();
+    const markdown = "**Ship it** today.\n\nShip it later.";
+    await using screen = await renderText(markdown);
+    await expect.element(screen.getByText("today.", { exact: false })).toBeVisible();
+    const selector = markdownQuoteSelector(markdown, sourceAnchor(markdown, "**Ship it**"));
+    const range = resolveAssistantCitationRange(screen.container, selector!);
+    expect(shown(range)).toBe("Ship it");
+    expect(range?.startContainer.parentElement?.tagName).toBe("STRONG");
+  });
+
+  it("reads nothing from Markdown that no longer has the quote at its offsets", () => {
+    const markdown = "Release notes: **v2.3** is live.";
+    const anchor = sourceAnchor(markdown, "**v2.3**");
+    expect(markdownQuoteSelector(`Update. ${markdown}`, anchor)).toBeNull();
   });
 });
