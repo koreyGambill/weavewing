@@ -193,7 +193,7 @@ it("counts the record's rows, including drafts, and updates the count when filte
     .toBeVisible();
 });
 
-it("keeps an entry's exact end date unless changed, sets one through a day, and clears it", async () => {
+it("keeps an override's exact end date or changes it to another date", async () => {
   const { thread, draft } = recordThread("record-editor");
   const exact = "2030-06-13T15:09:00.000Z";
   let entry: ThreadRecordEntry = {
@@ -250,10 +250,11 @@ it("keeps an entry's exact end date unless changed, sets one through a day, and 
 
   await row.getByRole("button", { name: "Edit", exact: true }).click();
   await until.click();
-  await page.getByRole("option", { name: "No end date" }).click();
-  await save.click();
-  await expect.element(row.getByRole("definition").filter({ hasText: /^Standing$/ })).toBeVisible();
-  expect(writes[2]?.entry).not.toHaveProperty("until");
+  await expect.element(page.getByRole("option", { name: "Keep its end date" })).toBeVisible();
+  await expect.element(page.getByRole("option", { name: "No end date" })).not.toBeInTheDocument();
+  await userEvent.keyboard("{Escape}");
+  await panel.getByRole("button", { name: "Cancel", exact: true }).click();
+  expect(writes).toHaveLength(2);
 });
 
 it("leaves a proposed entry awaiting until the user confirms it, then sends its exact wording", async () => {
