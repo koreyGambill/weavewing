@@ -51,6 +51,7 @@ import {
   renderCompactionRestore,
   renderRecordExceptions,
   renderRecordExpired,
+  renderRecordWithdrawn,
   renderRecordStanding,
   renderThreadRecord,
 } from "./renderThreadRecord.ts";
@@ -167,8 +168,8 @@ export class ThreadRecord extends Context.Service<
     ) => Effect.Effect<void, ThreadRecordError>;
     /**
      * The record as a prompt carries it now, split into its standing entries and its exceptions,
-     * its fingerprint, and the notice for entries the `delivered` fingerprint names that have since
-     * reached their end date unchanged.
+     * its fingerprint, and the notices for entries the `delivered` fingerprint names that have
+     * since reached their end date unchanged or that the user withdrew.
      */
     readonly promptRecord: (
       threadId: ThreadId,
@@ -179,7 +180,7 @@ export class ThreadRecord extends Context.Service<
         readonly standing: string;
         readonly exceptions: string;
         readonly fingerprint: string;
-        readonly expired: string;
+        readonly ended: string;
       },
       ThreadRecordError
     >;
@@ -541,39 +542,56 @@ const make = Effect.gen(function* () {
       `${source}\n${id}\n${revision}`;
     const current = new Set(fingerprintKeys(fingerprint).map(keyOf));
     const ended: Array<ThreadRecordEntry> = [];
+    const withdrawn: Array<ThreadRecordEntry> = [];
+    const named = (source: string, id: string) =>
+      [...ended, ...withdrawn].some((entry) => entry.threadId === source && entry.id === id);
     for (const key of fingerprintKeys(delivered ?? "")) {
       if (current.has(keyOf(key))) continue;
       const [source, id, revision] = key;
       // A compacted conversation may have seen several revisions of the same rule.
-      if (ended.some((entry) => entry.threadId === source && entry.id === id)) continue;
+      if (named(source, id)) continue;
       const [row] = yield* sql<{ payload_json: string }>`
         SELECT payload_json FROM thread_record_revisions
         WHERE thread_id = ${source} AND entry_id = ${id} AND is_current = 1
       `.pipe(Effect.mapError(storage));
       if (row === undefined) continue;
       const entry = yield* decode(row.payload_json).pipe(Effect.mapError(storage));
-      if (stateAt(entry, nowMs).state !== "expired") continue;
-      // The delivered rule lapsing, through any scope changes since; new wording or dates are a
-      // new rule, and a withdrawal is not an expiry.
-      if (entry.revision === revision) {
-        ended.push(entry);
+      const state = stateAt(entry, nowMs).state;
+      // Only the user's explicit withdrawal or the end date takes a rule out; an entry still in
+      // force, or one rescoped away from this thread, is no withdrawal.
+      const isWithdrawn = state === "retired" && entry.retiredAs !== "discarded";
+      if (state !== "expired" && !isWithdrawn) continue;
+      const given =
+        entry.revision === revision
+          ? entry
+          : yield* sql<{ payload_json: string }>`
+              SELECT payload_json FROM thread_record_revisions
+              WHERE thread_id = ${source} AND entry_id = ${id}
+                AND json_extract(payload_json, '$.revision') = ${revision}
+            `.pipe(
+              Effect.flatMap(([row]) =>
+                row === undefined ? Effect.undefined : decode(row.payload_json),
+              ),
+              Effect.mapError(storage),
+            );
+      if (given === undefined) continue;
+      // Withdrawing ends every revision, so it is named as the conversation was given it.
+      if (isWithdrawn) {
+        withdrawn.push(given);
         continue;
       }
-      const [given] = yield* sql<{ payload_json: string }>`
-        SELECT payload_json FROM thread_record_revisions
-        WHERE thread_id = ${source} AND entry_id = ${id}
-          AND json_extract(payload_json, '$.revision') = ${revision}
-      `.pipe(Effect.mapError(storage));
-      if (given === undefined) continue;
-      const delivered = yield* decode(given.payload_json).pipe(Effect.mapError(storage));
-      if (sameDraft(draftFields(delivered), draftFields(entry))) ended.push(entry);
+      // The delivered rule lapsing, through any scope changes since; new wording or dates are a
+      // new rule.
+      if (sameDraft(draftFields(given), draftFields(entry))) ended.push(entry);
     }
     return {
       text: renderThreadRecord(inForce).text,
       standing: renderRecordStanding(inForce),
       exceptions: renderRecordExceptions(inForce),
       fingerprint,
-      expired: renderRecordExpired(ended),
+      ended: [renderRecordExpired(ended), renderRecordWithdrawn(withdrawn)]
+        .filter((part) => part !== "")
+        .join("\n\n"),
     };
   });
 

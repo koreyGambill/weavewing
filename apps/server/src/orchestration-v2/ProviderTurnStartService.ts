@@ -3766,7 +3766,7 @@ export const layer: Layer.Layer<
         const decisionsContext =
           deferred || input.resume || !decisionsDue
             ? ""
-            : [sameConversation ? decisionDelivery.expired : "", decisionDelivery.text]
+            : [sameConversation ? decisionDelivery.ended : "", decisionDelivery.text]
                 .filter((part) => part !== "")
                 .join("\n\n");
         // Inline guidance stays in the agent's history, so it is sent again only to a new

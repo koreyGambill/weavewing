@@ -72,6 +72,21 @@ export function renderDecisionsExpired(decisions: ReadonlyArray<Decision>): stri
   ].join("\n");
 }
 
+/**
+ * Tells a conversation, once, which decisions it was given the user has since withdrawn, with the
+ * scope and end date it was given them under. A withdrawn exception leaves the rule it changed in
+ * force, so the notice says so.
+ */
+export function renderDecisionsWithdrawn(decisions: ReadonlyArray<Decision>): string {
+  if (decisions.length === 0) return "";
+  return [
+    "<weave_decisions_withdrawn>",
+    "The user withdrew these decisions you were given; stop following them. Any decision or instruction one of them made an exception to applies again; keep following those still given to you.",
+    ...decisions.map(renderDecision),
+    "</weave_decisions_withdrawn>",
+  ].join("\n");
+}
+
 const morePointer = (left: number) =>
   `${left} more ${left === 1 ? "decision is" : "decisions are"} in force; call decision_list to read them all.`;
 

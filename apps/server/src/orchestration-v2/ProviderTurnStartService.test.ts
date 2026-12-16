@@ -568,15 +568,15 @@ function makeLocalCommandHarness(input: {
     readonly latest: number;
     /** The fingerprint the conversation last acknowledged; null before fingerprints. */
     readonly fingerprint?: string | null;
-    /** The notice for delivered entries that have since ended. */
-    readonly expired?: string;
+    /** The notices for delivered entries that have since ended or been withdrawn. */
+    readonly ended?: string;
   };
   /** The decisions block Weave would deliver, and whether it is due in this conversation. */
   readonly decisions?: {
     readonly text: string;
     readonly due: boolean;
     readonly fingerprint: string;
-    readonly expired?: string;
+    readonly ended?: string;
   };
   readonly waiting?: OrchestrationV2ThreadProjection["thread"]["waiting"];
   /** The thread's MCP session holds the `questions` capability. */
@@ -1317,7 +1317,7 @@ function makeLocalCommandHarness(input: {
       : Effect.succeed(input.goalContext ?? { checkpoint: "", changes: "" }),
   );
   const decisionDelivery = vi.fn<Decisions.Decisions["Service"]["promptDelivery"]>(() =>
-    Effect.succeed({ expired: "", ...input.decisions!, compactionOrdinal: 3 }),
+    Effect.succeed({ ended: "", ...input.decisions!, compactionOrdinal: 3 }),
   );
   const sideChatThread = {
     ...providerThread,
@@ -1557,7 +1557,7 @@ function makeLocalCommandHarness(input: {
               standing: input.threadRecord ?? "",
               exceptions: input.recordExceptions ?? "",
               fingerprint: fingerprintOf(input.threadRecord ?? ""),
-              expired: input.recordBefore?.expired ?? "",
+              ended: input.recordBefore?.ended ?? "",
             }),
           promptDeliveryState: ({ replayCompactions }) =>
             Effect.succeed({
@@ -3446,7 +3446,7 @@ effectIt.effect.each([
         expect(prompt).toBe(withInlineContext(text, "Continue the release."));
         expect(harness.noteDecisionDelivery).toHaveBeenCalledWith(expect.anything(), {
           ...decisions,
-          expired: "",
+          ended: "",
           compactionOrdinal: 3,
         });
       }
@@ -3461,7 +3461,7 @@ effectIt.effect("tells the conversation that received a decision once it has end
       readonly text: string;
       readonly due: boolean;
       readonly fingerprint: string;
-      readonly expired: string;
+      readonly ended: string;
     }) =>
       Effect.gen(function* () {
         const harness = makeLocalCommandHarness({
@@ -3477,11 +3477,11 @@ effectIt.effect("tells the conversation that received a decision once it has end
         return harness.startTurn.mock.calls[0]?.[0].message.text;
       });
 
-    expect(yield* turn({ text: decisionsBlock, due: true, fingerprint: "D-2@x", expired })).toBe(
-      withInlineContext(`${expired}\n\n${decisionsBlock}`, "Continue the release."),
-    );
     expect(
-      yield* turn({ text: DECISIONS_NONE_IN_FORCE, due: true, fingerprint: "", expired }),
+      yield* turn({ text: decisionsBlock, due: true, fingerprint: "D-2@x", ended: expired }),
+    ).toBe(withInlineContext(`${expired}\n\n${decisionsBlock}`, "Continue the release."));
+    expect(
+      yield* turn({ text: DECISIONS_NONE_IN_FORCE, due: true, fingerprint: "", ended: expired }),
     ).toBe(withInlineContext(`${expired}\n\n${DECISIONS_NONE_IN_FORCE}`, "Continue the release."));
   }),
 );
@@ -3534,7 +3534,7 @@ effectIt.effect(
         threadRecord: string,
         fingerprint: string | null,
         extra: {
-          readonly expired?: string;
+          readonly ended?: string;
           readonly latest?: number;
         } = {},
       ) =>
@@ -3603,7 +3603,12 @@ effectIt.effect("names an ended entry once, with the record or with its clearing
           notes: harness.notePromptDelivery.mock.calls.map(([, ordinal, sent]) => [ordinal, sent]),
         };
       });
-    const given = { covered: 4, latest: 4, fingerprint: "entries before the end date", expired };
+    const given = {
+      covered: 4,
+      latest: 4,
+      fingerprint: "entries before the end date",
+      ended: expired,
+    };
 
     expect(yield* turn(remaining, given)).toEqual({
       prompt: withInlineContext(`${remaining}\n\n${expired}`, "Continue the release."),
@@ -3617,7 +3622,7 @@ effectIt.effect("names an ended entry once, with the record or with its clearing
       notes: [[4, ""]],
     });
     // After a compaction the record goes again, but the notice only with a delivery naming it.
-    expect(yield* turn(remaining, { ...given, latest: 9, expired: "" })).toEqual({
+    expect(yield* turn(remaining, { ...given, latest: 9, ended: "" })).toEqual({
       prompt: withInlineContext(remaining, "Continue the release."),
       notes: [[9, fingerprintOf(remaining)]],
     });

@@ -491,7 +491,7 @@ it.effect("names a delivered decision once when its date passes, and no other", 
     yield* decisions.confirm({ id: kept.id });
 
     const fresh = yield* decisions.promptDelivery({ ...key, threadId, canList: true });
-    expect(fresh.expired).toBe("");
+    expect(fresh.ended).toBe("");
     yield* decisions.notePromptDelivery(key, fresh);
     yield* decisions.withdraw({ id: corrected });
 
@@ -504,14 +504,101 @@ it.effect("names a delivered decision once when its date passes, and no other", 
     yield* TestClock.adjust("1 second");
     const acknowledged = yield* decisions.promptDelivery({ ...key, threadId, canList: true });
 
-    expect(before.expired).toBe("");
-    expect(atEnd.expired).toContain(`- ${opus} ended`);
-    expect(atEnd.expired).toContain(`- ${shared} ended`);
-    expect(atEnd.expired).not.toContain(corrected);
+    const expiredNotice = (ended: string) => ended.split("<weave_decisions_withdrawn>")[0]!;
+    expect(expiredNotice(before.ended)).toBe("");
+    expect(atEnd.ended).toContain(`- ${opus} ended`);
+    expect(atEnd.ended).toContain(`- ${shared} ended`);
+    expect(expiredNotice(atEnd.ended)).not.toContain(corrected);
     expect(atEnd.text).not.toMatch(/Use Opus|Ship on Fridays/);
     expect(atEnd.text).toContain(`- ${kept.id} `);
-    expect(acknowledged).toMatchObject({ due: false, expired: "" });
+    expect(acknowledged).toMatchObject({ due: false, ended: "" });
   }).pipe(Effect.provide(layer)),
+);
+
+it.effect(
+  "names a withdrawn exception once, as given, while the base and other decisions stay",
+  () =>
+    Effect.gen(function* () {
+      const decisions = yield* Decisions.Decisions;
+      const threadId = ThreadId.make("decision-withdraw-reader");
+      const sourceId = ThreadId.make("decision-withdraw-source");
+      const key = {
+        providerThreadId: ProviderThreadId.make("decision-withdraw-conversation"),
+        nativeThreadId: "native",
+      };
+      yield* createThread(threadId);
+      yield* createThread(sourceId);
+      const until = DateTime.formatIso(DateTime.add(yield* DateTime.now, { days: 1 }));
+      const project = { kind: "project" as const, projectId: ProjectId.make("project"), label: "" };
+      const confirmed = (
+        text: string,
+        options: { readonly dated?: boolean; readonly thread?: ThreadId } = {},
+      ) =>
+        Effect.gen(function* () {
+          const { id } = yield* decisions.create({
+            ...proposal(options.thread ?? threadId),
+            text,
+            ...(options.dated === false ? {} : { expiry: { kind: "date" as const, at: until } }),
+          });
+          return yield* decisions.confirm({
+            id,
+            ...(options.thread === undefined ? {} : { scope: project }),
+          });
+        });
+      const base = yield* confirmed("End reports green.", { dated: false });
+      // Past the block's byte cap, so it is left out of the block while still in force.
+      const overflow = yield* confirmed("字".repeat(1_000), { dated: false });
+      const blue = yield* confirmed("End reports blue.");
+      const other = yield* confirmed("Use Opus for reviews.");
+      const frozen = yield* confirmed("Freeze merges.");
+      const narrowed = yield* confirmed("Narrowed rule.", { thread: sourceId });
+      const read = decisions.promptDelivery({ ...key, threadId, canList: true });
+      const first = yield* read;
+      expect(first.text).not.toContain(`- ${overflow.id} `);
+      yield* decisions.notePromptDelivery(key, first);
+
+      yield* decisions.withdraw({ id: blue.id });
+      const rescoped = yield* decisions.rescope({
+        id: frozen.id,
+        from: frozen.scope,
+        scope: project,
+        widening: { threadCount: 2 },
+      });
+      yield* decisions.withdraw({ id: rescoped.id });
+      // Rescoped away from this thread and still in force where it applies: not withdrawn.
+      yield* decisions.rescope({
+        id: narrowed.id,
+        from: narrowed.scope,
+        scope: { kind: "thread" },
+      });
+
+      const next = yield* read;
+      expect(next.due).toBe(true);
+      expect(next.ended).toMatch(/^<weave_decisions_withdrawn>\n/);
+      expect(next.ended).toContain(
+        `- ${blue.id} (applies to this thread, until ${until}): End reports blue.`,
+      );
+      expect(next.ended).toContain(
+        `- ${frozen.id} (applies to this thread, until ${until}): Freeze merges.`,
+      );
+      for (const id of [base.id, overflow.id, other.id, narrowed.id, rescoped.id])
+        expect(next.ended).not.toContain(id);
+      expect(next.text).toContain(`- ${base.id} `);
+      expect(next.text).toContain(`- ${other.id} `);
+      expect(next.text).not.toMatch(/End reports blue|Freeze merges|Narrowed rule/);
+      // A turn the provider never accepted acknowledges nothing, so a retry names them again.
+      expect((yield* read).ended).toBe(next.ended);
+
+      yield* decisions.notePromptDelivery(key, next);
+      expect(yield* read).toMatchObject({ due: false, ended: "" });
+
+      // Withdrawn and then compacted, the decision is still named once on the next turn.
+      yield* decisions.withdraw({ id: other.id });
+      yield* decisions.resetPromptDelivery(key);
+      const afterReset = (yield* read).ended;
+      expect(afterReset.match(new RegExp(`- ${other.id} `, "g"))).toHaveLength(1);
+      expect(afterReset).not.toContain(blue.id);
+    }).pipe(Effect.provide(layer)),
 );
 
 it.effect("keeps what a conversation was given across a compact command's reset", () =>
@@ -540,7 +627,7 @@ it.effect("keeps what a conversation was given across a compact command's reset"
     const afterReset = yield* decisions.promptDelivery({ ...key, threadId, canList: true });
 
     expect(afterReset).toMatchObject({ due: true, text: DECISIONS_NONE_IN_FORCE });
-    expect(afterReset.expired).toContain(`- ${id} ended`);
+    expect(afterReset.ended).toContain(`- ${id} ended`);
   }).pipe(Effect.provide(layer)),
 );
 
@@ -575,7 +662,7 @@ it.effect("delivers an expiry notice even when no decision block fits beside it"
 
     expect(next.text).toBe("");
     expect(next.due).toBe(true);
-    expect(next.expired).toContain(`- ${dated.id} ended`);
+    expect(next.ended).toContain(`- ${dated.id} ended`);
   }).pipe(Effect.provide(layer)),
 );
 
@@ -624,9 +711,9 @@ it.effect("names a decision that ends after only its scope changed, not one repl
     const next = yield* decisions.promptDelivery({ ...key, threadId, canList: true });
 
     expect(rescoped.replaces).toBe(widened.id);
-    expect(next.expired).toContain(`- ${widened.id} ended`);
-    expect(next.expired).not.toContain(superseded.id);
-    expect(next.expired).not.toContain(replacement.id);
+    expect(next.ended).toContain(`- ${widened.id} ended`);
+    expect(next.ended).not.toContain(superseded.id);
+    expect(next.ended).not.toContain(replacement.id);
   }).pipe(Effect.provide(layer)),
 );
 

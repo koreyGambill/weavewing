@@ -89,11 +89,13 @@ import {
   renderCompactionRestore,
   renderRecordExceptions,
   renderRecordExpired,
+  renderRecordWithdrawn,
   renderThreadRecord,
 } from "../../apps/server/src/threadRecord/renderThreadRecord.ts";
 import {
   renderDecisions,
   renderDecisionsExpired,
+  renderDecisionsWithdrawn,
 } from "../../apps/server/src/decisions/renderDecisions.ts";
 import { ThreadRecordToolkit } from "../../apps/server/src/mcp/toolkits/threadRecord/tools.ts";
 import { confirmable, plainInstruction } from "../../apps/server/src/threadRecord/ThreadRecord.ts";
@@ -476,6 +478,10 @@ export const McpToolUseCase = Schema.Struct({
     endedDecisions: Schema.optional(Schema.Array(Decision)),
     /** Record entries this conversation was given that reached their end date since. */
     endedRecord: Schema.optional(Schema.Array(ThreadRecordDraft)),
+    /** Decisions this conversation was given that the user withdrew since. */
+    withdrawnDecisions: Schema.optional(Schema.Array(Decision)),
+    /** Record entries this conversation was given that the user withdrew since. */
+    withdrawnRecord: Schema.optional(Schema.Array(ThreadRecordDraft)),
     /** Context is near compaction and the brief is missing or stale: Weave's upkeep request rides the prompt. */
     briefUpkeep: Schema.optional(
       Schema.Struct({ percent: Schema.Number, missing: Schema.Boolean }),
@@ -1844,7 +1850,9 @@ export const buildMessages = (sample: Sample) => {
     goalContext(testCase),
     testCase.setup.briefUpkeep === undefined ? "" : briefUpkeepNote(testCase.setup.briefUpkeep),
     renderRecordExpired(testCase.setup.endedRecord ?? []),
+    renderRecordWithdrawn(testCase.setup.withdrawnRecord ?? []),
     renderDecisionsExpired(testCase.setup.endedDecisions ?? []),
+    renderDecisionsWithdrawn(testCase.setup.withdrawnDecisions ?? []),
     // The record itself arrives through the compaction hook, so only its exceptions follow here.
     orderStandingGuidance({
       guidance: "",
