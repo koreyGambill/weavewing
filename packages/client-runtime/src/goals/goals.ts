@@ -453,6 +453,7 @@ export function goalStatusSentence(row: Pick<InitiativeGoalRow, "status" | "goal
 const WORKING_STATES: ReadonlySet<string> = new Set(["running", "starting", "queued"]);
 
 export type GoalNowKind =
+  | "note"
   | "working"
   | "needs you"
   | "waiting"
@@ -532,7 +533,7 @@ export function goalNow({
     (!past || Date.parse(goal.notesEditedAt) > Date.parse(past.at!))
       ? goal.notesEditedAt
       : null;
-  if (noted) return { kind: "idle", text: `Lead note: ${note}`, at: noted, live: false };
+  if (note && noted) return { kind: "note", text: note, at: noted, live: false };
   if (past)
     return {
       kind: "idle",

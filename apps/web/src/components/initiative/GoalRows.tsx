@@ -666,6 +666,8 @@ export function GoalRow({
   );
   const current = goalNow(row);
   if (line) {
+    const hideSummary =
+      current.kind === "note" ? line.expanded || summarized : summarized && current.kind === "idle";
     return (
       <li className="relative list-none text-sm" style={goalIndent(row.depth)}>
         <GoalGuides depth={row.depth} />
@@ -701,7 +703,7 @@ export function GoalRow({
             {/* Dragging across the name stops at the name, not the summary after it. */}
             <span className="contents select-none">
               <GoalRequestSummary {...{ status, requests, doubts }} />
-              {!(summarized && current.kind === "idle") && (
+              {!hideSummary && (
                 <Tooltip>
                   <TooltipTrigger
                     render={
@@ -715,7 +717,9 @@ export function GoalRow({
                   >
                     {current.text}
                   </TooltipTrigger>
-                  <TooltipPopup className="max-w-80 break-words">{current.text}</TooltipPopup>
+                  <TooltipPopup className="max-w-80 break-words">
+                    {current.kind === "note" ? goal.notes : current.text}
+                  </TooltipPopup>
                 </Tooltip>
               )}
             </span>
@@ -796,19 +800,21 @@ export function GoalRow({
           {status.kind === "on you" && (
             <span className="text-warning-foreground">{goalStatusSentence(row)}</span>
           )}
-          <span
-            className={cn(
-              "inline-flex min-w-0 items-center gap-1",
-              NOW_TONE[current.kind] ?? "text-muted-foreground",
-            )}
-          >
-            {status.kind === "open" && row.runtime.running > 0 && (
-              <Spinner size="xs" aria-label="Helper running" />
-            )}
-            <span className="min-w-0 break-words">
-              {RECORDED_NOW.has(current.kind) ? goalRuntimeSentence(row.runtime) : current.text}
+          {current.kind !== "note" && (
+            <span
+              className={cn(
+                "inline-flex min-w-0 items-center gap-1",
+                NOW_TONE[current.kind] ?? "text-muted-foreground",
+              )}
+            >
+              {status.kind === "open" && row.runtime.running > 0 && (
+                <Spinner size="xs" aria-label="Helper running" />
+              )}
+              <span className="min-w-0 break-words">
+                {RECORDED_NOW.has(current.kind) ? goalRuntimeSentence(row.runtime) : current.text}
+              </span>
             </span>
-          </span>
+          )}
           {menu}
         </div>
       </div>

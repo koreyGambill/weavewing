@@ -271,6 +271,7 @@ function GoalLine(props: {
 }) {
   const { row } = props;
   const detail = goalLineDetail(row);
+  const showDetail = !props.expanded || !("kind" in detail && detail.kind === "note");
   const progress = row.subgoals.length > 0 ? subgoalProgress(row.subgoals) : null;
   return (
     <View className={cn(props.separator && "border-t border-border-subtle")}>
@@ -294,18 +295,20 @@ function GoalLine(props: {
           <Text className="text-sm text-foreground" numberOfLines={props.expanded ? undefined : 1}>
             {row.goal.name}
           </Text>
-          <Text
-            className={cn("text-xs", TONE_CLASS[detail.tone])}
-            numberOfLines={props.expanded ? undefined : 1}
-          >
-            {detail.text}
-            {detail.at ? (
-              <>
-                {detail.live ? " · started " : " · "}
-                <RelativeTime timestamp={detail.at} />
-              </>
-            ) : null}
-          </Text>
+          {showDetail && (
+            <Text
+              className={cn("text-xs", TONE_CLASS[detail.tone])}
+              numberOfLines={props.expanded ? undefined : 1}
+            >
+              {detail.text}
+              {detail.at ? (
+                <>
+                  {detail.live ? " · started " : " · "}
+                  <RelativeTime timestamp={detail.at} />
+                </>
+              ) : null}
+            </Text>
+          )}
         </View>
         {progress ? (
           <Text

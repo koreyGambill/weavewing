@@ -462,7 +462,8 @@ describe("initiative goals", () => {
     it("shows the lead's note when it is newer than the last run", () => {
       const noted = { notes: "Paging works.\nScroll restore still jumps.", notesEditedAt: later };
       expect(nowOf([ranAt("completed", at)], noted)).toMatchObject({
-        text: "Lead note: Paging works.",
+        kind: "note",
+        text: "Paging works.",
         at: later,
       });
       expect(nowOf([ranAt("completed", later)], { ...noted, notesEditedAt: at }).text).toBe(

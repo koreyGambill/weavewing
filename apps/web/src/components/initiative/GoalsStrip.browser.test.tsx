@@ -640,7 +640,10 @@ it.effect("lists each led initiative's goals one line each and opens a goal's no
       expect(first.getBoundingClientRect().height).toBeLessThanOrEqual(32);
       // The row says what is happening, not the recorded status or a bare age.
       expect(first.querySelector('[data-slot="badge"]')).toBeNull();
-      expect(first.textContent).toContain("Lead note: The first draft is ready.");
+      expect(first.textContent).toContain("The first draft is ready.");
+      await goalLine("First goal").click();
+      expect(first.parentElement!.textContent!.split("The first draft is ready.")).toHaveLength(2);
+      await goalLine("First goal").click();
       const other = goalLine("Other goal");
       expect(other.element().parentElement!.textContent).toContain("No session linked");
       await expect.element(strip.getByText("No lead note yet.")).not.toBeInTheDocument();
