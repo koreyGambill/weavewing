@@ -197,6 +197,7 @@ import type { PendingUserInputDraftAnswer } from "@weave/client-runtime/state/pe
 import type { RunStopPresentation } from "@weave/client-runtime/state/thread-execution";
 import {
   isLegacyArchivedFeedEntry,
+  jumpTargetEntryId,
   type PendingApproval,
   type PendingUserInput,
   type ThreadFeedEntry,
@@ -1026,9 +1027,9 @@ function ThreadDetailBody(
   const jumpMessageId = useSyncExternalStore(subscribeThreadMessageJump, () =>
     pendingThreadMessageJump(selectedThreadKey),
   );
-  const jumpMessageLoaded =
-    jumpMessageId !== null &&
-    selectedThreadFeed.some((entry) => entry.type === "message" && entry.id === jumpMessageId);
+  const jumpEntryId =
+    jumpMessageId === null ? null : jumpTargetEntryId(selectedThreadFeed, jumpMessageId);
+  const jumpMessageLoaded = jumpEntryId !== null;
   const rewind = props.selectedThread.source.contextRewind;
   const sideChats = useSideChats({
     environmentId: props.environmentId,
@@ -1050,14 +1051,14 @@ function ThreadDetailBody(
     archiveKey !== null &&
     revealedArchiveFor !== archiveKey &&
     jumpMessageLoaded &&
-    selectedThreadFeed.some((entry) => entry.id === jumpMessageId && isArchived(entry))
+    selectedThreadFeed.some((entry) => entry.id === jumpEntryId && isArchived(entry))
   ) {
     setRevealedArchiveFor(archiveKey);
   }
   const displayedThreadFeed =
     archiveKey === null || archiveKey === revealedArchiveFor
       ? selectedThreadFeed
-      : selectedThreadFeed.filter((entry) => entry.id === jumpMessageId || !isArchived(entry));
+      : selectedThreadFeed.filter((entry) => entry.id === jumpEntryId || !isArchived(entry));
   const sideChatPlacement = placeInlineSideChats(
     sideChats,
     collectInlineSideChatSourceMessages(displayedThreadFeed),
@@ -1881,7 +1882,7 @@ function ThreadDetailBody(
                   listRef={listRef}
                   freeze={freeze}
                   anchorMessageId={anchorMessageId}
-                  jumpToMessageId={jumpMessageLoaded ? jumpMessageId : null}
+                  jumpToEntryId={jumpEntryId}
                   onJumpedToMessage={() => finishThreadMessageJump(selectedThreadKey)}
                   contentInsetEndAdjustment={combinedContentInsetEndAdjustment}
                   keyboardOffset={composerKeyboardOffset}

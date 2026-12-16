@@ -1041,6 +1041,23 @@ describe("thread goals", () => {
     expect(view?.kind === "lead" && view.goals.map((goal) => goal.id)).toEqual([id(2), id(3)]);
   });
 
+  it("shows a fork the goals it leads, without inheriting the parent's goals", () => {
+    const fork = {
+      lineage: {
+        rootThreadId: helper.threadId,
+        parentThreadId: helper.threadId,
+        relationshipToParent: "fork",
+      },
+      delegatedFrom: null,
+    } as const;
+    const groups = projection([group(1, "initiative", null), group(2, "goal", 1)]);
+    expect(threadGoals(groups, lead, fork)?.kind).toBe("lead");
+    expect(
+      threadGoals(groups, lead, { ...fork, lineage: { ...fork.lineage, sideChat: true } }),
+    ).toBeNull();
+    expect(threadGoals(groups, helper, fork)).toBeNull();
+  });
+
   it("shows nothing for a lead whose initiatives have no goals, or for a side chat of it", () => {
     expect(threadGoals(projection([group(1, "initiative", null)]), lead, topLevel)).toBeNull();
     const withGoal = projection([group(1, "initiative", null), group(2, "goal", 1)]);

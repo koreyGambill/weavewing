@@ -768,6 +768,7 @@ const SPLIT_WS_RPC_PREFIXES = [
   "pullRequests",
   "provider",
   "orchestration",
+  "threadWorkspace",
   "threadRecord",
 ] as const;
 type SplitWsRpc = Extract<
@@ -3330,6 +3331,8 @@ export const layerWsRpc = (
         [WS_METHODS.threadWorkspaceGet]: (input) => threadWorkspace.get(input),
         [WS_METHODS.threadTrackMessage]: (input) => threadWorkspace.trackMessage(input),
         [WS_METHODS.threadUpdateAsk]: (input) => threadWorkspace.updateAsk(input),
+        [WS_METHODS.threadUpdateFlag]: (input) => threadWorkspace.updateFlag(input),
+        [WS_METHODS.threadFlagSource]: (input) => threadWorkspace.flagSource(input),
         [WS_METHODS.threadAsksRead]: (input) => threadWorkspace.asksRead(input),
         [WS_METHODS.threadUserTurnAges]: (input) => threadWorkspace.userTurnAges(input),
         [WS_METHODS.threadListRead]: (input) => threadWorkspace.listRead(input),

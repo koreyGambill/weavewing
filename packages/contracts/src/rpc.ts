@@ -134,6 +134,12 @@ import {
   ThreadQuestionUpdateInput,
 } from "./threadWorkspace.ts";
 import {
+  ThreadFlag,
+  ThreadFlagSourceInput,
+  ThreadFlagSourceResult,
+  ThreadUpdateFlagInput,
+} from "./threadFlags.ts";
+import {
   ThreadTrackMessageInput,
   ThreadUpdateAskInput,
   TrackedAsk,
@@ -709,6 +715,8 @@ export const WS_METHODS = {
   threadTrackMessage: "threadWorkspace.trackMessage",
   threadUpdateAsk: "threadWorkspace.updateAsk",
   threadAsksRead: "threadWorkspace.asksRead",
+  threadUpdateFlag: "threadWorkspace.updateFlag",
+  threadFlagSource: "threadWorkspace.flagSource",
   threadUserTurnAges: "threadWorkspace.userTurnAges",
   threadListRead: "threadWorkspace.listRead",
   threadArtifactRead: "threadWorkspace.artifactRead",
@@ -2167,6 +2175,16 @@ const WsThreadUpdateAskRpc = Rpc.make(WS_METHODS.threadUpdateAsk, {
   success: TrackedAsk,
   error: Schema.Union([ThreadWorkspaceError, EnvironmentAuthorizationError]),
 });
+const WsThreadUpdateFlagRpc = Rpc.make(WS_METHODS.threadUpdateFlag, {
+  payload: ThreadUpdateFlagInput,
+  success: ThreadFlag,
+  error: Schema.Union([ThreadWorkspaceError, EnvironmentAuthorizationError]),
+});
+const WsThreadFlagSourceRpc = Rpc.make(WS_METHODS.threadFlagSource, {
+  payload: ThreadFlagSourceInput,
+  success: ThreadFlagSourceResult,
+  error: Schema.Union([ThreadWorkspaceError, EnvironmentAuthorizationError]),
+});
 const WsThreadAsksReadRpc = Rpc.make(WS_METHODS.threadAsksRead, {
   payload: TrackedAnswersReadInput,
   success: TrackedAnswersPage,
@@ -3349,6 +3367,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsThreadWorkspaceGetRpc,
   WsThreadTrackMessageRpc,
   WsThreadUpdateAskRpc,
+  WsThreadUpdateFlagRpc,
+  WsThreadFlagSourceRpc,
   WsThreadAsksReadRpc,
   WsThreadUserTurnAgesRpc,
   WsChannelsSubscribeRpc,

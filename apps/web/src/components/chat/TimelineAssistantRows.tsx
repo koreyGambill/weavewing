@@ -188,6 +188,7 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
             request={ctx.citationRequest}
             listRef={ctx.listRef}
             bookmarkable={!row.message.streaming}
+            {...(row.message.streaming ? {} : { markdown: row.message.text })}
             commentable={ctx.commentsEnabled === true && !row.message.streaming}
           >
             {blocks ? (

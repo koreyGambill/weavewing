@@ -46,6 +46,7 @@ import {
   ENVIRONMENT_ID,
   installFakeEnvironment,
   PROJECT_ID,
+  setFakeServerSettings,
   threadWithHistory,
   type FakeDriver,
 } from "../../../test/fakeEnvironment";
@@ -127,6 +128,8 @@ const setup = Effect.fnUntraced(function* (
     }>;
     /** Saves this lead note on Other goal. */
     otherNotes?: string;
+    /** Gives the lead an open flag tagged with the initiative itself. */
+    initiativeFlag?: boolean | "capped";
   } = {},
 ) {
   const previous = getClientSettings();
@@ -162,6 +165,29 @@ const setup = Effect.fnUntraced(function* (
     ...threadWithHistory("lead", 1),
     title: "Lead thread",
     ...(options.requests ? waitingOn(tagged("Q7", "Which release train?", initiativeId)) : {}),
+    ...(options.initiativeFlag
+      ? {
+          shell: {
+            waitingFlags:
+              options.initiativeFlag === "capped"
+                ? Array.from({ length: 30 }, (_, i) => ({
+                    ref: `F${i + 2}` as const,
+                    reason: "Other result",
+                    state: "open" as const,
+                    since: timestamp,
+                  }))
+                : [
+                    {
+                      ref: "F1",
+                      reason: "Ready to announce the release",
+                      state: "open" as const,
+                      since: timestamp,
+                      targetGroupId: initiativeId,
+                    },
+                  ],
+          },
+        }
+      : {}),
   };
   const helper = {
     ...threadWithHistory("helper", 1),
@@ -1780,4 +1806,41 @@ it.effect(
         await expect.element(sessions.getByText(/^running · /)).toBeVisible();
       });
     }),
+);
+
+it.effect(
+  "lists a flag tagged with the initiative on its page and in its goals, only while waiting cards show",
+  () =>
+    Effect.gen(function* () {
+      using fixture = yield* setup({ initiativeFlag: true });
+      yield* Effect.promise(async () => {
+        setFakeServerSettings({ waitingCardsEnabled: true });
+        const flag = /^F1 Ready to announce the release/;
+        {
+          await using _app = await openApp(fixture.pageUrl);
+          const needsYou = page.getByRole("region", { name: "Needs you" });
+          await expect.element(needsYou.getByRole("button", { name: flag })).toBeVisible();
+        }
+        await using _app = await openApp(`/${ENVIRONMENT_ID}/${fixture.lead.id}`);
+        await goalsButton().click();
+        const section = page.getByRole("region", { name: "Improve navigation" });
+        await expect.element(section.getByRole("button", { name: flag })).toBeVisible();
+        await act(() => setFakeServerSettings({ waitingCardsEnabled: false }));
+        await expect.element(section.getByRole("button", { name: flag })).not.toBeInTheDocument();
+      });
+    }),
+);
+
+it.effect("offers older initiative flags from a lead without goal assignments", () =>
+  Effect.gen(function* () {
+    using fixture = yield* setup({ initiativeFlag: "capped" });
+    yield* Effect.promise(async () => {
+      setFakeServerSettings({ waitingCardsEnabled: true });
+      await using _app = await openApp(`/${ENVIRONMENT_ID}/${fixture.lead.id}`);
+      await goalsButton().click();
+      const section = page.getByRole("region", { name: "Improve navigation" });
+      await section.getByRole("button", { name: "Received and dismissed" }).first().click();
+      await expect.element(section.getByText("Older flags in Lead thread").first()).toBeVisible();
+    });
+  }),
 );

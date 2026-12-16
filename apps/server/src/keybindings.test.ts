@@ -55,6 +55,55 @@ const readKeybindingsConfig = (configPath: string) =>
   });
 
 it.layer(NodeServices.layer)("keybindings", (it) => {
+  it.effect("moves the old Mac sidebar and Context defaults only once", () =>
+    Effect.gen(function* () {
+      const { keybindingsConfigPath } = yield* ServerConfig.ServerConfig;
+      const service = yield* Keybindings.Keybindings;
+      const original = [
+        { key: "mod+alt+shift+b", command: "toolSidebar.toggle" },
+        { key: "mod+shift+b", command: "threadPanel.toggle", when: "!terminalFocus" },
+      ] as const;
+      yield* writeKeybindingsConfig(keybindingsConfigPath, [...original]);
+      yield* service.syncDefaultKeybindingsOnStartup;
+      const rules = yield* readKeybindingsConfig(keybindingsConfigPath);
+      const panels = (rule: KeybindingRule) =>
+        rule.command === "toolSidebar.toggle" || rule.command === "threadPanel.toggle";
+      assert.deepEqual(rules.filter(panels), [
+        { key: "mod+shift+b", command: "toolSidebar.toggle", when: "isMac" },
+        { key: "mod+alt+shift+b", command: "toolSidebar.toggle", when: "!isMac" },
+        { key: "mod+shift+b", command: "threadPanel.toggle", when: "!isMac && !terminalFocus" },
+      ]);
+      yield* writeKeybindingsConfig(keybindingsConfigPath, [...original]);
+      yield* service.syncDefaultKeybindingsOnStartup;
+      assert.deepEqual((yield* readKeybindingsConfig(keybindingsConfigPath)).filter(panels), [
+        ...original,
+      ]);
+    }).pipe(Effect.provide(layerKeybindings())),
+  );
+
+  it.effect("keeps additional sidebar bindings and custom Mac shortcuts ahead of defaults", () =>
+    Effect.gen(function* () {
+      const { keybindingsConfigPath } = yield* ServerConfig.ServerConfig;
+      const service = yield* Keybindings.Keybindings;
+      const custom = [
+        { key: "ctrl+f8", command: "toolSidebar.toggle" },
+        { key: "mod+shift+b", command: "script.custom-panel.run", when: "isMac" },
+      ] as const;
+      yield* writeKeybindingsConfig(keybindingsConfigPath, [
+        { key: "mod+alt+shift+b", command: "toolSidebar.toggle" },
+        { key: "mod+shift+b", command: "threadPanel.toggle", when: "!terminalFocus" },
+        ...custom,
+      ]);
+      yield* service.syncDefaultKeybindingsOnStartup;
+      const rules = yield* readKeybindingsConfig(keybindingsConfigPath);
+      assert.deepEqual(rules.slice(-2), [...custom]);
+      assert.deepEqual(
+        rules.filter((rule) => rule.command === "toolSidebar.toggle"),
+        [{ key: "mod+alt+shift+b", command: "toolSidebar.toggle" }, custom[0]],
+      );
+    }).pipe(Effect.provide(layerKeybindings())),
+  );
+
   it.effect(
     "migrates saved tile defaults once and switches presets without losing custom rules",
     () =>
@@ -392,6 +441,7 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
             .filter((entry) => entry.shortcut.key === "b" && entry.shortcut.shiftKey)
             .map((entry) => entry.command),
           [
+            "toolSidebar.toggle",
             "toolSidebar.toggle",
             "threadPanel.toggle",
             "script.custom-panel.run",

@@ -113,8 +113,8 @@ folder with the conversation carried over. Finish or stop any work before moving
 The thread's views open in the side panel on the right:
 
 - **Marks**: your bookmark to-dos, the agent's checklist, and tracked answers.
-- **Collaboration**: questions, answers to read and tasks waiting on you in
-  every thread, so you can answer from one list. A snoozed thread's items leave the badge
+- **Collaboration**: questions, answers, tasks and passages agents flagged for you
+  across threads. A snoozed thread's items leave the badge
   and the every-thread lists until it wakes; turn on **Show snoozed threads** in
   the filter to list them. You can then pick a snoozed thread in that filter.
 - **Library** has two tabs. **Links** collects files, web links, tickets, pull
@@ -152,7 +152,7 @@ collapsed on this device. A part loads when you scroll to it. Open the
 panel by clicking a view on the right edge of the window. Click that icon again to
 close the panel, or click another icon to switch views. The strip takes a small
 amount of space beside the tiles. **Toggle side panel** in the title bar or command
-palette hides the strip and closes any open view. Press `Cmd+Alt+Shift+B` on macOS
+palette hides the strip and closes any open view. Press `Cmd+Shift+B` on macOS
 or `Ctrl+Alt+Shift+B` on Windows and Linux to do the same. Toggle it again to show
 the strip. On narrow screens the toggle opens the panel directly, with a view
 picker in its header.
@@ -160,8 +160,8 @@ picker in its header.
 `Cmd+Alt+I` on macOS or `Ctrl+Alt+I` on Windows and Linux opens the last thread
 view you used, or closes the panel when a thread view is showing. The panel
 floats over the chat above the composer and shows the
-selected thread. Turn on **Take real room** in its header to narrow the chat
-beside the panel instead, so it covers nothing; the panel remembers the choice. It closes when you press Escape, click outside it or switch
+selected thread. Choose **Dock panel** in its header to give the panel its own space.
+Choose **Overlay panel** to float it over the chat again. The panel remembers your choice. It closes when you press Escape, click outside it or switch
 threads. **Pin** keeps it open while you move between threads, and its views
 follow the thread you select. **Lock to thread** keeps showing one thread while
 you select others; the panel names the locked thread, and unlocking returns it to
@@ -718,8 +718,8 @@ scripts, manage Git, or work with thread automations. Open **Changes** from the
 thread title menu, or select the line counts beside the branch when there are
 changes.
 
-**Open Context** under the composer, or `Cmd+Shift+B` on macOS and
-`Ctrl+Shift+B` on Windows and Linux, shows the thread's **Context** in the side panel.
+**Open Context** under the composer shows the thread's **Context** in the side panel.
+On Windows and Linux, `Ctrl+Shift+B` also opens Context.
 **Tools** and **Automations** sit in the same row; Automations counts the active
 automations that reach the thread. When the row is too narrow, wakes, the pull request
 and branch move into the thread menu (**⋯**) first, then Automations, then Tools; the

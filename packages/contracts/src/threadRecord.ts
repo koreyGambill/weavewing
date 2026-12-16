@@ -76,11 +76,17 @@ export const ThreadRecordEntry = Schema.Struct({
   retiredAs: Schema.optionalKey(Schema.Literals(["withdrawn", "discarded"])),
   /**
    * Set only on a revision an agent wrote through an override action, which took effect at once:
-   * what it did and why. A later revision by anyone else leaves it out. Readers that predate it
-   * drop it and still show the entry as an override in force or ended.
+   * what it did, why, and the thread whose agent did it, which may differ from `threadId`. A later
+   * revision by anyone else, and a fork's copy, leave it out. Readers that predate it drop it and
+   * still show the entry as an override in force or ended.
    */
   overrideChange: Schema.optionalKey(
-    Schema.Struct({ action: ThreadRecordOverrideAction, reason: ThreadRecordOverrideReason }),
+    Schema.Struct({
+      action: ThreadRecordOverrideAction,
+      reason: ThreadRecordOverrideReason,
+      /** Absent on changes recorded before agents could act on other threads. */
+      actorThreadId: Schema.optionalKey(ThreadId),
+    }),
   ),
 });
 export type ThreadRecordEntry = typeof ThreadRecordEntry.Type;
@@ -147,19 +153,19 @@ export const ThreadRecordOverrideDraft = Schema.Struct({
 export type ThreadRecordOverrideDraft = typeof ThreadRecordOverrideDraft.Type;
 
 /**
- * An agent applies a temporary override in force at once. `scope` reaches the agent's own thread,
- * or with `project` every thread in its own project; nothing wider.
+ * An agent applies a temporary override in force at once to `threadId`. `scope` reaches that thread
+ * by default, every thread in its project with `project`, or every thread here with `everywhere`.
  */
 export const ThreadRecordOverrideApplyInput = Schema.Struct({
   ...ThreadRecordTarget.fields,
   id: ThreadRecordAddInput.fields.id,
   override: ThreadRecordOverrideDraft,
-  scope: Schema.optionalKey(Schema.Literals(["thread", "project"])),
+  scope: Schema.optionalKey(Schema.Literals(["thread", "project", "everywhere"])),
   reason: ThreadRecordOverrideReason,
 });
 export type ThreadRecordOverrideApplyInput = typeof ThreadRecordOverrideApplyInput.Type;
 
-/** An agent changes the wording or end of one of its thread's overrides in force. */
+/** An agent changes the wording or end of an override in force in `threadId`; its scope stays. */
 export const ThreadRecordOverrideUpdateInput = Schema.Struct({
   ...ThreadRecordRetireInput.fields,
   override: ThreadRecordOverrideDraft,
@@ -167,7 +173,7 @@ export const ThreadRecordOverrideUpdateInput = Schema.Struct({
 });
 export type ThreadRecordOverrideUpdateInput = typeof ThreadRecordOverrideUpdateInput.Type;
 
-/** An agent ends one of its thread's overrides in force before its date. */
+/** An agent ends an override in force in `threadId` before its date. */
 export const ThreadRecordOverrideEndInput = Schema.Struct({
   ...ThreadRecordRetireInput.fields,
   reason: ThreadRecordOverrideReason,
@@ -175,21 +181,27 @@ export const ThreadRecordOverrideEndInput = Schema.Struct({
 export type ThreadRecordOverrideEndInput = typeof ThreadRecordOverrideEndInput.Type;
 
 /**
- * One override change an agent made: `entry` is the revision it wrote, `before` the one it changed
- * when that reached this thread, `current` the entry now. Undo only while their revisions match:
- * retire `applied`, revise `updated` to `before`, restore `ended`, with `entry.revision` expected.
+ * One override change an agent made: `entry` is the revision it wrote, `before` the one it changed,
+ * `current` the entry now. Undo acts on `entry.threadId`, which may be another thread than the one
+ * read, and only while their revisions match: retire `applied`, revise `updated` to `before`,
+ * restore `ended`, with `entry.revision` expected.
  */
 export const ThreadRecordOverrideActivity = Schema.Struct({
   sequence: PositiveInteger,
   entry: ThreadRecordEntry,
   before: Schema.optionalKey(ThreadRecordEntry),
   current: ThreadRecordEntry,
+  /** The title of the thread that holds the entry. */
+  threadTitle: Schema.optionalKey(Schema.String),
+  /** The title of the thread whose agent made the change, when it was recorded. */
+  actorThreadTitle: Schema.optionalKey(Schema.String),
 });
 export type ThreadRecordOverrideActivity = typeof ThreadRecordOverrideActivity.Type;
 
 /**
- * Override changes agents made that reach a thread: those on its own entries, and those on other
- * threads' entries scoped to its project or everywhere. Newest first; pass `next` as `before`.
+ * Override changes agents made that concern a thread, newest first: those on its own entries, those
+ * its own agent made in other threads, and those on other threads' entries whose changed revision
+ * and current revision both reach it by project or everywhere scope. Pass `next` as `before`.
  */
 export const ThreadRecordActivityInput = Schema.Struct({
   ...ThreadRecordTarget.fields,
@@ -249,7 +261,7 @@ export class ThreadRecordError extends Schema.TaggedError<ThreadRecordError>()(
       case "conflict":
         return "The entry changed. Read the record again before editing it.";
       case "permission":
-        return "The user manages confirmed entries. Agents can edit or retire proposed entries, and update or end their own thread's temporary overrides while they are in force.";
+        return "The user manages confirmed entries. Agents can edit or retire proposed entries, and update or end temporary overrides while they are in force.";
       case "limit":
         switch (this.limit) {
           case "proposals":
