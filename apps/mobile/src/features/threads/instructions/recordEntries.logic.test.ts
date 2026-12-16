@@ -1,7 +1,7 @@
 import { ThreadId, type ThreadRecordEntry } from "@weave/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { mergeRecordPages } from "./recordProposals.logic";
+import { mergeRecordPages } from "./recordEntries.logic";
 
 const entry = (position: number, state: ThreadRecordEntry["state"]): ThreadRecordEntry =>
   ({
@@ -25,10 +25,10 @@ const labels = (entries: ReadonlyArray<ThreadRecordEntry>) => entries.map(({ lab
 
 describe("mergeRecordPages", () => {
   it("finds no proposal on a first page of 24 confirmed entries and offers the next page", () => {
-    expect(mergeRecordPages([{ entries: range(1, 24, "active"), next: 24 }])).toEqual({
-      proposals: [],
-      next: 24,
-    });
+    const merged = mergeRecordPages([{ entries: range(1, 24, "active"), next: 24 }]);
+    expect(merged.proposals).toEqual([]);
+    expect(merged.active).toHaveLength(24);
+    expect(merged.next).toBe(24);
   });
 
   it("lists proposals that follow 24 confirmed entries once the next page loads", () => {
@@ -66,9 +66,25 @@ describe("mergeRecordPages", () => {
   });
 
   it("waits for a page still loading without offering a cursor past it", () => {
-    expect(mergeRecordPages([{ entries: range(1, 24, "active"), next: 24 }, null])).toEqual({
-      proposals: [],
-      next: null,
-    });
+    const merged = mergeRecordPages([{ entries: range(1, 24, "active"), next: 24 }, null]);
+    expect(merged.proposals).toEqual([]);
+    expect(merged.next).toBeNull();
+  });
+
+  it("lists entries in force apart from proposals and leaves retired and expired ones out", () => {
+    const merged = mergeRecordPages([
+      {
+        entries: [
+          entry(1, "active"),
+          entry(2, "proposed"),
+          entry(3, "retired"),
+          entry(4, "expired"),
+        ],
+        next: null,
+      },
+      { entries: [entry(1, "active"), entry(5, "active")], next: null },
+    ]);
+    expect(labels(merged.active)).toEqual(["Entry 1", "Entry 5"]);
+    expect(labels(merged.proposals)).toEqual(["Entry 2"]);
   });
 });

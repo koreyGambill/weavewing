@@ -1,7 +1,4 @@
-import {
-  threadWaitingAttention,
-  type ThreadWaitingAttention,
-} from "@weave/client-runtime/waiting-attention";
+import type { ThreadWaitingAttention } from "@weave/client-runtime/waiting-attention";
 import {
   EnvironmentId,
   ThreadId,
@@ -14,6 +11,7 @@ import {
   actionableWaitingGroups,
   groupWaitingRows,
   listedActionableCount,
+  threadUserAttention,
   waitingAttentionPhrase,
   waitingBadgeLabel,
   waitingEverywhere,
@@ -133,18 +131,38 @@ describe("groupWaitingRows", () => {
   });
 });
 
-it("speaks every kind a row marks, decisions included, and nothing for a row with none", () => {
+it("speaks every kind a row marks and nothing for a row with none", () => {
   expect(
     waitingBadgeLabel(
-      threadWaitingAttention(
-        { waitingCounts: counts({ question: 1, task: 2 }), pendingDecisionCount: 1 },
-        true,
-      ),
+      threadUserAttention({ waitingCounts: counts({ question: 1, task: 2 }) }, true),
     ),
-  ).toBe("4 waiting on you: 1 question, 2 tasks, 1 decision");
+  ).toBe("3 waiting on you: 1 question, 2 tasks");
   expect(
-    waitingBadgeLabel(threadWaitingAttention({ waitingCounts: counts({ discussing: 1 }) }, true)),
+    waitingBadgeLabel(threadUserAttention({ waitingCounts: counts({ discussing: 1 }) }, true)),
   ).toBeNull();
+});
+
+describe("threadUserAttention", () => {
+  const shell = {
+    waitingCounts: counts({ question: 1, task: 1, answer: 1 }),
+    pendingDecisionCount: 2,
+    recordDraftCount: 3,
+  };
+
+  it("leaves proposed decisions and instructions out of what waits on the user", () => {
+    expect(threadUserAttention(shell, true)).toEqual({
+      questions: 1,
+      tasks: 1,
+      answers: 1,
+      decisions: 0,
+      proposals: 0,
+      total: 3,
+    });
+  });
+
+  it("counts nothing where waiting cards are off, even with proposals waiting", () => {
+    expect(threadUserAttention(shell, false).total).toBe(0);
+  });
 });
 
 describe("actionableWaitingGroups", () => {
@@ -204,11 +222,9 @@ const attention = (overrides: Partial<ThreadWaitingAttention>): ThreadWaitingAtt
 
 describe("waitingAttentionPhrase", () => {
   it("names every kind that needs the user, singular and plural", () => {
-    expect(
-      waitingAttentionPhrase(
-        attention({ questions: 1, tasks: 2, answers: 1, decisions: 2, proposals: 1 }),
-      ),
-    ).toBe("1 question, 2 tasks, 1 answer to read, 2 decisions, 1 draft to review");
+    expect(waitingAttentionPhrase(attention({ questions: 1, tasks: 2, answers: 1 }))).toBe(
+      "1 question, 2 tasks, 1 answer to read",
+    );
   });
 
   it("is empty when nothing needs the user", () => {
@@ -268,12 +284,10 @@ describe("localControlTabs", () => {
   const tabsFor = (
     rows: ReadonlyArray<WaitingItemSummary>,
     waitingCounts: WaitingCounts | undefined,
-    extra: { decisions?: number; proposals?: number; marks?: number } = {},
+    extra: { marks?: number } = {},
   ) =>
     localControlTabs({
       summary: waitingSummary(rows, waitingCounts),
-      decisions: extra.decisions ?? 0,
-      proposals: extra.proposals ?? 0,
       marks: extra.marks ?? 0,
     });
 
@@ -287,18 +301,12 @@ describe("localControlTabs", () => {
         row({ kind: "task", ref: "T2" }),
       ],
       counts({ question: 1, task: 2, answer: 3, owed: 1, discussing: 1, live: 5 }),
-      { decisions: 2, proposals: 1, marks: 2 },
+      { marks: 2 },
     );
     expect(tabs).toEqual([
       { kind: "questions", label: "Questions", count: 1, spoken: "1 question" },
       { kind: "answers", label: "Answers", count: 3, spoken: "3 answers to read" },
       { kind: "tasks", label: "Tasks", count: 2, spoken: "2 tasks" },
-      {
-        kind: "decisions",
-        label: "Decisions",
-        count: 3,
-        spoken: "2 decisions to confirm, 1 record proposal to review",
-      },
       { kind: "marks", label: "Marks", count: 2, spoken: "2 open marks" },
     ]);
   });
@@ -317,11 +325,8 @@ describe("localControlTabs", () => {
     expect(tabsFor([], counts({ discussing: 1, live: 1, liveQuestions: 1 }))).toEqual([]);
   });
 
-  it("shows decisions and marks while waiting cards are off and nothing for an idle thread", () => {
-    expect(tabsFor([], undefined, { proposals: 2, marks: 1 }).map((tab) => tab.kind)).toEqual([
-      "decisions",
-      "marks",
-    ]);
+  it("shows only marks while waiting cards are off and nothing for an idle thread", () => {
+    expect(tabsFor([], undefined, { marks: 1 }).map((tab) => tab.kind)).toEqual(["marks"]);
     expect(tabsFor([], undefined)).toEqual([]);
   });
 });
@@ -341,9 +346,15 @@ describe("waitingThreadRows", () => {
   it("lists threads needing the user, the most recently changed first", () => {
     const rows = waitingThreadRows(
       [
-        shell("old", { pendingDecisionCount: 1, updatedAt: "2026-01-01T00:00:00.000Z" }),
+        shell("old", {
+          waitingCounts: counts({ task: 1 }),
+          updatedAt: "2026-01-01T00:00:00.000Z",
+        }),
         shell("quiet"),
-        shell("new", { recordDraftCount: 2, updatedAt: "2026-01-03T00:00:00.000Z" }),
+        shell("new", {
+          waitingCounts: counts({ question: 2 }),
+          updatedAt: "2026-01-03T00:00:00.000Z",
+        }),
         shell("mid", {
           waitingCounts: counts({ question: 1 }),
           updatedAt: "2026-01-02T00:00:00.000Z",
@@ -358,29 +369,36 @@ describe("waitingThreadRows", () => {
     ]);
   });
 
-  it("leaves out archived threads, and questions where waiting cards are off", () => {
+  it("leaves out archived threads, questions where waiting cards are off, and proposals", () => {
     const rows = waitingThreadRows(
       [
-        shell("archived", { pendingDecisionCount: 1, archivedAt: "2026-01-02T00:00:00.000Z" }),
+        shell("archived", {
+          waitingCounts: counts({ question: 1 }),
+          archivedAt: "2026-01-02T00:00:00.000Z",
+        }),
         shell("cards-off", { environmentId: other, waitingCounts: counts({ task: 2 }) }),
-        shell("decision-off", { environmentId: other, pendingDecisionCount: 1 }),
+        shell("proposals", { pendingDecisionCount: 1, recordDraftCount: 2 }),
+        shell("asking", { waitingCounts: counts({ question: 1 }) }),
       ],
       { waitingCardsEnvironmentIds: [env] },
     );
-    expect(rows.map((row) => row.title)).toEqual(["Thread decision-off"]);
+    expect(rows.map((row) => row.title)).toEqual(["Thread asking"]);
   });
 
   it("splits out threads snoozed at the clock and keeps those whose snooze has ended", () => {
     const rows = waitingThreadRows(
       [
-        shell("awake", { pendingDecisionCount: 1, updatedAt: "2026-01-04T00:00:00.000Z" }),
+        shell("awake", {
+          waitingCounts: counts({ question: 1 }),
+          updatedAt: "2026-01-04T00:00:00.000Z",
+        }),
         shell("dozing", {
-          pendingDecisionCount: 1,
+          waitingCounts: counts({ question: 1 }),
           snoozedUntil: "2026-01-05T13:00:00.000Z",
           updatedAt: "2026-01-03T00:00:00.000Z",
         }),
         shell("woken", {
-          pendingDecisionCount: 1,
+          waitingCounts: counts({ question: 1 }),
           snoozedUntil: "2026-01-05T11:00:00.000Z",
           updatedAt: "2026-01-02T00:00:00.000Z",
         }),

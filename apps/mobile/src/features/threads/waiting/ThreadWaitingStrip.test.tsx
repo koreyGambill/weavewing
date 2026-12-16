@@ -131,13 +131,6 @@ vi.mock("./TrackedAnswerCard", () => ({
     </button>
   ),
 }));
-vi.mock("./WaitingDecisions", () => ({
-  WaitingDecisions: (props: { recordDrafts: number; pendingDecisions: number }) => (
-    <p>
-      Review {props.pendingDecisions} decisions and {props.recordDrafts} drafts
-    </p>
-  ),
-}));
 vi.mock("./AnswerArtifact", () => ({
   AnswerArtifact: (props: { artifactId: string }) => <p>Artifact {props.artifactId}</p>,
 }));
@@ -200,7 +193,7 @@ describe("the controls above the composer", () => {
     harness.marks = [{ excerpt: "Check the logs" }];
   };
 
-  it("shows each kind waiting on the user in order, as icon and count when all five show", async () => {
+  it("shows each kind waiting on the user in order, as icon and count when all four show, and never proposals", async () => {
     everyKind();
     const { container, unmount } = await renderOpenSheet(false);
     try {
@@ -208,11 +201,10 @@ describe("the controls above the composer", () => {
         "Questions: 1 question",
         "Answers: 1 answer to read",
         "Tasks: 1 task",
-        "Decisions: 2 decisions to confirm, 1 record proposal to review",
         "Marks: 1 open mark",
       ]);
       expect(control(container, "Questions")?.textContent).toBe("1");
-      expect(control(container, "Decisions")?.textContent).toBe("3");
+      expect(control(container, "Decisions")).toBeUndefined();
       expect(control(container, "Marks")?.textContent).toBe("1");
       expect(container.textContent).not.toContain("This thread");
       expect(container.textContent).not.toContain("All threads");
@@ -222,11 +214,11 @@ describe("the controls above the composer", () => {
   });
 
   it("names up to three controls, and keeps only icon and count for three on a small phone", async () => {
-    harness.shell = { waitingCounts: { question: 0, task: 0, answer: 2 }, pendingDecisionCount: 1 };
+    harness.shell = { waitingCounts: { question: 0, task: 1, answer: 2 } };
     const { container, unmount } = await renderOpenSheet(false);
     try {
       expect(control(container, "Answers")?.textContent).toBe("Answers2");
-      expect(control(container, "Decisions")?.textContent).toBe("Decisions1");
+      expect(control(container, "Tasks")?.textContent).toBe("Tasks1");
     } finally {
       await unmount();
     }
@@ -235,7 +227,7 @@ describe("the controls above the composer", () => {
     const small = await renderOpenSheet(false);
     try {
       expect(control(small.container, "Answers")?.textContent).toBe("2");
-      expect(control(small.container, "Decisions")?.textContent).toBe("1");
+      expect(control(small.container, "Tasks")?.textContent).toBe("1");
     } finally {
       await small.unmount();
     }
@@ -258,12 +250,17 @@ describe("the controls above the composer", () => {
     }
   });
 
-  it("shows only decisions while waiting cards are off", async () => {
+  it("shows only marks while waiting cards are off, never proposed decisions or instructions", async () => {
     harness.cardsOn = false;
-    harness.shell = { waitingCounts: { question: 3, task: 1, owed: 1 }, recordDraftCount: 1 };
+    harness.shell = {
+      waitingCounts: { question: 3, task: 1, owed: 1 },
+      recordDraftCount: 1,
+      pendingDecisionCount: 2,
+    };
+    harness.marks = [{ excerpt: "Check the logs" }];
     const { container, unmount } = await renderOpenSheet(false);
     try {
-      expect(controls(container)).toEqual(["Decisions: 1 record proposal to review"]);
+      expect(controls(container)).toEqual(["Marks: 1 open mark"]);
     } finally {
       await unmount();
     }
@@ -333,7 +330,7 @@ describe("the controls above the composer", () => {
     }
   });
 
-  it("opens Answers with only replies to read, owed ones left to Collaboration, and Decisions with its reviews", async () => {
+  it("opens Answers with only replies to read, owed ones left to Collaboration", async () => {
     everyKind();
     harness.rows = [
       { ref: "A1", title: "Where is the cache?", state: "answered" },
@@ -346,17 +343,8 @@ describe("the controls above the composer", () => {
       expect(sheet(container)?.textContent).toContain("Where is the cache?");
       expect(sheet(container)?.textContent).not.toContain("Who owns the cron?");
       expect(sheet(container)?.textContent).not.toContain("more not listed");
-      expect(sheet(container)?.textContent).not.toContain("Review");
     } finally {
       await unmount();
-    }
-    const second = await renderOpenSheet(false);
-    try {
-      await act(async () => control(second.container, "Decisions")?.click());
-      expect(sheet(second.container)?.getAttribute("aria-label")).toBe("Decisions");
-      expect(sheet(second.container)?.textContent).toBe("Review 2 decisions and 1 drafts");
-    } finally {
-      await second.unmount();
     }
   });
 
@@ -410,7 +398,7 @@ describe("the controls above the composer", () => {
     }
   });
 
-  it("opens everything with history from the header, with no question, task or answer content while cards are off", async () => {
+  it("opens everything with history from the header, with no question, task, answer or proposal content while cards are off", async () => {
     harness.cardsOn = false;
     harness.rows = [{ ref: "A1", title: "Where is the cache?", state: "answered" }];
     harness.shell = {
@@ -431,9 +419,9 @@ describe("the controls above the composer", () => {
       expect(container.textContent).not.toContain("Rotate the key");
       expect(container.textContent).not.toContain("Which port?");
       expect(container.textContent).not.toContain("Where is the cache?");
-      expect(container.textContent).not.toContain("Nothing is waiting on you");
       expect(container.textContent).not.toContain("History");
-      expect(container.textContent).toContain("Review 2 decisions and 1 drafts");
+      expect(container.textContent).not.toContain("Decisions");
+      expect(container.textContent).toContain("Nothing is waiting on you in this thread.");
       await act(async () => findButton(container, "Other threads without this thread")?.click());
       expect(harness.openThread).toHaveBeenCalledWith("other-thread");
     } finally {

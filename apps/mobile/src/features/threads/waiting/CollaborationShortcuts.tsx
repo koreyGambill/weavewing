@@ -26,7 +26,7 @@ export function CollaborationShortcuts(props: {
         label="Collaboration"
         iconOnly
         showChevron={false}
-        accessibilityHint="Shows this thread's questions, answers, tasks and decisions, with deferred, owed and history, and other threads waiting on you"
+        accessibilityHint="Shows this thread's questions, answers and tasks, with deferred, owed and history, and other threads waiting on you"
         onPress={props.onOpenCollaboration}
       />
       {goals === null ? null : (

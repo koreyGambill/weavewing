@@ -126,7 +126,11 @@ On a narrow phone you may see just the icons and counts.
 your draft answer or discussion in the composer. **Answers** lists replies ready to
 read. **Tasks** lists checklist items assigned to you. Marking one **Done** starts
 no turn. Proposed instructions and decisions wait under **Proposed** in the
-thread's **Context → Instructions** instead.
+thread's **Context → Instructions** instead. On mobile, open the thread's menu,
+choose **Thread details**, then **Instructions**. It lists what is **In force**,
+with **Edit** and **Withdraw**, then **Proposed** items to confirm, edit, discard
+or reject, and **Show history** for ones replaced, withdrawn, discarded or expired.
+Neither the composer row nor **Waiting on you** counts them.
 
 **Marks** lists personal to-dos you flagged in the conversation. Select one to jump
 to its passage, mark it **Done**, or choose **Snooze** to hide it until a time you

@@ -5,17 +5,21 @@ import { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
-import type { RecordPage } from "./recordProposals.logic";
+import type { RecordPage } from "./recordEntries.logic";
 
 const harness = vi.hoisted(() => ({
   registry: null as unknown as import("effect/reactivity").AtomRegistry.AtomRegistry,
   decisions: null as { decisions: ReadonlyArray<Partial<Decision>> } | null,
   decisionsPending: false,
+  canRead: true,
   refreshDecisions: vi.fn(),
   /** Each page by its `after` cursor; "fail" fails it, absent leaves it loading. */
   pages: new Map<number, RecordPage | "fail">(),
   pageAtoms: new Map<number, unknown>(),
   reads: [] as Array<number>,
+  shell: { recordDraftCount: 0, pendingDecisionCount: 0 },
+  history: new Map<string, RecordPage>(),
+  confirm: vi.fn((request: { onConfirm: () => void }) => request.onConfirm()),
   revise: vi.fn(async (_input: unknown) => ({ _tag: "Success" })),
   retire: vi.fn(async (_input: unknown) => ({ _tag: "Success" })),
 }));
@@ -36,30 +40,38 @@ vi.mock("../../../components/ui/Button", () => ({
     label,
     onPress,
     disabled,
+    accessibilityLabel,
   }: {
     label: string;
     onPress: () => void;
     disabled?: boolean;
+    accessibilityLabel?: string;
   }) => (
-    <button type="button" disabled={disabled} onClick={onPress}>
+    <button type="button" aria-label={accessibilityLabel} disabled={disabled} onClick={onPress}>
       {label}
     </button>
   ),
 }));
-vi.mock("../../../components/ui/Dialog", () => ({ alert: vi.fn() }));
+vi.mock("../../../components/ui/Dialog", () => ({
+  alert: vi.fn(),
+  confirm: (request: { onConfirm: () => void }) => harness.confirm(request),
+}));
+vi.mock("../../../state/entities", () => ({ useThreadShell: () => harness.shell }));
 vi.mock("../../../state/atom-registry", () => ({
   get appAtomRegistry() {
     return harness.registry;
   },
 }));
-vi.mock("../../../state/session", () => ({ useEnvironmentScope: () => true }));
+vi.mock("../../../state/session", () => ({ useEnvironmentScope: () => harness.canRead }));
 vi.mock("../../../state/decisions", () => ({ decisionsList: () => "decisions" }));
 vi.mock("../../../state/query", () => ({
   useEnvironmentQuery: (atom: string | null) => ({
     data:
       atom === "decisions" && harness.decisions !== null
         ? { scopes: [], replaced: [], ...harness.decisions }
-        : null,
+        : atom?.startsWith("history:")
+          ? (harness.history.get(atom.slice("history:".length)) ?? { entries: [], next: null })
+          : null,
     error: null,
     isPending: atom === "decisions" && harness.decisionsPending,
     refresh: atom === "decisions" ? harness.refreshDecisions : () => {},
@@ -69,7 +81,8 @@ vi.mock("../../../state/thread-record", async () => {
   const { AsyncResult: Result, Atom: A } = await import("effect/reactivity");
   const allowed = A.make(true);
   return {
-    threadRecordRead: ({ input }: { input: { after?: number } }) => {
+    threadRecordRead: ({ input }: { input: { after?: number; view?: string } }) => {
+      if (input.view !== "current") return `history:${input.view}`;
       const after = input.after ?? 0;
       let atom = harness.pageAtoms.get(after);
       if (atom === undefined) {
@@ -96,9 +109,14 @@ vi.mock("../../../state/use-atom-command", () => ({
 }));
 vi.mock("../decisions/DecisionCard", () => ({
   AwaitingDecisionCard: ({ decision }: { decision: Decision }) => <p>Card {decision.id}</p>,
+  SettledDecisionRow: ({ decision }: { decision: Decision }) => (
+    <p>
+      Row {decision.id} {decision.state}
+    </p>
+  ),
 }));
 
-import { WaitingDecisions } from "./WaitingDecisions";
+import { ThreadInstructions } from "./ThreadInstructions";
 
 const threadRef = { environmentId: EnvironmentId.make("env"), threadId: ThreadId.make("chat") };
 
@@ -125,13 +143,10 @@ async function render(recordDrafts: number, pendingDecisions = 0) {
   const root = createRoot(container);
   const draw = (drafts: number, decisions: number) =>
     act(async () => {
+      harness.shell = { recordDraftCount: drafts, pendingDecisionCount: decisions };
       root.render(
         <RegistryContext.Provider value={harness.registry}>
-          <WaitingDecisions
-            threadRef={threadRef}
-            recordDrafts={drafts}
-            pendingDecisions={decisions}
-          />
+          <ThreadInstructions threadRef={threadRef} />
         </RegistryContext.Provider>,
       );
     });
@@ -154,50 +169,88 @@ beforeEach(() => {
 afterEach(() => {
   harness.registry.dispose();
   harness.decisions = null;
+  harness.history.clear();
+  harness.confirm.mockClear();
   harness.pages.clear();
   harness.pageAtoms.clear();
   harness.reads.length = 0;
   harness.revise.mockClear();
   harness.retire.mockClear();
   harness.decisionsPending = false;
+  harness.canRead = true;
   harness.refreshDecisions.mockClear();
 });
 
-it("lists awaiting decisions and drafts together, leaving settled ones out", async () => {
+it("lists what applies in force and proposals apart, with past decisions only in history", async () => {
   harness.decisions = {
     decisions: [
       { id: "D-1", state: "awaiting", updatedAt: "a" },
       { id: "D-2", state: "confirmed", updatedAt: "b" },
+      { id: "D-3", state: "withdrawn", updatedAt: "c" },
     ],
   };
   harness.pages.set(0, { entries: [entry(1, "proposed"), entry(2, "active")], next: null });
-  const { container, unmount } = await render(1);
+  harness.history.set("retired", { entries: [entry(3, "retired")], next: null });
+  const { container, unmount } = await render(1, 1);
   try {
-    expect(container.textContent).toContain("Decisions and instructions");
-    expect(container.textContent).toContain("Card D-1");
-    expect(container.textContent).not.toContain("Card D-2");
+    const text = container.textContent!;
+    expect(text.indexOf("In force")).toBeLessThan(text.indexOf("Row D-2 confirmed"));
+    expect(text).toContain("Entry 2 Text 2");
+    expect(text.indexOf("Proposed")).toBeLessThan(text.indexOf("Card D-1"));
     expect(shownLabels(container)).toEqual(["Entry 1"]);
+    expect(text).not.toContain("D-3");
+    expect(text).not.toContain("Entry 3");
+    await act(async () => button(container, "Show history")?.click());
+    expect(container.textContent).toContain("Row D-3 withdrawn");
+    expect(container.textContent).toContain("Entry 3 Text 3");
+    expect(container.textContent).toContain("Standing instruction · Withdrawn");
   } finally {
     await unmount();
   }
 });
 
-it("does not read the thread record while the summary counts no drafts", async () => {
-  harness.decisions = { decisions: [{ id: "D-1", state: "awaiting", updatedAt: "a" }] };
+it("withdraws an instruction in force only after the user confirms, at the revision shown", async () => {
+  harness.decisions = { decisions: [] };
+  harness.pages.set(0, { entries: [entry(2, "active")], next: null });
+  harness.confirm.mockImplementationOnce(() => {});
   const { container, unmount } = await render(0);
+  try {
+    const withdraw = container.querySelector<HTMLButtonElement>(
+      'button[aria-label="Withdraw Entry 2"]',
+    );
+    await act(async () => withdraw?.click());
+    expect(harness.confirm).toHaveBeenCalledOnce();
+    expect(harness.retire).not.toHaveBeenCalled();
+    await act(async () => withdraw?.click());
+    expect(harness.retire).toHaveBeenCalledWith({
+      environmentId: threadRef.environmentId,
+      input: { threadId: threadRef.threadId, id: entry(2, "active").id, expectedRevision: 3 },
+    });
+  } finally {
+    await unmount();
+  }
+});
+
+it("says nothing applies and shows no Proposed section for a thread without instructions", async () => {
+  harness.decisions = { decisions: [] };
+  harness.pages.set(0, { entries: [], next: null });
+  const { container, unmount } = await render(0);
+  try {
+    expect(container.textContent).toContain(
+      "No standing instructions or decisions apply to this thread.",
+    );
+    expect(container.textContent).not.toContain("Proposed");
+  } finally {
+    await unmount();
+  }
+});
+
+it("reads nothing and says so on a connection without the read scope", async () => {
+  harness.canRead = false;
+  const { container, unmount } = await render(2, 1);
   try {
     expect(harness.reads).toEqual([]);
-    expect(container.textContent).toContain("Card D-1");
-  } finally {
-    await unmount();
-  }
-});
-
-it("renders nothing when nothing awaits review", async () => {
-  harness.decisions = { decisions: [{ id: "D-2", state: "confirmed", updatedAt: "b" }] };
-  const { container, unmount } = await render(0);
-  try {
-    expect(container.textContent).toBe("");
+    expect(container.textContent).toBe("This connection cannot read this thread's instructions.");
   } finally {
     await unmount();
   }
@@ -341,11 +394,11 @@ it("shows Loading while the first page is read", async () => {
 });
 
 describe("live updates", () => {
-  it("shows Loading while counted decisions are read", async () => {
+  it("shows Loading while decisions are read", async () => {
     harness.decisionsPending = true;
     const { container, unmount } = await render(0, 2);
     try {
-      expect(container.textContent).toContain("Decisions and instructions");
+      expect(container.textContent).toContain("In force");
       expect(container.textContent).toContain("Loading…");
     } finally {
       await unmount();
