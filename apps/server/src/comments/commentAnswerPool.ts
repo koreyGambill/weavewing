@@ -63,9 +63,16 @@ export const makeCommentAnswerPool = Effect.fn("CommentAnswerPool.make")(functio
   const remove = (slot: PoolSlot<S>) =>
     Ref.update(slots, (all) => all.filter((candidate) => candidate !== slot));
 
+  // Ends a slot's session, then gives the slot up and wakes anything waiting for room.
+  const retireSlot = (slot: PoolSlot<S>) =>
+    (slot.session === null ? Effect.void : input.retire(slot.session)).pipe(
+      Effect.ensuring(lock.withPermits(1)(remove(slot)).pipe(Effect.andThen(signalFreed))),
+    );
+
   type Plan =
     | { readonly kind: "use"; readonly slot: PoolSlot<S> }
-    | { readonly kind: "start"; readonly slot: PoolSlot<S>; readonly evict: PoolSlot<S> | null }
+    | { readonly kind: "start"; readonly slot: PoolSlot<S> }
+    | { readonly kind: "evict"; readonly slot: PoolSlot<S> }
     | { readonly kind: "skip" }
     | { readonly kind: "wait" };
 
@@ -93,16 +100,18 @@ export const makeCommentAnswerPool = Effect.fn("CommentAnswerPool.make")(functio
             idle.busy = true;
             return { kind: "use", slot: idle };
           }
-          const evict =
-            all.length < size
-              ? null
-              : (all
-                  .filter((slot) => slot.session !== null && !slot.busy)
-                  .toSorted((left, right) => left.lastUsedAt - right.lastUsedAt)[0] ?? undefined);
-          if (evict === undefined) return { kind: "wait" };
+          if (all.length >= size) {
+            const evict = all
+              .filter((slot) => slot.session !== null && !slot.busy)
+              .toSorted((left, right) => left.lastUsedAt - right.lastUsedAt)[0];
+            if (evict === undefined) return { kind: "wait" };
+            // It stays listed, so it still counts and its owner still has it, until it retires.
+            evict.busy = true;
+            return { kind: "evict", slot: evict };
+          }
           const slot: PoolSlot<S> = { ownerThreadId, session: null, busy: true, lastUsedAt: now };
-          yield* Ref.set(slots, [...all.filter((candidate) => candidate !== evict), slot]);
-          return { kind: "start", slot, evict };
+          yield* Ref.set(slots, [...all, slot]);
+          return { kind: "start", slot };
         }),
       );
       switch (plan.kind) {
@@ -110,8 +119,11 @@ export const makeCommentAnswerPool = Effect.fn("CommentAnswerPool.make")(functio
           return null;
         case "use":
           return plan.slot;
+        case "evict": {
+          if (plan.slot.session !== null) yield* retireSlot(plan.slot);
+          break;
+        }
         case "start": {
-          if (plan.evict?.session != null) yield* input.retire(plan.evict.session);
           const session = yield* input
             .create(ownerThreadId)
             .pipe(Effect.onError(() => remove(plan.slot).pipe(Effect.andThen(signalFreed))));
@@ -129,8 +141,9 @@ export const makeCommentAnswerPool = Effect.fn("CommentAnswerPool.make")(functio
 
   /**
    * Frees a slot; with `retire`, ends its session and gives the slot up. A retiring slot stays
-   * busy and counted against the size until its session is gone, so it is never handed out
-   * again and its replacement never runs beside it.
+   * busy and counted until `retire` returns, so it is never handed out again and no new session
+   * takes its place before then. In the service `retire` returns once the session's thread is
+   * deleted; the provider process behind it stops shortly after.
    */
   const release = Effect.fn("CommentAnswerPool.release")(function* (
     slot: PoolSlot<S>,
@@ -147,12 +160,8 @@ export const makeCommentAnswerPool = Effect.fn("CommentAnswerPool.make")(functio
         return false;
       }),
     );
-    if (retire && slot.session !== null) {
-      yield* input.retire(slot.session).pipe(Effect.ensuring(lock.withPermits(1)(remove(slot))));
-    } else if (retire) {
-      yield* lock.withPermits(1)(remove(slot));
-    }
-    yield* signalFreed;
+    if (retire) yield* retireSlot(slot);
+    else yield* signalFreed;
   });
 
   return { acquire, release, slots: Ref.get(slots) };

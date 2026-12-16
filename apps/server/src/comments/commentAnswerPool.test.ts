@@ -144,3 +144,45 @@ it.effect("starts a new owner's session only after the session it replaces has r
     assert.equal(yield* Ref.get(mostLive), 1);
   }),
 );
+
+it.effect("never runs two sessions for one owner while an evicted session retires", () =>
+  Effect.gen(function* () {
+    const retiringA = yield* Deferred.make<void>();
+    const finishA = yield* Deferred.make<void>();
+    const live: Array<string> = [];
+    let mostForOneOwner = 0;
+    const pool = yield* makeCommentAnswerPool({
+      size: Effect.succeed(2),
+      waitTimeout: "30 seconds",
+      create: (ownerThreadId) =>
+        Effect.sync(() => {
+          live.push(ownerThreadId);
+          mostForOneOwner = Math.max(
+            mostForOneOwner,
+            live.filter((candidate) => candidate === ownerThreadId).length,
+          );
+          return ownerThreadId;
+        }),
+      retire: (session) =>
+        Effect.gen(function* () {
+          if (session === owner(1)) {
+            yield* Deferred.succeed(retiringA, undefined);
+            yield* Deferred.await(finishA);
+          }
+          live.splice(live.indexOf(session), 1);
+        }),
+    });
+    const a = yield* pool.acquire(owner(1), { unlessPresent: true });
+    const c = yield* pool.acquire(owner(3), { unlessPresent: true });
+    yield* pool.release(a!, { retire: false });
+    // Owner 2 evicts owner 1's idle session, which takes a while to retire.
+    const b = yield* Effect.forkChild(pool.acquire(owner(2), { unlessPresent: true }));
+    yield* Deferred.await(retiringA);
+    yield* pool.release(c!, { retire: false });
+    // A warm-up for owner 1 still sees its retiring session and starts nothing.
+    assert.isNull(yield* pool.acquire(owner(1), { unlessPresent: true }));
+    yield* Deferred.succeed(finishA, undefined);
+    assert.equal((yield* Fiber.join(b))?.ownerThreadId, owner(2));
+    assert.equal(mostForOneOwner, 1);
+  }),
+);
