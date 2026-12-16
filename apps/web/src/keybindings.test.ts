@@ -353,7 +353,7 @@ describe("model picker navigation helpers", () => {
 });
 
 describe("chat/editor shortcuts", () => {
-  it("toggles the thread panel by default without taking terminal keystrokes", () => {
+  it("toggles the right sidebar on Mac and keeps the thread panel shortcut elsewhere", () => {
     for (const platform of ["MacIntel", "Win32", "Linux"]) {
       const input = event({
         key: "b",
@@ -366,13 +366,20 @@ describe("chat/editor shortcuts", () => {
           platform,
           context: { terminalFocus: false, editableFocus: true },
         }),
-        "threadPanel.toggle",
+        platform === "MacIntel" ? "toolSidebar.toggle" : "threadPanel.toggle",
       );
-      assert.isNull(
+      assert.strictEqual(
         resolveShortcutCommand(input, DEFAULT_RESOLVED_KEYBINDINGS, {
           platform,
           context: { terminalFocus: true },
         }),
+        platform === "MacIntel" ? "toolSidebar.toggle" : null,
+      );
+      assert.strictEqual(
+        resolveShortcutCommand({ ...input, altKey: true }, DEFAULT_RESOLVED_KEYBINDINGS, {
+          platform,
+        }),
+        platform === "MacIntel" ? null : "toolSidebar.toggle",
       );
     }
   });
@@ -395,10 +402,11 @@ describe("chat/editor shortcuts", () => {
       ),
       "threadPanel.toggle",
     );
-    assert.isNull(
+    assert.strictEqual(
       resolveShortcutCommand(event({ key: "b", metaKey: true, shiftKey: true }), bindings, {
         platform: "MacIntel",
       }),
+      "toolSidebar.toggle",
     );
   });
 });
@@ -765,7 +773,12 @@ describe("resolveShortcutCommand", () => {
     assert.strictEqual(
       resolveShortcutCommand(
         event({ key: "∫", code: "KeyB", metaKey: true, altKey: true, shiftKey: true }),
-        DEFAULT_BINDINGS,
+        compile([
+          {
+            shortcut: modShortcut("b", { altKey: true, shiftKey: true }),
+            command: "toolSidebar.toggle",
+          },
+        ]),
         { platform: "MacIntel" },
       ),
       "toolSidebar.toggle",

@@ -4194,12 +4194,11 @@ export default function ChatView(props: ChatViewProps) {
             inert={isRevertingCheckpoint && phase !== "running"}
             data-chat-composer-overlay="true"
             className={cn(
-              "docked-tool-clearance",
               inlineSideChat
-                ? "relative py-1"
+                ? "docked-tool-clearance relative py-1"
                 : isDraftHeroState
-                  ? "pointer-events-none absolute inset-0 z-20 flex items-center [@media(max-height:34rem)]:items-end"
-                  : "pointer-events-none absolute inset-x-0 bottom-0 z-20 pt-1.5 sm:pt-2",
+                  ? "docked-tool-composer-clearance pointer-events-none absolute inset-0 z-20 flex items-center [@media(max-height:34rem)]:items-end"
+                  : "docked-tool-composer-clearance pointer-events-none absolute inset-x-0 bottom-0 z-20 pt-1.5 sm:pt-2",
             )}
           >
             <div ref={draftHeroTransitionGroupRef} className="chat-composer-lane w-full">
@@ -4627,7 +4626,7 @@ export default function ChatView(props: ChatViewProps) {
               </div>
             </div>
             {showComposerRowAlone ? (
-              <div className="pointer-events-auto flex pl-(--workspace-gutter-start) pb-safe">
+              <div className="docked-tool-clearance pointer-events-auto flex pl-(--workspace-gutter-start) pb-safe">
                 <ComposerRow items={composerRowItems} />
               </div>
             ) : null}

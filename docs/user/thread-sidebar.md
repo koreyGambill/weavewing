@@ -122,13 +122,17 @@ The thread's views open in the side panel on the right:
   and the questions attached to them.
 - **Context** has four tabs. **Thread** holds the checklist summary, history and
   handoff controls, usage and the context window. **Brief** edits the thread brief;
-  an unsaved edit stays while you switch tabs. **Instructions** lists the standing
-  instructions and decisions in force for the thread, temporary ones included,
-  where you add, edit, withdraw or restore them; it also holds their history, the
-  thread record and what a new thread receives. What an agent proposes waits
-  quietly under **Proposed** there until you confirm it, without a count in
-  Collaboration, the thread list or above the composer. **Usage** shows context
-  and token use with file reads.
+  an unsaved edit stays while you switch tabs. **Overrides** lists the rare,
+  temporary exceptions that apply to the thread, each with its scope and end
+  date. **Add override** makes one with an end; **End now** stops one early.
+  Most threads have none. Below them, **Permanent guidance** keeps any standing
+  instructions and decisions recorded before overrides, with Edit and Withdraw,
+  so you can move what still matters to its real home, such as project
+  instructions or a ticket, and then withdraw it. The tab also holds their
+  history, the thread record and what a new thread receives. What an agent
+  proposes waits quietly under **Proposed** there until you confirm it, without
+  a count in Collaboration, the thread list or above the composer. **Usage**
+  shows context and token use with file reads.
 
 The thread's workspace, branch, changes, servers and Xwing environments are in Work's
 **Environments** tab, and its related threads in Work's **Activity** tab. Both show the
@@ -144,7 +148,7 @@ collapsed on this device. A part loads when you scroll to it. Open the
 panel by clicking a view on the right edge of the window. Click that icon again to
 close the panel, or click another icon to switch views. The strip takes a small
 amount of space beside the tiles. **Toggle side panel** in the title bar or command
-palette hides the strip and closes any open view. Press `Cmd+Alt+Shift+B` on macOS
+palette hides the strip and closes any open view. Press `Cmd+Shift+B` on macOS
 or `Ctrl+Alt+Shift+B` on Windows and Linux to do the same. Toggle it again to show
 the strip. On narrow screens the toggle opens the panel directly, with a view
 picker in its header.
@@ -152,8 +156,8 @@ picker in its header.
 `Cmd+Alt+I` on macOS or `Ctrl+Alt+I` on Windows and Linux opens the last thread
 view you used, or closes the panel when a thread view is showing. The panel
 floats over the chat above the composer and shows the
-selected thread. Turn on **Take real room** in its header to narrow the chat
-beside the panel instead, so it covers nothing; the panel remembers the choice. It closes when you press Escape, click outside it or switch
+selected thread. Choose **Dock panel** in its header to give the panel its own space.
+Choose **Overlay panel** to float it over the chat again. The panel remembers your choice. It closes when you press Escape, click outside it or switch
 threads. **Pin** keeps it open while you move between threads, and its views
 follow the thread you select. **Lock to thread** keeps showing one thread while
 you select others; the panel names the locked thread, and unlocking returns it to
@@ -713,20 +717,19 @@ scripts, manage Git, or work with thread automations. Open **Changes** from the
 thread title menu, or select the line counts beside the branch when there are
 changes.
 
-The context meter under the composer opens the thread's **Context** as a quick look above
-the draft, even before the thread reports usage; `Cmd+Shift+B` on macOS and
-`Ctrl+Shift+B` on Windows and Linux shows **Context** in the side panel. **Agents**,
-**Collaboration**, **Goals**, **Tools** and **Automations** sit in the same row and open
-their quick looks in the same place, one at a time. **Tools** opens Context on its Tools tab,
-where built-in tools, MCP servers and skills each have a tab and a search; switches wait for
-**Restart agent session**. Automations counts the active automations that reach the thread
-and shows what triggers each and when it runs next.
+The context meter opens a quick look above the draft even before the thread reports usage.
+On Windows and Linux, `Ctrl+Shift+B` also opens **Context** in the side panel. On macOS,
+`Cmd+Shift+B` toggles the right sidebar.
 
-Every quick look has the same header: pin it to keep it open when you click elsewhere in the
-chat, expand it over the draft and restore it, **Open in panel** to continue in the full tool
-on the same thread and tab, and close. Escape restores an expanded quick look, then closes
-it. Drag its top edge, or focus the edge and use the arrow keys, to change its height; it
-always leaves room for the chat and the draft, which keeps its text. When the row is too narrow, wakes, the pull request
+**Agents**, **Collaboration**, **Goals**, **Tools** and **Automations** open quick looks
+in the same place, one at a time. **Tools** opens Context on its Tools tab. You can search
+built-in tools, MCP servers and skills separately. Switches take effect when you select
+**Restart agent session**. Automations shows what triggers each rule and when it runs next.
+
+Pin a quick look to keep it open while reading chat. Drag its top edge or focus the edge
+and use the arrow keys to change its height. Expand it over the draft for more room.
+Escape restores the draft, then closes the quick look. **Open in panel** continues in
+the full tool. When the row is too narrow, wakes, the pull request
 and branch move into the thread menu (**⋯**) first, then Automations, then Tools; the
 computer stays in the row and shortens its name instead. **⋯** appears only when something
 has moved into it. Before a new thread's first message, the shortcut shows its details as a card

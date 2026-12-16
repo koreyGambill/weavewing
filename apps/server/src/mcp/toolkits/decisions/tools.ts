@@ -76,18 +76,17 @@ export const DecisionToolkit = Toolkit.make(
   Tool.make("decision_record", {
     ...common,
     description:
-      "Record a standing rule the user set in answering one of your questions, one meant to keep applying after this turn. Act on a plain one-off answer, or a choice about how the feature at hand behaves, even an \"always\", directly, without this tool. When the user answered on the question's card and the option they chose, with any note they sent, is itself the rule, pass only `questionId`: Weave records their question, choice and note as they gave them, in force at once (`confirmed`). When they answered in chat, or the rule needs your wording, an end date or `replaces`, pass `questionId` with `text`, one or two sentences of what they meant after any later correction, and the user's condition word for word in `condition`; that is a card the user confirms or corrects, so hold the work that depends on it until `decision_list` shows it. It applies to this thread; only the user can widen it. Returns its id (D-1, ...) and state.",
+      'Record a rare temporary exception the user set in answering one of your questions: a rule suspended or changed for a scope they named until an end they gave. Act on every other answer directly, without this tool, including an "always", a lasting policy or a request to remember a card choice. Pass `questionId`, `text` (one or two sentences of what they meant after any later correction), the user\'s condition word for word in `condition`, and `until`. When they gave no end, ask for one instead of recording; never invent one. The user confirms or corrects the card, so hold the work that depends on it until `decision_list` shows it. It applies to this thread; only the user can widen it. Returns its id (D-1, ...) and state.',
     parameters: Schema.Struct({
       text: Schema.optionalKey(DecisionCreateInput.fields.text).annotate({
-        description:
-          "Your wording of the rule, for the user to confirm. Omit it to record the answer as the user gave it.",
+        description: "Your wording of the exception, for the user to confirm.",
       }),
       condition: DecisionCreateInput.fields.condition,
       questionId: DecisionCreateInput.fields.questionId.annotate({
         description: "The question (Q1, ...) whose answer this records.",
       }),
       until: Schema.optionalKey(DecisionDate).annotate({
-        description: "When it lapses, if the user gave a date; else until replaced.",
+        description: "When the exception ends, as the user gave it.",
       }),
       replaces: Schema.optionalKey(DecisionId),
     }),
