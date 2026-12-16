@@ -730,6 +730,25 @@ resource pressure also appears in the web and desktop sidebar and on mobile
 Home while the affected environment is connected. On Windows, Machine load
 still shows CPU usage, and warnings cover memory and disk.
 
+## Comments
+
+Select text in a completed message and choose **Comment**, or press <kbd>Cmd</kbd>+<kbd>Alt</kbd>+<kbd>M</kbd>
+(<kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>M</kbd> on Windows and Linux), to ask about exactly that
+passage. A fast model answers in a few sentences within a second or two. A hidden side chat then
+checks the answer against the code with the thread's model and updates the comment when it
+learns more; **Updated comment** above the composer takes you to it.
+
+Commented text is underlined, with a marker beside the line; click either to open the comment.
+Reply to continue, **Go deeper** for a full answer, **Resolve** when you're done, or **Pop out**
+to open the check's conversation as a side chat tab.
+
+Checks run in the thread's worktree with the thread's permissions, including **Full access**, so a
+check can run commands and change files just as the thread can. Each check is told to experiment
+only in scratch copies, but nothing enforces that. When a check needs your approval, the comment
+says so and **Open** takes you to the request. After 40 checks in a day, a thread checks only when
+you choose **Check**, **Retry** or **Pop out**. Choose how often checks run, and how many quick-answer sessions
+stay ready, under **Settings → Threads**. Quick answers need a Claude provider.
+
 ## Side chats
 
 A side chat lets you ask a question about a thread without adding to it. It starts
@@ -742,8 +761,9 @@ sidebar. Open **Lineage** in the thread header to find its side chats and subage
 Click **How conversation context is shared** in Lineage to see how the branch
 started. The colored rail in the main chat opens the side chat inline.
 
-Select text in an assistant reply and choose **Drill in** to start a side chat under
-that reply. Click its colored rail to expand or collapse the chat. A collapsed chat
+Side chats started with **Drill in** on a passage of a reply sit under that reply; on
+servers that answer comments, selecting text offers **Comment** instead (see
+[Comments](#comments)). Click a side chat's colored rail to expand or collapse it. A collapsed chat
 keeps its nested branches visible, and you can open them independently. Blue marks
 on the timeline rail show where the branches start. **Open as side chat tab** puts
 the branch in a tab on the chat you’re viewing. You can also reopen nested branches under **Side chats** in

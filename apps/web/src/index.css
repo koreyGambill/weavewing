@@ -734,6 +734,22 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(weave-mo
   ::highlight(weave-assistant-citation-comment) {
     background-color: color-mix(in oklab, var(--primary) 45%, transparent);
   }
+  /* Comment highlights are painted by the CSS Highlight API on message text. */
+  ::highlight(weave-comment) {
+    background-color: color-mix(in oklab, var(--primary) 16%, transparent);
+    text-decoration: underline 1px color-mix(in oklab, var(--primary) 75%, transparent);
+    text-underline-offset: 3px;
+  }
+  ::highlight(weave-comment-active) {
+    background-color: color-mix(in oklab, var(--primary) 30%, transparent);
+    text-decoration: underline 2px var(--primary);
+    text-underline-offset: 3px;
+  }
+  ::highlight(weave-comment-resolved) {
+    text-decoration: underline 1px dotted
+      color-mix(in oklab, var(--muted-foreground) 70%, transparent);
+    text-underline-offset: 3px;
+  }
   ::highlight(weave-bookmark) {
     background-color: color-mix(in oklab, var(--warning) 22%, transparent);
     text-decoration: underline 1px color-mix(in oklab, var(--warning) 70%, transparent);

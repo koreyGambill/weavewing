@@ -13,6 +13,14 @@ import * as Stream from "effect/Stream";
 import * as NodeSqliteClient from "@weave/shared/nodeSqliteClient";
 import { makeThreadFind } from "./ThreadFind.ts";
 import { unsentManualContinuationSource } from "./manualContinuation.ts";
+import {
+  Comment,
+  CommentEntry,
+  commentNumber,
+  upsertThreadComment,
+  upsertThreadCommentEntry,
+  type ThreadComments,
+} from "@weave/contracts";
 import type {
   OrchestrationV2ThreadLinkMetadata,
   OrchestrationV2SearchThreadInput,
@@ -450,7 +458,7 @@ export interface ProjectionRecordFilter {
 
 export type ProjectionRecordField = Exclude<
   keyof OrchestrationV2ThreadProjection,
-  "thread" | "updatedAt" | "visibleTurnItems"
+  "thread" | "updatedAt" | "visibleTurnItems" | "comments"
 >;
 export type ProjectionRecords<K extends ProjectionRecordField> = Pick<
   OrchestrationV2ThreadProjection,
@@ -629,6 +637,14 @@ export interface ProjectionStoreV2Shape {
     fields: ReadonlyArray<K>,
     filter?: ProjectionRecordFilter,
   ) => Effect.Effect<ProjectionRecords<K>, ProjectionStoreV2Error>;
+  /** A thread's comments and entries, oldest first; empty for a thread without any. */
+  readonly getThreadComments: (
+    threadId: ThreadId,
+  ) => Effect.Effect<ThreadComments, ProjectionStoreV2Error>;
+  /** The comment a hidden check fork belongs to, or null. */
+  readonly getCommentByForkThread: (
+    forkThreadId: ThreadId,
+  ) => Effect.Effect<Comment | null, ProjectionStoreV2Error>;
 
   readonly apply: (
     event: OrchestrationV2DomainEvent,
@@ -1246,6 +1262,15 @@ export function applyToProjection(
         ...base,
         contextTransfers: upsertById(base.contextTransfers, event.payload),
       };
+    case "comment.updated":
+    case "comment-entry.updated":
+      return {
+        ...base,
+        comments:
+          event.type === "comment.updated"
+            ? upsertThreadComment(base.comments, event.payload)
+            : upsertThreadCommentEntry(base.comments, event.payload),
+      };
   }
 }
 
@@ -1428,6 +1453,10 @@ const encodeContextHandoffPayload = Schema.encodeEffect(
 const encodeContextTransferPayload = Schema.encodeEffect(
   Schema.fromJsonString(OrchestrationV2ContextTransferJsonSchema),
 );
+const encodeCommentPayload = Schema.encodeEffect(Schema.fromJsonString(Comment));
+const encodeCommentEntryPayload = Schema.encodeEffect(Schema.fromJsonString(CommentEntry));
+const decodeCommentPayload = Schema.decodeEffect(Schema.fromJsonString(Comment));
+const decodeCommentEntryPayload = Schema.decodeEffect(Schema.fromJsonString(CommentEntry));
 
 const PullRequestThread = OrchestrationV2AppThreadJsonSchema.mapFields(
   ({
@@ -3543,6 +3572,50 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                 target_run_id = excluded.target_run_id,
                 type = excluded.type,
                 status = excluded.status,
+                updated_at = excluded.updated_at,
+                payload_json = excluded.payload_json
+            `;
+              break;
+            }
+            case "comment.updated": {
+              const payloadJson = yield* encodeCommentPayload(event.payload);
+              yield* sql`
+              INSERT INTO orchestration_v2_projection_comments (
+                thread_id, comment_id, comment_number, check_state, updated_at, payload_json
+              )
+              VALUES (
+                ${event.payload.threadId},
+                ${event.payload.id},
+                ${commentNumber(event.payload.id)},
+                ${event.payload.check.state},
+                ${event.payload.updatedAt},
+                ${payloadJson}
+              )
+              ON CONFLICT(thread_id, comment_id)
+              DO UPDATE SET
+                check_state = excluded.check_state,
+                updated_at = excluded.updated_at,
+                payload_json = excluded.payload_json
+            `;
+              break;
+            }
+            case "comment-entry.updated": {
+              const payloadJson = yield* encodeCommentEntryPayload(event.payload);
+              yield* sql`
+              INSERT INTO orchestration_v2_projection_comment_entries (
+                thread_id, comment_id, ordinal, kind, author_kind, updated_at, payload_json
+              )
+              VALUES (
+                ${event.payload.threadId},
+                ${event.payload.commentId},
+                ${event.payload.ordinal},
+                ${event.payload.kind},
+                ${event.payload.author.kind},
+                ${event.payload.updatedAt},
+                ${payloadJson}
+              )
+              ON CONFLICT(thread_id, comment_id, ordinal)
+              DO UPDATE SET
                 updated_at = excluded.updated_at,
                 payload_json = excluded.payload_json
             `;
@@ -6744,7 +6817,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
         .withTransaction(
           Effect.gen(function* () {
             const threadRows = yield* sql<{ readonly side_chat: number | null }>`
-          SELECT json_extract(payload_json, '$.lineage.sideChat') AS side_chat
+          SELECT COALESCE(
+            json_extract(payload_json, '$.lineage.sideChat'),
+            json_extract(payload_json, '$.lineage.commentAnswerer')
+          ) AS side_chat
           FROM orchestration_v2_projection_threads WHERE thread_id = ${threadId} LIMIT 1`;
             if (threadRows[0] === undefined) {
               return yield* new ProjectionStoreThreadNotFoundError({ threadId });
@@ -7409,6 +7485,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                 AND anchor.run_id = json_extract(child.payload_json, '$.forkedFrom.runId')
               WHERE json_extract(child.payload_json, '$.lineage.sideChat') = 1
                 AND json_extract(child.payload_json, '$.lineage.contextArchive') IS NULL
+                -- A comment's check stays out of the conversation unless the person brings it in.
+                AND json_extract(child.payload_json, '$.lineage.comment') IS NULL
                 AND (parent.rewind_at IS NULL OR (
                   child.created_at >= parent.rewind_at
                   AND (anchor.ordinal IS NULL OR anchor.ordinal > parent.rewind_ordinal)
@@ -7508,6 +7586,49 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       (effect, threadId) => effect.pipe(Effect.mapError(controlReadError(threadId))),
     );
 
+    const getThreadComments: ProjectionStoreV2Shape["getThreadComments"] = Effect.fn(
+      "ProjectionStore.getThreadComments",
+    )(
+      function* (threadId) {
+        const commentRows = yield* sql<{ readonly payload_json: string }>`
+          SELECT payload_json FROM orchestration_v2_projection_comments
+          WHERE thread_id = ${threadId}
+          ORDER BY comment_number
+        `;
+        const entryRows = yield* sql<{ readonly payload_json: string }>`
+          SELECT entry.payload_json FROM orchestration_v2_projection_comment_entries AS entry
+          JOIN orchestration_v2_projection_comments AS comment
+            ON comment.thread_id = entry.thread_id AND comment.comment_id = entry.comment_id
+          WHERE entry.thread_id = ${threadId}
+          ORDER BY comment.comment_number, entry.ordinal
+        `;
+        return {
+          comments: yield* Effect.forEach(commentRows, (row) =>
+            decodeCommentPayload(row.payload_json),
+          ),
+          entries: yield* Effect.forEach(entryRows, (row) =>
+            decodeCommentEntryPayload(row.payload_json),
+          ),
+        };
+      },
+      (effect, threadId) => effect.pipe(Effect.mapError(controlReadError(threadId))),
+    );
+
+    const getCommentByForkThread: ProjectionStoreV2Shape["getCommentByForkThread"] = Effect.fn(
+      "ProjectionStore.getCommentByForkThread",
+    )(
+      function* (forkThreadId) {
+        const rows = yield* sql<{ readonly payload_json: string }>`
+          SELECT payload_json FROM orchestration_v2_projection_comments
+          WHERE json_extract(payload_json, '$.check.forkThreadId') = ${forkThreadId}
+          LIMIT 1
+        `;
+        const row = rows[0];
+        return row === undefined ? null : yield* decodeCommentPayload(row.payload_json);
+      },
+      (effect, forkThreadId) => effect.pipe(Effect.mapError(controlReadError(forkThreadId))),
+    );
+
     const getThreadRecords: ProjectionStoreV2Shape["getThreadRecords"] = (
       threadId,
       fields,
@@ -7568,10 +7689,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
               AND aggregate_kind = 'thread'
               AND stream_id = ${threadId}
           `;
+            const comments = yield* getThreadComments(threadId);
             return {
               schemaVersion: ORCHESTRATION_V2_PROJECTION_SCHEMA_VERSION,
               snapshotSequence: rows[0]?.snapshot_sequence ?? 0,
-              projection,
+              projection: comments.comments.length === 0 ? projection : { ...projection, comments },
             };
           }),
         )
@@ -8765,10 +8887,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                 AND aggregate_kind = 'thread'
                 AND stream_id = ${threadId}
             `;
+            const comments = yield* getThreadComments(threadId);
             return {
               schemaVersion: ORCHESTRATION_V2_PROJECTION_SCHEMA_VERSION,
               snapshotSequence: rows[0]?.snapshot_sequence ?? 0,
-              projection: windowProjection,
+              projection:
+                comments.comments.length === 0
+                  ? windowProjection
+                  : { ...windowProjection, comments },
             };
           }),
         )
@@ -10444,6 +10570,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       getSideChatRefresh: readOnReader(getSideChatRefresh),
       getThreadRecords: (threadId, fields, filter) =>
         getThreadRecords(threadId, fields, filter).pipe(NodeSqliteClient.readOnly),
+      getThreadComments: readOnReader(getThreadComments),
+      getCommentByForkThread: readOnReader(getCommentByForkThread),
       getRuntimeRequest: readOnReader(getRuntimeRequest),
       getPlan: readOnReader(getPlan),
       getProviderControlContext: readOnReader(getProviderControlContext),

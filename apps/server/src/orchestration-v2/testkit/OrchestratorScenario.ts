@@ -137,6 +137,12 @@ export class OrchestratorV2ScenarioStepError extends Schema.TaggedError<Orchestr
 
 function commandThreadIds(command: OrchestrationV2Command): ReadonlyArray<ThreadId> {
   switch (command.type) {
+    case "comment.create":
+    case "comment.reply":
+    case "comment.resolve":
+    case "comment.reopen":
+    case "comment.check.retry":
+    case "comment.pop-out":
     case "thread.create":
     case "thread.stop":
     case "thread.archive":

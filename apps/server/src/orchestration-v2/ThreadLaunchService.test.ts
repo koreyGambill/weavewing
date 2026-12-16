@@ -1,4 +1,4 @@
-import { GroupId } from "@weave/contracts";
+import { CommentId, GroupId } from "@weave/contracts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import * as DocumentText from "../provider/DocumentText.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
@@ -3124,6 +3124,35 @@ it.effect("shared intake preserves durable attachment bytes after a lost launch 
     }).pipe(Effect.flip);
     assert.equal(missingThread._tag, "OrchestratorProjectionError");
     assert.equal((yield* claimedFiles).length, 1);
+    // Only the server may mark a thread as a comment answerer or a fork as a comment's check.
+    const answerer = yield* ThreadMessageIntake.dispatchCommand({
+      type: "thread.create",
+      commandId: CommandId.make("intake-answerer"),
+      threadId: ThreadId.make("intake-answerer"),
+      projectId: input.projectId,
+      title: "Answerer",
+      modelSelection: input.modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      commentAnswerer: true,
+      createdBy: "user",
+      creationSource: "web",
+    }).pipe(Effect.flip);
+    assert.equal(answerer._tag, "ThreadMessageIntakeServerFieldError");
+    const check = yield* ThreadMessageIntake.dispatchCommand({
+      type: "thread.fork",
+      commandId: CommandId.make("intake-comment-check"),
+      sourceThreadId: ThreadId.make("missing-thread"),
+      targetThreadId: ThreadId.make("intake-comment-check"),
+      sourcePoint: { type: "latest_stable" },
+      sideChat: true,
+      comment: { commentId: CommentId.make("C1") },
+      createdBy: "user",
+      creationSource: "web",
+    }).pipe(Effect.flip);
+    assert.equal(check._tag, "ThreadMessageIntakeServerFieldError");
 
     const dispatch = ThreadMessageIntake.dispatchCommand({
       type: "message.dispatch",

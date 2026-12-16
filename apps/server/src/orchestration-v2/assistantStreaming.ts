@@ -157,7 +157,8 @@ function withText(
  * provider that pauses mid-turn still shows everything it wrote.
  */
 export function makeAssistantStreamingFilter(
-  mode: ResponseStreamingMode,
+  /** `live` delivers every snapshot as it arrives, for sessions whose readers want each token. */
+  mode: ResponseStreamingMode | "live",
   idleFlushMs = ASSISTANT_IDLE_FLUSH_MS,
 ) {
   const tracks = new Map<string, StreamTrack>();
@@ -190,6 +191,7 @@ export function makeAssistantStreamingFilter(
     const key = `${event.type}:${message.id}`;
     if (!message.streaming) return { delivered: event, key, track: null };
     if (mode === "turn") return { delivered: null };
+    if (mode === "live") return { delivered: event, key, track: null };
     const previous = tracks.get(key);
     const delivered = previous?.text ?? "";
     const hold = (scan = previous?.scan ?? EMPTY_SCAN) => ({

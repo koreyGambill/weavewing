@@ -127,6 +127,10 @@
       "types": "./src/decisions.ts",
       "default": "./src/decisions.ts"
     },
+    "./comments": {
+      "types": "./src/comments.ts",
+      "default": "./src/comments.ts"
+    },
     "./design-groups": {
       "types": "./src/designGroups.ts",
       "default": "./src/designGroups.ts"

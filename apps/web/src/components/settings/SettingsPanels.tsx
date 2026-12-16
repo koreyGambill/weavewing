@@ -13,6 +13,8 @@ import {
   ProviderDriverKind,
   type ProviderInstanceId,
   type SidebarProjectGroupingMode,
+  COMMENT_ANSWER_POOL_MAX,
+  type CommentChecksMode,
 } from "@weave/contracts";
 import {
   collectFollowUpProviders,
@@ -171,6 +173,13 @@ const QUIT_CONFIRMATION_MODE_LABELS: Record<QuitConfirmationMode, string> = {
 };
 
 const DEFAULT_DRIVER_KIND = ProviderDriverKind.make("codex");
+
+const COMMENT_CHECKS_LABELS: Record<CommentChecksMode, string> = {
+  always: "Check every comment",
+  "on-request": "Check on request",
+  off: "Off",
+};
+
 function AboutVersionSection() {
   const updateState = useDesktopUpdateState();
   const [switchChannel, setSwitchChannel] = useState<DesktopUpdateChannel | null>(null);
@@ -589,6 +598,12 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...(settings.incomingCardSummaries !== DEFAULT_UNIFIED_SETTINGS.incomingCardSummaries
       ? ["Summarize incoming messages"]
       : []),
+    ...(settings.commentChecks !== DEFAULT_UNIFIED_SETTINGS.commentChecks
+      ? ["Comment checks"]
+      : []),
+    ...(settings.commentAnswerPoolSize !== DEFAULT_UNIFIED_SETTINGS.commentAnswerPoolSize
+      ? ["Comment answer sessions"]
+      : []),
     ...(settings.confirmThreadUnpin !== DEFAULT_UNIFIED_SETTINGS.confirmThreadUnpin
       ? ["Unpin confirmation"]
       : []),
@@ -709,6 +724,8 @@ export function useSettingsRestore(onRestored?: () => void) {
       addProjectBaseDirectory: DEFAULT_UNIFIED_SETTINGS.addProjectBaseDirectory,
       ghqCloneLayout: DEFAULT_UNIFIED_SETTINGS.ghqCloneLayout,
       incomingCardSummaries: DEFAULT_UNIFIED_SETTINGS.incomingCardSummaries,
+      commentChecks: DEFAULT_UNIFIED_SETTINGS.commentChecks,
+      commentAnswerPoolSize: DEFAULT_UNIFIED_SETTINGS.commentAnswerPoolSize,
       confirmThreadArchive: DEFAULT_UNIFIED_SETTINGS.confirmThreadArchive,
       confirmThreadDelete: DEFAULT_UNIFIED_SETTINGS.confirmThreadDelete,
       confirmThreadUnpin: DEFAULT_UNIFIED_SETTINGS.confirmThreadUnpin,
@@ -2200,6 +2217,91 @@ export function ThreadsSettingsPanel() {
               }
               aria-label="Summarize incoming messages"
             />
+          }
+        />
+        <SettingsRow
+          serverScoped
+          settingKeys={["commentChecks"]}
+          {...searchableSetting("comment-checks")}
+          description="A hidden side chat checks each comment's quick answer against the code with the thread's model and updates the comment. After 40 checks in a day, a thread checks only when you ask."
+          resetAction={
+            settings.commentChecks !== DEFAULT_UNIFIED_SETTINGS.commentChecks ? (
+              <SettingResetButton
+                label="comment checks"
+                onClick={() =>
+                  updateSettings({ commentChecks: DEFAULT_UNIFIED_SETTINGS.commentChecks })
+                }
+              />
+            ) : null
+          }
+          control={
+            <Select
+              value={settings.commentChecks}
+              onValueChange={(value) => {
+                if (value === "always" || value === "on-request" || value === "off") {
+                  updateSettings({ commentChecks: value });
+                }
+              }}
+            >
+              <SelectTrigger size="sm" className="w-full sm:w-56" aria-label="Comment checks">
+                <SelectValue>
+                  {(value: CommentChecksMode) => COMMENT_CHECKS_LABELS[value]}
+                </SelectValue>
+              </SelectTrigger>
+              <SelectPopup align="end" alignItemWithTrigger={false}>
+                {(["always", "on-request", "off"] as const).map((mode) => (
+                  <SelectItem key={mode} hideIndicator value={mode}>
+                    {COMMENT_CHECKS_LABELS[mode]}
+                  </SelectItem>
+                ))}
+              </SelectPopup>
+            </Select>
+          }
+        />
+        <SettingsRow
+          serverScoped
+          settingKeys={["commentAnswerPoolSize"]}
+          {...searchableSetting("comment-answer-sessions")}
+          description="Warm Claude sessions kept ready to answer comments within a second or two, shared by all threads. More sessions answer more threads at once and use more memory."
+          resetAction={
+            settings.commentAnswerPoolSize !== DEFAULT_UNIFIED_SETTINGS.commentAnswerPoolSize ? (
+              <SettingResetButton
+                label="comment answer sessions"
+                onClick={() =>
+                  updateSettings({
+                    commentAnswerPoolSize: DEFAULT_UNIFIED_SETTINGS.commentAnswerPoolSize,
+                  })
+                }
+              />
+            ) : null
+          }
+          control={
+            <Select
+              value={String(settings.commentAnswerPoolSize)}
+              onValueChange={(value) => {
+                const size = Number(value);
+                if (Number.isInteger(size) && size >= 1 && size <= COMMENT_ANSWER_POOL_MAX) {
+                  updateSettings({ commentAnswerPoolSize: size });
+                }
+              }}
+            >
+              <SelectTrigger
+                size="sm"
+                className="w-full sm:w-56"
+                aria-label="Comment answer sessions"
+              >
+                <SelectValue>{(value: string) => value}</SelectValue>
+              </SelectTrigger>
+              <SelectPopup align="end" alignItemWithTrigger={false}>
+                {Array.from({ length: COMMENT_ANSWER_POOL_MAX }, (_, index) =>
+                  String(index + 1),
+                ).map((size) => (
+                  <SelectItem key={size} hideIndicator value={size}>
+                    {size}
+                  </SelectItem>
+                ))}
+              </SelectPopup>
+            </Select>
           }
         />
         <AdvancedSettings

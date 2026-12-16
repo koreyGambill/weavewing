@@ -284,6 +284,7 @@ export function UserMessageRow({ row }: { row: Extract<TimelineRow, { kind: "mes
         listRef={ctx.listRef}
         citable={false}
         bookmarkable
+        commentable={ctx.commentsEnabled === true}
       >
         <UserMessageContent row={row} />
       </AssistantCitationSource>

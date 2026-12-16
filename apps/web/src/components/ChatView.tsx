@@ -76,6 +76,7 @@ import { ChatBannerLane } from "./chat/ChatBannerLane";
 import type { ThreadHeaderRelationship } from "./chat/ThreadHeaderRelationship";
 import * as Schema from "effect/Schema";
 import {
+  isListedThreadLineage,
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
   AuthSourceControlWriteScope,
@@ -399,6 +400,7 @@ import { useThreadLinkedPullRequest } from "./pullRequest/useThreadLinkedPullReq
 import { useProactivePanels } from "../hooks/useProactivePanels";
 import { useIncrementalTimelineEntries } from "../hooks/useIncrementalTimelineEntries";
 import { useRightPanelSurfaceClose } from "../hooks/useRightPanelSurfaceClose";
+import { useCommentUpdatedBanner } from "./chat/comments/useCommentUpdatedBanner";
 import { ComposerBannerStack, type ComposerBannerStackItem } from "./chat/ComposerBannerStack";
 import { useExpiredLinkBanner } from "./chat/ExpiredLinkBanner";
 import {
@@ -2788,6 +2790,14 @@ export default function ChatView(props: ChatViewProps) {
           },
         })
       : null;
+  // Comments live on a main thread; side chats, subagents and delegated tasks do not take them.
+  const commentsEnabled =
+    isServerThread &&
+    serverConfig?.environment.capabilities.comments === true &&
+    activeThread !== undefined &&
+    isListedThreadLineage(activeThread.lineage) &&
+    delegatedFrom === null;
+  const commentUpdatedBanner = useCommentUpdatedBanner(commentsEnabled ? activeThreadRef : null);
   const composerBannerItems = (() => {
     const fallbackSelection = draftFallback?.selection;
     const defaultSelection =
@@ -2872,6 +2882,7 @@ export default function ChatView(props: ChatViewProps) {
         ...freshSessionItems,
         ...pendingRuntimeModeItems,
         ...systemComposerBannerItems,
+        ...(commentUpdatedBanner === null ? [] : [commentUpdatedBanner]),
       ];
     }
     return [
@@ -2885,6 +2896,7 @@ export default function ChatView(props: ChatViewProps) {
       ...freshSessionItems,
       ...pendingRuntimeModeItems,
       ...systemComposerBannerItems,
+      ...(commentUpdatedBanner === null ? [] : [commentUpdatedBanner]),
       branchMismatchBannerItem({
         mismatchKey: activeBranchMismatchKey,
         mismatch: localCheckoutBranchMismatch,
@@ -4035,6 +4047,7 @@ export default function ChatView(props: ChatViewProps) {
                 onCiteAssistantText={citeAssistantTextStable}
                 onBranchAssistantText={canBranchAssistantText ? branchAssistantText : undefined}
                 stableSideChatRunIds={stableSideChatRunIds}
+                commentsEnabled={commentsEnabled}
                 inlineSideChats={
                   inlineSideChats.size > 0
                     ? (messageId) =>

@@ -680,6 +680,8 @@ export const WS_METHODS = {
   agentContextSave: "agentContext.save",
   threadNotesGet: "threadNotes.get",
   threadNotesSave: "threadNotes.save",
+  // Registered with the orchestration handlers, whose group has type headroom.
+  commentsWarm: "orchestration.warmComments",
   threadNotesSettings: "threadNotes.settings",
   threadNotesUpdateSettings: "threadNotes.updateSettings",
   threadNotesSaveImage: "threadNotes.saveImage",
@@ -2045,6 +2047,12 @@ const WsDecisionsHistoryRpc = Rpc.make(WS_METHODS.decisionsHistory, {
   success: DecisionHistoryPage,
   error: DecisionError,
 });
+/** Gets a quick-answer session ready for a thread whose comment composer just opened. */
+const WsCommentsWarmRpc = Rpc.make(WS_METHODS.commentsWarm, {
+  payload: Schema.Struct({ threadId: ThreadId }),
+  success: Schema.Void,
+  error: EnvironmentAuthorizationError,
+});
 const WsThreadNotesSaveRpc = Rpc.make(WS_METHODS.threadNotesSave, {
   payload: ThreadNotesSaveInput,
   success: ThreadNote,
@@ -3324,6 +3332,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsDecisionsOverviewRpc,
   WsDecisionsHistoryRpc,
   WsThreadNotesSaveRpc,
+  WsCommentsWarmRpc,
   WsThreadNotesSettingsRpc,
   WsThreadNotesUpdateSettingsRpc,
   WsThreadNotesSaveImageRpc,

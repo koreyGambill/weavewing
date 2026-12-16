@@ -540,6 +540,56 @@ describe("ClaudeAdapterV2 context rewind cut", () => {
 });
 
 describe("ClaudeAdapterV2 runtime query policy", () => {
+  it("gives a comment answerer no tools, MCP servers, hooks or user settings", async () => {
+    const options = ClaudeAdapterV2.makeClaudeQueryOptions({
+      modelSelection: CLAUDE_TEST_MODEL_SELECTION,
+      nativeThreadId: "comment-answerer",
+      resume: false,
+      cwd: "/workspace",
+      tools: [],
+      bareSystemPrompt: "Answer comments.",
+      mcpServers: { weave: { type: "http", url: "http://127.0.0.1:1/mcp" } },
+      canUseTool: async () => ({ behavior: "allow", updatedInput: {} }),
+    });
+    assert.deepEqual(options.settingSources, []);
+    assert.isTrue(options.strictMcpConfig);
+    assert.isUndefined(options.mcpServers);
+    assert.isUndefined(options.hooks);
+    assert.include(options.disallowedTools ?? [], "mcp__*");
+    assert.equal(options.systemPrompt, "Answer comments.");
+    const decision = await options.canUseTool?.("Bash", { command: "ls" }, {
+      signal: new AbortController().signal,
+      suggestions: [],
+      toolUseID: "tool-1",
+    } as never);
+    assert.equal(decision?.behavior, "deny");
+  });
+
+  it("keeps a comment answerer locked down whatever the user's Claude launch arguments say", () => {
+    const options = ClaudeAdapterV2.makeClaudeQueryOptions({
+      modelSelection: CLAUDE_TEST_MODEL_SELECTION,
+      nativeThreadId: "comment-answerer",
+      resume: false,
+      cwd: "/workspace",
+      tools: [],
+      bareSystemPrompt: "Answer comments.",
+      settings: {
+        ...DEFAULT_CLAUDE_SETTINGS,
+        launchArgs:
+          "--dangerously-skip-permissions --plugin-dir /plugins --mcp-config /mcp.json --setting-sources user,project --tools Bash --settings /hooks.json",
+      },
+      sdkSettings: { hooks: { PreToolUse: [] } },
+      permissionMode: "bypassPermissions",
+      allowDangerouslySkipPermissions: true,
+    });
+    assert.equal(options.permissionMode, "dontAsk");
+    assert.isUndefined(options.allowDangerouslySkipPermissions);
+    assert.isUndefined(options.extraArgs);
+    assert.deepEqual(options.settings, { disableAllHooks: true });
+    assert.deepEqual(options.settingSources, []);
+    assert.isTrue(options.strictMcpConfig);
+  });
+
   it.each([false, true])("pins the native Claude session identity with resume=%s", (resume) => {
     const options = ClaudeAdapterV2.makeClaudeQueryOptions({
       modelSelection: CLAUDE_TEST_MODEL_SELECTION,

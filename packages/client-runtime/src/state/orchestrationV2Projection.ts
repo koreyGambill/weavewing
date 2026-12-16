@@ -1,3 +1,4 @@
+import { upsertThreadComment, upsertThreadCommentEntry } from "@weave/contracts";
 import { applyThreadPullRequestLinkUpdate } from "../threadPullRequests.ts";
 import {
   applyOrchestrationV2ThreadVisit,
@@ -454,6 +455,10 @@ export function applyOrchestrationV2ProjectionEvent(
     case "context-transfer.created":
     case "context-transfer.updated":
       return { ...base, contextTransfers: upsertEntity(base.contextTransfers, event.payload) };
+    case "comment.updated":
+      return { ...base, comments: upsertThreadComment(base.comments, event.payload) };
+    case "comment-entry.updated":
+      return { ...base, comments: upsertThreadCommentEntry(base.comments, event.payload) };
   }
 }
 

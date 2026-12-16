@@ -25,6 +25,7 @@ import * as RuntimeRequests from "./RuntimeRequestService.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
 import * as ThreadTitles from "./ThreadTitleRegenerationService.ts";
 import * as MessageSummaries from "./MessageSummaryService.ts";
+import * as CommentService from "../comments/CommentService.ts";
 
 it.effect.each([
   ["starts the next turn after a post-capture Git status failure", false, false],
@@ -103,6 +104,7 @@ it.effect.each([
         Layer.mock(RuntimeRequests.RuntimeRequestServiceV2)({}),
         Layer.mock(ThreadTitles.ThreadTitleRegenerationService)({}),
         Layer.mock(MessageSummaries.MessageSummaryService)({}),
+        Layer.mock(CommentService.CommentService)({}),
         Layer.mock(ThreadManagement.ThreadManagementService)({
           recoverDelegatedTask: () => Effect.void,
         }),

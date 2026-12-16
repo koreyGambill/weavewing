@@ -1,4 +1,5 @@
 import * as ContextRecords from "../threadInsights/ContextRecords.ts";
+import * as CommentService from "../comments/CommentService.ts";
 import { MonitoringDialogue } from "../monitoring/MonitoringDialogue.ts";
 import { channelGuidanceDigest, renderChannelGuidance } from "./ChannelGuidance.ts";
 import { NotificationService } from "../notifications/NotificationService.ts";
@@ -71,6 +72,7 @@ import budget from "./agentContextBudget.json" with { type: "json" };
 
 // Registration only stores tool definitions, so the handlers' services are never called.
 const toolHandlerServices = Layer.mergeAll(
+  Layer.mock(CommentService.CommentService)({}),
   Layer.mock(McpServerRequests)({}),
   Layer.mock(ThreadRecord)({}),
   Layer.mock(Decisions.Decisions)({}),
@@ -175,6 +177,7 @@ it.effect(
         ["request_secret", { "anthropic/alwaysLoad": true }],
         ["decision_record", { "anthropic/alwaysLoad": true }],
         ["answer_give", { "anthropic/alwaysLoad": true }],
+        ["comment_answer", { "anthropic/alwaysLoad": true }],
         ["guide", { "anthropic/alwaysLoad": true }],
         ["context_rewind", { "anthropic/alwaysLoad": true }],
         ["enable_mcp_server", { "anthropic/alwaysLoad": true }],
