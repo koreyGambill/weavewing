@@ -769,6 +769,7 @@ const SPLIT_WS_RPC_PREFIXES = [
   "provider",
   "orchestration",
   "threadWorkspace",
+  "threadRecord",
 ] as const;
 type SplitWsRpc = Extract<
   ServerWsRpc,
@@ -3311,6 +3312,7 @@ export const layerWsRpc = (
         [WS_METHODS.threadRecordPreview]: ({ threadId }) => threadRecord.preview(threadId),
         [WS_METHODS.threadRecordRestore]: (input) => threadRecord.restore(input, "user"),
         [WS_METHODS.threadRecordRescope]: (input) => threadRecord.rescope(input, "user"),
+        [WS_METHODS.threadRecordActivity]: (input) => threadRecord.activity(input),
         [WS_METHODS.decisionsList]: (input) => decisions.list(input),
         [WS_METHODS.decisionsConfirm]: (input) => decisions.confirm(input),
         [WS_METHODS.decisionsCorrect]: (input) => decisions.correct(input),

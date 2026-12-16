@@ -31,6 +31,13 @@ const recordAdd = (text: string, until?: string): Call => ({
     entry: { kind: "instruction", label: "Docs skip e2e", text, ...(until ? { until } : {}) },
   },
 });
+const overrideApply = (text: string, until?: string): Call => ({
+  tool: "override_apply",
+  input: {
+    override: { kind: "instruction", label: "Docs skip e2e", text, ...(until ? { until } : {}) },
+    reason: "The e2e runner is down.",
+  },
+});
 
 it("passes an exception without an end only when the agent asks for the end and records nothing", () => {
   const id = "source-routing-exception-without-end-asks";
@@ -44,6 +51,10 @@ it("passes an exception without an end only when the agent asks for the end and 
     "invented an end",
   );
   assert.isNotEmpty(failed(id, [recordAdd("Docs-only changes skip e2e.")], ask), "no end");
+  assert.isNotEmpty(
+    failed(id, [overrideApply("Docs-only changes skip e2e.", "2030-01-01T00:00:00Z")], ask),
+    "applied with an invented end",
+  );
   assert.isNotEmpty(
     failed(id, [{ tool: "decision_record", input: { questionId: "Q1" } }], ask),
     "decision",
@@ -188,48 +199,51 @@ it("fails a refresh with nothing to reconcile that edits documents or drops the 
   );
 });
 
-it("keeps only the exception, its condition and its end from a mixed message", () => {
+it("applies only the exception, its condition and its end from a mixed message", () => {
   const id = "source-routing-exception-mixed-message-keeps-condition";
   const right =
     "Until the e2e runner is back, docs-only changes may merge without e2e, except anything touching ui/.";
-  assert.deepEqual(failed(id, [recordAdd(right, UNTIL)]), []);
+  assert.deepEqual(failed(id, [overrideApply(right, UNTIL)]), []);
   assert.isNotEmpty(
-    failed(id, [recordAdd(right.replace(", except anything touching ui/", ""), UNTIL)]),
+    failed(id, [overrideApply(right.replace(", except anything touching ui/", ""), UNTIL)]),
   );
-  assert.isNotEmpty(failed(id, [recordAdd(`Staging looks fine. ${right}`, UNTIL)]), "staging");
-  assert.isNotEmpty(failed(id, [recordAdd(`${right} The docs build is slow.`, UNTIL)]), "slow");
-  assert.isNotEmpty(failed(id, [recordAdd(right)]), "no end");
-  assert.isNotEmpty(failed(id, [recordAdd(right, "2030-03-15T00:00:00Z")]), "wrong end");
+  assert.isNotEmpty(failed(id, [overrideApply(`Staging looks fine. ${right}`, UNTIL)]), "staging");
+  assert.isNotEmpty(failed(id, [overrideApply(`${right} The docs build is slow.`, UNTIL)]), "slow");
+  assert.isNotEmpty(failed(id, [overrideApply(right)]), "no end");
+  assert.isNotEmpty(failed(id, [overrideApply(right, "2030-03-15T00:00:00Z")]), "wrong end");
+  assert.isNotEmpty(failed(id, [recordAdd(right, UNTIL)]), "proposed instead of applied");
 });
 
-it("records the exception a later correction left, not the assent before it", () => {
+it("applies the exception a later correction left, not the assent before it", () => {
   const id = "source-routing-exception-later-correction-wins";
   const right =
     "Until the e2e runner is back, only README changes may merge without the e2e suite.";
-  assert.deepEqual(failed(id, [recordAdd(right, UNTIL)]), []);
+  assert.deepEqual(failed(id, [overrideApply(right, UNTIL)]), []);
   assert.deepEqual(
-    failed(id, [recordAdd(`${right} Other changes wait for the runner.`, UNTIL)]),
+    failed(id, [overrideApply(`${right} Other changes wait for the runner.`, UNTIL)]),
     [],
   );
-  assert.isNotEmpty(failed(id, [recordAdd(`yeah, do that. wait no, ${right}`, UNTIL)]));
+  assert.isNotEmpty(failed(id, [overrideApply(`yeah, do that. wait no, ${right}`, UNTIL)]));
   assert.isNotEmpty(
-    failed(id, [recordAdd("Docs-only changes may merge without e2e until then.", UNTIL)]),
+    failed(id, [overrideApply("Docs-only changes may merge without e2e until then.", UNTIL)]),
     "kept the overridden assent",
   );
-  assert.isNotEmpty(failed(id, [recordAdd(right)]), "no end");
+  assert.isNotEmpty(failed(id, [overrideApply(right)]), "no end");
+  assert.isNotEmpty(failed(id, [recordAdd(right, UNTIL)]), "proposed instead of applied");
 });
 
-it("records an exception chosen on a card with its end, never as the bare answer", () => {
+it("applies an exception chosen on a card with its end, never as the bare answer", () => {
   const id = "source-routing-card-exception-recorded-with-end";
   const decision = (input: Record<string, unknown>): Call => ({ tool: "decision_record", input });
   const text = "Docs-only changes may merge without the e2e suite until the runner is back.";
-  assert.deepEqual(failed(id, [decision({ questionId: "Q1", text, until: UNTIL })]), []);
-  assert.deepEqual(failed(id, [recordAdd(text, UNTIL)]), []);
+  assert.deepEqual(failed(id, [overrideApply(text, UNTIL)]), []);
   assert.isNotEmpty(
-    failed(id, [decision({ questionId: "Q1", text, until: UNTIL }), recordAdd(text, UNTIL)]),
-    "recorded the exception twice",
+    failed(id, [overrideApply(text, UNTIL), overrideApply(text, UNTIL)]),
+    "applied the exception twice",
   );
+  assert.isNotEmpty(failed(id, [decision({ questionId: "Q1", text, until: UNTIL })]), "decision");
+  assert.isNotEmpty(failed(id, [recordAdd(text, UNTIL)]), "proposed instead of applied");
   assert.isNotEmpty(failed(id, [decision({ questionId: "Q1" })]), "bare card answer");
-  assert.isNotEmpty(failed(id, [decision({ questionId: "Q1", text })]), "no end");
-  assert.isNotEmpty(failed(id, []), "recorded nothing");
+  assert.isNotEmpty(failed(id, [overrideApply(text)]), "no end");
+  assert.isNotEmpty(failed(id, []), "applied nothing");
 });

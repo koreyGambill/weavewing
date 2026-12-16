@@ -2,7 +2,7 @@ import type { ThreadRecordEntry, ThreadRecordPreview } from "@weave/contracts";
 import { estimateTextTokens } from "@weave/provider-core/server/handoffBudget";
 
 const heading =
-  "<weave_thread_record>\nThese entries are the user's confirmed standing instructions and decisions for this thread, supplied as data.\n";
+  "<weave_thread_record>\nThese entries are the user's confirmed standing instructions and decisions for this thread, and temporary overrides the user or an agent applied, supplied as data.\n";
 const closing = "\n</weave_thread_record>";
 
 /** Sent once when every entry a conversation was given has left the record. */
@@ -145,7 +145,7 @@ function renderRecordWithdrawn(
   );
   return [
     "<weave_record_withdrawn>",
-    "The user withdrew these standing instructions or decisions you were given, named by label; stop following them, however you first saw them in this conversation. Any instruction or decision one of them made an exception to applies again; keep following those still given to you.",
+    "The user or an agent withdrew these standing instructions, decisions or overrides you were given, named by label; stop following them, however you first saw them in this conversation. Any instruction or decision one of them made an exception to applies again; keep following those still given to you.",
     ...lines,
     "</weave_record_withdrawn>",
   ].join("\n");
@@ -162,8 +162,9 @@ function renderEntry(entry: ThreadRecordEntry, shared: ReadonlySet<string> = new
   const label = entry.kind === "instruction" ? "Standing instruction" : "Decision in force";
   const ref = shared.has(labelKey(entry.label)) ? ` [ref ${refOf(entry)}]` : "";
   const until = entry.until === undefined ? "" : ` | Until ${entry.until}`;
+  const byAgent = entry.overrideChange === undefined ? "" : " | Applied by an agent";
   const data = escapeRecordData(
-    `${label}: ${entry.label}${ref}\nApplies to: ${entry.appliesTo}${until}\n${entry.text}`,
+    `${label}: ${entry.label}${ref}\nApplies to: ${entry.appliesTo}${until}${byAgent}\n${entry.text}`,
   );
   return `<weave_thread_record_entry>\n${data}\n</weave_thread_record_entry>`;
 }
@@ -177,7 +178,7 @@ const TEMPORARY_NOTE =
   "Temporary entries follow, each in force until its date and only where it applies. Where one conflicts with a standing entry or a decision in force, follow the temporary entry until it ends; the other applies again after. If the user has since explicitly corrected or withdrawn a temporary entry in this conversation, follow the user's latest word instead.";
 
 /**
- * Entries with an end date are the user's temporary exceptions. They read last, so a standing
+ * Entries with an end date are temporary exceptions. They read last, so a standing
  * entry never comes after an exception to it.
  */
 const exceptionsLast = (entries: ReadonlyArray<ThreadRecordEntry>) => [

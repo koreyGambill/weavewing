@@ -125,6 +125,8 @@ The thread's views open in the side panel on the right:
   an unsaved edit stays while you switch tabs. **Overrides** lists the rare,
   temporary exceptions that apply to the thread, each with its scope and end
   date. **Add override** makes one with an end; **End now** stops one early.
+  An agent can also apply, change or end an override for its own thread or
+  project without asking; it takes effect at once and always has an end.
   Most threads have none. Below them, **Permanent guidance** keeps any standing
   instructions and decisions recorded before overrides, with Edit and Withdraw,
   so you can move what still matters to its real home, such as project
