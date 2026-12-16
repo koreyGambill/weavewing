@@ -251,7 +251,7 @@ describe("Antigravity process environment", () => {
       installation: {
         executablePath: "C:\\release\\agy_acp_server.exe",
         harnessPath: "C:\\release\\localharness_external.exe",
-        source: "path",
+        source: "path" as const,
       },
       profile: windowsProfile,
       cwd: "C:\\project",
