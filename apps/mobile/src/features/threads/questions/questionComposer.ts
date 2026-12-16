@@ -8,7 +8,11 @@ import {
 import type { ArtifactAnswerContextRecord, ThreadWorkspace } from "@weave/contracts";
 
 import { scopedThreadKey } from "../../../lib/scopedEntities";
-import { updateComposerDraftContent, useComposerDraft } from "../../../state/use-composer-drafts";
+import {
+  getComposerDraftSnapshot,
+  updateComposerDraftContent,
+  useComposerDraft,
+} from "../../../state/use-composer-drafts";
 import type { QuestionThreadRef } from "../../../state/thread-questions";
 import { composerQuestionRecords, withComposerQuestionRecords } from "./questionComposerDraft";
 
@@ -34,6 +38,14 @@ export function useQuestionsInComposer(
   return threadQuestionsInComposer(
     composerQuestionRecords(useComposerDraft(draftKeyOf(threadRef)).context),
   );
+}
+
+/** The questions the thread's composer holds an answer for right now, outside render. */
+export function questionAnswersInComposer(threadRef: QuestionThreadRef): ReadonlySet<string> {
+  const held = threadQuestionsInComposer(
+    composerQuestionRecords(getComposerDraftSnapshot(draftKeyOf(threadRef)).context),
+  );
+  return new Set([...held].flatMap(([id, kind]) => (kind === "answer" ? [id] : [])));
 }
 
 /** Puts a question's answer or discussion in the composer, replacing what it held for it. */

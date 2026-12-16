@@ -1,4 +1,4 @@
-import type { ThreadQuestion } from "@weave/contracts";
+import { threadQuestionAnswerable, type ThreadQuestion } from "@weave/contracts";
 
 type QueueFields = Pick<ThreadQuestion, "id" | "state" | "sentInMessageId">;
 
@@ -33,6 +33,26 @@ export function nextQueuedQuestion(
 ): string | null {
   const from = afterId === null ? 0 : order.indexOf(afterId) + 1;
   return order.slice(from).find((id) => waiting.has(id) && !answered.has(id)) ?? null;
+}
+
+/**
+ * The questions whose answers in the message the review lists and Send carries, in the thread's
+ * order: those still waiting, and deferred or agent-withdrawn ones added from elsewhere. One that
+ * waited while the queue was open (`seen`) and was set aside since is left out.
+ */
+export function questionReviewAnswers<Q extends QueueFields & Pick<ThreadQuestion, "userChangedAt">>(
+  questions: ReadonlyArray<Q>,
+  seen: ReadonlySet<string>,
+  answered: ReadonlySet<string>,
+): Q[] {
+  return questions.filter(
+    (question) =>
+      answered.has(question.id) &&
+      (questionWaitsInQueue(question) ||
+        (!seen.has(question.id) &&
+          question.sentInMessageId === undefined &&
+          threadQuestionAnswerable(question))),
+  );
 }
 
 /** Where a question in the queue stands: still to answer, answered in the unsent message, or sent. */

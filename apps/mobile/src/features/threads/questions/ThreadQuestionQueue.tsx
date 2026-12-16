@@ -19,6 +19,7 @@ import {
 } from "../../../state/thread-questions";
 import { closedQuestionOutcome } from "./questionCard.logic";
 import {
+  questionAnswersInComposer,
   removeQuestionRecordFromComposer,
   syncQuestionRecordsInComposer,
   useQuestionsInComposer,
@@ -30,6 +31,7 @@ import {
   questionQueueOrder,
   questionQueueProgress,
   questionQueueSteps,
+  questionReviewAnswers,
   questionWaitsInQueue,
   type QueueStep,
 } from "./questionQueue.logic";
@@ -50,7 +52,8 @@ const DOT_TONES: Record<NonNullable<QueueStep["kind"]> | "set-aside", string> = 
  * The thread's open questions one at a time: Add · next puts the answer in the message draft and
  * moves on, Skip leaves it open, and a review after the last sends the draft once. Previous, Next
  * and a sideways swipe only move between neighbouring questions. Dismissed and deferred questions
- * stay out; the count row at the top opens them.
+ * stay out; the count row at the top opens them. The review also lists answers the message holds
+ * for deferred or agent-withdrawn questions added from there.
  */
 export function ThreadQuestionQueue(props: {
   readonly threadRef: QuestionThreadRef;
@@ -320,16 +323,15 @@ export function ThreadQuestionQueue(props: {
       </Text>
     );
 
-  const answers = order.flatMap((id) => {
-    const question = questions.find((entry) => entry.id === id);
-    return question !== undefined && waiting.has(id) && answered.has(id) ? [question] : [];
-  });
+  const answers = questionReviewAnswers(questions, seen, answered);
+  const listed = answers.map((question) => question.id);
   const skipped = order.filter((id) => waiting.has(id) && !answered.has(id)).length;
   // The message carries what the review lists: edits still saving land first, a failed save
-  // stops the send, and answers to questions no longer waiting leave the message.
+  // stops the send, answers the review leaves out leave the message, and a message that no
+  // longer matches the review once saved stops the send so the user reviews it again.
   const settleAnswers = async (): Promise<string | null> => {
     for (const id of answered) {
-      if (!waiting.has(id)) removeQuestionRecordFromComposer(props.threadRef, id);
+      if (!listed.includes(id)) removeQuestionRecordFromComposer(props.threadRef, id);
     }
     const flushed = await Promise.all(
       answers.map((question) => questionDraft(props.threadRef, question.id).flush()),
@@ -343,7 +345,11 @@ export function ThreadQuestionQueue(props: {
       workspace,
     );
     syncQuestionRecordsInComposer(props.threadRef, newest);
-    return null;
+    const held = questionAnswersInComposer(props.threadRef);
+    const now = questionReviewAnswers(newest.questions, seen, held).map((question) => question.id);
+    return held.size === listed.length && now.join("\n") === listed.join("\n")
+      ? null
+      : "Your questions changed while the answers saved. Check them and send again.";
   };
   const send = async () => {
     setSending(true);

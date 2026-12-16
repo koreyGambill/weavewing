@@ -11,6 +11,8 @@ const harness = vi.hoisted(() => ({
   swipe: null as ((direction: "previous" | "next") => void) | null,
   pending: new Map<string, { chosenOptionIds: string[]; notes: string }>(),
   saves: true,
+  saved: null as { revision: number; questions: ReadonlyArray<Record<string, unknown>> } | null,
+  duringFlush: null as (() => void) | null,
   events: [] as string[],
 }));
 
@@ -68,6 +70,8 @@ vi.mock("../../../state/thread-questions", () => ({
 }));
 vi.mock("./questionComposer", () => ({
   useQuestionsInComposer: () => new Map(harness.inComposer),
+  questionAnswersInComposer: () =>
+    new Set([...harness.inComposer].flatMap(([id, kind]) => (kind === "answer" ? [id] : []))),
   removeQuestionRecordFromComposer: (_ref: unknown, id: string) => {
     harness.events.push(`remove ${id}`);
     harness.inComposer.delete(id);
@@ -79,9 +83,11 @@ vi.mock("./questionDrafts", () => ({
     pending: () => harness.pending.get(id) ?? null,
     flush: async () => {
       harness.events.push(`flush ${id}`);
+      harness.duringFlush?.();
+      harness.duringFlush = null;
       if (!harness.saves) return null;
       harness.pending.delete(id);
-      return { saved: null };
+      return { saved: harness.saved };
     },
   }),
 }));
@@ -118,10 +124,16 @@ vi.mock("./ThreadQuestionCard", () => ({
 
 import { ThreadQuestionQueue } from "./ThreadQuestionQueue";
 
-const question = (id: string, state: string, sentInMessageId?: string) => ({
+const question = (
+  id: string,
+  state: string,
+  sentInMessageId?: string,
+  extra: Record<string, unknown> = {},
+) => ({
   id,
   state,
   ...(sentInMessageId === undefined ? {} : { sentInMessageId }),
+  ...extra,
   prompt: `Prompt ${id}`,
   options: [{ id: `${id}-a`, label: `Choice ${id}`, description: "" }],
   answer: { chosenOptionIds: [`${id}-a`], notes: "" },
@@ -130,10 +142,16 @@ const question = (id: string, state: string, sentInMessageId?: string) => ({
 async function renderQueue(input: {
   readonly onSend?: () => Promise<string | null>;
   readonly startQuestionId?: string;
+  /** Questions after Q1 to Q5, such as ones answered from the list of every question. */
+  readonly moreQuestions?: ReadonlyArray<Record<string, unknown>>;
+  /** Answers already in the message when the queue opens. */
+  readonly inComposer?: ReadonlyArray<string>;
 }) {
-  harness.inComposer.clear();
+  harness.inComposer = new Map((input.inComposer ?? []).map((id) => [id, "answer"]));
   harness.pending.clear();
   harness.saves = true;
+  harness.saved = null;
+  harness.duringFlush = null;
   harness.events = [];
   harness.questions = [
     question("Q1", "answered"),
@@ -141,6 +159,7 @@ async function renderQueue(input: {
     question("Q3", "open"),
     question("Q4", "deferred"),
     question("Q5", "open"),
+    ...(input.moreQuestions ?? []),
   ];
   const onSent = vi.fn();
   const onShowOthers = vi.fn();
@@ -393,5 +412,80 @@ it("holds the review in place while the answers send", async () => {
   expect(queue.button("Answer")?.disabled).toBe(true);
   expect(queue.disabled("Previous question")).toBe(true);
   await act(async () => finish(null));
+  expect(queue.onSent).toHaveBeenCalledOnce();
+});
+
+it("lists and sends answers added from every question to deferred and agent-withdrawn ones", async () => {
+  await using queue = await renderQueue({
+    moreQuestions: [
+      question("Q6", "withdrawn"),
+      question("Q7", "withdrawn", undefined, { userChangedAt: "2026-12-01T00:00:00.000Z" }),
+    ],
+    inComposer: ["Q4", "Q6", "Q7"],
+    startQuestionId: "Q5",
+  });
+  await queue.press("Add · next");
+  expect(queue.container.textContent).toContain("Prompt Q4");
+  expect(queue.container.textContent).toContain("Prompt Q6");
+  expect(queue.container.textContent).not.toContain("Prompt Q7");
+  await queue.press("Send 3 answers");
+  expect(harness.events).toEqual([
+    "remove Q7",
+    "flush Q4",
+    "flush Q5",
+    "flush Q6",
+    "sync",
+    "send Q4,Q6,Q5",
+  ]);
+  expect(queue.onSent).toHaveBeenCalledOnce();
+});
+
+it("keeps a deferred question's answer when its save fails, and sends it once saved", async () => {
+  await using queue = await renderQueue({ inComposer: ["Q4"], startQuestionId: "Q5" });
+  harness.pending.set("Q4", { chosenOptionIds: [], notes: "Deferred note" });
+  harness.saves = false;
+  await queue.press("Skip");
+  expect(queue.container.textContent).toContain("Deferred note");
+  await queue.press("Send 1 answer");
+  expect(queue.onSend).not.toHaveBeenCalled();
+  expect(queue.container.textContent).toContain("Q4's answer did not save.");
+  expect(harness.inComposer.has("Q4")).toBe(true);
+  expect(queue.container.textContent).toContain("Deferred note");
+  harness.saves = true;
+  await queue.press("Send 1 answer");
+  expect(harness.events.at(-1)).toBe("send Q4");
+});
+
+it("stops the send when a listed question is deferred while the answers save", async () => {
+  await using queue = await renderQueue({ startQuestionId: "Q5" });
+  await queue.press("Add · next");
+  harness.saved = {
+    revision: 2,
+    questions: harness.questions.map((entry) =>
+      entry.id === "Q5" ? { ...entry, state: "deferred" } : entry,
+    ),
+  };
+  harness.duringFlush = () => {
+    harness.questions = harness.saved?.questions ?? [];
+  };
+  await queue.press("Send 1 answer");
+  expect(queue.onSend).not.toHaveBeenCalled();
+  expect(queue.container.textContent).toContain(
+    "Your questions changed while the answers saved. Check them and send again.",
+  );
+  expect(queue.container.textContent).toContain("Nothing to send yet");
+  expect(harness.inComposer.has("Q5")).toBe(true);
+});
+
+it("stops the send when another answer reaches the message while the answers save", async () => {
+  await using queue = await renderQueue({ startQuestionId: "Q5" });
+  await queue.press("Add · next");
+  harness.duringFlush = () => harness.inComposer.set("Q4", "answer");
+  await queue.press("Send 1 answer");
+  expect(queue.onSend).not.toHaveBeenCalled();
+  expect(queue.container.textContent).toContain("Your questions changed");
+  harness.events = [];
+  await queue.press("Send 2 answers");
+  expect(harness.events).toEqual(["flush Q4", "flush Q5", "sync", "send Q5,Q4"]);
   expect(queue.onSent).toHaveBeenCalledOnce();
 });
