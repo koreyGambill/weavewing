@@ -62,9 +62,7 @@ export function ThreadQuestionQueue(props: {
   );
   // Every question that waited while the queue was open keeps its place once another device
   // answers, defers or dismisses it, so positions and counts hold still.
-  const [seen, setSeen] = useState<ReadonlySet<string>>(
-    () => new Set(props.startQuestionId === undefined ? [] : [props.startQuestionId]),
-  );
+  const [seen, setSeen] = useState<ReadonlySet<string>>(() => new Set());
   const unseen = [...waiting].filter((id) => !seen.has(id));
   if (unseen.length > 0) setSeen(new Set([...seen, ...unseen]));
   // Null picks the first open question without an answer in the message, which then stays shown.
@@ -72,15 +70,15 @@ export function ThreadQuestionQueue(props: {
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
 
-  const order = questionQueueOrder(questions, seen);
   const answered = new Set(
     [...inComposer].flatMap(([id, kind]) => (kind === "answer" ? [id] : [])),
   );
   // A question that left the workspace, such as after a refresh, falls back to the next open one.
   const atQuestion = at !== null && at !== "review" && questions.some((entry) => entry.id === at);
+  const order = questionQueueOrder(questions, atQuestion ? new Set([...seen, at]) : seen);
   const currentId =
     at === "review" ? null : atQuestion ? at : nextQueuedQuestion(order, waiting, answered, null);
-  if (at === null && currentId !== null) setAt(currentId);
+  if (at === null && workspace != null) setAt(currentId ?? "review");
   const current = questions.find((question) => question.id === currentId);
   const others = questions.length - waiting.size;
   const steps = questionQueueSteps(questions, order, answered, current?.id ?? null);
@@ -265,7 +263,10 @@ export function ThreadQuestionQueue(props: {
 
   if (workspace == null)
     return (
-      <Text className="px-5 pt-3 font-sans text-sm text-foreground-secondary">
+      <Text
+        className="px-5 font-sans text-sm text-foreground-secondary"
+        style={{ paddingTop: barOverlap + 12 }}
+      >
         {error === null ? "Loading…" : `Could not load questions: ${error}`}
       </Text>
     );

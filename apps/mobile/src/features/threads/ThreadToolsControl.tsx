@@ -122,16 +122,14 @@ export function ThreadToolsControl(props: {
   const [stage, setStage] = useState<{
     readonly scope: string;
     readonly value: ThreadToolOverrides;
+    readonly droppedUnsaved: boolean;
   } | null>(null);
   const [apply, setApply] = useState<ApplyState | null>(null);
-  // Switching the group off drops connectors chosen one by one; say so before reloading.
-  const [droppedUnsaved, setDroppedUnsaved] = useState(false);
   const [seenScope, setSeenScope] = useState(scope);
   if (seenScope !== scope) {
     setSeenScope(scope);
     setStage(null);
     setApply(null);
-    setDroppedUnsaved(false);
   }
   // State lags a fast second tap, so the request in flight is also held here.
   const inFlight = useRef<{ readonly scope: string; readonly token: object } | null>(null);
@@ -145,9 +143,9 @@ export function ThreadToolsControl(props: {
   const label = toolsLabel(provider, thread.toolOverrides);
   const sending = apply?.status === "sending";
 
-  const onStage = (value: ThreadToolOverrides) => {
+  const onStage = (value: ThreadToolOverrides, droppedUnsaved = stage?.droppedUnsaved ?? false) => {
     if (sending) return;
-    setStage({ scope, value });
+    setStage({ scope, value, droppedUnsaved });
     setApply(null);
   };
 
@@ -213,8 +211,7 @@ export function ThreadToolsControl(props: {
             saved={saved}
             staged={staged}
             apply={apply}
-            droppedUnsaved={droppedUnsaved}
-            onDroppedUnsaved={setDroppedUnsaved}
+            droppedUnsaved={stage?.droppedUnsaved ?? false}
             canOperate={props.canOperate}
             onStage={onStage}
             onReload={() => void reload()}
@@ -259,9 +256,8 @@ function ThreadToolsSheetContent(props: {
   readonly apply: ApplyState | null;
   /** The connectors group was switched off over connectors chosen one by one. */
   readonly droppedUnsaved: boolean;
-  readonly onDroppedUnsaved: (dropped: boolean) => void;
   readonly canOperate: boolean;
-  readonly onStage: (value: ThreadToolOverrides) => void;
+  readonly onStage: (value: ThreadToolOverrides, droppedUnsaved?: boolean) => void;
   readonly onReload: () => void;
 }) {
   const { environmentId, thread, provider, saved, staged, apply } = props;
@@ -443,8 +439,10 @@ function ThreadToolsSheetContent(props: {
               value={groupOn}
               disabled={sending || connectorResetBlocked}
               onValueChange={(on) => {
-                props.onDroppedUnsaved(!on && connectorsPartial(group, staged));
-                props.onStage(withConnectorsMaster(staged, on, group));
+                props.onStage(
+                  withConnectorsMaster(staged, on, group),
+                  !on && connectorsPartial(group, staged),
+                );
               }}
             />
             {sections.connectors.map((row) => (

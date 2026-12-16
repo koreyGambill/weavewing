@@ -475,7 +475,7 @@ it("keeps the Context tabs and a dropped connectors warning across Usage and Too
   inventory([{ name: "Sample Calendar", connector: true, status: "connected", active: true }]);
   const container = document.createElement("div");
   const root = createRoot(container);
-  const current = thread("look", {
+  let current = thread("look", {
     toolOverrides: { enabledBuiltinTools: [], claudeAiConnectors: "on", omittedMcpServers: [] },
   });
   function Composer() {
@@ -508,6 +508,14 @@ it("keeps the Context tabs and a dropped connectors warning across Usage and Too
   await press("[role='tab']", "Tools");
   expect(container.querySelector("[role='tablist']")).toBe(tabs);
   expect(container.textContent).toContain("Connectors off, individual choices reset");
+  harness.send.mockResolvedValueOnce({ _tag: "Success", value: {} } satisfies SendResult);
+  await press("button", "Reload session");
+  expect(harness.send).toHaveBeenCalledOnce();
+  current = thread("look", {
+    toolOverrides: { enabledBuiltinTools: [], claudeAiConnectors: "off", omittedMcpServers: [] },
+  });
+  await act(async () => root.render(<Composer />));
+  expect(container.textContent).not.toContain("Connectors off, individual choices reset");
   await act(async () => root.unmount());
 });
 
