@@ -158,7 +158,7 @@ async function mountApp(
   restore?: () => Promise<void>,
   scopes?: ReadonlyArray<AuthEnvironmentScope>,
 ) {
-  const stack = new AsyncDisposableStack();
+  await using stack = new AsyncDisposableStack();
   const initialSize = { width: window.innerWidth, height: window.innerHeight };
   stack.defer(() => page.viewport(initialSize.width, initialSize.height));
   await page.viewport(width, 800);
@@ -201,7 +201,7 @@ async function mountApp(
   if (path === undefined) {
     await expect.element(screen.getByRole("tab", { name: "Main chat" })).toBeVisible();
   }
-  return { stack, screen, router };
+  return { stack: stack.move(), screen, router };
 }
 
 // The thread views shortcut, mod+alt+i, with the modifier the app reads on this platform.
@@ -234,7 +234,7 @@ async function mountSideChatWithMarks(name: string) {
     excerpt,
   });
   const marks = [mark(main, "Main thread mark"), mark(side, "Side chat mark")];
-  const fixtures = new DisposableStack();
+  await using fixtures = new AsyncDisposableStack();
   fixtures.use(
     answerRpc(WS_METHODS.messageFollowUpsList, (input: { readonly threadId?: ThreadId }) =>
       Effect.succeed(
@@ -260,7 +260,7 @@ async function mountSideChatWithMarks(name: string) {
     ),
   );
   const { stack, screen } = await mountApp([main, side], 1280);
-  stack.use(fixtures);
+  fixtures.use(stack);
   const mainRef = scopeThreadRef(ENVIRONMENT_ID, main.id);
   const sideRef = scopeThreadRef(ENVIRONMENT_ID, side.id);
   await act(() => useRightPanelStore.getState().openSideChat(mainRef, side.id));
@@ -275,7 +275,7 @@ async function mountSideChatWithMarks(name: string) {
     await expect.element(sideComposer).toHaveTextContent("Side draft");
     expect(useComposerDraftStore.getState().getComposerDraft(sideRef)?.prompt).toBe("Side draft");
   };
-  return { stack, screen, main, side, mainRef, sideRef, draftKept };
+  return { stack: fixtures.move(), screen, main, side, mainRef, sideRef, draftKept };
 }
 
 async function openMarksFromThreadActions(
