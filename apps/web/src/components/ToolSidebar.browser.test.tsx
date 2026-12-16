@@ -215,35 +215,163 @@ function widthOf(selector: string) {
   return element!.getBoundingClientRect().width;
 }
 
-it("shows the menu's thread in Marks, locked, while a side chat of it is focused", async () => {
-  const main = threadWithHistory("menu-main", 1);
+/** A main thread and a side chat of it, each with one Mark, with a draft in the focused side chat. */
+async function mountSideChatWithMarks(name: string) {
+  const main = threadWithHistory(`${name}-main`, 1);
   const side = {
-    ...threadWithHistory("menu-side", 1),
+    ...threadWithHistory(`${name}-side`, 1),
     sideChatOf: main.id,
     olderSettled: true as const,
   };
-  const { stack, screen } = await mountApp([main, side], 1280);
-  await using _app = stack;
-  const mainRef = scopeThreadRef(ENVIRONMENT_ID, main.id);
-  await act(() => useRightPanelStore.getState().openSideChat(mainRef, side.id));
-  await expect
-    .element(screen.getByRole("textbox", { name: `Message ${side.title}`, exact: true }))
-    .toBeVisible();
-  expect(readSelectedThreadRef(mainRef)).toEqual(scopeThreadRef(ENVIRONMENT_ID, side.id));
-  // From the keyboard: a pointer click on the same spot as an earlier test's reads as a double-click.
-  screen
-    .getByRole("button", { name: `Thread actions for ${main.title}` })
-    .element()
-    .focus();
-  await userEvent.keyboard("{Enter}");
-  await userEvent.click(page.getByRole("menuitem", { name: "Marks" }));
-  const panel = screen.getByRole("complementary", { name: "Side panel" });
-  await expect.element(panel.getByText(main.title, { exact: true })).toBeVisible();
-  expect(useToolSidebarStore.getState()).toMatchObject({
-    open: true,
-    view: "checklist",
-    locked: mainRef,
+  const mark = (thread: FakeThread, excerpt: string) => ({
+    threadId: thread.id,
+    threadTitle: thread.title,
+    messageId: MessageId.make(`mark-${thread.id}`),
+    role: "assistant" as const,
+    flaggedAt: "2026-01-01T00:00:00.000Z",
+    doneAt: null,
+    todo: true,
+    excerpt,
   });
+  const marks = [mark(main, "Main thread mark"), mark(side, "Side chat mark")];
+  const fixtures = new DisposableStack();
+  fixtures.use(
+    answerRpc(WS_METHODS.messageFollowUpsList, (input: { readonly threadId?: ThreadId }) =>
+      Effect.succeed(
+        marks.filter((entry) => input.threadId === undefined || entry.threadId === input.threadId),
+      ),
+    ),
+  );
+  // Each thread's agent checklist, empty, so Marks has a thread view to list its Marks in.
+  fixtures.use(
+    answerRpc(WS_METHODS.threadListRead, (input: { readonly threadId?: ThreadId }) =>
+      Effect.succeed(
+        [main, side]
+          .filter((thread) => input.threadId === undefined || thread.id === input.threadId)
+          .map((thread) => ({
+            threadId: thread.id,
+            threadTitle: thread.title,
+            revision: 1,
+            items: [],
+            summaryNotes: "",
+            childPreamble: "",
+          })),
+      ),
+    ),
+  );
+  const { stack, screen } = await mountApp([main, side], 1280);
+  stack.use(fixtures);
+  const mainRef = scopeThreadRef(ENVIRONMENT_ID, main.id);
+  const sideRef = scopeThreadRef(ENVIRONMENT_ID, side.id);
+  await act(() => useRightPanelStore.getState().openSideChat(mainRef, side.id));
+  const sideComposer = screen.getByRole("textbox", { name: `Message ${side.title}`, exact: true });
+  await userEvent.click(sideComposer);
+  await userEvent.keyboard("Side draft");
+  await vi.waitFor(() =>
+    expect(useComposerDraftStore.getState().getComposerDraft(sideRef)?.prompt).toBe("Side draft"),
+  );
+  expect(readSelectedThreadRef(mainRef)).toEqual(sideRef);
+  const draftKept = async () => {
+    await expect.element(sideComposer).toHaveTextContent("Side draft");
+    expect(useComposerDraftStore.getState().getComposerDraft(sideRef)?.prompt).toBe("Side draft");
+  };
+  return { stack, screen, main, side, mainRef, sideRef, draftKept };
+}
+
+async function openMarksFromThreadActions(
+  title: ReturnType<typeof page.getByRole>,
+  open: "keyboard" | "pointer",
+  choose: "keyboard" | "pointer",
+) {
+  if (open === "keyboard") {
+    title.element().focus();
+    await userEvent.keyboard("{Enter}");
+  } else {
+    await userEvent.click(title);
+  }
+  const marksItem = page.getByRole("menuitem", { name: "Marks" });
+  await expect.element(marksItem).toBeVisible();
+  if (choose === "pointer") {
+    await userEvent.click(marksItem);
+    return;
+  }
+  // A keyboard-opened menu starts on its first action.
+  const actions = [
+    ...marksItem.element().closest('[role="menu"]')!.querySelectorAll("button:not(:disabled)"),
+  ];
+  expect(document.activeElement).toBe(actions[0]);
+  await userEvent.keyboard("{ArrowDown}".repeat(actions.indexOf(marksItem.element())));
+  await expect.element(marksItem).toHaveFocus();
+  await userEvent.keyboard("{Enter}");
+}
+
+it.each([
+  { open: "keyboard", choose: "pointer" },
+  { open: "keyboard", choose: "keyboard" },
+  { open: "pointer", choose: "pointer" },
+] as const)(
+  "shows the menu's thread in Marks, locked, while a side chat of it is focused (menu opened by $open, Marks chosen by $choose)",
+  async ({ open, choose }) => {
+    const { stack, screen, main, mainRef, sideRef, draftKept } = await mountSideChatWithMarks(
+      `menu-${open}-${choose}`,
+    );
+    await using _app = stack;
+    await openMarksFromThreadActions(
+      screen.getByRole("button", { name: `Thread actions for ${main.title}` }),
+      open,
+      choose,
+    );
+    const panel = screen.getByRole("complementary", { name: "Side panel" });
+    await expect.element(panel.getByText(main.title, { exact: true })).toBeVisible();
+    await expect.element(panel.getByText("Main thread mark")).toBeVisible();
+    expect(panel.getByText("Side chat mark").query()).toBeNull();
+    expect(useToolSidebarStore.getState()).toMatchObject({
+      open: true,
+      view: "checklist",
+      locked: mainRef,
+    });
+    expect(readSelectedThreadRef(mainRef)).toEqual(sideRef);
+    await draftKept();
+  },
+);
+
+it("opens Marks from the toolbar on the focused side chat, and keeps the menu's lock until Unlock", async () => {
+  const { stack, screen, main, mainRef, draftKept } = await mountSideChatWithMarks("menu-exit");
+  await using _app = stack;
+  const panel = screen.getByRole("complementary", { name: "Side panel" });
+  const toolbarMarks = screen
+    .getByRole("toolbar", { name: "Side panel views" })
+    .getByRole("button", { name: "Marks", exact: true });
+  const shows = async (thread: "main" | "side") => {
+    const [shown, hidden] =
+      thread === "main"
+        ? ["Main thread mark", "Side chat mark"]
+        : ["Side chat mark", "Main thread mark"];
+    await expect.element(panel.getByText(shown)).toBeVisible();
+    expect(panel.getByText(hidden).query()).toBeNull();
+    expect(useToolSidebarStore.getState()).toMatchObject({
+      open: true,
+      view: "checklist",
+      locked: thread === "main" ? mainRef : null,
+    });
+  };
+  await userEvent.click(toolbarMarks);
+  await shows("side");
+  await userEvent.click(toolbarMarks);
+  await expect.element(panel).not.toBeInTheDocument();
+  await openMarksFromThreadActions(
+    screen.getByRole("button", { name: `Thread actions for ${main.title}` }),
+    "keyboard",
+    "pointer",
+  );
+  await shows("main");
+  await userEvent.keyboard("{Escape}");
+  await expect.element(panel).not.toBeInTheDocument();
+  await userEvent.click(toolbarMarks);
+  await shows("main");
+  await userEvent.click(panel.getByRole("button", { name: "Unlock from thread" }));
+  await shows("side");
+  await draftKept();
 });
 
 it("keeps the chat's details in Context locked to it while a side chat tile has focus", async () => {
