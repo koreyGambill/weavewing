@@ -8,8 +8,8 @@ import {
 } from "@weave/client-runtime/goal-runtime";
 import type { GoalRequestScope } from "@weave/client-runtime/goal-requests";
 import {
+  goalNow,
   goalReason,
-  goalRuntimeChip,
   goalStatusSentence,
   initiativeGoals,
   subgoalProgress,
@@ -250,15 +250,14 @@ function GoalDot(props: { readonly row: InitiativeGoalRow }) {
   return <View className={cn("size-2 shrink-0 rounded-full", fill)} />;
 }
 
-/** The collapsed line's second text: what waits on the user, then live helpers, then status. */
+/** The collapsed line's second text: what waits on the user, else what is happening now. */
 function goalLineDetail(row: InitiativeGoalRow) {
   if (row.status.kind === "on you" || row.status.kind === "marked")
-    return { text: goalStatusSentence(row), tone: "warning" as const };
-  const chip = goalRuntimeChip(row);
-  if (chip) return { text: chip, tone: row.runtime.running > 0 ? "primary" : "muted" } as const;
-  const reason = goalReason(row.goal);
-  if (reason) return { text: `${reason.label}: ${reason.reason}`, tone: "muted" as const };
-  return { text: goalStatusSentence(row), tone: "muted" as const };
+    return { text: goalStatusSentence(row), tone: "warning" as const, at: null, live: false };
+  const now = goalNow(row);
+  const tone: GoalSummaryTone =
+    now.kind === "working" ? "primary" : now.kind === "needs you" ? "warning" : "muted";
+  return { ...now, tone };
 }
 
 function GoalLine(props: {
@@ -300,6 +299,12 @@ function GoalLine(props: {
             numberOfLines={props.expanded ? undefined : 1}
           >
             {detail.text}
+            {detail.at ? (
+              <>
+                {detail.live ? " · started " : " · "}
+                <RelativeTime timestamp={detail.at} />
+              </>
+            ) : null}
           </Text>
         </View>
         {progress ? (
@@ -437,7 +442,7 @@ function AssignmentRow(props: {
 }) {
   const { relation, shell, state, at } = props.assignment;
   const title = shell?.title ?? "Thread";
-  const provider = shell ? (shell.runtime?.providerName ?? shell.providerInstanceId) : null;
+  const role = relation === "watches" ? "Watching" : (shell?.delegateRole ?? null);
   return (
     <Pressable
       accessibilityRole="link"
@@ -452,17 +457,16 @@ function AssignmentRow(props: {
           {title}
         </Text>
         <Text className="text-xs text-foreground-muted" numberOfLines={1}>
-          {relation === "watches" ? "Watching" : "Helping"} ·{" "}
+          {role ? `${role} · ` : ""}
           <Text className={state === "running" ? "text-primary-text" : undefined}>
             {assignmentStateLabel(state)}
           </Text>
           {at ? (
             <>
-              {" "}
+              {assignmentIsLive(state) ? " · started " : " · "}
               <RelativeTime timestamp={at} />
             </>
           ) : null}
-          {provider ? ` · ${provider}` : ""}
         </Text>
       </View>
       <SymbolView name="chevron.right" size={12} tintColorClassName="accent-icon-muted" />

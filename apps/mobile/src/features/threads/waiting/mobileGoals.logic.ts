@@ -9,8 +9,9 @@ import {
 export type GoalSummaryTone = "warning" | "primary" | "muted";
 
 /**
- * The sheet's one-line summary of open goals, most pressing first: questions on you, goals marked
- * needs you, helpers running, then recorded statuses. A count that may be short ends in "+".
+ * The sheet's one-line summary, most pressing first: questions on you, goals marked needs you,
+ * sessions working now, then open goals and the paused or blocked among them. A count that may be
+ * short ends in "+".
  */
 export function goalSummaryParts(
   rows: Parameters<typeof goalStripCounts>[0],
@@ -26,10 +27,15 @@ export function goalSummaryParts(
       tone: "warning",
     });
   if (counts.marked > 0) parts.push({ text: `${counts.marked} marked`, tone: "warning" });
-  if (counts.running > 0)
+  if (counts.working > 0)
     parts.push({
-      text: `${counts.running} ${counts.running === 1 ? "helper" : "helpers"} running`,
+      text: `${counts.working} ${counts.working === 1 ? "session" : "sessions"} working`,
       tone: "primary",
+    });
+  if (counts.open > 0)
+    parts.push({
+      text: `${counts.open} open ${counts.open === 1 ? "goal" : "goals"}`,
+      tone: "muted",
     });
   for (const { count, label } of counts.recorded)
     parts.push({ text: `${count} ${label}`, tone: "muted" });

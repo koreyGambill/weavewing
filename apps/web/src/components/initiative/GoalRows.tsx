@@ -26,13 +26,15 @@ import {
   goalStale,
   goalStatusLabel,
   goalStatusSentence,
-  goalRuntimeChip,
+  goalNow,
   subgoalFinishOffer,
   subgoalProgress,
   subgoalSummary,
+  type GoalNowKind,
   type InitiativeGoalRow,
   type ReasonStatus,
 } from "@weave/client-runtime/goals";
+import { formatElapsedDurationLabel } from "../../timestampFormat";
 import { citeGoalInComposer, useGoalCiteTarget } from "./goalCitation";
 import { GoalRequestList, GoalRequestSummary } from "./GoalRequestList";
 import { goalRuntimeSentence } from "@weave/client-runtime/goal-runtime";
@@ -177,15 +179,24 @@ function GoalMarker({ row }: { row: Row }) {
   return <span className={cn("size-1.5 shrink-0 rounded-full", fill)} />;
 }
 
-const LATEST_LABEL = {
-  "live run": "Latest helper activity",
-  "past run": "Latest helper run",
-  status: "Status changed",
-} as const;
+const NOW_TONE: Partial<Record<GoalNowKind, string>> = {
+  working: "text-info-foreground",
+  "needs you": "text-warning-foreground",
+};
 
-function waitsOnYouRuntime(runtime: Row["runtime"]) {
-  return runtime["needs approval"] > 0 || runtime["needs input"] > 0;
-}
+/** Kinds that restate the goal's recorded status, which the initiative page shows as a badge. */
+const RECORDED_NOW: ReadonlySet<GoalNowKind> = new Set(["paused", "blocked", "done", "dropped"]);
+
+/** Recorded statuses the row's now line already speaks for, so no badge repeats them. */
+const SPOKEN_STATUSES: ReadonlySet<string | null> = new Set([
+  null,
+  "active",
+  "needs_you",
+  "paused",
+  "blocked",
+  "done",
+  "dropped",
+]);
 
 // Recorded active stays neutral; info marks only helpers running now.
 const STATUS_BADGE: Record<string, "warning" | "success"> = {
@@ -319,6 +330,7 @@ export function GoalRow({
   const [editing, setEditing] = useState(false);
   const [linking, setLinking] = useState(false);
   const [reasonFor, setReasonFor] = useState<ReasonStatus | null>(null);
+  const [showDetails, setShowDetails] = useState(false);
   const { copyToClipboard } = useCopyToClipboard({
     target: "goal name",
     onCopy: () => toastManager.add({ type: "success", title: "Copied goal name" }),
@@ -502,7 +514,7 @@ export function GoalRow({
       }
     />
   );
-  const confirmation = (updatedAt || confirmed || stale) && (
+  const confirmation = (
     <div className="flex flex-wrap items-baseline justify-between gap-x-3">
       <Tooltip>
         <TooltipTrigger
@@ -568,14 +580,37 @@ export function GoalRow({
           <p>No lead note yet.</p>
         )}
       </div>
-      {confirmation}
       <TrackerLinks links={goal.trackerLinks} />
     </section>
+  );
+  const disclosure = (
+    <div className="space-y-1">
+      <div className="flex items-center gap-1">
+        <Button
+          size="xs"
+          variant="ghost"
+          aria-expanded={showDetails}
+          onClick={() => setShowDetails(!showDetails)}
+        >
+          Details
+        </Button>
+        {stale && !showDetails && (
+          <Tooltip>
+            <TooltipTrigger render={<span className="inline-flex text-warning-foreground" />}>
+              <ClockIcon aria-label="Stale goal" className="size-3" />
+            </TooltipTrigger>
+            <TooltipPopup>Not confirmed for 24 hours; open Details to confirm.</TooltipPopup>
+          </Tooltip>
+        )}
+      </div>
+      {showDetails && confirmation}
+    </div>
   );
   const assignments = (
     <GoalAssignments
       assignments={row.assignments}
       threads={threads}
+      details={showDetails}
       onUnlink={
         mutation.allowed
           ? {
@@ -629,8 +664,8 @@ export function GoalRow({
       )}
     </>
   );
+  const current = goalNow(row);
   if (line) {
-    const chip = goalRuntimeChip(row);
     return (
       <li className="relative list-none text-sm" style={goalIndent(row.depth)}>
         <GoalGuides depth={row.depth} />
@@ -657,8 +692,7 @@ export function GoalRow({
           <span className="flex min-w-0 flex-1 items-baseline gap-2">
             <span
               className={cn(
-                "min-w-0 truncate font-medium select-text",
-                summarized && "max-w-[60%] shrink-0",
+                "min-w-0 max-w-[55%] shrink-0 truncate font-medium select-text",
                 closed ? "text-muted-foreground" : "text-foreground/85",
               )}
             >
@@ -667,35 +701,28 @@ export function GoalRow({
             {/* Dragging across the name stops at the name, not the summary after it. */}
             <span className="contents select-none">
               <GoalRequestSummary {...{ status, requests, doubts }} />
+              {!(summarized && current.kind === "idle") && (
+                <Tooltip>
+                  <TooltipTrigger
+                    render={
+                      <span
+                        className={cn(
+                          "min-w-0 truncate text-xs",
+                          NOW_TONE[current.kind] ?? "text-muted-foreground",
+                        )}
+                      />
+                    }
+                  >
+                    {current.text}
+                  </TooltipTrigger>
+                  <TooltipPopup className="max-w-80 break-words">{current.text}</TooltipPopup>
+                </Tooltip>
+              )}
             </span>
           </span>
           <SubgoalProgress subgoals={row.subgoals} />
-          {statusLabel &&
-            recordedStatus !== "needs_you" &&
-            (halted ? (
-              <Tooltip>
-                <TooltipTrigger render={<span className="max-w-[40%] shrink-0 truncate" />}>
-                  <GoalStatusBadge status={recordedStatus}>{statusLabel}</GoalStatusBadge>
-                  <span className="sr-only">{`: ${halted.reason}`}</span>
-                </TooltipTrigger>
-                <TooltipPopup className="max-w-80 break-words">{halted.reason}</TooltipPopup>
-              </Tooltip>
-            ) : (
-              <GoalStatusBadge status={recordedStatus}>{statusLabel}</GoalStatusBadge>
-            ))}
-          {chip && (
-            <span
-              className={cn(
-                "max-w-[30%] shrink-0 truncate text-2xs",
-                row.runtime.running > 0
-                  ? "text-info-foreground"
-                  : waitsOnYouRuntime(row.runtime)
-                    ? "text-warning-foreground"
-                    : "text-muted-foreground",
-              )}
-            >
-              {chip}
-            </span>
+          {statusLabel && !SPOKEN_STATUSES.has(recordedStatus) && (
+            <GoalStatusBadge status={recordedStatus}>{statusLabel}</GoalStatusBadge>
           )}
           {stale && (
             <Tooltip>
@@ -708,12 +735,16 @@ export function GoalRow({
             </Tooltip>
           )}
           <span className="flex min-w-12 shrink-0 justify-end text-2xs tabular-nums text-muted-foreground">
-            {row.latest && (
+            {current.at && (
               <Tooltip>
                 <TooltipTrigger render={<span />}>
-                  <RelativeTime timestamp={row.latest.at} />
+                  {current.live ? (
+                    formatElapsedDurationLabel(current.at, now)
+                  ) : (
+                    <RelativeTime timestamp={current.at} />
+                  )}
                 </TooltipTrigger>
-                <TooltipPopup>{`${LATEST_LABEL[row.latest.kind]} ${new Date(row.latest.at).toLocaleString()}`}</TooltipPopup>
+                <TooltipPopup>{`${current.live ? "Started" : "At"} ${new Date(current.at).toLocaleString()}`}</TooltipPopup>
               </Tooltip>
             )}
           </span>
@@ -742,6 +773,7 @@ export function GoalRow({
             {reason}
             {requestList}
             {assignments}
+            {disclosure}
             {details}
           </div>
         )}
@@ -764,11 +796,18 @@ export function GoalRow({
           {status.kind === "on you" && (
             <span className="text-warning-foreground">{goalStatusSentence(row)}</span>
           )}
-          <span className="inline-flex items-center gap-1 text-muted-foreground">
+          <span
+            className={cn(
+              "inline-flex min-w-0 items-center gap-1",
+              NOW_TONE[current.kind] ?? "text-muted-foreground",
+            )}
+          >
             {status.kind === "open" && row.runtime.running > 0 && (
               <Spinner size="xs" aria-label="Helper running" />
             )}
-            {goalRuntimeSentence(row.runtime)}
+            <span className="min-w-0 break-words">
+              {RECORDED_NOW.has(current.kind) ? goalRuntimeSentence(row.runtime) : current.text}
+            </span>
           </span>
           {menu}
         </div>
@@ -778,6 +817,7 @@ export function GoalRow({
       {requestList}
       {assignments}
       <SubgoalFinishOffer environmentId={environmentId} row={row} />
+      {disclosure}
       {details}
     </article>
   );

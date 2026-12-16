@@ -21,8 +21,8 @@ import {
   assignmentIsLive,
   goalAssignments,
   goalAttention,
+  assignmentStateLabel,
   goalRuntime,
-  goalRuntimeLabel,
   type AssignmentThread,
 } from "./goalRuntime.ts";
 
@@ -449,26 +449,110 @@ export function goalStatusSentence(row: Pick<InitiativeGoalRow, "status" | "goal
   }
 }
 
+/** Live session states that are work in progress, apart from waiting or stopped on the user. */
+const WORKING_STATES: ReadonlySet<string> = new Set(["running", "starting", "queued"]);
+
+export type GoalNowKind =
+  | "working"
+  | "needs you"
+  | "waiting"
+  | "paused"
+  | "blocked"
+  | "unknown"
+  | "idle"
+  | "done"
+  | "dropped";
+
 /**
- * Short helper state for the one-line row, naming the thread when only one is live; null when
- * nothing is live or unknown.
+ * What is happening on a goal now: a member session's live state, else its pause or block, else the
+ * newer of a session's last run and the lead's note. Only the recorded status says done, never a
+ * finished run. `live` means `at` is when the current run started. Callers list questions on you.
  */
-export function goalRuntimeChip({
-  runtime,
+export function goalNow({
+  goal,
+  status,
   assignments,
-}: Pick<InitiativeGoalRow, "runtime" | "assignments">) {
-  const live = assignments.filter(
-    (assignment) => assignment.relation === "member" && assignmentIsLive(assignment.state),
-  );
-  if (live.length === 1 && live[0]!.shell) return `${live[0]!.shell.title} ${live[0]!.state}`;
-  return goalRuntimeLabel(runtime) ?? (runtime.unknown > 0 ? "helper unknown" : null);
+}: Pick<InitiativeGoalRow, "goal" | "status"> & {
+  assignments: ReadonlyArray<
+    Pick<InitiativeGoalRow["assignments"][number], "relation" | "state" | "at"> & {
+      shell: { readonly title: string } | undefined;
+    }
+  >;
+}): {
+  kind: GoalNowKind;
+  text: string;
+  at: string | null;
+  live: boolean;
+} {
+  if (status.kind === "done" || status.kind === "dropped")
+    return {
+      kind: status.kind,
+      text: status.kind === "done" ? "Done" : "Dropped",
+      at: goal.statusChangedAt,
+      live: false,
+    };
+  const members = assignments.filter((assignment) => assignment.relation === "member");
+  const title = (assignment: (typeof members)[number]) => assignment.shell?.title ?? "A session";
+  const live = members.filter((assignment) => assignmentIsLive(assignment.state));
+  const shown =
+    live.find(({ state }) => state === "needs approval" || state === "needs input") ??
+    live.find(({ state }) => WORKING_STATES.has(state)) ??
+    live[0];
+  if (shown)
+    return {
+      kind:
+        shown.state === "needs approval" || shown.state === "needs input"
+          ? "needs you"
+          : WORKING_STATES.has(shown.state)
+            ? "working"
+            : "waiting",
+      text: `${title(shown)} ${shown.state}${live.length > 1 ? ` · +${live.length - 1} more` : ""}`,
+      at: shown.at,
+      live: true,
+    };
+  const halted = goalReason(goal);
+  if (goal.status === "paused" || goal.status === "blocked")
+    return {
+      kind: goal.status,
+      text: halted
+        ? `${halted.label}: ${halted.reason}`
+        : goal.status === "paused"
+          ? "Paused"
+          : "Blocked",
+      at: goal.statusChangedAt,
+      live: false,
+    };
+  if (members.some((assignment) => assignment.state === "unknown"))
+    return { kind: "unknown", text: "Session state unknown", at: null, live: false };
+  const past = members.find((assignment) => assignment.at !== null);
+  const note = goal.notes.trim().split("\n")[0];
+  const noted =
+    note &&
+    goal.notesEditedAt !== null &&
+    (!past || Date.parse(goal.notesEditedAt) > Date.parse(past.at!))
+      ? goal.notesEditedAt
+      : null;
+  if (noted) return { kind: "idle", text: `Lead note: ${note}`, at: noted, live: false };
+  if (past)
+    return {
+      kind: "idle",
+      text: `${title(past)} ${assignmentStateLabel(past.state)}`,
+      at: past.at,
+      live: false,
+    };
+  return {
+    kind: "idle",
+    text: members.length > 0 ? "Nothing running" : "No session linked",
+    at: null,
+    live: false,
+  };
 }
 
 /**
- * The goals strip's summary of open goals. `onYou` counts distinct tagged questions; `incomplete`
- * says a linked thread or the environment could not be read, so `onYou` may be short. Goals
- * marked needs you with nothing tagged count apart as `marked`. `running` counts distinct helper
- * threads running now, so one thread helping two goals counts once.
+ * The strip's summary, workload apart from goals. `onYou` counts distinct tagged questions and may
+ * be short when `incomplete`; `marked` counts needs-you marks with nothing tagged. `working` counts
+ * distinct member sessions running, starting or queued. `open` counts open goals, and `recorded`
+ * names only statuses such as paused or blocked beside it.
  */
 export function goalStripCounts(
   rows: ReadonlyArray<
@@ -486,18 +570,22 @@ export function goalStripCounts(
     onYou: distinctRequests(open.map((row) => row.requests)).length,
     incomplete: open.some((row) => row.unavailable.length > 0 || row.unreadable !== null),
     marked: open.filter((row) => row.status.kind === "marked").length,
-    running: new Set(
+    working: new Set(
       open.flatMap((row) =>
         row.assignments
-          .filter(({ relation, state }) => relation === "member" && state === "running")
+          .filter(({ relation, state }) => relation === "member" && WORKING_STATES.has(state))
           .map(({ link }) => scopedThreadKey(link.thread)),
       ),
     ).size,
+    open: open.length,
     recorded: goalStatusCounts(
-      open.filter((row) => row.goal.status !== "needs_you").map((row) => row.goal),
+      open.filter((row) => !UNNAMED_OPEN_STATUSES.has(row.goal.status)).map((row) => row.goal),
     ),
   };
 }
+
+/** Open statuses the strip folds into its open count: an `active` record says nothing is running. */
+const UNNAMED_OPEN_STATUSES: ReadonlySet<string | null> = new Set([null, "active", "needs_you"]);
 
 const initiativesByThreadCache = new WeakMap<
   GroupProjection,

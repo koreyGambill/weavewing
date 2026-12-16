@@ -534,18 +534,15 @@ it.effect(
         const actions = page.getByRole("group", { name: "First goal" });
         await actions.getByRole("menuitem", { name: "Mark done", exact: true }).click();
         await expect.element(goalLine("First goal")).not.toBeInTheDocument();
-        await expect.element(strip.getByText("1 open", { exact: true })).toBeVisible();
+        await expect.element(strip.getByText("1 open goal", { exact: true })).toBeVisible();
         const finished = strip.getByRole("button", { name: "1 finished goal" });
         await expect.element(finished).toHaveAttribute("aria-pressed", "false");
         await finished.click();
-        await vi.waitFor(() =>
-          expect(
-            goalLine("First goal").element().parentElement!.querySelector('[data-slot="badge"]')
-              ?.textContent,
-          ).toBe("done"),
-        );
+        await expect
+          .element((await goalRow("First goal")).getByText("Done", { exact: true }))
+          .toBeVisible();
         await goalAction("First goal", "Reopen");
-        await expect.element(strip.getByText("2 open", { exact: true })).toBeVisible();
+        await expect.element(strip.getByText("2 open goals", { exact: true })).toBeVisible();
         await expect.element(finished).not.toBeInTheDocument();
         await strip.getByRole("button", { name: "Add goal to Improve navigation" }).click();
         let dialog = page.getByRole("dialog", { name: "Add goal" });
@@ -630,8 +627,9 @@ it.effect("lists each led initiative's goals one line each and opens a goal's no
       const summary = goalsButton();
       await expect.element(summary).toHaveAttribute("aria-expanded", "false");
       await summary.click();
-      await expect.element(strip.getByText("1 active", { exact: true })).toBeVisible();
-      await expect.element(strip.getByText("2 open", { exact: true })).toBeVisible();
+      // A recorded active goal counts as open; nothing says a session works on it.
+      await expect.element(strip.getByText("3 open goals", { exact: true })).toBeVisible();
+      expect(strip.getByText(/working$/).query()).toBeNull();
       await expect.element(strip.getByRole("button", { name: "Open in Workmap" })).toBeVisible();
       const navigation = strip.getByRole("region", { name: "Improve navigation" });
       const related = strip.getByRole("region", { name: "Related work" });
@@ -640,9 +638,11 @@ it.effect("lists each led initiative's goals one line each and opens a goal's no
       await expect.element(related.getByRole("button", { name: /^Third goal/ })).toBeVisible();
       const first = goalLine("First goal").element().parentElement!;
       expect(first.getBoundingClientRect().height).toBeLessThanOrEqual(32);
-      expect(first.querySelector('[data-slot="badge"]')?.textContent).toBe("active");
+      // The row says what is happening, not the recorded status or a bare age.
+      expect(first.querySelector('[data-slot="badge"]')).toBeNull();
+      expect(first.textContent).toContain("Lead note: The first draft is ready.");
       const other = goalLine("Other goal");
-      expect(other.element().parentElement!.querySelector('[data-slot="badge"]')).toBeNull();
+      expect(other.element().parentElement!.textContent).toContain("No session linked");
       await expect.element(strip.getByText("No lead note yet.")).not.toBeInTheDocument();
       await other.click();
       await expect.element(other).toHaveAttribute("aria-expanded", "true");
@@ -650,6 +650,9 @@ it.effect("lists each led initiative's goals one line each and opens a goal's no
       await expect
         .element(strip.getByRole("button", { name: "Actions for Other goal" }))
         .toBeVisible();
+      // Confirmation sits behind Details, out of the reading path.
+      expect(strip.getByRole("button", { name: "Confirm", exact: true }).query()).toBeNull();
+      await strip.getByRole("button", { name: "Details", exact: true }).click();
       await strip.getByRole("button", { name: "Confirm", exact: true }).click();
       expect(fixture.commands).toEqual([{ type: "group.confirm", groupId: expect.anything() }]);
       await other.click();
@@ -1062,7 +1065,7 @@ it.effect("starts New thread from the initiative tool in the initiative", () =>
   }),
 );
 
-it.effect("shows who last confirmed each goal and confirms a stale one from its row", () =>
+it.effect("keeps confirmation behind Details and confirms a stale goal from there", () =>
   Effect.gen(function* () {
     using fixture = yield* setup({ confirmed: true });
     yield* Effect.promise(async () => {
@@ -1072,6 +1075,12 @@ it.effect("shows who last confirmed each goal and confirms a stale one from its 
           page.getByRole("heading", { name, exact: true }).element().closest("article")!,
         );
       await expect.element(page.getByRole("heading", { name: "Other goal" })).toBeVisible();
+      expect(
+        row("Other goal")
+          .getByText(/^Confirmed /)
+          .query(),
+      ).toBeNull();
+      await row("Other goal").getByRole("button", { name: "Details", exact: true }).click();
       await expect
         .element(row("Other goal").getByText(/^Confirmed .* by Helper thread$/))
         .toBeVisible();
@@ -1082,6 +1091,7 @@ it.effect("shows who last confirmed each goal and confirms a stale one from its 
 
       const first = row("First goal");
       await expect.element(first.getByLabelText("Stale goal")).toBeVisible();
+      await first.getByRole("button", { name: "Details", exact: true }).click();
       await expect.element(first.getByText(/^Updated /)).toBeVisible();
       await first.getByRole("button", { name: "Confirm", exact: true }).click();
       await expect.element(first.getByText(/confirmed .* by you$/)).toBeVisible();
@@ -1311,7 +1321,7 @@ it.effect(
           );
         await expect.element(goalLine("Sub B")).toBeVisible();
         await expect.element(strip.getByText("1/2 done")).toBeVisible();
-        await expect.element(strip.getByText("3 open", { exact: true })).toBeVisible();
+        await expect.element(strip.getByText("3 open goals", { exact: true })).toBeVisible();
         await expect.element(offer).not.toBeInTheDocument();
 
         await stripGoalAction("Sub B", "Mark done");
@@ -1392,7 +1402,7 @@ it.effect(
         await expect.element(deepest).toBeVisible();
         for (const name of ["First goal", "Level 1", "Level 4"])
           await expect.element(goalLine(name)).toHaveAccessibleName(/shown for its open subgoals/);
-        await expect.element(strip.getByText("2 open", { exact: true })).toBeVisible();
+        await expect.element(strip.getByText("2 open goals", { exact: true })).toBeVisible();
         // Progress counts every level beneath a goal, so the open deepest subgoal still shows.
         await expect.element((await goalRow("First goal")).getByText("4/5 done")).toBeVisible();
         await expect.element((await goalRow("Level 1")).getByText("3/4 done")).toBeVisible();
@@ -1422,7 +1432,10 @@ it.effect("pauses and blocks a goal with a reason it shows, edits and clears on 
       await expect.element(dialog.getByRole("button", { name: "Pause" })).toBeDisabled();
       await dialog.getByLabelText("Why is it paused?").fill("  Release freeze  ");
       await dialog.getByRole("button", { name: "Pause" }).click();
-      await expect.element(strip.getByText("Paused: Release freeze")).toBeVisible();
+      // The row says why it is paused; the details below repeat it beside its controls.
+      await expect
+        .element((await goalRow("First goal")).getByText("Paused: Release freeze"))
+        .toBeVisible();
       await expect.element(goalLine("First goal")).toHaveAccessibleName(/paused\W+Release freeze/);
       await strip.getByRole("button", { name: "Edit reason" }).click();
       dialog = page.getByRole("dialog", { name: "Edit reason" });
@@ -1430,7 +1443,9 @@ it.effect("pauses and blocks a goal with a reason it shows, edits and clears on 
       await expect.element(dialog.getByRole("textbox")).toHaveValue("Release freeze");
       await dialog.getByRole("textbox").fill("Freeze until Monday");
       await dialog.getByRole("button", { name: "Save" }).click();
-      await expect.element(strip.getByText("Paused: Freeze until Monday")).toBeVisible();
+      await expect
+        .element((await goalRow("First goal")).getByText("Paused: Freeze until Monday"))
+        .toBeVisible();
       const dot = () =>
         goalLine("First goal").element().closest("li")?.querySelector(".rounded-full");
       // A halted goal keeps its thread-activity dot, drawn hollow.
@@ -1440,7 +1455,9 @@ it.effect("pauses and blocks a goal with a reason it shows, edits and clears on 
       await expect.element(dialog.getByRole("textbox")).toHaveValue("");
       await dialog.getByLabelText("What is it waiting on?").fill("Staging access from ops");
       await dialog.getByRole("button", { name: "Mark blocked" }).click();
-      await expect.element(strip.getByText("Blocked: Staging access from ops")).toBeVisible();
+      await expect
+        .element((await goalRow("First goal")).getByText("Blocked: Staging access from ops"))
+        .toBeVisible();
       await page.getByRole("button", { name: "Actions for First goal" }).click();
       await expect.element(page.getByRole("menuitem", { name: "Pause…" })).toBeVisible();
       await page.getByRole("menuitem", { name: "Resume", exact: true }).click();
@@ -1480,7 +1497,9 @@ it.effect(
         const dialog = page.getByRole("dialog", { name: "Mark goal blocked" });
         await dialog.getByLabelText("What is it waiting on?").fill("Staging access from ops");
         await dialog.getByRole("button", { name: "Mark blocked" }).click();
-        await expect.element(strip.getByText("Blocked: Staging access from ops")).toBeVisible();
+        await expect
+          .element((await goalRow("First goal")).getByText("Blocked: Staging access from ops"))
+          .toBeVisible();
         await expect
           .element(goalLine("First goal"))
           .toHaveAccessibleName(
@@ -1590,7 +1609,7 @@ it.effect(
 );
 
 it.effect(
-  "shows helper runtime apart from goal status, running goals first, with recent and older tiles",
+  "says what each goal's sessions do now apart from its status, with one line per session",
   () =>
     Effect.gen(function* () {
       using fixture = yield* setup({
@@ -1608,7 +1627,8 @@ it.effect(
         await using _app = await openApp(`/${ENVIRONMENT_ID}/${fixture.lead.id}`);
         await goalsButton().click();
         const strip = page.getByRole("region", { name: "Initiative goals" });
-        await expect.element(strip.getByText("1 helper running", { exact: true })).toBeVisible();
+        await expect.element(strip.getByText("1 session working", { exact: true })).toBeVisible();
+        await expect.element(strip.getByText("2 open goals", { exact: true })).toBeVisible();
         const names = () =>
           [...strip.element().querySelectorAll("button[aria-label][aria-expanded]")].map(
             (line) => line.getAttribute("aria-label")!.split(",")[0],
@@ -1621,23 +1641,29 @@ it.effect(
         const other = await goalRow("Other goal");
         await expect.element(other.getByRole("status", { name: "Helper running" })).toBeVisible();
         await expect.element(other.getByText("Worker 0 running", { exact: true })).toBeVisible();
-        // A failed helper is its run's outcome; the goal stays open and gets no spinner.
+        // A failed run is the session's outcome, named with it; the goal stays open, unbadged.
         await expect
           .element(goalLine("First goal"))
           .toHaveAccessibleName("First goal, recorded open, No helper running · last run failed");
         const first = await goalRow("First goal");
-        expect(first.element().textContent).not.toMatch(/failed/);
+        await expect
+          .element(first.getByText("Worker 1 last run failed", { exact: true }))
+          .toBeVisible();
+        expect(first.element().querySelector('[data-slot="badge"]')).toBeNull();
         expect(first.element().querySelector('[role="status"]')).toBeNull();
 
         await goalLine("Other goal").click();
-        const now = strip.getByRole("region", { name: "Current work" });
-        await expect.element(now.getByText("Worker 0")).toBeVisible();
-        expect(now.element().textContent).toMatch(/added by.*Lead thread/);
-        expect(now.element().textContent).toMatch(/codex · gpt-5\.4.* · main/);
-        await expect.element(now.getByText(/^running · (started|updated)/)).toBeVisible();
-        const past = strip.getByRole("region", { name: "Past attempts" });
-        await expect.element(past.getByText(/^last run completed/).first()).toBeVisible();
-        expect(past.element().querySelectorAll("li")).toHaveLength(3);
+        const sessions = strip.getByRole("region", { name: "Sessions" });
+        await expect.element(sessions.getByText("Worker 0")).toBeVisible();
+        await expect.element(sessions.getByText(/^running · /)).toBeVisible();
+        await expect.element(sessions.getByText(/^last run completed · /).first()).toBeVisible();
+        // One line per session: the live one, then the newest three past runs.
+        const lines = () => sessions.element().querySelectorAll("li");
+        expect(lines()).toHaveLength(4);
+        for (const line of lines())
+          expect(line.getBoundingClientRect().height).toBeLessThanOrEqual(24);
+        // Machine, model and who linked it wait behind Details.
+        expect(sessions.element().textContent).not.toMatch(/added by|gpt-5\.4/);
         await expect
           .element(
             strip
@@ -1645,13 +1671,16 @@ it.effect(
               .getByText("Keyboard paging works; the scroll restore still jumps on long threads."),
           )
           .toBeVisible();
-        const older = past.getByRole("button", { name: "1 older" });
+        await strip.getByRole("button", { name: "Details", exact: true }).click();
+        expect(sessions.element().textContent).toMatch(/added by.*Lead thread/);
+        expect(sessions.element().textContent).toMatch(/main · codex · gpt-5\.4/);
+        const older = sessions.getByRole("button", { name: "1 older" });
         await expect.element(older).toHaveAttribute("aria-expanded", "false");
         await page.viewport(420, 900);
         expect(strip.element().scrollWidth).toBeLessThanOrEqual(strip.element().clientWidth);
         await older.click();
-        expect(past.element().querySelectorAll("li")).toHaveLength(4);
-        await past.getByRole("button", { name: "Unlink Worker 5" }).click();
+        expect(lines()).toHaveLength(5);
+        await sessions.getByRole("button", { name: "Unlink Worker 5" }).click();
         await vi.waitFor(() =>
           expect(fixture.commands).toEqual([
             { type: "membership.remove", groupId: fixture.otherId, threadId: "worker-5" },
@@ -1666,12 +1695,14 @@ it.effect(
         await actions.getByRole("menuitem", { name: "Mark done", exact: true }).click();
         // A finished goal's running helper neither counts in the header nor spins its marker.
         await expect
-          .element(strip.getByText("1 helper running", { exact: true }))
+          .element(strip.getByText("1 session working", { exact: true }))
           .not.toBeInTheDocument();
         await strip.getByRole("button", { name: "1 finished goal" }).click();
         const done = await goalRow("Other goal");
         expect(done.element().querySelector('[role="status"]')).toBeNull();
-        await expect.element(done.getByText("Worker 0 running", { exact: true })).toBeVisible();
+        // Only the recorded status says done; the session still running stays in its list.
+        await expect.element(done.getByText("Done", { exact: true })).toBeVisible();
+        await expect.element(sessions.getByText(/^running · /)).toBeVisible();
       });
     }),
 );

@@ -151,9 +151,7 @@ function LeadGoalsArea({
       icon={<FlagIcon />}
       note={
         <span className="flex flex-wrap items-center gap-1">
-          {counts.recorded.length === 0 && counts.marked === 0 && counts.onYou === 0 && (
-            <span className="text-muted-foreground">none open</span>
-          )}
+          {counts.open === 0 && <span className="text-muted-foreground">none open</span>}
           {(counts.onYou > 0 || counts.incomplete) && (
             <GoalStatusBadge status="needs_you">
               {counts.onYou === 0
@@ -164,10 +162,15 @@ function LeadGoalsArea({
           {counts.marked > 0 && (
             <GoalStatusBadge status={null}>{counts.marked} marked</GoalStatusBadge>
           )}
-          {counts.running > 0 && (
+          {counts.working > 0 && (
             <Badge size="sm" variant="info">
-              {counts.running} {counts.running === 1 ? "helper" : "helpers"} running
+              {counts.working} {counts.working === 1 ? "session" : "sessions"} working
             </Badge>
+          )}
+          {counts.open > 0 && (
+            <GoalStatusBadge status={null}>
+              {counts.open} open {counts.open === 1 ? "goal" : "goals"}
+            </GoalStatusBadge>
           )}
           {counts.recorded.map(({ status, count, label }) => (
             <GoalStatusBadge key={status ?? ""} status={status}>

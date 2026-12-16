@@ -114,13 +114,13 @@ describe("goal sheet rows", () => {
 });
 
 describe("goal summary", () => {
-  it("puts questions on you before running helpers and recorded statuses", () => {
+  it("puts questions on you before working sessions, then open goals and paused ones", () => {
     const groups = [group(1, null), group(2, 1), group(3, 1, "paused")];
     const parts = goalSummaryParts(rowsOf(groups, 2, [helperShell(2)]));
     expect(parts).toEqual([
       { text: "1 on you", tone: "warning" },
-      { text: "1 helper running", tone: "primary" },
-      { text: "1 open", tone: "muted" },
+      { text: "1 session working", tone: "primary" },
+      { text: "2 open goals", tone: "muted" },
       { text: "1 paused", tone: "muted" },
     ]);
   });

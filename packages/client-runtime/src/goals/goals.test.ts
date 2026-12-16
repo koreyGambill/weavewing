@@ -13,6 +13,7 @@ import {
   GOAL_CONFIRMATION_LIMIT_MS,
   goalInitiative,
   goalLinkedThreads,
+  goalNow,
   goalStale,
   goalStatus,
   initiativeGoals,
@@ -392,6 +393,130 @@ describe("initiative goals", () => {
     expect(row?.attention).toBe(3);
   });
 
+  describe("what is happening now", () => {
+    const later = "2026-12-10T00:00:00.000Z";
+    const nowOf = (threads: (typeof finished)[], goal: Partial<Group> = {}) =>
+      goalNow(
+        initiativeGoals(
+          { ...projection, groups: [initiative, { ...projection.groups[1]!, ...goal }] },
+          environmentId,
+          initiative,
+          threads,
+          scope,
+        )[0]!,
+      );
+    const ranAt = (status: "completed" | "failed", completedAt: string) =>
+      shellOf(helperId, {
+        ...withRuntime(status),
+        latestRun: {
+          runId: "run-1" as never,
+          status,
+          requestedAt: at,
+          startedAt: at,
+          completedAt,
+          assistantMessageId: null,
+        },
+      });
+
+    it("names the session working now with when its run started", () => {
+      const running = shellOf(helperId, {
+        ...withRuntime("running"),
+        runtime: { ...withRuntime("running").runtime!, activityStartedAt: later },
+      });
+      expect(nowOf([running], { status: "active" })).toEqual({
+        kind: "working",
+        text: "Thread helper running",
+        at: later,
+        live: true,
+      });
+    });
+
+    it("tells a session stopped on the user and one waiting on other work from working", () => {
+      expect(
+        nowOf([shellOf(helperId, { ...withRuntime("running"), hasPendingApprovals: true })]),
+      ).toMatchObject({ kind: "needs you", text: "Thread helper needs approval" });
+      expect(nowOf([shellOf(helperId, withRuntime("waiting"))])).toMatchObject({
+        kind: "waiting",
+        text: "Thread helper waiting",
+      });
+    });
+
+    it("says paused or blocked with the reason once no session is live", () => {
+      expect(
+        nowOf([finished], { status: "blocked", statusReason: "Needs staging access" }),
+      ).toMatchObject({ kind: "blocked", text: "Blocked: Needs staging access" });
+      expect(nowOf([], { status: "paused" })).toMatchObject({ kind: "paused", text: "Paused" });
+    });
+
+    it("reports a finished run as the session's outcome, never the goal's", () => {
+      const now = nowOf([ranAt("completed", later)], { status: "active" });
+      expect(now).toEqual({
+        kind: "idle",
+        text: "Thread helper last run completed",
+        at: later,
+        live: false,
+      });
+      expect(nowOf([ranAt("failed", later)]).text).toBe("Thread helper last run failed");
+    });
+
+    it("shows the lead's note when it is newer than the last run", () => {
+      const noted = { notes: "Paging works.\nScroll restore still jumps.", notesEditedAt: later };
+      expect(nowOf([ranAt("completed", at)], noted)).toMatchObject({
+        text: "Lead note: Paging works.",
+        at: later,
+      });
+      expect(nowOf([ranAt("completed", later)], { ...noted, notesEditedAt: at }).text).toBe(
+        "Thread helper last run completed",
+      );
+    });
+
+    it("says unknown or nothing linked rather than inventing activity", () => {
+      expect(nowOf([])).toMatchObject({ kind: "unknown", text: "Session state unknown" });
+      expect(
+        goalNow(
+          initiativeGoals(
+            { ...projection, memberships: [] },
+            environmentId,
+            initiative,
+            [],
+            scope,
+          )[0]!,
+        ),
+      ).toEqual({ kind: "idle", text: "No session linked", at: null, live: false });
+    });
+
+    it("says done only from the goal's recorded status", () => {
+      expect(
+        nowOf([ranAt("completed", later)], { status: "done", statusChangedAt: later }),
+      ).toEqual({ kind: "done", text: "Done", at: later, live: false });
+    });
+  });
+
+  it("counts open goals apart from workload, naming only paused or blocked statuses", () => {
+    const rows = initiativeGoals(
+      {
+        ...projection,
+        groups: [
+          initiative,
+          { ...projection.groups[1]!, status: "active" },
+          {
+            ...group("00000000-0000-4000-8000-000000000006", "goal", initiativeId),
+            status: "paused",
+          },
+        ],
+      },
+      environmentId,
+      initiative,
+      [shellOf(helperId, withRuntime("queued"))],
+      scope,
+    );
+    expect(goalStripCounts(rows)).toMatchObject({
+      working: 1,
+      open: 2,
+      recorded: [{ status: "paused", count: 1, label: "paused" }],
+    });
+  });
+
   it("attributes questions by their tags, never by which thread asked them", () => {
     const leadId = ThreadId.make("lead");
     const led = {
@@ -485,7 +610,7 @@ describe("initiative goals", () => {
       scope,
     );
     expect(rows.map((row) => row.runtime.running)).toEqual([1, 1, 1]);
-    expect(goalStripCounts(rows).running).toBe(1);
+    expect(goalStripCounts(rows)).toMatchObject({ working: 1, open: 2 });
   });
 
   it("leaves tags on closed or unknown groups out of goals and counts", () => {
