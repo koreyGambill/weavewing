@@ -47,6 +47,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.threadQuestionUpdate]: AuthOrchestrationOperateScope,
   [WS_METHODS.threadTrackMessage]: AuthOrchestrationOperateScope,
   [WS_METHODS.threadUpdateAsk]: AuthOrchestrationOperateScope,
+  [WS_METHODS.threadUpdateFlag]: AuthOrchestrationOperateScope,
   [WS_METHODS.threadQuestionDraft]: AuthOrchestrationOperateScope,
 
   [WS_METHODS.threadNotesSave]: AuthOrchestrationOperateScope,
