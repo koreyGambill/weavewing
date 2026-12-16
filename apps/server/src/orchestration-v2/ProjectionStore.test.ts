@@ -870,6 +870,25 @@ it.effect("idle compaction filters keep the latest run, live work and the newest
   }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect("finds a comment by its check's fork thread through an index", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const sql = yield* SqlClient.SqlClient;
+    const { statements, tracer } = traceSqlStatements();
+    yield* store
+      .getCommentByForkThread(ThreadId.make("thread:fork"))
+      .pipe(Effect.withTracer(tracer));
+    const query = statements.find((statement) =>
+      statement.includes("FROM orchestration_v2_projection_comments"),
+    );
+    assert.isDefined(query);
+    const plan = (yield* sql.unsafe<{ readonly detail: string }>(`EXPLAIN QUERY PLAN ${query}`))
+      .map((row) => row.detail)
+      .join("\n");
+    assert.include(plan, "USING INDEX orchestration_v2_projection_comments_fork_idx");
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("side-chat context seeks a recent completion range before reading messages", () =>
   Effect.gen(function* () {
     const store = yield* ProjectionStore.ProjectionStoreV2;

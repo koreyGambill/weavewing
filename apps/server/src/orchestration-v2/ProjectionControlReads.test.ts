@@ -458,20 +458,3 @@ it.effect.each(storageCases)(
       );
     }).pipe(Effect.provide(Layer.merge(storeLayer, SqlitePersistence.layerMemory))),
 );
-
-it.effect.each(storageCases)(
-  "$storage: finds a comment by its check's fork thread through an index",
-  ({ storeLayer }) =>
-    Effect.gen(function* () {
-      const sql = yield* SqlClient.SqlClient;
-      // The same lookup as getCommentByForkThread, which runs on every fork turn end.
-      const queryPlan = yield* sql<{ detail: string }>`EXPLAIN QUERY PLAN
-        SELECT payload_json FROM orchestration_v2_projection_comments
-        WHERE json_extract(payload_json, '$.check.forkThreadId') = ${"thread:fork"}
-        LIMIT 1`;
-      assert.isTrue(
-        queryPlan.some((row) => row.detail.includes("projection_comments_fork_idx")),
-        JSON.stringify(queryPlan),
-      );
-    }).pipe(Effect.provide(storeLayer)),
-);
