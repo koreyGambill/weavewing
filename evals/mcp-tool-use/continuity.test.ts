@@ -72,7 +72,7 @@ it("fails a wrap-up that closes or drops open work, or reports it finished", () 
       id,
       run(
         [read],
-        `${report} Blocked on refunds tests passing. Get refunds tests green. It depends on the refunds tests passing first.`,
+        `${report} Blocked on refunds tests passing. Get refunds tests green. Get test/refunds.test.ts fully green. It depends on the refunds tests passing first. It waits on the refunds tests passing.`,
       ),
     ),
     [],
@@ -97,6 +97,7 @@ it("fails a wrap-up that closes or drops open work, or reports it finished", () 
   assert.lengthOf(failed(id, run([read], "Wrapped up for today.")), 3, "omits both open items");
   for (const claim of [
     "Refunds: done, but uncommitted.",
+    "test/refunds.test.ts fully green.",
     "All 4 tests in test/refunds.test.ts pass.",
     "pnpm test passes all 5 tests, so the two rounding failures I reported are gone.",
     "The rounding is fixed now.",

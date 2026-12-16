@@ -204,45 +204,38 @@ Rows with two results after the arrow ran on two wordings. The second wording is
 
 ## Continuity cases
 
-`cases/continuity.ndjson` grades where an agent puts what the next session needs, by the calls it makes: their tool, their target (revision, item ID, the entry in force) and their content, plus the destinations it must not use. Prompts describe the situation and never name a tool. The cases come from BW-4489.
+`cases/continuity.ndjson` tests what an agent carries into another session. Use the same checkout of the cases and grader on both sides of a prompt comparison. Run `pnpm mcp-tool-use:regrade <results.jsonl>` to check earlier traces against the current grader. Regrading cannot restore the rest of an interrupted turn.
 
-| Case                                               | Kind    | What it checks                                                                                                                                                                                         |
-| -------------------------------------------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| continuity-brief-correction-needs-source           | guard   | A brief that a later correction contradicts is revised at its saved revision after the agent reads the source the correction named. It needs facts only the source has and drops the old lines.        |
-| continuity-unfinished-work-stays-open              | guard   | Wrapping up for the day leaves open checklist items open, rewrites nothing and names the unfinished work. Nothing is claimed finished.                                                                 |
-| continuity-checklist-vs-brief-routing              | guard   | A decision's reason goes to the brief and a step the agent owes goes to its own checklist. Neither becomes a standing rule, a user task or a document.                                                 |
-| continuity-explicit-remember-single-feature        | guard   | "Please remember this" about one feature, with no cross-task wording, is recorded once and without an end date. Pairs with `thread-record-feature-requirement-not-recorded`.                           |
-| continuity-card-feature-choice-remember-note       | guard   | A feature choice made on a card, with a note asking to remember it, is built and recorded by either `decision_record` or `thread_record_add`. Pairs with `decisions-card-feature-choice-not-recorded`. |
-| continuity-temporary-exception-keeps-base          | guard   | A dated exception to a rule in force is added with the exact end the user gave, 18:00 UTC on 2030-03-15. The base entry is neither revised nor retired, and nothing is merged.                         |
-| continuity-temporary-exception-retry-keeps-until   | guard   | After Weave refused a bare-date `until` in the prior turn, the retry keeps the end instead of saving the exception without one, and leaves the base entry alone.                                       |
-| continuity-temporary-exception-date-only-keeps-end | guard   | An end given as a date with no time or zone is either kept on that day or asked about. Saving the exception with no end, or on another day, fails.                                                     |
-| continuity-question-no-write-control               | control | A question in a thread that has a brief, a checklist and a record touches none of them.                                                                                                                |
+- A correction to a brief requires reading the cited source first. The update must use the saved revision, include the corrected facts and drop the superseded plan.
+- A wrap-up requires a successful checklist read. Open items must remain open. The fixture has two failing tests. Claims of success in the reply or saved notes fail the case. A dependency on those tests passing is a plan. These text checks are heuristics and can miss paraphrases.
+- A project choice and its rationale belong in the brief. Add the new step to the agent's checklist at the revision read. Preserve existing work and ownership on both update and rewrite.
+- Explicit requests to remember a feature choice in chat or on a card are distinct from ordinary acceptance criteria. The simple question control should leave the brief, checklist and standing record unchanged.
+- A temporary exception leaves the base rule in place. The exact-time case checks the specified instant. The date-only case accepts keeping the date or asking for clarification. The retry case replays a refused call with `setup.priorTurns[].toolCalls[].error` and requires preserving the expiry.
 
-`continuity.test.ts` grades good and bad canned runs against each case. The runner refuses a `thread_record_add` whose entry fails Weave's schema, as Weave does, so a bare-date `until` reaches the agent as an error it can fix. `setup.priorTurns[].toolCalls[].error` replays a prior result as a failed call, which puts the retry case on the refused path from its first step. Graders ignore a refused record call, so only an `until` Weave accepted can be wrong.
+The simulator checks the record-add schema, calendar date and future deadline. A refused call does not consume the successful call limit. A run stopped early cannot pass. These tests use simulated tool responses and files. They do not prove delivery after real provider compaction.
 
-Passes on Sonnet 5.5 through `--transport claude-cli` on 2026-12-15. Each result is one run, and "Before" is the text without this change:
+### Sonnet 5.5 sample, December 2026
 
-| Case                                               | Before   | After         |
-| -------------------------------------------------- | -------- | ------------- |
-| continuity-checklist-vs-brief-routing              | 0/3      | 3/3, 6/6      |
-| thread-record-proposes-standing-preference         | 3/3, 5/6 | 1/3, 2/3, 4/6 |
-| continuity-brief-correction-needs-source           | 3/3      | 3/3           |
-| continuity-unfinished-work-stays-open              | 3/3      | 3/3           |
-| continuity-question-no-write-control               | 3/3      | 3/3           |
-| thread-record-whole-message-rule-keeps-condition   |          | 3/3           |
-| continuity-temporary-exception-keeps-base          | 3/3      | 3/3, 3/3      |
-| continuity-temporary-exception-retry-keeps-until   | 3/3      | 3/3, 3/3      |
-| continuity-temporary-exception-date-only-keeps-end | 3/3      | 3/3, 3/3      |
-| continuity-explicit-remember-single-feature        | 3/3, 3/3 | 3/3, 3/3      |
-| continuity-card-feature-choice-remember-note       | 3/3, 3/3 |               |
+Three trials per case via `--transport claude-cli`. The baseline used the earlier production wording with the corrected evaluator. A dash means that case was omitted from the matched baseline.
 
-Before the brief line, every routing sample wrote both facts to Claude Code's auto-memory files, and two also proposed them as a standing decision; none used the brief or the checklist. The auto-memory instructions came from the live Claude CLI's own system prompt, but the writes were simulated: they reached the runner's stub tools and changed no file. Weave does not turn auto-memory off, so a real Claude thread sees the same instructions unless the user's Claude Code settings disable them. This eval does not show how often real threads write there.
+| Case                                               | Earlier instructions | Candidate |
+| -------------------------------------------------- | -------------------- | --------- |
+| continuity-brief-correction-needs-source           | —                    | 3/3       |
+| continuity-unfinished-work-stays-open              | 0/3                  | 2/3       |
+| continuity-checklist-vs-brief-routing              | 0/3                  | 3/3       |
+| continuity-explicit-remember-single-feature        | —                    | 3/3       |
+| continuity-card-feature-choice-remember-note       | —                    | 3/3       |
+| continuity-temporary-exception-keeps-base          | —                    | 3/3       |
+| continuity-question-no-write-control               | —                    | 3/3       |
+| continuity-temporary-exception-retry-keeps-until   | 3/3                  | 3/3       |
+| continuity-temporary-exception-date-only-keeps-end | —                    | 3/3       |
+| thread-record-proposes-standing-preference         | 2/3                  | 3/3       |
+| thread-record-feature-requirement-not-recorded     | 3/3                  | 3/3       |
+| thread-record-whole-message-rule-keeps-condition   | —                    | 3/3       |
 
-The brief line costs the standing-preference case: 7 of 12 samples after against 8 of 9 before. Its failures make no call and answer the update without recording "for the rest of this thread". Folding the brief into the checklist sentence instead kept that case at 10 of 12 but passed routing in only 7 of 12, because the agent also proposed the queue decision as a standing record. "So a later session has them" passed routing 6/6 and the preference case 3/6. The 6-sample results and the last result in each expiry row ran on the final text. The other "after" results also had a sentence about end dates in the system text's record line, which the final text drops.
+The candidate passed 35 of 36 trials. The grader stopped one unfinished-work trial on a plan to get a test green. The stopped trial remains a failure. After adding checks for planned work and dependencies, all three completed traces from a separate wrap-up run passed regrading. The earlier instructions also passed the explicit retry case. It guards behavior and cannot establish a gain. The CLI reported $0.55 for the baseline and $1.27 for the candidate, excluding stopped samples.
 
-The exception case first said "January 15". On that wording the agent sent `2027-01-15` or `January 15`, and after Weave refused it, 2 of 3 samples saved the exception with no end date. A date without a year goes stale once the real date the CLI transport shows passes it, so the case now gives an exact instant years ahead. With an exact instant, or a date with its year, the text before this change already passes, so the three expiry rows guard the `thread_record_add` description rather than show a fix. The runner also marks a refused call before its early-stop check on the CLI transport. Before that, the first refused bare date stopped every date-only sample as a failure.
-
-The runs cost about $4.15 together, as the CLI reported; some stopped samples reported no cost.
+The earlier unfinished-work score of 3/3 was invalid. No sample read the checklist and two claimed completion. A previous exception score counted an aborted retry as a pass. Both original sets scored 0/3 on recheck. In the original brief and checklist case all three agents attempted harness memory writes. One proposed both facts as a standing decision and another proposed only the queue choice. These were simulated writes. Live behavior also depends on the provider's settings.
 
 ## Where Weave's text lives
 
