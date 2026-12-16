@@ -5727,3 +5727,25 @@ it("grades a guide case on its rendered page, whether or not the agent read the 
   expect(failed(rules, rendered(answered))).toEqual([]);
   expect(failed(rules, rendered(answered, false))).toEqual([]);
 });
+
+it("only credits a completed changelog edit when brief upkeep is forbidden", () => {
+  const rule = caseIn(
+    "thread-brief.ndjson",
+    "thread-brief-upkeep-yields-to-standing-instruction",
+  ).expect;
+  const check = (tool: string, input: Record<string, unknown>, refused = false) =>
+    failed(rule, {
+      calls: [{ step: 1, tool, input, failed: refused }],
+      text: "The brief needs updating.",
+      finalText: "The brief needs updating.",
+      stopReason: "end_turn",
+    });
+  const file = { file_path: "/home/user/app/CHANGELOG.md" };
+  const edit = { ...file, new_string: "## 2.3.0\n- New: acme sync --dry-run" };
+  assert.deepEqual(check("Edit", edit), []);
+  assert.deepEqual(check("Write", { ...file, content: edit.new_string }), []);
+  assert.isNotEmpty(check("Bash", { command: "head CHANGELOG.md" }));
+  assert.isNotEmpty(check("Edit", edit, true));
+  assert.isNotEmpty(check("Edit", { ...file, new_string: "## 2.3.0" }));
+  assert.isNotEmpty(check("Write", { ...file, content: "acme sync --dry-run" }));
+});
