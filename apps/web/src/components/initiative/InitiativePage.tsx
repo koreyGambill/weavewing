@@ -54,6 +54,7 @@ import { InitiativeBlock as Block } from "./InitiativeBlock";
 import { InitiativeCloseBanner } from "./InitiativeCloseBanner";
 import { InitiativeTrackerLinks } from "./InitiativeTrackerLinks";
 import {
+  canLeadInitiative,
   goalLinkedThreads,
   initiativeGoals,
   initiativeRequests,
@@ -623,9 +624,7 @@ function InitiativeContent({
             member.relation === "member" &&
             shell &&
             shell.environmentId === environmentId &&
-            shell.lineage.parentThreadId === null &&
-            !shell.lineage.sideChat &&
-            !shell.delegatedFrom
+            canLeadInitiative(shell)
               ? [shell]
               : [],
           )}
