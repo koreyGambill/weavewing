@@ -11,6 +11,7 @@ import {
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
 import { GroupId } from "./groups.ts";
+import { ThreadFlag } from "./threadFlags.ts";
 import { TrackedAsk } from "./trackedAnswers.ts";
 
 const Revision = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
@@ -315,6 +316,9 @@ export const ThreadWorkspace = Schema.Struct({
   asks: Schema.optional(Schema.Array(TrackedAsk)),
   lastAskRef: Schema.optional(Revision),
   asksRevision: Schema.optional(Revision),
+  flags: Schema.optional(Schema.Array(ThreadFlag)),
+  /** The highest flag number given out, so a removed flag never lends its number. */
+  lastFlagRef: Schema.optional(Revision),
   /** Read from the thread's messages when the workspace is fetched; never stored. */
   sentNotes: Schema.optional(Schema.Array(ThreadQuestionSentNote)),
 });

@@ -14,8 +14,7 @@ import "~/index.css";
 import { act, render } from "../../../test/render";
 
 const mocks = vi.hoisted(() => ({ observeSource: vi.fn(), dispose: vi.fn() }));
-vi.mock(import("./AssistantCitationSource"), async (importOriginal) => ({
-  ...(await importOriginal()),
+vi.mock(import("./AssistantCitationSource"), () => ({
   observeAssistantCitationCommentSource: mocks.observeSource,
 }));
 vi.mock(import("@tanstack/react-router"), async (importOriginal) => ({

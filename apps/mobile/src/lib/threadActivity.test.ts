@@ -31,6 +31,7 @@ import {
   threadFeedCompactionLabels,
   createThreadFeedCache,
   deriveThreadFeedPresentation,
+  jumpTargetEntryId,
   messageFoldRunId,
   type ThreadFeedCache,
   type ThreadFeedEntry,
@@ -1056,6 +1057,32 @@ describe("buildThreadFeed", () => {
     expect(
       messageFoldRunId(buildThreadFeed([projected(userMessage(), 0)]), "message-user", []),
     ).toBe(null);
+  });
+
+  it("lands a jump to a flagged passage's call on its sent message, shown inside a folded run", () => {
+    const flagged: OrchestrationV2TurnItem = {
+      ...base("item-flag", "2026-06-20T00:00:02.500Z", 2),
+      type: "dynamic_tool",
+      toolName: "mcp__weave__flag_for_user",
+      input: {},
+      output: [{ type: "text", text: JSON.stringify({ flagId: "F1", sentMessage: "Hi Dana," }) }],
+    };
+    const after = {
+      ...command("2026-06-20T00:00:02.750Z"),
+      id: TurnItemId.make("item-command-2"),
+    };
+    const feed = buildThreadFeed(
+      [userMessage(), command(), flagged, after, assistantMessage()].map((item, position) =>
+        projected(item, position),
+      ),
+    );
+    const entryId = jumpTargetEntryId(feed, "item-flag");
+    expect(entryId).toBe(`sent-message:local:${threadId}:item-flag`);
+    expect(jumpTargetEntryId(feed, "message-assistant")).toBe("message-assistant");
+    expect(jumpTargetEntryId(feed, "item-missing")).toBe(null);
+    const presented = deriveThreadFeedPresentation(feed, null, new Set());
+    expect(presented.some((entry) => entry.type === "run-fold")).toBe(true);
+    expect(presented.map((entry) => entry.id)).toContain(entryId);
   });
 
   it("folds progress messages while keeping the final assistant answer visible", () => {

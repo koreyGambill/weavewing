@@ -14,7 +14,7 @@ import {
   userTurnAgeLabel,
 } from "@weave/contracts";
 import { useNavigate, useRouterState } from "@tanstack/react-router";
-import { ChevronDownIcon, ChevronRightIcon, ListFilterIcon } from "lucide-react";
+import { ChevronDownIcon, ChevronRightIcon, FlagIcon, ListFilterIcon } from "lucide-react";
 import { memo, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 
 import { cn } from "~/lib/utils";
@@ -42,6 +42,9 @@ import { turnAgeOf } from "../../state/userTurnAges.logic";
 import { buildThreadRouteParams, resolveThreadRouteRef } from "../../threadRoutes";
 import { formatRelativeTimeLabel } from "../../timestampFormat";
 import { TrackedAnswerBody } from "../answers/ThreadAnswerCard";
+import { EarlierFlags } from "../flags/EarlierFlags";
+import { FlagDetail } from "../flags/FlagDetail";
+import { goalFlagIndexAtom } from "../flags/threadFlags-web-state";
 import { useUpdateTrackedAsk } from "../answers/trackedAnswers-web-state";
 import { CheckedLabel } from "../ToolFilterMenuTrigger";
 import { SideToolEmpty, SideToolStrip, SideToolTabs } from "../SideToolFrame";
@@ -81,6 +84,8 @@ import {
   waitingToolListsAtom,
 } from "./waitingToolState";
 import {
+  cappedFlagThreads,
+  earlierFlagRows,
   filterWaitingLists,
   WAITING_TABS,
   waitingTabCount,
@@ -94,6 +99,7 @@ const TAB_LABELS: Record<WaitingTab, string> = {
   questions: "Questions",
   answers: "Answers",
   tasks: "Tasks",
+  flags: "Flagged",
 };
 
 const EMPTY: Record<WaitingTab, { title: string; hint: string }> = {
@@ -108,6 +114,10 @@ const EMPTY: Record<WaitingTab, { title: string; hint: string }> = {
   tasks: {
     title: "No tasks are waiting on you",
     hint: "Work an agent asks only you to do appears here.",
+  },
+  flags: {
+    title: "Nothing is flagged for you",
+    hint: "Passages an agent flags for you to act on later, such as a reply to forward, appear here.",
   },
 };
 
@@ -177,10 +187,26 @@ export function WaitingTool({
   const shown = threadKey === null ? everyThread : filterWaitingLists(lists, threadKey);
   const hiddenSnoozed = threadKey === null && !showSnoozed ? waitingTabCount(snoozed, tab) : 0;
   const rows = shown[tab];
+  const flagIndex = useAtomValue(goalFlagIndexAtom);
+  // Threads whose shell is full may hold older flags, read only when the user asks.
+  const capped =
+    tab === "flags"
+      ? cappedFlagThreads(
+          shown,
+          new Set(flagIndex.capped.map((shell) => `${shell.environmentId}:${shell.id}`)),
+        )
+      : [];
   // A row the list no longer shows, after a thread switch say, is not open.
-  const listed = tab === "questions" ? [...rows, ...shown.deferred] : rows;
+  const listed =
+    tab === "questions"
+      ? [...rows, ...shown.deferred]
+      : tab === "flags"
+        ? [...rows, ...shown.settledFlags]
+        : rows;
   const openKey =
-    storedOpenKey !== null && listed.some((row) => row.key === storedOpenKey)
+    storedOpenKey !== null &&
+    (listed.some((row) => row.key === storedOpenKey) ||
+      capped.some((row) => storedOpenKey.startsWith(`${row.threadKey}:flags:`)))
       ? storedOpenKey
       : tab !== "questions" || focusThreadKey === null
         ? null
@@ -191,8 +217,18 @@ export function WaitingTool({
   const scopedTitle = useThreadShell(scopedRef)?.title ?? null;
   const places = usePlaces();
   const [deferredOpen, setDeferredOpen] = useState(false);
+  const [settledOpen, setSettledOpen] = useState(false);
+  // A flag received or dismissed while open stays open under the fold, until the fold is closed.
+  const settledFlagOpen = tab === "flags" && shown.settledFlags.some((row) => row.key === openKey);
   const turnAges = useUserTurnAges(
-    [...shown.questions, ...shown.deferred, ...shown.answers, ...shown.tasks].map((row) => ({
+    [
+      ...shown.questions,
+      ...shown.deferred,
+      ...shown.answers,
+      ...shown.tasks,
+      ...shown.flags,
+      ...shown.settledFlags,
+    ].map((row) => ({
       thread: row.thread,
       at: row.since,
     })),
@@ -381,6 +417,45 @@ export function WaitingTool({
               detailKeys={detailKeys}
             />
           ) : null}
+          {tab === "flags" && shown.settledFlags.length > 0 ? (
+            <DeferredRows
+              label="Received and dismissed"
+              expanded={settledOpen || settledFlagOpen}
+              onExpandedChange={(expanded) => {
+                setSettledOpen(expanded);
+                if (!expanded && settledFlagOpen) {
+                  useWaitingToolStore.setState({ openKey: null, openChoice: null });
+                }
+              }}
+              rows={shown.settledFlags}
+              openKey={openKey}
+              places={places}
+              turnAges={turnAges}
+              detailKeys={detailKeys}
+            />
+          ) : null}
+          {capped.map((like) => (
+            <EarlierFlags
+              key={like.threadKey}
+              thread={like.thread}
+              title={like.threadTitle}
+              listed={[...shown.flags, ...shown.settledFlags]
+                .filter((row) => row.threadKey === like.threadKey)
+                .map((row) => ({ ref: row.itemKey }))}
+              className="border-b border-border px-3 py-1.5"
+            >
+              {(earlier, refresh) => (
+                <WaitingRows
+                  rows={earlierFlagRows(like, earlier)}
+                  openKey={openKey}
+                  places={places}
+                  turnAges={turnAges}
+                  detailKeys={detailKeys}
+                  onFlagChanged={refresh}
+                />
+              )}
+            </EarlierFlags>
+          ))}
         </Tabs.Panel>
         {tab === "questions" && footerThread !== null ? (
           <AnswerFooter
@@ -425,6 +500,7 @@ function WaitingRows({
   turnAges,
   detailKeys,
   setAside = false,
+  onFlagChanged,
 }: {
   readonly rows: ReadonlyArray<WaitingToolRow>;
   readonly openKey: string | null;
@@ -434,6 +510,8 @@ function WaitingRows({
   readonly detailKeys: (keys: DetailKeys | null) => void;
   /** The rows are set-aside questions, which say how each comes back. */
   readonly setAside?: boolean;
+  /** Rereads the flags the rows were read from, once one of them changes. */
+  readonly onFlagChanged?: () => void;
 }) {
   return (
     <ul className="divide-y divide-border border-b border-border">
@@ -446,24 +524,36 @@ function WaitingRows({
             turns={turnAgeOf(turnAges, row.thread, row.since)}
             setAside={setAside}
           />
-          {row.key === openKey ? <WaitingRowDetail row={row} detailKeys={detailKeys} /> : null}
+          {row.key === openKey ? (
+            <WaitingRowDetail
+              row={row}
+              detailKeys={detailKeys}
+              {...(onFlagChanged === undefined ? {} : { onFlagChanged })}
+            />
+          ) : null}
         </li>
       ))}
     </ul>
   );
 }
 
-/** Questions you set aside, folded under the list so they can be reopened. */
+/**
+ * Questions you set aside, or flags you received or dismissed, folded under the list so they can be
+ * reopened, undone or restored.
+ */
 function DeferredRows({
   expanded,
   onExpandedChange,
+  label,
   ...props
 }: Parameters<typeof WaitingRows>[0] & {
   readonly expanded: boolean;
   readonly onExpandedChange: (expanded: boolean) => void;
+  /** Absent for set-aside questions, which say how each comes back. */
+  readonly label?: string;
 }) {
   return (
-    <section aria-label="Set aside" className="border-b border-border">
+    <section aria-label={label ?? "Set aside"} className="border-b border-border">
       <button
         type="button"
         aria-expanded={expanded}
@@ -475,9 +565,9 @@ function DeferredRows({
         ) : (
           <ChevronRightIcon className="size-3.5" />
         )}
-        Set aside <span className="tabular-nums">{props.rows.length}</span>
+        {label ?? "Set aside"} <span className="tabular-nums">{props.rows.length}</span>
       </button>
-      {expanded ? <WaitingRows {...props} setAside /> : null}
+      {expanded ? <WaitingRows {...props} setAside={label === undefined} /> : null}
     </section>
   );
 }
@@ -486,6 +576,7 @@ const TAB_ICON: Record<WaitingRowTab, typeof WaitingAnswerIcon> = {
   questions: WAITING_KIND_ICON.question,
   answers: WaitingAnswerIcon,
   tasks: WAITING_KIND_ICON.task,
+  flags: FlagIcon,
 };
 
 /** One row's line. Its props are plain values, so a change in another row never re-renders it. */
@@ -525,11 +616,18 @@ const WaitingRowLine = memo(function WaitingRowLine({
             {row.groupChoices}
           </span>
         ) : null}
-        <span className="min-w-0 flex-1 truncate">{row.title}</span>
+        <span
+          className={cn(
+            "min-w-0 flex-1",
+            open && row.tab === "flags" ? "wrap-anywhere" : "truncate",
+          )}
+        >
+          {row.title}
+        </span>
         {row.since ? (
           <CardAge
             since={row.since}
-            verb={row.tab === "answers" ? "Answered" : "Asked"}
+            verb={row.tab === "answers" ? "Answered" : row.tab === "flags" ? "Flagged" : "Asked"}
             compact
             turns={turns}
           />
@@ -542,6 +640,11 @@ const WaitingRowLine = memo(function WaitingRowLine({
         {row.blocksThread ? (
           <Badge variant="warning" size="sm" className="shrink-0">
             Blocks thread
+          </Badge>
+        ) : null}
+        {row.flagState === "received" || row.flagState === "dismissed" ? (
+          <Badge variant="outline" size="sm" className="shrink-0">
+            {row.flagState === "received" ? "Got it" : "Dismissed"}
           </Badge>
         ) : null}
       </span>
@@ -583,6 +686,30 @@ function useOpenInThread() {
 }
 
 function WaitingRowDetail({
+  row,
+  detailKeys,
+  onFlagChanged,
+}: {
+  readonly row: WaitingToolRow;
+  readonly detailKeys: (keys: DetailKeys | null) => void;
+  readonly onFlagChanged?: () => void;
+}) {
+  if (row.tab === "flags")
+    return (
+      <div className="bg-accent/20 px-3 pt-1 pb-3" data-waiting-detail={row.key}>
+        <FlagDetail
+          thread={row.thread}
+          id={row.itemKey}
+          state={row.flagState ?? "open"}
+          {...(onFlagChanged === undefined ? {} : { onChanged: onFlagChanged })}
+        />
+      </div>
+    );
+  return <WorkspaceRowDetail row={row} detailKeys={detailKeys} />;
+}
+
+/** A question, task or answer, read from its thread's workspace. */
+function WorkspaceRowDetail({
   row,
   detailKeys,
 }: {
@@ -676,6 +803,8 @@ function WaitingRowDetail({
         </div>,
       );
     }
+    case "flags":
+      return null;
     case "answers": {
       const ask = (workspace.asks ?? []).find((entry) => entry.id === row.itemKey);
       const answer = ask?.answers.at(-1);
