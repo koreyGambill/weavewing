@@ -231,11 +231,11 @@ function TimelineListFooter({
   useLayoutEffect(() => {
     const content = contentRef.current;
     if (!content || !onGrow) return;
-    let height = content.offsetHeight;
+    const last = { height: content.offsetHeight };
     return observeResize(content, () => {
       const next = content.offsetHeight;
-      if (next > height) onGrow();
-      height = next;
+      if (next > last.height) onGrow();
+      last.height = next;
     });
   }, [onGrow]);
   return (
@@ -1647,19 +1647,18 @@ const ConversationTimeline = memo(function ConversationTimeline({
       disclosureRevealRef.current = null;
       disclosureTransition.current?.skipTransition();
     });
-    let contentSizeFrame: number | null = null;
     // LegendList lays rows out from layout effects; the next frame sees them settled.
-    let scheduledData: unknown = null;
+    const contentSize: { frame: number | null; data: unknown } = { frame: null, data: null };
     const scheduleContentSizeChanged = () => {
       if (!list) return;
       const laidOutData = list.getState().data;
-      if (contentSizeFrame !== null) {
-        if (scheduledData === laidOutData) return;
-        cancelAnimationFrame(contentSizeFrame);
+      if (contentSize.frame !== null) {
+        if (contentSize.data === laidOutData) return;
+        cancelAnimationFrame(contentSize.frame);
       }
-      scheduledData = laidOutData;
-      contentSizeFrame = requestAnimationFrame(() => {
-        contentSizeFrame = null;
+      contentSize.data = laidOutData;
+      contentSize.frame = requestAnimationFrame(() => {
+        contentSize.frame = null;
         handleContentSizeChanged(laidOutData);
         revealExpandedDisclosure();
       });
@@ -1673,7 +1672,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
       stopRememberingRelease?.();
       stopDisclosureNavigation?.();
       disclosureTransition.current?.skipTransition();
-      if (contentSizeFrame !== null) cancelAnimationFrame(contentSizeFrame);
+      if (contentSize.frame !== null) cancelAnimationFrame(contentSize.frame);
       if (disclosureRevealFrameRef.current !== null) {
         cancelAnimationFrame(disclosureRevealFrameRef.current);
         disclosureRevealFrameRef.current = null;
