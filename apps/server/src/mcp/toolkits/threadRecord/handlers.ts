@@ -17,9 +17,19 @@ const callerThreadId = McpInvocationContext.McpInvocationContext.pipe(
   Effect.map((scope) => scope.thread.threadId),
 );
 
-/** The thread an override change acts on, by default the caller's, and the caller that makes it. */
+/**
+ * The thread an override change acts on, by default the caller's, the caller that makes it, and
+ * whether it may reach every thread in a project or here, as a change to the environment may.
+ */
 const overrideTarget = (threadId: ThreadId | undefined) =>
-  Effect.map(callerThreadId, (actor) => ({ target: threadId ?? actor, actor }));
+  Effect.all({
+    actor: callerThreadId,
+    beyondThread: Effect.exit(
+      McpToolAccess.environmentWriteAccess("change an override that reaches beyond one thread"),
+    ),
+  }).pipe(
+    Effect.map(({ actor, beyondThread }) => ({ target: threadId ?? actor, actor, beyondThread })),
+  );
 
 export const layer = McpToolAccess.toLayer(ThreadRecordToolkit, {
   thread_record_read: McpToolAccess.readsAsCaller((input) =>
@@ -50,38 +60,39 @@ export const layer = McpToolAccess.toLayer(ThreadRecordToolkit, {
       return yield* record.retire({ ...input, threadId }, "agent").pipe(Effect.mapError(failure));
     }),
   ),
-  // Another thread is checked as any write to it is; the record keeps the caller as the actor.
+  // Another thread is checked as any write to it is, and a project or everywhere scope as a change
+  // to this environment; the record keeps the caller as the actor.
   override_apply: McpToolAccess.writesThreads(
     (input) => [input.threadId],
     ({ threadId, ...input }) =>
       Effect.gen(function* () {
-        const { target, actor } = yield* overrideTarget(threadId);
+        const { target, actor, beyondThread } = yield* overrideTarget(threadId);
         const record = yield* ThreadRecord.ThreadRecord;
         return yield* record
-          .applyOverride({ ...input, threadId: target }, actor)
-          .pipe(Effect.mapError(failure));
+          .applyOverride({ ...input, threadId: target }, actor, beyondThread)
+          .pipe(Effect.catchTags({ ThreadRecordError: (error) => Effect.fail(failure(error)) }));
       }),
   ),
   override_update: McpToolAccess.writesThreads(
     (input) => [input.threadId],
     ({ threadId, ...input }) =>
       Effect.gen(function* () {
-        const { target, actor } = yield* overrideTarget(threadId);
+        const { target, actor, beyondThread } = yield* overrideTarget(threadId);
         const record = yield* ThreadRecord.ThreadRecord;
         return yield* record
-          .updateOverride({ ...input, threadId: target }, actor)
-          .pipe(Effect.mapError(failure));
+          .updateOverride({ ...input, threadId: target }, actor, beyondThread)
+          .pipe(Effect.catchTags({ ThreadRecordError: (error) => Effect.fail(failure(error)) }));
       }),
   ),
   override_end: McpToolAccess.writesThreads(
     (input) => [input.threadId],
     ({ threadId, ...input }) =>
       Effect.gen(function* () {
-        const { target, actor } = yield* overrideTarget(threadId);
+        const { target, actor, beyondThread } = yield* overrideTarget(threadId);
         const record = yield* ThreadRecord.ThreadRecord;
         return yield* record
-          .endOverride({ ...input, threadId: target }, actor)
-          .pipe(Effect.mapError(failure));
+          .endOverride({ ...input, threadId: target }, actor, beyondThread)
+          .pipe(Effect.catchTags({ ThreadRecordError: (error) => Effect.fail(failure(error)) }));
       }),
   ),
   thread_record_preview: McpToolAccess.readsAsCaller(() =>

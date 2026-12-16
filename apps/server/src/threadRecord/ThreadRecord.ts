@@ -39,6 +39,7 @@ import * as PubSub from "effect/PubSub";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as SqlError from "effect/sql/SqlError";
 
 import {
   currentUserMessage,
@@ -114,21 +115,32 @@ export class ThreadRecord extends Context.Service<
     /**
      * The agent of `actor` puts a temporary override in force at once, for `input.threadId`, its
      * project or everywhere. Retrying with the same `id` and override returns the entry it made.
+     * `beyondThread` is the caller's access to reach every thread in a project or everywhere; a
+     * project or everywhere scope requires it to succeed.
      */
-    readonly applyOverride: (
+    readonly applyOverride: <E>(
       input: ThreadRecordOverrideApplyInput,
       actor: ThreadId,
-    ) => Effect.Effect<ThreadRecordEntry, ThreadRecordError>;
-    /** The agent of `actor` changes an override in force in `input.threadId`; its scope stays. */
-    readonly updateOverride: (
+      beyondThread: Effect.Effect<void, E>,
+    ) => Effect.Effect<ThreadRecordEntry, ThreadRecordError | E>;
+    /**
+     * The agent of `actor` changes an override in force in `input.threadId`; its scope stays. An
+     * entry stored with a project or everywhere scope requires `beyondThread` to succeed.
+     */
+    readonly updateOverride: <E>(
       input: ThreadRecordOverrideUpdateInput,
       actor: ThreadId,
-    ) => Effect.Effect<ThreadRecordEntry, ThreadRecordError>;
-    /** The agent of `actor` ends an override in force in `input.threadId`; the user can restore it. */
-    readonly endOverride: (
+      beyondThread: Effect.Effect<void, E>,
+    ) => Effect.Effect<ThreadRecordEntry, ThreadRecordError | E>;
+    /**
+     * The agent of `actor` ends an override in force in `input.threadId`; the user can restore it.
+     * An entry stored with a project or everywhere scope requires `beyondThread` to succeed.
+     */
+    readonly endOverride: <E>(
       input: ThreadRecordOverrideEndInput,
       actor: ThreadId,
-    ) => Effect.Effect<ThreadRecordEntry, ThreadRecordError>;
+      beyondThread: Effect.Effect<void, E>,
+    ) => Effect.Effect<ThreadRecordEntry, ThreadRecordError | E>;
     /** Override changes agents made that concern a thread, newest first, for receipts and Undo. */
     readonly activity: (
       input: ThreadRecordActivityInput,
@@ -405,14 +417,14 @@ const make = Effect.gen(function* () {
    * retirement status, and returns the revision to save or a refusal.
    */
   const mutate = Effect.fn("ThreadRecord.mutate")(
-    function* (
+    function* <E = never>(
       input: ThreadRecordRetireInput,
       author: Author,
       next: (
         current: Omit<ThreadRecordEntry, "retiredAs" | "overrideChange">,
         retiredAs: ThreadRecordEntry["retiredAs"],
         nowMs: number,
-      ) => Effect.Effect<ThreadRecordEntry, ThreadRecordError>,
+      ) => Effect.Effect<ThreadRecordEntry, ThreadRecordError | E>,
     ) {
       yield* requireThread(input.threadId);
       const [row] = yield* sql<{ payload_json: string }>`
@@ -436,10 +448,14 @@ const make = Effect.gen(function* () {
         nowMs,
       );
     },
-    (effect) => sql.withTransaction(effect).pipe(Effect.catchTags({ SqlError: storage }), announce),
+    (effect) =>
+      sql.withTransaction(effect).pipe(
+        Effect.mapError((error) => (SqlError.isSqlError(error) ? storage(error) : error)),
+        announce,
+      ),
   );
 
-  /** The entry's identity and the scope only the user changes, which every revision keeps. */
+  /** The entry's identity and its scope, which only the user changes once set. */
   const kept = (current: Omit<ThreadRecordEntry, "retiredAs" | "overrideChange">) => ({
     id: current.id,
     threadId: current.threadId,
@@ -501,9 +517,10 @@ const make = Effect.gen(function* () {
    * An override an agent may change: an entry in force now that ends on its own date, and never a
    * fork copy that gives way, which a new revision would bring back.
    */
-  const requireOverrideInForce = Effect.fn("ThreadRecord.requireOverrideInForce")(function* (
+  const requireOverrideInForce = Effect.fn("ThreadRecord.requireOverrideInForce")(function* <E>(
     current: Omit<ThreadRecordEntry, "retiredAs" | "overrideChange">,
     nowMs: number,
+    beyondThread: Effect.Effect<void, E>,
   ) {
     if (
       current.until === undefined ||
@@ -512,6 +529,9 @@ const make = Effect.gen(function* () {
     ) {
       return yield* new ThreadRecordError({ code: "permission" });
     }
+    // The revision `expectedRevision` named, read in the write's transaction, so a scope the
+    // user widened meanwhile is a conflict rather than an unchecked reach.
+    if (current.scope !== undefined && current.scope.kind !== "thread") yield* beyondThread;
   });
 
   /** A thread's own confirmed entries in force, without the copies that give way. */
@@ -979,12 +999,17 @@ const make = Effect.gen(function* () {
       ),
     ),
     applyOverride: Effect.fn("ThreadRecord.applyOverride")(
-      function* ({ threadId, id, override, scope: reach, reason }, actor) {
+      function* <E>(
+        { threadId, id, override, scope: reach, reason }: ThreadRecordOverrideApplyInput,
+        actor: ThreadId,
+        beyondThread: Effect.Effect<void, E>,
+      ) {
         const thread = yield* readScopeThread(sql, threadId).pipe(Effect.mapError(storage));
         if (thread === undefined) return yield* new ThreadRecordError({ code: "not_found" });
         const draft = overrideFields(override, { kind: "decision" });
         let scope: DecisionScope | undefined;
         if (reach === "project" || reach === "everywhere") {
+          yield* beyondThread;
           const options = yield* scopeOptionsQuery(sql, thread).pipe(Effect.mapError(storage));
           scope = options.find((option) => option.scope.kind === reach)?.scope;
           if (scope === undefined) return yield* new ThreadRecordError({ code: "scope" });
@@ -1035,12 +1060,19 @@ const make = Effect.gen(function* () {
         );
       },
       (effect) =>
-        sql.withTransaction(effect).pipe(Effect.catchTags({ SqlError: storage }), announce),
+        sql.withTransaction(effect).pipe(
+          Effect.mapError((error) => (SqlError.isSqlError(error) ? storage(error) : error)),
+          announce,
+        ),
     ),
     updateOverride: Effect.fn("ThreadRecord.updateOverride")(
-      ({ override, reason, ...input }, actor) =>
+      <E>(
+        { override, reason, ...input }: ThreadRecordOverrideUpdateInput,
+        actor: ThreadId,
+        beyondThread: Effect.Effect<void, E>,
+      ) =>
         mutate(input, "agent", (current, _retiredAs, nowMs) =>
-          requireOverrideInForce(current, nowMs).pipe(
+          requireOverrideInForce(current, nowMs, beyondThread).pipe(
             Effect.as({
               ...overrideFields(override, current),
               ...kept(current),
@@ -1050,17 +1082,22 @@ const make = Effect.gen(function* () {
           ),
         ),
     ),
-    endOverride: Effect.fn("ThreadRecord.endOverride")(({ reason, ...input }, actor) =>
-      mutate(input, "agent", (current, _retiredAs, nowMs) =>
-        requireOverrideInForce(current, nowMs).pipe(
-          Effect.as({
-            ...current,
-            state: "retired" as const,
-            retiredAs: "withdrawn" as const,
-            overrideChange: { action: "ended" as const, reason, actorThreadId: actor },
-          }),
+    endOverride: Effect.fn("ThreadRecord.endOverride")(
+      <E>(
+        { reason, ...input }: ThreadRecordOverrideEndInput,
+        actor: ThreadId,
+        beyondThread: Effect.Effect<void, E>,
+      ) =>
+        mutate(input, "agent", (current, _retiredAs, nowMs) =>
+          requireOverrideInForce(current, nowMs, beyondThread).pipe(
+            Effect.as({
+              ...current,
+              state: "retired" as const,
+              retiredAs: "withdrawn" as const,
+              overrideChange: { action: "ended" as const, reason, actorThreadId: actor },
+            }),
+          ),
         ),
-      ),
     ),
     activity: Effect.fn("ThreadRecord.activity")(function* ({ threadId, before }) {
       const thread = yield* readScopeThread(sql, threadId).pipe(Effect.mapError(storage));

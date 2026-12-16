@@ -64,9 +64,10 @@ export const ThreadRecordEntry = Schema.Struct({
    */
   state: Schema.Literals(["proposed", "active", "expired", "retired"]),
   /**
-   * Where the entry applies; absent means its own thread. Only the user sets it, through
-   * `threadRecord.rescope`. A reader that predates scopes drops it and applies the entry to its
-   * own thread alone, which narrows it and never widens it.
+   * Where the entry applies; absent means its own thread. An agent sets it when it applies an
+   * override, and only the user changes it after that, through `threadRecord.rescope`. A reader
+   * that predates scopes drops it and applies the entry to its own thread alone, which narrows it
+   * and never widens it.
    */
   scope: Schema.optionalKey(DecisionScope),
   /**
