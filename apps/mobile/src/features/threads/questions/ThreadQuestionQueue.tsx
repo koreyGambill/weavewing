@@ -5,6 +5,7 @@ import {
 } from "@weave/contracts";
 import { useState, type ReactNode } from "react";
 import { Keyboard, Pressable, ScrollView, View } from "react-native";
+import { KeyboardAvoidingView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { SymbolView } from "../../../components/ui/AppSymbol";
@@ -220,23 +221,26 @@ export function ThreadQuestionQueue(props: {
     const frame = (body: ReactNode, footer: ReactNode) => (
       <View className="flex-1">
         {header}
-        <QuestionQueueSwipe enabled onSwipe={swipe}>
-          <ScrollView
-            className="flex-1"
-            contentInsetAdjustmentBehavior="never"
-            automaticallyAdjustKeyboardInsets
-            keyboardShouldPersistTaps="handled"
-            contentContainerStyle={{ gap: 12, paddingHorizontal: 16, paddingVertical: 12 }}
+        {/* The footer rides above the keyboard with the body. The scroll view adds no keyboard
+            inset of its own, or the two offsets would stack. */}
+        <KeyboardAvoidingView automaticOffset behavior="padding" className="flex-1">
+          <QuestionQueueSwipe enabled onSwipe={swipe}>
+            <ScrollView
+              className="flex-1"
+              contentInsetAdjustmentBehavior="never"
+              keyboardShouldPersistTaps="handled"
+              contentContainerStyle={{ gap: 12, paddingHorizontal: 16, paddingVertical: 12 }}
+            >
+              {body}
+            </ScrollView>
+          </QuestionQueueSwipe>
+          <View
+            className="flex-row gap-2 border-t border-border px-4 pt-3"
+            style={{ paddingBottom: Math.max(12, insets.bottom) }}
           >
-            {body}
-          </ScrollView>
-        </QuestionQueueSwipe>
-        <View
-          className="flex-row gap-2 border-t border-border px-4 pt-3"
-          style={{ paddingBottom: Math.max(12, insets.bottom) }}
-        >
-          {footer}
-        </View>
+            {footer}
+          </View>
+        </KeyboardAvoidingView>
       </View>
     );
     // A question sent or answered elsewhere shows its outcome; the queue only moves on from it.
