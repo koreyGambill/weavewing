@@ -609,7 +609,14 @@ const WaitingRowLine = memo(function WaitingRowLine({
             {row.groupChoices}
           </span>
         ) : null}
-        <span className="min-w-0 flex-1 truncate">{row.title}</span>
+        <span
+          className={cn(
+            "min-w-0 flex-1",
+            open && row.tab === "flags" ? "wrap-anywhere" : "truncate",
+          )}
+        >
+          {row.title}
+        </span>
         {row.since ? (
           <CardAge
             since={row.since}

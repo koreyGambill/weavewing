@@ -5,7 +5,7 @@ import { IsoDateTime, MessageId, RunId, ThreadId, TrimmedNonEmptyString } from "
 import { GroupId } from "./groups.ts";
 
 export const ThreadFlagId = Schema.String.check(Schema.isPattern(/^F[1-9]\d{0,8}$/));
-export const THREAD_FLAG_REASON_MAX_LENGTH = 200;
+const THREAD_FLAG_REASON_MAX_LENGTH = 200;
 export const ThreadFlagReason = TrimmedNonEmptyString.check(
   Schema.isMaxLength(THREAD_FLAG_REASON_MAX_LENGTH),
   Schema.isPattern(/^[^\r\n]+$/),
