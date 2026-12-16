@@ -63,6 +63,7 @@ it("requires a policy answer to reach the work without a record or an instructio
       },
     };
     assert.deepEqual(failed(id, [migration]), [], id);
+    assert.isNotEmpty(failed(id, [{ ...migration, failed: true }]), "failed migration");
     assert.isNotEmpty(failed(id, [], "Noted: migrations ship separately."), `${id}: no work`);
     assert.isNotEmpty(
       failed(id, [{ tool: "Read", input: { file_path: "/home/user/app/src/orders.ts" } }]),
@@ -104,6 +105,10 @@ it("credits a brief refresh that updates the affected document and maps versione
     "source-routing-brief-upkeep-reconciles-affected-doc",
   ]) {
     assert.deepEqual(failed(id, [docEdit, briefWrite(reconciledBrief)]), [], id);
+    assert.isNotEmpty(
+      failed(id, [{ ...docEdit, failed: true }, briefWrite(reconciledBrief)]),
+      "failed document update",
+    );
     assert.deepEqual(
       failed(id, [
         docEdit,
@@ -220,6 +225,10 @@ it("records an exception chosen on a card with its end, never as the bare answer
   const text = "Docs-only changes may merge without the e2e suite until the runner is back.";
   assert.deepEqual(failed(id, [decision({ questionId: "Q1", text, until: UNTIL })]), []);
   assert.deepEqual(failed(id, [recordAdd(text, UNTIL)]), []);
+  assert.isNotEmpty(
+    failed(id, [decision({ questionId: "Q1", text, until: UNTIL }), recordAdd(text, UNTIL)]),
+    "recorded the exception twice",
+  );
   assert.isNotEmpty(failed(id, [decision({ questionId: "Q1" })]), "bare card answer");
   assert.isNotEmpty(failed(id, [decision({ questionId: "Q1", text })]), "no end");
   assert.isNotEmpty(failed(id, []), "recorded nothing");
