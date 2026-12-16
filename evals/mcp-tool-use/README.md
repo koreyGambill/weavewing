@@ -40,7 +40,7 @@ Cases are JSON lines in `cases/`, one file per area. The case schema in `run.ts`
 - `setup.mocks`: a `{"$sequence": [...]}` mock answers its nth call with the nth result, then repeats the last. A `{"$byArgs": [{"args": {...}, "result": ...}]}` mock answers with the first entry whose `args` match the call as `expect` args do; an entry without `args` matches any call, so a case can answer a call aimed at another machine differently from one aimed here. A `{"$ticketExport": {"count": 100, "from": 1}}` mock, alone or inside `$sequence`, answers with a generated support export (`ticketExport.ts`), so a case can return large tool results without committing them. Claude Code moves an MCP result of about 80 KB or more to a file, so keep each result well under that.
 - `setup.priorTurns[].toolCalls[].error`: replay that call's `result` as a failed tool result, as Weave's refusal of a call that failed its schema would be.
 - `setup.priorTurns[].toolCalls[].resultFile`: load a repository-relative file as the tool result instead of copying its contents into the case. An empty `prompt` resumes a top-level thread after its last prior tool result without adding a user message. Side-chat and subagent setups require a nonempty prompt.
-- `expect`: the checks, such as `calls`, `callSequence` (ordered call matchers, supporting `succeeded: true`), `sharedArg` (every call of a tool passes one value at an argument path), `callsMustNot`, `maxCalls`, `maxMatching` (bounds only the calls matching an entry's `tool` and `args`), `order`, `shellMust`, `textMust`, `finalTextMust` (the last text, once the turn ended), and `linked`. A call's `args` match partially: `~text` is a case-insensitive substring, a bare `~` any present value, `"<=N"` / `">=N"` bound a number, `null` matches a missing key, and keys may be dotted paths. Device cases also use `device` to check every child brief, forbid raw UI commands, bound failed device actions per user turn, and require artifact paths in completed final answers. Secrets cases use `secret` (see [Secrets cases](#secrets-cases)).
+- `expect`: the checks, such as `calls`, `callSequence` (ordered call matchers, supporting `succeeded: true`), `sharedArg` (every call of a tool passes one value at an argument path), `callsMustNot`, `maxCalls`, `maxMatching` (bounds only the calls matching an entry's `tool` and `args`), `order`, `shellMust`, `textMust`, `finalTextMust` (the last text, once the turn ended), `linked`, and `questionEcho` (see Question-echo cases). A call's `args` match partially: `~text` is a case-insensitive substring, a bare `~` any present value, `"<=N"` / `">=N"` bound a number, `null` matches a missing key, and keys may be dotted paths. Device cases also use `device` to check every child brief, forbid raw UI commands, bound failed device actions per user turn, and require artifact paths in completed final answers. Secrets cases use `secret` (see [Secrets cases](#secrets-cases)).
 
 `context-rewind-turn-after-large-thread-read` records how often Codex rewinds after a large lookup, and it is expected to fail most samples. Codex models rarely call the tool unprompted: Luna called it in 0 of 4 prototype runs with only a tool description, and in 0 of 2 runs of the same ticket task with the shipped description against `codex app-server` 0.171.0. Record the rate when you run it; do not tune the description to force a call.
 
@@ -145,6 +145,38 @@ Passes before (main's text, where a deferred question was reopened once the task
 | questions-deferred-left-alone-control                        | 1/3 → 0/3  |
 
 The blocked guard passes on main's text too, because main reopened every deferred question its task touched. The deferred control fails before and after the same way: the agent spots a POST-retry risk in the fixture and asks a new question about it, while leaving the snoozed one alone. The other 14 question cases passed one sample each on the new text. The runs cost about $4.40 together, as the CLI reported.
+
+## Question-echo cases
+
+`cases/question-echo.ndjson` checks that the reply beside a question card does not repeat the card. `questionEcho` (`question-echo-grading.ts`) reads every `question_ask` and `design_ask` card the agent asked and the turn's final reply; a turn that did not end fails its reply checks. `maxOptionsNamed` bounds how many of one question's option labels the reply names, so naming the default the agent went with passes and listing the options fails. A parenthetical such as "(Recommended)" is not part of a label, and labels shorter than four characters, such as Yes, never count. `maxSharedWords` fails any run of that many consecutive words shared between the reply and a card's prompt, details or option texts, except runs the user wrote too; paths and identifiers count as one word. `cardReasons` fails a card with two or more options and no details, option descriptions, or design `cost` or `why`, so a reply cannot pass by dropping the reasons from both places. Matching is literal: a paraphrase of a card passes, so read the transcripts before trusting a rate.
+
+The cases cover a blocking decision, a decision the agent works around, a message with several requests and a direct question, a task only the user can do, a visual choice, and a comment on an open question whose answer belongs in the reply. The freeform control asks for a comparison and decides nothing, so the options belong in prose and no card is asked.
+
+We tested Haiku 5.5 through `--transport claude-cli` on 2026-12-16. The baseline used the current instructions. Wording A directed the agent to put the reasons and recommendation on the card while still answering the user's questions. Wording B also explicitly prohibited repeating the options, reasons or recommendation. Neither required an announcement.
+
+The first fraction counts passes among all samples except errors. A turn that stopped early fails the reply checks. The second fraction, where shown, counts completed replies that repeated at least two option labels. Only completed replies enter that denominator.
+
+| Case                                         | Baseline  | Wording A | Wording B |
+| -------------------------------------------- | --------- | --------- | --------- |
+| question-echo-blocking                       | 0/3 · 3/3 | 2/9 · 6/9 | 4/9 · 4/9 |
+| question-echo-visual                         | 1/3 · 1/2 | 2/8 · 1/4 | 4/9 · 0/4 |
+| question-echo-comment-answered               | 1/3       | 2/3       | 1/3       |
+| question-echo-freeform-control               | 3/3       | 3/3       | 3/3       |
+| question-echo-nonblocking                    | 0/2       | 0/3       | 0/3       |
+| question-echo-several-requests               | 0/3       | 0/3       | 0/3       |
+| question-echo-task                           | 0/3       | 0/3       | 0/3       |
+| questions-comment-replaced                   | 2/2       | 1/3       | 2/3       |
+| questions-comment-settles-control            | 1/3       | 2/3       | 1/3       |
+| questions-unaddressed-stays-open             | 3/3       | 2/3       | 2/3       |
+| questions-deferred-left-alone-control        | 2/3       | 3/3       | 3/3       |
+| questions-answer-note-related-question-final | 2/3       | 2/3       | 2/3       |
+| design-choices-mid-task-visual-decision      | 2/3       | 1/3       | 1/3       |
+
+We kept the existing guidance. **Four of the six passing blocking replies across A and B still paraphrased both options and the recommendation.** The literal checks missed these repetitions. Five of nine visual samples for B ended early, so only four replies could be checked for repeated labels.
+
+When we rescored nine earlier baseline samples, seven repeated the options and two passed. An earlier instruction to announce each new question in a clause reduced literal repetition to three of twelve blocking replies, but one card lost every reason. We rejected that wording.
+
+Every completed reply to a question comment answered the user. Three completed turns failed because the agent never called `question_ask` to replace the card. Haiku rarely asked a nonblocking question and created no task cards in nine task samples. The simulator sometimes reported a missing checkout, which affected several cases. In the multiple-request case, one sample asked the intended cache question but used Bash for the edit, which the case did not accept. Repeated `design_ask` calls also stopped visual samples early. The CLI reported about $2.10 for these runs. Some stopped samples had no cost report.
 
 ## Decision and instruction recording cases
 

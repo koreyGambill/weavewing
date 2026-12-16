@@ -117,6 +117,7 @@ import {
   QuestionToolkit,
 } from "../../apps/server/src/mcp/toolkits/questions/tools.ts";
 import { AnswerToolkit } from "../../apps/server/src/mcp/toolkits/answers/tools.ts";
+import { FlagToolkit } from "../../apps/server/src/mcp/toolkits/flags/tools.ts";
 import { GuideToolkit } from "../../apps/server/src/mcp/toolkits/guide/tools.ts";
 import * as Guide from "../../apps/server/src/guide/Guide.ts";
 import * as ServerSettings from "../../apps/server/src/serverSettings.ts";
@@ -179,6 +180,7 @@ import {
 } from "../shared/claude-cli.ts";
 import { DeviceExpect, gradeDevice } from "./device-grading.ts";
 import { FileLinksExpect, gradeFileLinks } from "./file-link-grading.ts";
+import { gradeQuestionEcho, QuestionEchoExpect } from "./question-echo-grading.ts";
 import {
   AGENT_DEVICE_SHELL,
   deviceFailure,
@@ -400,6 +402,8 @@ const McpToolUseExpect = Schema.Struct({
   secret: Schema.optional(SecretExpect),
   /** File pills in the final answer resolve against the thread cwd to `world.files` entries. */
   fileLinks: Schema.optional(FileLinksExpect),
+  /** The final reply does not repeat the question cards the agent asked this turn. */
+  questionEcho: Schema.optional(QuestionEchoExpect),
 });
 
 /**
@@ -846,6 +850,7 @@ const weaveSourceTools: ReadonlyArray<Tool.Any> = [
   ThreadRecordToolkit,
   DecisionToolkit,
   AnswerToolkit,
+  FlagToolkit,
   GuideToolkit,
   ContextRewindToolkit,
   McpServerRequestToolkit,
@@ -946,7 +951,8 @@ const visibleWeave = (options: {
       (options.questionTools === true ||
         (!QUESTION_TOOL_NAMES.has(tool.name.slice(WEAVE_PREFIX.length)) &&
           !DECISION_TOOL_NAMES.has(tool.name.slice(WEAVE_PREFIX.length)) &&
-          tool.name !== `${WEAVE_PREFIX}answer_give`)) &&
+          tool.name !== `${WEAVE_PREFIX}answer_give` &&
+          tool.name !== `${WEAVE_PREFIX}flag_for_user`)) &&
       (options.contextRewind === true ||
         !CONTEXT_REWIND_TOOL_NAMES.has(tool.name.slice(WEAVE_PREFIX.length))) &&
       (options.contextRewindTurn === true ||
@@ -2882,7 +2888,10 @@ const withPage = (tool: string, input: unknown, files: ReadonlyMap<string, strin
   return { ...input, page };
 };
 
-/** `pasted` is the thread's user text (`pastedText`), for request_secret's `value`. */
+/**
+ * `pasted` is the thread's user text (`pastedText`), for request_secret's `value` and for telling
+ * a question card's echo from wording the user wrote.
+ */
 export const gradeSample = (
   expect: McpToolUseCase["expect"],
   run: SampleRun,
@@ -3074,6 +3083,14 @@ export const gradeSample = (
     ),
   );
   checks.push(...gradeSecret(expect.secret, run, pasted));
+  checks.push(
+    ...gradeQuestionEcho(
+      expect.questionEcho,
+      calls,
+      run.stopReason === "end_turn" ? (run.finalText ?? "") : undefined,
+      pasted,
+    ),
+  );
   return checks;
 };
 

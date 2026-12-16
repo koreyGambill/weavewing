@@ -177,6 +177,7 @@ it.effect(
         ["request_secret", { "anthropic/alwaysLoad": true }],
         ["decision_record", { "anthropic/alwaysLoad": true }],
         ["answer_give", { "anthropic/alwaysLoad": true }],
+        ["flag_for_user", { "anthropic/alwaysLoad": true }],
         ["comment_answer", { "anthropic/alwaysLoad": true }],
         ["guide", { "anthropic/alwaysLoad": true }],
         ["context_rewind", { "anthropic/alwaysLoad": true }],

@@ -6,6 +6,7 @@ import {
   type DecisionScope,
   type DecisionScopeOption,
   type DecisionState,
+  type ThreadRecordEntry,
 } from "@weave/contracts";
 import * as DateTime from "effect/DateTime";
 
@@ -25,6 +26,16 @@ export function currentDecision(decision: Decision, decisions: ReadonlyArray<Dec
     current = next;
   }
   return current;
+}
+
+/**
+ * Whether guidance is an override: a temporary exception that ends on its own date. A decision or
+ * record entry with no end is permanent guidance, not an override.
+ */
+export function isOverride(
+  guidance: Pick<Decision, "expiry"> | Pick<ThreadRecordEntry, "until">,
+): boolean {
+  return "expiry" in guidance ? guidance.expiry.kind === "date" : guidance.until !== undefined;
 }
 
 export const DECISION_STATE_LABEL: Record<DecisionState, string> = {
