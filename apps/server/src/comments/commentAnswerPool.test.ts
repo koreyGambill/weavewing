@@ -1,0 +1,92 @@
+import { ThreadId } from "@weave/contracts";
+import { assert, it } from "@effect/vitest";
+import * as Deferred from "effect/Deferred";
+import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as Ref from "effect/Ref";
+import * as TestClock from "effect/testing/TestClock";
+
+import { makeCommentAnswerPool, makeWarmGate } from "./commentAnswerPool.ts";
+
+const owner = (n: number) => ThreadId.make(`owner-${n}`);
+
+// Sessions start only when the test opens the gate, so every acquire overlaps the others' starts.
+const gatedPool = (size: number) =>
+  Effect.gen(function* () {
+    const gate = yield* Deferred.make<void>();
+    const started = yield* Ref.make(0);
+    const retired = yield* Ref.make(0);
+    const pool = yield* makeCommentAnswerPool({
+      size: Effect.succeed(size),
+      create: (ownerThreadId) =>
+        Ref.update(started, (count) => count + 1).pipe(
+          Effect.andThen(Deferred.await(gate)),
+          Effect.as({ ownerThreadId }),
+        ),
+      retire: () => Ref.update(retired, (count) => count + 1),
+      waitTimeout: "30 seconds",
+    });
+    return { pool, gate, started, retired };
+  });
+
+it.effect("never starts more sessions than the pool holds when acquires overlap", () =>
+  Effect.gen(function* () {
+    const { pool, gate, started } = yield* gatedPool(2);
+    const fibers = yield* Effect.forEach([1, 2, 3, 4], (n) =>
+      Effect.forkChild(pool.acquire(owner(n))),
+    );
+    yield* Effect.yieldNow;
+    assert.equal(yield* Ref.get(started), 2);
+    assert.equal((yield* pool.slots).length, 2);
+    yield* Deferred.succeed(gate, undefined);
+    yield* Fiber.join(fibers[0]!);
+    yield* Fiber.join(fibers[1]!);
+    assert.equal((yield* pool.slots).length, 2);
+    // The other two still wait for a slot and give up after the wait limit.
+    yield* TestClock.adjust("31 seconds");
+    const late = yield* Fiber.join(fibers[2]!).pipe(Effect.flip);
+    assert.equal(late._tag, "CommentAnswerPoolBusyError");
+  }),
+);
+
+it.effect("starts one session when an owner's warm-ups overlap", () =>
+  Effect.gen(function* () {
+    const { pool, gate, started } = yield* gatedPool(5);
+    const fibers = yield* Effect.forEach([1, 2, 3], () =>
+      Effect.forkChild(pool.acquire(owner(1), { unlessPresent: true })),
+    );
+    yield* Effect.yieldNow;
+    yield* Deferred.succeed(gate, undefined);
+    const results = yield* Effect.forEach(fibers, Fiber.join);
+    assert.equal(yield* Ref.get(started), 1);
+    assert.equal(results.filter((slot) => slot !== null).length, 1);
+  }),
+);
+
+it.effect("gives a slot back when its session fails to start", () =>
+  Effect.gen(function* () {
+    const pool = yield* makeCommentAnswerPool({
+      size: Effect.succeed(1),
+      create: () => Effect.fail("no provider"),
+      retire: () => Effect.void,
+      waitTimeout: "1 second",
+    });
+    const failed = yield* pool.acquire(owner(1)).pipe(Effect.flip);
+    assert.equal(failed, "no provider");
+    assert.equal((yield* pool.slots).length, 0);
+  }),
+);
+
+it.effect("lets each thread warm up at most once every four minutes", () =>
+  Effect.gen(function* () {
+    const allowed = makeWarmGate("4 minutes");
+    assert.isTrue(yield* allowed(owner(1)));
+    assert.isFalse(yield* allowed(owner(1)));
+    assert.isTrue(yield* allowed(owner(2)));
+    yield* TestClock.adjust("3 minutes");
+    assert.isFalse(yield* allowed(owner(1)));
+    yield* TestClock.adjust("1 minute");
+    assert.isTrue(yield* allowed(owner(1)));
+    assert.isFalse(yield* allowed(owner(1)));
+  }),
+);

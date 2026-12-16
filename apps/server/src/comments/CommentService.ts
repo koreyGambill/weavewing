@@ -19,9 +19,6 @@ import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as Deferred from "effect/Deferred";
-import * as Clock from "effect/Clock";
-import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
@@ -43,6 +40,7 @@ import {
   renderConversationForAnswerer,
   renderQuickAnswerPrompt,
 } from "./commentPrompts.ts";
+import { makeCommentAnswerPool, makeWarmGate, type PoolSlot } from "./commentAnswerPool.ts";
 
 /** Checks one thread runs at once; the rest wait in comment order. */
 const CHECKS_PER_THREAD = 2;
@@ -57,6 +55,10 @@ const CONVERSATION_DELTA_MAX_CHARS = 40_000;
 const STREAM_WRITE_INTERVAL_MS = 150;
 const QUICK_ANSWER_TIMEOUT = Duration.seconds(45);
 const PRIMER_TIMEOUT = Duration.seconds(90);
+/** How long a comment waits for a busy pool before its answer fails. */
+const POOL_WAIT_TIMEOUT = Duration.seconds(30);
+/** A thread starts at most one warm-up in this window, because each may start a paid session. */
+const WARM_INTERVAL = Duration.minutes(4);
 
 export class CommentServiceError extends Schema.TaggedError<CommentServiceError>()(
   "CommentServiceError",
@@ -115,9 +117,7 @@ interface AnswerSession {
   /** Comment entries the session has read, as `C3:2`. */
   readonly seenEntries: Set<string>;
   answers: number;
-  busy: boolean;
   primed: boolean;
-  lastUsedAt: number;
   failed: boolean;
 }
 
@@ -144,15 +144,7 @@ const make = Effect.gen(function* () {
   const serviceScope = yield* Effect.scope;
   const forkInService = <A, E>(effect: Effect.Effect<A, E>) =>
     forkParked(effect).pipe(Scope.provide(serviceScope));
-  const sessions = yield* Ref.make<ReadonlyArray<AnswerSession>>([]);
-  const poolLock = yield* Semaphore.make(1);
-  // Completed whenever a session frees up, then replaced, so a full pool can wait for one.
-  const sessionFreed = yield* Ref.make(yield* Deferred.make<void>());
-  const signalSessionFreed = Effect.gen(function* () {
-    const next = yield* Deferred.make<void>();
-    const previous = yield* Ref.getAndSet(sessionFreed, next);
-    yield* Deferred.succeed(previous, undefined);
-  });
+  const warmAllowed = makeWarmGate(WARM_INTERVAL);
   const checksLock = yield* Semaphore.make(1);
 
   const newId = (prefix: string) => random.uuidV4().pipe(Effect.map((uuid) => `${prefix}:${uuid}`));
@@ -198,17 +190,6 @@ const make = Effect.gen(function* () {
           : Effect.logWarning("comment command failed", { commandType: command.type, cause }),
       ),
     );
-
-  const retireSession = Effect.fn("CommentService.retireSession")(function* (
-    session: AnswerSession,
-  ) {
-    yield* Ref.update(sessions, (all) => all.filter((candidate) => candidate !== session));
-    yield* dispatchQuiet({
-      type: "thread.delete",
-      commandId: CommandId.make(yield* newId(`server:comment-answerer-retire:${session.threadId}`)),
-      threadId: session.threadId,
-    });
-  });
 
   // Runs one turn in a session and reports the assistant text as it streams.
   const runTurn = Effect.fn("CommentService.runTurn")(function* (input: {
@@ -272,91 +253,67 @@ const make = Effect.gen(function* () {
     return { text, completed: status === "completed" };
   });
 
-  const createSession = Effect.fn("CommentService.createSession")(function* (
-    owner: OrchestrationV2AppThread,
-    instanceId: ProviderInstanceId,
-  ) {
-    const threadId = ThreadId.make(yield* newId("comment-answerer"));
-    yield* orchestrator.dispatch({
-      type: "thread.create",
-      commandId: CommandId.make(yield* newId(`server:comment-answerer:${owner.id}`)),
-      threadId,
-      projectId: owner.projectId,
-      title: `Comment answers for ${owner.title}`,
-      modelSelection: answererSelection(instanceId),
-      runtimeMode: "approval-required",
-      interactionMode: "default",
-      branch: null,
-      worktreePath: null,
-      commentAnswerer: true,
-      createdBy: "system",
-      creationSource: "server",
-    });
-    const session: AnswerSession = {
-      threadId,
-      ownerThreadId: owner.id,
-      seenMessages: new Set(),
-      seenEntries: new Set(),
-      answers: 0,
-      busy: true,
-      primed: false,
-      lastUsedAt: yield* Clock.currentTimeMillis,
-      failed: false,
-    };
-    yield* Ref.update(sessions, (all) => [...all, session]);
-    return session;
+  const pool = yield* makeCommentAnswerPool({
+    size: serverSettings.getSettings.pipe(
+      Effect.map((settings) => settings.commentAnswerPoolSize),
+      Effect.orElseSucceed(() => 1),
+    ),
+    create: Effect.fn("CommentService.createSession")(function* (ownerThreadId: ThreadId) {
+      const instanceId = yield* answererInstance;
+      if (instanceId === null)
+        return yield* new CommentServiceError({ reason: "Quick answers need a Claude provider." });
+      const { thread: owner } = yield* threads.getThreadRecords(ownerThreadId, []);
+      const threadId = ThreadId.make(yield* newId("comment-answerer"));
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make(yield* newId(`server:comment-answerer:${owner.id}`)),
+        threadId,
+        projectId: owner.projectId,
+        title: `Comment answers for ${owner.title}`,
+        modelSelection: answererSelection(instanceId),
+        runtimeMode: "approval-required",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        commentAnswerer: true,
+        createdBy: "system",
+        creationSource: "server",
+      });
+      const session: AnswerSession = {
+        threadId,
+        ownerThreadId: owner.id,
+        seenMessages: new Set(),
+        seenEntries: new Set(),
+        answers: 0,
+        primed: false,
+        failed: false,
+      };
+      return session;
+    }),
+    retire: Effect.fn("CommentService.retireSession")(function* (session: AnswerSession) {
+      yield* dispatchQuiet({
+        type: "thread.delete",
+        commandId: CommandId.make(
+          yield* newId(`server:comment-answerer-retire:${session.threadId}`),
+        ),
+        threadId: session.threadId,
+      });
+    }),
+    waitTimeout: POOL_WAIT_TIMEOUT,
   });
 
-  /**
-   * Takes an idle session of the owner, or starts one. At the pool's size, the least recently
-   * used idle session of another thread makes room; when every session is busy, this waits.
-   */
-  const acquire = Effect.fn("CommentService.acquire")(function* (
-    owner: OrchestrationV2AppThread,
-    instanceId: ProviderInstanceId,
+  const release = Effect.fn("CommentService.release")(function* (
+    slot: PoolSlot<AnswerSession>,
+    session: AnswerSession,
   ) {
-    for (;;) {
-      const settings = yield* serverSettings.getSettings.pipe(Effect.orDie);
-      const freed = yield* Ref.get(sessionFreed);
-      const decision = yield* poolLock.withPermits(1)(
-        Effect.gen(function* () {
-          const all = yield* Ref.get(sessions);
-          const idle = all.find(
-            (session) => session.ownerThreadId === owner.id && !session.busy && !session.failed,
-          );
-          if (idle !== undefined) {
-            idle.busy = true;
-            return { session: idle, evict: null };
-          }
-          const live = all.filter((session) => !session.failed);
-          if (live.length < settings.commentAnswerPoolSize) return { session: null, evict: null };
-          const evict = live
-            .filter((session) => !session.busy)
-            .sort((left, right) => left.lastUsedAt - right.lastUsedAt)[0];
-          if (evict === undefined) return null;
-          yield* Ref.update(sessions, (current) => current.filter((session) => session !== evict));
-          return { session: null, evict };
-        }),
+    const spent = session.answers >= ANSWERS_PER_SESSION;
+    yield* pool.release(slot, { retire: session.failed || spent });
+    // Start the replacement now so the next comment finds it warm.
+    if (spent && !session.failed)
+      yield* Effect.forkIn(
+        warmNow({ threadId: session.ownerThreadId, replacing: true }),
+        serviceScope,
       );
-      if (decision === null) {
-        yield* Deferred.await(freed);
-        continue;
-      }
-      if (decision.evict !== null) yield* retireSession(decision.evict);
-      return decision.session ?? (yield* createSession(owner, instanceId));
-    }
-  });
-
-  const release = Effect.fn("CommentService.release")(function* (session: AnswerSession) {
-    session.busy = false;
-    session.lastUsedAt = yield* Clock.currentTimeMillis;
-    if (session.failed || session.answers >= ANSWERS_PER_SESSION) {
-      yield* retireSession(session);
-      // Start the replacement now so the next comment finds it warm.
-      if (!session.failed)
-        yield* Effect.forkIn(warmNow({ threadId: session.ownerThreadId }), serviceScope);
-    }
-    yield* signalSessionFreed;
   });
 
   // The conversation the session has not read yet, or null when it has read everything.
@@ -380,18 +337,20 @@ const make = Effect.gen(function* () {
   };
 
   // Annotated because release and warmNow refer to each other.
-  const warmNow: (input: { readonly threadId: ThreadId }) => Effect.Effect<void> = Effect.fn(
-    "CommentService.warmNow",
-  )(
-    function* (input: { readonly threadId: ThreadId }) {
+  const warmNow: (input: {
+    readonly threadId: ThreadId;
+    readonly replacing?: boolean;
+  }) => Effect.Effect<void> = Effect.fn("CommentService.warmNow")(
+    function* (input: { readonly threadId: ThreadId; readonly replacing?: boolean }) {
       const instanceId = yield* answererInstance;
       if (instanceId === null) return;
+      // A warm-up that finds no session starts a paid one, so each thread gets one at most
+      // every four minutes; replacing a spent session is not limited.
+      if (input.replacing !== true && !(yield* warmAllowed(input.threadId))) return;
       const { thread: owner, conversation } = yield* conversationOf(input.threadId);
-      const existing = (yield* Ref.get(sessions)).some(
-        (session) => session.ownerThreadId === owner.id && !session.failed,
-      );
-      if (existing) return;
-      const session = yield* acquire(owner, instanceId);
+      const slot = yield* pool.acquire(owner.id, { unlessPresent: true });
+      if (slot === null || slot.session === null) return;
+      const session = slot.session;
       yield* Effect.gen(function* () {
         const update = conversationUpdate(session, owner, conversation);
         if (update === null) return;
@@ -415,7 +374,7 @@ const make = Effect.gen(function* () {
             session.failed = true;
           }).pipe(Effect.andThen(Effect.logWarning("comment session warm-up failed", { cause }))),
         ),
-        Effect.ensuring(release(session)),
+        Effect.ensuring(release(slot, session)),
       );
     },
     Effect.catchCause((cause) =>
@@ -473,7 +432,12 @@ const make = Effect.gen(function* () {
       const { thread: owner, conversation } = yield* conversationOf(input.threadId);
       const message = conversation.find((candidate) => candidate.id === comment.anchor.messageId);
       const passage = commentPassage(comment.anchor, message?.text ?? null);
-      const session = yield* acquire(owner, instanceId);
+      const slot = yield* pool
+        .acquire(owner.id)
+        .pipe(Effect.catchTags({ CommentAnswerPoolBusyError: () => Effect.succeed(null) }));
+      if (slot === null || slot.session === null)
+        return yield* fail("Every quick-answer session is busy. Retry in a moment.");
+      const session = slot.session;
       yield* Effect.gen(function* () {
         const earlier = state.comments
           .filter((other) => other.id !== comment.id)
@@ -549,7 +513,7 @@ const make = Effect.gen(function* () {
                 Effect.andThen(fail("")),
               ),
         ),
-        Effect.ensuring(release(session)),
+        Effect.ensuring(release(slot, session)),
       );
     },
     Effect.catchCause((cause) =>
