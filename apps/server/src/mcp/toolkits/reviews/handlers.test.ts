@@ -4,6 +4,7 @@ import {
   ProviderInstanceId,
   ThreadId,
   ThreadWorkspaceError,
+  type ThreadWorkspaceGetInput,
 } from "@weave/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -103,6 +104,7 @@ const client = McpSchema.McpServerClient.of({
 });
 
 const callers: ListCaller[] = [];
+const workspaceReads: ThreadWorkspaceGetInput[] = [];
 // What the service reports a write changed and filed, as the locked mutation does.
 const listWrite = (changes: Parameters<typeof mutationWorkspace>[0], threadId?: ThreadId) => {
   const written = { ...mutationWorkspace(changes), ...(threadId ? { threadId } : {}) };
@@ -136,7 +138,10 @@ const call = (
         Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
         Layer.provide(
           Layer.mock(ThreadWorkspace)({
-            get: () => Effect.succeed(workspace),
+            get: (input) => {
+              workspaceReads.push(input);
+              return Effect.succeed(workspace);
+            },
             updateBrief: ({ expectedRevision, text }, caller) =>
               expectedRevision === 0
                 ? Effect.succeed({
@@ -241,6 +246,7 @@ it.effect("reads and writes a brief and rejects stale, cross-thread, and read-on
     expect(
       (yield* call("thread_brief_read", { threadId }, reader)).structuredContent,
     ).toMatchObject({ brief: null, hasNewerRun: false });
+    expect(workspaceReads.at(-1)).toEqual({ threadId, briefOnly: true });
     expect((yield* call("thread_brief_write", input)).structuredContent).toMatchObject({
       brief: { text: input.text, revision: 1, author: "agent" },
     });

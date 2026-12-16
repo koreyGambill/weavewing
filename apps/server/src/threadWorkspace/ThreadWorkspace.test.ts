@@ -141,6 +141,7 @@ const harness = Effect.fn("test.workspaceHarness")(function* (options?: {
   const hooks = {
     onSend: (): void => undefined,
     beforeRead: (_id: ThreadId): Effect.Effect<void> => Effect.void,
+    beforeTicket: (_key: string): Effect.Effect<void> => Effect.void,
   };
   const messages: OrchestrationV2ConversationMessage[] = [];
   // The thread's own runs; another thread id reads as a delegated lane with one run.
@@ -176,16 +177,18 @@ const harness = Effect.fn("test.workspaceHarness")(function* (options?: {
     }),
     Layer.succeed(TicketTracker.TicketTracker, {
       get: (key, fresh) =>
-        Effect.sync(() => {
-          if (fresh) staleClosed = false;
-          return {
-            key,
-            title: "Sample ticket",
-            stage: closed || staleClosed ? "closed" : "active",
-            terminal: closed || staleClosed,
-            url: "https://example.com/ticket",
-          };
-        }),
+        hooks.beforeTicket(key).pipe(
+          Effect.map(() => {
+            if (fresh) staleClosed = false;
+            return {
+              key,
+              title: "Sample ticket",
+              stage: closed || staleClosed ? "closed" : "active",
+              terminal: closed || staleClosed,
+              url: "https://example.com/ticket",
+            };
+          }),
+        ),
     }),
     Layer.mock(Orchestrator.OrchestratorV2)({
       countUserPromptsAfter: (_thread, after) =>
@@ -662,6 +665,71 @@ it.effect("keeps a revisioned brief beside legacy notes and rejects stale edits"
     expect(refreshed.sourceRunId).toBe(active.id);
     threadRuns[2] = { ...active, status: "completed", completedAt: at };
     expect((yield* service.get({ threadId })).briefHasNewerRun).toBe(false);
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("reads and saves the brief while ticket lookups hold other workspace reads", () =>
+  Effect.gen(function* () {
+    const h = yield* harness();
+    h.threadRuns.push(threadRun("r1", "m1", "completed", { completedAt: at }));
+    yield* h.service.update(
+      {
+        threadId,
+        expectedRevision: 0,
+        changes: [
+          {
+            id: "ticket",
+            text: "Implement sample",
+            state: "handed_off",
+            links: [{ type: "ticket", target: "BW-1" }],
+          },
+        ],
+      },
+      { by: "user" },
+    );
+    const bothReading = yield* Deferred.make<void>();
+    const release = yield* Deferred.make<void>();
+    let reads = 0;
+    h.hooks.beforeTicket = () =>
+      Effect.gen(function* () {
+        if (++reads === 2) yield* Deferred.succeed(bothReading, undefined);
+        yield* Deferred.await(release);
+      });
+    const full = yield* h.service.get({ threadId }).pipe(Effect.forkScoped);
+    const listed = yield* h.service.listRead({ threadId }).pipe(Effect.forkScoped);
+    yield* Deferred.await(bothReading);
+    const unsaved = yield* h.service.get({ threadId, includeBriefSource: true, briefOnly: true });
+    expect(unsaved.brief).toBeUndefined();
+    expect(unsaved.briefSourceRunId).toBe(RunId.make("r1"));
+    expect(unsaved.items[0]?.linkStates).toBeUndefined();
+    const saved = yield* h.service.updateBrief(
+      { threadId, expectedRevision: 0, sourceRunId: RunId.make("r1"), text: "Decision." },
+      { by: "user" },
+    );
+
+    const writing = yield* Deferred.make<void>();
+    h.closeTicket();
+    h.hooks.beforeTicket = () =>
+      Deferred.succeed(writing, undefined).pipe(Effect.andThen(Deferred.await(release)));
+    const write = yield* h.service
+      .update(
+        { threadId, expectedRevision: 2, changes: [{ id: "ticket", state: "done" }] },
+        { by: "user" },
+      )
+      .pipe(Effect.forkScoped);
+    yield* Deferred.await(writing);
+    expect(yield* h.service.get({ threadId, briefOnly: true })).toMatchObject({
+      brief: saved,
+      briefHasNewerRun: false,
+    });
+    yield* Deferred.succeed(release, undefined);
+    expect((yield* Fiber.join(full)).items[0]?.linkStates).toMatchObject([
+      { state: "closed", title: "Sample ticket" },
+    ]);
+    expect((yield* Fiber.join(listed))[0]?.items[0]?.linkStates).toMatchObject([
+      { state: "closed", title: "Sample ticket" },
+    ]);
+    expect((yield* Fiber.join(write)).items[0]?.state).toBe("done");
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
@@ -3212,6 +3280,7 @@ it.effect("migrates a legacy file once and persists mark annotations outside the
     const original = yield* h.fs.readFileString(file);
     const preview = yield* h.service.previewTrackedMessages(threadId, [trackedMessage("legacy")]);
     expect(preview.asks).toMatchObject([{ id: "A1", state: "owed" }]);
+    yield* h.service.get({ threadId, briefOnly: true });
     expect(yield* h.fs.readFileString(file)).toBe(original);
     expect(yield* h.fs.exists(`${file}.format2.bak`)).toBe(false);
     const first = yield* h.service.get({ threadId });
