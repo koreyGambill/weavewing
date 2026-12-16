@@ -2223,7 +2223,7 @@ export function ThreadsSettingsPanel() {
           serverScoped
           settingKeys={["commentChecks"]}
           {...searchableSetting("comment-checks")}
-          description="A hidden side chat checks each comment's quick answer against the code with the thread's model and updates the comment when it learns more. Each check is an agent turn, at most 40 a day per thread."
+          description="A hidden side chat checks each comment's quick answer against the code with the thread's model and updates the comment. After 40 checks in a day, a thread checks only when you ask."
           resetAction={
             settings.commentChecks !== DEFAULT_UNIFIED_SETTINGS.commentChecks ? (
               <SettingResetButton
