@@ -10,6 +10,7 @@ import {
   type Decision,
   type ScopedThreadRef,
   type ThreadRecordEntry,
+  type ThreadRecordPage,
 } from "@weave/contracts";
 import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
 import { Pressable, View } from "react-native";
@@ -17,9 +18,9 @@ import { Pressable, View } from "react-native";
 import { AppText as Text } from "../../../components/ui/AppText";
 import { Button } from "../../../components/ui/Button";
 import * as Dialog from "../../../components/ui/Dialog";
-import { decisionsList } from "../../../state/decisions";
+import { decisionsList, decisionsOverview } from "../../../state/decisions";
 import { useThreadShell } from "../../../state/entities";
-import { useEnvironmentQuery } from "../../../state/query";
+import { useEnvironmentQuery, type EnvironmentQueryView } from "../../../state/query";
 import { useEnvironmentScope } from "../../../state/session";
 import {
   threadRecordRead,
@@ -28,7 +29,6 @@ import {
 } from "../../../state/thread-record";
 import { useAtomCommand } from "../../../state/use-atom-command";
 import { AwaitingDecisionCard, SettledDecisionRow } from "../decisions/DecisionCard";
-import { useRecordEntries } from "./useRecordEntries";
 
 const COMMAND_OPTIONS = { reportFailure: false } as const;
 
@@ -40,17 +40,41 @@ const RECORD_KIND_LABEL: Record<ThreadRecordEntry["kind"], string> = {
 };
 
 /**
- * The thread's standing instructions and decisions: what applies now, what an agent proposed for
- * the user to review, and on request what no longer applies. Proposals wait here quietly; nothing
- * outside counts them as waiting on the user.
+ * What applies to the thread now, its own standing instructions and decisions and those other
+ * threads scoped to its project or everywhere, what an agent proposed for the user to review, and
+ * on request what no longer applies. Proposals wait here quietly; nothing outside counts them as
+ * waiting on the user. Rows from another thread are read-only here.
  */
 export function ThreadInstructions(props: { readonly threadRef: ScopedThreadRef }) {
   const { environmentId, threadId } = props.threadRef;
   const canRead = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
+  const [showHistory, setShowHistory] = useState(false);
+  const overview = useEnvironmentQuery(
+    canRead ? decisionsOverview({ environmentId, input: { threadId } }) : null,
+  );
   const decisions = useEnvironmentQuery(
     canRead ? decisionsList({ environmentId, input: { threadId } }) : null,
   );
-  const record = useRecordEntries(props.threadRef, canRead);
+  const retired = useEnvironmentQuery(
+    canRead && showHistory
+      ? threadRecordRead({ environmentId, input: { threadId, view: "retired" } })
+      : null,
+  );
+  const expired = useEnvironmentQuery(
+    canRead && showHistory
+      ? threadRecordRead({ environmentId, input: { threadId, view: "expired" } })
+      : null,
+  );
+  // A withdrawn or rejected entry leaves what applies and joins the retired history.
+  const refreshRecord = () => {
+    overview.refresh();
+    retired.refresh();
+  };
+  // A settled decision leaves the thread's list for what applies or its history.
+  const refreshDecisions = () => {
+    overview.refresh();
+    decisions.refresh();
+  };
   const shell = useThreadShell(props.threadRef);
   const recordDrafts = shell?.recordDraftCount ?? 0;
   const pendingDecisions = shell?.pendingDecisionCount ?? 0;
@@ -59,14 +83,13 @@ export function ThreadInstructions(props: { readonly threadRef: ScopedThreadRef 
   const rereadChanged = useEffectEvent((drafts: number, pending: number) => {
     const previous = counted.current;
     counted.current = { drafts, decisions: pending };
-    if (previous.drafts !== drafts) record.refresh();
-    if (previous.decisions !== pending) decisions.refresh();
+    if (previous.drafts !== drafts) refreshRecord();
+    if (previous.decisions !== pending) refreshDecisions();
   });
-  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- rereads the record and decisions when the streamed summary counts change, since the record query does not poll
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- rereads what applies when the streamed summary counts change, so a proposal shows before the next poll
   useEffect(() => {
     rereadChanged(recordDrafts, pendingDecisions);
   }, [recordDrafts, pendingDecisions]);
-  const [showHistory, setShowHistory] = useState(false);
 
   if (!canRead) {
     return (
@@ -76,18 +99,22 @@ export function ThreadInstructions(props: { readonly threadRef: ScopedThreadRef 
     );
   }
 
+  const sources = overview.data?.sources ?? [];
+  const inheritedFrom = (source: ScopedThreadRef["threadId"]) =>
+    source === threadId
+      ? undefined
+      : (sources.find((thread) => thread.threadId === source)?.title ?? "another thread");
+  const inForce = overview.data?.inForce ?? [];
+  const entries = overview.data?.record?.inForce ?? [];
+  const drafts = overview.data?.record?.proposed ?? [];
   const all = decisions.data?.decisions ?? [];
-  const confirmed = all.filter(({ state }) => state === "confirmed");
   const awaiting = all.filter(({ state }) => state === "awaiting");
   const past = all.filter(({ state }) => state !== "confirmed" && state !== "awaiting");
-  const drafts = record.proposals;
-  const unloaded = record.hasMore ? Math.max(0, recordDrafts - drafts.length) : 0;
-  const error = decisions.error ?? record.error;
+  const error = overview.error ?? decisions.error;
   const loading =
-    (decisions.isPending && decisions.data === null) ||
-    (record.isPending && record.active.length === 0 && drafts.length === 0);
-  const inForceEmpty = confirmed.length === 0 && record.active.length === 0;
-  const refreshDecisions = decisions.refresh;
+    (overview.isPending && overview.data === null) ||
+    (decisions.isPending && decisions.data === null);
+  const inForceEmpty = inForce.length === 0 && entries.length === 0;
 
   return (
     <View className="gap-4">
@@ -96,32 +123,27 @@ export function ThreadInstructions(props: { readonly threadRef: ScopedThreadRef 
           <Text selectable className="text-sm text-danger-foreground">
             Could not load instructions. {error}
           </Text>
-          <Button
-            label="Try again"
-            size="compact"
-            onPress={() => {
-              decisions.refresh();
-              record.refresh();
-            }}
-          />
+          <Button label="Try again" size="compact" onPress={refreshDecisions} />
         </View>
       )}
       <Section title="In force">
-        {confirmed.map((decision) => (
+        {inForce.map((decision) => (
           <SettledDecisionRow
             key={decision.id}
             decision={decision}
             recordedAs={undefined}
+            inheritedFrom={inheritedFrom(decision.source.threadId)}
             threadRef={props.threadRef}
             onChanged={refreshDecisions}
           />
         ))}
-        {record.active.map((entry) => (
+        {entries.map((entry) => (
           <RecordEntryRow
-            key={`${entry.id}:${entry.revision}`}
+            key={`${entry.threadId}:${entry.id}:${entry.revision}`}
             entry={entry}
+            inheritedFrom={inheritedFrom(entry.threadId)}
             threadRef={props.threadRef}
-            onChanged={record.refresh}
+            onChanged={refreshRecord}
           />
         ))}
         {loading ? (
@@ -132,7 +154,7 @@ export function ThreadInstructions(props: { readonly threadRef: ScopedThreadRef 
           </Text>
         ) : null}
       </Section>
-      {awaiting.length === 0 && drafts.length === 0 && unloaded === 0 ? null : (
+      {awaiting.length === 0 && drafts.length === 0 ? null : (
         <Section title="Proposed">
           {awaiting.map((decision) => (
             <AwaitingDecisionCard
@@ -149,33 +171,11 @@ export function ThreadInstructions(props: { readonly threadRef: ScopedThreadRef 
               key={`${entry.id}:${entry.revision}`}
               entry={entry}
               threadRef={props.threadRef}
-              onChanged={record.refresh}
+              onChanged={refreshRecord}
             />
           ))}
         </Section>
       )}
-      {record.hasMore ? (
-        <View className="items-start gap-2 px-1">
-          {unloaded > 0 ? (
-            <Text className="font-sans text-xs text-foreground-muted">
-              {unloaded} more {unloaded === 1 ? "draft" : "drafts"} not loaded yet.
-            </Text>
-          ) : null}
-          <Button
-            label="Load more"
-            accessibilityLabel={
-              unloaded > 0
-                ? `Load more drafts, ${unloaded} not loaded yet`
-                : "Load more of the thread record"
-            }
-            size="compact"
-            tone="secondary"
-            loading={record.isPending}
-            disabled={record.isPending}
-            onPress={record.loadMore}
-          />
-        </View>
-      ) : null}
       <View className="items-start">
         <Button
           label={showHistory ? "Hide history" : "Show history"}
@@ -189,6 +189,8 @@ export function ThreadInstructions(props: { readonly threadRef: ScopedThreadRef 
         <InstructionHistory
           threadRef={props.threadRef}
           decisions={past}
+          retired={retired}
+          expired={expired}
           onDecisionsChanged={refreshDecisions}
         />
       ) : null}
@@ -210,19 +212,17 @@ function Section(props: { readonly title: string; readonly children: ReactNode }
   );
 }
 
+type RecordPageQuery = Pick<EnvironmentQueryView<ThreadRecordPage>, "data" | "error" | "isPending">;
+
 /** Read only once the user asks for history, since it reaches past what applies now. */
 function InstructionHistory(props: {
   readonly threadRef: ScopedThreadRef;
   readonly decisions: ReadonlyArray<Decision>;
+  readonly retired: RecordPageQuery;
+  readonly expired: RecordPageQuery;
   readonly onDecisionsChanged: () => void;
 }) {
-  const { environmentId, threadId } = props.threadRef;
-  const retired = useEnvironmentQuery(
-    threadRecordRead({ environmentId, input: { threadId, view: "retired" } }),
-  );
-  const expired = useEnvironmentQuery(
-    threadRecordRead({ environmentId, input: { threadId, view: "expired" } }),
-  );
+  const { retired, expired } = props;
   const entries = [...(retired.data?.entries ?? []), ...(expired.data?.entries ?? [])].sort(
     (a, b) => b.writtenAt.localeCompare(a.writtenAt),
   );
@@ -289,10 +289,12 @@ function recordEntryStatus(entry: ThreadRecordEntry): string {
 
 /**
  * A thread-record entry in one quiet row that expands to its full text. An entry in force offers
- * Withdraw, after a confirmation, when `onChanged` is given; past entries are read-only.
+ * Withdraw, after a confirmation, when `onChanged` is given; past entries and entries another
+ * thread recorded, named by `inheritedFrom`, are read-only.
  */
 function RecordEntryRow(props: {
   readonly entry: ThreadRecordEntry;
+  readonly inheritedFrom?: string | undefined;
   readonly threadRef: ScopedThreadRef;
   readonly onChanged?: () => void;
 }) {
@@ -302,8 +304,11 @@ function RecordEntryRow(props: {
   const retire = useAtomCommand(threadRecordRetire, COMMAND_OPTIONS);
   const [expanded, setExpanded] = useState(false);
   const [busy, setBusy] = useState(false);
-  const status = recordEntryStatus(entry);
-  const onChanged = props.onChanged;
+  const status = [
+    recordEntryStatus(entry),
+    ...(props.inheritedFrom === undefined ? [] : [`From ${props.inheritedFrom}`]),
+  ].join(" · ");
+  const onChanged = props.inheritedFrom === undefined ? props.onChanged : undefined;
   const withdraw = () => {
     if (busy || onChanged === undefined) return;
     Dialog.confirm({

@@ -2,7 +2,7 @@ import type { EnvironmentThreadShell } from "@weave/client-runtime/state/shell";
 import { effectiveSnoozed } from "@weave/client-runtime/state/thread-settled";
 import { formatModelSlugName } from "@weave/shared/model";
 import { useEffect, useState } from "react";
-import { Pressable, ScrollView, View } from "react-native";
+import { Platform, Pressable, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppText as Text } from "../../components/ui/AppText";
@@ -24,6 +24,8 @@ export function ThreadDetailsSheet(props: {
   readonly projectName?: string;
   readonly computerName?: string;
   readonly parentChat?: { readonly title: string; readonly onOpen?: () => void };
+  /** False for an unsaved draft, which has no instructions to read yet. */
+  readonly savedThread: boolean;
   readonly onClose: () => void;
 }) {
   const { thread, parentChat } = props;
@@ -76,6 +78,17 @@ export function ThreadDetailsSheet(props: {
             paddingBottom: Math.max(20, insets.bottom),
           }}
         >
+          {Platform.OS === "android" ? null : (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Back to thread details"
+              onPress={() => setShowInstructions(false)}
+              className="min-h-11 flex-row items-center gap-1.5 self-start rounded-xl px-2 active:bg-subtle"
+            >
+              <SymbolView name="chevron.left" size={13} tintColorClassName="accent-primary-text" />
+              <Text className="font-weave-medium text-sm text-primary-text">Thread details</Text>
+            </Pressable>
+          )}
           <ThreadInstructions
             threadRef={{ environmentId: thread.environmentId, threadId: thread.id }}
           />
@@ -111,21 +124,25 @@ export function ThreadDetailsSheet(props: {
             <Text selectable>{parentChat.title}</Text>
           </View>
         ) : null}
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={proposed > 0 ? `Instructions, ${proposed} proposed` : "Instructions"}
-          accessibilityHint="Shows the standing instructions and decisions agents follow in this thread, with proposals and history"
-          className="flex-row items-center gap-3 border-b border-border-subtle py-2.5 active:opacity-60"
-          onPress={() => setShowInstructions(true)}
-        >
-          <View className="min-w-0 flex-1 gap-0.5">
-            <Text>Instructions</Text>
-            {proposed > 0 ? (
-              <Text className="text-xs text-foreground-muted">{`${proposed} proposed`}</Text>
-            ) : null}
-          </View>
-          <SymbolView name="chevron.right" size={12} tintColorClassName="accent-icon-muted" />
-        </Pressable>
+        {props.savedThread ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={
+              proposed > 0 ? `Instructions, ${proposed} proposed` : "Instructions"
+            }
+            accessibilityHint="Shows the standing instructions and decisions agents follow in this thread, with proposals and history"
+            className="flex-row items-center gap-3 border-b border-border-subtle py-2.5 active:opacity-60"
+            onPress={() => setShowInstructions(true)}
+          >
+            <View className="min-w-0 flex-1 gap-0.5">
+              <Text>Instructions</Text>
+              {proposed > 0 ? (
+                <Text className="text-xs text-foreground-muted">{`${proposed} proposed`}</Text>
+              ) : null}
+            </View>
+            <SymbolView name="chevron.right" size={12} tintColorClassName="accent-icon-muted" />
+          </Pressable>
+        ) : null}
         {fields.map(([label, value]) =>
           value ? (
             <View key={label} className="gap-0.5 border-b border-border-subtle py-2.5">
