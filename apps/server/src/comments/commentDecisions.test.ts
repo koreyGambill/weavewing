@@ -287,6 +287,41 @@ describe("decideCommentCommand", () => {
     expect(accepted(settle(turn)).comments[0]?.check.state).toBe("no-verdict");
   });
 
+  it("marks a running check waiting for an approval and clears it when the turn resumes", () => {
+    const state = running(created());
+    const settle = (outcome: "waiting" | "resumed", messageId: MessageId = turn) =>
+      decide(
+        {
+          type: "comment.check.settle",
+          commandId,
+          threadId,
+          commentId: CommentId.make("C1"),
+          messageId,
+          outcome,
+        },
+        state,
+      );
+    const waiting = accepted(settle("waiting")).comments[0]?.check;
+    expect(waiting).toMatchObject({ state: "running", waiting: true, messageId: turn });
+    expect(accepted(settle("waiting", MessageId.make("fork-turn-0"))).comments).toEqual([]);
+    const resumed = apply(state, accepted(settle("waiting")));
+    const cleared = accepted(
+      decide(
+        {
+          type: "comment.check.settle",
+          commandId,
+          threadId,
+          commentId: CommentId.make("C1"),
+          messageId: turn,
+          outcome: "resumed",
+        },
+        resumed,
+      ),
+    ).comments[0]?.check;
+    expect(cleared?.state).toBe("running");
+    expect(cleared).not.toHaveProperty("waiting");
+  });
+
   it("keeps every note a check writes", () => {
     const first = running(created());
     const noted = apply(first, accepted(decide(verdictCommand({ note: "First fact." }), first)));
