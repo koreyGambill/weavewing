@@ -99,7 +99,7 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
       assert.deepEqual(rules.slice(-2), [...custom]);
       assert.deepEqual(
         rules.filter((rule) => rule.command === "toolSidebar.toggle"),
-        [{ key: "mod+alt+shift+b", command: "toolSidebar.toggle", when: "!isMac" }, custom[0]],
+        [{ key: "mod+alt+shift+b", command: "toolSidebar.toggle" }, custom[0]],
       );
     }).pipe(Effect.provide(layerKeybindings())),
   );
