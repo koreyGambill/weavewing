@@ -4,6 +4,7 @@ import {
   CheckpointRef,
   CheckpointScopeId,
   CommandId,
+  CommentId,
   ContextTransferId,
   EventId,
   MessageId,
@@ -1199,6 +1200,7 @@ it.effect(
       const child = ThreadId.make("refresh-child");
       const sibling = ThreadId.make("refresh-sibling");
       const regularFork = ThreadId.make("refresh-normal-fork");
+      const commentCheck = ThreadId.make("refresh-comment-check");
       const other = ThreadId.make("refresh-same-project");
       const inheritedRun = RunId.make("refresh-parent-1");
       const write = (threadId: ThreadId, ordinal: number, text: string, streaming = false) =>
@@ -1225,7 +1227,19 @@ it.effect(
         createdBy: "user",
         creationSource: "web",
       });
+      yield* orchestrator.dispatch({
+        type: "thread.fork",
+        commandId: CommandId.make("refresh-comment-check"),
+        sourceThreadId: parent,
+        targetThreadId: commentCheck,
+        sourcePoint: { type: "latest_stable" },
+        sideChat: true,
+        comment: { commentId: CommentId.make("C1") },
+        createdBy: "system",
+        creationSource: "server",
+      });
       yield* write(parent, 2, "Parent update at submit");
+      yield* write(commentCheck, 1, "Comment check findings");
       yield* write(sibling, 1, "Sibling update at submit");
       yield* write(sibling, 2, "Streaming draft", true);
       yield* write(regularFork, 1, "Normal fork text");
@@ -1305,6 +1319,7 @@ it.effect(
         "Already inherited",
         "Streaming draft",
         "Normal fork text",
+        "Comment check findings",
         "Unrelated project chat",
       ]) {
         assert.notInclude(snapshot, excluded);
