@@ -2,6 +2,7 @@ import {
   ASSISTANT_CITATION_CONTEXT_LENGTH,
   ThreadWorkspaceError,
   THREAD_FLAGS_LIMIT,
+  threadFlagState,
   type IsoDateTime,
   type MessageId,
   type RunId,
@@ -84,7 +85,7 @@ export function addFlag(
   const flags = workspace.flags ?? [];
   if (flags.length >= THREAD_FLAGS_LIMIT)
     return invalidFlag(
-      `This thread already holds ${THREAD_FLAGS_LIMIT} flags. Ask the user to dismiss ones they are done with.`,
+      `This thread already holds ${THREAD_FLAGS_LIMIT} flags, the most one thread keeps, and dismissed flags still count. Leave this passage in your reply without a flag.`,
     );
   const lastFlagRef = (workspace.lastFlagRef ?? 0) + 1;
   const flag: ThreadFlag = { id: `F${lastFlagRef}`, ...input };
@@ -111,6 +112,30 @@ export function updateFlag(
       return flag.receivedAt === undefined ? rest : { ...rest, receivedAt: flag.receivedAt };
   }
 }
+
+/**
+ * The flags left once `runId` has ended: an open passage it flagged stays only when its call
+ * finished and showed it, one of `shown`, because a call cut short showed the user nothing.
+ */
+export function settleRunFlags(
+  flags: ReadonlyArray<ThreadFlag>,
+  runId: RunId,
+  shown: ReadonlySet<string>,
+): ReadonlyArray<ThreadFlag> {
+  const kept = flags.filter((flag) => !unshownPassage(flag, runId, shown));
+  return kept.length === flags.length ? flags : kept;
+}
+
+/** Whether `runId` flagged an open passage that only its finished calls, `shown`, can confirm. */
+export const unshownPassage = (
+  flag: ThreadFlag,
+  runId: RunId,
+  shown: ReadonlySet<string> = new Set(),
+) =>
+  flag.runId === runId &&
+  flag.source.kind === "passage" &&
+  threadFlagState(flag) === "open" &&
+  !shown.has(flag.id);
 
 /** The flags left once `runId` is rolled back: those it made go with the passages it wrote. */
 export function rollBackFlags(

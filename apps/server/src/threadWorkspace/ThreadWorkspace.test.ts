@@ -3830,7 +3830,12 @@ const assistantMessage = (
   createdAt: at,
   updatedAt: at,
 });
-const flagCall = (id: string, runId: string, output: unknown): OrchestrationV2TurnItem =>
+const flagCall = (
+  id: string,
+  runId: string,
+  output: unknown,
+  { status = "completed", toolName = "mcp__weave__flag_for_user" } = {},
+): OrchestrationV2TurnItem =>
   ({
     id: TurnItemId.make(id),
     threadId,
@@ -3841,13 +3846,13 @@ const flagCall = (id: string, runId: string, output: unknown): OrchestrationV2Tu
     nativeItemRef: null,
     parentItemId: null,
     ordinal: 0,
-    status: "completed",
+    status,
     title: null,
     startedAt: null,
     completedAt: null,
     updatedAt: at,
     type: "dynamic_tool",
-    toolName: "mcp__weave__flag_for_user",
+    toolName,
     input: {},
     output,
   }) as OrchestrationV2TurnItem;
@@ -3959,11 +3964,14 @@ it.effect("removes a rolled-back run's flags and keeps a cancelled run's", () =>
     yield* Effect.forkScoped(h.service.followQuestionDeliveries);
     for (const id of ["r1", "r2"]) {
       h.threadRuns.splice(0, h.threadRuns.length, threadRun(id, `u-${id}`, "running"));
-      yield* h.service.flag({
+      const { flag } = yield* h.service.flag({
         threadId,
         reason: "Ready to send",
         source: { kind: "passage", text: `Reply from ${id}` },
       });
+      h.turnItems.push(
+        flagCall(`call-${id}`, id, { flagId: flag.id, sentMessage: `Reply from ${id}` }),
+      );
     }
     yield* Queue.clear(h.changed);
     for (const [id, status] of [
@@ -3989,6 +3997,84 @@ it.effect("removes a rolled-back run's flags and keeps a cancelled run's", () =>
       "F3",
     ]);
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect.each(["cancelled", "interrupted"] as const)(
+  "drops an open passage flag whose call a %s run cut short and keeps every other flag",
+  (status) =>
+    Effect.gen(function* () {
+      const h = yield* harness();
+      yield* Effect.forkScoped(h.service.followQuestionDeliveries);
+      h.threadRuns.push(threadRun("r1", "u-r1", "running"));
+      h.messages.push(assistantMessage("m1", RELEASE_REPLY));
+      const flag = (source: Workspaces.FlagWrite["source"]) =>
+        h.service
+          .flag({ threadId, reason: "Ready to send", source })
+          .pipe(Effect.map((made) => made.flag.id));
+      const passage = (text: string) => flag({ kind: "passage", text });
+      const shown = yield* passage("Shown reply");
+      h.turnItems.push(flagCall("call-1", "r1", { flagId: shown, sentMessage: "Shown reply" }));
+      const cutShort = yield* passage("Cut-short reply");
+      h.turnItems.push(flagCall("call-2", "r1", undefined, { status: "running" }));
+      const quoted = yield* flag({ kind: "message", messageId: MessageId.make("m1") });
+      // Another server's tool, or another Weave tool, never stands in for flag_for_user.
+      const foreign = yield* passage("Foreign reply");
+      h.turnItems.push(
+        flagCall(
+          "call-3",
+          "r1",
+          { flagId: foreign, sentMessage: "Foreign reply" },
+          { toolName: "mcp__other__flag_for_user" },
+        ),
+        flagCall(
+          "call-4",
+          "r1",
+          { flagId: foreign, sentMessage: "Foreign reply" },
+          { toolName: "mcp__weave__send_to_user" },
+        ),
+      );
+      expect(
+        yield* h.service.flagSource({ threadId, id: foreign }).pipe(Effect.flip),
+      ).toMatchObject({ code: "not_found" });
+      const received = yield* passage("Received reply");
+      yield* h.service.updateFlag({ threadId, id: received, action: "receive" });
+      // A run that goes on as the next one has not ended.
+      yield* Queue.clear(h.changed);
+      for (const run of [
+        threadRun("r1", "u-r1", "cancelled", { mergedIntoRunId: RunId.make("r2") }),
+        threadRun("r1", "u-r1", status),
+      ])
+        yield* Queue.offer(h.domainEvents, {
+          type: "run.updated",
+          threadId,
+          payload: run,
+        } as unknown as OrchestrationV2DomainEvent);
+      yield* Queue.take(h.changed);
+      expect((yield* h.service.get({ threadId })).flags?.map((made) => made.id)).toEqual([
+        shown,
+        quoted,
+        received,
+      ]);
+      expect(yield* h.service.flagSource({ threadId, id: shown })).toMatchObject({
+        messageId: "call-1",
+        text: "Shown reply",
+      });
+      // The retry in the next run is the only flag of that passage.
+      h.threadRuns.splice(0, 1, threadRun("r2", "u-r2", "running"));
+      const retried = yield* passage("Cut-short reply");
+      expect(retried).not.toBe(cutShort);
+      const { flags: rows } = yield* h.service.waitingItems(threadId);
+      expect(rows?.filter((row) => row.state === "open").map((row) => row.ref)).toEqual([
+        retried,
+        quoted,
+        shown,
+      ]);
+      // The mirror carries each flag's reason, never its passage.
+      for (const row of rows ?? []) {
+        expect(Object.keys(row).toSorted()).toEqual(["reason", "ref", "since", "state"]);
+        expect(row.reason).toBe("Ready to send");
+      }
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
 it.effect("refuses a flag from a delegated thread or with a multiline reason", () =>
