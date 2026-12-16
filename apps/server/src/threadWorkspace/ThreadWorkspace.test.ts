@@ -771,7 +771,13 @@ it.live("lists saved items without waiting on a suspended ticket lookup", () =>
     const release = yield* Deferred.make<void>();
     h.hooks.beforeTicket = () =>
       Deferred.succeed(lookupStarted, undefined).pipe(Effect.andThen(Deferred.await(release)));
-    const live = yield* h.service.listRead({ threadId, all: true }).pipe(Effect.forkScoped);
+    h.closeTicket();
+    const write = yield* h.service
+      .update(
+        { threadId, expectedRevision: 1, changes: [{ id: "ticket", state: "done" }] },
+        { by: "user" },
+      )
+      .pipe(Effect.forkScoped);
     yield* Deferred.await(lookupStarted);
     const saved = yield* h.service.listRead({ threadId, all: true, savedOnly: true }).pipe(
       Effect.timeoutOrElse({
@@ -782,9 +788,7 @@ it.live("lists saved items without waiting on a suspended ticket lookup", () =>
     expect(saved[0]).toMatchObject({ revision: 1, items: [{ id: "ticket", state: "handed_off" }] });
     expect(saved[0]?.items[0]?.linkStates).toBeUndefined();
     yield* Deferred.succeed(release, undefined);
-    expect((yield* Fiber.join(live))[0]?.items[0]?.linkStates).toMatchObject([
-      { state: "open", title: "Sample ticket" },
-    ]);
+    expect((yield* Fiber.join(write)).items[0]?.state).toBe("done");
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
