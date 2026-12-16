@@ -179,6 +179,7 @@ import {
 } from "../shared/claude-cli.ts";
 import { DeviceExpect, gradeDevice } from "./device-grading.ts";
 import { FileLinksExpect, gradeFileLinks } from "./file-link-grading.ts";
+import { gradeQuestionEcho, QuestionEchoExpect } from "./question-echo-grading.ts";
 import {
   AGENT_DEVICE_SHELL,
   deviceFailure,
@@ -400,6 +401,8 @@ const McpToolUseExpect = Schema.Struct({
   secret: Schema.optional(SecretExpect),
   /** File pills in the final answer resolve against the thread cwd to `world.files` entries. */
   fileLinks: Schema.optional(FileLinksExpect),
+  /** Visible text does not repeat the question cards the agent asked this turn. */
+  questionEcho: Schema.optional(QuestionEchoExpect),
 });
 
 /**
@@ -3074,6 +3077,7 @@ export const gradeSample = (
     ),
   );
   checks.push(...gradeSecret(expect.secret, run, pasted));
+  checks.push(...gradeQuestionEcho(expect.questionEcho, calls, run.text));
   return checks;
 };
 
