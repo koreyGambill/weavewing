@@ -234,8 +234,17 @@ it("moves the composer only as far as an overlaying side panel actually covers i
   const messageText = page.getByText(`Answer 0 for ${thread.id}.`);
   await expect.element(messageText).toBeVisible();
   const stack = document.querySelector<HTMLElement>("[data-chat-composer-stack]")!;
+  const overlayArea = document.querySelector<HTMLElement>("[data-chat-composer-overlay]")!;
   const bounds = () => stack.getBoundingClientRect();
   const before = bounds();
+  // Opening the panel also shows its strip, which narrows the whole chat, so "in place" means
+  // centered in the chat as before rather than at the same pixel.
+  const expectCentered = () => {
+    const area = overlayArea.getBoundingClientRect();
+    expect(bounds().left + bounds().width / 2).toBeCloseTo(area.left + area.width / 2, 0);
+    expect(bounds().width).toBeCloseTo(before.width, 0);
+  };
+  expectCentered();
 
   await act(() => {
     const { dispatch } = useToolSidebarStore.getState();
@@ -253,11 +262,11 @@ it("moves the composer only as far as an overlaying side panel actually covers i
   await expect.element(panel).toBeVisible();
   const edge = () => panel.element().getBoundingClientRect().left;
   // The overlay starts past the composer, so it has no reason to move.
-  await vi.waitFor(() => expect(edge()).toBeGreaterThan(before.right));
   await vi.waitFor(() => {
-    expect(bounds().left).toBeCloseTo(before.left, 0);
-    expect(bounds().width).toBeCloseTo(before.width, 0);
+    const area = overlayArea.getBoundingClientRect();
+    expect(edge()).toBeGreaterThan(area.left + (area.width + before.width) / 2);
   });
+  await vi.waitFor(expectCentered);
 
   // A narrower window puts the panel over the composer's natural place; it shifts by the overlap alone.
   await page.viewport(1320, 900);
@@ -283,8 +292,6 @@ it("moves the composer only as far as an overlaying side panel actually covers i
   await vi.waitFor(() => expect(bounds().right).toBeLessThanOrEqual(edge()));
   await act(() => useToolSidebarStore.getState().dispatch({ type: "takeRoom" }));
   await act(() => useToolSidebarStore.getState().dispatch({ type: "close" }));
-  await vi.waitFor(() => {
-    expect(bounds().left).toBeCloseTo(before.left, 0);
-    expect(bounds().width).toBeCloseTo(before.width, 0);
-  });
+  await vi.waitFor(() => expect(bounds().left).toBeCloseTo(before.left, 0));
+  expectCentered();
 });
