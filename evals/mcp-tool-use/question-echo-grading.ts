@@ -26,7 +26,7 @@ const strings = (record: Record<string, unknown>, keys: ReadonlyArray<string>) =
 const records = (value: unknown) => (Array.isArray(value) ? value.filter(isRecord) : []);
 
 /** The questions a question_ask or design_ask call put on cards, as their labels and texts. */
-export const questionCards = (tool: string, input: unknown): ReadonlyArray<Card> => {
+const questionCards = (tool: string, input: unknown): ReadonlyArray<Card> => {
   if (!isRecord(input)) return [];
   const [list, label, optionTexts] =
     tool === "question_ask"
