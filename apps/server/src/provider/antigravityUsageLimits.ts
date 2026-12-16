@@ -166,6 +166,24 @@ const sha256 = Effect.fnUntraced(function* (text: string) {
 export const antigravityAccountFingerprint = (userInfo: unknown) =>
   decodeUserInfo(userInfo).pipe(Effect.flatMap((info) => sha256(`google-account\0${info.id}`)));
 
+/**
+ * `agy usage` names no account, so machines signed in to one Google account would show apart. An
+ * in-use window's reset time is fixed per account to the second, so the longest-lived one keys it.
+ * Untouched windows carry no reset time; with none in use the reading stays unkeyed.
+ */
+const cliAccountFingerprint = Effect.fnUntraced(function* (
+  windows: ReadonlyArray<ServerProviderUsageWindow>,
+) {
+  const anchor = windows
+    .filter((window) => window.resetsAt !== undefined)
+    .toSorted(
+      (left, right) =>
+        Date.parse(right.resetsAt ?? "") - Date.parse(left.resetsAt ?? "") ||
+        left.id.localeCompare(right.id),
+    )[0];
+  return anchor ? yield* sha256(`antigravity-quota-reset\0${anchor.id}\0${anchor.resetsAt}`) : undefined;
+});
+
 /** Windows from a `retrieveUserQuotaSummary` answer requested at `requestedAt`. */
 export const antigravitySummaryWindows = (response: unknown, requestedAt: number) =>
   decodeSummary(response).pipe(Effect.map((summary) => summaryWindows(summary, requestedAt)));
@@ -331,7 +349,13 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
     }
     const cli = yield* input.cli;
     const fromCli = Option.isSome(cli) ? yield* readCli(cli.value) : "unavailable";
-    if (typeof fromCli !== "string") return makeUsageLimits({ checkedAt, windows: fromCli });
+    if (typeof fromCli !== "string") {
+      const credentialFingerprint = yield* cliAccountFingerprint(fromCli);
+      return {
+        ...makeUsageLimits({ checkedAt, windows: fromCli }),
+        ...(credentialFingerprint === undefined ? {} : { credentialFingerprint }),
+      };
+    }
     // Older runtimes keep a refreshable sign-in that the quota API accepts directly.
     const tokenPath = Option.map(yield* input.appDataDirectory, (directory) =>
       path.join(directory, "acp_token.json"),
