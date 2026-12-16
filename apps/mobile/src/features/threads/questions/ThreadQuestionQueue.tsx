@@ -49,9 +49,7 @@ export function ThreadQuestionQueue(props: {
   readonly onSend: () => Promise<string | null>;
   readonly onSent: () => void;
   /** Opens the questions the queue leaves out, such as a list of every question. */
-  readonly onShowOthers: () => void;
-  /** A way back to where the queue was opened from, shown at its top. */
-  readonly back?: { readonly label: string; readonly onPress: () => void };
+  readonly onShowOthers?: () => void;
 }) {
   const insets = useSafeAreaInsets();
   // The sheet's glass bar floats over the fixed header, which no scroll view insets for.
@@ -120,14 +118,12 @@ export function ThreadQuestionQueue(props: {
       className="flex-row items-center border-b border-border bg-sheet px-2"
       style={{ paddingTop: barOverlap }}
     >
-      {props.back !== undefined || others > 0 ? (
+      {props.onShowOthers !== undefined && others > 0 ? (
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={
-            props.back ? `Back to ${props.back.label}` : `Answered and deferred (${others})`
-          }
+          accessibilityLabel={`Answered and deferred (${others})`}
           accessibilityHint="Shows the list of questions"
-          onPress={props.back?.onPress ?? props.onShowOthers}
+          onPress={props.onShowOthers}
           disabled={sending}
           className="min-h-11 min-w-11 items-center justify-center rounded-xl active:bg-subtle"
         >

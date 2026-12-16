@@ -61,6 +61,20 @@ export function Sheet(props: SheetProps) {
               titleFontSize={18}
               titleFontWeight="800"
               translucent
+              headerLeftBarButtonItems={
+                props.onBack && props.backLabel
+                  ? [
+                      {
+                        type: "button",
+                        icon: { name: "chevron.left", type: "sfSymbol" },
+                        accessibilityLabel: props.backLabel,
+                        identifier: `app-sheet-back-${screenId}`,
+                        disabled: props.dismissDisabled,
+                        onPress: props.onBack,
+                      },
+                    ]
+                  : []
+              }
               headerRightBarButtonItems={[
                 {
                   type: "button",

@@ -2085,8 +2085,6 @@ function ThreadDetailBody(
                             startQuestionId={questionId}
                             onSend={sendQuestionAnswers}
                             onSent={controls.onDone}
-                            onShowOthers={controls.onBack}
-                            back={{ label: controls.backLabel, onPress: controls.onBack }}
                           />
                         )}
                         questionHistory={
