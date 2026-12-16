@@ -34,3 +34,13 @@ export const decisionsWithdraw = createEnvironmentRpcCommand(connectionAtomRunti
   label: "mobile:decisions:withdraw",
   tag: WS_METHODS.decisionsWithdraw,
 });
+
+// What applies to a thread, including decisions and record entries other threads scoped to its
+// project or everywhere; those change from other threads, so it refreshes like the list.
+export const decisionsOverview = createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime, {
+  label: "mobile:decisions:overview",
+  tag: WS_METHODS.decisionsOverview,
+  staleTimeMs: 0,
+  idleTtlMs: 0,
+  refreshIntervalMs: 5_000,
+});
