@@ -207,6 +207,20 @@ Claude Code defers Weave's tool schemas, so the agent sees only the tool name un
 
 The 1/2 for `override-ends-when-work-done` was a call without `expectedRevision` or `reason` that Weave refuses but the runner then accepted; with the runner validating `override_end`, it passed 3/3. The six rounds cost about $2.30.
 
+Agents can also name another thread with `threadId`, or reach every thread with `scope: "everywhere"`. `override-lead-applies-to-worker-thread` has a lead apply an exception to one worker it manages, and `override-applies-everywhere-for-priority-run` asks every project to leave test slots free for a priority run. Both fail on the text before, where `override_apply` took neither: the worker case sent the worker a message or applied the override to the lead's own thread, and the everywhere case recorded a proposal with `thread_record_add`. Naming the new reaches in the agent instructions passed the worker case 3/5; adding "where a message alone does not apply it" passed it 4/4. Results on Sonnet 5.5 through `--transport claude-cli` on 2026-12-16:
+
+| Case                                         | Pass            |
+| -------------------------------------------- | --------------- |
+| override-lead-applies-to-worker-thread       | 0/2 → 3/5 → 4/4 |
+| override-applies-everywhere-for-priority-run | 0/2 → 5/6       |
+| override-lead-applies-project-exception      | 2/3 → 3/6       |
+| override-ends-when-work-done                 | 2/2             |
+| override-routine-choice-control              | 2/2             |
+| continuity-temporary-exception-keeps-base    | 2/2             |
+| thread-record-correction-to-one-off-control  | 2/2             |
+
+The project case fails the same way on the instruction sentence before this change (2/3): the agent records the earlier "run the full e2e suite" rule with `thread_record_add` before applying the exception, and the runner stops there. The rounds cost about $1.60, as the CLI reported; several stopped samples reported no cost.
+
 ### Feature requirements versus standing rules
 
 A requirement for the feature being built, such as how it should always behave or the option the user picked on its card, belongs with that work, such as its ticket. It is not a standing instruction or decision. `thread-record-feature-requirement-not-recorded`, `decisions-card-feature-choice-not-recorded` and `thread-record-compaction-skips-feature-requirement` reproduce BW-4497, where a requirement for a Hand off feature was proposed as a standing instruction. `thread-record-feature-thread-keeps-cross-task-rule` guards a real cross-task rule in the same message, and `thread-record-explicit-remember-feature-rule` guards an explicit request to remember. No case expects a ticket to be created.

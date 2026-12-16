@@ -225,7 +225,13 @@ const mcpLayer = McpHttpServer.layerThreadRecordToolkit.pipe(
   Layer.provideMerge(layer),
   Layer.provide(
     Layer.mock(ThreadManagement.ThreadManagementService)({
-      getThreadShell: (threadId) => Effect.succeed(liveThreadShell(threadId)),
+      getThreadShell: (threadId) =>
+        Effect.succeed(
+          liveThreadShell(
+            threadId,
+            threadId.startsWith("limited-") ? { runtimeMode: "approval-required" } : {},
+          ),
+        ),
     }),
   ),
 );
@@ -296,47 +302,95 @@ it.effect("binds an MCP proposal to its caller and previews the confirmed entry 
   }).pipe(Effect.provide(mcpLayer)),
 );
 
-it.effect("applies, updates and ends an override through MCP for the calling thread only", () =>
-  Effect.gen(function* () {
-    const threadId = ThreadId.make("override-caller");
-    const otherId = ThreadId.make("override-other");
-    yield* createThread(threadId);
-    yield* createThread(otherId);
-    const record = yield* ThreadRecord.ThreadRecord;
-    const call = yield* mcpCaller(threadId);
-    const until = DateTime.formatIso(DateTime.add(yield* DateTime.now, { days: 2 }));
-    const override = {
-      label: "Docs skip e2e",
-      appliesTo: "Merges",
-      text: "Docs-only changes merge without the e2e suite.",
-      until,
-    };
+it.effect(
+  "applies, updates and ends overrides through MCP in the caller's thread or one it names",
+  () =>
+    Effect.gen(function* () {
+      const threadId = ThreadId.make("override-caller");
+      const otherId = ThreadId.make("override-other");
+      const limitedId = ThreadId.make("limited-override-caller");
+      yield* createThread(threadId);
+      yield* createThread(otherId);
+      yield* createThread(limitedId);
+      const record = yield* ThreadRecord.ThreadRecord;
+      const call = yield* mcpCaller(threadId);
+      const until = DateTime.formatIso(DateTime.add(yield* DateTime.now, { days: 2 }));
+      const override = {
+        label: "Docs skip e2e",
+        appliesTo: "Merges",
+        text: "Docs-only changes merge without the e2e suite.",
+        until,
+      };
 
-    const wrongTarget = yield* Effect.flip(
-      call("override_apply", { threadId: otherId, override, reason: "Runner down" }),
-    );
-    expect(wrongTarget.message).toContain('Unknown argument "threadId"');
-    const applied = yield* decodeEntry(
-      (yield* call("override_apply", { override, reason: "Runner down" })).structuredContent,
-    );
-    expect(applied).toMatchObject({ threadId, state: "active", author: "agent" });
-    const updated = yield* decodeEntry(
-      (yield* call("override_update", {
-        id: applied.id,
-        expectedRevision: 1,
-        override: { ...override, text: "Docs-only changes skip e2e." },
+      const own = yield* decodeEntry(
+        (yield* call("override_apply", { override, reason: "Runner down" })).structuredContent,
+      );
+      expect(own).toMatchObject({
+        threadId,
+        overrideChange: { action: "applied", actorThreadId: threadId },
+      });
+      const applied = yield* decodeEntry(
+        (yield* call("override_apply", {
+          threadId: otherId,
+          override: { ...override, label: "Worker skips e2e" },
+          reason: "Worker blocked",
+        })).structuredContent,
+      );
+      expect(applied).toMatchObject({
+        threadId: otherId,
+        state: "active",
+        author: "agent",
+        overrideChange: { action: "applied", actorThreadId: threadId },
+      });
+      const updated = yield* decodeEntry(
+        (yield* call("override_update", {
+          threadId: otherId,
+          id: applied.id,
+          expectedRevision: 1,
+          override: { ...override, label: "Worker skips e2e", text: "Docs-only changes skip e2e." },
+          reason: "Narrower",
+        })).structuredContent,
+      );
+      expect(updated.overrideChange).toEqual({
+        action: "updated",
         reason: "Narrower",
-      })).structuredContent,
-    );
-    expect(updated.overrideChange).toEqual({ action: "updated", reason: "Narrower" });
-    const ended = yield* decodeEntry(
-      (yield* call("override_end", { id: applied.id, expectedRevision: 2, reason: "Runner back" }))
-        .structuredContent,
-    );
-    expect(ended).toMatchObject({ state: "retired", revision: 3 });
-    expect((yield* record.read({ threadId: otherId })).entries).toEqual([]);
-    expect((yield* record.activity({ threadId })).items).toHaveLength(3);
-  }).pipe(Effect.provide(mcpLayer)),
+        actorThreadId: threadId,
+      });
+      // Without threadId the caller's own thread is meant, which does not hold it.
+      const ownThreadOnly = yield* call("override_end", {
+        id: applied.id,
+        expectedRevision: 2,
+        reason: "Runner back",
+      });
+      expect(ownThreadOnly.isError).toBe(true);
+      const ended = yield* decodeEntry(
+        (yield* call("override_end", {
+          threadId: otherId,
+          id: applied.id,
+          expectedRevision: 2,
+          reason: "Runner back",
+        })).structuredContent,
+      );
+      expect(ended).toMatchObject({ state: "retired", revision: 3, threadId: otherId });
+      expect((yield* record.read({ threadId: otherId })).entries.map(({ id }) => id)).toEqual([
+        applied.id,
+      ]);
+      expect((yield* record.activity({ threadId })).items).toHaveLength(4);
+      expect((yield* record.activity({ threadId: otherId })).items).toHaveLength(3);
+
+      // A caller below the target's modes may not change it, as with any other write there.
+      const limited = yield* mcpCaller(limitedId);
+      const refused = yield* limited("override_apply", {
+        threadId: otherId,
+        override,
+        reason: "Why",
+      });
+      expect(refused.isError).toBe(true);
+      expect(JSON.stringify(refused.content)).toContain("above this caller's");
+      expect((yield* limited("override_apply", { override, reason: "Why" })).isError).not.toBe(
+        true,
+      );
+    }).pipe(Effect.provide(mcpLayer)),
 );
 
 it.effect(

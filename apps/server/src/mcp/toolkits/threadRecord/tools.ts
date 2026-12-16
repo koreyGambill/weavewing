@@ -1,5 +1,6 @@
 import {
   OrchestratorMcpFailure,
+  ThreadId,
   ThreadRecordAddInput,
   ThreadRecordEntry,
   ThreadRecordOverrideApplyInput,
@@ -26,6 +27,8 @@ const common = {
     McpInvocationContext.McpInvocationContext,
   ],
 };
+
+const overrideThread = Schema.optional(ThreadId);
 
 export const ThreadRecordToolkit = Toolkit.make(
   Tool.make("thread_record_read", {
@@ -77,8 +80,9 @@ export const ThreadRecordToolkit = Toolkit.make(
   Tool.make("override_apply", {
     ...common,
     description:
-      "Put a temporary override in force at once, without asking the user: an exception that suspends or changes a rule for a set scope until a set end. Use it, not thread_record_add or decision_record, when the user explicitly suspends or changes a rule until an end, or when the work you coordinate needs a rule suspended for a while. Following it only in your own reply never reaches later turns or other threads. Never use it for the feature at hand's requirements, a one-off request, a lasting policy, or to give yourself or another agent access, approval or permissions. `scope` is `thread` (the default) for this thread or `project` for every thread in this project; nothing wider. Set `until` to the end the user gave, or else to when the work it covers ends, as an ISO timestamp with time zone; it always ends. In text, say what to do differently, in the user's words when they gave them. In reason, say in one line why you applied it. The user sees the change in this thread and can undo it. Reuse `id` if you retry.",
+      "Put a temporary override in force at once, without asking the user: an exception that suspends or changes a rule for a set scope until a set end. Use it, not thread_record_add or decision_record, when the user explicitly suspends or changes a rule until an end, or when the work you coordinate needs a rule suspended for a while. Following it only in your own reply never reaches later turns or other threads. Never use it for the feature at hand's requirements, a one-off request, a lasting policy, or to give yourself or another agent access, approval or permissions. Set threadId to apply it to another thread you manage; it defaults to this thread. `scope` is `thread` (the default) for that thread, `project` for every thread in its project, or `everywhere` for every thread in every project here; choose `everywhere` only when the user or the work you coordinate needs every project to follow it. Set `until` to the end the user gave, or else to when the work it covers ends, as an ISO timestamp with time zone; it always ends. In text, say what to do differently, in the user's words when they gave them. In reason, say in one line why you applied it. The user sees the change in this thread and the one it applies to, and can undo it. Reuse `id` if you retry.",
     parameters: Schema.Struct({
+      threadId: overrideThread,
       id: ThreadRecordOverrideApplyInput.fields.id,
       override: ThreadRecordOverrideApplyInput.fields.override,
       scope: ThreadRecordOverrideApplyInput.fields.scope,
@@ -91,8 +95,9 @@ export const ThreadRecordToolkit = Toolkit.make(
   Tool.make("override_update", {
     ...common,
     description:
-      "Change the wording or end of one of this thread's temporary overrides in force, at once; its scope stays. Read its current revision with thread_record_read and pass it as expectedRevision. In reason, say in one line why. The user sees the change and can undo it.",
+      "Change the wording or end of a temporary override in force, at once; its scope stays. Set threadId to the thread that holds it when that is not this thread. Read its current revision with thread_record_read, or from override_apply's result for another thread, and pass it as expectedRevision. In reason, say in one line why. The user sees the change and can undo it.",
     parameters: Schema.Struct({
+      threadId: overrideThread,
       id: ThreadRecordOverrideUpdateInput.fields.id,
       expectedRevision: ThreadRecordOverrideUpdateInput.fields.expectedRevision,
       override: ThreadRecordOverrideUpdateInput.fields.override,
@@ -103,8 +108,9 @@ export const ThreadRecordToolkit = Toolkit.make(
   Tool.make("override_end", {
     ...common,
     description:
-      "End one of this thread's temporary overrides in force before its date, at once, when the user asks or the work it covered is done. Pass its current revision as expectedRevision and, in reason, say in one line why. The user sees it and can put it back.",
+      "End a temporary override in force before its date, at once, when the user asks or the work it covered is done. Set threadId to the thread that holds it when that is not this thread. Pass its current revision as expectedRevision and, in reason, say in one line why. The user sees it and can put it back.",
     parameters: Schema.Struct({
+      threadId: overrideThread,
       id: ThreadRecordOverrideEndInput.fields.id,
       expectedRevision: ThreadRecordOverrideEndInput.fields.expectedRevision,
       reason: ThreadRecordOverrideEndInput.fields.reason,
