@@ -1,6 +1,7 @@
 import * as Schema from "effect/Schema";
 
 import { IsoDateTime, PositiveInt, ThreadId, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { CommentId } from "./comments.ts";
 import { ModelSelection } from "./modelSelection.ts";
 import { PullRequestRef } from "./pullRequest.ts";
 
@@ -50,11 +51,22 @@ export const PullRequestReviewGuideStop = Schema.Struct({
 });
 export type PullRequestReviewGuideStop = typeof PullRequestReviewGuideStop.Type;
 
+/** A comment rebuild that revised the guide, and the comments it learned from. */
+export const PullRequestReviewGuideRevision = Schema.Struct({
+  revisedAt: IsoDateTime,
+  /** The thread that owns the comments. */
+  threadId: ThreadId,
+  comments: Schema.Array(CommentId),
+});
+export type PullRequestReviewGuideRevision = typeof PullRequestReviewGuideRevision.Type;
+
 export const PullRequestReviewGuide = Schema.Struct({
   headSha: TrimmedNonEmptyString,
   generatedAt: IsoDateTime,
   modelSelection: ModelSelection,
   stops: Schema.Array(PullRequestReviewGuideStop),
+  /** Oldest first; absent until comments revise the guide. */
+  revisions: Schema.optionalKey(Schema.Array(PullRequestReviewGuideRevision)),
 });
 export type PullRequestReviewGuide = typeof PullRequestReviewGuide.Type;
 

@@ -1,4 +1,4 @@
-import { CommentAnswerPoolSize, CommentChecksMode } from "./comments.ts";
+import { CommentAnswerPoolSize, CommentChecksMode, CommentRebuildAfter } from "./comments.ts";
 import { EasDeviceHostConfigs, SimlockDeviceHostConfigs, SshDeviceHostConfigs } from "./device.ts";
 import {
   AuthAccessWriteScope,
@@ -2002,6 +2002,8 @@ export const ServerSettings = Schema.Struct({
   ),
   /** How many warm sessions answer comments at once, across threads. */
   commentAnswerPoolSize: CommentAnswerPoolSize.pipe(Schema.withDecodingDefault(Effect.succeed(3))),
+  /** How many checked comments a thread gathers before a rebuild folds them into its base. */
+  commentRebuildAfter: CommentRebuildAfter.pipe(Schema.withDecodingDefault(Effect.succeed(8))),
   textGenerationModelSelection: ModelSelection.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_TEXT_GENERATION_MODEL_SELECTION)),
   ),
@@ -2463,6 +2465,7 @@ export const ServerSettingsPatch = Schema.Struct({
   incomingCardSummaries: Schema.optionalKey(Schema.Boolean),
   commentChecks: Schema.optionalKey(CommentChecksMode),
   commentAnswerPoolSize: Schema.optionalKey(CommentAnswerPoolSize),
+  commentRebuildAfter: Schema.optionalKey(CommentRebuildAfter),
   textGenerationModelSelection: Schema.optionalKey(ModelSelectionPatch),
   textGenerationFollowsThread: Schema.optionalKey(Schema.Boolean),
   threadTitleInstructions: Schema.optionalKey(TrimmedString),

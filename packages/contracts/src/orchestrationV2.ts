@@ -1,12 +1,17 @@
 import { SideChatAnchor } from "./assistantCitations.ts";
 import {
   Comment,
+  CommentAnchor,
+  CommentBase,
+  CommentBaseGuide,
+  CommentBaseId,
   CommentCheckState,
   CommentEntry,
   CommentId,
   CommentNote,
   CommentText,
-  MessageCommentAnchor,
+  COMMENT_DIGEST_MAX_LENGTH,
+  DiffCommentAnchor,
   ThreadComments,
 } from "./comments.ts";
 import {
@@ -271,6 +276,8 @@ export const OrchestrationV2AppThreadLineage = Schema.Struct({
   comment: Schema.optionalKey(Schema.Struct({ commentId: CommentId })),
   /** A hidden, tool-less session that gives comments their quick answers. */
   commentAnswerer: Schema.optionalKey(Schema.Literal(true)),
+  /** A hidden fork that folds a thread's comments into a new base. */
+  commentBase: Schema.optionalKey(Schema.Struct({ baseId: CommentBaseId })),
 });
 export type OrchestrationV2AppThreadLineage = typeof OrchestrationV2AppThreadLineage.Type;
 
@@ -2717,6 +2724,11 @@ export const OrchestrationV2DomainEvent = Schema.Union([
     type: Schema.Literal("comment-entry.updated"),
     payload: CommentEntry,
   }),
+  Schema.Struct({
+    ...OrchestrationV2EventBase.fields,
+    type: Schema.Literal("comment-base.updated"),
+    payload: CommentBase,
+  }),
 ]);
 export type OrchestrationV2DomainEvent = typeof OrchestrationV2DomainEvent.Type;
 
@@ -3761,6 +3773,11 @@ export const OrchestrationV2DomainEventJson = Schema.Union([
     type: Schema.Literal("comment-entry.updated"),
     payload: CommentEntry,
   }),
+  Schema.Struct({
+    ...OrchestrationV2JsonEventBaseFields,
+    type: Schema.Literal("comment-base.updated"),
+    payload: CommentBase,
+  }),
 ]);
 export type OrchestrationV2DomainEventJson = typeof OrchestrationV2DomainEventJson.Type;
 
@@ -4292,6 +4309,8 @@ export const OrchestrationV2Command = Schema.Union([
     sideChat: Schema.optional(Schema.Boolean),
     /** Only the server sets this, for the hidden fork that checks a comment. */
     comment: Schema.optionalKey(Schema.Struct({ commentId: CommentId })),
+    /** Only the server sets this, for the hidden fork that rebuilds a thread's comment base. */
+    commentBase: Schema.optionalKey(Schema.Struct({ baseId: CommentBaseId })),
     forkHistoryPolicy: Schema.optionalKey(OrchestrationV2ForkHistoryPolicy),
     /**
      * Server only: the summary the agent wrote, in `runId`, of the turns a `rewind_to_reply`
@@ -4377,13 +4396,22 @@ export const OrchestrationV2Command = Schema.Union([
     threadId: ThreadId,
     modelSelection: ModelSelection,
   }),
-  /** Comments on a completed message; the server allocates the next `C<n>`. */
+  /**
+   * Comments on a completed message or on diff lines the thread shows; the server allocates the
+   * next `C<n>`.
+   */
   Schema.Struct({
     type: Schema.Literal("comment.create"),
     commandId: CommandId,
     threadId: ThreadId,
-    anchor: MessageCommentAnchor,
+    anchor: CommentAnchor,
     text: CommentText,
+  }),
+  /** Starts a rebuild that failed, absorbing the comments that are ready now. */
+  Schema.Struct({
+    type: Schema.Literal("comment-base.rebuild.retry"),
+    commandId: CommandId,
+    threadId: ThreadId,
   }),
   Schema.Struct({
     type: Schema.Literal("comment.reply"),
@@ -4410,6 +4438,53 @@ export type OrchestrationV2Command = typeof OrchestrationV2Command.Type;
 
 // Excluded from dispatchCommand so only the server can send these.
 const OrchestrationV2InternalCommand = Schema.Union([
+  /** A comment an agent posted on diff lines through `comment_post`. */
+  Schema.Struct({
+    type: Schema.Literal("comment.agent-post"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    anchor: DiffCommentAnchor,
+    text: CommentText,
+    /** The posting turn; a run posts at most `COMMENT_POSTS_PER_RUN_LIMIT` comments. */
+    runId: RunId,
+  }),
+  /**
+   * Claims a rebuild for one fork turn and freezes the comments it absorbs, before the fork is
+   * made and the turn is sent.
+   */
+  Schema.Struct({
+    type: Schema.Literal("comment-base.rebuild.start"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    baseId: CommentBaseId,
+    forkThreadId: ThreadId,
+    messageId: MessageId,
+    guides: Schema.Array(CommentBaseGuide),
+    /** Starts only past this many ready comments, unless the ledger is over budget. */
+    minimum: NonNegativeInt,
+    /** The ledger is over budget, so any ready comment is worth absorbing. */
+    overBudget: Schema.Boolean,
+  }),
+  /** The claimed rebuild turn ended without completing. */
+  Schema.Struct({
+    type: Schema.Literal("comment-base.rebuild.settle"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    baseId: CommentBaseId,
+    messageId: MessageId,
+    reason: Schema.String.check(Schema.isMaxLength(400)),
+  }),
+  /** The rebuild's digest, recorded through `comment_rebuild_complete`. */
+  Schema.Struct({
+    type: Schema.Literal("comment-base.rebuild.complete"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    baseId: CommentBaseId,
+    forkThreadId: ThreadId,
+    messageId: MessageId,
+    absorbed: Schema.Array(CommentId),
+    digest: TrimmedNonEmptyString.check(Schema.isMaxLength(COMMENT_DIGEST_MAX_LENGTH)),
+  }),
   /** Writes an answer entry the quick tier streams or the check records. */
   Schema.Struct({
     type: Schema.Literal("comment.entry.write"),
