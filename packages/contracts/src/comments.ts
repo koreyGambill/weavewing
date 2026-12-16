@@ -126,3 +126,37 @@ export const CommentAnswerPoolSize = Schema.Int.check(
 export function commentNumber(id: CommentId): number {
   return Number(id.slice(1));
 }
+
+/** Adds or replaces a comment, keeping creation order. */
+export function upsertThreadComment(
+  current: ThreadComments | undefined,
+  comment: Comment,
+): ThreadComments {
+  const comments = current?.comments ?? [];
+  const index = comments.findIndex((candidate) => candidate.id === comment.id);
+  return {
+    comments:
+      index === -1
+        ? [...comments, comment]
+        : comments.map((candidate, at) => (at === index ? comment : candidate)),
+    entries: current?.entries ?? [],
+  };
+}
+
+/** Adds or replaces an entry by comment and ordinal, keeping arrival order. */
+export function upsertThreadCommentEntry(
+  current: ThreadComments | undefined,
+  entry: CommentEntry,
+): ThreadComments {
+  const entries = current?.entries ?? [];
+  const index = entries.findIndex(
+    (candidate) => candidate.commentId === entry.commentId && candidate.ordinal === entry.ordinal,
+  );
+  return {
+    comments: current?.comments ?? [],
+    entries:
+      index === -1
+        ? [...entries, entry]
+        : entries.map((candidate, at) => (at === index ? entry : candidate)),
+  };
+}
