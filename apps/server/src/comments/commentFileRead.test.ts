@@ -65,12 +65,7 @@ describe("readWorkspaceFileForComment", () => {
   it("refuses absolute paths, parent segments and .git", async () => {
     NodeFS.mkdirSync(NodePath.join(root, ".git"));
     NodeFS.writeFileSync(NodePath.join(root, ".git/config"), "[remote]\n");
-    for (const path of [
-      "/etc/hosts",
-      "../outside/creds",
-      "src/../../outside/creds",
-      ".git/config",
-    ])
+    for (const path of ["/etc/hosts", "../outside/creds", "src/../../outside/creds", ".git/config"])
       expect(await read(path)).toMatchObject({ kind: "refused" });
   });
 });
