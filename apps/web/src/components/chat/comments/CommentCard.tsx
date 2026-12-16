@@ -94,38 +94,41 @@ function Exchange({
         </div>
         <p className="text-sm whitespace-pre-wrap text-foreground">{asked.text}</p>
       </div>
-      <div className="flex flex-col gap-0.5">
-        <div className="flex items-baseline gap-1.5 text-xs">
-          <span className="font-medium text-foreground">
-            {answer?.author.kind === "check" ? "Checked answer" : "Answer"}
-          </span>
-          {answer !== null && answer.status === "complete" ? (
-            <span className="text-muted-foreground/80">
-              <RelativeTime timestamp={answer.updatedAt} />
+      {/* An agent's comment is its own statement; only replies to it are answered. */}
+      {asked.author.kind === "agent" && answer === null ? null : (
+        <div className="flex flex-col gap-0.5">
+          <div className="flex items-baseline gap-1.5 text-xs">
+            <span className="font-medium text-foreground">
+              {answer?.author.kind === "check" ? "Checked answer" : "Answer"}
             </span>
-          ) : null}
+            {answer !== null && answer.status === "complete" ? (
+              <span className="text-muted-foreground/80">
+                <RelativeTime timestamp={answer.updatedAt} />
+              </span>
+            ) : null}
+          </div>
+          {answer === null || (answer.status === "streaming" && answer.text === "") ? (
+            <p className="flex items-center gap-1.5 text-sm text-muted-foreground">
+              <Spinner size="xs" tone="muted" />
+              Answering…
+            </p>
+          ) : answer.status === "failed" ? (
+            <p className="text-sm text-muted-foreground">
+              {answer.text !== ""
+                ? answer.text
+                : checking
+                  ? "The quick answer didn't come through. The check will answer."
+                  : "The quick answer didn't come through."}
+            </p>
+          ) : (
+            <AnswerText
+              text={answer.text}
+              threadRef={threadRef}
+              streaming={answer.status === "streaming"}
+            />
+          )}
         </div>
-        {answer === null || (answer.status === "streaming" && answer.text === "") ? (
-          <p className="flex items-center gap-1.5 text-sm text-muted-foreground">
-            <Spinner size="xs" tone="muted" />
-            Answering…
-          </p>
-        ) : answer.status === "failed" ? (
-          <p className="text-sm text-muted-foreground">
-            {answer.text !== ""
-              ? answer.text
-              : checking
-                ? "The quick answer didn't come through. The check will answer."
-                : "The quick answer didn't come through."}
-          </p>
-        ) : (
-          <AnswerText
-            text={answer.text}
-            threadRef={threadRef}
-            streaming={answer.status === "streaming"}
-          />
-        )}
-      </div>
+      )}
       {earlier !== null ? (
         <div className="flex flex-col gap-1">
           <Button
