@@ -103,8 +103,8 @@ describe("DesktopTailcatForwards", () => {
       const dir = yield* fs.makeTempDirectoryScoped({ prefix: "tailcat-forward-reload-" });
       const started = path.join(dir, "started");
       const stopped = path.join(dir, "stopped");
-      NodeChildProcess.execFileSync("mkfifo", [started, stopped]);
-      // Reports that it runs, never announces its listener, and reports the signal that stops it.
+      NodeChildProcess.execFileSync("mkfifo", [started]);
+      // Reports that it runs, never announces its listener, and records the signal that stops it.
       const binary = path.join(dir, "tailcat");
       yield* fs.writeFileString(
         binary,
@@ -132,13 +132,11 @@ describe("DesktopTailcatForwards", () => {
 
       const opening = yield* forwards.open("tcAddress", 7).pipe(Effect.forkScoped);
       yield* Effect.promise(() => NodeFSP.readFile(started, "utf8"));
-      const stopSignal = yield* Effect.promise(() => NodeFSP.readFile(stopped, "utf8")).pipe(
-        Effect.forkScoped,
-      );
       webContents.emit("did-start-navigation", { isMainFrame: true, isSameDocument: false });
 
       expect(yield* Fiber.join(opening)).toEqual({ type: "failed", reason: "failed" });
-      expect((yield* Fiber.join(stopSignal)).trim()).toBe("stopped");
+      // Closing a forward waits for tailcat to exit, so its trap has run by now.
+      expect((yield* fs.readFileString(stopped)).trim()).toBe("stopped");
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 });

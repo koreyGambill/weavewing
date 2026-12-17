@@ -1,5 +1,6 @@
 import { type DesktopTailcatForwardResult, TAILCAT_SERVED_PORT } from "@weave/contracts";
 import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -128,29 +129,37 @@ export const make = Effect.fn("DesktopTailcatForwards.make")(function* (binary: 
     // Registered before tailcat reports its listener, so a reload while it starts closes it too.
     const id = `tailcat-${++nextId}`;
     yield* Ref.update(forwards, (current) => new Map(current).set(id, { scope, owner }));
-    const exit = yield* Effect.exit(start(address, scope));
-    const stillOpen = (yield* Ref.get(forwards)).has(id);
-    if (Exit.isSuccess(exit) && !stillOpen) {
+    // Closing the scope ends the wait even when tailcat's output never closes.
+    const closed = yield* Deferred.make<void>();
+    yield* Scope.addFinalizer(scope, Deferred.succeed(closed, undefined));
+    const exit = yield* Effect.exit(
+      Effect.raceFirst(
+        start(address, scope).pipe(Effect.asSome),
+        Deferred.await(closed).pipe(Effect.as(Option.none<string>())),
+      ),
+    );
+    if (Exit.isSuccess(exit)) {
+      const stillOpen = (yield* Ref.get(forwards)).has(id);
+      if (Option.isSome(exit.value) && stillOpen) {
+        return { type: "opened", id, httpBaseUrl: exit.value.value } as const;
+      }
       yield* Scope.close(scope, Exit.void);
       return { type: "failed", reason: "failed" } as const;
     }
-    if (Exit.isFailure(exit)) {
-      yield* Ref.update(forwards, (current) => {
-        const next = new Map(current);
-        next.delete(id);
-        return next;
-      });
-      yield* Scope.close(scope, Exit.void);
-      const missing = exit.cause.reasons.some(
-        (reason) => reason._tag === "Fail" && isMissingBinary(reason.error),
-      );
-      // The cause can echo tailcat's arguments, which hold the address, so only its kind is logged.
-      yield* Effect.logWarning("tailcat forward did not start", {
-        reason: missing ? "not-installed" : "failed",
-      });
-      return { type: "failed", reason: missing ? "not-installed" : "failed" } as const;
-    }
-    return { type: "opened", id, httpBaseUrl: exit.value } as const;
+    yield* Ref.update(forwards, (current) => {
+      const next = new Map(current);
+      next.delete(id);
+      return next;
+    });
+    yield* Scope.close(scope, Exit.void);
+    const missing = exit.cause.reasons.some(
+      (reason) => reason._tag === "Fail" && isMissingBinary(reason.error),
+    );
+    // The cause can echo tailcat's arguments, which hold the address, so only its kind is logged.
+    yield* Effect.logWarning("tailcat forward did not start", {
+      reason: missing ? "not-installed" : "failed",
+    });
+    return { type: "failed", reason: missing ? "not-installed" : "failed" } as const;
   });
 
   const close = Effect.fn("DesktopTailcatForwards.close")(function* (id: string) {
