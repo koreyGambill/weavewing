@@ -1909,7 +1909,9 @@ describe("queryUpdatedAt", () => {
     expect(queryUpdatedAt(success)).toBe(1_000);
     expect(queryUpdatedAt(AsyncResult.waiting(success))).toBe(1_000);
     expect(
-      queryUpdatedAt(AsyncResult.failure(Cause.fail("offline"), { previousSuccess: Option.some(success) })),
+      queryUpdatedAt(
+        AsyncResult.failure(Cause.fail("offline"), { previousSuccess: Option.some(success) }),
+      ),
     ).toBe(1_000);
   });
 

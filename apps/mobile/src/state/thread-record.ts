@@ -1,7 +1,4 @@
-import {
-  noteThreadRecordWrite,
-  threadRecordWrites,
-} from "@weave/client-runtime/override-activity";
+import { noteThreadRecordWrite, threadRecordWrites } from "@weave/client-runtime/override-activity";
 import {
   createEnvironmentRpcCommand,
   createEnvironmentRpcQueryAtomFamily,

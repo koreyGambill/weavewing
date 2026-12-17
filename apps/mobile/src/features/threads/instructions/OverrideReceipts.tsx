@@ -289,12 +289,7 @@ function ReceiptsBlock(props: {
       ))}
       {more === null ? null : (
         <View className="items-start">
-          <Button
-            label={more}
-            size="compact"
-            tone="text"
-            onPress={props.onHistory}
-          />
+          <Button label={more} size="compact" tone="text" onPress={props.onHistory} />
         </View>
       )}
     </View>
@@ -345,9 +340,7 @@ export function OverrideActivityHistory(props: {
     props.onChanged();
   });
   const receipts =
-    query.data === null
-      ? []
-      : overrideReceipts(query.data.items, threadId, query.dataUpdatedAt);
+    query.data === null ? [] : overrideReceipts(query.data.items, threadId, query.dataUpdatedAt);
   const next = query.data?.next ?? null;
   return (
     <View accessibilityLabel="Agent override changes" className="gap-1">
