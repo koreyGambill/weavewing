@@ -36,10 +36,13 @@ export function agentCommentLines(
       };
 }
 
-/** Whether two renderings of the same lines agree, ignoring trailing whitespace. */
+/**
+ * Whether two renderings of the same lines agree exactly, apart from a carriage return ending a
+ * line. Trailing spaces count: inside a string they change what the code does.
+ */
 export const sameCommentLines = (left: ReadonlyArray<string>, right: ReadonlyArray<string>) =>
   left.length === right.length &&
-  left.every((line, index) => line.trimEnd() === right[index]!.trimEnd());
+  left.every((line, index) => line.replace(/\r$/, "") === right[index]!.replace(/\r$/, ""));
 
 /**
  * Whether a remote URL names `host/repository`, for SSH (`git@host:owner/repo.git`,

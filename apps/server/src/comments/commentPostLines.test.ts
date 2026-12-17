@@ -34,8 +34,9 @@ describe("agentCommentLines", () => {
     expect(agentCommentLines("a", 4, 3)).toEqual({ problem: "end must not come before start." });
   });
 
-  it("compares lines ignoring trailing whitespace only", () => {
-    expect(sameCommentLines(["a  ", "b"], ["a", "b"])).toBe(true);
+  it("compares whole lines, trailing spaces included, apart from line endings", () => {
+    expect(sameCommentLines(["`a  ", "b`"], ["`a", "b`"])).toBe(false);
+    expect(sameCommentLines(["a\r", "b"], ["a", "b"])).toBe(true);
     expect(sameCommentLines(["a", "b"], ["a", "c"])).toBe(false);
   });
 });

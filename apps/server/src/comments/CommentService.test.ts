@@ -639,6 +639,18 @@ it.effect("refuses a pull request post whose lines differ from the head", () => 
           })
           .pipe(Effect.flip);
         assert.include(refused.reason, "line two at head");
+        const spaced = yield* service
+          .post({
+            callerThreadId: ownerId,
+            path: "src/a.ts",
+            start: 2,
+            end: 2,
+            lines: "line two at head  ",
+            text: "x",
+            pullRequest: 412,
+          })
+          .pipe(Effect.flip);
+        assert.include(spaced.reason, "Pass them exactly as lines.");
         assert.isFalse(dispatched.some((command) => command.type === "comment.agent-post"));
       }),
   );

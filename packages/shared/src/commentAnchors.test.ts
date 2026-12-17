@@ -207,12 +207,16 @@ describe("resolveDiffCommentAnchor", () => {
     ).toEqual({ status: "outdated" });
   });
 
-  it("ignores trailing whitespace changes", () => {
-    const revision2 = revision1.replace(
+  it("counts trailing spaces, which can change a string, but not a carriage return", () => {
+    const spaced = revision1.replace(
       "      .finally(() => { this.inFlight = null; });",
       "      .finally(() => { this.inFlight = null; });   ",
     );
-    expect(resolveDiffCommentAnchor(anchor, fileSideLines(revision2))).toMatchObject({ start: 5 });
+    expect(resolveDiffCommentAnchor(anchor, fileSideLines(spaced))).toEqual({
+      status: "outdated",
+    });
+    const crlf = revision1.replaceAll("\n", "\r\n");
+    expect(resolveDiffCommentAnchor(anchor, fileSideLines(crlf))).toMatchObject({ start: 5 });
   });
 
   it("marks the comment outdated when its lines changed", () => {

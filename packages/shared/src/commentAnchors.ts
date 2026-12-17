@@ -18,8 +18,10 @@ export type DiffCommentPlacement =
 
 const splitLines = (text: string): ReadonlyArray<string> => (text === "" ? [] : text.split("\n"));
 
+// Only a carriage return ending the line is ignored; trailing spaces can be part of a string.
+const withoutCarriageReturn = (line: string) => line.replace(/\r$/, "");
 const sameLine = (left: string | undefined, right: string) =>
-  left !== undefined && left.trimEnd() === right.trimEnd();
+  left !== undefined && withoutCarriageReturn(left) === withoutCarriageReturn(right);
 
 const clipFromEnd = (lines: ReadonlyArray<string>, max: number) => {
   const kept: Array<string> = [];
