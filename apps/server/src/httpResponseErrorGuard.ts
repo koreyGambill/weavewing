@@ -55,6 +55,7 @@ export function closeSilentConnections<T extends NodeHttp.Server>(
   timeoutMs = SILENT_CONNECTION_TIMEOUT_MS,
 ): T {
   server.on("connection", (socket) => {
+    // @effect-diagnostics-next-line globalTimers:off -- Runs in Node's connection listener, before Effect sees the request.
     const timer = setTimeout(() => {
       if (socket.bytesRead === 0) socket.destroy();
     }, timeoutMs);
