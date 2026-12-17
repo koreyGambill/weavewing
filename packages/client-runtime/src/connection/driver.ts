@@ -56,6 +56,9 @@ const ROUTE_CHECK_TIMEOUT_MS = 2_500;
 // wait the full probe timeout for a LAN the device has already left. A route
 // that misses it connects over relay, then upgrades with a second reconnect.
 const ROUTE_CHECK_HEAD_START_MS = 500;
+// A relay failure says nothing about the direct path, so after one the
+// preferred direct route still gets a try, cut short if its silence was real.
+const SILENT_ROUTE_ATTEMPT_MS = 5_000;
 
 export class ConnectionDriver extends Context.Service<
   ConnectionDriver,
@@ -88,18 +91,36 @@ export const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")
   const headStart = yield* Effect.forkChild(Effect.sleep(ROUTE_CHECK_HEAD_START_MS));
   const attemptScope = yield* Scope.Scope;
   let transient: ConnectionAttemptError | undefined;
+  let directRetries = false;
   let blocked: ConnectionAttemptError | undefined;
   // Each route gets its own scope so a half-open session closes before the next try.
-  const attempt = Effect.fnUntraced(function* (route: ConnectionRoute) {
+  const attempt = Effect.fnUntraced(function* (route: ConnectionRoute, boundMs?: number) {
     const routeScope = yield* Scope.fork(attemptScope);
-    const result = yield* connectRoute(route).pipe(
-      Scope.provide(routeScope),
+    const connecting = connectRoute(route).pipe(Scope.provide(routeScope));
+    const result = yield* (
+      boundMs === undefined
+        ? connecting
+        : connecting.pipe(
+            Effect.timeoutOrElse({
+              duration: boundMs,
+              orElse: () =>
+                Effect.fail(
+                  new ConnectionTransientError({
+                    reason: "endpoint-unavailable",
+                    detail: `${entry.target.label} did not answer on a silent route.`,
+                  }),
+                ),
+            }),
+          )
+    ).pipe(
       Effect.onExit((exit) => (Exit.isSuccess(exit) ? Effect.void : Scope.close(routeScope, exit))),
       Effect.result,
     );
     if (result._tag === "Failure") {
-      if (result.failure._tag === "ConnectionTransientError") transient ??= result.failure;
-      else blocked ??= result.failure;
+      if (result.failure._tag === "ConnectionTransientError") {
+        transient ??= result.failure;
+        if (route.target._tag !== "TailcatConnectionTarget") directRetries = true;
+      } else blocked ??= result.failure;
     }
     return result;
   });
@@ -126,12 +147,16 @@ export const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")
   });
   const answeredLate = silent.filter((_, position) => late[position] !== "silent");
   const stillSilent = silent.filter((_, position) => late[position] === "silent");
+  let boundedTried = false;
   for (const { route } of [...answeredLate, ...stillSilent]) {
     // A route still silent after its whole check can hold the attempt open far
-    // longer than the check did. Once another route failed in a way that
+    // longer than the check did. Once a direct route failed in a way that
     // retries, the retry reaches it sooner than waiting here would.
-    if (transient !== undefined && stillSilent.some((entry) => entry.route === route)) break;
-    const result = yield* attempt(route);
+    const isSilent = stillSilent.some((entry) => entry.route === route);
+    const bounded = isSilent && transient !== undefined;
+    if (bounded && (directRetries || boundedTried)) break;
+    boundedTried ||= bounded;
+    const result = yield* attempt(route, bounded ? SILENT_ROUTE_ATTEMPT_MS : undefined);
     if (result._tag === "Success") return result.success;
     if (isSameOnEveryRoute(route, result.failure.reason)) return yield* result.failure;
   }
