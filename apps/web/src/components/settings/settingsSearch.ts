@@ -973,6 +973,20 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: ["thread brief handoff compaction context percent threshold refresh upkeep"],
   },
   {
+    id: "chat-replay",
+    title: "Chat replay after compaction",
+    to: "/settings/threads",
+    scope: "environment-defaults",
+    searchTerms: ["handoff compaction recent chat replay history tokens budget context"],
+  },
+  {
+    id: "chat-replay-priority",
+    title: "Chat replay priority",
+    to: "/settings/threads",
+    scope: "environment-defaults",
+    searchTerms: ["handoff compaction replay chronological user messages first experiment"],
+  },
+  {
     id: "thread-title-instructions",
     title: "Thread title instructions",
     to: "/settings/threads",

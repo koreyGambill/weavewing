@@ -18,6 +18,7 @@ import { formatFullTimestamp } from "../../timestampFormat";
 import { useThreadContextSidebarStore } from "../../threadContextSidebarStore";
 import { cn } from "../../lib/utils";
 import { Button } from "../ui/button";
+import { ComposerChatReplay } from "./ComposerChatReplay";
 import { ComposerCompaction } from "./ComposerCompaction";
 import { ComposerLocalArea } from "./ComposerLocalArea";
 import { useComposerLocalArea, useComposerQuickLookAvailable } from "./composerLocalAreaState";
@@ -349,6 +350,7 @@ function ContextTabContent({
         >
           Open thread brief
         </Button>
+        <ComposerChatReplay threadRef={threadRef} settings={settings} />
       </>
     );
   if (usage === null || meter === null)
