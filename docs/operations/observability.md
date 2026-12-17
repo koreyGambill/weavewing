@@ -237,7 +237,7 @@ in `apps/server/src/auth/AuthAttemptBackoff.ts`.
   either limit is refused with 429 (session) or 503 (server) and `Retry-After: 5`, and recorded as a
   `too_many_connections` attempt whose detail names the limit. Browsers see a failed connection and
   retry with the normal reconnect backoff.
-- The server closes a `/ws` socket with code 1001 when its client has sent no frame for 5 minutes,
+- The server closes a `/ws` socket with code 1000 when its client has sent no frame for 5 minutes,
   so a client that vanished without closing its socket does not hold a slot. The constants live in
   `apps/server/src/auth/SessionStore.ts` and `apps/server/src/idleSocket.ts`.
 

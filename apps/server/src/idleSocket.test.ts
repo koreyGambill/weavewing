@@ -36,6 +36,6 @@ it.effect(
       );
       yield* TestClock.adjust(IDLE_SOCKET_TIMEOUT);
       const { reason } = yield* Fiber.join(silent);
-      expect(reason).toMatchObject({ _tag: "SocketCloseError", code: 1001 });
+      expect(reason).toMatchObject({ _tag: "SocketCloseError", code: 1000 });
     }).pipe(Effect.scoped),
 );

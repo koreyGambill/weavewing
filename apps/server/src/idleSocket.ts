@@ -9,7 +9,10 @@ import * as Socket from "effect/socket/Socket";
  */
 export const IDLE_SOCKET_TIMEOUT = Duration.minutes(5);
 
-/** Ends the socket's reads with a going-away close once its client has been silent too long. */
+/**
+ * Ends the socket's reads once its client has been silent too long. The RPC server treats that as
+ * the client leaving and returns normally, so the listener closes the socket with code 1000.
+ */
 export const closeIdleSocket = (socket: Socket.Socket): Socket.Socket =>
   Socket.make({
     reader: Effect.map(socket.reader, (reader) => ({
@@ -20,7 +23,7 @@ export const closeIdleSocket = (socket: Socket.Socket): Socket.Socket =>
           orElse: () =>
             Effect.fail(
               new Socket.SocketError({
-                reason: new Socket.SocketCloseError({ code: 1001, closeReason: "idle" }),
+                reason: new Socket.SocketCloseError({ code: 1000, closeReason: "idle" }),
               }),
             ),
         }),
