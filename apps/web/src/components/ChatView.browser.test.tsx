@@ -194,6 +194,10 @@ it("shows the archived suffix inline and the full history when opened on its own
     `${paneSelector} [data-inline-side-chat-canvas]`,
   )!;
   await vi.waitFor(() => expect(canvas.clientHeight).toBeGreaterThan(0));
+  // Expanded quick looks can rise above the inline chat into the parent conversation.
+  const column = canvas.closest<HTMLElement>("[data-chat-column]")!;
+  expect(getComputedStyle(column).overflowY).toBe("visible");
+  expect(getComputedStyle(column.parentElement!).overflowY).toBe("visible");
   await userEvent.click(pane.getByRole("button", { name: "Open full chat" }));
   await vi.waitFor(() => expect(document.querySelector(paneSelector)).toBeNull());
   await expect.element(page.getByText(prefix, { exact: false })).toBeVisible();

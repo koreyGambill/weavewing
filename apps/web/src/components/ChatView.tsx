@@ -3823,7 +3823,10 @@ export default function ChatView(props: ChatViewProps) {
     !showComposerContextStrip && composerRowItems.some((item) => !item.hidden);
   const conversationColumn = (
     <div
-      className="flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden"
+      className={cn(
+        "flex min-h-0 min-w-0 flex-1 flex-col",
+        inlineSideChat ? "overflow-x-clip" : "overflow-x-hidden",
+      )}
       data-chat-column
       onMouseUp={preventMiddleClickPasteOutsideEditable}
     >
@@ -4700,7 +4703,10 @@ export default function ChatView(props: ChatViewProps) {
   const content = (
     <div
       ref={setWorkspaceLayoutElement}
-      className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden bg-background"
+      className={cn(
+        "relative flex min-h-0 min-w-0 flex-1 bg-background",
+        inlineSideChat ? "overflow-x-clip" : "overflow-hidden",
+      )}
     >
       {embedded ? null : (
         <DeviceSetupDialogHost
