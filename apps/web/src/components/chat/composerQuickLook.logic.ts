@@ -20,19 +20,18 @@ export interface QuickLookHeightBounds {
 }
 
 /**
- * The heights the quick look's content can take: from a couple of rows up to what leaves the chat
- * readable above it. `chatTop` and `chatHeight` measure the chat's own area in its pane, below any
- * header, so a short tile or a tall draft bounds it as the window would. `contentBottom` is where
- * its content ends, which moves up as the draft grows.
+ * The heights the quick look's content can take, up to what leaves the chat's own area readable
+ * above it. No input depends on the content's height, so applying the bounds never moves them,
+ * whether the composer sits at the chat's bottom or flows under the messages.
  */
 export function quickLookHeightBounds(input: {
   readonly chatHeight: number;
-  readonly chatTop: number;
-  readonly contentBottom: number;
   /** The header and grip above the content. */
   readonly chrome: number;
+  /** What sits under the content in the composer stack, such as the draft and its controls. */
+  readonly below: number;
 }): QuickLookHeightBounds {
-  const room = input.contentBottom - input.chrome - input.chatTop - CHAT_RESERVE;
+  const room = input.chatHeight - input.below - input.chrome - CHAT_RESERVE;
   const max = Math.round(Math.min(input.chatHeight * MAX_CHAT_SHARE, room));
   const bounded = Math.max(CRAMPED_MIN_HEIGHT, max);
   return { min: Math.min(QUICK_LOOK_MIN_HEIGHT, bounded), max: bounded };
