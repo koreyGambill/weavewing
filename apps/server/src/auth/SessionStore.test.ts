@@ -103,6 +103,41 @@ const makeDiskSessionStoreLayer = Effect.fn("makeDiskSessionStoreLayer")(functio
 });
 
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("SessionStore.layer", (it) => {
+  it.effect("refuses connections past a session's limit and the server's until one closes", () =>
+    Effect.gen(function* () {
+      const sessions = yield* SessionStore.SessionStore;
+      const connect = (sessionId: SessionStore.IssuedSession["sessionId"]) =>
+        sessions
+          .markConnected(sessionId)
+          .pipe(
+            Effect.as("connected"),
+            Effect.catchTags({
+              SessionConnectionLimitError: (error) => Effect.succeed(error.limit),
+            }),
+          );
+      const fill = Effect.fn("fill")(function* () {
+        const session = yield* sessions.issue({ subject: "browser" });
+        for (let i = 0; i < SessionStore.MAX_CONNECTIONS_PER_SESSION; i++) {
+          expect(yield* connect(session.sessionId)).toBe("connected");
+        }
+        return session.sessionId;
+      });
+
+      const full = yield* fill();
+      expect(yield* connect(full)).toBe("session");
+      yield* sessions.markDisconnected(full);
+      expect(yield* connect(full)).toBe("connected");
+
+      const sessionsToFill =
+        SessionStore.MAX_CONNECTIONS / SessionStore.MAX_CONNECTIONS_PER_SESSION - 1;
+      for (let i = 0; i < sessionsToFill; i++) yield* fill();
+      const phone = yield* sessions.issue({ subject: "phone" });
+      expect(yield* connect(phone.sessionId)).toBe("server");
+      yield* sessions.markDisconnected(full);
+      expect(yield* connect(phone.sessionId)).toBe("connected");
+    }).pipe(Effect.provide(layerSessionStore())),
+  );
+
   it.effect.each(["revoke", "revokeAllExcept", "replace"] as const)(
     "invalidates every connection for a session on %s and leaves other sessions active",
     (operation) =>

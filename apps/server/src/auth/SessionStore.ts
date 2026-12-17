@@ -120,6 +120,29 @@ export class SessionTokenExpiredError extends Schema.TaggedError<SessionTokenExp
   }
 }
 
+/**
+ * Live WebSockets one session may hold. A browser shares one session across its tabs, so this
+ * leaves room for far more tabs than anyone keeps open.
+ */
+export const MAX_CONNECTIONS_PER_SESSION = 64;
+/** Live WebSockets across every session: several browsers, phones and desktops at once. */
+export const MAX_CONNECTIONS = 256;
+
+/** The session, or the server, already holds as many live WebSockets as it may. */
+export class SessionConnectionLimitError extends Schema.TaggedError<SessionConnectionLimitError>()(
+  "SessionConnectionLimitError",
+  {
+    sessionId: AuthSessionId,
+    limit: Schema.Literals(["session", "server"]),
+  },
+) {
+  override get message(): string {
+    return this.limit === "session"
+      ? `This session already has ${MAX_CONNECTIONS_PER_SESSION} open connections.`
+      : `The server already has ${MAX_CONNECTIONS} open connections.`;
+  }
+}
+
 export class UnknownSessionTokenError extends Schema.TaggedError<UnknownSessionTokenError>()(
   "UnknownSessionTokenError",
   {
@@ -463,7 +486,10 @@ export class SessionStore extends Context.Service<
     readonly revokeByProofKey: (
       proofKeyThumbprint: string,
     ) => Effect.Effect<number, SessionCredentialInternalError>;
-    readonly markConnected: (sessionId: AuthSessionId) => Effect.Effect<void, never>;
+    /** Counts a live WebSocket, refusing one past the session's or the server's limit. */
+    readonly markConnected: (
+      sessionId: AuthSessionId,
+    ) => Effect.Effect<void, SessionConnectionLimitError>;
     readonly markDisconnected: (sessionId: AuthSessionId) => Effect.Effect<void, never>;
   }
 >()("weave/auth/SessionStore") {}
@@ -627,25 +653,19 @@ const make = Effect.gen(function* () {
     );
   });
 
-  const markConnected: SessionStore["Service"]["markConnected"] = (sessionId) =>
-    Ref.modify(connectedSessionsRef, (current) => {
-      const next = new Map(current);
-      const wasDisconnected = !next.has(sessionId);
-      next.set(sessionId, (next.get(sessionId) ?? 0) + 1);
-      return [wasDisconnected, next] as const;
-    }).pipe(
-      Effect.flatMap((wasDisconnected) =>
-        wasDisconnected
-          ? DateTime.now.pipe(
-              Effect.flatMap((lastConnectedAt) =>
-                authSessions.setLastConnectedAt({
-                  sessionId,
-                  lastConnectedAt,
-                }),
-              ),
-            )
-          : Effect.void,
-      ),
+  // A failure to record or publish never fails the connection it describes.
+  const publishConnected = (sessionId: AuthSessionId, wasDisconnected: boolean) =>
+    (wasDisconnected
+      ? DateTime.now.pipe(
+          Effect.flatMap((lastConnectedAt) =>
+            authSessions.setLastConnectedAt({
+              sessionId,
+              lastConnectedAt,
+            }),
+          ),
+        )
+      : Effect.void
+    ).pipe(
       Effect.flatMap(() => loadActiveSession(sessionId)),
       Effect.flatMap((session) =>
         Option.isSome(session) ? emitUpsert(session.value) : Effect.void,
@@ -657,6 +677,32 @@ const make = Effect.gen(function* () {
             cause,
           }),
         ),
+      ),
+    );
+
+  const markConnected: SessionStore["Service"]["markConnected"] = (sessionId) =>
+    Ref.modify(
+      connectedSessionsRef,
+      (
+        current,
+      ): readonly [
+        SessionConnectionLimitError["limit"] | "first" | "another",
+        Map<AuthSessionId, number>,
+      ] => {
+        const held = current.get(sessionId) ?? 0;
+        let total = 0;
+        for (const count of current.values()) total += count;
+        if (held >= MAX_CONNECTIONS_PER_SESSION) return ["session", current];
+        if (total >= MAX_CONNECTIONS) return ["server", current];
+        const next = new Map(current);
+        next.set(sessionId, held + 1);
+        return [held === 0 ? "first" : "another", next];
+      },
+    ).pipe(
+      Effect.flatMap((admission) =>
+        admission === "session" || admission === "server"
+          ? Effect.fail(new SessionConnectionLimitError({ sessionId, limit: admission }))
+          : publishConnected(sessionId, admission === "first"),
       ),
       Effect.withSpan("SessionStore.markConnected"),
     );

@@ -305,6 +305,7 @@ import * as VcsDriverRegistry from "./vcs/VcsDriverRegistry.ts";
 import * as VcsProjectConfig from "./vcs/VcsProjectConfig.ts";
 import * as PairingGrantStore from "./auth/PairingGrantStore.ts";
 import * as SessionStore from "./auth/SessionStore.ts";
+import { closeIdleSocket } from "./idleSocket.ts";
 import {
   failEnvironmentAuthInvalid,
   failEnvironmentInternal,
@@ -3927,6 +3928,9 @@ export const layerWsRpc = (
     }),
   );
 
+// Long enough for a client to close a tab or two; a refusal is never permanent.
+const CONNECTION_LIMIT_RETRY_AFTER_SECONDS = 5;
+
 // Default socket-level Defect frames end every pending client request.
 export const WS_RPC_SERVER_OPTIONS = {
   disableTracing: true,
@@ -3997,7 +4001,8 @@ export const layer = Layer.unwrap(
         );
         yield* analytics.recordOwners(readClientOwners(request), "client");
         const reportProfiles = yield* serverBrowser.profileReporter;
-        const rpcWebSocketHttpEffect = yield* Effect.gen(function* () {
+        // Built only once the connection is admitted, so a refused one costs no RPC server.
+        const makeRpcWebSocketHttpEffect = Effect.gen(function* () {
           const { protocol, httpEffect } = yield* RpcServer.makeProtocolWithHttpEffectWebsocket;
           yield* RpcServer.make(ServerWsRpcGroup, WS_RPC_SERVER_OPTIONS).pipe(
             Effect.provideService(
@@ -4096,22 +4101,29 @@ export const layer = Layer.unwrap(
           });
         // The RPC server upgrades the request itself, so the socket is observed and its frames
         // split through the request it reads.
-        const framedRpcWebSocketHttpEffect = rpcWebSocketHttpEffect.pipe(
-          Effect.provideService(
-            HttpServerRequest.HttpServerRequest,
-            Object.create(request, {
-              upgrade: {
-                value: request.upgrade.pipe(
-                  // A request without an upgrade fails here as a parse error, which answers 400.
-                  Effect.tapError((error) =>
-                    recordSocket("upgrade_failed", 400, error.reason._tag),
-                  ),
-                  Effect.map(observeHandshake),
-                  Effect.map((socket) => (splitFrames ? splitLargeSocketFrames(socket) : socket)),
-                ),
-              },
-            }),
-          ),
+        const framedRpcWebSocketHttpEffect = Effect.flatMap(
+          makeRpcWebSocketHttpEffect,
+          (rpcWebSocketHttpEffect) =>
+            rpcWebSocketHttpEffect.pipe(
+              Effect.provideService(
+                HttpServerRequest.HttpServerRequest,
+                Object.create(request, {
+                  upgrade: {
+                    value: request.upgrade.pipe(
+                      // A request without an upgrade fails here as a parse error, which answers 400.
+                      Effect.tapError((error) =>
+                        recordSocket("upgrade_failed", 400, error.reason._tag),
+                      ),
+                      Effect.map(closeIdleSocket),
+                      Effect.map(observeHandshake),
+                      Effect.map((socket) =>
+                        splitFrames ? splitLargeSocketFrames(socket) : socket,
+                      ),
+                    ),
+                  },
+                }),
+              ),
+            ),
         );
         return yield* Effect.acquireUseRelease(
           sessions.markConnected(session.sessionId),
@@ -4127,6 +4139,21 @@ export const layer = Layer.unwrap(
               ),
             ),
           () => sessions.markDisconnected(session.sessionId),
+        ).pipe(
+          Effect.catchTags({
+            // Clients treat a refused upgrade as a dropped connection and retry with backoff.
+            SessionConnectionLimitError: Effect.fnUntraced(function* (error) {
+              const status = error.limit === "session" ? 429 : 503;
+              yield* recordSocket("too_many_connections", status, error.limit);
+              return HttpServerResponse.jsonUnsafe(
+                { code: "too_many_connections", message: error.message },
+                {
+                  status,
+                  headers: { "retry-after": String(CONNECTION_LIMIT_RETRY_AFTER_SECONDS) },
+                },
+              );
+            }),
+          }),
         );
       }).pipe(
         Effect.catchTags({
