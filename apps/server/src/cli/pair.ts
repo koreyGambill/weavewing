@@ -564,6 +564,10 @@ export const pairCommand = Command.make("pair", {
       }
 
       const notes: Array<string> = [];
+      const config = yield* makePairServerConfig({ target, logLevel });
+      const tailcatAddress = Option.getOrUndefined(
+        yield* readRunningTailcatAddress(config.stateDir),
+      );
       let pairingBaseUrl: string;
       if (flags.tailscale) {
         // Serve stays on after this command exits, so refuse before turning it on.
@@ -579,7 +583,7 @@ export const pairCommand = Command.make("pair", {
         notes.push(...resolved.notes);
       } else {
         pairingBaseUrl = resolveDirectPairingBaseUrl(target.state, yield* HostProcess.Platform);
-        if (isLoopbackHost(new URL(pairingBaseUrl).hostname)) {
+        if (isLoopbackHost(new URL(pairingBaseUrl).hostname) && tailcatAddress === undefined) {
           notes.push(
             "This URL is only reachable from this machine. To reach it from your other devices, run `weavewing up`, re-run with --tailscale, or start the server with --tailcat.",
           );
@@ -595,10 +599,6 @@ export const pairCommand = Command.make("pair", {
         }
       }
 
-      const config = yield* makePairServerConfig({ target, logLevel });
-      const tailcatAddress = Option.getOrUndefined(
-        yield* readRunningTailcatAddress(config.stateDir),
-      );
       if (tailcatAddress !== undefined) {
         notes.push(
           "The link also carries this server's tailcat address, so the desktop app can reach it from any network. Share it only with devices you trust: the address lets its holder reach the server's port.",

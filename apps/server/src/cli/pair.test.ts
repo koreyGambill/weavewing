@@ -327,6 +327,7 @@ describe("weave pair", () => {
         const withTailcat = yield* captureStdout(runCli(["pair", "--base-dir", baseDir]));
         assert.match(withTailcat, /Pairing URL: \S+\/pair#token=[A-Z2-9]+&tailcat=tcRunningAddress\n/);
         assert.include(withTailcat, "tailcat address");
+        assert.notInclude(withTailcat, "only reachable from this machine");
       }),
     ).pipe(
       Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
