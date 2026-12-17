@@ -72,6 +72,12 @@ export const DiffCommentAnchor = Schema.Struct({
   lines: Schema.String.check(Schema.isMaxLength(DIFF_COMMENT_LINES_MAX_LENGTH)),
   before: Schema.String.check(Schema.isMaxLength(DIFF_COMMENT_CONTEXT_MAX_LENGTH)),
   after: Schema.String.check(Schema.isMaxLength(DIFF_COMMENT_CONTEXT_MAX_LENGTH)),
+  /**
+   * `agent` when an agent supplied `lines` and nothing read them from the file. They are never a
+   * clipped excerpt, so they place only where every line matches, and are shown as the agent's
+   * quote rather than as the code.
+   */
+  linesFrom: Schema.optional(Schema.Literal("agent")),
 }).check(Schema.makeFilter((anchor) => anchor.end >= anchor.start));
 export type DiffCommentAnchor = typeof DiffCommentAnchor.Type;
 

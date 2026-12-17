@@ -382,6 +382,7 @@ it.effect("keeps a workspace post's lines as the agent gave them and reads no fi
           lines: 'const parts = input.split(",");\nreturn parts;',
           before: "",
           after: "",
+          linesFrom: "agent",
         });
         const miscounted = yield* service
           .post({
@@ -399,14 +400,29 @@ it.effect("keeps a workspace post's lines as the agent gave them and reads no fi
 );
 
 const head = "0123456789abcdef0123456789abcdef01234567";
-/** A git stand-in for a pull request head fetch, recording every command it ran. */
-function pullRequestGit(remotes: string) {
+/**
+ * A git stand-in for a pull request head fetch, recording every command it ran. `failing` names a
+ * command that fails, and `stalled` one that never finishes.
+ */
+function pullRequestGit(
+  remotes: string,
+  options: {
+    readonly file?: string;
+    readonly failing?: string;
+    readonly stalled?: { readonly command: string; readonly started: Deferred.Deferred<void> };
+  } = {},
+) {
   const calls: Array<ReadonlyArray<string>> = [];
   const git = {
     execute: (input: { readonly args: ReadonlyArray<string> }) =>
-      Effect.sync(() => {
+      Effect.suspend(() => {
         calls.push(input.args);
         const [command, flag] = input.args;
+        if (command === options.failing) return Effect.fail(new Error(`${command} failed`));
+        if (command === options.stalled?.command)
+          return Deferred.succeed(options.stalled.started, undefined).pipe(
+            Effect.andThen(Effect.never),
+          );
         const stdout =
           command === "remote"
             ? remotes
@@ -417,9 +433,15 @@ function pullRequestGit(remotes: string) {
                 : command === "cat-file" && flag === "-s"
                   ? "24\n"
                   : command === "cat-file"
-                    ? "line one\nline two at head\nline three\n"
+                    ? (options.file ?? "line one\nline two at head\nline three\n")
                     : "";
-        return { exitCode: 0, stdout, stderr: "", stdoutTruncated: false, stderrTruncated: false };
+        return Effect.succeed({
+          exitCode: 0,
+          stdout,
+          stderr: "",
+          stdoutTruncated: false,
+          stderrTruncated: false,
+        });
       }),
   };
   return { calls, git };
@@ -486,6 +508,30 @@ it.effect(
     );
   },
 );
+
+it.effect("refuses a pull request post whose lines are only the start of a longer line", () => {
+  const long = "a".repeat(8_001);
+  const { git } = pullRequestGit(remotes, { file: `${long}\n` });
+  return withService(
+    { runs: [{ userMessageId: claimedTurn, status: "running" }], git, identities },
+    ({ service, dispatched }) =>
+      Effect.gen(function* () {
+        const refused = yield* service
+          .post({
+            callerThreadId: ownerId,
+            path: "src/a.ts",
+            start: 1,
+            end: 1,
+            lines: long.slice(0, 8_000),
+            text: "x",
+            pullRequest: 412,
+          })
+          .pipe(Effect.flip);
+        assert.include(refused.reason, "longer than 8000 characters");
+        assert.isFalse(dispatched.some((command) => command.type === "comment.agent-post"));
+      }),
+  );
+});
 
 it.effect("refuses a pull request post whose lines differ from the head", () => {
   const { git } = pullRequestGit(remotes);

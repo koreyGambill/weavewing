@@ -103,15 +103,17 @@ export function isDiffCommentFile(
  * Places a diff comment on a revision: on the copy of its lines whose context matches best, with
  * the saved line only breaking ties, so a duplicate at the saved line cannot take a comment whose
  * block moved. A tie on both is outdated rather than a guess. A selection cut short to fit
- * matches on the part it kept.
+ * matches on the part it kept; lines an agent supplied are whole, so they match only in full.
  */
 export function resolveDiffCommentAnchor(
-  anchor: Pick<DiffCommentAnchor, "start" | "end" | "lines" | "before" | "after">,
+  anchor: Pick<DiffCommentAnchor, "start" | "end" | "lines" | "before" | "after" | "linesFrom">,
   lines: ReadonlyArray<DiffSideLine>,
 ): DiffCommentPlacement {
   const count = anchor.end - anchor.start + 1;
   const kept = anchor.lines.split("\n");
-  const clipped = kept.length < count || anchor.lines.length >= DIFF_COMMENT_LINES_MAX_LENGTH;
+  const clipped =
+    anchor.linesFrom !== "agent" &&
+    (kept.length < count || anchor.lines.length >= DIFF_COMMENT_LINES_MAX_LENGTH);
   const byNumber = new Map(lines.map((line) => [line.number, line.text]));
   const matchesAt = (start: number) => {
     for (let offset = 0; offset < count; offset++) {

@@ -134,6 +134,20 @@ describe("resolveDiffCommentAnchor", () => {
     ).toEqual({ status: "placed", start: 2, end: 4 });
   });
 
+  it("places an agent's lines only where every line matches, even at the excerpt limit", () => {
+    const file = fileSideLines(`${"a".repeat(DIFF_COMMENT_LINES_MAX_LENGTH + 1)}\n`);
+    const prefix = { start: 1, end: 1, lines: "a".repeat(DIFF_COMMENT_LINES_MAX_LENGTH) };
+    const context = { before: "", after: "" };
+    expect(resolveDiffCommentAnchor({ ...prefix, ...context }, file)).toEqual({
+      status: "placed",
+      start: 1,
+      end: 1,
+    });
+    expect(resolveDiffCommentAnchor({ ...prefix, ...context, linesFrom: "agent" }, file)).toEqual({
+      status: "outdated",
+    });
+  });
+
   it("follows the context to a moved block rather than a nearer copy without it", () => {
     const lines = [
       { number: 10, text: "other block" },

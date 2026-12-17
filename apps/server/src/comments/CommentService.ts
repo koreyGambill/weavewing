@@ -1,5 +1,6 @@
 import {
   CommandId,
+  DIFF_COMMENT_LINES_MAX_LENGTH,
   MessageId,
   ThreadId,
   commentNumber,
@@ -9,6 +10,7 @@ import {
   type CommentBase,
   type CommentEntry,
   type CommentId,
+  type DiffCommentAnchor,
   type DiffCommentTarget,
   type ModelSelection,
   type OrchestrationV2AppThread,
@@ -1486,7 +1488,12 @@ const make = Effect.gen(function* () {
       // A workspace comment keeps the lines the agent read; the server reads no file for it, and
       // the client shows the comment on code only where these lines match the diff.
       let target: DiffCommentTarget = { type: "workspace", scope: "workspace" };
-      let text = { lines: given.lines.join("\n"), before: "", after: "" };
+      let text: Pick<DiffCommentAnchor, "lines" | "before" | "after" | "linesFrom"> = {
+        lines: given.lines.join("\n"),
+        before: "",
+        after: "",
+        linesFrom: "agent",
+      };
       if (input.pullRequest !== undefined) {
         const link = (thread.pullRequests ?? []).find(
           (candidate) => candidate.number === input.pullRequest,
@@ -1513,9 +1520,15 @@ const make = Effect.gen(function* () {
           return yield* new CommentServiceError({
             reason: `Lines ${input.start} to ${input.end} are not in ${relative} at the pull request's head ${head.slice(0, 7)}, which has ${lines.length} lines.`,
           });
-        if (!sameCommentLines(atHead.lines.split("\n"), given.lines))
+        // Compare the whole range: the stored excerpt may be clipped, and a prefix is not a match.
+        const range = lines.slice(input.start - 1, input.end).map((line) => line.text);
+        if (range.join("\n").length > DIFF_COMMENT_LINES_MAX_LENGTH)
           return yield* new CommentServiceError({
-            reason: `Lines ${input.start} to ${input.end} of ${relative} at the pull request's head ${head.slice(0, 7)} read:\n${atHead.lines}\nPass them exactly as lines.`,
+            reason: `Lines ${input.start} to ${input.end} of ${relative} are longer than ${DIFF_COMMENT_LINES_MAX_LENGTH} characters; comment on fewer lines.`,
+          });
+        if (!sameCommentLines(range, given.lines))
+          return yield* new CommentServiceError({
+            reason: `Lines ${input.start} to ${input.end} of ${relative} at the pull request's head ${head.slice(0, 7)} read:\n${range.join("\n")}\nPass them exactly as lines.`,
           });
         text = atHead;
         target = {
