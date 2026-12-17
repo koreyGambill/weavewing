@@ -311,3 +311,20 @@ describe("selectChatReplay", () => {
     );
   });
 });
+
+it("excludes forwarded messages without origin and partial replies", () => {
+  const senderThreadId = ThreadId.make("thread:sender");
+  const items = [
+    user(1, 0, "Forwarded", { senderThreadId }),
+    user(2, 0, "Linked", {
+      linkedSender: {
+        environmentId: EnvironmentId.make("remote"),
+        threadId: senderThreadId,
+        title: "Sender",
+      },
+    }),
+    assistant(2, 1, "Unfinished", { phase: "partial_answer" }),
+    user(3, 0, "My correction"),
+  ];
+  assert.deepStrictEqual(texts(select(items, 2_000, "user_first")), ["user: My correction"]);
+});

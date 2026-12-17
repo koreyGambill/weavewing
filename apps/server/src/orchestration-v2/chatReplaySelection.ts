@@ -77,6 +77,8 @@ export function isOrdinaryUserPrompt(item: OrchestrationV2TurnItem): boolean {
     item.type === "user_message" &&
     item.createdBy === "user" &&
     (item.origin === undefined || item.origin.kind === "user") &&
+    item.senderThreadId === undefined &&
+    item.linkedSender === undefined &&
     item.scheduledTaskId === undefined &&
     item.delegatedCompletion === undefined &&
     item.workflowScript !== true &&
@@ -90,7 +92,13 @@ function chatCandidate(
 ): Candidate | null {
   if (item.status === "cancelled" || item.status === "failed") return null;
   if (item.type === "assistant_message") {
-    if (item.streaming || item.textOmitted || item.phase === "commentary") return null;
+    if (
+      item.streaming ||
+      item.textOmitted ||
+      item.phase === "commentary" ||
+      item.phase === "partial_answer"
+    )
+      return null;
     if (item.text.trim() === "") return null;
     const message = historicalMessage(item, receivingEnvironmentId);
     return message === null ? null : { message, answersQuestionCard: false };

@@ -44,7 +44,7 @@ const frame = (priority: ChatReplayPriority) => `${OPEN}\n${header(priority)}\n$
 const escapeClose = (text: string) => text.replaceAll(CLOSE, "<\\/weave_chat_replay>");
 
 /** The block a turn carries for a selection, or "" when it kept nothing. */
-export function renderChatReplay(
+function renderChatReplay(
   selection: Pick<ChatReplaySelection, "messages">,
   priority: ChatReplayPriority,
 ): string {
