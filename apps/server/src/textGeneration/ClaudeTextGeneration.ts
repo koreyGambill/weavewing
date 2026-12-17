@@ -1,4 +1,4 @@
-import { resolveSettings } from "@anthropic-ai/claude-agent-sdk";
+import { query, resolveSettings, type Options } from "@anthropic-ai/claude-agent-sdk";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
@@ -42,6 +42,29 @@ import {
 } from "../provider/Drivers/ClaudeHome.ts";
 import { customClaudeApiEndpointHost } from "../provider/Drivers/ClaudeSkills.ts";
 import { readClaudeLaunchArgSettings } from "../orchestration-v2/Adapters/ClaudeAdapterV2.ts";
+
+import { lockDownClaudeQuery } from "../provider/Drivers/claudeToolFreeQuery.ts";
+
+/** A new Claude session that sees only the supplied prompt and returns schema-constrained data. */
+export function makeClaudeToolFreeOptions(input: {
+  readonly cwd: string;
+  readonly model: string;
+  readonly systemPrompt: string;
+  readonly outputSchema: Readonly<Record<string, unknown>>;
+  readonly executable: string;
+  readonly environment?: NodeJS.ProcessEnv;
+}): Options {
+  return lockDownClaudeQuery({
+    cwd: input.cwd,
+    model: input.model,
+    pathToClaudeCodeExecutable: input.executable,
+    systemPrompt: input.systemPrompt,
+    outputFormat: { type: "json_schema", schema: input.outputSchema },
+    ...(input.environment === undefined ? {} : { env: input.environment }),
+    persistSession: false,
+    thinking: { type: "disabled" },
+  });
+}
 
 const CLAUDE_TIMEOUT_MS = 180_000;
 const CLAUDE_NATIVE_SUMMARY_TIMEOUT_MS = 90_000;
@@ -556,7 +579,81 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
     );
   });
 
+  const generateToolFreeText = Effect.fn("ClaudeTextGeneration.generateToolFreeText")(function* (
+    input: Parameters<NonNullable<ProviderTextGeneration["generateToolFreeText"]>>[0],
+  ) {
+    const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "weave-claude-text-" }).pipe(
+      Effect.mapError(
+        (cause) =>
+          new TextGenerationError({
+            operation: "generateToolFreeText",
+            detail: "Could not create an isolated directory for text generation.",
+            cause,
+          }),
+      ),
+    );
+    const catalog = yield* routeModelCatalog(yield* scopedModelCatalog, input.cwd);
+    const model = compileClaudeModelSelection(input.modelSelection, catalog).apiModelId;
+    return yield* Effect.tryPromise({
+      try: async (signal) => {
+        const abortController = new AbortController();
+        const abort = () => abortController.abort();
+        signal.addEventListener("abort", abort, { once: true });
+        try {
+          const session = query({
+            prompt: input.prompt,
+            options: {
+              ...makeClaudeToolFreeOptions({
+                ...input,
+                cwd,
+                model,
+                executable: claudeSettings.binaryPath || "claude",
+                environment: claudeEnvironment,
+              }),
+              abortController,
+            },
+          });
+          try {
+            for await (const message of session) {
+              if (message.type !== "result") continue;
+              if (message.subtype === "success" && !message.is_error) {
+                return message.structured_output;
+              }
+              throw new Error(message.subtype);
+            }
+            throw new Error("Claude returned no result.");
+          } finally {
+            session.close();
+          }
+        } finally {
+          signal.removeEventListener("abort", abort);
+        }
+      },
+      catch: (cause) =>
+        new TextGenerationError({
+          operation: "generateToolFreeText",
+          detail: "Claude could not generate structured text.",
+          cause,
+        }),
+    }).pipe(
+      Effect.timeoutOption(CLAUDE_TIMEOUT_MS),
+      Effect.flatMap(
+        Option.match({
+          onSome: Effect.succeed,
+          onNone: () =>
+            Effect.fail(
+              new TextGenerationError({
+                operation: "generateToolFreeText",
+                detail: "Claude text generation timed out.",
+              }),
+            ),
+        }),
+      ),
+    );
+  }, Effect.scoped);
+
   return {
+    generateToolFreeText,
     ...TextGenerationOperations.fromRunner(
       "ClaudeTextGeneration",
       <S extends Schema.Top>(request: TextGenerationOperations.Request<S>) =>

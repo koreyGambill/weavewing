@@ -1,3 +1,4 @@
+import { lockDownClaudeQuery } from "../../provider/Drivers/claudeToolFreeQuery.ts";
 import * as DocumentText from "../../provider/DocumentText.ts";
 import {
   compactDynamicToolOutput,
@@ -2787,32 +2788,9 @@ export function makeClaudeQueryOptions(input: {
   const withDirectories =
     additionalDirectories.length === 0 ? options : { ...options, additionalDirectories };
   const located = input.cwd === null ? withDirectories : { ...withDirectories, cwd: input.cwd };
-  return input.bareSystemPrompt === undefined ? located : lockedDownAnswerer(located);
-}
-
-/**
- * `tools: []` drops only built-in tools; settings, launch arguments and bypass mode could bring
- * tools or hooks back. So an answerer takes no launch arguments, settings, hooks or MCP servers,
- * runs in `dontAsk` mode and denies every tool call that still reaches `canUseTool`.
- */
-function lockedDownAnswerer(options: ClaudeAgentSdkQueryOptions): ClaudeAgentSdkQueryOptions {
-  const {
-    mcpServers: _mcpServers,
-    hooks: _hooks,
-    extraArgs: _extraArgs,
-    settings: _settings,
-    allowDangerouslySkipPermissions: _allowDangerouslySkipPermissions,
-    ...rest
-  } = options;
-  return {
-    ...rest,
-    permissionMode: "dontAsk",
-    settings: { disableAllHooks: true },
-    settingSources: [],
-    strictMcpConfig: true,
-    disallowedTools: [...(options.disallowedTools ?? []), "mcp__*"],
-    canUseTool: async () => ({ behavior: "deny", message: "Comment answers use no tools." }),
-  };
+  if (input.bareSystemPrompt === undefined) return located;
+  const { sessionId: _sessionId, resume: _resume, ...isolated } = lockDownClaudeQuery(located);
+  return { ...isolated, ...threadIdentity };
 }
 
 /**

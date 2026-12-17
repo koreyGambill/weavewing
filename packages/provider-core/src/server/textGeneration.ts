@@ -128,6 +128,15 @@ export interface MessageSummaryGenerationInput {
 }
 
 export interface ProviderTextGeneration {
+  /** Generate structured data in a fresh session with tools and local instructions disabled. */
+  readonly generateToolFreeText?: (input: {
+    readonly cwd: string;
+    readonly systemPrompt: string;
+    readonly prompt: string;
+    readonly outputSchema: Readonly<Record<string, unknown>>;
+    readonly modelSelection: ModelSelection;
+  }) => Effect.Effect<unknown, TextGenerationError>;
+
   /** Summarize a bounded native conversation in an isolated, non-persistent provider request. */
   readonly generateNativeHandoffSummary?: (input: {
     readonly cwd: string;

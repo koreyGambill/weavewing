@@ -21,8 +21,47 @@ import {
 } from "../provider/ClaudeModelCatalog.testFixtures.ts";
 import * as TextGeneration from "./TextGeneration.ts";
 import { sanitizeThreadTitle } from "@weave/provider-core/server/textGenerationUtils";
-import { makeClaudeTextGeneration } from "./ClaudeTextGeneration.ts";
+import { makeClaudeTextGeneration, makeClaudeToolFreeOptions } from "./ClaudeTextGeneration.ts";
 import { writeFakeCli } from "@weave/provider-testing/fakeCli";
+it("locks the rebuild's isolated Claude query to structured output and zero tools", async () => {
+  const schema = { type: "object" };
+  const options = makeClaudeToolFreeOptions({
+    cwd: "/isolated/rebuild",
+    model: "owner-model",
+    executable: "claude",
+    systemPrompt: "Rebuild comments.",
+    outputSchema: schema,
+  });
+  expect(options).toMatchObject({
+    model: "owner-model",
+    tools: [],
+    pathToClaudeCodeExecutable: "claude",
+    disallowedTools: ["mcp__*"],
+    permissionMode: "dontAsk",
+    strictMcpConfig: true,
+    settingSources: [],
+    settings: { disableAllHooks: true },
+    persistSession: false,
+    outputFormat: { type: "json_schema", schema },
+  });
+  expect(options.mcpServers).toBeUndefined();
+  expect(options.hooks).toBeUndefined();
+  expect(options.extraArgs).toBeUndefined();
+  expect(options.allowDangerouslySkipPermissions).toBeUndefined();
+  expect(
+    await options.canUseTool?.(
+      "Bash",
+      {},
+      {
+        signal: new AbortController().signal,
+        suggestions: [],
+        toolUseID: "tool-1",
+        requestId: "request-1",
+      },
+    ),
+  ).toMatchObject({ behavior: "deny" });
+});
+
 const decodeClaudeSettings = Schema.decodeSync(ClaudeSettings);
 
 const layerClaudeTextGenerationTest = ServerConfig.ServerConfig.layerTest(process.cwd(), {
