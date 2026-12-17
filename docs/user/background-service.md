@@ -55,6 +55,11 @@ A service installed before `WEAVE_LAN` existed keeps listening on the local
 network. `weavewing status` says so, and `weavewing up --no-lan` turns it off. Any
 `WEAVE_HOST` value replaces this setting.
 
+To reach the service from any network without a shared one, run
+`weavewing up --tailcat`, which sets `WEAVE_TAILCAT=true` in `service.env`. The
+service then runs [tailcat](./remote-access.md#tailcat) while it stays on this
+machine's own addresses; `weavewing up --no-tailcat` turns it off.
+
 ## Configure the service environment
 
 Put custom environment variables in `service.env` under the service's Weave home
