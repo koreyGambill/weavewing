@@ -219,9 +219,9 @@ whichever path saved it.
 
 **Chat replay after compaction**, off by default, sets how much recent conversation the next
 ordinary prompt you start after a compaction carries word for word: 2k, 5k, 10k or 20k estimated
-tokens. A message that steers a turn already running is not a new start, so it carries none, and
-neither does `/compact`. On providers with native goal commands, bare `/goal` also leaves the replay
-for your next prompt.
+tokens. Steering an active turn or using `/compact` leaves replay for your next ordinary prompt.
+On providers with native goal controls, all `/goal` commands leave replay for that prompt too.
+
 Set it in Settings → Threads or in a thread's Context → Handoff, which shows about how many turns
 each budget would keep of that thread's chat. The replay holds whole user and assistant messages in
 their original order, keeps a short answer with the question it answers, and is marked as history
