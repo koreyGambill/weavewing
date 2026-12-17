@@ -500,7 +500,8 @@ fails with that reason.
 
 ### Continue a thread on another machine
 
-Open the thread's menu and choose **Continue on another machine**. Pick a linked
+Open the thread menu, the paper-airplane menu or **Location** below the composer.
+Choose **Continue on another machine**. Pick a linked
 machine with write access. The destination opens the user and assistant
 messages in a fresh session in its project for the same repository. The thread
 keeps its provider and model when the destination has that provider set up,

@@ -51,18 +51,23 @@ off **Settings → General → Use last project** to choose a project every time
 When you pick a project that is on more than one machine, the thread starts on
 a connected one if any is connected.
 
-The line under the composer shows where the thread runs: the machine, the project and
-folder, and the branch. To change it before the first message, click the folder, press
-`mod+shift+o`, or choose **Change project or folder…** in the command palette. After
-the first message, the same click or key opens **Change folder**. Search
-by project name or path. The same picker opens from **New thread in…** in the command
-palette. Before you type, it lists projects you have run threads in on the current machine,
-pinned first and then by recency; type to find any other project. Enter accepts the
-highlighted first row.
+After the first message, select the project under the composer to open **Location**.
+A thread outside a project shows its folder name instead. The menu shows the full path
+and offers **Change folder** and the available worktree and Xwing actions. You can
+also open **Location** from the paper-airplane menu. To move the conversation to a linked
+machine, choose [Continue on another machine](remote-access.md#continue-a-thread-on-another-machine)
+from either menu after the turn finishes. **Hand off** prepares a summary.
 
-Choose the machine with the machine button beside the folder under the composer. In the
-picker, **All machines** searches every connected machine, and choosing a project on another
-machine moves the draft to it. **Open folder** and **Clone repo** add a project on the
+Before the first message, click the folder, press `mod+shift+o`, or choose
+**Change project or folder…** in the command palette. After the first message,
+the shortcut opens **Change folder** directly. Search by project name or path.
+The same picker opens from **New thread in…** in the command palette. It lists
+recent projects on the current machine with pinned projects first. Type to find
+other projects and press Enter to accept the highlighted row.
+
+For a new draft, choose the machine with the machine button beside the folder.
+In the picker, **All machines** searches every connected machine. Choosing a project
+on another machine moves the draft to it. **Open folder** and **Clone repo** add a project on the
 selected machine. Adding needs permission to add projects there, and cloning also needs
 source-control write access. With All machines on, they consider every connected machine
 that allows the action and ask which one when more than one does. When none does, the button is unavailable and its tooltip says why.
