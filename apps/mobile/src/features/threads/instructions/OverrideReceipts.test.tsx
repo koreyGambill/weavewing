@@ -18,6 +18,7 @@ const harness = vi.hoisted(() => ({
   canWrite: true,
   /** A refresh is pending, so the cached page has no settled success behind it. */
   refreshing: false,
+  queryError: null as string | null,
   older: null as ThreadRecordActivityPage | null,
   acknowledged: new Set<NotificationId>(),
   legacy: false,
@@ -109,8 +110,8 @@ vi.mock("../../../state/query", () => ({
             : page,
       dataUpdatedAt: atom === null ? 0 : readAt,
       successResult: atom === null || harness.refreshing ? null : { timestamp: readAt },
-      error: null,
-      isPending: false,
+      error: harness.queryError,
+      isPending: harness.refreshing,
       refresh: () => harness.refreshes.push(atom),
     };
   },
@@ -178,6 +179,7 @@ afterEach(() => {
   harness.refuseUndo = false;
   harness.canWrite = true;
   harness.refreshing = false;
+  harness.queryError = null;
   harness.older = null;
   harness.acknowledged.clear();
   harness.legacy = false;
@@ -312,9 +314,11 @@ describe("ThreadOverrideReceipts", () => {
     harness.page = { items: items.slice(0, 24), next: 2 };
     harness.older = { items: items.slice(24), next: null };
     const view = await render();
+    expect(view.container.textContent).toContain("24 changes by agents on this page");
     expect(view.container.textContent).not.toContain("Override 25");
     await act(async () => button(view.container, "Older")?.click());
     expect(view.container.textContent).toContain("Override 25");
+    expect(view.container.textContent).toContain("1 change by an agent on this page");
     harness.refuseUndo = true;
     await act(async () => button(view.container, "Acknowledge")?.click());
     expect(view.container.textContent).toContain("Override 25");
@@ -326,6 +330,16 @@ describe("ThreadOverrideReceipts", () => {
     harness.refuseUndo = false;
     await act(async () => button(view.container, "Acknowledge")?.click());
     expect(view.container.textContent).not.toContain("Override 25");
+    expect(view.container.textContent).toContain("No pending changes on this page");
+    harness.refreshing = true;
+    await view.rerender();
+    expect(view.container.textContent).not.toContain("No pending changes on this page");
+    harness.refreshing = false;
+    harness.queryError = "Unavailable";
+    await view.rerender();
+    expect(view.container.textContent).toContain("Could not load override changes.");
+    expect(view.container.textContent).not.toContain("No pending changes on this page");
+    harness.queryError = null;
     await act(async () => button(view.container, "Newer")?.click());
     expect(view.container.textContent).toContain("24 changes by agents");
     await view.unmount();

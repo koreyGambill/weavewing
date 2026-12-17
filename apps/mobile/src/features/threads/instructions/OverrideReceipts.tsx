@@ -207,6 +207,16 @@ function PendingOverrideReceipts({ threadRef }: { readonly threadRef: ScopedThre
       ? []
       : pendingOverrideReceipts(query.data, threadId, query.dataUpdatedAt);
   const next = query.data?.pendingOnly === true ? query.data.next : null;
+  const paginated = before !== undefined || next !== null;
+  const emptyPage =
+    paginated && receipts.length === 0 && query.data !== null && !query.isPending && !query.error;
+  const count =
+    receipts.length === 1 ? "1 change by an agent" : `${receipts.length} changes by agents`;
+  const summary = emptyPage
+    ? "No pending changes on this page"
+    : receipts.length > 0
+      ? `${count}${paginated ? " on this page" : ""}`
+      : null;
   async function ack(id: NotificationId) {
     if (!canAcknowledge || acknowledging) return;
     setAcknowledging(true);
@@ -226,6 +236,7 @@ function PendingOverrideReceipts({ threadRef }: { readonly threadRef: ScopedThre
       {canRead && (receipts.length > 0 || before !== undefined || next !== null || query.error) ? (
         <ReceiptsBlock
           receipts={receipts}
+          summary={summary}
           threadRef={threadRef}
           undo={undo}
           onHistory={() => setShowHistory(true)}
@@ -246,6 +257,7 @@ function PendingOverrideReceipts({ threadRef }: { readonly threadRef: ScopedThre
 
 function ReceiptsBlock(props: {
   readonly receipts: ReadonlyArray<OverrideReceipt & { readonly notificationId: NotificationId }>;
+  readonly summary: string | null;
   readonly threadRef: ScopedThreadRef;
   readonly undo: ReceiptUndo;
   readonly onHistory: () => void;
@@ -265,7 +277,7 @@ function ReceiptsBlock(props: {
     >
       <View className="flex-row items-center gap-2">
         <Text className="min-w-0 flex-1 font-weave-bold text-sm text-foreground">
-          {`Overrides · ${receipts.length === 1 ? "1 change by an agent" : `${receipts.length} changes by agents`}`}
+          {props.summary === null ? "Overrides" : `Overrides · ${props.summary}`}
         </Text>
         <Button
           label="History"

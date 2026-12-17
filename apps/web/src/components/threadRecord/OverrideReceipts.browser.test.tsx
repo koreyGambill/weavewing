@@ -540,17 +540,19 @@ it("refreshes an older pending page when another session acknowledges its receip
   );
   await using _app = await mountThread(thread, [], true);
   const block = page.getByRole("region", { name: "Override changes by agents" });
-  await expect.element(block.getByText("24 changes by agents")).toBeVisible();
+  await expect.element(block.getByText("24 changes by agents on this page", { exact: true })).toBeVisible();
   await block.getByRole("button", { name: "Older" }).click();
   await expect.element(block.getByText("Override 1", { exact: true }).first()).toBeVisible();
+  await expect.element(block.getByText("1 change by an agent on this page")).toBeVisible();
   const { entry } = activity[24]!;
   const id = overrideNotificationId(entry.threadId, entry.id, entry.revision);
   const notice = inbox.notifications.get(id)!;
   inbox.notifications.set(id, { ...notice, readAt: notice.updatedAt });
   await act(() => inbox.publishInbox());
   await expect.element(block.getByRole("button", { name: "Acknowledge" })).not.toBeInTheDocument();
+  await expect.element(block.getByText("No pending changes on this page")).toBeVisible();
   await block.getByRole("button", { name: "Newer" }).click();
-  await expect.element(block.getByText("24 changes by agents")).toBeVisible();
+  await expect.element(block.getByText("24 changes by agents on this page", { exact: true })).toBeVisible();
 });
 
 it("reads an older History page again after an Undo, but not when another thread's run ends", async () => {

@@ -272,6 +272,16 @@ function PendingOverrideReceipts({ threadRef }: { readonly threadRef: ScopedThre
       ? []
       : pendingOverrideReceipts(query.data, threadId, query.dataUpdatedAt);
   const next = query.data?.pendingOnly === true ? query.data.next : null;
+  const paginated = before !== undefined || next !== null;
+  const emptyPage =
+    paginated && receipts.length === 0 && query.data !== null && !query.isPending && !query.error;
+  const count =
+    receipts.length === 1 ? "1 change by an agent" : `${receipts.length} changes by agents`;
+  const summary = emptyPage
+    ? "No pending changes on this page"
+    : receipts.length > 0
+      ? `${count}${paginated ? " on this page" : ""}`
+      : null;
   async function ack(id: NotificationId) {
     if (!canAcknowledge || acknowledging) return;
     setAcknowledging(true);
@@ -307,11 +317,7 @@ function PendingOverrideReceipts({ threadRef }: { readonly threadRef: ScopedThre
         </ComposerBanner.Icon>
         <ComposerBanner.Content className="flex-wrap items-baseline gap-x-1.5">
           <span className="font-medium leading-7 sm:leading-6">Overrides</span>
-          <span className="text-muted-foreground">
-            {receipts.length === 1
-              ? "1 change by an agent"
-              : `${receipts.length} changes by agents`}
-          </span>
+          {summary !== null ? <span className="text-muted-foreground">{summary}</span> : null}
         </ComposerBanner.Content>
         <ComposerBanner.Actions>
           {before !== undefined ? (
