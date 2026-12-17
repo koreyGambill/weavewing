@@ -205,6 +205,35 @@ describe("keepIdleConnections", () => {
   });
 });
 
+describe("closeSilentConnections", () => {
+  it("closes a connection that never sends a byte and keeps one that made a request", async () => {
+    const server = HttpResponseErrorGuard.closeSilentConnections(
+      HttpResponseErrorGuard.keepIdleConnections(
+        NodeHttp.createServer((_request, response) => response.end("ok")),
+      ),
+      50,
+    );
+    const port = await listen(server);
+    const connect = () =>
+      new Promise<NodeNet.Socket>((resolve) => {
+        const socket = NodeNet.connect(port, "127.0.0.1", () => resolve(socket));
+        sockets.push(socket);
+      });
+
+    // Opened first, so its deadline passes before the silent connection's does.
+    const active = await connect();
+    const answered = new Promise<string>((resolve) =>
+      active.once("data", (data) => resolve(String(data))),
+    );
+    active.write("GET / HTTP/1.1\r\nHost: localhost\r\n\r\n");
+    expect(await answered).toMatch(/^HTTP\/1\.1 200/);
+
+    const silent = await connect();
+    await new Promise<void>((resolve) => silent.once("close", () => resolve()));
+    expect(active.readableEnded || active.destroyed).toBe(false);
+  });
+});
+
 describe("rejectRequestsUntilServing", () => {
   it("rejects early HTTP and upgrades, then hands each off to its serving handler", async () => {
     const writeErrors: unknown[] = [];

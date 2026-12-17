@@ -30,6 +30,7 @@ import * as ServerConfig from "./config.ts";
 import { withUntracedRequests } from "./http.ts";
 import * as ServerHttp from "./http.ts";
 import {
+  closeSilentConnections,
   guardHttpResponseWriteErrors,
   keepIdleConnections,
   rejectRequestsUntilServing,
@@ -353,7 +354,9 @@ const layerHttpServer = Layer.unwrap(
     return NodeHttpServer.layer(
       () => {
         const server = rejectRequestsUntilServing(
-          keepIdleConnections(guardHttpResponseWriteErrors(NodeHttp.createServer())),
+          closeSilentConnections(
+            keepIdleConnections(guardHttpResponseWriteErrors(NodeHttp.createServer())),
+          ),
         );
         if (config.privateNetworkOnly) {
           server.on("connection", (socket) => {

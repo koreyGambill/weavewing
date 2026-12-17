@@ -45,6 +45,25 @@ export function keepIdleConnections<T extends NodeHttp.Server>(server: T): T {
   return server;
 }
 
+// Node times out slow headers and bodies, but never a connection that sends nothing at all. Allow
+// as long for the first byte as Node allows for a whole request head.
+const SILENT_CONNECTION_TIMEOUT_MS = 60_000;
+
+/** Closes a connection that has sent no bytes by the deadline; anything it sends hands it to Node. */
+export function closeSilentConnections<T extends NodeHttp.Server>(
+  server: T,
+  timeoutMs = SILENT_CONNECTION_TIMEOUT_MS,
+): T {
+  server.on("connection", (socket) => {
+    const timer = setTimeout(() => {
+      if (socket.bytesRead === 0) socket.destroy();
+    }, timeoutMs);
+    timer.unref();
+    socket.once("close", () => clearTimeout(timer));
+  });
+  return server;
+}
+
 /**
  * NodeHttpServer listens before serve() attaches its handlers, so requests in
  * between would hang. Its own pre-listen fallback stays silent while any other
