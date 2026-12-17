@@ -206,6 +206,8 @@ const webhookFilters = (filters: ReadonlyArray<ScheduledTaskWebhookFilter> | und
 
 const decodeTask = Schema.decodeUnknownEffect(ScheduledTask);
 const decodeTaskId = Schema.decodeUnknownOption(ScheduledTaskId);
+/** As long as a real webhook token: 32 random bytes in base64url. Never admits on its own. */
+const UNKNOWN_HOOK_TOKEN = "x".repeat(43);
 const decodeScheduleJson = Schema.decodeUnknownEffect(
   Schema.fromJsonString(ScheduledTask.fields.schedule),
 );
@@ -3682,15 +3684,12 @@ export const layer = Layer.effect(
         ),
       );
       const row = rows[0];
-      if (
-        row === undefined ||
-        row.webhook_token === null ||
-        !(yield* constantTimeEquals(token, row.webhook_token).pipe(
-          Effect.provideService(Digest.Digest, digest),
-        ))
-      ) {
-        return Option.none();
-      }
+      const stored = row?.webhook_token ?? null;
+      // A hook with no token is compared against a stand-in, so it costs what a wrong token does.
+      const matches = yield* constantTimeEquals(token, stored ?? UNKNOWN_HOOK_TOKEN).pipe(
+        Effect.provideService(Digest.Digest, digest),
+      );
+      if (row === undefined || stored === null || !matches) return Option.none();
       const task = yield* decodeRow(row);
       yield* Effect.annotateCurrentSpan({ "scheduled_task.id": task.id });
       return task.schedule.type === "webhook" ? Option.some({ row, task }) : Option.none();

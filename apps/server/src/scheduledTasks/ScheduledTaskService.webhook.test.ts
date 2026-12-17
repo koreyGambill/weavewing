@@ -9,6 +9,7 @@ import {
   ScheduledTaskUpsertInput,
   SecretRequestError,
 } from "@weave/contracts";
+import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -170,6 +171,8 @@ const withService = <A, E>(
     readonly sql?: SqlClient.SqlClient;
     readonly workers?: Map<string, Effect.Effect<void>>;
     readonly policy?: ManagedPolicyDocument;
+    /** Called for each digest the service computes. */
+    readonly onDigest?: () => void;
   } = {},
 ) =>
   Effect.gen(function* () {
@@ -250,6 +253,26 @@ const withService = <A, E>(
       }),
       ManagedPolicy.layerTest(options.policy),
       ServerSettings.layerTest(),
+    ).pipe(
+      // Merged last so it replaces the Digest the crypto layer above also provides.
+      (layer) =>
+        options.onDigest === undefined
+          ? layer
+          : Layer.merge(
+              layer,
+              Layer.effect(
+                Digest.Digest,
+                Effect.map(Digest.Digest, (digest) =>
+                  Digest.Digest.of({
+                    ...digest,
+                    digest: (algorithm, data) =>
+                      Effect.sync(() => options.onDigest?.()).pipe(
+                        Effect.andThen(digest.digest(algorithm, data)),
+                      ),
+                  }),
+                ),
+              ).pipe(Layer.provide(NodePlatformCrypto.layerDigest)),
+            ),
     );
     return yield* Effect.gen(function* () {
       const service = yield* ScheduledTaskService.ScheduledTaskService;
@@ -340,6 +363,29 @@ it.effect("answers not found for a wrong token or unknown hook without logging",
     }),
   ),
 );
+
+it.effect("checks an unknown hook's token as it checks a wrong one, and admits neither", () => {
+  let digests = 0;
+  return withService(
+    ({ service }) =>
+      Effect.gen(function* () {
+        const { task } = yield* service.upsert(yield* webhookTaskInput());
+        const { hookId, token } = requestFor(task);
+        const digestsFor = (input: { readonly hookId: string; readonly token: string }) =>
+          Effect.gen(function* () {
+            const before = digests;
+            assert.equal((yield* service.admitWebhook(input))._tag, "not_found");
+            return digests - before;
+          });
+
+        const wrongToken = yield* digestsFor({ hookId, token: "x".repeat(token.length) });
+        const unknownHook = yield* digestsFor({ hookId: `${hookId}-gone`, token });
+        assert.isAbove(wrongToken, 0);
+        assert.equal(unknownHook, wrongToken);
+      }),
+    { onDigest: () => void digests++ },
+  );
+});
 
 it.effect("rotating the token retires the old URL and saving keeps it", () =>
   withService(({ service }) =>
