@@ -26,6 +26,9 @@ const harness = vi.hoisted(() => ({
   insert: vi.fn((_key: string, _content: unknown, _target: unknown) => true),
   setText: vi.fn((_key: string, _text: string) => {}),
   update: vi.fn(async (_input: unknown): Promise<unknown> => undefined),
+  inComposer: new Map<string, "answer" | "discuss">(),
+  addResponse: vi.fn((_ref: unknown, _question: ThreadQuestion) => true),
+  removeResponse: vi.fn((_ref: unknown, _id: string) => {}),
 }));
 
 vi.mock("react-native", () => ({
@@ -48,7 +51,28 @@ vi.mock("@effect/atom-react", async () => {
 vi.mock("../../../components/ui/AppSymbol", () => ({ SymbolView: () => null }));
 vi.mock("../../../components/ui/AppText", () => ({
   AppText: ({ children }: { children: ReactNode }) => <span>{children}</span>,
-  AppTextInput: () => null,
+  AppTextInput: (props: { accessibilityLabel: string }) => (
+    <textarea aria-label={props.accessibilityLabel} />
+  ),
+}));
+vi.mock("../../../components/ui/Menu", () => ({
+  Menu: (props: {
+    accessibilityLabel: string;
+    actions: readonly { id: string; title: string }[];
+    onPressAction: (event: { nativeEvent: { event: string } }) => void;
+  }) => (
+    <div aria-label={props.accessibilityLabel}>
+      {props.actions.map(({ id, title }) => (
+        <button
+          key={id}
+          type="button"
+          onClick={() => props.onPressAction({ nativeEvent: { event: id } })}
+        >
+          {title}
+        </button>
+      ))}
+    </div>
+  ),
 }));
 vi.mock("../../../components/ui/Button", () => ({
   Button: (props: {
@@ -88,11 +112,17 @@ vi.mock("../../../state/thread-questions", () => ({
 }));
 vi.mock("./questionDrafts", () => ({
   holdQuestionDraft: () => () => {},
-  questionDraft: () => ({ pending: () => null, edit: vi.fn(), flush: vi.fn() }),
+  questionDraft: () => ({
+    pending: () => null,
+    edit: vi.fn(),
+    flush: vi.fn(async () => ({ saved: null })),
+  }),
 }));
 vi.mock("./questionComposer", () => ({
-  useQuestionsInComposer: () => new Map(),
+  useQuestionsInComposer: () => new Map(harness.inComposer),
   addQuestionRecordToComposer: vi.fn(),
+  addQuestionResponseToComposer: harness.addResponse,
+  removeQuestionResponseFromComposer: harness.removeResponse,
   removeQuestionRecordFromComposer: vi.fn(),
   syncQuestionRecordsInComposer: vi.fn(),
 }));
@@ -105,7 +135,7 @@ vi.mock("../../../state/use-composer-drafts", () => ({
   setComposerDraftText: harness.setText,
 }));
 
-import { ThreadQuestionCard, type QuestionCardActions } from "./ThreadQuestionCard";
+import { ThreadQuestionCard } from "./ThreadQuestionCard";
 import { ThreadQuestionsSync } from "./ThreadQuestionsSync";
 
 const threadRef = { environmentId: EnvironmentId.make("env"), threadId: ThreadId.make("chat") };
@@ -122,19 +152,22 @@ function setup(input: {
   readonly draftsLoaded?: boolean;
   readonly questionState?: ThreadQuestion["state"];
   readonly snooze?: ThreadQuestion["snooze"];
+  readonly options?: ThreadQuestion["options"];
+  readonly answer?: ThreadQuestion["answer"];
+  readonly inComposer?: boolean;
 }) {
   harness.canAct = input.canAct;
   harness.draftsLoaded = input.draftsLoaded ?? true;
   const question: ThreadQuestion = {
     id: "Q1",
     prompt: "Which cache should we keep?",
-    options: [],
+    options: input.options ?? [],
     recommendedOptionIds: [],
     multiSelect: false,
     state: input.questionState ?? "open",
     createdAt: "2026-01-01T00:00:00.000Z",
     closedAt: null,
-    answer: null,
+    answer: input.answer ?? null,
     answeredBy: null,
     replacedBy: null,
     ...(input.snooze === undefined ? {} : { snooze: input.snooze }),
@@ -146,7 +179,16 @@ function setup(input: {
       : { text: input.draftText, context: { version: 1, records: [reference] } };
   harness.insert.mockClear();
   harness.setText.mockClear();
+  harness.addResponse.mockClear();
+  harness.removeResponse.mockClear();
+  harness.inComposer = new Map(input.inComposer === true ? [["Q1", "answer"]] : []);
 }
+
+const noteOnly = { chosenOptionIds: [], notes: "Only if it is cheap", submittedAt: null };
+const choices: ThreadQuestion["options"] = [
+  { id: "redis", label: "Redis", description: "" },
+  { id: "memory", label: "Memory", description: "" },
+];
 
 async function renderCard(
   composerActionsDisabled = false,
@@ -168,37 +210,13 @@ async function renderCard(
     [...container.querySelectorAll("button")].find((item) => item.textContent === label);
   return {
     button,
+    container,
     text: () => container.textContent ?? "",
     [Symbol.asyncDispose]: () => act(async () => root.unmount()),
   };
 }
 
-it("puts a reference to a question without a note in the composer", async () => {
-  setup({ canAct: true, draftText: null });
-  await using card = await renderCard();
-  const discuss = card.button("Discuss");
-  expect(discuss?.disabled).toBe(false);
-  await act(async () => discuss?.click());
-  expect(harness.insert).toHaveBeenCalledOnce();
-  expect(harness.insert.mock.calls[0]?.[1]).toEqual({
-    text: formatComposerContextReference(reference),
-    context: { version: 1, records: [reference] },
-  });
-});
-
-it("takes the question's reference out of the composer and keeps the words around it", async () => {
-  setup({
-    canAct: true,
-    draftText: `Before ${formatComposerContextReference(reference)} what about memory?`,
-  });
-  await using card = await renderCard();
-  expect(card.button("Discuss")).toBeUndefined();
-  await act(async () => card.button("Stop discussing")?.click());
-  expect(harness.setText).toHaveBeenCalledWith("env:chat", "Before what about memory?");
-  expect(harness.insert).not.toHaveBeenCalled();
-});
-
-it("shows a question snoozed on another device as deferred, with Reopen in place of Not yet", async () => {
+it("shows a question snoozed on another device as deferred, with Reopen in place of Snooze", async () => {
   setup({
     canAct: true,
     draftText: null,
@@ -206,9 +224,9 @@ it("shows a question snoozed on another device as deferred, with Reopen in place
     snooze: { wake: { until: "turns", turns: 5 }, since: "2026-01-02T00:00:00.000Z" },
   });
   await using card = await renderCard();
+  expect(card.text()).toContain("Snoozed for 5 turns");
   expect(card.button("Reopen")?.disabled).toBe(false);
-  expect(card.button("Not yet")).toBeUndefined();
-  expect(card.button("Discuss")?.disabled).toBe(false);
+  expect(card.button("Until I reopen it")).toBeUndefined();
 });
 
 it("tells a screen reader that the agent sees a dismissal when the user next sends", async () => {
@@ -219,19 +237,19 @@ it("tells a screen reader that the agent sees a dismissal when the user next sen
   );
 });
 
-it("keeps Discuss off on a connection that cannot answer questions", async () => {
-  setup({ canAct: false, draftText: null });
+it("keeps Add to message off on a connection that cannot answer questions", async () => {
+  setup({ canAct: false, draftText: null, answer: noteOnly });
   await using card = await renderCard();
-  expect(card.button("Discuss")?.disabled).toBe(true);
+  expect(card.button("Add to message")?.disabled).toBe(true);
 });
 
 it.each([
   { reason: "the queued-message editor is active", draftsLoaded: true, editing: true },
   { reason: "the saved draft is loading", draftsLoaded: false, editing: false },
-])("keeps Discuss off while $reason", async ({ draftsLoaded, editing }) => {
-  setup({ canAct: true, draftText: null, draftsLoaded });
+])("keeps Add to message off while $reason", async ({ draftsLoaded, editing }) => {
+  setup({ canAct: true, draftText: null, draftsLoaded, answer: noteOnly });
   await using card = await renderCard(editing);
-  expect(card.button("Discuss")?.disabled).toBe(true);
+  expect(card.button("Add to message")?.disabled).toBe(true);
 });
 
 it("drops a saved reference to a closed question when the draft loads after its workspace", async () => {
@@ -265,37 +283,104 @@ it("drops a saved reference to a closed question when the draft loads after its 
   }
 });
 
+const framed = (extra: Partial<Parameters<typeof ThreadQuestionCard>[0]> = {}) =>
+  renderCard(false, {
+    renderFrame: (body, footer) => (
+      <>
+        <section data-body>{body}</section>
+        <footer>{footer}</footer>
+      </>
+    ),
+    ...extra,
+  });
+
+it("pins the note and Snooze, Dismiss and Add to message below the question, once each", async () => {
+  setup({ canAct: true, draftText: null });
+  await using card = await framed();
+  const footer = card.container.querySelector("footer");
+  expect(footer?.querySelector('textarea[aria-label="Note for Q1"]')).not.toBeNull();
+  expect(
+    [...(footer?.querySelectorAll("button") ?? [])].map((button) => button.textContent),
+  ).toEqual([
+    "Until I reopen it",
+    "For 5 turns",
+    "For 1 hour",
+    "For 4 hours",
+    "Until tomorrow morning",
+    "Dismiss",
+    "Add to message",
+  ]);
+  expect(card.container.querySelector("[data-body] button")).toBeNull();
+  expect(card.container.querySelector("[data-body] textarea")).toBeNull();
+  expect(card.text()).not.toContain("Discuss");
+  expect(card.text()).not.toContain("Keep open");
+  expect(card.button("Add to message")?.disabled).toBe(true);
+});
+
+it("adds a note-only answer to a choice question as its answer and stays on the question", async () => {
+  setup({ canAct: true, draftText: null, options: choices, answer: noteOnly });
+  await using card = await framed();
+  await act(async () => card.button("Add to message")?.click());
+  expect(harness.addResponse).toHaveBeenCalledOnce();
+  expect(harness.addResponse.mock.calls[0]?.[1]).toMatchObject({ id: "Q1", answer: noteOnly });
+  expect(harness.insert).not.toHaveBeenCalled();
+});
+
+it("turns Add to message into Cancel once added, which only takes the chip out", async () => {
+  setup({
+    canAct: true,
+    draftText: null,
+    options: choices,
+    answer: { chosenOptionIds: ["redis"], notes: "", submittedAt: null },
+    inComposer: true,
+  });
+  await using card = await framed();
+  expect(card.button("Add to message")).toBeUndefined();
+  await act(async () => card.button("Cancel")?.click());
+  expect(harness.removeResponse).toHaveBeenCalledWith(threadRef, "Q1");
+  expect(harness.addResponse).not.toHaveBeenCalled();
+  expect(harness.update).not.toHaveBeenCalled();
+});
+
+it("asks for a question snoozed in the queue to be reopened before it is added", async () => {
+  setup({
+    canAct: true,
+    draftText: null,
+    questionState: "deferred",
+    answer: noteOnly,
+    snooze: { wake: { until: "turns", turns: 5 }, since: "2026-01-02T00:00:00.000Z" },
+  });
+  await using queued = await framed({ addRequiresReopen: true });
+  expect(queued.text()).toContain("Snoozed for 5 turns");
+  expect(queued.button("Reopen")?.disabled).toBe(false);
+  expect(queued.button("Until I reopen it")).toBeUndefined();
+  expect(queued.button("Add to message")?.disabled).toBe(true);
+});
+
+it("adds an answer to a deferred question opened directly", async () => {
+  setup({ canAct: true, draftText: null, questionState: "deferred", answer: noteOnly });
+  await using card = await framed();
+  expect(card.button("Add to message")?.disabled).toBe(false);
+});
+
 it.each([
-  { outcome: "takes", result: AsyncResult.success(undefined), setAside: 1 },
+  { outcome: "takes", result: AsyncResult.success(undefined), unstaged: 1 },
   {
     outcome: "refuses",
     result: AsyncResult.failure(Cause.fail(new Error("offline"))),
-    setAside: 0,
+    unstaged: 0,
   },
-])("lets a frame defer the question, moving on only when the server $outcome it", async (input) => {
-  setup({ canAct: true, draftText: null });
-  harness.update.mockReset();
-  harness.update.mockResolvedValue(input.result);
-  const onSetAside = vi.fn();
-  let actions: QuestionCardActions | undefined;
-  await using card = await renderCard(false, {
-    onSetAside,
-    renderFrame: (body, next) => {
-      actions = next;
-      return <section>{body}</section>;
-    },
-  });
-  expect(card.button("Dismiss")).toBeDefined();
-  expect(card.button("Answer")).toBeUndefined();
-  expect(actions?.canAnswer).toBe(false);
-  expect(actions?.canDefer).toBe(true);
-  let deferred: boolean | undefined;
-  await act(async () => {
-    deferred = await actions?.defer();
-  });
-  expect(deferred).toBe(input.setAside === 1);
-  expect(harness.update.mock.calls[0]?.[0]).toMatchObject({
-    input: { id: "Q1", state: "deferred" },
-  });
-  expect(onSetAside).toHaveBeenCalledTimes(input.setAside);
-});
+])(
+  "snoozes with the wake picked, taking its chip out only when the server $outcome it",
+  async (input) => {
+    setup({ canAct: true, draftText: null });
+    harness.update.mockReset();
+    harness.update.mockResolvedValue(input.result);
+    await using card = await framed();
+    await act(async () => card.button("For 5 turns")?.click());
+    expect(harness.update.mock.calls[0]?.[0]).toMatchObject({
+      input: { id: "Q1", state: "deferred", snooze: { wake: { until: "turns", turns: 5 } } },
+    });
+    expect(harness.removeResponse).toHaveBeenCalledTimes(input.unstaged);
+  },
+);

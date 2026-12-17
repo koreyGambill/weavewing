@@ -33,7 +33,11 @@ import { useVisibleSecondClock } from "./use-visible-second-clock";
 import { SubagentStopButton } from "./SubagentStopButton";
 import { ThreadWorkflowGroup } from "./ThreadWorkflowGroup";
 import { ScreenContent } from "../../components/ui/ScreenContent";
-import { subagentThreadTarget, threadAgentRows } from "./threadAgentsPresentation";
+import {
+  splitWorkingAgents,
+  subagentThreadTarget,
+  threadAgentRows,
+} from "./threadAgentsPresentation";
 
 import { useOpenThreadInspector } from "./thread-inspector-navigation";
 
@@ -115,6 +119,52 @@ export function ThreadAgentsSheet({ route }: StaticScreenProps<AgentsTarget>) {
     );
   };
 
+  const sections = splitWorkingAgents(subagents, linkedAgents);
+  const renderSubagent = (subagent: OrchestrationV2Subagent) => {
+    const group = workflowGroups.get(subagent.id);
+    return group === undefined ? (
+      <View key={subagent.id} className="border-b border-border">
+        <AgentRow
+          subagent={subagent}
+          environmentId={target.environmentId}
+          tickSeconds={liveCount > 0}
+          onOpen={openChildThread}
+        />
+      </View>
+    ) : (
+      <ThreadWorkflowGroup
+        key={subagent.id}
+        environmentId={target.environmentId}
+        subagent={subagent}
+        group={group}
+        onOpen={(threadId) => openChildThread({ environmentId: target.environmentId, threadId })}
+      />
+    );
+  };
+  const renderLinked = (thread: (typeof linkedAgents)[number]) => (
+    <Pressable
+      key={scopedThreadKey(thread.environmentId, thread.id)}
+      accessibilityRole="link"
+      accessibilityHint="Opens this agent's thread"
+      onPress={() => openChildThread({ environmentId: thread.environmentId, threadId: thread.id })}
+      className="flex-row items-center gap-3 border-b border-border py-3.5 active:opacity-70"
+    >
+      <SymbolView name="person.2" size={18} tintColorClassName="accent-icon-muted" />
+      <View className="min-w-0 flex-1 gap-0.5">
+        <Text>{thread.title}</Text>
+        <Text className="text-xs text-foreground-muted">
+          {[
+            threadRuntimeIsActive(thread.runtime) ? "Working" : null,
+            presentationById.get(thread.environmentId)?.entry.target.label,
+          ]
+            .filter(Boolean)
+            .join(" · ")}
+        </Text>
+      </View>
+      <SymbolView name="chevron.right" size={12} tintColorClassName="accent-icon-muted" />
+    </Pressable>
+  );
+
   const content = (
     <ScrollView
       nestedScrollEnabled
@@ -129,55 +179,23 @@ export function ThreadAgentsSheet({ route }: StaticScreenProps<AgentsTarget>) {
           No agents in this turn.
         </Text>
       ) : (
-        subagents.map((subagent) => {
-          const group = workflowGroups.get(subagent.id);
-          return group === undefined ? (
-            <View key={subagent.id} className="border-b border-border">
-              <AgentRow
-                subagent={subagent}
-                environmentId={target.environmentId}
-                tickSeconds={liveCount > 0}
-                onOpen={openChildThread}
-              />
+        (["working", "earlier"] as const).map((section) => {
+          const rows = sections[section];
+          if (rows.subagents.length === 0 && rows.linked.length === 0) return null;
+          return (
+            <View key={section}>
+              <Text
+                accessibilityRole="header"
+                className="pb-1 pt-4 font-weave-bold text-xs text-foreground-muted"
+              >
+                {section === "working" ? "Working" : "Earlier"}
+              </Text>
+              {rows.subagents.map(renderSubagent)}
+              {rows.linked.map(renderLinked)}
             </View>
-          ) : (
-            <ThreadWorkflowGroup
-              key={subagent.id}
-              environmentId={target.environmentId}
-              subagent={subagent}
-              group={group}
-              onOpen={(threadId) =>
-                openChildThread({ environmentId: target.environmentId, threadId })
-              }
-            />
           );
         })
       )}
-      {linkedAgents.map((thread) => (
-        <Pressable
-          key={scopedThreadKey(thread.environmentId, thread.id)}
-          accessibilityRole="link"
-          accessibilityHint="Opens this agent's thread"
-          onPress={() =>
-            openChildThread({ environmentId: thread.environmentId, threadId: thread.id })
-          }
-          className="flex-row items-center gap-3 border-b border-border py-3.5 active:opacity-70"
-        >
-          <SymbolView name="person.2" size={18} tintColorClassName="accent-icon-muted" />
-          <View className="min-w-0 flex-1 gap-0.5">
-            <Text>{thread.title}</Text>
-            <Text className="text-xs text-foreground-muted">
-              {[
-                threadRuntimeIsActive(thread.runtime) ? "Working" : null,
-                presentationById.get(thread.environmentId)?.entry.target.label,
-              ]
-                .filter(Boolean)
-                .join(" · ")}
-            </Text>
-          </View>
-          <SymbolView name="chevron.right" size={12} tintColorClassName="accent-icon-muted" />
-        </Pressable>
-      ))}
     </ScrollView>
   );
 

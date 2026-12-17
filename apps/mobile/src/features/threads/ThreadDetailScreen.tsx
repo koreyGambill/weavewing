@@ -2085,8 +2085,6 @@ function ThreadDetailBody(
                             startQuestionId={questionId}
                             onSend={sendQuestionAnswers}
                             onSent={controls.onDone}
-                            onShowOthers={controls.onBack}
-                            back={{ label: controls.backLabel, onPress: controls.onBack }}
                           />
                         )}
                         questionHistory={
@@ -2320,6 +2318,9 @@ function ThreadDetailBody(
                     <>
                       <ThreadComposer
                         isDraft={Boolean(props.draftMode)}
+                        {...(props.draftMode || props.onOpenQuestion === undefined
+                          ? {}
+                          : { onOpenQuestion: props.onOpenQuestion })}
                         canOperateThread={props.canOperateThread}
                         reportedModelSelection={reportedModelSelection}
                         contextThreadRef={props.selectedThreadDetailRef}

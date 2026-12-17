@@ -36,7 +36,7 @@ export function DesignGroupCard(props: {
   readonly questions: ReadonlyArray<ThreadQuestion>;
   readonly workspaceRoot: string | null;
   readonly composerActionsDisabled: boolean;
-  /** Runs once answers or a discussion are in the composer, such as to close a sheet. */
+  /** Runs once Answer all put the group's answers in the composer, such as to close a sheet. */
   readonly onAddedToComposer?: () => void;
 }) {
   const { threadRef, group, questions } = props;
@@ -135,9 +135,6 @@ export function DesignGroupCard(props: {
           questionId={current.id}
           workspaceRoot={props.workspaceRoot}
           composerActionsDisabled={props.composerActionsDisabled}
-          {...(props.onAddedToComposer === undefined
-            ? {}
-            : { onAddedToComposer: props.onAddedToComposer })}
         />
       )}
       {waiting ? (
