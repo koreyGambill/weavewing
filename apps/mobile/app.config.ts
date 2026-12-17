@@ -316,8 +316,9 @@ const config: ExpoConfig = {
       NSPhotoLibraryAddUsageDescription: "Allow Weavewing to save images to your photo library.",
       // System picture in picture needs background audio to start and survive outside the app.
       UIBackgroundModes: ["audio"],
-      // tailcat routes encrypt traffic with WireGuard and Noise, which no exemption covers.
-      ITSAppUsesNonExemptEncryption: true,
+      // tailcat's WireGuard uses only standard algorithms, and the app is not offered in France, so
+      // App Store Connect's encryption questions need no documents and the declaration stays false.
+      ITSAppUsesNonExemptEncryption: false,
       // Capture builds disable multitasking because iPadOS otherwise ignores orientation requests.
       ...(process.env.WEAVE_SHOWCASE_CAPTURE_BUILD === "1"
         ? {
