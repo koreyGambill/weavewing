@@ -4,8 +4,9 @@ Connect a phone, browser, or another desktop app to Weavewing running on a diffe
 machine. That machine must stay running and reachable while you work.
 
 Weavewing pairs directly: over your local network or Tailscale
-([Pair over a LAN or private network](#pair-over-a-lan-or-private-network)), or over
-[SSH](#desktop-managed-ssh).
+([Pair over a LAN or private network](#pair-over-a-lan-or-private-network)), over
+[SSH](#desktop-managed-ssh), or, from the desktop app, through
+[tailcat](#tailcat) when the two machines share no network.
 
 ## Pair over a LAN or private network
 
@@ -176,6 +177,33 @@ tailscale serve --https=443 --set-path=/ off
 
 If that port is already in use, choose another with
 `--tailscale-serve-port`. See `weavewing pair --help` for other pairing options.
+
+### Tailcat
+
+[tailcat](https://github.com/tailscale/tailcat) carries connections over
+Tailscale's relays, upgrading to a direct path when it can, with no tailnet and
+no account. Use it when a desktop app has to reach a machine from any network.
+Both machines need tailcat installed (`brew install tailcat`). Tailcat is a
+fallback: a machine's LAN, Tailscale, and SSH routes are still tried first.
+
+On a desktop host, enable **Tailcat** in **Settings → Privacy**. The app
+restarts, and the row shows whether tailcat is running or missing. The host does
+not need **Allow remote devices**. For a command-line host, run
+`weavewing serve --tailcat`, or `weavewing up --tailcat` for the background
+service. If tailcat is not on the server's `PATH`, pass `--tailcat-path`.
+
+While tailcat runs, new pairing links and QR codes include the host's tailcat
+address, and `weavewing pair` adds it to the link it prints. A desktop app that
+pairs with such a link connects through tailcat when it cannot reach the link's
+address. A desktop app already paired over another route learns the tailcat
+route the next time it connects, and uses it when the other routes fail. The
+address stays the same across restarts.
+
+The tailcat address works like a key to the host's port: anyone who has it can
+reach the server, although they still need a pairing code or a signed-in
+session. Share links that carry it only with devices you trust. To change the
+address, stop the server and delete its tailcat key, such as
+`~/.weave/userdata/tailcat/server.private.json`. The phone and browser apps can't use tailcat routes yet.
 
 ### Pair from your tailnet without copying codes
 

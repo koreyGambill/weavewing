@@ -58,12 +58,47 @@ headless machines. It listens on every IPv4 interface and closes each
 connection unless both addresses of the direct peer are loopback, private, or
 tailnet IPv4. That keeps a VPS's public address closed, including a cloud VM
 whose public address is NATed to a private interface. It is not a firewall:
-Tailscale Serve reaches the server over loopback by design, and a
+Tailscale Serve and tailcat reach the server over loopback by design, and a
 proxy that rewrites the source address looks private. One listener per address would
 miss a DHCP change, and the wildcard keeps the reported addresses current.
 
 Pull request routing trust covers the whole route list. Adding or changing a route
 revokes it; reordering does not, because the same addresses remain trusted.
+
+## Tailcat is a route that arrives over loopback
+
+[`Tailcat`](../../apps/server/src/tailcat/Tailcat.ts) runs `tailcat serve` for
+the server's lifetime. tailcat accepts WireGuard peers that hold the server's
+tailcat address and dials the server on loopback, so a loopback-only server
+works and the bind address never widens. The address is a bearer secret: it
+reaches the server only through config sent to sessions with `access:write`
+and the fragment of a pairing link, and it is never logged. tailcat's own
+output repeats it, so the server never reads tailcat's stderr. The key lives in
+the server's state directory with a region fixed at creation, so the address,
+and every saved route to it, survives restarts. tailcat serves port 80 mapped
+to whatever port the server bound, so a route does not depend on the port.
+
+Every tailcat connection looks local to the server: the peer is loopback and
+tailcat adds no forwarded header. Nothing grants access on that basis, since
+every route still needs a pairing code or a session. Two checks do key on it.
+Per-address sign-in backoff
+([`AuthAttemptBackoff`](../../apps/server/src/auth/AuthAttemptBackoff.ts)) treats
+such a peer as this machine and never counts it, and a policy that removes
+remote clients keeps startup-link sessions whose recorded address is loopback.
+A server whose managed policy disallows remote clients refuses to start with
+tailcat on.
+
+A client reaches a tailcat route through `TailcatForwarder`. The desktop main
+process runs `tailcat forward` for the renderer and reads the loopback listener
+it prints, and the connection then makes the usual descriptor check and
+bearer authorization against that listener. The forward is held by the
+connection's scope, and main also closes every forward when the window reloads
+or closes, whose finalizers never run, and when the app quits. Pairing over a
+link whose host is loopback goes only through tailcat, because that loopback
+address names the host's machine and would reach this one. Clients that cannot
+run tailcat report the route as unsupported; unlike other unsupported
+failures, that one does not end the route walk, and those clients learn no
+tailcat routes.
 
 ## Peer links
 
