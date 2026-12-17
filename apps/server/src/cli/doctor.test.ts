@@ -148,7 +148,8 @@ it.effect("warns how long reclaiming can take and reports each step with its ela
             inspect: () =>
               Effect.succeed({
                 databaseBytes: 12.8 * 1024 ** 3,
-                reclaimableBytes: 0,
+                // No live pages, so the free-space check passes whatever this machine's disk holds.
+                reclaimableBytes: 12.8 * 1024 ** 3,
                 incrementalVacuumEnabled: false,
                 legacyDatabaseBytes: null,
               }),
