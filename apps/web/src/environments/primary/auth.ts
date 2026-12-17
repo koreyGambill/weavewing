@@ -129,7 +129,8 @@ type ServerAuthGateState =
   | { status: "authenticated" }
   | {
       status: "requires-auth";
-      auth: AuthSessionState["auth"];
+      /** Null when the server held off the session probe, so its pairing methods are unknown. */
+      auth: AuthSessionState["auth"] | null;
       errorMessage?: string;
     };
 
@@ -318,8 +319,29 @@ function isTransportError(error: unknown): boolean {
   return HttpClientError.isHttpClientError(error) && error.reason._tag === "TransportError";
 }
 
+/**
+ * The session probe, or signed out when the server is holding off rejected remote credentials.
+ * A valid pairing credential still passes then, so the browser must go on to pair.
+ */
+async function probeSessionBeforePairing(): Promise<
+  AuthSessionState | { readonly authenticated: false; readonly auth: null }
+> {
+  try {
+    return await fetchSessionState();
+  } catch (error) {
+    if (
+      isPrimaryEnvironmentRequestError(error) &&
+      isEnvironmentHttpCommonError(error.cause) &&
+      error.cause._tag === "EnvironmentTooManyAttemptsError"
+    ) {
+      return { authenticated: false, auth: null };
+    }
+    throw error;
+  }
+}
+
 async function bootstrapServerAuth(urlCredential: string | null): Promise<ServerAuthGateState> {
-  const currentSession = await fetchSessionState();
+  const currentSession = await probeSessionBeforePairing();
   if (currentSession.authenticated && !urlCredential) {
     return { status: "authenticated" };
   }
@@ -370,7 +392,7 @@ export async function resolveInitialServerAuthGateState(): Promise<ServerAuthGat
     explicitPairingRequested = true;
   }
   if (explicitPairingRequested) {
-    const currentSession = await fetchSessionState();
+    const currentSession = await probeSessionBeforePairing();
     return { status: "requires-auth", auth: currentSession.auth };
   }
 
