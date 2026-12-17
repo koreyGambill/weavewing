@@ -35,7 +35,8 @@ const isMissingBinary = (cause: unknown) =>
 export class DesktopTailcatForwards extends Context.Service<
   DesktopTailcatForwards,
   {
-    readonly open: (address: string) => Effect.Effect<DesktopTailcatForwardResult>;
+    /** `owner` is the id of the renderer's web contents; its reload or exit closes the forward. */
+    readonly open: (address: string, owner: number) => Effect.Effect<DesktopTailcatForwardResult>;
     readonly close: (id: string) => Effect.Effect<void>;
   }
 >()("@weave/desktop/tailcat/DesktopTailcatForwards") {}
@@ -48,17 +49,24 @@ export const make = Effect.fn("DesktopTailcatForwards.make")(function* (binary: 
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const electronWindow = yield* ElectronWindow.ElectronWindow;
   const layerScope = yield* Effect.scope;
-  const forwards = yield* Ref.make(new Map<string, Scope.Closeable>());
+  const forwards = yield* Ref.make(
+    new Map<string, { readonly scope: Scope.Closeable; readonly owner: number }>(),
+  );
   let nextId = 0;
   let watched: Electron.WebContents | null = null;
 
-  const closeAll = Effect.gen(function* () {
-    const open = yield* Ref.getAndSet(forwards, new Map());
-    yield* Effect.forEach(open.values(), (scope) => Scope.close(scope, Exit.void), {
-      discard: true,
+  const closeWhere = Effect.fn("DesktopTailcatForwards.closeWhere")(function* (
+    matches: (owner: number) => boolean,
+  ) {
+    const closing = yield* Ref.modify(forwards, (current) => {
+      const kept = new Map(current);
+      const gone = [...current].filter(([, forward]) => matches(forward.owner));
+      for (const [id] of gone) kept.delete(id);
+      return [gone.map(([, forward]) => forward.scope), kept] as const;
     });
+    yield* Effect.forEach(closing, (scope) => Scope.close(scope, Exit.void), { discard: true });
   });
-  yield* Effect.addFinalizer(() => closeAll);
+  yield* Effect.addFinalizer(() => closeWhere(() => true));
 
   const runFork = Effect.runForkWith(yield* Effect.context<never>());
   const watchRenderer = Effect.gen(function* () {
@@ -67,19 +75,21 @@ export const make = Effect.fn("DesktopTailcatForwards.make")(function* (binary: 
     const webContents = window.value.webContents;
     if (watched === webContents) return;
     watched = webContents;
+    const owner = webContents.id;
+    const closeOwned = closeWhere((forwardOwner) => forwardOwner === owner);
     const onNavigation = (
       event: Electron.Event<Electron.WebContentsDidStartNavigationEventParams>,
     ) => {
-      if (event.isMainFrame && !event.isSameDocument) runFork(closeAll);
+      if (event.isMainFrame && !event.isSameDocument) runFork(closeOwned);
     };
-    const onGone = () => runFork(closeAll);
+    const onGone = () => runFork(closeOwned);
     webContents.on("did-start-navigation", onNavigation);
     webContents.on("render-process-gone", onGone);
     webContents.once("destroyed", () => {
       webContents.removeListener("did-start-navigation", onNavigation);
       webContents.removeListener("render-process-gone", onGone);
       if (watched === webContents) watched = null;
-      runFork(closeAll);
+      runFork(closeOwned);
     });
   });
 
@@ -112,11 +122,24 @@ export const make = Effect.fn("DesktopTailcatForwards.make")(function* (binary: 
     );
   });
 
-  const open = Effect.fn("DesktopTailcatForwards.open")(function* (address: string) {
+  const open = Effect.fn("DesktopTailcatForwards.open")(function* (address: string, owner: number) {
     yield* watchRenderer;
     const scope = yield* Scope.fork(layerScope);
+    // Registered before tailcat reports its listener, so a reload while it starts closes it too.
+    const id = `tailcat-${++nextId}`;
+    yield* Ref.update(forwards, (current) => new Map(current).set(id, { scope, owner }));
     const exit = yield* Effect.exit(start(address, scope));
+    const stillOpen = (yield* Ref.get(forwards)).has(id);
+    if (Exit.isSuccess(exit) && !stillOpen) {
+      yield* Scope.close(scope, Exit.void);
+      return { type: "failed", reason: "failed" } as const;
+    }
     if (Exit.isFailure(exit)) {
+      yield* Ref.update(forwards, (current) => {
+        const next = new Map(current);
+        next.delete(id);
+        return next;
+      });
       yield* Scope.close(scope, Exit.void);
       const missing = exit.cause.reasons.some(
         (reason) => reason._tag === "Fail" && isMissingBinary(reason.error),
@@ -127,8 +150,6 @@ export const make = Effect.fn("DesktopTailcatForwards.make")(function* (binary: 
       });
       return { type: "failed", reason: missing ? "not-installed" : "failed" } as const;
     }
-    const id = `tailcat-${++nextId}`;
-    yield* Ref.update(forwards, (current) => new Map(current).set(id, scope));
     return { type: "opened", id, httpBaseUrl: exit.value } as const;
   });
 
@@ -137,7 +158,7 @@ export const make = Effect.fn("DesktopTailcatForwards.make")(function* (binary: 
       const next = new Map(current);
       const found = next.get(id);
       next.delete(id);
-      return [found, next] as const;
+      return [found?.scope, next] as const;
     });
     if (scope !== undefined) yield* Scope.close(scope, Exit.void);
   });

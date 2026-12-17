@@ -13,9 +13,10 @@ export const openTailcatForward = DesktopIpc.makeIpcMethod({
   channel: IpcChannels.OPEN_TAILCAT_FORWARD_CHANNEL,
   payload: DesktopTailcatForwardInputSchema,
   result: DesktopTailcatForwardResultSchema,
-  handler: Effect.fn("desktop.ipc.tailcatForward.open")(function* ({ address }) {
+  handler: Effect.fn("desktop.ipc.tailcatForward.open")(function* ({ address }, event) {
     const forwards = yield* DesktopTailcatForwards.DesktopTailcatForwards;
-    return yield* forwards.open(address);
+    // Trusted senders are the app window, so its web contents own the forward.
+    return yield* forwards.open(address, event?.sender.id ?? -1);
   }),
 });
 

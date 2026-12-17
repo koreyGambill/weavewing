@@ -1,7 +1,13 @@
+// @effect-diagnostics nodeBuiltinImport:off - drives real processes, a FIFO and a renderer stand-in.
+import * as NodeChildProcess from "node:child_process";
+import * as NodeEvents from "node:events";
+import * as NodeFSP from "node:fs/promises";
+
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -53,8 +59,8 @@ describe("DesktopTailcatForwards", () => {
         ),
       );
 
-      const first = yield* forwards.open("tcFirst");
-      const second = yield* forwards.open("tcSecond");
+      const first = yield* forwards.open("tcFirst", 1);
+      const second = yield* forwards.open("tcSecond", 1);
       expect(first).toMatchObject({ type: "opened", httpBaseUrl: "http://127.0.0.1:5555/" });
       const pids = (yield* fs.readFileString(path.join(dir, "forwards.log")))
         .trim()
@@ -83,10 +89,56 @@ describe("DesktopTailcatForwards", () => {
           Layer.mock(ElectronWindow.ElectronWindow, { currentMainOrFirst: Effect.succeedNone }),
         ),
       );
-      expect(yield* forwards.open("tcAddress")).toEqual({
+      expect(yield* forwards.open("tcAddress", 1)).toEqual({
         type: "failed",
         reason: "not-installed",
       });
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.live("closes a forward whose window reloads while tailcat is still starting", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const dir = yield* fs.makeTempDirectoryScoped({ prefix: "tailcat-forward-reload-" });
+      const started = path.join(dir, "started");
+      const stopped = path.join(dir, "stopped");
+      NodeChildProcess.execFileSync("mkfifo", [started, stopped]);
+      // Reports that it runs, never announces its listener, and reports the signal that stops it.
+      const binary = path.join(dir, "tailcat");
+      yield* fs.writeFileString(
+        binary,
+        [
+          "#!/bin/sh",
+          `trap 'kill $!; echo stopped > "${stopped}"; exit 0' TERM`,
+          `echo $$ > "${started}"`,
+          "sleep 1000 &",
+          "wait",
+          "",
+        ].join("\n"),
+      );
+      yield* fs.chmod(binary, 0o755);
+      const webContents = Object.assign(new NodeEvents.EventEmitter(), {
+        id: 7,
+        isDestroyed: () => false,
+      });
+      const forwards = yield* DesktopTailcatForwards.make(binary).pipe(
+        Effect.provide(
+          Layer.mock(ElectronWindow.ElectronWindow, {
+            currentMainOrFirst: Effect.succeedSome({ webContents } as never),
+          }),
+        ),
+      );
+
+      const opening = yield* forwards.open("tcAddress", 7).pipe(Effect.forkScoped);
+      yield* Effect.promise(() => NodeFSP.readFile(started, "utf8"));
+      const stopSignal = yield* Effect.promise(() => NodeFSP.readFile(stopped, "utf8")).pipe(
+        Effect.forkScoped,
+      );
+      webContents.emit("did-start-navigation", { isMainFrame: true, isSameDocument: false });
+
+      expect(yield* Fiber.join(opening)).toEqual({ type: "failed", reason: "failed" });
+      expect((yield* Fiber.join(stopSignal)).trim()).toBe("stopped");
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 });
