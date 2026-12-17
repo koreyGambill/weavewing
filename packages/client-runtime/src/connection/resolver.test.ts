@@ -148,6 +148,7 @@ const makeDependencies = Effect.fn("TestConnectionResolver.makeDependencies")((o
     Layer.succeed(
       ClientCapabilities.TailcatForwarder,
       ClientCapabilities.TailcatForwarder.of({
+        available: true,
         forward: options?.forwardTailcat ?? (() => Effect.die("unused")),
       }),
     ),

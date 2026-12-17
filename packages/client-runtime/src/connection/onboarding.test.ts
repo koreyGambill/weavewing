@@ -185,6 +185,7 @@ function layerPairingOnboarding(
     Layer.succeed(
       ClientCapabilities.TailcatForwarder,
       ClientCapabilities.TailcatForwarder.of({
+        available: true,
         forward: (address) =>
           Effect.acquireRelease(
             Effect.sync(() => {

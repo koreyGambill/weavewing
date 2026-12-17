@@ -53,6 +53,8 @@ export class PrimaryEnvironmentAuth extends Context.Service<
 export class TailcatForwarder extends Context.Service<
   TailcatForwarder,
   {
+    /** Whether this client can run tailcat; one that cannot learns no tailcat routes. */
+    readonly available: boolean;
     /** A loopback base URL that reaches the environment until the scope closes. */
     readonly forward: (
       address: string,

@@ -213,6 +213,7 @@ export const make = Effect.gen(function* () {
   const driver = yield* ConnectionDriver.ConnectionDriver;
   const wakeups = yield* ConnectionWakeups.ConnectionWakeups;
   const ssh = yield* ClientCapabilities.SshEnvironmentGateway;
+  const tailcatForwarder = yield* ClientCapabilities.TailcatForwarder;
   // Saved connections must not gate platform environments such as the desktop's own backend.
   const { persistedTargets, disabledIds } = yield* Effect.all({
     persistedTargets: storage.list,
@@ -942,7 +943,7 @@ export const make = Effect.gen(function* () {
           entry,
           activeRoute: input.activeRoute,
           reported: input.reported,
-          reportedTailcat: input.reportedTailcat,
+          ...(tailcatForwarder.available ? { reportedTailcat: input.reportedTailcat } : {}),
           allowInsecure: allowInsecureRoutes,
         });
         if (routes === null) return Option.none<ConnectionCatalogEntry>();

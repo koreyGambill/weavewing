@@ -479,6 +479,23 @@ export const DesktopSshEnvironmentEnsureResultSchema = Schema.Union([
   DesktopSshPasswordPromptCancelledResultSchema,
 ]);
 
+export const DesktopTailcatForwardInputSchema = Schema.Struct({ address: Schema.String });
+
+/** A `tailcat forward` the desktop main process opened, or why it could not. */
+export const DesktopTailcatForwardResultSchema = Schema.Union([
+  Schema.Struct({
+    type: Schema.Literal("opened"),
+    id: Schema.String,
+    /** The forward's loopback listener, which reaches the environment's server. */
+    httpBaseUrl: Schema.String,
+  }),
+  Schema.Struct({
+    type: Schema.Literal("failed"),
+    reason: Schema.Literals(["not-installed", "failed"]),
+  }),
+]);
+export type DesktopTailcatForwardResult = typeof DesktopTailcatForwardResultSchema.Type;
+
 export const DesktopSshHttpBaseUrlInputSchema = Schema.Struct({
   httpBaseUrl: Schema.String,
 });
@@ -1132,6 +1149,9 @@ export interface DesktopBridge {
     options?: { issuePairingToken?: boolean },
   ) => Promise<DesktopSshEnvironmentBootstrap>;
   disconnectSshEnvironment: (target: DesktopSshEnvironmentTarget) => Promise<void>;
+  /** Runs `tailcat forward` to a tailcat address until `closeTailcatForward` or a reload. */
+  openTailcatForward: (address: string) => Promise<DesktopTailcatForwardResult>;
+  closeTailcatForward: (id: string) => Promise<void>;
   fetchSshEnvironmentDescriptor: (httpBaseUrl: string) => Promise<ExecutionEnvironmentDescriptor>;
   bootstrapSshBearerSession: (
     httpBaseUrl: string,
