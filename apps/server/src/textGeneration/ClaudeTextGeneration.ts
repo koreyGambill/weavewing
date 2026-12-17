@@ -43,28 +43,39 @@ import {
 import { customClaudeApiEndpointHost } from "../provider/Drivers/ClaudeSkills.ts";
 import { readClaudeLaunchArgSettings } from "../orchestration-v2/Adapters/ClaudeAdapterV2.ts";
 
+import { resolveClaudeSdkExecutablePath } from "../provider/Drivers/ClaudeExecutable.ts";
 import { lockDownClaudeQuery } from "../provider/Drivers/claudeToolFreeQuery.ts";
 
 /** A new Claude session that sees only the supplied prompt and returns schema-constrained data. */
-export function makeClaudeToolFreeOptions(input: {
-  readonly cwd: string;
-  readonly model: string;
-  readonly systemPrompt: string;
-  readonly outputSchema: Readonly<Record<string, unknown>>;
-  readonly executable: string;
-  readonly environment?: NodeJS.ProcessEnv;
-}): Options {
-  return lockDownClaudeQuery({
-    cwd: input.cwd,
-    model: input.model,
-    pathToClaudeCodeExecutable: input.executable,
-    systemPrompt: input.systemPrompt,
-    outputFormat: { type: "json_schema", schema: input.outputSchema },
-    ...(input.environment === undefined ? {} : { env: input.environment }),
-    persistSession: false,
-    thinking: { type: "disabled" },
-  });
-}
+export const makeClaudeToolFreeOptions = Effect.fn("ClaudeTextGeneration.makeToolFreeOptions")(
+  function* (input: {
+    readonly cwd: string;
+    readonly model: string;
+    readonly systemPrompt: string;
+    readonly outputSchema: Readonly<Record<string, unknown>>;
+    readonly binaryPath: string;
+    readonly environment: NodeJS.ProcessEnv;
+  }): Effect.fn.Return<Options, never, FileSystem.FileSystem> {
+    const executable = yield* resolveClaudeSdkExecutablePath(
+      input.binaryPath || "claude",
+      input.environment,
+    );
+    const managedMcpConfig = yield* hasClaudeManagedMcpConfig();
+    return lockDownClaudeQuery(
+      {
+        cwd: input.cwd,
+        model: input.model,
+        pathToClaudeCodeExecutable: executable,
+        systemPrompt: input.systemPrompt,
+        outputFormat: { type: "json_schema", schema: input.outputSchema },
+        env: input.environment,
+        persistSession: false,
+        thinking: { type: "disabled" },
+      },
+      managedMcpConfig,
+    );
+  },
+);
 
 const CLAUDE_TIMEOUT_MS = 180_000;
 const CLAUDE_NATIVE_SUMMARY_TIMEOUT_MS = 90_000;
@@ -594,6 +605,13 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
     );
     const catalog = yield* routeModelCatalog(yield* scopedModelCatalog, input.cwd);
     const model = compileClaudeModelSelection(input.modelSelection, catalog).apiModelId;
+    const options = yield* makeClaudeToolFreeOptions({
+      ...input,
+      cwd,
+      model,
+      binaryPath: claudeSettings.binaryPath,
+      environment: claudeEnvironment,
+    }).pipe(Effect.provideService(FileSystem.FileSystem, fileSystem));
     return yield* Effect.tryPromise({
       try: async (signal) => {
         const abortController = new AbortController();
@@ -603,13 +621,7 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
           const session = query({
             prompt: input.prompt,
             options: {
-              ...makeClaudeToolFreeOptions({
-                ...input,
-                cwd,
-                model,
-                executable: claudeSettings.binaryPath || "claude",
-                environment: claudeEnvironment,
-              }),
+              ...options,
               abortController,
             },
           });
