@@ -1280,13 +1280,7 @@ function HistoryPage({
     ) : (
       <SideToolEmpty>Loading history…</SideToolEmpty>
     );
-  if (first && page.decisions.length === 0)
-    return (
-      <SideToolEmpty>
-        No decisions yet. When an agent records one from your answer, or another thread’s decision
-        reaches this one, it shows up here.
-      </SideToolEmpty>
-    );
+  if (first && page.decisions.length === 0) return null;
   return (
     <>
       {first ? <HistoryIntro /> : null}

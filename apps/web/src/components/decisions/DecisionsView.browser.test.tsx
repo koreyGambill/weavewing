@@ -785,7 +785,11 @@ it("says plainly when there is nothing in each view", async () => {
     .element(page.getByRole("region", { name: "Permanent guidance" }))
     .not.toBeInTheDocument();
   await page.getByRole("tab", { name: /History/ }).click();
-  await expect.element(page.getByText("No decisions yet.", { exact: false })).toBeVisible();
+  await expect.element(page.getByRole("region", { name: "Agent override changes" })).toBeVisible();
+  expect(server.historyQueries.has("live:0")).toBe(true);
+  await expect
+    .element(page.getByText("No decisions yet.", { exact: false }))
+    .not.toBeInTheDocument();
   await page.getByRole("tab", { name: /New thread/ }).click();
   await expect
     .element(
