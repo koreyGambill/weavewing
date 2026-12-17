@@ -4,7 +4,7 @@ import type {
   PullRequestReviewGuideRevision,
 } from "@weave/contracts";
 
-/** Notes or questions one rebuild may add to one stop. */
+/** Notes, and separately questions, one rebuild may add to one stop across all its edits. */
 export const GUIDE_EDIT_ADDITIONS_MAX = 5;
 /** A stop keeps at most this many notes and this many questions, the newest. */
 export const GUIDE_STOP_NOTES_MAX = 30;
@@ -37,14 +37,24 @@ export function reviseReviewGuide(
     let summary = stop.summary;
     const notes = [...stop.notes];
     const questions = [...stop.questions];
+    // The cap holds across every edit naming this stop, so repeating a stop adds nothing more.
+    let notesAdded = 0;
+    let questionsAdded = 0;
     for (const edit of edits) {
       if (edit.stop !== index) continue;
       const replacement = edit.summary?.trim() ?? "";
       if (replacement !== "") summary = replacement;
-      notes.push(...(edit.notes ?? []).slice(0, GUIDE_EDIT_ADDITIONS_MAX));
-      for (const question of (edit.questions ?? []).slice(0, GUIDE_EDIT_ADDITIONS_MAX)) {
+      for (const note of edit.notes ?? []) {
+        if (notesAdded === GUIDE_EDIT_ADDITIONS_MAX) break;
+        notes.push(note);
+        notesAdded++;
+      }
+      for (const question of edit.questions ?? []) {
         const text = question.trim();
-        if (text !== "" && !questions.includes(text)) questions.push(text);
+        if (questionsAdded === GUIDE_EDIT_ADDITIONS_MAX) break;
+        if (text === "" || questions.includes(text)) continue;
+        questions.push(text);
+        questionsAdded++;
       }
     }
     return {

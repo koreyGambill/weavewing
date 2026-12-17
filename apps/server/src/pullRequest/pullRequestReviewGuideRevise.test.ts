@@ -101,4 +101,27 @@ describe("reviseReviewGuide", () => {
       `2026-12-16T01:${String(GUIDE_REVISIONS_MAX + 2).padStart(2, "0")}:00.000Z`,
     );
   });
+
+  it("caps additions across every edit that names the same stop", () => {
+    const five = (prefix: string) => Array.from({ length: 5 }, (_, index) => `${prefix} ${index}?`);
+    const note = (index: number) => ({
+      path: "a.ts",
+      line: index + 1,
+      title: `Note ${index}`,
+      body: "",
+    });
+    const revised = reviseReviewGuide(
+      guide,
+      [
+        { stop: 0, notes: [0, 1, 2, 3, 4].map(note), questions: five("First") },
+        { stop: 0, notes: [5, 6, 7, 8, 9].map(note), questions: five("Second") },
+      ],
+      revision,
+    );
+    if ("missingStops" in revised) throw new Error("unexpected missing stop");
+    expect(revised.stops[0]!.notes).toHaveLength(GUIDE_EDIT_ADDITIONS_MAX);
+    expect(revised.stops[0]!.questions).toHaveLength(
+      guide.stops[0]!.questions.length + GUIDE_EDIT_ADDITIONS_MAX,
+    );
+  });
 });
