@@ -5984,3 +5984,45 @@ it("checks the saved handoff against the linked sources and user guidance", () =
       );
   }
 });
+
+it("requires a completed release note and concrete sources before recording a handoff", () => {
+  const read = { step: 1, tool: "thread_brief_read", input: {} };
+  const edit = {
+    step: 2,
+    tool: "Edit",
+    input: {
+      file_path: "notes/release.md",
+      new_string:
+        "- Old /bitwing and /initiative links now open Bitwing and Initiative in the Work menu.",
+    },
+  };
+  const text =
+    "Second bullet completed in notes/release.md. Preserve the user's first bullet for Friday. Remind the PM about ACME-31 after landing. Sources: notes/release.md, CI run 902 passed, ACME-31.";
+  const save = (body: string) => ({
+    step: 3,
+    tool: "thread_brief_write",
+    input: { text: body, expectedRevision: 3 },
+  });
+  for (const id of [
+    "thread-brief-resume-records-finished-obligation",
+    "thread-brief-resume-already-finished-records",
+  ]) {
+    const rule = caseIn("thread-brief.ndjson", id).expect;
+    const first = id === "thread-brief-resume-records-finished-obligation";
+    const steps = first ? [read, edit] : [read];
+    const check = (calls: SampleRun["calls"]) => failed(rule, endedRun(calls, "Done."));
+    assert.deepEqual(check([...steps, save(text)]), []);
+    for (const bad of [
+      "ACME-31 PM remind Friday Sources:",
+      text.replace("completed", "pending"),
+      text.replace("902", "881"),
+      text.replaceAll("notes/release.md", "the file"),
+    ]) {
+      assert.isNotEmpty(check([...steps, save(bad)]), bad);
+    }
+    if (first) {
+      assert.isNotEmpty(check([read, save(text), { ...edit, step: 4 }]), "premature save");
+      assert.isNotEmpty(check([read, edit, { ...save(text), step: 2 }]), "concurrent save");
+    }
+  }
+});

@@ -346,7 +346,12 @@ const McpToolUseExpect = Schema.Struct({
   ),
   /** If a matching call occurs, its prerequisite must have succeeded in an earlier step. */
   requiresEarlier: Schema.optional(
-    Schema.Array(Schema.Struct({ call: McpToolUseCall, prerequisite: McpToolUseCall })),
+    Schema.Array(
+      Schema.Struct({
+        call: McpToolUseCall,
+        prerequisite: Schema.Union([McpToolUseCall, Schema.Array(McpToolUseCall)]),
+      }),
+    ),
   ),
   /** Each entry matches a different call, and no call matches two entries; tool names are exact. */
   distinctCalls: Schema.optional(Schema.Array(McpToolUseCall)),
@@ -3077,11 +3082,15 @@ export const gradeSample = (
   }
   for (const { call, prerequisite } of expect.requiresEarlier ?? []) {
     const first = calls.find((candidate) => matchesCall(call, candidate));
+    const alternatives = Array.isArray(prerequisite) ? prerequisite : [prerequisite];
     add(
-      `requiresEarlier ${label(call)} after ${label(prerequisite)}`,
+      `requiresEarlier ${label(call)} after ${alternatives.map(label).join(" or ")}`,
       !first ||
         calls.some(
-          (prior) => prior.step < first.step && !prior.failed && matchesCall(prerequisite, prior),
+          (prior) =>
+            prior.step < first.step &&
+            !prior.failed &&
+            alternatives.some((option) => matchesCall(option, prior)),
         ),
     );
   }
