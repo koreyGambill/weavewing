@@ -43,6 +43,8 @@ import {
   whenThreadComments,
   type DiffCommentSurfaceKind,
 } from "~/state/comments";
+import { createPortal } from "react-dom";
+
 import type { DiffCommentSecondaryAction } from "./DiffCommentAnnotation";
 
 import {
@@ -455,5 +457,35 @@ function DiffCommentLayer({
         </Popover>
       ) : null}
     </>
+  );
+}
+
+/**
+ * The comments of a diff view that shows no code, such as when its last file left the diff: the
+ * menu in the toolbar lists them all as not shown, and their cards open from it.
+ */
+export function DiffCommentsWithoutCode({
+  threadRef,
+  surface,
+  matches,
+  menuTarget,
+}: {
+  threadRef: ScopedThreadRef;
+  surface: DiffCommentSurfaceKind;
+  matches: (anchor: DiffCommentAnchor) => boolean;
+  menuTarget: HTMLElement | null;
+}) {
+  const comments = useDiffCommentSurface({
+    threadRef,
+    surface,
+    matches,
+    files: [],
+    complete: false,
+  });
+  return (
+    <div className="pointer-events-none absolute inset-0">
+      {comments.layer}
+      {menuTarget === null ? null : createPortal(comments.menu, menuTarget)}
+    </div>
   );
 }

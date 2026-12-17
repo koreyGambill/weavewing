@@ -44,6 +44,7 @@ const state = vi.hoisted(() => ({
   commits: null as unknown as ResultAtom<ReviewBranchCommitsResult>,
   checkpoints: [] as unknown[],
   checkpointDiff: null as { diff: string } | null,
+  commentViews: [] as unknown[],
 }));
 
 vi.mock("~/state/server", () => ({
@@ -66,6 +67,8 @@ vi.mock("~/state/vcs", () => ({
   },
 }));
 vi.mock("~/state/entities", () => ({
+  useServerConfigs: () =>
+    new Map([["environment", { environment: { capabilities: { comments: true } } }]]),
   useQuietThreadShell: () => state.thread,
   useProject: () => state.project,
   useThreadCheckpointSummaries: () => state.checkpoints,
@@ -97,6 +100,11 @@ vi.mock("~/state/queries", () => ({
     isPending: false,
   }),
   useDebouncedValue: <A,>(value: A) => value,
+}));
+vi.mock("~/state/comments", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("~/state/comments")>()),
+  useThreadCommentViews: () => state.commentViews,
+  useCanComment: () => true,
 }));
 vi.mock("~/state/use-atom-command", () => ({ useAtomCommand: () => async () => {} }));
 vi.mock("~/editorPreferences", () => ({ useOpenInPreferredEditor: () => async () => {} }));
@@ -153,6 +161,7 @@ function setup(failedBaseRef: string | null) {
   state.toolCallItem = null;
   state.checkpoints = [];
   state.checkpointDiff = null;
+  state.commentViews = [];
   const patch = Atom.make<AsyncResult.AsyncResult<ReviewDiffPreviewSource, Error>>(
     AsyncResult.initial(),
   );
@@ -422,4 +431,48 @@ it("opens a file from a tool call's diff by the path its agent recorded", async 
       selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, context.threadRef),
     ).toMatchObject({ activeSurfaceId: "file:src/a.ts" }),
   );
+});
+
+it("keeps the diff's comments in the toolbar menu when no file is left to show", async () => {
+  using context = setup("origin/orphan");
+  useDiffPanelStore.getState().selectBranchBaseRef(context.threadRef, null);
+  const anchor = {
+    kind: "diff",
+    target: { type: "workspace", scope: "branch" },
+    path: "src/gone.ts",
+    side: "new",
+    start: 3,
+    end: 3,
+    lines: "const gone = true;",
+    before: "",
+    after: "",
+  };
+  state.commentViews = [
+    {
+      comment: {
+        id: "C1",
+        threadId: context.threadRef.threadId,
+        anchor,
+        state: "open",
+        check: { state: "off", forkThreadId: null, updatedAt: "2026-12-16T00:00:00.000Z" },
+        note: null,
+        revisedAt: null,
+        createdAt: "2026-12-16T00:00:00.000Z",
+        updatedAt: "2026-12-16T00:00:00.000Z",
+      },
+      number: 1,
+      exchanges: [],
+    },
+  ];
+  await using screen = await render(
+    <RegistryContext.Provider value={context.registry}>
+      <DiffPanel composerDraftTarget={context.threadRef} workspaceMutationId={null} visible />
+    </RegistryContext.Provider>,
+  );
+  await expect.element(screen.getByText("No net changes in this selection.")).toBeVisible();
+  const menu = screen.getByRole("button", { name: "1 comment" });
+  await expect.element(menu).toBeVisible();
+  await userEvent.click(menu);
+  await expect.element(page.getByText("Not shown in this view")).toBeVisible();
+  await expect.element(page.getByRole("menuitem", { name: "#1 gone.ts L3" })).toBeVisible();
 });

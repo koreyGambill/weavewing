@@ -1,5 +1,6 @@
 import { RefreshIcon } from "~/components/ui/refresh-icon";
 import { useServerConfigs } from "~/state/entities";
+import { DiffCommentsWithoutCode } from "./diffs/DiffCommentLayer";
 import { useAtomValue } from "@effect/atom-react";
 import type { FileDiffContentsLoader, FileDiffMetadata } from "@pierre/diffs";
 import {
@@ -1338,7 +1339,16 @@ export default function DiffPanel({
         )
       ) : (
         <>
-          <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background">
+          <div className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background">
+            {/* With no code view on screen, comments stay reachable from the toolbar. */}
+            {commentThreadRef !== null && !(lazySource || renderablePatch?.kind === "files") ? (
+              <DiffCommentsWithoutCode
+                threadRef={commentThreadRef}
+                surface="diff-panel"
+                matches={(anchor) => anchor.target.type === "workspace"}
+                menuTarget={commentsMenuTarget}
+              />
+            ) : null}
             {preview?.incomplete && (
               <p className="shrink-0 border-b border-border/70 bg-muted/40 px-3 py-1.5 text-2xs text-muted-foreground">
                 {selectedPatchError
