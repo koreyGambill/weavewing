@@ -91,7 +91,6 @@ export const ThreadRecordToolkit = Toolkit.make(
     success: ThreadRecordEntry,
   })
     .annotate(Tool.Destructive, false)
-    .annotate(Tool.Meta, { "anthropic/alwaysLoad": true })
     .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients),
   Tool.make("override_update", {
     ...common,
