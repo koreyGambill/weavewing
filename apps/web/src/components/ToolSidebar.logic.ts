@@ -525,6 +525,7 @@ const CONTEXT_TABS = [
   "details:brief",
   "details:instructions",
   "details:inspect",
+  "details:tools",
 ] as const;
 export type ContextTab = (typeof CONTEXT_TABS)[number];
 
@@ -842,7 +843,8 @@ export type ViewSectionId =
   | "details:thread"
   | "details:brief"
   | "details:instructions"
-  | "details:inspect";
+  | "details:inspect"
+  | "details:tools";
 
 /**
  * The current view for a view id stored by any earlier version: the left rail's views, the

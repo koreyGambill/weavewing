@@ -1,25 +1,31 @@
+import { useAtomValue } from "@effect/atom-react";
 import { scopedThreadKey } from "@weave/client-runtime/environment";
 import { threadQuestionHasDraft } from "@weave/client-runtime/state/thread-questions";
-import type { MessageFollowUp } from "@weave/contracts";
-import { FlagIcon } from "lucide-react";
-import { useEffect, useId, useLayoutEffect, useState, type ReactNode } from "react";
+import type { MessageFollowUp, ScopedThreadRef } from "@weave/contracts";
+import { FlagIcon, HistoryIcon, HourglassIcon } from "lucide-react";
+import { useEffect, useId, useState, type ReactNode } from "react";
 
-import { useSaveQuestionDraft } from "../../state/threadQuestions";
+import { useQuietThreadShell } from "../../state/entities";
+import { useSaveQuestionDraft, waitingCardsEnvironmentIdsAtom } from "../../state/threadQuestions";
 import { useThreadContextSidebarStore } from "../../threadContextSidebarStore";
+import { ThreadFlagList } from "../flags/GoalFlagList";
 import { ThreadGoalsArea, useThreadGoals, type ThreadGoals } from "../initiative/GoalsStrip";
-import { openWaitingTile } from "../questions/openThreadQuestions";
+import { openThreadQuestions } from "../questions/openThreadQuestions";
+import { QuestionSnoozeLabel } from "../questions/QuestionSnoozeLabel";
+import { WAITING_TABS, type WaitingTab } from "../questions/waitingTool.logic";
 import { addDraftedAnswersToComposer, useQuestionsInComposer } from "../questions/questionComposer";
 import { questionDraftWriter } from "../questions/questionDraftWriter";
 import { ComposerMarksList, useActiveMarks } from "../reviews/FollowUps";
 import { Button } from "../ui/button";
+import { Toggle } from "../ui/toggle";
 import type { ThreadWaiting } from "../waiting/useThreadWaiting";
 import { WaitingItemsList } from "../waiting/WaitingItemsList";
 import { WAITING_KIND_ICON, WaitingAnswerIcon } from "../waiting/waitingKindIcon";
 import {
   actionableWaitingGroups,
+  collaborationHistory,
   localControlTabs,
   trackedAnswerCountLabel,
-  type LocalAreaKind,
   type LocalControlKind,
 } from "../waiting/waitingStrip.logic";
 import { cn } from "~/lib/utils";
@@ -27,7 +33,12 @@ import { ComposerLocalArea } from "./ComposerLocalArea";
 import {
   dropComposerLocalArea,
   revealComposerLocalArea,
+  setComposerQuickLookExpanded,
+  setComposerQuickLookHistory,
+  setComposerQuickLookOutlet,
   useComposerLocalArea,
+  useComposerQuickLookHistory,
+  type QuickLookKind,
 } from "./composerLocalAreaState";
 
 const TAB_ICON: Record<LocalControlKind, ReactNode> = {
@@ -37,78 +48,109 @@ const TAB_ICON: Record<LocalControlKind, ReactNode> = {
   marks: <FlagIcon />,
 };
 
+/** The kinds this row renders itself; the row below the composer renders the others here. */
+const LOCAL_KINDS: ReadonlyArray<QuickLookKind> = [
+  "questions",
+  "answers",
+  "tasks",
+  "marks",
+  "goals",
+  "collaboration",
+];
+
 /**
- * Buttons above the composer for what this thread asks the user to act on: questions, answers to
- * read, tasks and Marks. Each opens one area above the row with that kind's actionable
- * items; Goals, from the row below, opens there too. With nothing to act on, no row.
+ * The quick look above the composer, with buttons for what this thread asks the user to act on:
+ * questions, answers to read, tasks and Marks. Each button, and each quick-look control in the
+ * row below the composer, opens one quick look here. With nothing to act on and nothing open, the
+ * row takes no space.
  */
-export function ComposerLocalControls({ waiting }: { readonly waiting: ThreadWaiting }) {
-  return <LocalControls key={scopedThreadKey(waiting.threadRef)} waiting={waiting} />;
+export function ComposerLocalControls(props: {
+  readonly threadRef: ScopedThreadRef;
+  readonly waiting: ThreadWaiting | null;
+  /** While the composer holds the agent's question, the buttons step aside for it. */
+  readonly stepAside?: boolean;
+}) {
+  return <LocalControls key={scopedThreadKey(props.threadRef)} {...props} />;
 }
 
-function LocalControls({ waiting }: { readonly waiting: ThreadWaiting }) {
-  const { threadRef } = waiting;
+function LocalControls({
+  threadRef,
+  waiting,
+  stepAside = false,
+}: {
+  readonly threadRef: ScopedThreadRef;
+  readonly waiting: ThreadWaiting | null;
+  readonly stepAside?: boolean;
+}) {
   const goals = useThreadGoals(threadRef);
   const focusedGoal = goals?.kind === "lead" ? goals.focusedGoal : undefined;
   const marks = useActiveMarks(threadRef);
-  const { open, toggle, close } = useComposerLocalArea(threadRef, focusedGoal);
+  const { open, toggle, close } = useComposerLocalArea(threadRef);
   const areaId = useId();
+  // Registered once per mount, which the key ties to one thread, not on every render.
+  const [outletRef] = useState(() => (element: HTMLDivElement | null) => {
+    setComposerQuickLookOutlet(threadRef, element);
+    return () => setComposerQuickLookOutlet(threadRef, null);
+  });
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- a goal revealed from elsewhere, such as the Workmap, arrives in the URL and opens Goals on that goal, also when the row mounts again, until the user leaves Goals and so drops the reveal
   useEffect(() => {
-    if (focusedGoal !== undefined) revealComposerLocalArea(threadRef, "goals");
+    if (focusedGoal !== undefined) revealComposerLocalArea(threadRef, focusedGoal);
   }, [threadRef, focusedGoal]);
-  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- the open area lives in a store the row below the composer shares, so leaving the thread closes it rather than reopening it on return
-  useEffect(() => () => dropComposerLocalArea(threadRef), [threadRef]);
-  const tabs = localControlTabs({
-    summary: waiting.summary,
-    marks: marks.length,
-  });
-  const available = (kind: LocalAreaKind) =>
-    kind === "goals" ? goals !== null : tabs.some((tab) => tab.kind === kind);
-  const shown = open !== null && available(open.kind) ? open : null;
-  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- the open area lives in a shared store; a kind whose content left is closed there, so it stays closed when the content returns
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- the open quick look lives in a store the row below the composer shares, so leaving the thread closes it rather than reopening it on return, unless the user pinned it
+  useEffect(() => () => dropComposerLocalArea(threadRef, { keepPinned: true }), [threadRef]);
+  const tabs = stepAside
+    ? []
+    : localControlTabs({ summary: waiting?.summary ?? null, marks: marks.length });
+  const available = (kind: QuickLookKind) =>
+    kind === "goals"
+      ? goals !== null
+      : kind === "collaboration" || tabs.some((tab) => tab.kind === kind);
+  const local = open !== null && LOCAL_KINDS.includes(open.kind) ? open : null;
+  const shown = local !== null && available(local.kind) ? local : null;
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- the open quick look lives in a shared store; a kind whose content left is closed there, so it stays closed when the content returns
   useEffect(() => {
-    if (open !== null && shown === null) dropComposerLocalArea(threadRef);
-  }, [open, shown, threadRef]);
-  // Opening hands the area the keyboard, unless its list already took it as it mounted.
-  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- moves DOM focus into the area once it mounts, which a control below the composer cannot do from its handler
-  useLayoutEffect(() => {
-    if (!shown?.focus) return;
-    const area = document.getElementById(areaId);
-    if (area !== null && !area.contains(document.activeElement))
-      area.focus({ preventScroll: true });
-  }, [shown, areaId]);
-  if (tabs.length === 0 && shown === null) return null;
+    if (local !== null && shown === null) dropComposerLocalArea(threadRef);
+  }, [local, shown, threadRef]);
   // Four or more buttons in a narrow composer keep only icon and count, so the row stays one line.
   const compact = tabs.length > 3;
   return (
-    // Escape from a button closes the open area too, as from inside it; the area's own handler runs
-    // first and marks the event handled.
+    // Escape from a button restores or closes the open quick look too, as from inside it; the quick
+    // look's own handler runs first and marks the event handled. No container query here: one
+    // would anchor an expanded quick look to this row instead of the composer.
     <div
       data-composer-local-controls
-      className="@container mb-1.5 flex flex-col gap-1.5"
+      className="flex flex-col gap-1.5 has-[>*:not(:empty)]:mb-1.5"
       onKeyDown={(event) => {
-        if (event.key !== "Escape" || event.defaultPrevented || shown === null) return;
+        if (event.key !== "Escape" || event.defaultPrevented || open === null) return;
         if (!event.currentTarget.contains(event.target as Node)) return;
         event.preventDefault();
-        close();
+        if (open.expanded) setComposerQuickLookExpanded(threadRef, false);
+        else close();
       }}
     >
-      {shown === null ? null : (
-        // Keyed by kind, so each kind's list takes focus as it opens, and Goals by its revealed goal,
-        // so a new reveal opens on that goal.
-        <LocalArea
-          key={shown.kind === "goals" ? `goals:${focusedGoal ?? ""}` : shown.kind}
-          id={areaId}
-          kind={shown.kind}
-          waiting={waiting}
-          goals={goals}
-          marks={marks}
-          onClose={close}
-        />
-      )}
+      {/* The row below the composer renders its quick looks into this element. */}
+      <div ref={outletRef} data-composer-quick-look-outlet className="flex flex-col empty:hidden">
+        {shown === null ? null : (
+          // Keyed by kind, so each kind's list takes focus as it opens, and Goals by its revealed goal,
+          // so a new reveal opens on that goal.
+          <LocalArea
+            key={shown.kind === "goals" ? `goals:${focusedGoal ?? ""}` : shown.kind}
+            id={areaId}
+            threadRef={threadRef}
+            kind={shown.kind}
+            tab={shown.tab}
+            waiting={waiting}
+            goals={goals}
+            marks={marks}
+          />
+        )}
+      </div>
       {tabs.length === 0 ? null : (
-        <div role="group" aria-label="This thread's items" className="flex flex-wrap gap-1">
+        <div
+          role="group"
+          aria-label="This thread's items"
+          className="@container flex flex-wrap gap-1"
+        >
           {tabs.map((tab) => (
             <Button
               key={tab.kind}
@@ -134,150 +176,330 @@ function LocalControls({ waiting }: { readonly waiting: ThreadWaiting }) {
 
 function LocalArea({
   id,
+  threadRef,
   kind,
+  tab,
   waiting,
   goals,
   marks,
-  onClose,
 }: {
   readonly id: string;
-  readonly kind: LocalAreaKind;
-  readonly waiting: ThreadWaiting;
+  readonly threadRef: ScopedThreadRef;
+  readonly kind: QuickLookKind;
+  readonly tab: string | null;
+  readonly waiting: ThreadWaiting | null;
   readonly goals: ThreadGoals | null;
   readonly marks: ReadonlyArray<MessageFollowUp>;
-  readonly onClose: () => void;
 }) {
-  const { threadRef, summary } = waiting;
-  const ready = waiting.answerRows?.filter((row) => row.state === "answered");
   switch (kind) {
     case "questions":
-      return <QuestionsArea id={id} waiting={waiting} onClose={onClose} />;
-    case "answers":
-      return (
+      return waiting === null ? null : (
         <ComposerLocalArea
+          threadRef={threadRef}
+          id={id}
+          label="Questions"
+          regionLabel="Questions in this thread"
+          icon={TAB_ICON.questions}
+          note={<DiscussingNote waiting={waiting} kind="question" />}
+          actions={<AnswerDraftedButton waiting={waiting} />}
+          onOpenInPanel={() => openThreadQuestions(threadRef, false, { tab: "questions" })}
+        >
+          <QuestionsList waiting={waiting} />
+        </ComposerLocalArea>
+      );
+    case "answers":
+      return waiting === null ? null : (
+        <ComposerLocalArea
+          threadRef={threadRef}
           id={id}
           label="Answers"
           regionLabel="Answers in this thread"
           icon={TAB_ICON.answers}
           note={<AnswersNote waiting={waiting} />}
-          actions={
-            (summary?.answersToRead ?? 0) > 0 ? (
-              <Button
-                size="xs"
-                variant="outline"
-                onClick={() => openWaitingTile(threadRef, "answers")}
-              >
-                Open panel
-              </Button>
-            ) : null
-          }
-          onClose={onClose}
+          onOpenInPanel={() => openThreadQuestions(threadRef, false, { tab: "answers" })}
         >
-          <WaitingItemsList
-            threadRef={threadRef}
-            label="Answers"
-            headings={false}
-            groups={[]}
-            workspace={waiting.workspace}
-            unlisted={Math.max(0, (summary?.answersToRead ?? 0) - (ready?.length ?? 0))}
-            hasQuestions={false}
-            answerRows={ready}
-            seeMoreIn="answers"
-          />
+          <AnswersList waiting={waiting} />
         </ComposerLocalArea>
       );
-    case "tasks": {
-      const tasks = actionableWaitingGroups(waiting.groups).filter(
-        (group) => group.kind === "task",
-      );
-      return (
+    case "tasks":
+      return waiting === null ? null : (
         <ComposerLocalArea
+          threadRef={threadRef}
           id={id}
           label="Tasks"
           regionLabel="Tasks in this thread"
           icon={TAB_ICON.tasks}
           note={<DiscussingNote waiting={waiting} kind="task" />}
-          actions={
-            <Button
-              size="xs"
-              variant="outline"
-              onClick={() =>
-                useThreadContextSidebarStore.getState().show("checklist", { thread: threadRef })
-              }
-            >
-              Open Marks
-            </Button>
-          }
-          onClose={onClose}
+          onOpenInPanel={() => openThreadQuestions(threadRef, false, { tab: "tasks" })}
         >
-          <WaitingItemsList
-            threadRef={threadRef}
-            label="Tasks"
-            headings={false}
-            groups={tasks}
-            workspace={waiting.workspace}
-            unlisted={unlistedCount(waiting, "task", tasks)}
-            hasQuestions={false}
-            seeMoreIn="checklist"
-          />
+          <TasksList waiting={waiting} />
         </ComposerLocalArea>
       );
-    }
     case "marks":
       return (
         <ComposerLocalArea
+          threadRef={threadRef}
           id={id}
           label="Marks"
           regionLabel="Marks in this thread"
           icon={TAB_ICON.marks}
-          actions={
-            <Button
-              size="xs"
-              variant="outline"
-              onClick={() =>
-                useThreadContextSidebarStore.getState().show("checklist", { thread: threadRef })
-              }
-            >
-              Open Marks
-            </Button>
-          }
-          onClose={onClose}
+          onOpenInPanel={() => openMarks(threadRef)}
         >
           <ComposerMarksList threadRef={threadRef} marks={marks} />
         </ComposerLocalArea>
       );
     case "goals":
       return goals === null ? null : (
-        <ThreadGoalsArea
-          id={id}
-          environmentId={threadRef.environmentId}
-          goals={goals}
-          onClose={onClose}
-        />
+        <ThreadGoalsArea id={id} threadRef={threadRef} goals={goals} />
       );
+    case "collaboration":
+      return <CollaborationArea id={id} threadRef={threadRef} tab={tab} waiting={waiting} />;
+    default:
+      return null;
   }
 }
 
-function QuestionsArea({
+const openMarks = (threadRef: ScopedThreadRef) =>
+  useThreadContextSidebarStore.getState().show("checklist", { thread: threadRef });
+
+const COLLABORATION_TAB_LABEL: Record<WaitingTab, string> = {
+  questions: "Questions",
+  answers: "Answers",
+  tasks: "Tasks",
+  flags: "Flagged",
+};
+
+/**
+ * Collaboration in the quick look: what this thread waits on, by kind, and the passages agents
+ * flagged here. Every tab counts what waits now, zero included; history is opt-in per thread and
+ * never adds to a count. The panel opens on the same tab.
+ */
+function CollaborationArea({
   id,
+  threadRef,
+  tab,
   waiting,
-  onClose,
 }: {
   readonly id: string;
-  readonly waiting: ThreadWaiting;
-  readonly onClose: () => void;
+  readonly threadRef: ScopedThreadRef;
+  readonly tab: string | null;
+  readonly waiting: ThreadWaiting | null;
 }) {
-  const { threadRef, workspace, summary } = waiting;
-  const saveDraft = useSaveQuestionDraft(threadRef);
-  const inComposer = useQuestionsInComposer(threadRef);
+  const summary = waiting?.summary ?? null;
+  const shell = useQuietThreadShell(threadRef);
+  // Everything here follows the waiting-cards setting, as in the Collaboration panel.
+  const shown = useAtomValue(waitingCardsEnvironmentIdsAtom).includes(threadRef.environmentId);
+  const flags = shown ? (shell?.waitingFlags ?? []) : [];
+  const history = useComposerQuickLookHistory(threadRef);
+  const count = (kind: WaitingTab) =>
+    kind === "answers"
+      ? (summary?.answersToRead ?? 0)
+      : kind === "flags"
+        ? flags.filter((flag) => flag.state === "open").length
+        : (summary?.counts.find((entry) => entry.kind === kind.slice(0, -1))?.count ?? 0);
+  // With nothing else here, open flags are what Collaboration opens on.
+  const current: WaitingTab =
+    WAITING_TABS.find((entry) => entry === tab) ??
+    (count("flags") > 0 && WAITING_TABS.every((kind) => kind === "flags" || count(kind) === 0)
+      ? "flags"
+      : "questions");
+  const earlier =
+    current === "flags" || !shown || !history
+      ? []
+      : collaborationHistory(current, shell?.waiting, shell?.waitingAnswers);
+  return (
+    <ComposerLocalArea
+      threadRef={threadRef}
+      id={id}
+      label="Collaboration"
+      regionLabel="Collaboration in this thread"
+      icon={<HourglassIcon />}
+      tabs={{
+        label: "Collaboration views",
+        value: current,
+        items: WAITING_TABS.map((value) => ({
+          value,
+          label: (
+            <>
+              {COLLABORATION_TAB_LABEL[value]}
+              {/* Flags hold up no agent, and zero asks nothing, so those counts stay quiet. */}
+              <span
+                className={cn(
+                  "ms-1 tabular-nums",
+                  value === "flags" || count(value) === 0
+                    ? "text-muted-foreground"
+                    : "font-semibold",
+                )}
+              >
+                {count(value)}
+              </span>
+            </>
+          ),
+        })),
+        trailing:
+          shown && current !== "flags" ? (
+            <div className="ms-auto shrink-0">
+              <Toggle
+                variant="pill"
+                size="segmented"
+                pressed={history}
+                onPressedChange={(pressed) => setComposerQuickLookHistory(threadRef, pressed)}
+              >
+                <HistoryIcon aria-hidden />
+                History
+              </Toggle>
+            </div>
+          ) : null,
+      }}
+      actions={
+        current === "questions" && waiting !== null ? (
+          <AnswerDraftedButton waiting={waiting} />
+        ) : null
+      }
+      onOpenInPanel={() => openThreadQuestions(threadRef, false, { tab: current })}
+    >
+      {current === "flags" ? (
+        <div className="px-2 py-1.5">
+          {shown ? (
+            <ThreadFlagList
+              thread={threadRef}
+              title={shell?.title ?? ""}
+              flags={flags}
+              empty={
+                <p className="text-xs text-muted-foreground">Nothing is flagged for you here.</p>
+              }
+            />
+          ) : (
+            <p className="text-xs text-muted-foreground">
+              Flags show here while waiting cards are on in Settings.
+            </p>
+          )}
+        </div>
+      ) : (
+        <>
+          {waiting === null || count(current) === 0 ? (
+            <p className="px-2 py-1.5 text-xs text-muted-foreground">
+              Nothing in {COLLABORATION_TAB_LABEL[current].toLowerCase()} waits on you here.
+            </p>
+          ) : current === "questions" ? (
+            <QuestionsList waiting={waiting} />
+          ) : current === "answers" ? (
+            <AnswersList waiting={waiting} />
+          ) : (
+            <TasksList waiting={waiting} />
+          )}
+          {history && shown ? (
+            <CollaborationHistory
+              label={`Earlier ${COLLABORATION_TAB_LABEL[current].toLowerCase()}`}
+              rows={earlier}
+            />
+          ) : null}
+        </>
+      )}
+    </ComposerLocalArea>
+  );
+}
+
+/** What no longer waits here, under what does; read-only, since the panel holds each card. */
+function CollaborationHistory({
+  label,
+  rows,
+}: {
+  readonly label: string;
+  readonly rows: ReturnType<typeof collaborationHistory>;
+}) {
+  return (
+    <section aria-label={label} className="px-2 py-1.5">
+      <h3 className="text-xs font-semibold text-muted-foreground">Earlier</h3>
+      {rows.length === 0 ? (
+        <p className="py-1 text-xs text-muted-foreground">Nothing earlier in this thread.</p>
+      ) : (
+        <ul className="flex flex-col">
+          {rows.map((row) => (
+            <li key={row.key} className="flex min-w-0 items-baseline gap-1.5 py-1 text-sm">
+              <span className="shrink-0 font-semibold tabular-nums text-muted-foreground">
+                {row.ref}
+              </span>
+              <span className="min-w-0 flex-1 truncate">{row.title}</span>
+              <span className="shrink-0 text-xs text-muted-foreground">
+                {row.status}
+                {row.snooze === undefined ? null : (
+                  <>
+                    {" · "}
+                    <QuestionSnoozeLabel wake={row.snooze} />
+                  </>
+                )}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+function QuestionsList({ waiting }: { readonly waiting: ThreadWaiting }) {
   const questions = actionableWaitingGroups(waiting.groups).filter(
     (group) => group.kind === "question",
   );
+  return (
+    <WaitingItemsList
+      threadRef={waiting.threadRef}
+      label="Questions"
+      headings={false}
+      groups={questions}
+      workspace={waiting.workspace}
+      unlisted={unlistedCount(waiting, "question", questions)}
+      hasQuestions={waiting.summary?.hasQuestions ?? false}
+      seeMoreIn="questions"
+    />
+  );
+}
+
+function AnswersList({ waiting }: { readonly waiting: ThreadWaiting }) {
+  const ready = waiting.answerRows?.filter((row) => row.state === "answered");
+  return (
+    <WaitingItemsList
+      threadRef={waiting.threadRef}
+      label="Answers"
+      headings={false}
+      groups={[]}
+      workspace={waiting.workspace}
+      unlisted={Math.max(0, (waiting.summary?.answersToRead ?? 0) - (ready?.length ?? 0))}
+      hasQuestions={false}
+      answerRows={ready}
+      seeMoreIn="answers"
+    />
+  );
+}
+
+function TasksList({ waiting }: { readonly waiting: ThreadWaiting }) {
+  const tasks = actionableWaitingGroups(waiting.groups).filter((group) => group.kind === "task");
+  return (
+    <WaitingItemsList
+      threadRef={waiting.threadRef}
+      label="Tasks"
+      headings={false}
+      groups={tasks}
+      workspace={waiting.workspace}
+      unlisted={unlistedCount(waiting, "task", tasks)}
+      hasQuestions={false}
+      seeMoreIn="checklist"
+    />
+  );
+}
+
+/** Adds every drafted answer not yet in the composer to it. */
+function AnswerDraftedButton({ waiting }: { readonly waiting: ThreadWaiting }) {
+  const { threadRef, workspace } = waiting;
+  const saveDraft = useSaveQuestionDraft(threadRef);
+  const inComposer = useQuestionsInComposer(threadRef);
   const [adding, setAdding] = useState(false);
   const toAdd =
     workspace?.questions.filter(
       (question) => threadQuestionHasDraft(question) && !inComposer.has(question.id),
     ).length ?? 0;
+  if (toAdd === 0) return null;
   const addDrafted = async () => {
     setAdding(true);
     await addDraftedAnswersToComposer({
@@ -289,39 +511,9 @@ function QuestionsArea({
     setAdding(false);
   };
   return (
-    <ComposerLocalArea
-      id={id}
-      label="Questions"
-      regionLabel="Questions in this thread"
-      icon={TAB_ICON.questions}
-      note={<DiscussingNote waiting={waiting} kind="question" />}
-      actions={
-        <>
-          {toAdd > 0 ? (
-            <Button size="xs" variant="outline" disabled={adding} onClick={() => void addDrafted()}>
-              Answer all drafted
-            </Button>
-          ) : null}
-          {summary?.hasQuestions ? (
-            <Button size="xs" variant="outline" onClick={() => openWaitingTile(threadRef)}>
-              Open panel
-            </Button>
-          ) : null}
-        </>
-      }
-      onClose={onClose}
-    >
-      <WaitingItemsList
-        threadRef={threadRef}
-        label="Questions"
-        headings={false}
-        groups={questions}
-        workspace={workspace}
-        unlisted={unlistedCount(waiting, "question", questions)}
-        hasQuestions={summary?.hasQuestions ?? false}
-        seeMoreIn="questions"
-      />
-    </ComposerLocalArea>
+    <Button size="xs" variant="outline" disabled={adding} onClick={() => void addDrafted()}>
+      Answer all drafted
+    </Button>
   );
 }
 

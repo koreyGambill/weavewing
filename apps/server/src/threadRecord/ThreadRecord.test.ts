@@ -183,6 +183,52 @@ it("asks for missing instructions only during a user's turn in a thread they wor
   expect(asks({ lineage }, { origin: { kind: "wake", detail: "Timer" } })).toBe(false);
 });
 
+/** Calls the record's MCP tools as an agent in `threadId`. */
+const mcpCaller = Effect.fn("ThreadRecord.test.mcpCaller")(function* (threadId: ThreadId) {
+  const server = yield* McpServer.McpServer;
+  const clientInfo = { name: "record-test", version: "1" };
+  const client = McpSchema.McpServerClient.of({
+    clientId: 1,
+    protocolVersion: "2025-06-18",
+    clientCapabilities: {},
+    clientInfo,
+    initializePayload: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo },
+    getClient: Effect.die("unused"),
+  });
+  return (name: string, args: Record<string, unknown>) =>
+    server.callTool({ name, arguments: args }).pipe(
+      Effect.provideService(McpInvocationContext.McpInvocationContext, {
+        environmentId: EnvironmentId.make("test"),
+        requestNamespace: "record-test",
+        issuedAt: 0,
+        capabilities: new Set(["orchestration" as const]),
+        client: undefined,
+        thread: {
+          threadId,
+          providerSessionId: "record-test",
+          providerInstanceId: ProviderInstanceId.make("codex"),
+        },
+      }),
+      Effect.provideService(McpSchema.McpServerClient, client),
+    );
+});
+
+const mcpLayer = McpHttpServer.layerThreadRecordToolkit.pipe(
+  Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+  Layer.provideMerge(layer),
+  Layer.provide(
+    Layer.mock(ThreadManagement.ThreadManagementService)({
+      getThreadShell: (threadId) =>
+        Effect.succeed(
+          liveThreadShell(
+            threadId,
+            threadId.startsWith("limited-") ? { runtimeMode: "approval-required" } : {},
+          ),
+        ),
+    }),
+  ),
+);
+
 const createThread = Effect.fn("ThreadRecord.test.createThread")(function* (
   threadId: ThreadId,
   source?: ThreadId,
@@ -212,32 +258,7 @@ it.effect("binds an MCP proposal to its caller and previews the confirmed entry 
     yield* createThread(threadId);
     yield* createThread(otherId);
     const record = yield* ThreadRecord.ThreadRecord;
-    const server = yield* McpServer.McpServer;
-    const clientInfo = { name: "record-test", version: "1" };
-    const client = McpSchema.McpServerClient.of({
-      clientId: 1,
-      protocolVersion: "2025-06-18",
-      clientCapabilities: {},
-      clientInfo,
-      initializePayload: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo },
-      getClient: Effect.die("unused"),
-    });
-    const call = (name: string, args: Record<string, unknown>) =>
-      server.callTool({ name, arguments: args }).pipe(
-        Effect.provideService(McpInvocationContext.McpInvocationContext, {
-          environmentId: EnvironmentId.make("test"),
-          requestNamespace: "record-test",
-          issuedAt: 0,
-          capabilities: new Set(["orchestration" as const]),
-          client: undefined,
-          thread: {
-            threadId,
-            providerSessionId: "record-test",
-            providerInstanceId: ProviderInstanceId.make("codex"),
-          },
-        }),
-        Effect.provideService(McpSchema.McpServerClient, client),
-      );
+    const call = yield* mcpCaller(threadId);
     const wrongTarget = yield* Effect.flip(
       call("thread_record_add", { threadId: otherId, entry: draft }),
     );
@@ -271,19 +292,98 @@ it.effect("binds an MCP proposal to its caller and previews the confirmed entry 
       entries: ReadonlyArray<{ id: string; state: string }>;
     };
     expect(page.entries.map(({ id, state }) => [id, state])).toEqual([[discarded.id, "retired"]]);
-  }).pipe(
-    Effect.provide(
-      McpHttpServer.layerThreadRecordToolkit.pipe(
-        Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
-        Layer.provideMerge(layer),
-        Layer.provide(
-          Layer.mock(ThreadManagement.ThreadManagementService)({
-            getThreadShell: (threadId) => Effect.succeed(liveThreadShell(threadId)),
-          }),
-        ),
-      ),
-    ),
-  ),
+  }).pipe(Effect.provide(mcpLayer)),
+);
+
+it.effect(
+  "applies, updates and ends overrides through MCP in the caller's thread or one it names",
+  () =>
+    Effect.gen(function* () {
+      const threadId = ThreadId.make("override-caller");
+      const otherId = ThreadId.make("override-other");
+      const limitedId = ThreadId.make("limited-override-caller");
+      yield* createThread(threadId);
+      yield* createThread(otherId);
+      yield* createThread(limitedId);
+      const record = yield* ThreadRecord.ThreadRecord;
+      const call = yield* mcpCaller(threadId);
+      const until = DateTime.formatIso(DateTime.add(yield* DateTime.now, { days: 2 }));
+      const override = {
+        label: "Docs skip e2e",
+        appliesTo: "Merges",
+        text: "Docs-only changes merge without the e2e suite.",
+        until,
+      };
+
+      const own = yield* decodeEntry(
+        (yield* call("override_apply", { override, reason: "Runner down" })).structuredContent,
+      );
+      expect(own).toMatchObject({
+        threadId,
+        overrideChange: { action: "applied", actorThreadId: threadId },
+      });
+      const applied = yield* decodeEntry(
+        (yield* call("override_apply", {
+          threadId: otherId,
+          override: { ...override, label: "Worker skips e2e" },
+          reason: "Worker blocked",
+        })).structuredContent,
+      );
+      expect(applied).toMatchObject({
+        threadId: otherId,
+        state: "active",
+        author: "agent",
+        overrideChange: { action: "applied", actorThreadId: threadId },
+      });
+      const updated = yield* decodeEntry(
+        (yield* call("override_update", {
+          threadId: otherId,
+          id: applied.id,
+          expectedRevision: 1,
+          override: { ...override, label: "Worker skips e2e", text: "Docs-only changes skip e2e." },
+          reason: "Narrower",
+        })).structuredContent,
+      );
+      expect(updated.overrideChange).toEqual({
+        action: "updated",
+        reason: "Narrower",
+        actorThreadId: threadId,
+      });
+      // Without threadId the caller's own thread is meant, which does not hold it.
+      const ownThreadOnly = yield* call("override_end", {
+        id: applied.id,
+        expectedRevision: 2,
+        reason: "Runner back",
+      });
+      expect(ownThreadOnly.isError).toBe(true);
+      const ended = yield* decodeEntry(
+        (yield* call("override_end", {
+          threadId: otherId,
+          id: applied.id,
+          expectedRevision: 2,
+          reason: "Runner back",
+        })).structuredContent,
+      );
+      expect(ended).toMatchObject({ state: "retired", revision: 3, threadId: otherId });
+      expect((yield* record.read({ threadId: otherId })).entries.map(({ id }) => id)).toEqual([
+        applied.id,
+      ]);
+      expect((yield* record.activity({ threadId })).items).toHaveLength(4);
+      expect((yield* record.activity({ threadId: otherId })).items).toHaveLength(3);
+
+      // A caller below the target's modes may not change it, as with any other write there.
+      const limited = yield* mcpCaller(limitedId);
+      const refused = yield* limited("override_apply", {
+        threadId: otherId,
+        override,
+        reason: "Why",
+      });
+      expect(refused.isError).toBe(true);
+      expect(JSON.stringify(refused.content)).toContain("above this caller's");
+      expect((yield* limited("override_apply", { override, reason: "Why" })).isError).not.toBe(
+        true,
+      );
+    }).pipe(Effect.provide(mcpLayer)),
 );
 
 it.effect(

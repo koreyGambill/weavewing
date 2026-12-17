@@ -68,7 +68,7 @@ function Strip() {
   return (
     <div>
       <span>Composer</span>
-      {waiting === null ? null : <ComposerLocalControls waiting={waiting} />}
+      <ComposerLocalControls threadRef={threadRef} waiting={waiting} />
     </div>
   );
 }

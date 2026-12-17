@@ -85,7 +85,7 @@ import * as McpProviderSessions from "@weave/provider-core/server/McpProviderSes
 import type { McpProviderSessionConfig } from "@weave/provider-core/server/mcpSession";
 import * as ContextHandoffService from "./ContextHandoffService.ts";
 import { withInlineContext } from "./ContextHandoffDelivery.ts";
-import { briefUpkeepNote } from "./briefUpkeep.ts";
+import { BRIEF_WRITEBACK_GUIDANCE, briefUpkeepNote } from "./briefUpkeep.ts";
 import * as EventSink from "./EventSink.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
@@ -4083,6 +4083,28 @@ effectIt.effect.each([
       }
       expect(harness.notePromptDelivery).not.toHaveBeenCalled();
     }),
+);
+
+effectIt.effect.each([
+  { name: "a session with the brief tools", writable: true },
+  { name: "a provider without MCP tools", noMcpTools: true, writable: false },
+  { name: "a plan turn", runtimePolicy: { interactionMode: "plan" as const }, writable: false },
+])("asks a resumed agent to record finished owed work only in $name", ({ writable, ...input }) =>
+  Effect.gen(function* () {
+    const harness = makeLocalCommandHarness({
+      text: "Continue.",
+      threadRecord: "",
+      recordDriver: "claudeAgent",
+      recordBefore: { covered: null, latest: 0, fingerprint: "" },
+      brief: historicalBriefFixture,
+      ...input,
+    });
+    yield* harness.start;
+    const prompt = harness.startTurn.mock.calls[0]?.[0].message.text;
+    expect(prompt).toContain("Earlier plan: Friday.");
+    if (writable) expect(prompt).toContain(BRIEF_WRITEBACK_GUIDANCE);
+    else expect(prompt).not.toContain(BRIEF_WRITEBACK_GUIDANCE);
+  }),
 );
 
 effectIt.effect.each(["goal", "resume"] as const)(

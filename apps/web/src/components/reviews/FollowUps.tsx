@@ -774,7 +774,7 @@ export function ComposerMarksList({
       aria-label="Marks"
       tabIndex={-1}
       ref={focusOnOpen}
-      className="max-h-[min(18rem,40vh)] overflow-y-auto rounded-md outline-none"
+      className="rounded-md outline-none"
     >
       <ul className="space-y-0.5">
         {marks.map((item) => (

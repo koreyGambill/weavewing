@@ -120,11 +120,26 @@ The thread's views open in the side panel on the right:
 - **Library** has two tabs. **Links** collects files, web links, tickets, pull
   requests and related threads. **Artifacts** holds documents agents publish
   and the questions attached to them.
-- **Context** has four tabs. **Thread** holds the checklist summary, history and
+- **Context** has five tabs. **Thread** holds the checklist summary, history and
   handoff controls, usage and the context window. **Brief** edits the thread brief;
   an unsaved edit stays while you switch tabs. **Overrides** lists the rare,
   temporary exceptions that apply to the thread, each with its scope and end
   date. **Add override** makes one with an end; **End now** stops one early.
+  Choose what it covers, where it applies and when it ends. For a project or
+  the whole environment, confirm the number of threads it reaches. Each agent
+  receives the override on its next turn. Select **Send to affected threads
+  immediately** to also notify agents during their current turn without
+  interrupting them. The form reports the outcome for each running thread.
+  An older server may save the override for this thread only and skip immediate
+  delivery. The form tells you if that happens.
+  An agent can apply, change or end a temporary override without asking you
+  first, in its own thread or another thread it can manage. To reach a whole
+  project or all projects in the environment, the agent needs permission to
+  change environment settings. That requires a running thread in Full access
+  and default interaction mode. Work sent through a link paired below Full
+  access cannot make those broader changes.
+  The **Overrides** block above the composer shows who changed what and why.
+  You can undo the change there or in **History**.
   Most threads have none. Below them, **Permanent guidance** keeps any standing
   instructions and decisions recorded before overrides, with Edit and Withdraw,
   so you can move what still matters to its real home, such as project
@@ -132,7 +147,8 @@ The thread's views open in the side panel on the right:
   history, the thread record and what a new thread receives. What an agent
   proposes waits quietly under **Proposed** there until you confirm it, without
   a count in Collaboration, the thread list or above the composer. **Usage**
-  shows context and token use with file reads.
+  shows context and token use with file reads. **Tools** holds the thread's
+  built-in tools, MCP servers and skills, as in the composer's Tools quick look.
 
 The thread's workspace, branch, changes, servers and Xwing environments are in Work's
 **Environments** tab, and its related threads in Work's **Activity** tab. Both show the
@@ -684,7 +700,11 @@ the snooze. Enable **Snooze until limits reset** in thread behavior settings to
 snooze limit stops by default. Providers without a reset time offer manual
 retry and the normal snooze choices.
 
-On web and desktop, use **Agents** to follow work delegated to subagents.
+On web and desktop, use **Agents** to follow work delegated to subagents. Its quick look
+shows **Running** agents and a searchable **History**. Filter history by outcome to find
+failed, stopped or completed agents. The search and filter stay set for that thread until
+you reload the app. **Related** lists the parent, forks and side chats. Each opens in a
+tile beside the chat. Only agents count toward the badge.
 A subagent started with a role, such as `review` or `implementation`, shows it as
 a small label in its parent's rows, in **Links**, and in its own header.
 On mobile, open a subagent from its conversation card or tap **Agents** beside the composer. On iOS
@@ -714,10 +734,25 @@ scripts, manage Git, or work with thread automations. Open **Changes** from the
 thread title menu, or select the line counts beside the branch when there are
 changes.
 
-**Open Context** under the composer shows the thread's **Context** in the side panel.
-On Windows and Linux, `Ctrl+Shift+B` also opens Context.
-**Tools** and **Automations** sit in the same row; Automations counts the active
-automations that reach the thread. When the row is too narrow, wakes, the pull request
+The context meter opens a quick look above the draft even before the thread reports usage.
+On Windows and Linux, `Ctrl+Shift+B` also opens **Context** in the side panel. On macOS,
+`Cmd+Shift+B` toggles the right sidebar.
+
+**Agents**, **Collaboration**, **Goals**, **Tools** and **Automations** open quick looks
+in the same place, one at a time. **Tools** opens Context on its Tools tab. You can search
+built-in tools, MCP servers and skills separately. **Open in panel** moves them to Context's
+**Tools** tab beside the chat, keeping the open kind, the search and any unapplied switches. Switches take effect when you select
+**Restart agent session**. Restarting keeps the chat, but the next message may cost more
+if the provider cannot reuse cached input. Open **How tools load** for details.
+
+In **Automations**, **On this thread** shows triggers, the latest result and the next run
+when available. **Browse** lets you switch matching event rules on or off for this thread.
+A globally paused rule stays paused.
+
+Pin a quick look to keep it open when you return to the thread. Drag its top edge or focus the edge
+and use the arrow keys to change its height. Expand it over the draft for more room.
+Escape restores the draft, then closes the quick look. **Open in panel** continues in
+the full tool when a matching view is available. When the row is too narrow, wakes, the pull request
 and branch move into the thread menu (**⋯**) first, then Automations, then Tools; the
 computer stays in the row and shortens its name instead. **⋯** appears only when something
 has moved into it. Before a new thread's first message, the shortcut shows its details as a card

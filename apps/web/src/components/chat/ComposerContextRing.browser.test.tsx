@@ -16,7 +16,9 @@ import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import { render } from "../../../test/render";
+import { QuickLookStack } from "../../../test/quickLookOutlet";
 import { ComposerContextRing } from "./ComposerContextRing";
+import { useThreadContextSidebarStore } from "../../threadContextSidebarStore";
 
 const legacy = vi.hoisted(() => ({ reject: false }));
 const mocks = vi.hoisted(() => ({
@@ -53,6 +55,19 @@ vi.mock(import("../../state/use-atom-command"), async () => {
       (command.label === serverEnvironment.previewCompactionReplacement.label
         ? mocks.preview
         : mocks.persistThread) as never,
+  };
+});
+const tools = vi.hoisted(() => ({ available: false }));
+vi.mock(import("./ComposerToolsControl"), async (original) => {
+  const actual = await original();
+  return {
+    ...actual,
+    useThreadToolsSource: (() => (tools.available ? {} : null)) as never,
+    ThreadToolsPanel: ({ onApplied }: { onApplied?: () => void }) => (
+      <button type="button" onClick={onApplied}>
+        Tools panel
+      </button>
+    ),
   };
 });
 vi.mock(import("../../hooks/useSettings"), async (original) => ({
@@ -104,33 +119,35 @@ it("guards the connection setting separately from Compact and resets only the ov
     threadId = scope.threadId,
     running = false,
   ) => (
-    <ComposerContextRing
-      threadRef={{ ...scope, threadId }}
-      usage={usage}
-      running={running}
-      cost={null}
-      providerInstanceId={target}
-      reportingInstanceId={instanceId}
-      compactionOverrides={compactionOverrides}
-      settings={{
-        ...DEFAULT_UNIFIED_SETTINGS,
-        providerInstances: {
-          [alternateInstanceId]: {
-            driver: ProviderDriverKind.make("codex"),
-            displayName: "Codex alternate",
-          },
-          [instanceId]: {
-            driver: ProviderDriverKind.make("codex"),
-            config: {
-              launchArgs: "--profile work",
-              autoCompaction: { limit: 120_000, scope: "body_after_prefix" },
+    <QuickLookStack threadRef={{ ...scope, threadId }}>
+      <ComposerContextRing
+        threadRef={{ ...scope, threadId }}
+        usage={usage}
+        running={running}
+        cost={null}
+        providerInstanceId={target}
+        reportingInstanceId={instanceId}
+        compactionOverrides={compactionOverrides}
+        settings={{
+          ...DEFAULT_UNIFIED_SETTINGS,
+          providerInstances: {
+            [alternateInstanceId]: {
+              driver: ProviderDriverKind.make("codex"),
+              displayName: "Codex alternate",
+            },
+            [instanceId]: {
+              driver: ProviderDriverKind.make("codex"),
+              config: {
+                launchArgs: "--profile work",
+                autoCompaction: { limit: 120_000, scope: "body_after_prefix" },
+              },
             },
           },
-        },
-      }}
-      compactDisabledReason="Wait for the current work to finish."
-      onCompact={onCompact}
-    />
+        }}
+        compactDisabledReason="Wait for the current work to finish."
+        onCompact={onCompact}
+      />
+    </QuickLookStack>
   );
   const container = document.createElement("div");
   container.className = "fixed bottom-8 right-8";
@@ -277,4 +294,95 @@ it("guards the connection setting separately from Compact and resets only the ov
   await userEvent.click(resetThread);
   await expect.element(page.getByText(/check the server version/)).toBeVisible();
   expect(onCompact).not.toHaveBeenCalled();
+});
+
+it("closes the quick look when starting compaction", async () => {
+  const threadRef = {
+    environmentId: EnvironmentId.make("local"),
+    threadId: ThreadId.make("compact-now"),
+  };
+  const onCompact = vi.fn();
+  await using _screen = await render(
+    <QuickLookStack threadRef={threadRef}>
+      <ComposerContextRing
+        threadRef={threadRef}
+        usage={deriveLatestContextWindowSnapshot([], {
+          usedTokens: 35_000,
+          inputTokens: 23_000,
+          cachedInputTokens: 9_000,
+          outputTokens: 12_000,
+          maxTokens: 200_000,
+          updatedAt: "2026-12-12T19:00:00.000Z",
+        })}
+        cost={null}
+        providerInstanceId={ProviderInstanceId.make("codex")}
+        settings={DEFAULT_UNIFIED_SETTINGS}
+        compactDisabledReason={null}
+        onCompact={onCompact}
+      />
+    </QuickLookStack>,
+  );
+  (page.getByRole("button", { name: /^Context:/ }).element() as HTMLElement).focus();
+  await userEvent.keyboard("{Enter}");
+  (page.getByRole("tab", { name: "Compaction" }).element() as HTMLElement).focus();
+  await userEvent.keyboard("{Enter}");
+  (page.getByRole("button", { name: "Compact", exact: true }).element() as HTMLElement).focus();
+  await userEvent.keyboard("{Enter}");
+  expect(onCompact).toHaveBeenCalledOnce();
+  await expect
+    .element(page.getByRole("region", { name: "Context inspector" }))
+    .not.toBeInTheDocument();
+});
+
+it("opens Tools in Context's Tools tab, and leaves for the thread brief, closing the quick look", async () => {
+  tools.available = true;
+  await using _restoreTools = { [Symbol.asyncDispose]: async () => void (tools.available = false) };
+  const threadRef = {
+    environmentId: EnvironmentId.make("local"),
+    threadId: ThreadId.make("brief-thread"),
+  };
+  using show = vi
+    .spyOn(useThreadContextSidebarStore.getState(), "show")
+    .mockImplementation(() => {});
+  await using _screen = await render(
+    <QuickLookStack threadRef={threadRef}>
+      <ComposerContextRing
+        threadRef={threadRef}
+        usage={null}
+        cost={null}
+        providerInstanceId={null}
+        settings={DEFAULT_UNIFIED_SETTINGS}
+        compactDisabledReason={null}
+        onCompact={vi.fn()}
+      />
+    </QuickLookStack>,
+  );
+  const ring = page.getByRole("button", { name: "Context: no usage reported yet" });
+  const quickLook = page.getByRole("region", { name: "Context inspector" });
+  await userEvent.click(ring);
+  await expect.element(quickLook.getByRole("button", { name: "Open in panel" })).toBeVisible();
+
+  await userEvent.click(page.getByRole("tab", { name: "Tools" }));
+  await expect.element(page.getByText("Tools panel")).toBeVisible();
+  await userEvent.click(quickLook.getByRole("button", { name: "Open in panel" }));
+  expect(show).toHaveBeenCalledExactlyOnceWith("details", {
+    thread: threadRef,
+    section: "details:tools",
+  });
+  await expect.element(quickLook).not.toBeInTheDocument();
+  show.mockClear();
+
+  await userEvent.click(ring);
+  await userEvent.click(page.getByRole("tab", { name: "Tools" }));
+  await userEvent.click(page.getByRole("button", { name: "Tools panel" }));
+  await expect.element(quickLook).not.toBeInTheDocument();
+
+  await userEvent.click(ring);
+  await userEvent.click(page.getByRole("tab", { name: "Handoff" }));
+  await userEvent.click(page.getByRole("button", { name: "Open thread brief" }));
+  expect(show).toHaveBeenCalledExactlyOnceWith("details", {
+    thread: threadRef,
+    section: "details:brief",
+  });
+  await expect.element(quickLook).not.toBeInTheDocument();
 });

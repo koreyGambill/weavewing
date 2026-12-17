@@ -684,7 +684,7 @@ it.effect("lists each led initiative's goals one line each and opens a goal's no
       // A recorded active goal counts as open; nothing says a session works on it.
       await expect.element(strip.getByText("3 open goals", { exact: true })).toBeVisible();
       expect(strip.getByText(/working$/).query()).toBeNull();
-      await expect.element(strip.getByRole("button", { name: "Open in Workmap" })).toBeVisible();
+      await expect.element(strip.getByRole("button", { name: "Open in panel" })).toBeVisible();
       const navigation = strip.getByRole("region", { name: "Improve navigation" });
       const related = strip.getByRole("region", { name: "Related work" });
       await expect.element(navigation.getByRole("button", { name: /^First goal/ })).toBeVisible();
@@ -714,6 +714,15 @@ it.effect("lists each led initiative's goals one line each and opens a goal's no
       expect(fixture.commands).toEqual([{ type: "group.confirm", groupId: expect.anything() }]);
       await other.click();
       await expect.element(strip.getByText("No lead note yet.")).not.toBeInTheDocument();
+      // The full view is Work on the initiative, not the Workmap.
+      await strip.getByRole("button", { name: "Open in panel" }).click();
+      await expect
+        .element(
+          page
+            .getByRole("complementary", { name: "Side panel" })
+            .getByRole("tab", { name: /Initiative/ }),
+        )
+        .toHaveAttribute("aria-selected", "true");
     });
   }),
 );

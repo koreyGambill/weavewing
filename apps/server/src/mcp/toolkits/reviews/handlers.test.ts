@@ -14,9 +14,23 @@ import { ThreadWorkspace, emptyWorkspace } from "../../../threadWorkspace/Thread
 import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as McpHttpServer from "../../McpHttpServer.ts";
 import * as Invocation from "../../McpInvocationContext.ts";
+import type { BriefContextMap } from "../../../threadWorkspace/briefContextMap.ts";
 import { idleThreadProjection, liveThreadShell } from "../../McpToolAccess.testkit.ts";
 const threadId = ThreadId.make("list-caller");
 const targetId = ThreadId.make("list-target");
+const question = (id: string, prompt: string, state: "open" | "deferred") => ({
+  id,
+  prompt,
+  options: [],
+  recommendedOptionIds: [],
+  multiSelect: false,
+  state,
+  createdAt: "2026-01-01T00:00:00.000Z",
+  closedAt: null,
+  answer: null,
+  answeredBy: null,
+  replacedBy: null,
+});
 const workspace = {
   ...emptyWorkspace(threadId),
   revision: 3,
@@ -55,6 +69,10 @@ const workspace = {
         },
       ],
     },
+  ],
+  questions: [
+    question("Q1", "Ship the migration Friday?", "open"),
+    question("Q2", "Snoozed rollout question", "deferred"),
   ],
 };
 const mutationWorkspace = (
@@ -245,7 +263,15 @@ it.effect("reads and writes a brief and rejects stale, cross-thread, and read-on
     };
     expect(
       (yield* call("thread_brief_read", { threadId }, reader)).structuredContent,
-    ).toMatchObject({ brief: null, hasNewerRun: false });
+    ).toMatchObject({
+      brief: null,
+      hasNewerRun: false,
+      contextMap: {
+        openWork: expect.any(Array),
+        artifacts: [expect.objectContaining({ id: "design" })],
+        openQuestions: [],
+      },
+    });
     expect(workspaceReads.at(-1)).toEqual({ threadId, briefOnly: true });
     expect((yield* call("thread_brief_write", input)).structuredContent).toMatchObject({
       brief: { text: input.text, revision: 1, author: "agent" },
@@ -260,6 +286,45 @@ it.effect("reads and writes a brief and rejects stale, cross-thread, and read-on
       "capability_denied",
     );
   }),
+);
+it.effect("returns a bounded context map without item details or artifact answers", () =>
+  Effect.gen(function* () {
+    const read = (yield* call("thread_brief_read", {})).structuredContent as {
+      readonly contextMap: {
+        readonly openWork: ReadonlyArray<unknown>;
+        readonly artifacts: ReadonlyArray<unknown>;
+        readonly omitted?: { readonly openWork: number };
+      };
+    };
+    expect(read.contextMap.openWork).toHaveLength(30);
+    expect(read.contextMap.omitted?.openWork).toBe(10);
+    expect(read.contextMap.artifacts).toEqual([
+      expect.objectContaining({ id: "design", version: 1, unansweredQuestions: 0 }),
+    ]);
+    expect(JSON.stringify(read)).not.toContain("Private");
+  }),
+);
+it.effect(
+  "includes open questions only for a caller with question access reading its own brief",
+  () =>
+    Effect.gen(function* () {
+      const questionsOf = (result: McpSchema.CallToolResult) =>
+        (result.structuredContent as { readonly contextMap: BriefContextMap }).contextMap
+          .openQuestions;
+      const withQuestions: Invocation.McpInvocationScope = {
+        ...scope,
+        capabilities: new Set(["orchestration", "questions"]),
+      };
+      const restricted = yield* call("thread_brief_read", {});
+      expect(questionsOf(restricted)).toEqual([]);
+      expect(JSON.stringify(restricted.structuredContent)).not.toContain("Ship the migration");
+      expect(questionsOf(yield* call("thread_brief_read", {}, withQuestions))).toEqual([
+        { id: "Q1", prompt: "Ship the migration Friday?" },
+      ]);
+      const other = yield* call("thread_brief_read", { threadId: targetId }, withQuestions);
+      expect(questionsOf(other)).toEqual([]);
+      expect(JSON.stringify(other.structuredContent)).not.toContain("Ship the migration");
+    }),
 );
 it.effect("checks every thread in an all-threads read", () =>
   Effect.gen(function* () {

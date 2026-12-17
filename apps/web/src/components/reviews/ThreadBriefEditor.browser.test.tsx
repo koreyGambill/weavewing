@@ -9,6 +9,7 @@ import { render } from "../../../test/render";
 import { useToolSidebarStore } from "../../toolSidebarStore";
 import { ComposerContextRing } from "../chat/ComposerContextRing";
 import { ThreadBriefEditor } from "./ThreadBriefEditor";
+import { QuickLookStack } from "../../../test/quickLookOutlet";
 
 const state = vi.hoisted(() => ({
   workspace: null as ThreadWorkspace | null,
@@ -141,16 +142,19 @@ it("opens the brief from the context popup", async () => {
     maxTokens: 100,
     updatedAt: brief.updatedAt,
   });
+  // The meter opens its quick look above the draft, which a chat provides.
   await using screen = await render(
-    <ComposerContextRing
-      threadRef={threadRef}
-      usage={usage}
-      cost={null}
-      compactDisabledReason={null}
-      providerInstanceId={null}
-      settings={DEFAULT_UNIFIED_SETTINGS}
-      onCompact={() => {}}
-    />,
+    <QuickLookStack threadRef={threadRef}>
+      <ComposerContextRing
+        threadRef={threadRef}
+        usage={usage}
+        cost={null}
+        compactDisabledReason={null}
+        providerInstanceId={null}
+        settings={DEFAULT_UNIFIED_SETTINGS}
+        onCompact={() => {}}
+      />
+    </QuickLookStack>,
   );
   await userEvent.click(screen.getByRole("button", { name: /^Context:/ }));
   await userEvent.click(page.getByRole("tab", { name: "Handoff" }));

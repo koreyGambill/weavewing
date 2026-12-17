@@ -12,6 +12,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Ref from "effect/Ref";
+import * as Result from "effect/Result";
 import * as Semaphore from "effect/Semaphore";
 import * as Struct from "effect/Struct";
 import type * as Layer from "effect/Layer";
@@ -257,6 +258,50 @@ export const writesWithCapability = <P, A, E, R>(handle: (params: P) => Effect.E
     () => writingCaller,
   );
 
+/** What a write to a thread other than the caller's checks: its modes and its link. */
+const admitTarget = Effect.fn("McpToolAccess.admitTarget")(function* (
+  caller: Caller,
+  threadId: ThreadId,
+) {
+  if (threadId === caller.scope.thread?.threadId) return;
+  const target = yield* caller.threads.getThreadShell(threadId).pipe(Effect.mapError(unavailable));
+  if (target === null || target.deletedAt !== null) return;
+  yield* assertTargetWithinLimits(caller.limits, target);
+  yield* assertSameLink(caller, target);
+});
+
+/**
+ * For a tool that sends to threads it finds as it runs, such as those an override reaches, rather
+ * than threads named in its input: `handle` gets a check each thread must pass first, the one
+ * `writesThreads` applies to a named thread plus the orchestration capability, and its dispatches
+ * stay within the caller's modes.
+ */
+export const withThreadSendCheck = Effect.fn("McpToolAccess.withThreadSendCheck")(function* <
+  A,
+  E,
+  R,
+>(
+  handle: (
+    admit: (threadId: ThreadId) => Effect.Effect<void, OrchestratorMcpFailure>,
+  ) => Effect.Effect<A, E, R>,
+) {
+  const caller = yield* writingCaller;
+  const orchestrates = yield* Effect.result(orchestratingCaller);
+  const refused = yield* Ref.make<DispatchModeRefusal | undefined>(undefined);
+  const linkSessionId = fencingLinkOrigin(caller)?.sessionId;
+  return yield* handle((threadId) =>
+    Result.isFailure(orchestrates)
+      ? Effect.fail(orchestrates.failure)
+      : admitTarget(caller, threadId),
+  ).pipe(
+    Effect.provideService(DispatchModeLimit, {
+      ...caller.limits,
+      refused,
+      ...(linkSessionId === undefined ? {} : { linkSessionId }),
+    }),
+  );
+});
+
 export const writesThreads = <P, A, E, R>(
   threads: (params: P) => ReadonlyArray<ThreadId | undefined>,
   handle: (params: P) => Effect.Effect<A, E, R>,
@@ -266,14 +311,7 @@ export const writesThreads = <P, A, E, R>(
       Effect.gen(function* () {
         const caller = yield* writingCaller;
         for (const threadId of threads(params)) {
-          if (threadId === undefined || threadId === caller.scope.thread?.threadId) continue;
-          const target = yield* caller.threads
-            .getThreadShell(threadId)
-            .pipe(Effect.mapError(unavailable));
-          if (target !== null && target.deletedAt === null) {
-            yield* assertTargetWithinLimits(caller.limits, target);
-            yield* assertSameLink(caller, target);
-          }
+          if (threadId !== undefined) yield* admitTarget(caller, threadId);
         }
         // Modes can rise after this check; the orchestrator rechecks under lock and records refusal before handlers wrap errors.
         const refused = yield* Ref.make<DispatchModeRefusal | undefined>(undefined);
@@ -387,6 +425,24 @@ export const afterForwarding = <P, A, E, R, E2, R2>(
 const fullAccessRequired =
   "Changing projects or environment settings needs a live full-access/default calling thread or a full-access client.";
 
+const environmentWrite = (linkedRefusal: string, fullAccessRefusal: string) =>
+  orchestratingCaller.pipe(
+    Effect.tap((caller) => assertNotLinked(caller, linkedRefusal)),
+    Effect.tap((caller) => assertFullAccess(caller, fullAccessRefusal)),
+  );
+
+/**
+ * The access `writesEnvironment` requires, for a tool declared narrower whose call reaches every
+ * thread in a project or here, now and later, which only some calls or stored entries do.
+ */
+export const environmentWriteAccess = (what: string) =>
+  Effect.asVoid(
+    environmentWrite(
+      what,
+      `To ${what}, the calling thread must be live in full-access/default mode, or the caller a full-access client.`,
+    ),
+  );
+
 /** Recheck after waits before writing; caller modes may have changed. */
 export const writesEnvironment = <P, A, E, R>(
   handle: (
@@ -403,14 +459,12 @@ export const writesEnvironment = <P, A, E, R>(
     readonly hereOnly?: string;
   },
 ) => {
-  const check = orchestratingCaller.pipe(
-    Effect.tap((caller) =>
-      options?.linkedCallers === "allowed"
-        ? Effect.void
-        : assertNotLinked(caller, "change projects or environment settings"),
-    ),
-    Effect.tap((caller) => assertFullAccess(caller, fullAccessRequired)),
-  );
+  const check =
+    options?.linkedCallers === "allowed"
+      ? orchestratingCaller.pipe(
+          Effect.tap((caller) => assertFullAccess(caller, fullAccessRequired)),
+        )
+      : environmentWrite("change projects or environment settings", fullAccessRequired);
   return declare(
     (params: P) => check.pipe(Effect.flatMap(() => handle(params, check))),
     // Linked work never reaches a link at all; that is checked as the call goes.

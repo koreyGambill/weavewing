@@ -57,17 +57,20 @@ import {
   RecordProposalCard,
   WithdrawnRecordRow,
 } from "./RecordEntryRows";
+import { OverrideActivityHistory } from "../threadRecord/OverrideReceipts";
 import { useThreadRecordTab } from "../threadRecord/ThreadRecordTab";
+import { threadRecordAdd } from "../threadRecord/threadRecordState";
 import {
   clearDecisionFocusRequest,
+  clearOverrideHistoryRequest,
   clearRecordEntryFocusRequest,
   type DecisionFocusRequest,
   useDecisionFocusRequest,
+  useOverrideHistoryRequest,
   useRecordEntryFocusRequest,
 } from "./decisionReveal";
 import {
   decisionsHistory,
-  decisionsAuthor,
   decisionsHistoryPage,
   decisionsList,
   decisionsOverview,
@@ -138,7 +141,7 @@ export function DecisionsView({
   const canRead = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
   const canWithdraw = useAtomValue(decisionsWithdraw.permissionAtom(environmentId));
   const canRestore = useAtomValue(decisionsRestore.permissionAtom(environmentId));
-  const canAuthor = useAtomValue(decisionsAuthor.permissionAtom(environmentId));
+  const canAuthor = useAtomValue(threadRecordAdd.permissionAtom(environmentId));
   const canRescope = useAtomValue(decisionsRescope.permissionAtom(environmentId));
   const canEdit = useAtomValue(decisionsCorrect.permissionAtom(environmentId));
   const withdraw = useAtomCommand(decisionsWithdraw);
@@ -161,6 +164,9 @@ export function DecisionsView({
   const revealRequest = useDecisionFocusRequest(threadRef, takesReveals);
   // History's Review stays in this view, so another view on the thread keeps its own place.
   const [review, setReview] = useState<DecisionFocusRequest | null>(null);
+  const historyRequested = useOverrideHistoryRequest(threadRef, takesReveals);
+  // An ask for History comes after any card Review asked for, so it wins.
+  if (historyRequested && review !== null) setReview(null);
   const focusRequest =
     review !== null && (revealRequest === null || review.at >= revealRequest.at)
       ? review
@@ -188,6 +194,12 @@ export function DecisionsView({
         ? "in-force"
         : "record";
   if (entryTab !== null && tab !== entryTab) setTab(entryTab);
+  if (historyRequested && focusId === null && entryTab === null && tab !== "history")
+    setTab("history");
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- the request lives in a store the composer's Overrides block shares, so this view releases it once it shows History
+  useEffect(() => {
+    if (historyRequested) clearOverrideHistoryRequest(threadRef);
+  }, [historyRequested, threadRef]);
   const record = useThreadRecordTab({
     threadRef,
     focusEntryId: entryTab === "record" ? entryFocusId : null,
@@ -346,6 +358,17 @@ export function DecisionsView({
   const copyPreview = () => {
     if (previewText !== "") void copy.copy(previewText, "preview");
   };
+  const refreshFailure = query.error ? (
+    <p
+      role="status"
+      className="flex items-center gap-2 border-b px-2.5 py-1 text-xs text-muted-foreground"
+    >
+      <span className="min-w-0 flex-1">Couldn’t refresh: {query.error}</span>
+      <Button size="xs" variant="ghost" onClick={query.refresh}>
+        Retry
+      </Button>
+    </p>
+  ) : null;
 
   return (
     <Tabs.Root value={tab} onValueChange={chooseTab} className="@container/side-tool min-w-0">
@@ -377,7 +400,7 @@ export function DecisionsView({
             <HelpButton
               help={
                 canAuthor
-                  ? "Make a temporary exception with a scope and an end date. It applies once added and stops on its own."
+                  ? "Make a temporary exception with a scope and an end date. It applies from each thread’s next turn, or at once to running agents if you choose, and stops on its own."
                   : READ_ONLY_HELP
               }
               variant="ghost-muted"
@@ -415,6 +438,30 @@ export function DecisionsView({
       {tab === "record" ? (
         // The record has its own store, so it shows even when decisions can't be read.
         <Tabs.Panel value="record">{record.body}</Tabs.Panel>
+      ) : tab === "history" ? (
+        // Agents' override changes come from the record too, so they show before decisions load
+        // and keep their page and focus as decisions arrive.
+        <Tabs.Panel value="history">
+          {overview ? refreshFailure : null}
+          <OverrideActivityHistory threadRef={threadRef} onChanged={refreshRecord} />
+          {overview ? (
+            <>
+              <History
+                threadRef={threadRef}
+                onRestored={query.refresh}
+                onReview={(decision) => {
+                  setTab("in-force");
+                  setReview({ id: decision.id, at: Date.now() });
+                }}
+              />
+              <RecordHistory
+                threadRef={threadRef}
+                onRestored={recordRestored}
+                onShowAll={() => chooseTab("record")}
+              />
+            </>
+          ) : null}
+        </Tabs.Panel>
       ) : !canRead ? (
         <SideToolEmpty>This connection can’t read decisions.</SideToolEmpty>
       ) : !overview ? (
@@ -430,17 +477,7 @@ export function DecisionsView({
         )
       ) : (
         <>
-          {query.error ? (
-            <p
-              role="status"
-              className="flex items-center gap-2 border-b px-2.5 py-1 text-xs text-muted-foreground"
-            >
-              <span className="min-w-0 flex-1">Couldn’t refresh: {query.error}</span>
-              <Button size="xs" variant="ghost" onClick={query.refresh}>
-                Retry
-              </Button>
-            </p>
-          ) : null}
+          {refreshFailure}
           <Tabs.Panel value="in-force">
             <InForce
               overview={overview}
@@ -451,12 +488,18 @@ export function DecisionsView({
                     <AddOverrideForm
                       threadRef={threadRef}
                       scopes={overview.scopes}
-                      onAdded={(decision) => {
-                        setAdding(false);
-                        settled(`${decision.id} added`);
+                      onAdded={(entry, reported) => {
+                        refreshRecord();
+                        if (!reported)
+                          toastManager.add(
+                            stackedThreadToast({
+                              type: "success",
+                              title: `Added ${withoutInvisibleCharacters(entry.label)}`,
+                            }),
+                          );
                       }}
                       onReachChanged={query.refresh}
-                      onCancel={() => setAdding(false)}
+                      onClose={() => setAdding(false)}
                     />
                   ) : null}
                   {overview.record !== undefined || recordDrafts === 0 ? null : (
@@ -529,21 +572,6 @@ export function DecisionsView({
                 setRecordWithdrawn((current) => ({ ...current, [entry.id]: entry }))
               }
               onRecordRestored={recordRestored}
-            />
-          </Tabs.Panel>
-          <Tabs.Panel value="history">
-            <History
-              threadRef={threadRef}
-              onRestored={query.refresh}
-              onReview={(decision) => {
-                setTab("in-force");
-                setReview({ id: decision.id, at: Date.now() });
-              }}
-            />
-            <RecordHistory
-              threadRef={threadRef}
-              onRestored={recordRestored}
-              onShowAll={() => chooseTab("record")}
             />
           </Tabs.Panel>
           <Tabs.Panel value="new-thread">
@@ -1258,13 +1286,7 @@ function HistoryPage({
     ) : (
       <SideToolEmpty>Loading history…</SideToolEmpty>
     );
-  if (first && page.decisions.length === 0)
-    return (
-      <SideToolEmpty>
-        No decisions yet. When an agent records one from your answer, or another thread’s decision
-        reaches this one, it shows up here.
-      </SideToolEmpty>
-    );
+  if (first && page.decisions.length === 0) return null;
   return (
     <>
       {first ? <HistoryIntro /> : null}

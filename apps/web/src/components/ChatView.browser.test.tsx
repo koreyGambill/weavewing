@@ -30,6 +30,7 @@ import { DEFAULT_CLIENT_SETTINGS } from "@weave/contracts/settings";
 import { threadQuestionAnswerRecord } from "@weave/client-runtime/state/thread-questions";
 import { waitingItemDiscussRecord } from "@weave/client-runtime/state/waiting-item-references";
 import { unavailableComposerContextReferences } from "@weave/shared/composerContextReferences";
+import { compileResolvedKeybindingsConfig } from "@weave/shared/keybindings";
 import type * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
@@ -39,6 +40,7 @@ import { expect, it, vi } from "vite-plus/test";
 import { cdp, page, userEvent } from "vite-plus/test/browser";
 
 import { AppRoot } from "~/AppRoot";
+import appCss from "~/index.css?inline";
 // The route loads ChatView lazily, and its first transform (React Compiler over ~4k lines)
 // takes 6-11s; importing it here keeps that out of the test's timeout.
 import "~/components/ChatView";
@@ -152,6 +154,8 @@ vi.mock(import("~/rpc/requestLatencyState"), async (original) => ({
 }));
 
 it("shows the archived suffix inline and the full history when opened on its own", async () => {
+  // A restored panel can cover the archive button at the default viewport width.
+  useToolSidebarStore.setState(useToolSidebarStore.getInitialState());
   const source = threadWithHistory("rewind-main", 2);
   const archive = {
     ...threadWithHistory("rewind-archive", 1),
@@ -171,10 +175,13 @@ it("shows the archived suffix inline and the full history when opened on its own
     createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${source.id}`] }),
   );
   await router.load();
-  await using _app = await render(<AppRoot router={router} />, {
-    // AppRoot brings its own router.
-    router: false,
-  });
+  await using _app = await render(
+    <>
+      <style>{appCss}</style>
+      <AppRoot router={router} />
+    </>,
+    { router: false },
+  );
 
   const prefix = "Answer 0 for rewind-main.";
   const suffix = "Answer 1 for rewind-main.";
@@ -188,6 +195,14 @@ it("shows the archived suffix inline and the full history when opened on its own
     .element(pane.getByText("Answer 0 for rewind-archive.", { exact: false }))
     .toBeVisible();
   await expect.element(pane.getByText(prefix, { exact: false })).not.toBeInTheDocument();
+  const canvas = document.querySelector<HTMLElement>(
+    `${paneSelector} [data-inline-side-chat-canvas]`,
+  )!;
+  await vi.waitFor(() => expect(canvas.clientHeight).toBeGreaterThan(0));
+  // Expanded quick looks can rise above the inline chat into the parent conversation.
+  const column = canvas.closest<HTMLElement>("[data-chat-column]")!;
+  expect(getComputedStyle(column).overflowY).toBe("visible");
+  expect(getComputedStyle(column.parentElement!).overflowY).toBe("visible");
   await userEvent.click(pane.getByRole("button", { name: "Open full chat" }));
   await vi.waitFor(() => expect(document.querySelector(paneSelector)).toBeNull());
   await expect.element(page.getByText(prefix, { exact: false })).toBeVisible();
@@ -1992,6 +2007,11 @@ it("selecting a side-chat tab focuses that side chat's composer", async () => {
   await expect.element(mainEditor).toHaveTextContent("main draft");
 });
 
+// On macOS the default shortcut toggles the sidebar strip instead of the thread panel.
+const contextShortcut = compileResolvedKeybindingsConfig([
+  { key: "mod+shift+b", command: "threadPanel.toggle" },
+]);
+
 it("shows no card left open in a saved thread's chat, and opens its Context on the first shortcut", async () => {
   await import("~/index.css");
   await using viewport = new AsyncDisposableStack();
@@ -1999,7 +2019,7 @@ it("shows no card left open in a saved thread's chat, and opens its Context on t
   viewport.defer(() => page.viewport(initial.width, initial.height));
   await page.viewport(1560, 860);
   const thread = threadWithHistory("legacy-inline-details", 3);
-  using _environment = installFakeEnvironment([thread]);
+  using _environment = installFakeEnvironment([thread], { keybindings: contextShortcut });
   const threadRef = scopeThreadRef(ENVIRONMENT_ID, thread.id);
   useRightPanelStore.getState().setThreadPanelOpen(threadRef, "inline", true);
   __setClientSettingsForTests({
@@ -2021,7 +2041,13 @@ it("shows no card left open in a saved thread's chat, and opens its Context on t
   await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
   const tile = document.querySelector<HTMLElement>("[data-chat-canvas]")!;
   expect(tile.querySelector("[data-thread-details-panel]")).toBeNull();
-  await userEvent.click(page.getByRole("button", { name: "Open Context" }));
+  // The context meter opens its quick look even with no usage yet, and that opens the panel.
+  await userEvent.click(page.getByRole("button", { name: /^Context:/ }));
+  await userEvent.click(
+    page
+      .getByRole("region", { name: "Context inspector" })
+      .getByRole("button", { name: "Open in panel" }),
+  );
   const sidePanel = page.getByRole("complementary", { name: "Side panel" });
   await expect.element(sidePanel.getByRole("region", { name: "Context" })).toBeVisible();
   expect(tile.querySelector("[data-thread-details-panel]")).toBeNull();
@@ -2046,7 +2072,7 @@ it("shows agent counts in the row under the composer and agents in Thread Detail
     ...threadWithHistory("workspace-side-chat", 1),
     sideChatOf: thread.id,
   };
-  using _environment = installFakeEnvironment([thread, child]);
+  using _environment = installFakeEnvironment([thread, child], { keybindings: contextShortcut });
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
@@ -2094,7 +2120,7 @@ it("shows agent counts in the row under the composer and agents in Thread Detail
   // The dot carries the status, so the row shows only the number.
   await vi.waitFor(() => expect(lineageControl.element().textContent).toBe("1"));
   await lineageControl.click();
-  const lineage = page.getByRole("dialog", { name: "Agents" });
+  const lineage = page.getByRole("region", { name: "Agents in this thread" });
   const agent = lineage.getByRole("button", { name: /Fixture running agent/ });
   await agent.click();
   await expect.element(lineage.getByText("Check the composer.")).toBeVisible();
@@ -2108,27 +2134,14 @@ it("shows agent counts in the row under the composer and agents in Thread Detail
     .toBeVisible();
   await userEvent.keyboard("{Escape}");
 
-  // The details shortcut opens this thread's Context in the side panel, not a card in the chat.
   await using _panel = {
     [Symbol.asyncDispose]: () =>
       act(() => useToolSidebarStore.getState().dispatch({ type: "close" })),
   };
-  await userEvent.keyboard("{ControlOrMeta>}{Shift>}b{/Shift}{/ControlOrMeta}");
+  await lineageControl.click();
+  await lineage.getByRole("button", { name: "Open in panel" }).click();
   const sidePanel = page.getByRole("complementary", { name: "Side panel" });
-  await expect.element(sidePanel.getByRole("region", { name: "Context" })).toBeVisible();
-  await expect.element(card).not.toBeInTheDocument();
-  await expect
-    .element(page.getByRole("button", { name: "Close Context" }))
-    .toHaveAttribute("aria-pressed", "true");
-  await expect
-    .element(page.getByRole("button", { name: "Toggle thread details panel" }))
-    .not.toBeInTheDocument();
-  // The thread's agents are with its related threads on Work's Activity tab.
-  await act(() =>
-    useToolSidebarStore
-      .getState()
-      .dispatch({ type: "show", view: "work-map", section: "work-map:activity" }),
-  );
+  await expect.element(lineage).not.toBeInTheDocument();
   await expect
     .element(sidePanel.getByRole("button", { name: /Fixture running agent/ }))
     .toBeVisible();
@@ -2240,7 +2253,7 @@ it("opens the agents list and the thread menu's entries by keyboard, returning f
   (await agents.element()).focus();
   await expect.element(agents).toHaveFocus();
   await userEvent.keyboard("{Enter}");
-  const agentsList = page.getByRole("dialog", { name: "Agents" });
+  const agentsList = page.getByRole("region", { name: "Agents in this thread" });
   await expect.element(agentsList.getByRole("button", { name: /Row reviewer/ })).toBeVisible();
   await userEvent.keyboard("{Escape}");
   await expect.element(agentsList).not.toBeInTheDocument();
@@ -2403,7 +2416,7 @@ it("returns the chips and the branch from the thread menu when the row widens ag
     .toBeVisible();
   await vi.waitFor(() => expect(["branch", "pull-request", "automation"].every(inRow)).toBe(true));
 
-  await page.viewport(320, 860);
+  await page.viewport(260, 860);
   await vi.waitFor(() => expect(["branch", "pull-request", "automation"].every(inMenu)).toBe(true));
   // Each chip's thread menu row shows the chip's own value.
   await page.getByRole("button", { name: "Thread menu" }).click();
@@ -2492,8 +2505,10 @@ it("offers Automations with a count of the active ones, hidden at zero", async (
   );
   await vi.waitFor(() => expect(automations.element().textContent).toBe("2"));
   await automations.click();
-  await expect.element(page.getByRole("menuitem", { name: /Paused sweep/ })).toBeVisible();
-  await expect.element(page.getByRole("menuitem", { name: "Open Automations" })).toBeVisible();
+  // Its quick look lists every automation here and opens the full tool.
+  const quickLook = page.getByRole("region", { name: /Automations/ });
+  await expect.element(quickLook.getByText(/Paused sweep/)).toBeVisible();
+  await expect.element(quickLook.getByRole("button", { name: "Open in panel" })).toBeVisible();
 });
 
 it("gathers Hand off, Fork and Side chat under one composer menu that never sends", async () => {

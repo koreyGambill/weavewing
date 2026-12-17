@@ -409,6 +409,7 @@ import {
 } from "./chat/ComposerRuntimeModeChange";
 import { useThreadWaiting } from "./waiting/useThreadWaiting";
 import { ComposerLocalControls } from "./chat/ComposerLocalControls";
+import { ComposerOverrideReceipts } from "./threadRecord/OverrideReceipts";
 import { waitingRefreshKey } from "./waiting/waitingStrip.logic";
 import { questionDismissalEntries } from "./questions/questionDismissals.logic";
 import { questionSurfaceIdsToClose } from "@weave/client-runtime/state/question-surfaces";
@@ -3627,7 +3628,6 @@ export default function ChatView(props: ChatViewProps) {
     branch: activeThreadBranch,
     gitStatus: gitStatusQuery.data,
     agents: serverProjection?.subagents,
-    contextBreakdown: activeContextBreakdown,
   });
 
   const canAttachPreviewFile =
@@ -3823,13 +3823,21 @@ export default function ChatView(props: ChatViewProps) {
     !showComposerContextStrip && composerRowItems.some((item) => !item.hidden);
   const conversationColumn = (
     <div
-      className="flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden"
+      className={cn(
+        "flex min-h-0 min-w-0 flex-1 flex-col",
+        inlineSideChat ? "overflow-x-clip" : "overflow-x-hidden",
+      )}
       data-chat-column
       onMouseUp={preventMiddleClickPasteOutsideEditable}
     >
       {tiledWorkspace ? null : conversationHeader}
 
-      <div className="relative flex min-h-0 min-w-0 flex-1 [container-type:size]">
+      <div
+        className={cn(
+          "relative flex min-h-0 min-w-0 flex-1",
+          inlineSideChat ? "[container-type:inline-size]" : "[container-type:size]",
+        )}
+      >
         <ThreadFindCanvas
           findOptions={{
             skills: timelineSkills,
@@ -4238,7 +4246,14 @@ export default function ChatView(props: ChatViewProps) {
                 >
                   <ChildThreadApprovals threadRef={activeThreadRef} titles={childApprovalTitles} />
                   {composerMounted && threadWaiting !== null && !composerRequestOpen ? (
-                    <ComposerLocalControls waiting={threadWaiting} />
+                    <ComposerOverrideReceipts threadRef={threadWaiting.threadRef} />
+                  ) : null}
+                  {composerMounted && isServerThread && activeThreadRef ? (
+                    <ComposerLocalControls
+                      threadRef={activeThreadRef}
+                      waiting={threadWaiting}
+                      stepAside={composerRequestOpen}
+                    />
                   ) : null}
                   <div className="relative">
                     <ComposerSurface.Shell contextRow={showComposerContextStrip}>
@@ -4688,7 +4703,10 @@ export default function ChatView(props: ChatViewProps) {
   const content = (
     <div
       ref={setWorkspaceLayoutElement}
-      className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden bg-background"
+      className={cn(
+        "relative flex min-h-0 min-w-0 flex-1 bg-background",
+        inlineSideChat ? "overflow-x-clip" : "overflow-hidden",
+      )}
     >
       {embedded ? null : (
         <DeviceSetupDialogHost

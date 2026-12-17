@@ -84,7 +84,10 @@ import {
   ThreadNotesError,
 } from "./threadNotes.ts";
 import {
-  ThreadRecordAddInput,
+  ThreadRecordActivityInput,
+  ThreadRecordActivityPage,
+  ThreadRecordAddRequest,
+  ThreadRecordAppliedEntry,
   ThreadRecordEntry,
   ThreadRecordError,
   ThreadRecordPage,
@@ -698,6 +701,7 @@ export const WS_METHODS = {
   threadRecordPreview: "threadRecord.preview",
   threadRecordRestore: "threadRecord.restore",
   threadRecordRescope: "threadRecord.rescope",
+  threadRecordActivity: "threadRecord.activity",
   decisionsList: "decisions.list",
   decisionsConfirm: "decisions.confirm",
   decisionsCorrect: "decisions.correct",
@@ -1961,8 +1965,8 @@ const WsThreadRecordReadRpc = Rpc.make(WS_METHODS.threadRecordRead, {
 });
 
 const WsThreadRecordAddRpc = Rpc.make(WS_METHODS.threadRecordAdd, {
-  payload: ThreadRecordAddInput,
-  success: ThreadRecordEntry,
+  payload: ThreadRecordAddRequest,
+  success: ThreadRecordAppliedEntry,
   error: ThreadRecordError,
 });
 
@@ -1987,6 +1991,12 @@ const WsThreadRecordRestoreRpc = Rpc.make(WS_METHODS.threadRecordRestore, {
 const WsThreadRecordRescopeRpc = Rpc.make(WS_METHODS.threadRecordRescope, {
   payload: ThreadRecordRescopeInput,
   success: ThreadRecordEntry,
+  error: ThreadRecordError,
+});
+
+const WsThreadRecordActivityRpc = Rpc.make(WS_METHODS.threadRecordActivity, {
+  payload: ThreadRecordActivityInput,
+  success: ThreadRecordActivityPage,
   error: ThreadRecordError,
 });
 
@@ -3339,6 +3349,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsThreadRecordPreviewRpc,
   WsThreadRecordRestoreRpc,
   WsThreadRecordRescopeRpc,
+  WsThreadRecordActivityRpc,
   WsDecisionsListRpc,
   WsDecisionsConfirmRpc,
   WsDecisionsCorrectRpc,

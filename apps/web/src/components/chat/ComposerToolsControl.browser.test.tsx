@@ -1,17 +1,31 @@
 import {
   EnvironmentId,
   OrchestrationV2SetThreadToolOverridesError,
+  ProjectId,
   ProviderInstanceId,
+  type ProviderTurnContextBreakdown,
   ThreadId,
 } from "@weave/contracts";
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, onTestFinished, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import { render } from "../../../test/render";
 import { toastManager } from "../ui/toast";
-import { ComposerToolsControl, type ComposerToolsThread } from "./ComposerToolsControl";
+import { ComposerLocalArea } from "./ComposerLocalArea";
+import {
+  dropComposerLocalArea,
+  setComposerQuickLookHeight,
+  useComposerLocalArea,
+} from "./composerLocalAreaState";
+import {
+  ComposerToolsControl,
+  type ComposerToolsThread,
+  ThreadToolsPanel,
+  type ThreadToolsSource,
+  resetStagedToolOverrides,
+} from "./ComposerToolsControl";
 
 import "~/index.css";
 
@@ -20,6 +34,11 @@ const state = vi.hoisted(() => ({
   run: vi.fn(),
   inventory: vi.fn(),
   inventoryPermitted: true,
+  projectGroups: [] as ReadonlyArray<unknown>,
+}));
+
+vi.mock(import("../settings/useSettingsProjectGroups"), () => ({
+  useSettingsProjectGroups: (() => state.projectGroups) as never,
 }));
 
 vi.mock(import("../../state/orchestration"), async (original) => {
@@ -63,6 +82,13 @@ function setup(
     .mockReset()
     .mockResolvedValue({ _tag: "Success", value: { outcome: "restart-scheduled" } });
   state.inventory.mockReset().mockReturnValue(inventory);
+  state.projectGroups = [];
+  resetStaged();
+}
+
+function resetStaged() {
+  resetStagedToolOverrides();
+  dropComposerLocalArea(threadRef);
 }
 
 const environmentId = EnvironmentId.make("environment-test");
@@ -86,19 +112,55 @@ const idleThread: ComposerToolsThread = {
   pendingBackgroundTasks: [],
 };
 
+const threadRef = { environmentId, threadId: idleThread.id };
+
+/** The wrench and the quick look it opens, with the Tools panel the Context quick look shows. */
+function ToolsHarness(props: {
+  readonly thread: ComposerToolsThread;
+  readonly provider: typeof provider;
+  readonly source?: Partial<ThreadToolsSource>;
+  readonly measured?: ProviderTurnContextBreakdown;
+  readonly width?: number | undefined;
+}) {
+  const source: ThreadToolsSource = {
+    environmentId,
+    projectId: null,
+    thread: props.thread,
+    provider: props.provider,
+    showClaudeTools: true,
+    managed: [],
+    ...props.source,
+  };
+  const { open, close } = useComposerLocalArea(threadRef);
+  return (
+    <div
+      data-chat-composer-stack
+      className="fixed inset-x-0 bottom-0"
+      style={{ width: props.width }}
+    >
+      {open?.kind === "context" ? (
+        <ComposerLocalArea
+          threadRef={threadRef}
+          id="tools-area"
+          label="Context"
+          regionLabel="Context inspector"
+          icon={null}
+        >
+          <ThreadToolsPanel source={source} measured={props.measured ?? null} onApplied={close} />
+        </ComposerLocalArea>
+      ) : null}
+      <ComposerToolsControl threadRef={threadRef} source={source} />
+    </div>
+  );
+}
+
 const renderControl = (
   thread: ComposerToolsThread = idleThread,
   providerSettings: typeof provider | { readonly [K in keyof typeof provider]: unknown } = provider,
-) =>
-  render(
-    <ComposerToolsControl
-      environmentId={environmentId}
-      thread={thread}
-      provider={providerSettings as typeof provider}
-    />,
-  );
+) => render(<ToolsHarness thread={thread} provider={providerSettings as typeof provider} />);
 
-const dialogOf = () => page.getByRole("dialog", { name: "Tools for this thread" });
+const dialogOf = () => page.getByRole("region", { name: "Tools for this thread" });
+const showMcp = () => userEvent.click(dialogOf().getByRole("tab", { name: "MCP" }));
 
 it("opens, switches and closes by keyboard, sending nothing until Restart agent session", async () => {
   setup();
@@ -112,8 +174,11 @@ it("opens, switches and closes by keyboard, sending nothing until Restart agent 
   await expect.element(dialog).toBeVisible();
   await expect.element(dialog.getByText("Nothing changed")).toBeVisible();
 
-  // Opening by keyboard focuses the first switch; Tab moves down the list.
-  await expect.element(dialog.getByRole("switch").first()).toHaveFocus();
+  await expect.element(trigger).toHaveAttribute("aria-expanded", "true");
+  // Opening by keyboard hands the quick look the keyboard.
+  await expect.element(page.getByRole("region", { name: "Context inspector" })).toHaveFocus();
+  const first = dialog.getByRole("switch").first();
+  (first.element() as HTMLElement).focus();
   await userEvent.keyboard(" ");
   await expect.element(dialog.getByText("1 switched on, about +12,900 tokens")).toBeVisible();
   await userEvent.tab();
@@ -124,7 +189,7 @@ it("opens, switches and closes by keyboard, sending nothing until Restart agent 
   await expect.element(dialog).not.toBeInTheDocument();
   await expect.element(trigger).toHaveFocus();
 
-  // Staged switches survive closing the popover.
+  // Staged switches survive closing the quick look.
   await userEvent.keyboard("{Enter}");
   await expect.element(dialog.getByText("1 switched on, about +12,900 tokens")).toBeVisible();
   await userEvent.click(dialog.getByRole("button", { name: "Restart agent session" }));
@@ -147,7 +212,7 @@ it.each([
   [
     "background work",
     { ...idleThread, pendingBackgroundTasks: [{}] },
-    /^This session is running background agents or commands/,
+    /^Background agents or commands are running/,
   ],
 ] as const)(
   "disables Restart agent session during %s and keeps the switches",
@@ -175,6 +240,7 @@ it("saves and closes, with no pending state, and reads all on when nothing is le
   using toast = vi.spyOn(toastManager, "add");
   await userEvent.click(screen.getByRole("button", { name: /Tools all on/ }));
   const dialog = dialogOf();
+  await showMcp();
   await userEvent.click(
     dialog
       .getByRole("group", { name: "fixture-notes" })
@@ -260,13 +326,14 @@ it("says so, and requests nothing, without permission to list MCP servers", asyn
   setup(true, AsyncResult.success(fixtureInventory), false);
   await using screen = await renderControl();
   await userEvent.click(screen.getByRole("button", { name: /Tools 8 off/ }));
+  await showMcp();
   await expect
     .element(dialogOf().getByText("Your access can't list this thread's MCP servers."))
     .toBeVisible();
   expect(state.inventory).not.toHaveBeenCalled();
 });
 
-it("shows the server's refusal in the footer and keeps the popover open", async () => {
+it("shows the server's refusal in the footer and keeps the quick look open", async () => {
   setup();
   state.run.mockResolvedValue(
     AsyncResult.failure(
@@ -297,6 +364,7 @@ it("lists MCP servers only once open, and picks one connector in a single step",
     input: { threadId: idleThread.id },
   });
   const dialog = dialogOf();
+  await showMcp();
   const connectors = page.getByRole("list", { name: "claude.ai connectors" });
   const modes = connectors.getByRole("group", { name: "claude.ai Fixture Board" });
   const off = modes.getByRole("button", { name: "Off", exact: true });
@@ -338,6 +406,7 @@ it("keeps a saved explicit setting when the group is switched off and back on un
   );
   await userEvent.click(screen.getByRole("button", { name: /Tools 1 on · 7 off/ }));
   const dialog = dialogOf();
+  await showMcp();
   const group = dialog.getByRole("switch", { name: /claude\.ai connectors/ });
   await expect.element(dialog.getByText(/set for this thread/)).toBeVisible();
   await userEvent.click(group);
@@ -352,6 +421,7 @@ it("counts a partial connector selection and says switching the group off resets
   await using screen = await renderControl(idleThread, { ...provider, claudeAiConnectors: "on" });
   await userEvent.click(screen.getByRole("button", { name: /Tools 1 on · 7 off/ }));
   const dialog = dialogOf();
+  await showMcp();
   await expect
     .element(dialog.getByText("All 2 connectors on; follows the provider default"))
     .toBeVisible();
@@ -375,6 +445,7 @@ it("follows an On default, turns the connectors off for the thread, and back cle
   await using screen = await renderControl(idleThread, { ...provider, claudeAiConnectors: "on" });
   await userEvent.click(screen.getByRole("button", { name: /Tools 1 on · 7 off/ }));
   const dialog = dialogOf();
+  await showMcp();
   const group = dialog.getByRole("switch", { name: /claude\.ai connectors/ });
   await expect.element(group).toBeChecked();
   await expect.element(dialog.getByText(/follows the provider default/)).toBeVisible();
@@ -425,36 +496,95 @@ it.each([
     await using screen = await renderControl();
     await userEvent.click(screen.getByRole("button", { name: /Tools 8 off/ }));
     const dialog = dialogOf();
+    await showMcp();
     await expect.element(dialog.getByText(text)).toBeVisible();
     if (name === "failed") {
       await expect.element(dialog.getByRole("button", { name: "Retry" })).toBeVisible();
     }
+    await userEvent.click(dialog.getByRole("tab", { name: "Built-in" }));
     await userEvent.click(dialog.getByRole("switch").first());
     await expect.element(dialog.getByText("1 switched on, about +12,900 tokens")).toBeVisible();
   },
 );
 
-it("keeps Restart agent session in view while the lists scroll in a short window", async () => {
-  await page.viewport(640, 420);
+/** Whether a click at the element's center lands on it rather than on whatever covers it. */
+const receivesClicks = (element: Element) => {
+  const box = element.getBoundingClientRect();
+  const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+  return hit !== null && element.contains(hit);
+};
+
+it("keeps Restart agent session in view while the lists scroll in a tall window", async () => {
+  await page.viewport(1000, 900);
   setup();
   await using screen = await renderControl();
+  onTestFinished(() => page.viewport(640, 420));
   await userEvent.click(screen.getByRole("button", { name: /Tools 8 off/ }));
   const dialog = dialogOf();
-  await expect.element(page.getByRole("list", { name: "claude.ai connectors" })).toBeVisible();
+  await expect.element(page.getByRole("list", { name: "Built-in tools" })).toBeVisible();
   const button = dialog.getByRole("button", { name: "Restart agent session" }).element();
-  const tools = page.getByRole("list", { name: "Built-in tools" }).element();
-  const scroller = tools.parentElement!;
+  const scroller = document.querySelector<HTMLElement>("[data-composer-quick-look-body]")!;
   expect(scroller.scrollHeight).toBeGreaterThan(scroller.clientHeight);
-  const inView = () => {
-    const box = button.getBoundingClientRect();
-    return box.top >= 0 && box.bottom <= window.innerHeight;
-  };
-  expect(inView()).toBe(true);
+  await vi.waitFor(() => expect(receivesClicks(button)).toBe(true));
+  const switches = dialog.getByRole("switch").elements();
+  expect(receivesClicks(switches[0]!)).toBe(true);
+  // Focus scrolls a row clear of the pinned footer rather than under it.
+  (switches.at(-1) as HTMLElement).focus();
+  expect(receivesClicks(switches.at(-1)!)).toBe(true);
   scroller.scrollTop = scroller.scrollHeight;
-  expect(inView()).toBe(true);
+  expect(receivesClicks(button)).toBe(true);
 });
 
-it("still says the saved connector choices reset after the popover is closed and reopened", async () => {
+it.each([
+  ["a short window", 420, undefined, null],
+  ["a short narrow window", 420, 220, null],
+  ["a quick look resized short", 900, undefined, 96],
+  ["a quick look resized short and narrow", 900, 220, 96],
+] as const)(
+  "never covers search, tabs or rows with the footer in %s",
+  async (_name, viewportHeight, width, height) => {
+    await page.viewport(640, viewportHeight);
+    setup();
+    setComposerQuickLookHeight(height);
+    onTestFinished(async () => {
+      setComposerQuickLookHeight(null);
+      await page.viewport(640, 420);
+    });
+    await using screen = await render(
+      <ToolsHarness thread={idleThread} provider={provider} width={width} />,
+    );
+    await userEvent.click(screen.getByRole("button", { name: /Tools 8 off/ }));
+    const dialog = dialogOf();
+    const tabs = dialog.getByRole("tab");
+    await expect.element(tabs.first()).toBeVisible();
+    const lens = dialog.getByRole("button", { name: "Search Built-in tools" }).element();
+    const scroller = document.querySelector<HTMLElement>("[data-composer-quick-look-body]")!;
+    await vi.waitFor(() => {
+      for (const tab of tabs.elements()) expect(receivesClicks(tab)).toBe(true);
+      expect(receivesClicks(lens)).toBe(true);
+    });
+    // Every row and the restart button can be reached and clicked, by keyboard or by scrolling.
+    const targets = [
+      ...dialog.getByRole("switch").elements(),
+      dialog.getByRole("button", { name: "Restart agent session" }).element(),
+    ];
+    for (const target of targets) {
+      (target as HTMLElement).focus();
+      expect(receivesClicks(target), target.outerHTML).toBe(true);
+    }
+    scroller.scrollTop = 0;
+    await userEvent.click(dialog.getByRole("switch").first());
+    await expect.element(dialog.getByText("1 switched on, about +12,900 tokens")).toBeVisible();
+    // The warning keeps a readable measure instead of sharing a narrow line with the button.
+    const warning = dialog
+      .getByText(/may not reuse cached input/)
+      .element()
+      .getBoundingClientRect();
+    expect(warning.width).toBeGreaterThan(150);
+  },
+);
+
+it("still says the saved connector choices reset after the quick look is closed and reopened", async () => {
   setup();
   const thread: ComposerToolsThread = {
     ...idleThread,
@@ -468,9 +598,299 @@ it("still says the saved connector choices reset after the popover is closed and
   const trigger = screen.getByRole("button", { name: /^Tools/ });
   await userEvent.click(trigger);
   const notice = () => dialogOf().getByText(/Connectors off, individual choices reset/);
+  await showMcp();
   await userEvent.click(dialogOf().getByRole("switch", { name: /claude\.ai connectors/ }));
   await expect.element(notice()).toBeVisible();
   await userEvent.keyboard("{Escape}");
   await userEvent.click(trigger);
+  await showMcp();
   await expect.element(notice()).toBeVisible();
+});
+
+const measuredBreakdown: ProviderTurnContextBreakdown = {
+  measuredAt: "2026-12-16T12:00:00.000Z",
+  totalTokens: 40_000,
+  categories: {
+    systemPrompt: 3_000,
+    tools: 12_000,
+    mcp: 2_400,
+    instructions: 1_000,
+    skills: 600,
+    agents: 0,
+    conversation: 21_000,
+    other: 0,
+  },
+  deferredTokens: 0,
+  mcpServers: [
+    {
+      name: "fixture-notes",
+      connector: false,
+      tokens: 2_400,
+      deferredTokens: 0,
+      tools: 3,
+      loadedTools: 3,
+    },
+  ],
+  toolSearch: { enabled: true },
+};
+
+const tokenNote = (text: string) => dialogOf().getByText(text, { exact: true });
+
+it("labels estimates and unknown counts until the provider measures them", async () => {
+  setup();
+  await using screen = await renderControl();
+  await userEvent.click(screen.getByRole("button", { name: /Tools 8 off/ }));
+  await expect
+    .element(
+      dialogOf()
+        .getByText(/ est\.$/)
+        .first(),
+    )
+    .toBeVisible();
+  await expect.element(tokenNote("Built-in tools in context")).toBeVisible();
+  await expect.element(tokenNote("Token count unknown").first()).toBeInTheDocument();
+  await showMcp();
+  await expect
+    .element(
+      dialogOf()
+        .getByRole("listitem")
+        .filter({ hasText: "fixture-notes" })
+        .getByText("Token count unknown"),
+    )
+    .toBeInTheDocument();
+});
+
+it("shows measured counts and whether tool search defers MCP definitions", async () => {
+  setup();
+  await using screen = await render(
+    <ToolsHarness thread={idleThread} provider={provider} measured={measuredBreakdown} />,
+  );
+  await userEvent.click(screen.getByRole("button", { name: /Tools 8 off/ }));
+  await expect
+    .element(tokenNote("12,000 tokens, measured after the latest turn"))
+    .toBeInTheDocument();
+  await showMcp();
+  await expect
+    .element(
+      dialogOf()
+        .getByRole("listitem")
+        .filter({ hasText: "fixture-notes" })
+        .getByText("2,400 tokens, measured after the latest turn"),
+    )
+    .toBeInTheDocument();
+
+  const help = dialogOf().getByRole("button", { name: "How tools load" });
+  await expect.element(help).toHaveAttribute("aria-expanded", "false");
+  await userEvent.click(help);
+  await expect.element(help).toHaveAttribute("aria-expanded", "true");
+  await expect
+    .element(dialogOf().getByText(/take context before your first message/))
+    .toBeVisible();
+  await expect.element(dialogOf().getByText(/^Tool search is on/)).toBeVisible();
+  await expect.element(dialogOf().getByText(/even when nothing\s+changed/)).toBeVisible();
+  expect(state.run).not.toHaveBeenCalled();
+});
+
+it("restarts this thread's session on request with nothing changed, warning about cache first", async () => {
+  setup();
+  await using screen = await renderControl();
+  await userEvent.click(screen.getByRole("button", { name: /Tools 8 off/ }));
+  const dialog = dialogOf();
+  await expect.element(dialog.getByText(/change only this thread/)).toBeVisible();
+  await expect.element(dialog.getByText(/may not reuse cached input/)).toBeVisible();
+  // Browsing the tabs and searching never restarts anything.
+  await showMcp();
+  await userEvent.fill(dialog.getByRole("searchbox"), "notes");
+  await userEvent.click(dialog.getByRole("tab", { name: "Built-in" }));
+  expect(state.run).not.toHaveBeenCalled();
+
+  const restart = dialog.getByRole("button", { name: "Restart agent session" });
+  await expect.element(dialog.getByText("Nothing changed")).toBeVisible();
+  await expect.element(restart).toBeEnabled();
+  await userEvent.click(restart);
+  expect(state.run).toHaveBeenCalledExactlyOnceWith({
+    environmentId,
+    input: {
+      threadId: idleThread.id,
+      toolOverrides: {
+        enabledBuiltinTools: [],
+        claudeAiConnectors: "default",
+        omittedMcpServers: [],
+      },
+    },
+  });
+});
+
+it("says when a search matches no MCP server and hides the connectors switch", async () => {
+  setup();
+  await using screen = await renderControl();
+  await userEvent.click(screen.getByRole("button", { name: /Tools 8 off/ }));
+  const dialog = dialogOf();
+  await showMcp();
+  const search = dialog.getByRole("searchbox", { name: "Search MCP tools" });
+  await userEvent.fill(search, "nothing like this");
+  await expect.element(dialog.getByText("No matching servers.")).toBeVisible();
+  await expect
+    .element(dialog.getByRole("switch", { name: /claude\.ai connectors/ }))
+    .not.toBeInTheDocument();
+  await userEvent.fill(search, "Board");
+  await expect.element(dialog.getByText("No matching servers.")).not.toBeInTheDocument();
+  await expect.element(dialog.getByRole("switch", { name: /claude\.ai connectors/ })).toBeVisible();
+  await expect
+    .element(dialog.getByRole("group", { name: "claude.ai Fixture Mail" }))
+    .not.toBeInTheDocument();
+});
+
+it("fits tool search beside the kind tabs and opens it over them when the quick look is narrow", async () => {
+  setup();
+  await using screen = await render(<ToolsHarness thread={idleThread} provider={provider} />);
+  await userEvent.click(screen.getByRole("button", { name: /Tools 8 off/ }));
+  const dialog = dialogOf();
+  const area = page.getByRole("region", { name: "Context inspector" });
+  const tabs = dialog.getByRole("tablist", { name: "Tool kinds" });
+  const list = dialog.getByRole("list", { name: "Built-in tools" });
+  const search = dialog.getByRole("searchbox", { name: "Search Built-in tools" });
+  const lens = dialog.getByRole("button", { name: "Search Built-in tools" });
+  await expect.element(search).toBeVisible();
+  const fieldOf = (button: Element) =>
+    document.getElementById(button.getAttribute("aria-controls")!)!;
+  const field = fieldOf(lens.element()).getBoundingClientRect();
+  const tabLine = tabs.element().getBoundingClientRect();
+  // The field fills the free room beside the tabs up to 240px, on their line above the list.
+  expect(field.width).toBeCloseTo(240, 0);
+  expect(field.left).toBeGreaterThan(tabLine.right);
+  expect(field.bottom).toBeLessThanOrEqual(list.element().getBoundingClientRect().top);
+  await userEvent.fill(search, "Artifact");
+  await userEvent.keyboard("{Escape}");
+  await expect.element(search).toHaveValue("");
+  await expect.element(area).toBeVisible();
+
+  // Under 120px free beside the tabs, the magnifier stands in for the field.
+  await screen.rerender(<ToolsHarness thread={idleThread} provider={provider} width={220} />);
+  await vi.waitFor(() => expect(search.query()).toBeNull());
+  const magnifier = lens.element();
+  const layout = () => [
+    magnifier.getBoundingClientRect().toJSON(),
+    tabs.element().getBoundingClientRect().toJSON(),
+    list.element().getBoundingClientRect().top,
+  ];
+  const closed = layout();
+  await userEvent.click(magnifier);
+  await expect.element(search).toHaveFocus();
+  await expect.element(magnifier).toHaveAccessibleName("Close search");
+  expect(layout()).toEqual(closed);
+  const overlay = fieldOf(magnifier).getBoundingClientRect();
+  expect(overlay.left).toBeLessThan(tabs.element().getBoundingClientRect().right);
+  expect(overlay.right).toBeCloseTo(magnifier.getBoundingClientRect().right, 0);
+
+  await userEvent.keyboard("Artifact");
+  // Escape closes only the overlay; the query stays and the quick look stays open.
+  await userEvent.keyboard("{Escape}");
+  await expect.element(search).not.toBeInTheDocument();
+  await expect.element(magnifier).toHaveFocus();
+  await expect.element(magnifier).toHaveAccessibleName("Search Built-in tools: “Artifact”");
+  await expect.element(area).toBeVisible();
+  expect(layout()).toEqual(closed);
+  expect(list.element().textContent).toMatch(/Artifact/);
+});
+
+it("continues one thread's kind, search and staged switches in another view, not another thread's", async () => {
+  setup();
+  const source: ThreadToolsSource = {
+    environmentId,
+    projectId: null,
+    thread: idleThread,
+    provider,
+    showClaudeTools: true,
+    managed: [],
+  };
+  const otherSource = { ...source, thread: { ...idleThread, id: ThreadId.make("thread-other") } };
+  await using screen = await render(<ThreadToolsPanel key="quick-look" source={source} />);
+  await userEvent.click(dialogOf().getByRole("switch").first());
+  await showMcp();
+  await userEvent.fill(dialogOf().getByRole("searchbox", { name: "Search MCP tools" }), "notes");
+  await expect.element(dialogOf().getByText(/^1 switched on/)).toBeVisible();
+
+  await screen.rerender(<ThreadToolsPanel key="panel" source={source} />);
+  await expect
+    .element(dialogOf().getByRole("tab", { name: "MCP" }))
+    .toHaveAttribute("aria-selected", "true");
+  await expect
+    .element(dialogOf().getByRole("searchbox", { name: "Search MCP tools" }))
+    .toHaveValue("notes");
+  await expect.element(dialogOf().getByText(/^1 switched on/)).toBeVisible();
+
+  await screen.rerender(<ThreadToolsPanel key="other" source={otherSource} />);
+  await expect
+    .element(dialogOf().getByRole("tab", { name: "Built-in" }))
+    .toHaveAttribute("aria-selected", "true");
+  await expect
+    .element(dialogOf().getByRole("searchbox", { name: "Search Built-in tools" }))
+    .toHaveValue("");
+  await expect.element(dialogOf().getByText("Nothing changed")).toBeVisible();
+});
+
+it("falls back to a remaining tab when the open one goes away", async () => {
+  setup();
+  const managed = [{ name: "fixture-skill", kind: "skills", enabled: true }] as const;
+  await using screen = await render(
+    <ToolsHarness thread={idleThread} provider={provider} source={{ managed }} />,
+  );
+  await userEvent.click(screen.getByRole("button", { name: /Tools 8 off/ }));
+  await expect
+    .element(dialogOf().getByRole("tab", { name: "Built-in" }))
+    .toHaveAttribute("aria-selected", "true");
+  await screen.rerender(
+    <ToolsHarness
+      thread={idleThread}
+      provider={provider}
+      source={{ managed, showClaudeTools: false }}
+    />,
+  );
+  await expect
+    .element(dialogOf().getByRole("tab", { name: "Skills" }))
+    .toHaveAttribute("aria-selected", "true");
+  await expect.element(dialogOf().getByText("fixture-skill")).toBeVisible();
+});
+
+it("opens Settings on this thread's checkout only for tools Settings manages", async () => {
+  setup();
+  const projectId = ProjectId.make("project-fixture");
+  const managed = [{ name: "fixture-server", kind: "mcpServers", enabled: true }] as const;
+  const renderWith = (groups: ReadonlyArray<unknown>) => {
+    state.projectGroups = groups;
+    return render(
+      <ToolsHarness thread={idleThread} provider={provider} source={{ managed, projectId }} />,
+    );
+  };
+  {
+    await using screen = await renderWith([]);
+    await userEvent.click(screen.getByRole("button", { name: /Tools 8 off/ }));
+    await showMcp();
+    await expect.element(dialogOf().getByText("fixture-server")).toBeVisible();
+    await expect
+      .element(dialogOf().getByRole("button", { name: "MCP server defaults" }))
+      .not.toBeInTheDocument();
+  }
+  resetStaged();
+  await using screen = await renderWith([
+    {
+      projectKey: "group-fixture",
+      memberProjects: [{ id: projectId, environmentId, physicalProjectKey: "checkout-fixture" }],
+    },
+  ]);
+  await userEvent.click(screen.getByRole("button", { name: /Tools 8 off/ }));
+  await expect
+    .element(dialogOf().getByRole("button", { name: "MCP server defaults" }))
+    .not.toBeInTheDocument();
+  await showMcp();
+  await userEvent.click(dialogOf().getByRole("button", { name: "MCP server defaults" }));
+  expect(screen.router?.state.location.pathname).toBe("/settings/tools");
+  expect(screen.router?.state.location.search).toEqual({
+    tab: "mcp",
+    project: "group-fixture",
+    machine: environmentId,
+    checkout: "checkout-fixture",
+  });
+  expect(state.run).not.toHaveBeenCalled();
 });

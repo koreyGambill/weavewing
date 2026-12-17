@@ -5,6 +5,7 @@ import { page, userEvent } from "vite-plus/test/browser";
 
 import { render } from "../../../test/render";
 import { ComposerRow } from "./ComposerRow";
+import { dropComposerLocalArea, useComposerQuickLookState } from "./composerLocalAreaState";
 import { useThreadComposerRowItems } from "./threadComposerRowItems";
 
 import "~/index.css";
@@ -59,12 +60,25 @@ function setup(input: { providerInstanceId?: string; capability?: boolean } = {}
   state.providerInstanceId = input.providerInstanceId ?? "claudeAgent";
   state.capability = input.capability ?? true;
   state.inventory.mockReset().mockReturnValue(AsyncResult.success({ servers: [] }));
+  dropComposerLocalArea(threadRef);
+}
+
+/** Which quick look the row opened, as the area above the draft reads it. */
+function OpenQuickLook() {
+  const open = useComposerQuickLookState(threadRef);
+  return (
+    <>
+      <output aria-label="Open quick look">{open ? `${open.kind}:${open.tab}` : "none"}</output>
+      <output aria-label="Quick look opener">
+        {open?.opener?.getAttribute("aria-label") ?? ""}
+      </output>
+    </>
+  );
 }
 
 /** The thread view's own row items, after a wide item that crowds a narrow row. */
 function ToolsRow(props: { readonly narrow?: boolean }) {
   const threadItems = useThreadComposerRowItems({
-    contextBreakdown: null,
     threadRef,
     chipsThreadRef: null,
     branch: null,
@@ -75,9 +89,10 @@ function ToolsRow(props: { readonly narrow?: boolean }) {
     <div
       data-slot="composer-shell"
       className={
-        props.narrow ? "@container/composer-surface w-80" : "@container/composer-surface w-[40rem]"
+        props.narrow ? "@container/composer-surface w-60" : "@container/composer-surface w-[40rem]"
       }
     >
+      <OpenQuickLook />
       <ComposerRow
         items={[
           ...(props.narrow
@@ -98,45 +113,45 @@ function ToolsRow(props: { readonly narrow?: boolean }) {
 
 const rowItem = (id: string) => document.querySelector(`[data-composer-row-item="${id}"]`);
 
-it("shows Tools after Agents and Collaboration in the row and requests nothing until it opens", async () => {
+it("shows Tools after Agents and Collaboration and opens Context on its Tools tab", async () => {
   setup();
   await using screen = await render(<ToolsRow />);
   const trigger = screen.getByRole("button", { name: /^Tools \d+ off\./ });
+  const open = screen.getByRole("status", { name: "Open quick look" });
   await expect.element(trigger).toBeVisible();
   expect(rowItem("tools")?.hasAttribute("data-in-menu")).toBe(false);
   expect(rowItem("agents")?.nextElementSibling).toBe(rowItem("collaboration"));
   expect(rowItem("collaboration")?.nextElementSibling).toBe(rowItem("tools"));
-  expect(state.inventory).not.toHaveBeenCalled();
+  expect(rowItem("details")).toBeNull();
 
   await userEvent.click(trigger);
-  await expect.element(page.getByRole("dialog", { name: "Tools for this thread" })).toBeVisible();
-  expect(state.inventory).toHaveBeenCalledOnce();
-  await userEvent.keyboard("{Escape}");
-  await expect.element(trigger).toHaveFocus();
+  await expect.element(open).toHaveTextContent("context:Tools");
+  await expect.element(trigger).toHaveAttribute("aria-expanded", "true");
+  await userEvent.click(trigger);
+  await expect.element(open).toHaveTextContent("none");
+  // The wrench changes tools only through the quick look, so it lists nothing itself.
+  expect(state.inventory).not.toHaveBeenCalled();
 });
 
-it("leaves whole into the thread menu, which shows its value and opens the same popover", async () => {
+it("leaves whole into the thread menu, which shows its value and opens the same quick look", async () => {
   setup();
-  await using _screen = await render(<ToolsRow narrow />);
+  await using screen = await render(<ToolsRow narrow />);
   await vi.waitFor(() => expect(rowItem("tools")?.hasAttribute("data-in-menu")).toBe(true));
-  const menuButton = page.getByRole("button", { name: "Thread menu" });
-  await userEvent.click(menuButton);
+  await userEvent.click(page.getByRole("button", { name: "Thread menu" }));
   const menuRow = page.getByRole("menuitem", { name: /Tools/ });
   await vi.waitFor(() => expect(menuRow.element().textContent).toMatch(/^Tools\d+ off$/));
-  expect(state.inventory).not.toHaveBeenCalled();
-
   await userEvent.click(menuRow);
-  const dialog = page.getByRole("dialog", { name: "Tools for this thread" });
-  await expect.element(dialog).toBeVisible();
-  // Anchored to ⋯, not to the invisible control the row keeps mounted.
-  const anchor = (await menuButton.element()).getBoundingClientRect();
-  const popup = (await dialog.element()).getBoundingClientRect();
-  expect(popup.bottom <= anchor.top + 1 || popup.top >= anchor.bottom - 1).toBe(true);
-  expect(popup.left).toBeLessThan(anchor.right);
-  expect(popup.right).toBeGreaterThan(anchor.left);
-  await userEvent.keyboard("{Escape}");
-  await expect.element(dialog).not.toBeInTheDocument();
-  await expect.element(menuButton).toHaveFocus();
+  await expect
+    .element(screen.getByRole("status", { name: "Open quick look" }))
+    .toHaveTextContent("context:Tools");
+  await expect
+    .element(screen.getByRole("status", { name: "Quick look opener" }))
+    .toHaveTextContent("Thread menu");
+  // ⋯ hands the keyboard to the quick look rather than taking it back as it closes.
+  await expect.element(page.getByRole("menu")).not.toBeInTheDocument();
+  expect(document.activeElement).not.toBe(
+    page.getByRole("button", { name: "Thread menu" }).element(),
+  );
 });
 
 it.each([

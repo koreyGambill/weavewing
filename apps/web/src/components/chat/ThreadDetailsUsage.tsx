@@ -13,7 +13,6 @@ import {
   limitsAgeNote,
   limitsNotice,
   paceOf,
-  remainingPercent,
 } from "@weave/shared/usageLimits";
 import { formatContextWindowTokens, formatUsd } from "@weave/shared/usageFormat";
 import type { ReactNode } from "react";
@@ -24,7 +23,13 @@ import type { ContextWindowSnapshot } from "@weave/client-runtime/state/context-
 import { cn } from "../../lib/utils";
 import { formatUpcomingTimestamp } from "../../timestampFormat";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
-import { limitStepColor, limitStepFor, limitSteps } from "../usage/sidebarUsageLimits.logic";
+import {
+  limitMeasure,
+  limitStepColor,
+  limitStepFor,
+  limitSteps,
+  limitPercent,
+} from "../usage/sidebarUsageLimits.logic";
 import { useSidebarUsagePins } from "../usage/sidebarUsagePins";
 import { formatContextWindowCompactionMessage } from "./compaction.logic";
 import { ThreadDetailsSection } from "./ThreadDetailsSection";
@@ -207,21 +212,24 @@ function LimitRow({
 }) {
   const timestampFormat = usePrimarySettings((settings) => settings.timestampFormat);
   const [pins] = useSidebarUsagePins();
-  const left = remainingPercent(window);
+  const measure = limitMeasure(pins);
+  const shown = limitPercent(window.usedPercent, measure);
   const pace = paceOf(window, now);
   const resetsAt = window.resetsAt ? Date.parse(window.resetsAt) : Number.NaN;
   return (
     <UsageRow
       label={window.label}
-      fill={left}
+      fill={shown}
       tone={null}
-      color={limitStepColor(limitStepFor(100 - left, limitSteps(pins)))}
-      value={`${left}%`}
-      ariaValue={`${left}% left`}
+      color={limitStepColor(
+        limitStepFor(limitPercent(window.usedPercent, "used"), limitSteps(pins)),
+      )}
+      value={`${shown}%`}
+      ariaValue={`${shown}% ${measure}`}
       tooltip={
         <>
           <span className="text-foreground">
-            {window.label}: {left}% left
+            {window.label}: {shown}% {measure}
           </span>
           {window.resetsAt && resetsAt > now ? (
             <span className="text-muted-foreground">

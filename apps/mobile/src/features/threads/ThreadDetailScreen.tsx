@@ -252,6 +252,7 @@ import { ThreadContextArchivesRow, ThreadSideChatsRow } from "./ThreadSideChatsR
 import { collectInlineSideChatSourceMessages, placeInlineSideChats } from "./inlineSideChat.logic";
 import { CollaborationShortcuts } from "./waiting/CollaborationShortcuts";
 import { ThreadWaitingStrip } from "./waiting/ThreadWaitingStrip";
+import { ThreadOverrideReceipts } from "./instructions/OverrideReceipts";
 import type { ThreadContentPresentation } from "./threadContentPresentation";
 import { resolveThreadFeedSubmissionAnchor } from "./thread-feed-scroll-position";
 import { useOpenLinkedThread } from "./useOpenLinkedThread";
@@ -2061,6 +2062,9 @@ function ThreadDetailBody(
                       threadRef={props.selectedThreadDetailRef}
                       maxHeight={pendingUserInputMaxHeight}
                     />
+                    {props.draftMode || props.selectedThreadDetailRef === null ? null : (
+                      <ThreadOverrideReceipts threadRef={props.selectedThreadDetailRef} />
+                    )}
                     {props.draftMode || props.selectedThreadDetailRef === null ? null : (
                       <ThreadWaitingStrip
                         threadRef={props.selectedThreadDetailRef}

@@ -77,9 +77,15 @@ A replaced question links to its replacement with **Replaced by Qn**, and the
 newer question links back with **Replaces Qn**.
 
 Questions also show under **Questions** above the composer, where
-**Answer all drafted** queues every draft. **Open panel** opens **Collaboration**
-beside the chat. The hourglass on the right opens the same tool.
-Use **Questions**, **Answers**, **Tasks** and **Flagged** to find an exchange.
+**Answer all drafted** queues every draft. The hourglass under the composer opens
+a quick look above your draft, with the same tabs as the panel. Open flags add a
+small dot to the hourglass rather than to its number, and a thread with nothing
+else waiting opens on **Flagged**. **Open in panel** opens the selected tab in
+**Collaboration** beside the chat. You can also open Collaboration with the
+hourglass on the right. The panel has **Questions**, **Answers**, **Tasks**
+and **Flagged** tabs. In the quick look, select **History** beside the tabs to
+include earlier items without changing the counts. On **Flagged**, expand
+**Received and dismissed** instead.
 Rows with a timestamp show how many messages you sent in that thread
 since the item appeared. **This turn** means you have not sent
 another message since then. The count stops at **99+ turns ago**. Questions whose thread has
@@ -138,12 +144,26 @@ your draft answer or discussion in the composer. **Answers** lists replies ready
 read. **Tasks** lists checklist items assigned to you. Marking one **Done** starts
 no turn. Proposed instructions and decisions wait under **Proposed** in the
 thread's **Context → Overrides** instead. On mobile, open the thread's menu,
-choose **Thread details**, then **Overrides**. It lists the thread's
-**Overrides**, each with **End now**, then any **Permanent guidance** from before
+choose **Thread details**, then **Overrides**. **Add override** there works as
+on desktop, including **Send to affected threads immediately**, with a week, a month or
+three months as its end. It lists
+the thread's **Overrides**, each with **End now**, then any **Permanent guidance** from before
 overrides with **Edit** and **Withdraw**, then **Proposed** items to confirm,
 edit, discard or reject, and **Show history** for ones replaced, withdrawn,
 discarded or expired; an override ended early shows there as withdrawn.
 Neither the composer row nor **Waiting on you** counts them.
+
+When an agent applies, changes or ends an override, the **Overrides** block
+above the composer shows who made the change, which threads it affects, why
+and when it expires. You can compare the old and new values.
+If a lead changes a worker's override, both threads show the change. An idle
+thread receives the update when the other agent finishes its turn.
+
+**Undo** reverses the change in the thread that holds the override. It can
+restore an override that an agent ended early. If someone has since changed
+the override or its end date has passed, the block explains why Undo is
+unavailable. These notices require no response. Dismiss them on this device
+or open **History** to see earlier changes, including dismissed ones.
 
 **Marks** lists personal to-dos you flagged in the conversation. Select one to jump
 to its passage, mark it **Done**, or choose **Snooze** to hide it until a time you

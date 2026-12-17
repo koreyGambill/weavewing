@@ -4,6 +4,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   automationRelationLabel,
   resolveComposerRowBranchPullRequest,
+  resolveBrowsableThreadAutomations,
   resolveComposerRowPullRequestText,
   resolveThreadAutomations,
   summarizeComposerRowAutomations,
@@ -209,4 +210,63 @@ it("keeps wakes out of the thread's automations", () => {
   expect(
     resolveThreadAutomations({ threadId, startedByTaskId: null, tasks: [deploy, rule], thread }),
   ).toEqual([expect.objectContaining({ id: rule.id, relation: "targets" })]);
+});
+
+describe("resolveBrowsableThreadAutomations", () => {
+  const threadId = ThreadId.make("thread-a");
+  const thread = { threadId, projectId: "project-a", lineage: [threadId] };
+  const rule = (id: string, fields: Record<string, unknown> = {}) => ({
+    id: ScheduledTaskId.make(id),
+    title: id,
+    threadId: null,
+    enabled: true,
+    schedule: { type: "event" as const, event: "thread_settled" as const },
+    ...fields,
+  });
+  const browse = (tasks: ReadonlyArray<ReturnType<typeof rule>> | null) =>
+    resolveBrowsableThreadAutomations({ tasks, thread }).map(({ id, state }) => ({ id, state }));
+
+  it("excludes the rule that started the thread even when its event filter matches", () => {
+    const starter = rule("starter");
+    expect(
+      resolveBrowsableThreadAutomations({ tasks: [starter], thread, startedByTaskId: starter.id }),
+    ).toEqual([]);
+  });
+
+  it("lists matching event rules with whether each runs here, including ones switched off here", () => {
+    expect(
+      browse([
+        rule("on"),
+        rule("off", { disabledThreadIds: [threadId] }),
+        rule("paused", { enabled: false, disabledThreadIds: [threadId] }),
+      ]),
+    ).toEqual([
+      { id: "on", state: "on" },
+      { id: "off", state: "off-here" },
+      { id: "paused", state: "paused" },
+    ]);
+  });
+
+  it("leaves out rules that start or send to the thread, other projects' rules and wakes", () => {
+    expect(
+      browse([
+        rule("targets", { threadId }),
+        rule("timed", { schedule: { type: "interval", everyMs: 3_600_000 } }),
+        rule("other-project", {
+          schedule: {
+            type: "event",
+            event: "thread_settled",
+            projectIds: [ProjectId.make("project-b")],
+          },
+        }),
+        rule("wake", { wake: true }),
+        rule("no-schedule", { schedule: undefined }),
+      ]),
+    ).toEqual([]);
+  });
+
+  it("is empty until the list and the thread arrive", () => {
+    expect(browse(null)).toEqual([]);
+    expect(resolveBrowsableThreadAutomations({ tasks: [rule("on")], thread: null })).toEqual([]);
+  });
 });

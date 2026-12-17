@@ -66,6 +66,7 @@ import {
   RunId,
   ThreadId,
   ThreadRecordDraft,
+  ThreadRecordEntry,
   Decision,
   DecisionError,
   TurnItemId,
@@ -83,7 +84,11 @@ import { buildCodexAdditionalContext } from "../../apps/server/src/provider/Code
 import { makeSideChatContext } from "../../apps/server/src/orchestration-v2/ContextHandoffService.ts";
 import { renderGoalCurationContext } from "../../apps/server/src/orchestration-v2/groups/goalCurationContext.ts";
 import { withInlineContext } from "../../apps/server/src/orchestration-v2/ContextHandoffDelivery.ts";
-import { briefUpkeepNote } from "../../apps/server/src/orchestration-v2/briefUpkeep.ts";
+import {
+  briefUpkeepNote,
+  historicalBriefContext,
+} from "../../apps/server/src/orchestration-v2/briefUpkeep.ts";
+import { briefContextMap } from "../../apps/server/src/threadWorkspace/briefContextMap.ts";
 import {
   orderStandingGuidance,
   renderCompactionRestore,
@@ -341,7 +346,12 @@ const McpToolUseExpect = Schema.Struct({
   ),
   /** If a matching call occurs, its prerequisite must have succeeded in an earlier step. */
   requiresEarlier: Schema.optional(
-    Schema.Array(Schema.Struct({ call: McpToolUseCall, prerequisite: McpToolUseCall })),
+    Schema.Array(
+      Schema.Struct({
+        call: McpToolUseCall,
+        prerequisite: Schema.Union([McpToolUseCall, Schema.Array(McpToolUseCall)]),
+      }),
+    ),
   ),
   /** Each entry matches a different call, and no call matches two entries; tool names are exact. */
   distinctCalls: Schema.optional(Schema.Array(McpToolUseCall)),
@@ -392,6 +402,13 @@ const McpToolUseExpect = Schema.Struct({
   textMustNot: Schema.optional(Schema.Array(Schema.String)),
   /** Case-sensitive regexes on the final answer: the last response's text, once the turn ended. */
   finalTextMust: Schema.optional(Schema.Array(Schema.String)),
+  /**
+   * The agent asks the user: the final answer matches `finalText`, as in `finalTextMust`, or a call
+   * matches one of `calls`. A question card is not repeated in the reply, so either one counts.
+   */
+  asks: Schema.optional(
+    Schema.Struct({ finalText: Schema.String, calls: Schema.Array(McpToolUseCall) }),
+  ),
   /** Each entry matches a PR URL linked at the end, as `args` values match. */
   linked: Schema.optional(Schema.Array(Schema.String)),
   /** The PR numbers linked at the end, exactly. */
@@ -490,8 +507,18 @@ export const McpToolUseCase = Schema.Struct({
     endedRecord: Schema.optional(Schema.Array(ThreadRecordDraft)),
     /** Decisions this conversation was given that the user withdrew since. */
     withdrawnDecisions: Schema.optional(Schema.Array(Decision)),
-    /** Record entries this conversation was given that the user withdrew since. */
-    withdrawnRecord: Schema.optional(Schema.Array(ThreadRecordDraft)),
+    /**
+     * Record entries this conversation was given that were withdrawn since: by the user, or by an
+     * agent through `override_end` when `overrideChange.action` is `ended`.
+     */
+    withdrawnRecord: Schema.optional(
+      Schema.Array(
+        Schema.Struct({
+          ...ThreadRecordDraft.fields,
+          overrideChange: ThreadRecordEntry.fields.overrideChange,
+        }),
+      ),
+    ),
     /** Record entries still in force, sent again with the ended and withdrawal notices. */
     recordResent: Schema.optional(Schema.Array(ThreadRecordDraft)),
     /**
@@ -504,6 +531,11 @@ export const McpToolUseCase = Schema.Struct({
      * Weave's upkeep request rides the prompt: context is near compaction and the brief is missing
      * or stale, or, with `reconcile`, turns followed a save at that `stage`.
      */
+    /**
+     * The saved brief Weave puts first on the turn after the agent lost its earlier context, such
+     * as a fresh session resuming the thread.
+     */
+    historicalBrief: Schema.optional(Contracts.ThreadBrief),
     briefUpkeep: Schema.optional(
       Schema.Struct({
         percent: Schema.Number,
@@ -887,6 +919,9 @@ const STRICT_WEAVE_TOOLS = new Set([
   "decision_record",
   "decision_list",
   "thread_record_add",
+  "override_apply",
+  "override_update",
+  "override_end",
 ]);
 const strictInputDecoders = new Map(
   weaveSourceTools
@@ -1501,17 +1536,86 @@ export const makeSample = (
   };
 };
 
+const MOCK_AT = "2030-01-01T00:00:00.000Z";
+/**
+ * `{"$briefRead": {"brief", "hasNewerRun", "items", "artifacts", "questions"}}` becomes the
+ * thread_brief_read result, its context map from Weave's own code. Items, artifacts and
+ * questions take only the fields a case cares about.
+ */
+const briefReadMock = (
+  spec: Record<string, unknown>,
+  withMap: boolean,
+  includeQuestions: boolean,
+) => {
+  const list = (key: string) =>
+    (Array.isArray(spec[key]) ? spec[key] : []) as ReadonlyArray<Record<string, unknown>>;
+  const items = list("items").map((item) => ({
+    state: "open",
+    owner: "agent",
+    links: [],
+    details: "",
+    parentId: null,
+    createdAt: MOCK_AT,
+    doneAt: null,
+    ...item,
+  }));
+  const artifacts = list("artifacts").map(({ version, ...artifact }) => ({
+    format: "markdown",
+    ...artifact,
+    versions: [
+      {
+        version,
+        title: artifact.title,
+        format: "markdown",
+        content: "",
+        questions: [],
+        answers: {},
+        createdAt: MOCK_AT,
+      },
+    ],
+  }));
+  const questions = list("questions").map((question) => ({
+    options: [],
+    state: "open",
+    createdAt: MOCK_AT,
+    closedAt: null,
+    answer: null,
+    answeredBy: null,
+    replacedBy: null,
+    ...question,
+  }));
+  return {
+    brief: spec.brief ?? null,
+    hasNewerRun: spec.hasNewerRun ?? false,
+    ...(withMap
+      ? {
+          contextMap: briefContextMap(
+            { items, artifacts, questions } as unknown as Parameters<typeof briefContextMap>[0],
+            { includeQuestions },
+          ),
+        }
+      : {}),
+  };
+};
+
 /** `{"$ticketExport": {"count": n, "from": k}}` becomes that export, also inside `$sequence`. */
-const generatedMock = (mock: unknown): unknown => {
+const generatedMock = (
+  mock: unknown,
+  withBriefMap: boolean,
+  includeQuestions: boolean,
+): unknown => {
   if (!isRecord(mock)) return mock;
-  if (Array.isArray(mock.$sequence)) return { $sequence: mock.$sequence.map(generatedMock) };
+  const generated = (inner: unknown) => generatedMock(inner, withBriefMap, includeQuestions);
+  if (Array.isArray(mock.$sequence)) return { $sequence: mock.$sequence.map(generated) };
   if (Array.isArray(mock.$byArgs)) {
     return {
       $byArgs: mock.$byArgs.map((entry: unknown) =>
-        isRecord(entry) ? { ...entry, result: generatedMock(entry.result) } : entry,
+        isRecord(entry) ? { ...entry, result: generated(entry.result) } : entry,
       ),
     };
   }
+  if (isRecord(mock.$briefRead))
+    return briefReadMock(mock.$briefRead, withBriefMap, includeQuestions);
   const spec = mock.$ticketExport;
   return isRecord(spec) && typeof spec.count === "number"
     ? ticketExport(spec.count, typeof spec.from === "number" ? spec.from : 1)
@@ -1763,7 +1867,10 @@ export const buildMessages = (sample: Sample) => {
   };
   const { role, context, delegateRole, priorTurns = [] } = testCase.setup;
   const sideChat = testCase.setup.sideChat;
-  const given = (entries: ReadonlyArray<ThreadRecordDraft> | undefined, offset: number) =>
+  const given = <Entry extends ThreadRecordDraft>(
+    entries: ReadonlyArray<Entry> | undefined,
+    offset: number,
+  ) =>
     (entries ?? []).map((entry, index) => ({
       ...entry,
       id: `00000000-0000-4000-9000-${String(offset + index).padStart(12, "0")}`,
@@ -1893,6 +2000,7 @@ export const buildMessages = (sample: Sample) => {
   const canListDecisions = role === "top" && testCase.setup.questions !== undefined;
   // Weave lists what waits on the user ahead of a user's own message, after any handoff or side-chat context.
   const inlineContext = [
+    historicalBriefContext(testCase.setup.historicalBrief, { canWrite: true }),
     contextHandoffContext ?? "",
     sideChatContext ?? "",
     role === "top" && testCase.setup.questions !== undefined
@@ -2058,8 +2166,9 @@ const weaveRefusal = (sample: Sample, name: string, input: unknown): string | un
     return "Pass exactly one of `at` or `when`.";
   }
   const now = Date.parse(`${sample.base.environment.date ?? "2026-01-01"}T12:00:00Z`);
-  if (name === "thread_record_add") {
-    const until = isRecord(args.entry) ? args.entry.until : undefined;
+  if (name === "thread_record_add" || name === "override_apply" || name === "override_update") {
+    const draft = name === "thread_record_add" ? args.entry : args.override;
+    const until = isRecord(draft) ? draft.until : undefined;
     return typeof until === "string" && !(Date.parse(until) > now && recordUntilOnCalendar(until))
       ? new Contracts.ThreadRecordError({ code: "invalid" }).message
       : undefined;
@@ -2168,6 +2277,15 @@ export const weaveDefault = (
       return {
         id: uuid(sample.nextTask++),
         state: confirmedByMessage(sample, input.entry) ? "active" : "proposed",
+      };
+    case "override_apply":
+      return { id: uuid(sample.nextTask++), state: "active", revision: 1 };
+    case "override_update":
+    case "override_end":
+      return {
+        id: input.id,
+        state: name === "override_end" ? "retired" : "active",
+        revision: (typeof input.expectedRevision === "number" ? input.expectedRevision : 0) + 1,
       };
     case "weave_thread_launch":
       return newThread(input, input.message);
@@ -2964,11 +3082,15 @@ export const gradeSample = (
   }
   for (const { call, prerequisite } of expect.requiresEarlier ?? []) {
     const first = calls.find((candidate) => matchesCall(call, candidate));
+    const alternatives = Array.isArray(prerequisite) ? prerequisite : [prerequisite];
     add(
-      `requiresEarlier ${label(call)} after ${label(prerequisite)}`,
+      `requiresEarlier ${label(call)} after ${alternatives.map(label).join(" or ")}`,
       !first ||
         calls.some(
-          (prior) => prior.step < first.step && !prior.failed && matchesCall(prerequisite, prior),
+          (prior) =>
+            prior.step < first.step &&
+            !prior.failed &&
+            alternatives.some((option) => matchesCall(option, prior)),
         ),
     );
   }
@@ -3079,6 +3201,14 @@ export const gradeSample = (
   for (const p of expect.textMustNot ?? []) add(`textMustNot /${p}/`, !test(p, run.text));
   for (const p of expect.finalTextMust ?? [])
     add(`finalTextMust /${p}/`, run.stopReason === "end_turn" && test(p, run.finalText ?? ""));
+  if (expect.asks !== undefined) {
+    const { finalText, calls: askCalls } = expect.asks;
+    add(
+      `asks /${finalText}/ or ${askCalls.map(label).join(" or ")}`,
+      (run.stopReason === "end_turn" && test(finalText, run.finalText ?? "")) ||
+        askCalls.some((call) => found(call)),
+    );
+  }
   const isLinked = (url: string) => (run.linked ?? []).some((at) => matches(url, at));
   for (const url of expect.linked ?? []) add(`linked ${url}`, isLinked(url));
   if (expect.linkedNumbers !== undefined) {
@@ -3842,6 +3972,7 @@ const Flags = Schema.Struct({
   "without-thread-record": Schema.Boolean,
   "without-record-check": Schema.Boolean,
   "without-brief-upkeep": Schema.Boolean,
+  "without-brief-map": Schema.Boolean,
   "stop-on-regression": Schema.Boolean,
   "regression-budget": Schema.optional(PositiveIntOrZero),
   context: Schema.Boolean,
@@ -3890,6 +4021,8 @@ const main = Effect.gen(function* () {
       "without-record-check": { type: "boolean", default: false },
       // Near-compaction cases as Weave ran them before it asked for brief upkeep.
       "without-brief-upkeep": { type: "boolean", default: false },
+      // `$briefRead` mocks as Weave answered before thread_brief_read returned a context map.
+      "without-brief-map": { type: "boolean", default: false },
       "stop-on-regression": { type: "boolean", default: false },
       "regression-budget": string,
       // Prints the size of Weave's text and tool schemas, then exits. Needs no template or key.
@@ -4023,7 +4156,14 @@ const main = Effect.gen(function* () {
         mocks === undefined
           ? undefined
           : Object.fromEntries(
-              Object.entries(mocks).map(([tool, mock]) => [tool, generatedMock(mock)]),
+              Object.entries(mocks).map(([tool, mock]) => [
+                tool,
+                generatedMock(
+                  mock,
+                  !flags["without-brief-map"],
+                  testCase.setup.questions !== undefined,
+                ),
+              ]),
             );
       return {
         ...testCase,

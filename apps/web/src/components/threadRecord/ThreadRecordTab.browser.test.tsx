@@ -131,7 +131,9 @@ it("keeps the thread's pushed record draft count off the Collaboration rail with
   using _preview = answerRpc(WS_METHODS.threadRecordPreview, () => Effect.succeed(emptyPreview));
   const { stack } = await mountRecordThread({ ...thread, shell: { recordDraftCount: 1 } });
   await using _app = stack;
-  const collaboration = page.getByRole("button", { name: "Collaboration", exact: true });
+  const collaboration = page
+    .getByRole("toolbar", { name: "Side panel views" })
+    .getByRole("button", { name: "Collaboration", exact: true });
   await expect.element(collaboration).toBeVisible();
   await expect.element(page.getByText(thread.title).first()).toBeVisible();
   await vi.waitFor(() => emitThreadShell({ ...thread, shell: { recordDraftCount: 2 } }));

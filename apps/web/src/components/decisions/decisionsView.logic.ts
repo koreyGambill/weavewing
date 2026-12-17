@@ -34,9 +34,10 @@ export interface DecisionReachGroup {
 export const recordEntryScope = (entry: ThreadRecordEntry): DecisionScope =>
   entry.scope ?? { kind: "thread" };
 
-/** A record entry's kind as the Decisions panel names it. */
-export const recordKindLabel = (entry: Pick<ThreadRecordEntry, "kind">) =>
-  entry.kind === "instruction" ? "Standing instruction" : "Decision";
+export function recordKindLabel(entry: Pick<ThreadRecordEntry, "kind" | "until">) {
+  if (isOverride(entry)) return "Override";
+  return entry.kind === "instruction" ? "Standing instruction" : "Decision";
+}
 
 const REACH_ORDER: ReadonlyArray<DecisionScope["kind"]> = ["thread", "project", "everywhere"];
 

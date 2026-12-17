@@ -101,6 +101,15 @@ interface EnvironmentQueryAtomOptions<Input, A, E, R> extends Omit<
     readonly environmentId: EnvironmentIdType;
     readonly input: Input;
   }) => Atom.Atom<unknown> | undefined;
+  /**
+   * Batches a `refreshTrigger` that changes in bursts: its first change opens a window this long,
+   * and one read when the window closes covers every change inside it. Undefined reads on every
+   * change.
+   */
+  readonly refreshTriggerWindowMs?: (target: {
+    readonly environmentId: EnvironmentIdType;
+    readonly input: Input;
+  }) => number | undefined;
   readonly isFinal?: (value: A) => boolean;
   /**
    * Runs where each server answer lands, before readers see it, so derived records (summaries,
@@ -550,6 +559,68 @@ const refreshOnSignalWhileRead =
     );
   };
 
+/**
+ * `refreshOnSignalWhileRead` for bursts: a change opens a `windowMs` window read once at its end,
+ * unless a read started since covers it; a read running at its close is followed by one more. Apply
+ * it above the cache's idle TTL so it listens only while mounted; a remount reads a missed change.
+ */
+const refreshOnSignalInWindows =
+  <V extends { readonly waiting: boolean }>(
+    signal: Atom.Atom<unknown>,
+    windowMs: number,
+    isFinal: (value: V) => boolean,
+  ) =>
+  <A extends V>(self: Atom.Atom<A>): Atom.Atom<A> => {
+    // Per registry, outside the node so a remount sees them: the signal value the latest read
+    // started under, and the last value of `self` this node saw.
+    const readUnder = new WeakMap<AtomRegistry.AtomRegistry, unknown>();
+    const seen = new WeakMap<AtomRegistry.AtomRegistry, A>();
+    return Atom.transform(
+      self,
+      (get) => {
+        const registry = get.registry;
+        let window: ReturnType<typeof setTimeout> | undefined;
+        let followUp = false;
+        const covered = () => Object.is(readUnder.get(registry), get.once(signal));
+        const read = () => {
+          followUp = false;
+          if (!covered() && !isFinal(get.once(self))) get.refresh(self);
+        };
+        get.addFinalizer(() => clearTimeout(window));
+        get.subscribe(self, (value) => {
+          const started = value.waiting && seen.get(registry)?.waiting !== true;
+          seen.set(registry, value);
+          if (started) readUnder.set(registry, get.once(signal));
+          // Published before a follow-up read, whose own waiting value must land last.
+          get.setSelf(value);
+          if (!value.waiting && followUp) read();
+        });
+        get.subscribe(signal, () => {
+          if (covered()) return;
+          // @effect-diagnostics-next-line globalTimers:off - Mirrors `Atom.withRefresh`, outside an Effect runtime.
+          window ??= setTimeout(() => {
+            window = undefined;
+            if (get.once(self).waiting) followUp = true;
+            else read();
+          }, windowMs);
+        });
+        const current = get.once(self);
+        const unseen = current !== seen.get(registry);
+        seen.set(registry, current);
+        if (!readUnder.has(registry) || (current.waiting && unseen)) {
+          // A read this node did not see start began after any change it missed.
+          readUnder.set(registry, get.once(signal));
+        } else if (current.waiting) {
+          followUp = !covered();
+        } else {
+          read();
+        }
+        return get.once(self);
+      },
+      { initialValueTarget: self },
+    );
+  };
+
 const refreshEveryUntilFinal =
   <V>(intervalMs: number, isFinal: (value: V) => boolean) =>
   <A extends V>(self: Atom.Atom<A>): Atom.Atom<A> =>
@@ -613,6 +684,16 @@ const revalidateOnMount =
  */
 export const selectEnvironmentQueryData = <A, E>(result: AsyncResult.AsyncResult<A, E>): A | null =>
   AsyncResult.getOrElse(result, () => null);
+
+/**
+ * When the data a query result holds was read: the success it shows, also while a refresh is
+ * pending, or the last success a failure keeps. Zero before any data arrives.
+ */
+export function queryUpdatedAt(result: AsyncResult.AsyncResult<unknown, unknown>): number {
+  if (result._tag === "Success") return result.timestamp;
+  if (result._tag === "Failure") return Option.getOrNull(result.previousSuccess)?.timestamp ?? 0;
+  return 0;
+}
 
 type EnvironmentConnection = readonly [
   SupervisorConnectionState,
@@ -861,12 +942,17 @@ export function createEnvironmentQueryAtomFamily<R, ER, Input, A, E>(
         ? queryAtom
         : queryAtom.pipe(refreshEveryUntilFinal(options.refreshIntervalMs, isFinal));
     const refreshTrigger = options.refreshTrigger?.(target);
+    const windowMs = options.refreshTriggerWindowMs?.(target);
     const cache = (
-      refreshTrigger === undefined
+      refreshTrigger === undefined || windowMs !== undefined
         ? intervalQuery
         : intervalQuery.pipe(refreshOnSignalWhileRead(refreshTrigger, isFinal))
     ).pipe(Atom.setIdleTTL(idleTtlMs));
-    const member = cache.pipe(
+    const windowed =
+      refreshTrigger === undefined || windowMs === undefined
+        ? cache
+        : cache.pipe(refreshOnSignalInWindows(refreshTrigger, windowMs, isFinal));
+    const member = windowed.pipe(
       revalidateOnMount(options.staleTimeMs ?? 30_000),
       Atom.withLabel(`${options.label}:${key}`),
     );
@@ -974,6 +1060,10 @@ export function createEnvironmentRpcQueryAtomFamily<
       readonly environmentId: EnvironmentIdType;
       readonly input: EnvironmentRpcInput<TTag>;
     }) => Atom.Atom<unknown> | undefined;
+    readonly refreshTriggerWindowMs?: (target: {
+      readonly environmentId: EnvironmentIdType;
+      readonly input: EnvironmentRpcInput<TTag>;
+    }) => number | undefined;
     readonly isFinal?: (value: EnvironmentRpcSuccess<TTag>) => boolean;
     readonly onAnswer?: QueryAnswerHandler<EnvironmentRpcInput<TTag>, EnvironmentRpcSuccess<TTag>>;
   },
@@ -987,6 +1077,9 @@ export function createEnvironmentRpcQueryAtomFamily<
       ? {}
       : { refreshIntervalMs: options.refreshIntervalMs }),
     ...(options.refreshTrigger === undefined ? {} : { refreshTrigger: options.refreshTrigger }),
+    ...(options.refreshTriggerWindowMs === undefined
+      ? {}
+      : { refreshTriggerWindowMs: options.refreshTriggerWindowMs }),
     ...(options.isFinal === undefined ? {} : { isFinal: options.isFinal }),
     ...(options.onAnswer === undefined ? {} : { onAnswer: options.onAnswer }),
     execute: (

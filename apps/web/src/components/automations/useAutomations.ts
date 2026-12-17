@@ -87,7 +87,7 @@ export function useAutomationActions(environmentId: EnvironmentId) {
       act("Could not update automation", () =>
         setEnabled({ environmentId, input: { id: task.id, enabled } }),
       ),
-    setThreadEnabled: (task: ScheduledTask, threadId: string, enabled: boolean) =>
+    setThreadEnabled: (task: Pick<ScheduledTask, "id">, threadId: string, enabled: boolean) =>
       act("Could not update automation", () =>
         setThreadEnabled({
           environmentId,

@@ -13,7 +13,7 @@ import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { getRouter } from "~/router";
 import { useToolSidebarStore } from "~/toolSidebarStore";
 import { useWaitingToolStore } from "~/components/questions/waitingToolState";
-import { openThreadInWorkmap } from "~/views/workmap/openInWorkmap";
+import { initiativeSection, openThreadInWorkmap } from "~/views/workmap/openInWorkmap";
 import { WORK_TABS } from "~/components/ToolSidebar.logic";
 
 import {
@@ -178,11 +178,11 @@ it("maps shared initiative leads and goal memberships, with finished goals and p
   await router.load();
   await using screen = await render(<AppRoot router={router} />, { router: false });
   await expect.element(screen.getByText("Answer 7 for shared.", { exact: false })).toBeVisible();
-  // Open in Workmap sits in the Goals area above the composer.
+  // Goals above the composer opens Work on the initiative; the Workmap is Work's first tab.
   const goalsButton = screen.getByRole("button", { name: "Goals", exact: true });
-  const openWorkmap = screen
+  const openWork = screen
     .getByRole("region", { name: "Initiative goals" })
-    .getByRole("button", { name: "Open in Workmap" });
+    .getByRole("button", { name: "Open in panel" });
   const panel = screen.getByRole("complementary", { name: "Side panel" });
   const canvas = panel.getByRole("group", { name: "Workmap canvas" });
   const getTimeline = () =>
@@ -190,11 +190,16 @@ it("maps shared initiative leads and goal memberships, with finished goals and p
   const timeline = getTimeline();
   const editor = screen.getByTestId("composer-editor");
   await editor.fill("Draft for the release");
-  await goalsButton.click();
-  await expect.element(openWorkmap).toBeVisible();
+  // At rest before Goals opens, since the quick look above the draft adds height while open.
   const scrollTop = await restingAtEnd(timeline);
   expect(scrollTop).toBeGreaterThan(0);
-  await openWorkmap.click();
+  await goalsButton.click();
+  await expect.element(openWork).toBeVisible();
+  await openWork.click();
+  await expect
+    .element(panel.getByRole("tab", { name: /Initiative/ }))
+    .toHaveAttribute("aria-selected", "true");
+  await panel.getByRole("tab", { name: /Workmap/ }).click();
   await expect.element(panel.getByRole("region", { name: "Release workflow" })).toBeVisible();
   expect(router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${lead.id}`);
   expect(getTimeline()).toBe(timeline);
@@ -251,7 +256,14 @@ it("maps shared initiative leads and goal memberships, with finished goals and p
 
   await userEvent.keyboard("{Escape}");
   const panelNode = panel.element();
-  await openWorkmap.click();
+  // Targeting an initiative's row shows it again across projects, in the same panel.
+  await act(() =>
+    useToolSidebarStore.getState().dispatch({
+      type: "show",
+      view: "work-map",
+      section: initiativeSection(ENVIRONMENT_ID, initiatives[0]!.id),
+    }),
+  );
   await expect.element(release).toBeVisible();
   expect(panel.element()).toBe(panelNode);
 
@@ -269,7 +281,11 @@ it("maps shared initiative leads and goal memberships, with finished goals and p
   await goalsButton.click();
   await expect.element(screen.getByRole("link", { name: "Restore windows" })).toBeVisible();
   await page.viewport(690, 600);
-  await openWorkmap.click();
+  await openWork.click();
+  await panel.getByRole("tab", { name: /Workmap/ }).click();
+  // Choosing the tab by hand keeps the earlier Docs project filter, so clear it.
+  await userEvent.click(screen.getByRole("button", { name: "Project: Docs project" }));
+  await userEvent.click(page.getByRole("menuitemradio", { name: "All projects" }));
   const helperGoal = panel.getByRole("region", { name: "Restore windows" });
   await expect.element(helperGoal.getByRole("link", { name: "Artifact helper" })).toBeVisible();
   expect(router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${helper.id}`);

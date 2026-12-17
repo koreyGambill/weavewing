@@ -1,8 +1,16 @@
 import { Tabs } from "@base-ui/react/tabs";
 import type { ScopedThreadRef } from "@weave/contracts";
-import { ChartPieIcon, MessagesSquareIcon, NotebookPenIcon, ScrollTextIcon } from "lucide-react";
+import { latestProviderTurnContextBreakdown } from "@weave/client-runtime/state/context-window";
+import {
+  ChartPieIcon,
+  MessagesSquareIcon,
+  NotebookPenIcon,
+  ScrollTextIcon,
+  WrenchIcon,
+} from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 
+import { ThreadToolsPanel, useThreadToolsSource } from "../components/chat/ComposerToolsControl";
 import { DecisionsView } from "../components/decisions/DecisionsView";
 import { ThreadBriefEditor } from "../components/reviews/ThreadBriefEditor";
 import { ThreadDetailsSlot, ThreadInspect, ThreadSummary } from "../components/ThreadToolViews";
@@ -12,7 +20,9 @@ import {
   type ContextTab,
   type DetailsHostKind,
 } from "../components/ToolSidebar.logic";
+import { Empty, EmptyDescription } from "../components/ui/empty";
 import { cn } from "../lib/utils";
+import { useQuietThreadProjection } from "../state/entities";
 import { useToolSidebarStore } from "../toolSidebarStore";
 import { VIEW_TAB_CLASS, VIEW_TAB_LIST_CLASS } from "./viewTabs";
 
@@ -21,7 +31,7 @@ const PANEL_CLASS =
 
 /**
  * One thread's Context: the thread's details, its brief, its overrides and any permanent guidance
- * still in force, and its context usage. The side panel
+ * still in force, its context usage and its tools. The side panel
  * remembers its tab and follows reveals; a tile names its own. The editor keeps its unsaved brief, but only
  * a visible Thread tab can host the conversation's details.
  */
@@ -69,7 +79,7 @@ export function ContextView({
           aria-label="Context tabs"
           className={cn(
             VIEW_TAB_LIST_CLASS,
-            "w-full flex-wrap *:flex-auto @max-[23rem]/context-tabs:[&_svg]:hidden",
+            "@max-[27rem]/context-tabs:[&_svg]:hidden @max-[21rem]/context-tabs:[&_[role=tab]]:px-1",
           )}
         >
           <Tabs.Tab
@@ -100,6 +110,10 @@ export function ContextView({
             <ChartPieIcon aria-hidden />
             Usage
           </Tabs.Tab>
+          <Tabs.Tab value="details:tools" data-view-tab="details:tools" className={VIEW_TAB_CLASS}>
+            <WrenchIcon aria-hidden />
+            Tools
+          </Tabs.Tab>
         </Tabs.List>
       </div>
       <ContextPanel value="details:thread" shown={tab === "details:thread"}>
@@ -125,7 +139,43 @@ export function ContextView({
       <ContextPanel value="details:inspect" shown={shows("details:inspect")}>
         <ThreadInspect threadRef={threadRef} />
       </ContextPanel>
+      {/* Mounted only while shown, so a hidden tab holds no MCP inventory request. */}
+      <ContextPanel value="details:tools" shown={tab === "details:tools"}>
+        <ContextTools key={threadKey} threadRef={threadRef} />
+      </ContextPanel>
     </Tabs.Root>
+  );
+}
+
+/** The thread's tools as the Context quick look shows them, sharing its staged switches. */
+function ContextTools({ threadRef }: { threadRef: ScopedThreadRef }) {
+  const source = useThreadToolsSource(threadRef);
+  const projection = useQuietThreadProjection(source ? threadRef : null)?.projection;
+  const measured = latestProviderTurnContextBreakdown(
+    projection?.providerTurns ?? [],
+    projection?.providerThreads.find(
+      (thread) => thread.id === projection.thread.activeProviderThreadId,
+    ),
+  );
+  if (source === undefined)
+    return (
+      <Empty size="compact">
+        <EmptyDescription>Loading tools…</EmptyDescription>
+      </Empty>
+    );
+  if (source === null)
+    return (
+      <Empty size="compact">
+        <EmptyDescription>
+          This thread has no tools to change here. Per-thread tools need a Claude thread or tools
+          managed in Settings, on a server that supports them.
+        </EmptyDescription>
+      </Empty>
+    );
+  return (
+    <div className="pt-1">
+      <ThreadToolsPanel source={source} measured={measured} />
+    </div>
   );
 }
 

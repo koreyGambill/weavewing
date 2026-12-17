@@ -169,6 +169,7 @@ function inventory(servers: ReadonlyArray<ThreadMcpServer>) {
   const refresh = vi.fn();
   harness.inventory = {
     data: { servers },
+    dataUpdatedAt: 0,
     successResult: null,
     error: null,
     failure: null,
@@ -348,6 +349,7 @@ it("lists MCP servers and connectors for the open thread, with each inventory st
   const refresh = vi.fn();
   harness.inventory = {
     data: null,
+    dataUpdatedAt: 0,
     successResult: null,
     error: "Unreachable.",
     failure: null,
