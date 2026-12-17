@@ -1394,7 +1394,15 @@ const make = Effect.gen(function* () {
         .execute({
           operation: "CommentService.fetchPullRequestHead",
           cwd,
-          args: ["fetch", "--no-tags", "--quiet", remote, `+${ref}:${privateRef}`],
+          // A remote may be named like an option, such as `--upload-pack=...`.
+          args: [
+            "fetch",
+            "--no-tags",
+            "--quiet",
+            "--end-of-options",
+            remote,
+            `+${ref}:${privateRef}`,
+          ],
           timeoutMs: 60_000,
         })
         .pipe(Effect.mapError(gitFailure(`Could not fetch pull request #${link.number}'s head.`)));

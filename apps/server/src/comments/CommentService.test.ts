@@ -476,6 +476,7 @@ it.effect(
             "fetch",
             "--no-tags",
             "--quiet",
+            "--end-of-options",
             "upstream",
             `+refs/pull/412/head:${privateRef}`,
           ]);
@@ -507,6 +508,85 @@ it.effect(
         }),
     );
   },
+);
+
+it.effect("fetches from a remote whose name reads like an option as a remote", () => {
+  const { calls, git } = pullRequestGit("--upload-pack=x\thttps://github.com/acme/app.git (fetch)");
+  return withService(
+    { runs: [{ userMessageId: claimedTurn, status: "running" }], git, identities },
+    ({ service }) =>
+      Effect.gen(function* () {
+        yield* service.post({
+          callerThreadId: ownerId,
+          path: "src/a.ts",
+          start: 2,
+          end: 2,
+          lines: "line two at head",
+          text: "x",
+          pullRequest: 412,
+        });
+        const fetch = calls.find((args) => args[0] === "fetch")!;
+        assert.deepStrictEqual(fetch.slice(3, 5), ["--end-of-options", "--upload-pack=x"]);
+      }),
+  );
+});
+
+for (const failing of ["fetch", "rev-parse"])
+  it.effect(`deletes the private head ref when ${failing} fails`, () => {
+    const { calls, git } = pullRequestGit(remotes, { failing });
+    return withService(
+      { runs: [{ userMessageId: claimedTurn, status: "running" }], git, identities },
+      ({ service }) =>
+        Effect.gen(function* () {
+          yield* service
+            .post({
+              callerThreadId: ownerId,
+              path: "src/a.ts",
+              start: 2,
+              end: 2,
+              lines: "line two at head",
+              text: "x",
+              pullRequest: 412,
+            })
+            .pipe(Effect.flip);
+          const privateRef = calls
+            .find((args) => args[0] === "fetch")!
+            .at(-1)!
+            .split(":")[1]!;
+          assert.deepStrictEqual(calls.at(-1), ["update-ref", "-d", privateRef]);
+        }),
+    );
+  });
+
+it.effect("deletes the private head ref when the post is interrupted mid-fetch", () =>
+  Effect.gen(function* () {
+    const started = yield* Deferred.make<void>();
+    const { calls, git } = pullRequestGit(remotes, { stalled: { command: "fetch", started } });
+    yield* withService(
+      { runs: [{ userMessageId: claimedTurn, status: "running" }], git, identities },
+      ({ service }) =>
+        Effect.gen(function* () {
+          const posting = yield* service
+            .post({
+              callerThreadId: ownerId,
+              path: "src/a.ts",
+              start: 2,
+              end: 2,
+              lines: "line two at head",
+              text: "x",
+              pullRequest: 412,
+            })
+            .pipe(Effect.forkChild);
+          yield* Deferred.await(started);
+          yield* Fiber.interrupt(posting);
+          const privateRef = calls
+            .find((args) => args[0] === "fetch")!
+            .at(-1)!
+            .split(":")[1]!;
+          assert.deepStrictEqual(calls.at(-1), ["update-ref", "-d", privateRef]);
+        }),
+    );
+  }),
 );
 
 it.effect("refuses a pull request post whose lines are only the start of a longer line", () => {
