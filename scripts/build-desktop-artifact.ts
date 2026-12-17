@@ -2293,7 +2293,10 @@ export const stageTailcat = Effect.fn("stageTailcat")(function* (input: {
       { label: "lipo tailcat universal binary", verbose: input.verbose },
     );
   }
-  yield* fs.copyFile(licensePath, path.join(destinationDirectory, "LICENSE"));
+  const stagedLicense = path.join(destinationDirectory, "LICENSE");
+  yield* fs.copyFile(licensePath, stagedLicense);
+  // Go caches the licence read-only. The Mac updater needs write access to clear quarantine.
+  if (input.platform === "mac") yield* fs.chmod(stagedLicense, 0o644);
   yield* fs.writeFileString(path.join(destinationDirectory, "THIRD_PARTY_NOTICES"), noticesText);
   if (input.platform !== "win") {
     yield* fs.chmod(destinationPath, 0o755);

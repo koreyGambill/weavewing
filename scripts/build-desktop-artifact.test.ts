@@ -1,6 +1,7 @@
 // @effect-diagnostics nodeBuiltinImport:off - Tests use Node's glob matcher to verify electron-builder exclusions.
 import * as NodeCrypto from "node:crypto";
 import * as NodePath from "node:path";
+import { vi } from "vite-plus/test";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { createPackageWithOptions, extractFile } from "@electron/asar";
@@ -50,6 +51,7 @@ import {
   LinuxPackagedAppMissingError,
   MacPackagedAppMissingError,
   stageBrowserSecret,
+  stageTailcat,
   validateLinuxPackagedPayload,
   validateMacPackagedPayload,
   validateWindowsPackagedPayload,
@@ -72,6 +74,7 @@ import {
   releasePackageFiles,
 } from "./update-release-package-versions.ts";
 import { localDesktopBuildEnvironment } from "./update-local-desktop.ts";
+import * as Tailcat from "./lib/tailcat.ts";
 import { TAILCAT_VERSION } from "./lib/tailcat.ts";
 import * as HostProcess from "@weave/shared/HostProcess";
 import { symlinksSupported } from "@weave/shared/testing/symlinks";
@@ -589,6 +592,34 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         ),
       ),
     ),
+  );
+
+  it.effect("stages an owner-writable Mac licence without changing the Go cache", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "weave-tailcat-license-" });
+      const licensePath = path.join(root, "LICENSE");
+      yield* fs.writeFileString(licensePath, "Example licence");
+      yield* fs.chmod(licensePath, 0o444);
+      using _build = vi.spyOn(Tailcat, "buildTailcat").mockImplementation(({ outputPath }) =>
+        Effect.gen(function* () {
+          yield* fs.makeDirectory(path.dirname(outputPath), { recursive: true });
+          yield* fs.writeFileString(outputPath, "executable");
+          return { licensePath, noticesText: "Notices" };
+        }).pipe(Effect.orDie),
+      );
+      yield* stageTailcat({
+        stageResourcesDir: root,
+        platform: "mac",
+        arch: "arm64",
+        verbose: false,
+      });
+      const staged = path.join(root, "tailcat", "LICENSE");
+      assert.equal(yield* fs.readFileString(staged), "Example licence");
+      assert.equal((yield* fs.stat(staged)).mode & 0o777, 0o644);
+      assert.equal((yield* fs.stat(licensePath)).mode & 0o777, 0o444);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
   it.effect("stages the repo-root LICENSE into every platform's resources", () =>
