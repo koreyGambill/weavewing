@@ -276,14 +276,9 @@ export function ComposerLocalArea({
             {expanded ? <Minimize2Icon /> : <Maximize2Icon />}
           </HeaderButton>
           {onOpenInPanel ? (
-            <HeaderButton
-              label="Open in panel"
-              hint="Open in panel"
-              onClick={() => {
-                onOpenInPanel();
-                select(null);
-              }}
-            >
+            // The quick look stays as it is; an unpinned one closes on the next click elsewhere,
+            // the opened panel included.
+            <HeaderButton label="Open in panel" hint="Open in panel" onClick={onOpenInPanel}>
               <PanelRightOpenIcon />
             </HeaderButton>
           ) : null}

@@ -2043,13 +2043,11 @@ it("shows no card left open in a saved thread's chat, and opens its Context on t
   expect(tile.querySelector("[data-thread-details-panel]")).toBeNull();
   // The context meter opens its quick look even with no usage yet, and that opens the panel.
   await userEvent.click(page.getByRole("button", { name: /^Context:/ }));
-  await userEvent.click(
-    page
-      .getByRole("region", { name: "Context inspector" })
-      .getByRole("button", { name: "Open in panel" }),
-  );
+  const inspector = page.getByRole("region", { name: "Context inspector" });
+  await userEvent.click(inspector.getByRole("button", { name: "Open in panel" }));
   const sidePanel = page.getByRole("complementary", { name: "Side panel" });
   await expect.element(sidePanel.getByRole("region", { name: "Context" })).toBeVisible();
+  await expect.element(inspector).toBeVisible();
   expect(tile.querySelector("[data-thread-details-panel]")).toBeNull();
   await userEvent.keyboard("{ControlOrMeta>}{Shift>}b{/Shift}{/ControlOrMeta}");
   await vi.waitFor(() => expect(useToolSidebarStore.getState().open).toBe(false));
@@ -2141,10 +2139,14 @@ it("shows agent counts in the row under the composer and agents in Thread Detail
   await lineageControl.click();
   await lineage.getByRole("button", { name: "Open in panel" }).click();
   const sidePanel = page.getByRole("complementary", { name: "Side panel" });
-  await expect.element(lineage).not.toBeInTheDocument();
+  const panelAgent = sidePanel.getByRole("button", { name: /Fixture running agent/ });
+  await expect.element(panelAgent).toBeVisible();
   await expect
-    .element(sidePanel.getByRole("button", { name: /Fixture running agent/ }))
+    .element(lineage.getByRole("button", { name: /Fixture running agent/ }))
     .toBeVisible();
+  // The next click elsewhere, here in the panel, closes the unpinned quick look.
+  await panelAgent.click();
+  await expect.element(lineage).not.toBeInTheDocument();
   await expect.element(card).not.toBeInTheDocument();
 });
 
