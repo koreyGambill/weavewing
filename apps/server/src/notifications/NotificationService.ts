@@ -115,9 +115,7 @@ export class NotificationService extends Context.Service<
     readonly listChannels: (
       includeOverrideAlerts?: boolean,
     ) => Effect.Effect<ChannelList, ChannelError>;
-    readonly subscribeChannels: (
-      refresh?: Effect.Effect<Stream.Stream<void>, never, Scope.Scope>,
-    ) => Stream.Stream<ChannelList, ChannelError>;
+    readonly subscribeChannels: () => Stream.Stream<ChannelList, ChannelError>;
     readonly pageChannel: (
       input: ChannelPostsInput,
     ) => Effect.Effect<ChannelPostsPage, ChannelError>;
@@ -167,9 +165,11 @@ export class NotificationService extends Context.Service<
       readonly findingId: string;
       readonly body: string;
     }) => Effect.Effect<void, NotificationError>;
-    readonly subscribe: (
-      refresh?: Effect.Effect<Stream.Stream<void>, never, Scope.Scope>,
-    ) => Stream.Stream<NotificationStreamEvent, NotificationError>;
+    readonly subscribe: () => Stream.Stream<NotificationStreamEvent, NotificationError>;
+    readonly commitOverrideWrite: <A, E, R>(
+      write: Effect.Effect<A, E, R>,
+      notificationId: (result: A) => string | undefined,
+    ) => Effect.Effect<A, E, R>;
   }
 >()("weave/notifications/NotificationService") {}
 
@@ -382,7 +382,10 @@ const make = Effect.gen(function* () {
     sql`${column} GLOB ${OVERRIDE_NOTIFICATION_PREFIX + "*"}`;
   const overrideAlert = isOverrideAlert();
   const recentWindow = sql`SELECT * FROM notifications WHERE ${delivered}
-      AND ((${overrideAlert} AND read_at IS NULL) OR id IN (
+      AND (id IN (
+        SELECT id FROM notifications WHERE ${delivered} AND ${overrideAlert} AND read_at IS NULL
+        ORDER BY updated_at DESC, rowid DESC LIMIT ${SNAPSHOT_LIMIT}
+      ) OR id IN (
         SELECT id FROM notifications WHERE ${delivered} AND ${notifies} AND ${legacy}
           AND NOT (${overrideAlert})
         ORDER BY updated_at DESC, rowid DESC LIMIT ${SNAPSHOT_LIMIT}
@@ -743,27 +746,33 @@ const make = Effect.gen(function* () {
       yield* scheduleWake;
       return { items };
     },
-    (effect) => serialized(effect).pipe(Effect.mapError(failed("update"))),
+    (effect) => serialized(Effect.uninterruptible(effect)).pipe(Effect.mapError(failed("update"))),
   );
 
   const markAllRead = Effect.fn("NotificationService.markAllRead")(
     function* () {
       const now = DateTime.formatIso(yield* DateTime.now);
-      const touched = yield* sql<{
-        id: string;
-      }>`UPDATE notifications SET read_at = ${now}
-        WHERE ${unread(now)} AND ${ringing} AND ${legacy} AND NOT (${overrideAlert}) RETURNING id`;
-      if (touched.length > 0) {
-        yield* sql`UPDATE channels SET read_through = last_sequence WHERE id = ${ALERTS_ID}`;
-        const readItems =
-          yield* sql<Row>`SELECT * FROM (${recentWindow}) WHERE read_at = ${now}`.pipe(
-            Effect.flatMap(toNotifications),
-          );
+      const targets = sql`${unread(now)} AND ${ringing} AND ${legacy} AND NOT (${overrideAlert})`;
+      const { count, preview } = yield* sql.withTransaction(
+        Effect.gen(function* () {
+          const preview = yield* sql<Row>`SELECT * FROM (${recentWindow}) WHERE ${targets}`;
+          yield* sql`UPDATE notifications SET read_at = ${now} WHERE ${targets}`;
+          const [row] = yield* sql<{ count: number }>`SELECT changes() AS count`;
+          const count = row?.count ?? 0;
+          if (count > 0) {
+            yield* sql`UPDATE channels SET read_through = last_sequence WHERE id = ${ALERTS_ID}`;
+          }
+          return { count, preview };
+        }),
+      );
+      if (count > 0) {
+        const readItems = yield* toNotifications(preview.map((row) => ({ ...row, read_at: now })));
         yield* publish(readItems, true);
       }
-      return { count: touched.length };
+      return { count };
     },
-    (effect) => serialized(effect).pipe(Effect.mapError(failed("mark all read"))),
+    (effect) =>
+      serialized(Effect.uninterruptible(effect)).pipe(Effect.mapError(failed("mark all read"))),
   );
 
   const reviseFinding = Effect.fn("NotificationService.reviseFinding")(
@@ -1324,7 +1333,7 @@ const make = Effect.gen(function* () {
             return;
           }
           const rows =
-            yield* sql<Row>`SELECT * FROM notifications WHERE id = ${row.id} AND ${notifies}`;
+            yield* sql<Row>`SELECT * FROM notifications WHERE id = ${row.id} AND (${notifies} OR ${overrideAlert})`;
           yield* publish(yield* toNotifications(rows), true, action.type === "delete");
           yield* scheduleWake;
           return;
@@ -1337,7 +1346,9 @@ const make = Effect.gen(function* () {
       }
     },
     (effect) =>
-      serialized(effect).pipe(Effect.catchTags({ SqlError: failChannelStorage("dispatch") })),
+      serialized(Effect.uninterruptible(effect)).pipe(
+        Effect.catchTags({ SqlError: failChannelStorage("dispatch") }),
+      ),
   );
 
   const subscribes = (subscription: ChannelSubscription, event: ChannelEventInput) =>
@@ -1473,19 +1484,13 @@ const make = Effect.gen(function* () {
     subscribePosts: Effect.fn("NotificationService.subscribePosts")(function* () {
       return Stream.fromSubscription(yield* PubSub.subscribe(committedPosts));
     }),
-    subscribeChannels: (refresh = Effect.succeed(Stream.empty)) =>
+    subscribeChannels: () =>
       Stream.unwrap(
         serialized(
           Effect.gen(function* () {
             const subscription = yield* PubSub.subscribe(channelChanges);
-            const refreshes = yield* refresh;
             const initial = yield* listChannels();
-            const live = Stream.merge(Stream.fromSubscription(subscription), refreshes).pipe(
-              Stream.mapEffect((event) =>
-                event === undefined ? serialized(listChannels()) : Effect.succeed(event),
-              ),
-            );
-            return Stream.concat(Stream.succeed(initial), live);
+            return Stream.concat(Stream.succeed(initial), Stream.fromSubscription(subscription));
           }),
         ),
       ),
@@ -1498,22 +1503,42 @@ const make = Effect.gen(function* () {
     update,
     markAllRead,
     reviseFinding,
-    subscribe: (refresh = Effect.succeed(Stream.empty)) =>
-      Stream.unwrap(
-        Effect.gen(function* () {
-          const subscription = yield* PubSub.subscribe(changes);
-          const refreshes = yield* refresh;
-          const first = yield* snapshot().pipe(Effect.mapError(failed("read")));
-          const live = Stream.merge(Stream.fromSubscription(subscription), refreshes).pipe(
-            Stream.mapEffect((event) =>
-              event === undefined
-                ? serialized(snapshot()).pipe(Effect.mapError(failed("read")))
-                : Effect.succeed(event),
+    commitOverrideWrite: Effect.fn("NotificationService.commitOverrideWrite")(
+      <A, E, R>(write: Effect.Effect<A, E, R>, notificationId: (result: A) => string | undefined) =>
+        serialized(
+          write.pipe(
+            Effect.tap(
+              Effect.fnUntraced(function* (result) {
+                const id = notificationId(result);
+                if (id === undefined) return;
+                yield* Effect.gen(function* () {
+                  const rows = yield* sql<Row>`SELECT * FROM notifications WHERE id = ${id}`;
+                  yield* publish(yield* toNotifications(rows), true);
+                }).pipe(
+                  Effect.catch((cause) =>
+                    Effect.logWarning("Could not publish committed override alert", {
+                      errorTag: cause._tag,
+                    }),
+                  ),
+                );
+              }),
             ),
-          );
-
-          return Stream.concat(Stream.succeed<NotificationStreamEvent>(first), live);
-        }),
+            Effect.uninterruptible,
+          ),
+        ),
+    ),
+    subscribe: () =>
+      Stream.unwrap(
+        serialized(
+          Effect.gen(function* () {
+            const subscription = yield* PubSub.subscribe(changes);
+            const first = yield* snapshot().pipe(Effect.mapError(failed("read")));
+            return Stream.concat(
+              Stream.succeed<NotificationStreamEvent>(first),
+              Stream.fromSubscription(subscription),
+            );
+          }),
+        ),
       ),
   });
 });

@@ -1,7 +1,9 @@
+import * as EffectNodeCrypto from "@effect/platform-node/NodeCrypto";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- UUIDs identify record entries across revisions.
 import * as NodeCrypto from "node:crypto";
 import {
   overrideNotificationId,
+  OVERRIDE_NOTIFICATION_PREFIX,
   THREAD_RECORD_MAX_ENTRIES,
   THREAD_RECORD_MAX_PROPOSALS,
   THREAD_RECORD_MAX_TOKENS,
@@ -40,10 +42,11 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
 import * as Schema from "effect/Schema";
-import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as SqlError from "effect/sql/SqlError";
+
+import * as Notifications from "../notifications/NotificationService.ts";
 
 import {
   currentUserMessage,
@@ -215,7 +218,6 @@ export class ThreadRecord extends Context.Service<
     >;
     /** Threads whose entries an add, revision or retirement changed, after it commits. */
     readonly changes: Stream.Stream<ThreadId>;
-    readonly subscribeOverrideWrites: Effect.Effect<Stream.Stream<void>, never, Scope.Scope>;
     /** Threads holding live proposals, or whose thread row still counts some. */
     readonly draftThreads: Effect.Effect<ReadonlyArray<ThreadId>, ThreadRecordError>;
     /**
@@ -364,19 +366,17 @@ const stateAt = (entry: ThreadRecordEntry, nowMs: number): ThreadRecordEntry => 
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const written = yield* PubSub.unbounded<ThreadId>();
-  const overridesWritten = yield* PubSub.sliding<void>(1);
-  const announce = <A extends Pick<ThreadRecordEntry, "threadId" | "overrideChange">, E, R>(
+  const notifications = yield* Notifications.NotificationService;
+  const announce = <A extends Pick<ThreadRecordEntry, "threadId">, E, R>(
     effect: Effect.Effect<A, E, R>,
-  ) =>
-    effect.pipe(
-      Effect.tap((entry) =>
-        Effect.gen(function* () {
-          yield* PubSub.publish(written, entry.threadId);
-          if (entry.overrideChange !== undefined)
-            yield* PubSub.publish(overridesWritten, undefined);
-        }),
-      ),
-    );
+  ) => effect.pipe(Effect.tap((entry) => PubSub.publish(written, entry.threadId)));
+
+  const publishOverride = <E, R>(effect: Effect.Effect<ThreadRecordEntry, E, R>) =>
+    notifications
+      .commitOverrideWrite(effect, (entry) =>
+        overrideNotificationId(entry.threadId, entry.id, entry.revision),
+      )
+      .pipe(announce);
 
   const insertRevision = Effect.fn("ThreadRecord.insertRevision")(function* (
     entry: ThreadRecordEntry,
@@ -468,6 +468,7 @@ const make = Effect.gen(function* () {
         retiredAs: ThreadRecordEntry["retiredAs"],
         nowMs: number,
       ) => Effect.Effect<ThreadRecordEntry, ThreadRecordError | E>,
+      _publish: typeof publishOverride = announce,
     ) {
       yield* requireThread(input.threadId);
       const [row] = yield* sql<{ payload_json: string }>`
@@ -491,10 +492,10 @@ const make = Effect.gen(function* () {
         nowMs,
       );
     },
-    (effect) =>
+    (effect, _input, _author, _next, publish = announce) =>
       sql.withTransaction(effect).pipe(
         Effect.mapError((error) => (SqlError.isSqlError(error) ? storage(error) : error)),
-        announce,
+        publish,
       ),
   );
 
@@ -763,9 +764,6 @@ const make = Effect.gen(function* () {
   return ThreadRecord.of({
     promptRecord,
     changes: Stream.fromPubSub(written),
-    subscribeOverrideWrites: Effect.map(PubSub.subscribe(overridesWritten), (subscription) =>
-      Stream.fromSubscription(subscription),
-    ),
     draftThreads: sql<{ thread_id: ThreadId }>`
       SELECT DISTINCT thread_id FROM thread_record_revisions
       WHERE is_current = 1 AND retired = 0 AND json_extract(payload_json, '$.state') = 'proposed'
@@ -1138,7 +1136,7 @@ const make = Effect.gen(function* () {
       (effect) =>
         sql.withTransaction(effect).pipe(
           Effect.mapError((error) => (SqlError.isSqlError(error) ? storage(error) : error)),
-          announce,
+          publishOverride,
         ),
     ),
     updateOverride: Effect.fn("ThreadRecord.updateOverride")(
@@ -1147,15 +1145,19 @@ const make = Effect.gen(function* () {
         actor: ThreadId,
         beyondThread: Effect.Effect<void, E>,
       ) =>
-        mutate(input, "agent", (current, _retiredAs, nowMs) =>
-          requireOverrideInForce(current, nowMs, beyondThread).pipe(
-            Effect.as({
-              ...overrideFields(override, current),
-              ...kept(current),
-              state: "active" as const,
-              overrideChange: { action: "updated" as const, reason, actorThreadId: actor },
-            }),
-          ),
+        mutate(
+          input,
+          "agent",
+          (current, _retiredAs, nowMs) =>
+            requireOverrideInForce(current, nowMs, beyondThread).pipe(
+              Effect.as({
+                ...overrideFields(override, current),
+                ...kept(current),
+                state: "active" as const,
+                overrideChange: { action: "updated" as const, reason, actorThreadId: actor },
+              }),
+            ),
+          publishOverride,
         ),
     ),
     endOverride: Effect.fn("ThreadRecord.endOverride")(
@@ -1164,15 +1166,19 @@ const make = Effect.gen(function* () {
         actor: ThreadId,
         beyondThread: Effect.Effect<void, E>,
       ) =>
-        mutate(input, "agent", (current, _retiredAs, nowMs) =>
-          requireOverrideInForce(current, nowMs, beyondThread).pipe(
-            Effect.as({
-              ...current,
-              state: "retired" as const,
-              retiredAs: "withdrawn" as const,
-              overrideChange: { action: "ended" as const, reason, actorThreadId: actor },
-            }),
-          ),
+        mutate(
+          input,
+          "agent",
+          (current, _retiredAs, nowMs) =>
+            requireOverrideInForce(current, nowMs, beyondThread).pipe(
+              Effect.as({
+                ...current,
+                state: "retired" as const,
+                retiredAs: "withdrawn" as const,
+                overrideChange: { action: "ended" as const, reason, actorThreadId: actor },
+              }),
+            ),
+          publishOverride,
         ),
     ),
     runningThreadsReached: Effect.fn("ThreadRecord.runningThreadsReached")(function* ({
@@ -1196,7 +1202,7 @@ const make = Effect.gen(function* () {
         ORDER BY thread.thread_id
       `.pipe(Effect.mapError(storage));
     }),
-    activity: Effect.fn("ThreadRecord.activity")(function* ({ threadId, before }) {
+    activity: Effect.fn("ThreadRecord.activity")(function* ({ threadId, before, pendingOnly }) {
       const thread = yield* readScopeThread(sql, threadId).pipe(Effect.mapError(storage));
       if (thread === undefined) return yield* new ThreadRecordError({ code: "not_found" });
       const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
@@ -1210,6 +1216,17 @@ const make = Effect.gen(function* () {
       // entry now must reach it, so a rule kept to another thread, then or since, never shows.
       const concernsHere = sql`(changed.thread_id = ${threadId}
         OR json_extract(changed.payload_json, '$.overrideChange.actorThreadId') = ${threadId})`;
+      const activityFilter =
+        pendingOnly === true
+          ? sql`coalesce(changed.payload_json -> 'overrideChange' ->> 'actorThreadId',
+            changed.thread_id) = ${threadId}
+          AND EXISTS (
+            SELECT 1 FROM notifications AS alert
+            WHERE alert.id = ${OVERRIDE_NOTIFICATION_PREFIX} || json_array(
+              changed.thread_id, changed.entry_id, changed.payload_json ->> 'revision')
+              AND alert.read_at IS NULL
+          )`
+          : sql`(${concernsHere} OR (${reaches("changed")} AND ${reaches("latest")}))`;
       // The overrideChange.action filter must match thread_record_override_activity_idx exactly, or
       // a page scans every revision.
       const rows = yield* sql<{
@@ -1241,7 +1258,7 @@ const make = Effect.gen(function* () {
           AND actor.deleted_at IS NULL
         WHERE changed.sequence < ${before ?? Number.MAX_SAFE_INTEGER}
           AND json_extract(changed.payload_json, '$.overrideChange.action') IS NOT NULL
-          AND (${concernsHere} OR (${reaches("changed")} AND ${reaches("latest")}))
+          AND ${activityFilter}
         ORDER BY changed.sequence DESC LIMIT ${activityPageSize + 1}
       `.pipe(Effect.mapError(storage));
       const decodeAt = (json: string) =>
@@ -1265,6 +1282,7 @@ const make = Effect.gen(function* () {
       return {
         items,
         next: rows.length > activityPageSize ? rows[activityPageSize - 1]!.sequence : null,
+        ...(pendingOnly === true ? { pendingOnly: true } : {}),
       };
     }),
     overview,
@@ -1306,4 +1324,6 @@ const make = Effect.gen(function* () {
   });
 });
 
-export const layer = Layer.effect(ThreadRecord, make);
+export const layer = Layer.effect(ThreadRecord, make).pipe(
+  Layer.provide(Notifications.layer.pipe(Layer.provide(EffectNodeCrypto.layer))),
+);

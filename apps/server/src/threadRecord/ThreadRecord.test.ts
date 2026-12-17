@@ -1,6 +1,8 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import {
   EnvironmentId,
   MessageId,
+  type NotificationId,
   overrideNotificationId,
   ProviderInstanceId,
   ProviderThreadId,
@@ -9,6 +11,7 @@ import {
   THREAD_RECORD_MAX_ENTRIES,
   THREAD_RECORD_MAX_PROPOSALS,
   ThreadRecordEntry,
+  type NotificationStreamEvent,
   type ThreadRecordDraft,
   type ThreadRecordPage,
 } from "@weave/contracts";
@@ -16,11 +19,14 @@ import { expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Queue from "effect/Queue";
+import * as Stream from "effect/Stream";
 import * as Schema from "effect/Schema";
 import { McpSchema, McpServer } from "effect/ai";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 
+import * as Notifications from "../notifications/NotificationService.ts";
 import * as Sqlite from "../persistence/Sqlite.ts";
 import * as McpHttpServer from "../mcp/McpHttpServer.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
@@ -29,7 +35,10 @@ import { storeUserMessage } from "../orchestration-v2/currentUserMessage.testkit
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as ThreadRecord from "./ThreadRecord.ts";
 
-const layer = ThreadRecord.layer.pipe(Layer.provideMerge(Sqlite.layerMemory));
+const layer = ThreadRecord.layer.pipe(
+  Layer.provideMerge(Notifications.layer),
+  Layer.provideMerge(Layer.merge(Sqlite.layerMemory, NodeCrypto.layer)),
+);
 const decodeEntry = Schema.decodeUnknownEffect(ThreadRecordEntry);
 
 it.effect("serves filtered record pages and the exact preview rows used by the client", () =>
@@ -316,9 +325,20 @@ it.effect(
         until,
       };
 
+      const notifications = yield* Notifications.NotificationService;
+      const events = yield* Queue.unbounded<NotificationStreamEvent>();
+      yield* Stream.runForEach(notifications.subscribe(), (event) =>
+        Queue.offer(events, event),
+      ).pipe(Effect.forkScoped);
+      expect(yield* Queue.take(events)).toMatchObject({ type: "snapshot", unreadCount: 0 });
       const own = yield* decodeEntry(
         (yield* call("override_apply", { override, reason: "Runner down" })).structuredContent,
       );
+      expect(yield* Queue.take(events)).toMatchObject({
+        type: "upsert",
+        unreadCount: 1,
+        items: [{ id: overrideNotificationId(own.threadId, own.id, own.revision), readAt: null }],
+      });
       expect(own).toMatchObject({
         threadId,
         overrideChange: { action: "applied", actorThreadId: threadId },
@@ -382,6 +402,50 @@ it.effect(
           body: null,
         })),
       );
+
+      expect(yield* record.activity({ threadId: otherId, pendingOnly: true })).toEqual({
+        items: [],
+        next: null,
+        pendingOnly: true,
+      });
+      expect((yield* record.activity({ threadId, pendingOnly: true })).items).toHaveLength(4);
+      yield* sql`UPDATE notifications SET read_at = created_at WHERE id = ${queued[0]!.id}`;
+      expect((yield* record.activity({ threadId, pendingOnly: true })).items).toHaveLength(3);
+      expect((yield* record.activity({ threadId })).items).toHaveLength(4);
+
+      let latest = own;
+      const acknowledged: NotificationId[] = [];
+      for (let index = 0; index < 76; index++) {
+        latest = yield* record.updateOverride(
+          {
+            threadId,
+            id: latest.id,
+            expectedRevision: latest.revision,
+            override,
+            reason: "Updated",
+          },
+          index < 51 ? threadId : otherId,
+          Effect.void,
+        );
+        if (index >= 26 && index < 51) {
+          acknowledged.push(overrideNotificationId(latest.threadId, latest.id, latest.revision));
+        }
+      }
+      yield* notifications.update({ ids: acknowledged, action: { type: "acknowledge" } });
+      const history = yield* record.activity({ threadId });
+      expect(
+        history.items.every(({ entry }) => entry.overrideChange?.actorThreadId === otherId),
+      ).toBe(true);
+      const firstPending = yield* record.activity({ threadId, pendingOnly: true });
+      expect(firstPending.items).toHaveLength(24);
+      expect(firstPending.next).not.toBeNull();
+      const olderPending = yield* record.activity({
+        threadId,
+        pendingOnly: true,
+        before: firstPending.next!,
+      });
+      expect(olderPending.items.map(({ entry }) => entry.revision)).toEqual([3, 2, 3, 2, 1]);
+      expect(olderPending.next).toBeNull();
 
       // A caller below the target's modes may not change it, as with any other write there.
       const limited = yield* mcpCaller(limitedId);
