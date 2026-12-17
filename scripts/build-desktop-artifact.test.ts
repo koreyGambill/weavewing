@@ -72,6 +72,7 @@ import {
   releasePackageFiles,
 } from "./update-release-package-versions.ts";
 import { localDesktopBuildEnvironment } from "./update-local-desktop.ts";
+import { TAILCAT_VERSION } from "./lib/tailcat.ts";
 import * as HostProcess from "@weave/shared/HostProcess";
 import { symlinksSupported } from "@weave/shared/testing/symlinks";
 
@@ -173,6 +174,8 @@ const makeWindowsPayloadFixture = Effect.fn("test.makeWindowsPayloadFixture")(fu
     path.join(resourcesDir, "resource-monitor/weave-resource-monitor.exe"),
     "monitor",
   );
+  yield* fs.makeDirectory(path.join(resourcesDir, "tailcat"), { recursive: true });
+  yield* fs.writeFileString(path.join(resourcesDir, "tailcat/tailcat.exe"), "tailcat");
   const appExecutableName = "weave.exe";
   yield* fs.writeFileString(path.join(packagedAppDir, appExecutableName), "electron");
   yield* fs.writeFileString(path.join(packagedAppDir, "chrome_crashpad_handler.exe"), "crashpad");
@@ -1359,7 +1362,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
       ChildProcessSpawner.ChildProcessSpawner,
       ChildProcessSpawner.make((command) => {
         commands.push(command as unknown as (typeof commands)[number]);
-        return Effect.succeed(mockProcess(0));
+        return Effect.succeed(mockProcess(0, `tailcat ${TAILCAT_VERSION}\n`));
       }),
     );
 
@@ -1409,6 +1412,50 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
       ),
     );
   });
+
+  it.effect(
+    "runs the packaged Windows tailcat and refuses one that reports another version",
+    () => {
+      const commands: Array<{ readonly command: string; readonly args: ReadonlyArray<string> }> =
+        [];
+      const spawnerLayer = Layer.succeed(
+        ChildProcessSpawner.ChildProcessSpawner,
+        ChildProcessSpawner.make((command) => {
+          commands.push(command as unknown as (typeof commands)[number]);
+          return Effect.succeed(mockProcess(0, "tailcat v0.0.1\n"));
+        }),
+      );
+
+      return Effect.scoped(
+        Effect.gen(function* () {
+          const fixture = yield* makeWindowsPayloadFixture({ copyUnpackedNatives: true });
+          const error = yield* validateWindowsPackagedPayload({
+            stageDistDir: fixture.stageDistDir,
+            appExecutableName: fixture.appExecutableName,
+            targetArch: "x64",
+            appVersion: WINDOWS_PAYLOAD_FIXTURE_VERSION,
+          }).pipe(Effect.flip);
+
+          assert.instanceOf(error, WindowsPackagedPayloadValidationError);
+          assert.equal(error.reason, "tailcat-invalid");
+          const run = commands.find((command) => command.command.endsWith("tailcat.exe"));
+          assert.equal(
+            run?.command,
+            NodePath.join(fixture.packagedAppDir, "resources", "tailcat", "tailcat.exe"),
+          );
+          assert.deepStrictEqual(run?.args, ["version"]);
+        }),
+      ).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            spawnerLayer,
+            Layer.succeed(HostProcess.Platform, "win32"),
+            Layer.succeed(HostProcess.Architecture, "x64"),
+          ),
+        ),
+      );
+    },
+  );
 
   it.effect("refuses a Linux build on a host that cannot build the browser secret helper", () => {
     const commands: Array<{ readonly command: string }> = [];
@@ -1586,6 +1633,18 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         assert.deepStrictEqual(resourceMonitorError.missingFiles, [
           "resource-monitor/weave-resource-monitor.exe",
         ]);
+
+        yield* fs.remove(resourceMonitorPath, { recursive: true });
+        yield* fs.writeFileString(resourceMonitorPath, "monitor");
+        yield* fs.remove(path.join(fixture.packagedAppDir, "resources/tailcat/tailcat.exe"));
+        const tailcatError = yield* validateWindowsPackagedPayload({
+          stageDistDir: fixture.stageDistDir,
+          appExecutableName: fixture.appExecutableName,
+          targetArch: "x64",
+          appVersion: WINDOWS_PAYLOAD_FIXTURE_VERSION,
+        }).pipe(Effect.flip);
+        assert.instanceOf(tailcatError, WindowsPackagedPayloadValidationError);
+        assert.equal(tailcatError.reason, "tailcat-missing");
       }),
     ),
   );

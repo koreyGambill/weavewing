@@ -1,0 +1,125 @@
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { assert, describe, expect, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as PlatformError from "effect/PlatformError";
+import { ChildProcessSpawner } from "effect/process";
+
+import {
+  buildTailcat,
+  classifyLicenseText,
+  TailcatBuildError,
+  tailcatCustomNotices,
+  verifyTailcatCustomNotices,
+} from "./tailcat.ts";
+
+it.effect("runs go against the official checksum database whatever the caller's environment", () =>
+  Effect.gen(function* () {
+    const seen: Array<Record<string, unknown>> = [];
+    yield* buildTailcat({
+      target: { goos: "linux", goarch: "amd64" },
+      outputPath: "/unused/tailcat",
+      workDir: "/unused",
+    }).pipe(
+      Effect.flip,
+      Effect.provideService(
+        ChildProcessSpawner.ChildProcessSpawner,
+        ChildProcessSpawner.make((command) => {
+          if (command._tag === "StandardCommand") seen.push({ ...command.options.env });
+          return Effect.fail(
+            PlatformError.systemError({
+              _tag: "NotFound",
+              module: "ChildProcess",
+              method: "spawn",
+            }),
+          );
+        }),
+      ),
+    );
+    expect(seen[0]).toMatchObject({
+      GOSUMDB: "sum.golang.org",
+      GOPROXY: "https://proxy.golang.org,direct",
+      GONOSUMDB: "",
+      GOINSECURE: "",
+      GOPRIVATE: "",
+      GOTOOLCHAIN: "go1.27.4",
+    });
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("fails the build with an install hint when Go is missing", () =>
+  Effect.gen(function* () {
+    const error = yield* buildTailcat({
+      target: { goos: "linux", goarch: "amd64" },
+      outputPath: "/unused/tailcat",
+      workDir: "/unused",
+    }).pipe(Effect.flip);
+    assert.instanceOf(error, TailcatBuildError);
+    assert.equal(error.step, "go-missing");
+    assert.include(error.message, "https://go.dev/dl/");
+    assert.include(error.message, "never ships without tailcat");
+  }).pipe(
+    // The stub spawner, merged last, replaces the real one.
+    Effect.provide(
+      Layer.merge(
+        NodeServices.layer,
+        Layer.succeed(
+          ChildProcessSpawner.ChildProcessSpawner,
+          ChildProcessSpawner.make(() =>
+            Effect.fail(
+              PlatformError.systemError({
+                _tag: "NotFound",
+                module: "ChildProcess",
+                method: "spawn",
+              }),
+            ),
+          ),
+        ),
+      ),
+    ),
+  ),
+);
+
+describe("tailcat notices", () => {
+  it.each([
+    ["Apache License\n Version 2.0, January 2004", "Apache-2.0"],
+    ["Permission is hereby granted, free of charge, to any person", "MIT"],
+    [
+      "Redistribution and use in source and binary forms ... Neither the name of Google Inc.",
+      "BSD-3-Clause",
+    ],
+    ["Redistribution and use in source and binary forms, with or without", "BSD-2-Clause"],
+    ["Permission to use, copy, modify, and/or distribute this software", "ISC"],
+    ["Mozilla Public License Version 2.0", undefined],
+  ])("classifies %j as %s", (text, expected) => {
+    expect(classifyLicenseText(text)).toBe(expected);
+  });
+
+  const linked = [
+    {
+      name: "golang.org/x/net",
+      version: "v0.62.0",
+      license: "BSD-3-Clause",
+      copyrights: ["Copyright 2009 The Go Authors."],
+      text: "",
+    },
+  ];
+
+  it.effect("accepts committed notices that match what tailcat links", () =>
+    verifyTailcatCustomNotices(tailcatCustomNotices(linked), linked),
+  );
+
+  it.effect("fails the build when a linked component has no notice, or a notice is stale", () =>
+    Effect.gen(function* () {
+      const stale = { ...tailcatCustomNotices(linked)[0]!, version: "v0.61.0" };
+      const error = yield* verifyTailcatCustomNotices(
+        [stale, { name: "Weavewing", bundles: ["desktop"] }],
+        linked,
+      ).pipe(Effect.flip);
+      assert.equal(error.step, "notices");
+      assert.include(error.detail, "missing golang.org/x/net@v0.62.0 BSD-3-Clause");
+      assert.include(error.detail, "stale golang.org/x/net@v0.61.0 BSD-3-Clause");
+      assert.include(error.message, "vp run licenses:sync-tailcat");
+    }),
+  );
+});

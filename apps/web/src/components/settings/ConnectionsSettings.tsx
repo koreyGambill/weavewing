@@ -29,6 +29,7 @@ import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsL
 import { PrivacyDeviceRows, PrivacySettings } from "./PrivacySettings";
 import { ManagedNotice, ManagedByOrganization } from "../ManagedPolicy";
 import { searchableSetting } from "./settingsSearch";
+import { TailcatRow } from "./TailcatRow";
 import { TailnetPairingRow } from "./TailnetPairingRow";
 import { Input } from "../ui/input";
 import {
@@ -571,6 +572,15 @@ function ConnectionsSettingsContent({
           </>
         )}
         {accessServerConfig ? (
+          <TailcatRow
+            environmentId={accessEnvironmentId}
+            enabled={accessServerConfig.settings.tailcatEnabled}
+            status={accessServerConfig.tailcat}
+            managed={managedCapabilityDenial(accessServerConfig.managedPolicy, "tailcat")}
+            canWrite={canWriteAccess}
+          />
+        ) : null}
+        {accessServerConfig ? (
           <TailnetPairingRow
             environmentId={accessEnvironmentId}
             environmentLabel={accessEnvironmentLabel}
@@ -601,7 +611,9 @@ function ConnectionsSettingsContent({
       <PrivacySettings
         environmentId={accessEnvironmentId}
         networkAccessible={
-          isLocalBackendNetworkAccessible || tailscaleHttpsEndpoint?.status === "available"
+          isLocalBackendNetworkAccessible ||
+          tailscaleHttpsEndpoint?.status === "available" ||
+          accessServerConfig?.tailcat?.state === "running"
         }
       />
       <AlertDialog

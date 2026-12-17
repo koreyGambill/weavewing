@@ -13,7 +13,9 @@ import * as ConnectionDriver from "./driver.ts";
 import {
   ConnectionBlockedError,
   ConnectionTransientError,
+  PrimaryConnectionTarget,
   SshConnectionTarget,
+  TailcatConnectionTarget,
   type PreparedConnection,
 } from "./model.ts";
 import * as ConnectionResolver from "./resolver.ts";
@@ -32,24 +34,34 @@ const ENTRY: ConnectionCatalogEntry = {
   alternateRoutes: [{ target: sshTarget("ssh-second"), profile: Option.none() }],
 };
 
-const makeDriver = (connect: RpcSession.RpcSessionFactory["Service"]["connect"]) =>
+const makeDriver = (
+  connect: RpcSession.RpcSessionFactory["Service"]["connect"],
+  tailcatFailure: ConnectionBlockedError | ConnectionTransientError = new ConnectionBlockedError({
+    reason: "unsupported",
+    detail: "Desktop only.",
+  }),
+) =>
   ConnectionDriver.make.pipe(
     Effect.provide(
       Layer.mergeAll(
         Layer.mock(ConnectionResolver.ConnectionResolver)({
           prepare: (entry) =>
-            Effect.succeed({
-              environmentId: entry.target.environmentId,
-              label: entry.target.label,
-              httpBaseUrl: "http://127.0.0.1:1",
-              socketUrl: "ws://127.0.0.1:1/ws",
-              httpAuthorization: null,
-              target: entry.target,
-            } satisfies PreparedConnection),
+            entry.target._tag === "TailcatConnectionTarget"
+              ? Effect.fail(tailcatFailure)
+              : Effect.succeed({
+                  environmentId: entry.target.environmentId,
+                  label: entry.target.label,
+                  httpBaseUrl: "http://127.0.0.1:1",
+                  socketUrl: "ws://127.0.0.1:1/ws",
+                  httpAuthorization: null,
+                  target: entry.target,
+                } satisfies PreparedConnection),
         }),
         Layer.mock(RpcSession.RpcSessionFactory)({ connect }),
-        Layer.mock(RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization)({}),
-        // SSH routes have no HTTP check, so the driver never sends a request.
+        Layer.mock(RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization)({
+          rememberCheckedDescriptor: () => Effect.void,
+        }),
+        // Checks reach only a closed local port, so every one comes back silent.
         FetchHttpClient.layer,
       ),
     ),
@@ -79,6 +91,36 @@ describe("ConnectionDriver", () => {
     }),
   );
 
+  it.effect("moves past a tailcat route this client cannot run", () =>
+    Effect.gen(function* () {
+      const attempts = yield* Ref.make(0);
+      const driver = yield* makeDriver(() =>
+        Ref.update(attempts, (count) => count + 1).pipe(
+          Effect.andThen(
+            Effect.fail(new ConnectionTransientError({ reason: "transport", detail: "Closed." })),
+          ),
+        ),
+      );
+      const tailcatFirst: ConnectionCatalogEntry = {
+        target: new TailcatConnectionTarget({
+          environmentId: EnvironmentId.make("environment-1"),
+          label: "Test environment",
+          connectionId: "tailcat-1",
+        }),
+        profile: Option.none(),
+        enabled: true,
+        alternateRoutes: [{ target: sshTarget("ssh-second"), profile: Option.none() }],
+      };
+
+      const failure = yield* driver
+        .connect(tailcatFirst, () => Effect.void)
+        .pipe(Effect.scoped, Effect.flip);
+
+      expect(yield* Ref.get(attempts)).toBe(1);
+      expect(failure).toMatchObject({ reason: "transport" });
+    }),
+  );
+
   it.effect("stops at the first route that finds the client out of date", () =>
     Effect.gen(function* () {
       const attempts = yield* Ref.make(0);
@@ -98,6 +140,44 @@ describe("ConnectionDriver", () => {
 
       expect(failure).toMatchObject({ reason: "client-out-of-date" });
       expect(yield* Ref.get(attempts)).toBe(1);
+    }),
+  );
+
+  it.live("tries a silent direct route after the tailcat relay fails", () =>
+    Effect.gen(function* () {
+      const opened = yield* Ref.make<ReadonlyArray<string>>([]);
+      const driver = yield* makeDriver(
+        (prepared) =>
+          Ref.update(opened, (all) => [...all, prepared.target._tag]).pipe(
+            Effect.as({ ready: Effect.void } as unknown as RpcSession.RpcSession),
+          ),
+        new ConnectionTransientError({ reason: "transport", detail: "Relay closed." }),
+      );
+      const directFirst: ConnectionCatalogEntry = {
+        target: new PrimaryConnectionTarget({
+          environmentId: EnvironmentId.make("environment-1"),
+          label: "Test environment",
+          httpBaseUrl: "http://127.0.0.1:1",
+          wsBaseUrl: "ws://127.0.0.1:1",
+        }),
+        profile: Option.none(),
+        enabled: true,
+        alternateRoutes: [
+          {
+            target: new TailcatConnectionTarget({
+              environmentId: EnvironmentId.make("environment-1"),
+              label: "Test environment",
+              connectionId: "tailcat-1",
+            }),
+            profile: Option.none(),
+          },
+        ],
+      };
+
+      const lease = yield* driver.connect(directFirst, () => Effect.void).pipe(Effect.scoped);
+
+      expect(lease.prepared.target._tag).toBe("PrimaryConnectionTarget");
+      expect(yield* Ref.get(opened)).toEqual(["PrimaryConnectionTarget"]);
     }),
   );
 });

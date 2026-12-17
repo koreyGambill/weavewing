@@ -16,6 +16,7 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import * as NetService from "@weave/shared/Net";
 import * as HostProcess from "@weave/shared/HostProcess";
+import { TAILCAT_VERSION } from "./lib/tailcat.ts";
 import { windowsSystemTar } from "./lib/windows-tar.ts";
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 
@@ -103,8 +104,16 @@ const smokeCliArchive = Effect.fn("smokeCliArchive")(function* (input: {
     platform === "win32" ? `${executableName}.exe` : executableName,
   );
   const bundledLibatomic = path.join(contentDir, "lib/libatomic.so.1");
+  const bundledTailcat = path.join(
+    contentDir,
+    "tailcat",
+    platform === "win32" ? "tailcat.exe" : "tailcat",
+  );
   for (const required of [
     executable,
+    bundledTailcat,
+    path.join(path.dirname(bundledTailcat), "LICENSE"),
+    path.join(path.dirname(bundledTailcat), "THIRD_PARTY_NOTICES"),
     path.join(contentDir, "client/index.html"),
     ...(platform === "linux" ? [bundledLibatomic, `${bundledLibatomic}.LICENSE`] : []),
   ]) {
@@ -137,6 +146,14 @@ const smokeCliArchive = Effect.fn("smokeCliArchive")(function* (input: {
     return yield* new CliArchiveSmokeError({
       step: "running --version",
       detail: `exit ${String(version.exitCode)}\n${version.stdout}${version.stderr}`,
+    });
+  }
+
+  const tailcat = yield* runExecutable(bundledTailcat, ["version"], contentDir);
+  if (tailcat.exitCode !== 0 || !tailcat.stdout.includes(TAILCAT_VERSION)) {
+    return yield* new CliArchiveSmokeError({
+      step: "running the bundled tailcat version",
+      detail: `exit ${String(tailcat.exitCode)}\n${tailcat.stdout}${tailcat.stderr}`,
     });
   }
 

@@ -241,7 +241,13 @@ export function deriveAuthClientMetadata(input: {
   readonly presented?: AuthClientPresentationMetadata;
 }): AuthClientMetadata {
   const userAgent = normalizeNonEmptyString(input.request.headers["user-agent"]);
-  const ipAddress = resolveClientIpAddress(input.request);
+  // A marked peer with no address of its own would record this machine's loopback, and sessions
+  // with a loopback address count as this machine's.
+  const remotePeer = remotePeerOf(input.request.source);
+  const ipAddress =
+    remotePeer !== undefined && remotePeer.address === undefined
+      ? undefined
+      : resolveClientIpAddress(input.request);
   const os = input.presented?.os ?? inferOs(userAgent);
   const browser = inferBrowser(userAgent);
   return {

@@ -844,6 +844,12 @@ describe("settings mutation authorization", () => {
           patch: { tailnetConnect: { enabled: true } },
         }).pipe(Effect.flip),
       ).toMatchObject({ requiredPermission: AuthAccessWriteScope });
+      // Tailcat makes the server reachable from any network, and its key decides who can reach it.
+      for (const patch of [{ tailcatEnabled: true }, { tailcatKeyGeneration: 1 }]) {
+        expect(
+          yield* client[WS_METHODS.serverUpdateSettings]({ patch }).pipe(Effect.flip),
+        ).toMatchObject({ requiredPermission: AuthAccessWriteScope });
+      }
       expect(handled).toBe(false);
     }),
   );

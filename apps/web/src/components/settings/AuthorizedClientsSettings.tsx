@@ -10,7 +10,7 @@ import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { cn } from "../../lib/utils";
 import { formatExpiresInLabel } from "../../timestampFormat";
 import { resolveDesktopPairingUrl, resolveHostedPairingUrl } from "./pairingUrls";
-import { isQrShareableEndpoint, selectQrEndpointOption } from "./ConnectionsSettings.logic";
+import { isQrShareablePairingEndpoint, selectQrEndpointOption } from "./ConnectionsSettings.logic";
 import { useNowSecond } from "../../hooks/useNowSecond";
 import {
   Dialog,
@@ -107,6 +107,8 @@ type PairingLinkListRowProps = {
   revokingPairingLinkId: string | null;
   onRevoke: (id: string) => void;
   canRevoke: boolean;
+  /** The environment's running tailcat address, which its desktop pairing links carry. */
+  tailcatAddress: string | undefined;
 };
 
 /** A pairing grant's remaining lifetime, with its exact expiry on hover. */
@@ -136,6 +138,7 @@ const PairingLinkListRow = memo(function PairingLinkListRow({
   revokingPairingLinkId,
   onRevoke,
   canRevoke,
+  tailcatAddress,
 }: PairingLinkListRowProps) {
   const nowMs = useNowSecond();
   const expiresAtMs = new Date(pairingLink.expiresAt).getTime();
@@ -152,7 +155,7 @@ const PairingLinkListRow = memo(function PairingLinkListRow({
   const endpointPairingUrl = (() => {
     const endpoint = selectPairingEndpoint(endpoints, defaultEndpointKey);
     return endpoint && credential
-      ? resolveAdvertisedEndpointPairingUrl(endpoint, credential)
+      ? resolveAdvertisedEndpointPairingUrl(endpoint, credential, tailcatAddress)
       : null;
   })();
   const endpointCopyOptions = (() => {
@@ -169,14 +172,14 @@ const PairingLinkListRow = memo(function PairingLinkListRow({
       if (endpoint.status === "unavailable") {
         continue;
       }
-      const url = resolveAdvertisedEndpointPairingUrl(endpoint, credential);
+      const url = resolveAdvertisedEndpointPairingUrl(endpoint, credential, tailcatAddress);
       options.push({
         id: endpoint.id,
         preferenceKey: endpointDefaultPreferenceKey(endpoint),
         label: endpoint.label,
         url,
         detail: endpointShareHint(endpoint, url),
-        qrShareable: isQrShareableEndpoint(endpoint),
+        qrShareable: isQrShareablePairingEndpoint(endpoint, tailcatAddress),
       });
     }
     return options;
@@ -184,7 +187,7 @@ const PairingLinkListRow = memo(function PairingLinkListRow({
   const shareablePairingUrl =
     endpointPairingUrl ??
     (credential && endpointUrl != null && endpointUrl !== ""
-      ? (hostedPairingUrl ?? resolveDesktopPairingUrl(endpointUrl, credential))
+      ? (hostedPairingUrl ?? resolveDesktopPairingUrl(endpointUrl, credential, tailcatAddress))
       : !servedByEnvironment || isLoopbackHostname(window.location.hostname)
         ? null
         : currentOriginPairingUrl);
@@ -467,6 +470,7 @@ type PairingClientsListProps = {
   revokingPairingLinkId: string | null;
   onRevokePairingLink: (id: string) => void;
   canRevoke: boolean;
+  tailcatAddress?: string | undefined;
 };
 
 /** Pairing links handed out and not used yet, each with its QR code and copy actions. */
@@ -481,6 +485,7 @@ export const PairingClientsList = memo(function PairingClientsList({
   revokingPairingLinkId,
   onRevokePairingLink,
   canRevoke,
+  tailcatAddress,
 }: PairingClientsListProps) {
   return (
     <>
@@ -497,6 +502,7 @@ export const PairingClientsList = memo(function PairingClientsList({
           revokingPairingLinkId={revokingPairingLinkId}
           onRevoke={onRevokePairingLink}
           canRevoke={canRevoke}
+          tailcatAddress={tailcatAddress}
         />
       ))}
     </>

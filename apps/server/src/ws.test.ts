@@ -26,6 +26,7 @@ import {
   AuthAccessReadScope,
   type AuthEnvironmentScope,
   type ServerListConnectionAttemptsResult,
+  AuthAccessWriteScope,
   AuthFilesystemReadScope,
   AuthOrchestrationOperateScope,
   AuthDiagnosticsReadScope,
@@ -65,6 +66,7 @@ import {
   type OrchestrationProjectShell,
   type ServerConfig,
   type ServerConfigStreamEvent,
+  type ServerTailcatStatus,
   type ServerProvider,
 } from "@weave/contracts";
 import * as HostProcess from "@weave/shared/HostProcess";
@@ -120,6 +122,7 @@ import * as WorktreeMcpService from "./mcp/WorktreeMcpService.ts";
 import * as DevelopmentEnvironmentLifecycle from "./developmentEnvironments/DevelopmentEnvironmentLifecycle.ts";
 import * as DocumentText from "./provider/DocumentText.ts";
 import * as DirectEndpoints from "./environment/DirectEndpoints.ts";
+import * as Tailcat from "./tailcat/Tailcat.ts";
 import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
 import * as ConnectionAttemptLog from "./auth/ConnectionAttemptLog.ts";
 import * as EnvironmentTheme from "./environmentTheme.ts";
@@ -1154,6 +1157,7 @@ const serveWsRoute = (session: {
         resolveFileManagerRevealKind: () => Effect.undefined,
       }),
       Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({ resolveTargets: () => Effect.succeed([]) }),
+      Layer.mock(Tailcat.Tailcat)({ status: Effect.succeedNone, changes: Stream.empty }),
       Layer.mock(DirectEndpoints.DirectEndpoints)({
         resolveAvailable: () => Effect.succeed([]),
         resolve: () => Effect.succeed([]),
@@ -1484,6 +1488,7 @@ it.effect.each([
               Effect.as(targets),
             ),
         }),
+        Layer.mock(Tailcat.Tailcat)({ status: Effect.succeedNone, changes: Stream.empty }),
         Layer.mock(DirectEndpoints.DirectEndpoints)({
           resolveAvailable: () => Effect.succeed(discovery === "direct-cached" ? endpoints : bound),
           resolve: () =>
@@ -1725,6 +1730,7 @@ it.effect(
         Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({
           resolveTargets: () => Effect.succeed([]),
         }),
+        Layer.mock(Tailcat.Tailcat)({ status: Effect.succeedNone, changes: Stream.empty }),
         Layer.mock(DirectEndpoints.DirectEndpoints)({
           resolveAvailable: () => Effect.succeed([]),
           resolve: () => Effect.succeed([]),
@@ -1862,6 +1868,7 @@ it.effect("access changes made while the snapshot loads reach the client after i
               Layer.mock(ProviderRegistry.ProviderRegistry)({}),
               Layer.mock(UsageLimitSources.UsageLimitSources)({}),
               Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({}),
+              Layer.mock(Tailcat.Tailcat)({ status: Effect.succeedNone, changes: Stream.empty }),
               Layer.mock(DirectEndpoints.DirectEndpoints)({}),
               Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
                 namedProjectsRoot: "/unused",
@@ -1916,6 +1923,143 @@ it.effect("access changes made while the snapshot loads reach the client after i
     assert.equal((yield* Queue.take(responses)).type, "pairingLinkRemoved");
     yield* server.write(0, { _tag: "Interrupt", requestId, interruptors: [] });
   }).pipe(
+    Effect.provide(
+      Layer.mergeAll(
+        Layer.fresh(layerConfigSources),
+        Layer.mock(PreviewAutomationBroker.PreviewAutomationBroker)({}),
+        Layer.mock(ServerBrowser.ServerBrowser)({}),
+      ),
+    ),
+  ),
+);
+
+it.effect("sends the tailcat address only to sessions that may share access", () =>
+  Effect.gen(function* () {
+    const keybindings = yield* Keybindings.Keybindings;
+    const settings = yield* ServerSettings.ServerSettingsService;
+    const tailcatChanges = yield* Queue.unbounded<Option.Option<ServerTailcatStatus>>();
+    const running = (address: string) =>
+      Option.some<ServerTailcatStatus>({ state: "running", address });
+    const configRpcServices = Layer.mergeAll(
+      layerUnusedConfigRpcServices,
+      Layer.mock(ExternalLauncher.ExternalLauncher)({
+        resolveAvailableEditors: () => Effect.succeed([]),
+        resolveFileManagerRevealKind: () => Effect.undefined,
+      }),
+      Layer.mock(ProviderRegistry.ProviderRegistry)({
+        getProviders: Effect.succeed([]),
+        streamChanges: Stream.never,
+      }),
+      Layer.mock(UsageLimitSources.UsageLimitSources)({
+        current: Effect.succeed([]),
+        streamChanges: Stream.make([]),
+      }),
+      Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({
+        resolveTargets: () => Effect.succeed([]),
+      }),
+      Layer.mock(Tailcat.Tailcat)({
+        status: Effect.succeed(running("tcFirstAddress")),
+        changes: Stream.fromQueue(tailcatChanges),
+      }),
+      Layer.mock(DirectEndpoints.DirectEndpoints)({
+        resolveAvailable: () => Effect.succeed([]),
+        resolve: () => Effect.succeed([]),
+      }),
+      Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+        scratchRoot: Effect.succeedNone,
+        namedProjectsRoot: process.cwd(),
+      }),
+      Layer.mock(ServerEnvironment.ServerEnvironment)({
+        getDescriptor: Effect.succeed({
+          environmentId: EnvironmentId.make("tailcat-gate"),
+          label: "Tailcat gate",
+          platform: { os: "linux", arch: "x64" },
+          serverVersion: "0.0.0",
+          capabilities: { repositoryIdentity: false },
+        }),
+      }),
+      Layer.mock(EnvironmentAuth.EnvironmentAuth)({
+        getDescriptor: () =>
+          Effect.succeed({
+            policy: "loopback-browser",
+            bootstrapMethods: [],
+            sessionMethods: ["browser-session-cookie"],
+            sessionCookieName: "tailcat-gate-session",
+          }),
+      }),
+      Layer.succeed(Keybindings.Keybindings, keybindings),
+      Layer.succeed(ServerSettings.ServerSettingsService, settings),
+    );
+    // The first snapshot, then the one a later tailcat change sends.
+    const subscribeWith = (scopes: ReadonlyArray<AuthEnvironmentScope>) =>
+      Effect.gen(function* () {
+        const responses = yield* Queue.unbounded<ServerConfigStreamEvent>();
+        const server = yield* RpcServer.makeNoSerialization(
+          RpcGroup.make(WsSubscribeServerConfigRpc),
+          {
+            ...WS_RPC_SERVER_OPTIONS,
+            onFromServer: (response) =>
+              response._tag === "Chunk"
+                ? Effect.forEach(
+                    response.values,
+                    (value) => Queue.offer(responses, value as ServerConfigStreamEvent),
+                    { discard: true },
+                  )
+                : Effect.void,
+          },
+        ).pipe(
+          Effect.provide(
+            layerWsRpc(
+              {
+                sessionId: AuthSessionId.make(`tailcat-gate-${scopes.length}`),
+                subject: "tailcat-gate",
+                method: "browser-session-cookie",
+                scopes,
+              },
+              {},
+              yield* ServerBrowser.ServerBrowser,
+              () => Effect.void,
+            ).pipe(Layer.provide(configRpcServices)),
+          ),
+        );
+        const request = RpcMessage.RequestId(`tailcat-gate-${scopes.length}`);
+        yield* server.write(0, {
+          _tag: "Request",
+          id: request,
+          tag: WS_METHODS.subscribeServerConfig,
+          payload: {},
+          headers: Headers.empty,
+        });
+        const snapshot = yield* Queue.take(responses);
+        yield* server.write(0, { _tag: "Ack", requestId: request });
+        // A session without the address still hears tailcat restart, with no address in it.
+        const nextSnapshot = (state: string) =>
+          Effect.gen(function* () {
+            while (true) {
+              const event = yield* Queue.take(responses);
+              yield* server.write(0, { _tag: "Ack", requestId: request });
+              if (event.type === "snapshot" && event.config.tailcat?.state === state) return event;
+            }
+          });
+        yield* Queue.offer(tailcatChanges, Option.some({ state: "starting" }));
+        yield* nextSnapshot("starting");
+        yield* Queue.offer(tailcatChanges, running("tcSecondAddress"));
+        const update = yield* nextSnapshot("running");
+        yield* server.write(0, { _tag: "Interrupt", requestId: request, interruptors: [] });
+        if (snapshot.type !== "snapshot") return yield* Effect.die("Missing initial snapshot");
+        return [snapshot.config.tailcat, update.config.tailcat];
+      });
+
+    assert.deepEqual(yield* subscribeWith([AuthOrchestrationReadScope]), [
+      { state: "running" },
+      { state: "running" },
+    ]);
+    assert.deepEqual(yield* subscribeWith([AuthOrchestrationReadScope, AuthAccessWriteScope]), [
+      { state: "running", address: "tcFirstAddress" },
+      { state: "running", address: "tcSecondAddress" },
+    ]);
+  }).pipe(
+    Effect.scoped,
     Effect.provide(
       Layer.mergeAll(
         Layer.fresh(layerConfigSources),
@@ -2003,6 +2147,7 @@ it.effect("on-demand clients get provider config without workspace snapshots", (
       Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({
         resolveTargets: () => Effect.succeed([]),
       }),
+      Layer.mock(Tailcat.Tailcat)({ status: Effect.succeedNone, changes: Stream.empty }),
       Layer.mock(DirectEndpoints.DirectEndpoints)({
         resolve: () => Effect.succeed([]),
         resolveAvailable: () => Effect.succeed([]),
@@ -2383,6 +2528,7 @@ it.effect("a missing thread worktree gets its project's skills in the cwd snapsh
       Layer.mock(UsageLimitSources.UsageLimitSources)({ current: Effect.succeed([]) }),
       Layer.mock(ExternalLauncher.ExternalLauncher)({}),
       Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({}),
+      Layer.mock(Tailcat.Tailcat)({ status: Effect.succeedNone, changes: Stream.empty }),
       Layer.mock(DirectEndpoints.DirectEndpoints)({}),
       Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
         scratchRoot: Effect.succeedNone,
@@ -2470,6 +2616,7 @@ it.effect("a git action that fails partway still refreshes the repository status
       Layer.mock(ProviderRegistry.ProviderRegistry)({}),
       Layer.mock(UsageLimitSources.UsageLimitSources)({}),
       Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({}),
+      Layer.mock(Tailcat.Tailcat)({ status: Effect.succeedNone, changes: Stream.empty }),
       Layer.mock(DirectEndpoints.DirectEndpoints)({}),
       Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({ namedProjectsRoot: "/unused" }),
       Layer.mock(ServerEnvironment.ServerEnvironment)({}),
@@ -2548,6 +2695,7 @@ it.effect("a publish whose push fails still refreshes the new remote", () =>
       Layer.mock(ProviderRegistry.ProviderRegistry)({}),
       Layer.mock(UsageLimitSources.UsageLimitSources)({}),
       Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({}),
+      Layer.mock(Tailcat.Tailcat)({ status: Effect.succeedNone, changes: Stream.empty }),
       Layer.mock(DirectEndpoints.DirectEndpoints)({}),
       Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({ namedProjectsRoot: "/unused" }),
       Layer.mock(ServerEnvironment.ServerEnvironment)({}),
@@ -3048,6 +3196,7 @@ it.effect("ACP session RPCs list a thread missing its history and repair it on i
       Layer.mock(ProviderRegistry.ProviderRegistry)({}),
       Layer.mock(UsageLimitSources.UsageLimitSources)({}),
       Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({}),
+      Layer.mock(Tailcat.Tailcat)({ status: Effect.succeedNone, changes: Stream.empty }),
       Layer.mock(DirectEndpoints.DirectEndpoints)({}),
       Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({ namedProjectsRoot: "/unused" }),
       Layer.mock(ServerEnvironment.ServerEnvironment)({}),
@@ -3221,6 +3370,7 @@ describe("provider switch consent over RPC", () => {
         Layer.mock(ProviderRegistry.ProviderRegistry)({}),
         Layer.mock(UsageLimitSources.UsageLimitSources)({}),
         Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({}),
+        Layer.mock(Tailcat.Tailcat)({ status: Effect.succeedNone, changes: Stream.empty }),
         Layer.mock(DirectEndpoints.DirectEndpoints)({}),
         Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({ namedProjectsRoot: "/unused" }),
         Layer.mock(ServerEnvironment.ServerEnvironment)({}),

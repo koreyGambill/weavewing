@@ -45,6 +45,7 @@ import {
   authScopeResponse,
   AuthAccessStreamError,
   type AuthAccessStreamEvent,
+  AuthAccessWriteScope,
   AuthFilesystemReadScope,
   AuthFilesystemWriteScope,
   AuthOrchestrationOperateScope,
@@ -60,6 +61,7 @@ import {
   type DiscoveredLocalServerList,
   type EditorId,
   type FileManagerRevealKind,
+  type ServerTailcatStatus,
   type OrchestrationV2Command,
   type GitActionProgressEvent,
   type GitManagerServiceError,
@@ -262,6 +264,7 @@ import * as RepositoryIdentityResolver from "./project/RepositoryIdentityResolve
 import * as WorktreeSetupTracker from "./project/WorktreeSetupTracker.ts";
 import * as ServerEnvironment from "./environment/ServerEnvironment.ts";
 import * as DirectEndpoints from "./environment/DirectEndpoints.ts";
+import * as Tailcat from "./tailcat/Tailcat.ts";
 import * as RemoteOpenTargets from "./environment/RemoteOpenTargets.ts";
 import * as DefectReporter from "./observability/DefectReporter.ts";
 import * as EventLoopMonitor from "./observability/EventLoopMonitor.ts";
@@ -368,12 +371,23 @@ const resolveEditorConfig = Effect.fn("ws.resolveEditorConfig")(function* <E, R>
   };
 });
 
+/** The address lets its holder reach the server, so only a session that may share access sees it. */
+const tailcatForSession = (
+  status: Option.Option<ServerTailcatStatus>,
+  canShareAccess: boolean,
+): ServerTailcatStatus | undefined => {
+  if (Option.isNone(status)) return undefined;
+  const { address: _address, ...withoutAddress } = status.value;
+  return canShareAccess ? status.value : withoutAddress;
+};
+
 export const withLateConfigDiscovery = <E, R>(
   config: ClientServerConfig,
   liveUpdates: Stream.Stream<ServerConfigStreamEvent, E, R>,
   launcher: EditorDiscovery,
   remoteOpenTargets: RemoteOpenTargets.RemoteOpenTargets["Service"],
   directEndpoints: Pick<DirectEndpoints.DirectEndpoints["Service"], "resolve">,
+  tailcatChanges: Stream.Stream<ClientServerConfig["tailcat"]> = Stream.empty,
 ) => {
   const lateEditorConfig = Stream.fromEffect(launcher.resolveAvailableEditors()).pipe(
     Stream.filter(
@@ -406,9 +420,16 @@ export const withLateConfigDiscovery = <E, R>(
     Stream.map((endpoints) => ({ type: "directEndpointsResolved" as const, endpoints })),
   );
 
+  const tailcatUpdates = tailcatChanges.pipe(
+    Stream.map((tailcat) => ({ type: "tailcatChanged" as const, tailcat })),
+  );
+
   return Stream.merge(
     liveUpdates,
-    Stream.merge(lateEditorConfig, Stream.merge(lateRemoteOpenTargets, lateDirectEndpoints)),
+    Stream.merge(
+      lateEditorConfig,
+      Stream.merge(lateRemoteOpenTargets, Stream.merge(lateDirectEndpoints, tailcatUpdates)),
+    ),
   ).pipe(
     Stream.mapAccum(
       (): ClientServerConfig => config,
@@ -433,6 +454,14 @@ export const withLateConfigDiscovery = <E, R>(
               return [current, []];
             }
             const next = { ...current, directEndpoints: event.endpoints };
+            return [next, [{ version: 1, type: "snapshot", config: next }]];
+          }
+          case "tailcatChanged": {
+            if (JSON.stringify(current.tailcat) === JSON.stringify(event.tailcat)) {
+              return [current, []];
+            }
+            const { tailcat: _previous, ...rest } = current;
+            const next = event.tailcat === undefined ? rest : { ...rest, tailcat: event.tailcat };
             return [next, [{ version: 1, type: "snapshot", config: next }]];
           }
           case "keybindingsUpdated":
@@ -1591,6 +1620,7 @@ export const layerWsRpc = (
       const externalLauncher = yield* ExternalLauncher.ExternalLauncher;
       const remoteOpenTargets = yield* RemoteOpenTargets.RemoteOpenTargets;
       const directEndpoints = yield* DirectEndpoints.DirectEndpoints;
+      const tailcat = yield* Tailcat.Tailcat;
       const gitWorkflow = yield* GitWorkflowService.GitWorkflowService;
       const review = yield* ReviewService.ReviewService;
       const vcsProvisioning = yield* VcsProvisioningService.VcsProvisioningService;
@@ -1920,6 +1950,10 @@ export const layerWsRpc = (
           ? (yield* HostProcess.HomeDirectory).trim()
           : "";
         const lastEventLoopStall = yield* eventLoopMonitor.latestNoticeableStall;
+        const tailcatStatus = tailcatForSession(
+          yield* tailcat.status,
+          currentSession.scopes.includes(AuthAccessWriteScope),
+        );
         const discovery = yield* resolveOpenDiscoveryForConfig({
           deferEditors: options.deferNetworkDiscovery,
           editors: externalLauncher.resolveAvailableEditors(),
@@ -1942,6 +1976,7 @@ export const layerWsRpc = (
           issues: keybindingsConfig.issues,
           providers,
           ...discovery,
+          ...(tailcatStatus === undefined ? {} : { tailcat: tailcatStatus }),
           observability: {
             logsDirectoryPath: config.logsDir,
             localTracingEnabled: true,
@@ -3834,6 +3869,11 @@ export const layerWsRpc = (
                   resolveTargets: () => Fiber.join(remoteTargets),
                 },
                 { resolve: () => Fiber.join(directResult) },
+                tailcat.changes.pipe(
+                  Stream.map((status) =>
+                    tailcatForSession(status, currentSession.scopes.includes(AuthAccessWriteScope)),
+                  ),
+                ),
               );
               return Stream.concat(
                 rpcInitialItems([
