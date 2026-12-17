@@ -80,8 +80,10 @@ const run = Effect.fn("tailcat.run")(function* (
 }, Effect.scoped);
 
 // Go's own checksum database and proxy, whatever the caller's environment says, so a mirror or a
-// skipped check can never change what gets built.
+// skipped check can never change what gets built. Go reads an empty variable from its GOENV file,
+// so that file is off too.
 const GO_ENV = {
+  GOENV: "off",
   GOTOOLCHAIN: TAILCAT_GO_TOOLCHAIN,
   GOFLAGS: "-mod=readonly",
   GOSUMDB: "sum.golang.org",
