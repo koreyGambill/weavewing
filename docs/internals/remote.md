@@ -123,9 +123,10 @@ terminates. Once the app's background grace runs out it closes them too, and
 opens no new ones until the app returns to the foreground: a suspended app can
 carry no traffic and can lose its listening socket. A quick app switch keeps
 them. `WeaveBackgroundGraceSubscriber` owns that grace as the app's one
-background task and announces its end. The module then stops every listener
-accepting connections before the task ends, and the tailcat clients finish
-closing afterwards, which can be after iOS suspends the app. Lifecycle events
+background task and announces its end. The module then stops every open
+forward's listener before the task ends; a forward still starting stops its
+own as soon as it finishes starting. The tailcat clients finish closing
+afterwards, which can be after iOS suspends the app. Lifecycle events
 change admission synchronously and in order, and both `willEnterForeground`
 and `didBecomeActive` reopen it, because the grace can run out between them.
 After suspension, the connection runtime's wake-up probe finds the old

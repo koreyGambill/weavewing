@@ -11,7 +11,9 @@ protocol ClosableForward: Sendable {
 
 /// The forwards JavaScript has open, by id, and whether new ones may open. Admission changes apply
 /// synchronously, in the order the app's lifecycle events call them: a suspended registry opens
-/// nothing until `resume`, and a destroyed one opens nothing again.
+/// nothing until `resume`, and a destroyed one opens nothing again. A forward stops accepting
+/// connections under the same lock that removes it, so no registered listener outlives a suspend.
+/// One still starting is not registered yet; it stops itself when it finds the registry changed.
 final class TailcatForwardRegistry<Forward: ClosableForward>: Sendable {
   enum Admission: Sendable {
     case open
@@ -40,14 +42,16 @@ final class TailcatForwardRegistry<Forward: ClosableForward>: Sendable {
     }
     let (forward, port) = try await start()
     let id = state.withLock { state -> String? in
-      guard state.admission == .open, state.generation == opening else { return nil }
+      guard state.admission == .open, state.generation == opening else {
+        forward.stopAccepting()
+        return nil
+      }
       state.nextId += 1
       let id = "tailcat-\(state.nextId)"
       state.forwards[id] = forward
       return id
     }
     guard let id else {
-      forward.stopAccepting()
       await forward.close()
       throw NotAdmitted()
     }
@@ -55,12 +59,15 @@ final class TailcatForwardRegistry<Forward: ClosableForward>: Sendable {
   }
 
   func close(_ id: String) async {
-    guard let forward = state.withLock({ $0.forwards.removeValue(forKey: id) }) else { return }
-    forward.stopAccepting()
-    await forward.close()
+    let forward = state.withLock { state in
+      let forward = state.forwards.removeValue(forKey: id)
+      forward?.stopAccepting()
+      return forward
+    }
+    await forward?.close()
   }
 
-  /// Refuses new forwards until `resume`, stops every open one accepting connections before it
+  /// Refuses new forwards until `resume`, stops every registered one accepting connections before it
   /// returns, and closes them in the background; the returned task finishes once they are closed.
   @discardableResult
   func suspend() -> Task<Void, Never> {
@@ -86,10 +93,11 @@ final class TailcatForwardRegistry<Forward: ClosableForward>: Sendable {
       admit(&state.admission)
       state.generation += 1
       defer { state.forwards.removeAll() }
+      for forward in state.forwards.values { forward.stopAccepting() }
       return Array(state.forwards.values)
     }
-    for forward in taken { forward.stopAccepting() }
-    // Each forward closes on its own, so one slow teardown never holds up the others.
+    // Forwards close concurrently, so one's bridges never wait on another's; TailcatKit still
+    // releases their native clients one at a time.
     return Task.detached {
       await withTaskGroup(of: Void.self) { group in
         for forward in taken { group.addTask { await forward.close() } }

@@ -146,6 +146,21 @@ do {
   check(closed.closed && !kept.closed, "close(id) closes only that forward")
 }
 
+// close(id) stops the listener as it removes the forward, before the slow teardown ends, so a
+// suspend in between finds nothing left accepting.
+do {
+  let registry = Registry()
+  let gate = Gate()
+  let forward = StubForward(closeGate: gate)
+  let id = try await registry.open { (forward, 1) }.id
+  let closing = Task { await registry.close(id) }
+  await eventually("close(id) stops the listener before its teardown finishes") { forward.stopped }
+  check(!forward.closed, "the teardown is still running")
+  gate.open()
+  await closing.value
+  check(forward.closed, "the teardown finishes")
+}
+
 // The native check accepts exactly the addresses TAILCAT_ADDRESS_PATTERN accepts.
 struct AddressCase: Decodable {
   let text: String
