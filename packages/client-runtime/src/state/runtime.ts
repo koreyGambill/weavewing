@@ -560,9 +560,9 @@ const refreshOnSignalWhileRead =
   };
 
 /**
- * `refreshOnSignalWhileRead` for bursts: the first change opens a `windowMs` window read once at its
- * end, so constant changes still read once a window. A read started after the latest change covers
- * the window, and one still running when it closes is followed by one more, never overlapped.
+ * `refreshOnSignalWhileRead` for bursts: a change opens a `windowMs` window read once at its end,
+ * unless a read started since covers it; a read running at its close is followed by one more. Apply
+ * it above the cache's idle TTL so it listens only while mounted; a remount reads a missed change.
  */
 const refreshOnSignalInWindows =
   <V extends { readonly waiting: boolean }>(
@@ -571,41 +571,50 @@ const refreshOnSignalInWindows =
     isFinal: (value: V) => boolean,
   ) =>
   <A extends V>(self: Atom.Atom<A>): Atom.Atom<A> => {
-    // As in `refreshOnSignalWhileRead`, so a remount sees a change made while nothing read.
+    // Per registry, outside the node so a remount sees them: the signal value the latest read
+    // started under, and the last value of `self` this node saw.
     const readUnder = new WeakMap<AtomRegistry.AtomRegistry, unknown>();
+    const seen = new WeakMap<AtomRegistry.AtomRegistry, A>();
     return Atom.transform(
       self,
       (get) => {
-        let uncovered = false;
-        let reading = get.once(self).waiting;
-        let closedWhileReading = false;
+        const registry = get.registry;
         let window: ReturnType<typeof setTimeout> | undefined;
+        let followUp = false;
+        const covered = () => Object.is(readUnder.get(registry), get.once(signal));
         const read = () => {
-          closedWhileReading = false;
-          if (uncovered && !isFinal(get.once(self))) get.refresh(self);
-        };
-        const onSignal = (value: unknown) => {
-          readUnder.set(get.registry, value);
-          uncovered = true;
-          // @effect-diagnostics-next-line globalTimers:off - Mirrors `Atom.withRefresh`, outside an Effect runtime.
-          window ??= setTimeout(() => {
-            window = undefined;
-            if (reading) closedWhileReading = true;
-            else read();
-          }, windowMs);
+          followUp = false;
+          if (!covered() && !isFinal(get.once(self))) get.refresh(self);
         };
         get.addFinalizer(() => clearTimeout(window));
         get.subscribe(self, (value) => {
-          if (value.waiting && !reading) uncovered = false;
-          reading = value.waiting;
-          if (!reading && closedWhileReading) read();
+          const started = value.waiting && seen.get(registry)?.waiting !== true;
+          seen.set(registry, value);
+          if (started) readUnder.set(registry, get.once(signal));
+          // Published before a follow-up read, whose own waiting value must land last.
           get.setSelf(value);
+          if (!value.waiting && followUp) read();
         });
-        const current = get.once(signal);
-        if (readUnder.has(get.registry) && !Object.is(readUnder.get(get.registry), current))
-          onSignal(current);
-        else readUnder.set(get.registry, current);
-        get.subscribe(signal, onSignal);
+        get.subscribe(signal, () => {
+          if (covered()) return;
+          // @effect-diagnostics-next-line globalTimers:off - Mirrors `Atom.withRefresh`, outside an Effect runtime.
+          window ??= setTimeout(() => {
+            window = undefined;
+            if (get.once(self).waiting) followUp = true;
+            else read();
+          }, windowMs);
+        });
+        const current = get.once(self);
+        const unseen = current !== seen.get(registry);
+        seen.set(registry, current);
+        if (!readUnder.has(registry) || (current.waiting && unseen)) {
+          // A read this node did not see start began after any change it missed.
+          readUnder.set(registry, get.once(signal));
+        } else if (current.waiting) {
+          followUp = !covered();
+        } else {
+          read();
+        }
         return get.once(self);
       },
       { initialValueTarget: self },
@@ -935,13 +944,15 @@ export function createEnvironmentQueryAtomFamily<R, ER, Input, A, E>(
     const refreshTrigger = options.refreshTrigger?.(target);
     const windowMs = options.refreshTriggerWindowMs?.(target);
     const cache = (
-      refreshTrigger === undefined
+      refreshTrigger === undefined || windowMs !== undefined
         ? intervalQuery
-        : windowMs === undefined
-          ? intervalQuery.pipe(refreshOnSignalWhileRead(refreshTrigger, isFinal))
-          : intervalQuery.pipe(refreshOnSignalInWindows(refreshTrigger, windowMs, isFinal))
+        : intervalQuery.pipe(refreshOnSignalWhileRead(refreshTrigger, isFinal))
     ).pipe(Atom.setIdleTTL(idleTtlMs));
-    const member = cache.pipe(
+    const windowed =
+      refreshTrigger === undefined || windowMs === undefined
+        ? cache
+        : cache.pipe(refreshOnSignalInWindows(refreshTrigger, windowMs, isFinal));
+    const member = windowed.pipe(
       revalidateOnMount(options.staleTimeMs ?? 30_000),
       Atom.withLabel(`${options.label}:${key}`),
     );

@@ -1,4 +1,4 @@
-import { useAtomValue } from "@effect/atom-react";
+import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@weave/client-runtime/environment";
 import {
   dismissedThrough,
@@ -11,7 +11,7 @@ import {
 import type { AtomCommandResult } from "@weave/client-runtime/state/runtime";
 import { AuthOrchestrationReadScope, type ScopedThreadRef } from "@weave/contracts";
 import { SlidersHorizontalIcon } from "lucide-react";
-import { useState } from "react";
+import { useContext, useState } from "react";
 
 import { formatEnvironmentQueryError, useEnvironmentQuery } from "../../state/query";
 import { useThreadShell } from "../../state/entities";
@@ -46,6 +46,7 @@ const UNDONE_TITLE = {
  */
 function useReceiptUndo(threadRef: ScopedThreadRef, onSettled: (succeeded: boolean) => void) {
   const { environmentId } = threadRef;
+  const registry = useContext(RegistryContext);
   const canRetire = useAtomValue(threadRecordRetire.permissionAtom(environmentId));
   const canRevise = useAtomValue(threadRecordRevise.permissionAtom(environmentId));
   const canRestore = useAtomValue(threadRecordRestore.permissionAtom(environmentId));
@@ -66,6 +67,13 @@ function useReceiptUndo(threadRef: ScopedThreadRef, onSettled: (succeeded: boole
           ? await retire({ environmentId, input: undo.input })
           : await restore({ environmentId, input: undo.input });
     setBusy(null);
+    // The write refreshes the holder's activity; an override another thread holds also reaches
+    // this one, whose first page both the composer and History read.
+    if (result._tag === "Success" && undo.input.threadId !== threadRef.threadId) {
+      registry.refresh(
+        threadRecordActivity({ environmentId, input: { threadId: threadRef.threadId } }),
+      );
+    }
     onSettled(result._tag === "Success");
     if (result._tag === "Success") {
       setUndone((keys) => new Set([...keys, receipt.key]));

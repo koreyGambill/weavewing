@@ -17,6 +17,7 @@ const harness = vi.hoisted(() => ({
   preferencesLoaded: true,
   seen: {} as Readonly<Record<string, number>>,
   reads: [] as Array<unknown>,
+  refreshes: [] as Array<unknown>,
   writes: [] as Array<{ name: string; input: unknown }>,
 }));
 
@@ -108,7 +109,7 @@ vi.mock("../../../state/query", () => ({
       successResult: atom === null || harness.refreshing ? null : { timestamp: readAt },
       error: null,
       isPending: false,
-      refresh: () => {},
+      refresh: () => harness.refreshes.push(atom),
     };
   },
 }));
@@ -166,6 +167,7 @@ afterEach(() => {
   harness.preferencesLoaded = true;
   harness.seen = {};
   harness.reads = [];
+  harness.refreshes = [];
   harness.writes = [];
 });
 
@@ -471,6 +473,38 @@ describe("ThreadOverrideReceipts", () => {
     expect(harness.reads).toEqual([]);
     expect(sheet()?.textContent).toContain("This connection cannot read override changes.");
     expect(sheet()?.textContent).not.toContain("Why: Staging is down");
+    await view.unmount();
+  });
+
+  it("reads the first page once after an Undo in History", async () => {
+    const entry = applied();
+    harness.page = { items: [{ sequence: 7, entry, current: entry }], next: null };
+    const view = await render();
+    await act(async () => button(view.container, "Override change history")?.click());
+    const sheet = view.container.querySelector('[aria-label="Override changes"]') as HTMLElement;
+    await act(async () =>
+      button(sheet, "Undo: Agent applied override Skip the e2e suite")?.click(),
+    );
+    expect(sheet.textContent).toContain("You undid this.");
+    expect(harness.refreshes).toEqual([
+      { environmentId: threadRef.environmentId, input: { threadId: threadRef.threadId } },
+    ]);
+    await view.unmount();
+  });
+
+  it("leaves an older History page to this client's write count after an Undo there", async () => {
+    const entry = applied();
+    harness.page = { items: [{ sequence: 7, entry, current: entry }], next: 7 };
+    const view = await render();
+    await act(async () => button(view.container, "Override change history")?.click());
+    const sheet = view.container.querySelector('[aria-label="Override changes"]') as HTMLElement;
+    await act(async () => button(sheet, "Older changes")?.click());
+    await act(async () =>
+      button(sheet, "Undo: Agent applied override Skip the e2e suite")?.click(),
+    );
+    expect(harness.refreshes).toEqual([
+      { environmentId: threadRef.environmentId, input: { threadId: threadRef.threadId } },
+    ]);
     await view.unmount();
   });
 

@@ -46,7 +46,7 @@ function formatField(field: string, value: string): string {
 }
 
 /** Undo through the user's revision-checked retire, revise and restore, remembered once done. */
-function useReceiptUndo(threadRef: ScopedThreadRef, onChanged: () => void) {
+function useReceiptUndo(threadRef: ScopedThreadRef, onSettled: (succeeded: boolean) => void) {
   const { environmentId } = threadRef;
   const canRetire = useAtomValue(threadRecordRetire.permissionAtom(environmentId));
   const canRevise = useAtomValue(threadRecordRevise.permissionAtom(environmentId));
@@ -68,7 +68,7 @@ function useReceiptUndo(threadRef: ScopedThreadRef, onChanged: () => void) {
           ? await retire({ environmentId, input: undo.input })
           : await restore({ environmentId, input: undo.input });
     setBusy(null);
-    onChanged();
+    onSettled(result._tag === "Success");
     if (result._tag === "Success") {
       setUndone((keys) => new Set([...keys, receipt.key]));
     } else if (!isAtomCommandInterrupted(result)) {
@@ -335,8 +335,10 @@ export function OverrideActivityHistory(props: {
         })
       : null,
   );
-  const undo = useReceiptUndo(props.threadRef, () => {
-    query.refresh();
+  // `onChanged` reads the first page. A successful write already reads older pages again through
+  // this client's write count; a failed one may have met a newer revision.
+  const undo = useReceiptUndo(props.threadRef, (succeeded) => {
+    if (!succeeded && before !== undefined) query.refresh();
     props.onChanged();
   });
   const receipts =
