@@ -186,10 +186,12 @@ const SEARCH_MAX_WIDTH = 240;
 const SEARCH_MIN_INLINE_WIDTH = 120;
 
 /**
- * Search that fills the strip's free room up to a cap. Without enough room it stays a fixed
- * magnifier that opens the field over the controls to its left, so nothing in the strip moves.
+ * Search that fills its row's free room up to a cap. Without enough room it stays a fixed
+ * magnifier that opens the field over the controls to its left, so nothing in the row moves.
+ * Its row must be a positioned flex container, since the overlay's reach is measured from the
+ * row's start.
  */
-function SideToolSearch({ label, value, onChange }: SideToolSearchProps) {
+export function SideToolSearch({ label, value, onChange }: SideToolSearchProps) {
   const slotRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const lensRef = useRef<HTMLButtonElement>(null);

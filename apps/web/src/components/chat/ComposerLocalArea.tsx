@@ -20,6 +20,7 @@ import {
 
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { cn } from "~/lib/utils";
+import { VIEW_TAB_CLASS, VIEW_TAB_LIST_CLASS } from "../../views/viewTabs";
 import { Button } from "../ui/button";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { ComposerBanner } from "./ComposerBanner";
@@ -44,14 +45,13 @@ import {
 const LAYER_SELECTOR =
   '[role="menu"], [role="listbox"], [role="dialog"], [role="alertdialog"], [data-context-menu], [data-composer-row]';
 
-export const QUICK_LOOK_TAB_CLASS =
-  "min-h-7 min-w-max shrink-0 rounded-sm px-2 text-xs text-muted-foreground hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring data-active:bg-accent data-active:text-foreground";
-
 export interface ComposerQuickLookTabs {
   /** The tab list's accessible name. */
   readonly label: string;
   readonly items: ReadonlyArray<{ readonly value: string; readonly label: ReactNode }>;
   readonly value: string;
+  /** Search and filters for the selected tab, kept on the tab line just above its results. */
+  readonly trailing?: ReactNode;
 }
 
 /**
@@ -277,16 +277,19 @@ export function ComposerLocalArea({
         </ComposerBanner.Actions>
       </ComposerBanner.Row>
       {tabs ? (
-        <Tabs.List
-          aria-label={tabs.label}
-          className="mx-1 mb-1 flex gap-0.5 overflow-x-auto border-b pb-1"
+        <div
+          data-composer-quick-look-tabs
+          className="relative mx-1 mb-1 flex min-w-0 items-center gap-1 border-b px-1 pb-1"
         >
-          {tabs.items.map((tab) => (
-            <Tabs.Tab key={tab.value} value={tab.value} className={QUICK_LOOK_TAB_CLASS}>
-              {tab.label}
-            </Tabs.Tab>
-          ))}
-        </Tabs.List>
+          <Tabs.List aria-label={tabs.label} className={VIEW_TAB_LIST_CLASS}>
+            {tabs.items.map((tab) => (
+              <Tabs.Tab key={tab.value} value={tab.value} className={VIEW_TAB_CLASS}>
+                {tab.label}
+              </Tabs.Tab>
+            ))}
+          </Tabs.List>
+          {tabs.trailing}
+        </div>
       ) : null}
       {body}
       {expanded ? null : (

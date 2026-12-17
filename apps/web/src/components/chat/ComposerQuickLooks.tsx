@@ -35,9 +35,11 @@ import { lastRunLabel } from "../automations/automationsTool.logic";
 import { compactScheduleLabel } from "../automations/automationsView.logic";
 import { useAutomationActions, useThreadContext } from "../automations/useAutomations";
 import { ThreadOpenLink } from "../ThreadOpenLink";
-import { Input } from "../ui/input";
+import { NESTED_TAB_COUNT_CLASS } from "../../views/viewTabs";
+import { SideToolSearch } from "../SideToolFrame";
+import { CheckedLabel, ToolFilterMenuTrigger } from "../ToolFilterMenuTrigger";
+import { Menu, MenuPopup, MenuRadioGroup, MenuRadioItem } from "../ui/menu";
 import { Switch } from "../ui/switch";
-import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { AgentElapsed } from "./AgentElapsed";
 import { ComposerLocalArea } from "./ComposerLocalArea";
@@ -166,9 +168,7 @@ function TabLabel({ label, count }: { readonly label: string; readonly count?: n
   return (
     <>
       {label}
-      {count === undefined ? null : (
-        <span className="ms-1 font-semibold tabular-nums">{count}</span>
-      )}
+      {count === undefined ? null : <span className={NESTED_TAB_COUNT_CLASS}>{count}</span>}
     </>
   );
 }
@@ -208,6 +208,38 @@ export function AgentsQuickLook({
           : "running");
   const history = filterComposerAgentHistory(sessions.history, filter);
   const filtered = filter.outcome !== "all" || filter.query.trim() !== "";
+  const outcomeLabel = HISTORY_FILTERS.find((entry) => entry.value === filter.outcome)?.label;
+  const historyControls =
+    current === "history" && sessions.history.length > 0 ? (
+      <>
+        <SideToolSearch
+          label="Search agent history"
+          value={filter.query}
+          onChange={(query) => setAgentHistoryFilter(threadKey, { query })}
+        />
+        <Menu>
+          <ToolFilterMenuTrigger
+            label={`Outcome: ${outcomeLabel}`}
+            active={filter.outcome !== "all"}
+          />
+          <MenuPopup align="end">
+            <MenuRadioGroup
+              value={filter.outcome}
+              onValueChange={(next) => {
+                const outcome = HISTORY_FILTERS.find((entry) => entry.value === next);
+                if (outcome) setAgentHistoryFilter(threadKey, { outcome: outcome.value });
+              }}
+            >
+              {HISTORY_FILTERS.map((entry) => (
+                <MenuRadioItem key={entry.value} value={entry.value} closeOnClick>
+                  <CheckedLabel>{entry.label}</CheckedLabel>
+                </MenuRadioItem>
+              ))}
+            </MenuRadioGroup>
+          </MenuPopup>
+        </Menu>
+      </>
+    ) : null;
   return (
     <ComposerLocalArea
       threadRef={threadRef}
@@ -229,6 +261,7 @@ export function AgentsQuickLook({
           },
           { value: "related", label: <TabLabel label="Related" /> },
         ],
+        trailing: historyControls,
       }}
       onOpenInPanel={() =>
         useThreadContextSidebarStore
@@ -258,45 +291,16 @@ export function AgentsQuickLook({
         )
       ) : sessions.history.length === 0 ? (
         <QuickLookEmpty>No agents have finished in this thread.</QuickLookEmpty>
+      ) : history.length === 0 ? (
+        <QuickLookEmpty>
+          {filtered ? "No agents match this filter." : "No agents have finished."}
+        </QuickLookEmpty>
       ) : (
-        <>
-          <div className="flex flex-wrap items-center gap-1.5 px-2 pb-1.5">
-            <ToggleGroup
-              aria-label="Outcome"
-              value={[filter.outcome]}
-              onValueChange={(next) => {
-                const outcome = HISTORY_FILTERS.find((entry) => entry.value === next[0]);
-                if (outcome) setAgentHistoryFilter(threadKey, { outcome: outcome.value });
-              }}
-            >
-              {HISTORY_FILTERS.map((entry) => (
-                <Toggle key={entry.value} value={entry.value}>
-                  {entry.label}
-                </Toggle>
-              ))}
-            </ToggleGroup>
-            <Input
-              size="sm"
-              type="search"
-              className="min-w-32 flex-1"
-              aria-label="Search agent history"
-              placeholder="Search agent history"
-              value={filter.query}
-              onChange={(event) => setAgentHistoryFilter(threadKey, { query: event.target.value })}
-            />
-          </div>
-          {history.length === 0 ? (
-            <QuickLookEmpty>
-              {filtered ? "No agents match this filter." : "No agents have finished."}
-            </QuickLookEmpty>
-          ) : (
-            <ul aria-label="Agent history" className="flex flex-col">
-              {history.map((session) => (
-                <AgentRow key={session.agent.id} threadRef={threadRef} session={session} />
-              ))}
-            </ul>
-          )}
-        </>
+        <ul aria-label="Agent history" className="flex flex-col">
+          {history.map((session) => (
+            <AgentRow key={session.agent.id} threadRef={threadRef} session={session} />
+          ))}
+        </ul>
       )}
     </ComposerLocalArea>
   );

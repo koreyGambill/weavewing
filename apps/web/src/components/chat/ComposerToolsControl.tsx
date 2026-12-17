@@ -30,7 +30,6 @@ import { useProject, useQuietThreadShell, useServerConfigs } from "../../state/e
 import { orchestrationEnvironment } from "../../state/orchestration";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { Button } from "../ui/button";
-import { Input } from "../ui/input";
 import { MenuItem, MenuItemDetail } from "../ui/menu";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { Switch } from "../ui/switch";
@@ -40,7 +39,8 @@ import { cn } from "~/lib/utils";
 import { ComposerControl } from "./ComposerControl";
 import { useComposerRowItemPlacement } from "./ComposerRow";
 import { COMPOSER_ROW_PRIORITY, type ComposerRowItem } from "./composerRowItems";
-import { QUICK_LOOK_TAB_CLASS } from "./ComposerLocalArea";
+import { NESTED_TAB_CLASS, NESTED_TAB_LIST_CLASS } from "../../views/viewTabs";
+import { SideToolSearch } from "../SideToolFrame";
 import { useComposerLocalArea } from "./composerLocalAreaState";
 import { useSettingsProjectGroups } from "../settings/useSettingsProjectGroups";
 import {
@@ -375,22 +375,18 @@ export function ThreadToolsPanel({
         onValueChange={(value) => setKind(value as ToolKind)}
         className="flex min-h-0 flex-col"
       >
-        <div className="flex flex-wrap items-center gap-2 px-2 pb-1.5">
-          <Tabs.List aria-label="Tool kinds" className="flex gap-0.5">
+        <div className="relative flex min-w-0 items-center gap-1 px-2 pb-1.5">
+          <Tabs.List aria-label="Tool kinds" className={NESTED_TAB_LIST_CLASS}>
             {kinds.map((entry) => (
-              <Tabs.Tab key={entry} value={entry} className={QUICK_LOOK_TAB_CLASS}>
+              <Tabs.Tab key={entry} value={entry} className={NESTED_TAB_CLASS}>
                 {TOOL_KIND_LABEL[entry]}
               </Tabs.Tab>
             ))}
           </Tabs.List>
-          <Input
-            size="sm"
-            type="search"
-            className="ms-auto w-44 min-w-0"
-            aria-label={`Search ${TOOL_KIND_LABEL[kind]} tools`}
-            placeholder="Search"
+          <SideToolSearch
+            label={`Search ${TOOL_KIND_LABEL[kind]} tools`}
             value={query}
-            onChange={(event) => setQuery(event.target.value)}
+            onChange={setQuery}
           />
         </div>
         <Tabs.Panel value="builtin">

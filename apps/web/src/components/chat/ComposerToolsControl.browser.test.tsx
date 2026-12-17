@@ -116,6 +116,7 @@ function ToolsHarness(props: {
   readonly provider: typeof provider;
   readonly source?: Partial<ThreadToolsSource>;
   readonly measured?: ProviderTurnContextBreakdown;
+  readonly width?: number;
 }) {
   const source: ThreadToolsSource = {
     environmentId,
@@ -128,7 +129,7 @@ function ToolsHarness(props: {
   };
   const { open, close } = useComposerLocalArea(threadRef);
   return (
-    <div data-chat-composer-stack>
+    <div data-chat-composer-stack style={{ width: props.width }}>
       {open?.kind === "context" ? (
         <ComposerLocalArea
           threadRef={threadRef}
@@ -672,6 +673,59 @@ it("says when a search matches no MCP server and hides the connectors switch", a
   await expect
     .element(dialog.getByRole("group", { name: "claude.ai Fixture Mail" }))
     .not.toBeInTheDocument();
+});
+
+it("fits tool search beside the kind tabs and opens it over them when the quick look is narrow", async () => {
+  setup();
+  await using screen = await render(<ToolsHarness thread={idleThread} provider={provider} />);
+  await userEvent.click(screen.getByRole("button", { name: /Tools 8 off/ }));
+  const dialog = dialogOf();
+  const area = page.getByRole("region", { name: "Context inspector" });
+  const tabs = dialog.getByRole("tablist", { name: "Tool kinds" });
+  const list = dialog.getByRole("list", { name: "Built-in tools" });
+  const search = dialog.getByRole("searchbox", { name: "Search Built-in tools" });
+  const lens = dialog.getByRole("button", { name: "Search Built-in tools" });
+  await expect.element(search).toBeVisible();
+  const fieldOf = (button: Element) =>
+    document.getElementById(button.getAttribute("aria-controls")!)!;
+  const field = fieldOf(lens.element()).getBoundingClientRect();
+  const tabLine = tabs.element().getBoundingClientRect();
+  // The field fills the free room beside the tabs up to 240px, on their line above the list.
+  expect(field.width).toBeCloseTo(240, 0);
+  expect(field.left).toBeGreaterThan(tabLine.right);
+  expect(field.bottom).toBeLessThanOrEqual(list.element().getBoundingClientRect().top);
+  await userEvent.fill(search, "Artifact");
+  await userEvent.keyboard("{Escape}");
+  await expect.element(search).toHaveValue("");
+  await expect.element(area).toBeVisible();
+
+  // Under 120px free beside the tabs, the magnifier stands in for the field.
+  await screen.rerender(<ToolsHarness thread={idleThread} provider={provider} width={220} />);
+  await vi.waitFor(() => expect(search.query()).toBeNull());
+  const magnifier = lens.element();
+  const layout = () => [
+    magnifier.getBoundingClientRect().toJSON(),
+    tabs.element().getBoundingClientRect().toJSON(),
+    list.element().getBoundingClientRect().top,
+  ];
+  const closed = layout();
+  await userEvent.click(magnifier);
+  await expect.element(search).toHaveFocus();
+  await expect.element(magnifier).toHaveAccessibleName("Close search");
+  expect(layout()).toEqual(closed);
+  const overlay = fieldOf(magnifier).getBoundingClientRect();
+  expect(overlay.left).toBeLessThan(tabs.element().getBoundingClientRect().right);
+  expect(overlay.right).toBeCloseTo(magnifier.getBoundingClientRect().right, 0);
+
+  await userEvent.keyboard("Artifact");
+  // Escape closes only the overlay; the query stays and the quick look stays open.
+  await userEvent.keyboard("{Escape}");
+  await expect.element(search).not.toBeInTheDocument();
+  await expect.element(magnifier).toHaveFocus();
+  await expect.element(magnifier).toHaveAccessibleName("Search Built-in tools: “Artifact”");
+  await expect.element(area).toBeVisible();
+  expect(layout()).toEqual(closed);
+  expect(list.element().textContent).toMatch(/Artifact/);
 });
 
 it("falls back to a remaining tab when the open one goes away", async () => {
