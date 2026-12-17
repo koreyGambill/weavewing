@@ -154,6 +154,8 @@ vi.mock(import("~/rpc/requestLatencyState"), async (original) => ({
 }));
 
 it("shows the archived suffix inline and the full history when opened on its own", async () => {
+  // A restored panel can cover the archive button at the default viewport width.
+  useToolSidebarStore.setState(useToolSidebarStore.getInitialState());
   const source = threadWithHistory("rewind-main", 2);
   const archive = {
     ...threadWithHistory("rewind-archive", 1),
