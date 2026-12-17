@@ -122,10 +122,12 @@ export interface ThreadToolsSource {
 }
 
 /**
- * The thread's tools, or null for threads not on Claude and on servers without per-thread tools.
+ * Undefined while the thread or server settings load, null when there are no controls.
  * Everything comes from provider settings and the thread shell.
  */
-export function useThreadToolsSource(threadRef: ScopedThreadRef | null): ThreadToolsSource | null {
+export function useThreadToolsSource(
+  threadRef: ScopedThreadRef | null,
+): ThreadToolsSource | null | undefined {
   const environmentId = threadRef?.environmentId ?? null;
   const shell = useQuietThreadShell(threadRef);
   const project = useProject(
@@ -145,8 +147,9 @@ export function useThreadToolsSource(threadRef: ScopedThreadRef | null): ThreadT
           shell.worktreePath ?? project?.workspaceRoot ?? null,
         )
       : [];
-  if (environmentId === null || shell === null || (provider === null && managed.length === 0))
-    return null;
+  if (environmentId === null) return null;
+  if (shell === null || config === undefined) return undefined;
+  if (provider === null && managed.length === 0) return null;
   return {
     environmentId,
     projectId: shell.projectId,
@@ -162,7 +165,7 @@ export function useThreadToolsSource(threadRef: ScopedThreadRef | null): ThreadT
  * Hidden where the thread has no tools to change.
  */
 export function useComposerToolsRowItem(threadRef: ScopedThreadRef | null): ComposerRowItem {
-  const source = useThreadToolsSource(threadRef);
+  const source = useThreadToolsSource(threadRef) ?? null;
   return {
     id: "tools",
     priority: COMPOSER_ROW_PRIORITY.tools,

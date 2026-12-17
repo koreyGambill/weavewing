@@ -216,7 +216,7 @@ function ContextQuickLook({
   readonly compactionOverrides?: OrchestrationV2AppThread["compactionOverrides"];
   readonly onCompact: () => void;
 }) {
-  const tools = useThreadToolsSource(threadRef);
+  const tools = useThreadToolsSource(threadRef) ?? null;
   // Usage views need a report; without one, Overview says so and the rest wait for it.
   const tabs: ReadonlyArray<ContextTab> = [
     ...CONTEXT_TABS.filter(

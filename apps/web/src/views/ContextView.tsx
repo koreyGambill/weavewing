@@ -77,7 +77,10 @@ export function ContextView({
       <div className="@container/context-tabs shrink-0 px-2.5 pt-2 pb-1.5">
         <Tabs.List
           aria-label="Context tabs"
-          className={cn(VIEW_TAB_LIST_CLASS, "@max-[27rem]/context-tabs:[&_svg]:hidden")}
+          className={cn(
+            VIEW_TAB_LIST_CLASS,
+            "@max-[27rem]/context-tabs:[&_svg]:hidden @max-[21rem]/context-tabs:[&_[role=tab]]:px-1",
+          )}
         >
           <Tabs.Tab
             value="details:thread"
@@ -147,13 +150,19 @@ export function ContextView({
 /** The thread's tools as the Context quick look shows them, sharing its staged switches. */
 function ContextTools({ threadRef }: { threadRef: ScopedThreadRef }) {
   const source = useThreadToolsSource(threadRef);
-  const projection = useQuietThreadProjection(source === null ? null : threadRef)?.projection;
+  const projection = useQuietThreadProjection(source ? threadRef : null)?.projection;
   const measured = latestProviderTurnContextBreakdown(
     projection?.providerTurns ?? [],
     projection?.providerThreads.find(
       (thread) => thread.id === projection.thread.activeProviderThreadId,
     ),
   );
+  if (source === undefined)
+    return (
+      <Empty size="compact">
+        <EmptyDescription>Loading tools…</EmptyDescription>
+      </Empty>
+    );
   if (source === null)
     return (
       <Empty size="compact">

@@ -15,7 +15,7 @@ import { ThreadViewBody } from "./ThreadViewBody";
 const mounts = vi.hoisted(() => ({ thread: 0, usage: 0 }));
 const state = vi.hoisted(() => ({
   workspace: null as ThreadWorkspace | null,
-  toolsAvailable: true,
+  toolsAvailable: true as boolean | undefined,
 }));
 const measured = vi.hoisted(() => ({ totalTokens: 4321 }));
 
@@ -46,7 +46,11 @@ vi.mock(import("../components/decisions/DecisionsView"), () => ({
 // The Tools panel's own behavior has its tests; here it says which thread and measurement it got.
 vi.mock(import("../components/chat/ComposerToolsControl"), () => ({
   useThreadToolsSource: ((ref: { threadId: string }) =>
-    state.toolsAvailable ? { thread: { id: ref.threadId } } : null) as never,
+    state.toolsAvailable === undefined
+      ? undefined
+      : state.toolsAvailable
+        ? { thread: { id: ref.threadId } }
+        : null) as never,
   ThreadToolsPanel: (({
     source,
     measured: reading,
@@ -220,6 +224,16 @@ it("lands a Tools reveal on the thread's tools with the provider's latest measur
     .toBeVisible();
 });
 
+it("waits for thread data before reporting whether tools are available", async () => {
+  setup();
+  state.toolsAvailable = undefined;
+  await using screen = await render(<ContextView threadRef={threadRef} host="panel" />);
+  await userEvent.click(screen.getByRole("tab", { name: "Tools" }));
+  await expect.element(screen.getByText("Loading tools…")).toBeVisible();
+  expect(screen.getByText(/This thread has no tools/).query()).toBeNull();
+  expect(screen.getByText(/Tools of/).query()).toBeNull();
+});
+
 it("says so when the thread has no tools to change", async () => {
   setup();
   state.toolsAvailable = false;
@@ -303,9 +317,11 @@ it.each([280, 300, 420])(
         <ContextView threadRef={threadRef} host="panel" />
       </div>,
     );
+    const first = screen.getByRole("tab", { name: "Thread" }).element().getBoundingClientRect();
     for (const name of ["Thread", "Brief", "Overrides", "Usage", "Tools"]) {
       const tab = screen.getByRole("tab", { name }).element();
       const bounds = tab.getBoundingClientRect();
+      if (width === 300) expect(bounds.top).toBe(first.top);
       const content = document.createRange();
       content.selectNodeContents(tab);
       const label = content.getBoundingClientRect();
