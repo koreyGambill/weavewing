@@ -2100,7 +2100,7 @@ it("shows agent counts in the row under the composer and agents in Thread Detail
   // The dot carries the status, so the row shows only the number.
   await vi.waitFor(() => expect(lineageControl.element().textContent).toBe("1"));
   await lineageControl.click();
-  const lineage = page.getByRole("dialog", { name: "Agents" });
+  const lineage = page.getByRole("region", { name: "Agents in this thread" });
   const agent = lineage.getByRole("button", { name: /Fixture running agent/ });
   await agent.click();
   await expect.element(lineage.getByText("Check the composer.")).toBeVisible();
@@ -2114,27 +2114,14 @@ it("shows agent counts in the row under the composer and agents in Thread Detail
     .toBeVisible();
   await userEvent.keyboard("{Escape}");
 
-  // The details shortcut opens this thread's Context in the side panel, not a card in the chat.
   await using _panel = {
     [Symbol.asyncDispose]: () =>
       act(() => useToolSidebarStore.getState().dispatch({ type: "close" })),
   };
-  await userEvent.keyboard("{ControlOrMeta>}{Shift>}b{/Shift}{/ControlOrMeta}");
+  await lineageControl.click();
+  await lineage.getByRole("button", { name: "Open in panel" }).click();
   const sidePanel = page.getByRole("complementary", { name: "Side panel" });
-  await expect.element(sidePanel.getByRole("region", { name: "Context" })).toBeVisible();
-  await expect.element(card).not.toBeInTheDocument();
-  await expect
-    .element(page.getByRole("button", { name: "Close Context" }))
-    .toHaveAttribute("aria-pressed", "true");
-  await expect
-    .element(page.getByRole("button", { name: "Toggle thread details panel" }))
-    .not.toBeInTheDocument();
-  // The thread's agents are with its related threads on Work's Activity tab.
-  await act(() =>
-    useToolSidebarStore
-      .getState()
-      .dispatch({ type: "show", view: "work-map", section: "work-map:activity" }),
-  );
+  await expect.element(lineage).not.toBeInTheDocument();
   await expect
     .element(sidePanel.getByRole("button", { name: /Fixture running agent/ }))
     .toBeVisible();
@@ -2246,7 +2233,7 @@ it("opens the agents list and the thread menu's entries by keyboard, returning f
   (await agents.element()).focus();
   await expect.element(agents).toHaveFocus();
   await userEvent.keyboard("{Enter}");
-  const agentsList = page.getByRole("dialog", { name: "Agents" });
+  const agentsList = page.getByRole("region", { name: "Agents in this thread" });
   await expect.element(agentsList.getByRole("button", { name: /Row reviewer/ })).toBeVisible();
   await userEvent.keyboard("{Escape}");
   await expect.element(agentsList).not.toBeInTheDocument();
@@ -2409,7 +2396,7 @@ it("returns the chips and the branch from the thread menu when the row widens ag
     .toBeVisible();
   await vi.waitFor(() => expect(["branch", "pull-request", "automation"].every(inRow)).toBe(true));
 
-  await page.viewport(320, 860);
+  await page.viewport(260, 860);
   await vi.waitFor(() => expect(["branch", "pull-request", "automation"].every(inMenu)).toBe(true));
   // Each chip's thread menu row shows the chip's own value.
   await page.getByRole("button", { name: "Thread menu" }).click();

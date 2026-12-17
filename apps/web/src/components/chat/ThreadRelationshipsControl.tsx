@@ -351,7 +351,13 @@ function RemoteSubagentRow(props: {
   );
 }
 
-function NativeSubagentRow({ agent }: { readonly agent: OrchestrationV2Subagent }) {
+export function NativeSubagentRow({
+  agent,
+  children,
+}: {
+  readonly agent: OrchestrationV2Subagent;
+  readonly children?: ReactNode;
+}) {
   const [expanded, setExpanded] = useState(false);
   const title = relationshipThreadTitle({ title: agent.title ?? "Subagent", isSubagent: true });
   const notes = agent.result || agent.progress || agent.prompt;
@@ -361,24 +367,29 @@ function NativeSubagentRow({ agent }: { readonly agent: OrchestrationV2Subagent 
         size="sm"
         variant="ghost"
         part="row"
+        multiline={children !== undefined}
         aria-expanded={expanded}
         onClick={() => setExpanded(!expanded)}
       >
-        <ThreadRelationshipIcon
-          driver={agent.driver}
-          anyInstanceBadge={false}
-          fallbackIcon={BotIcon}
-          status={agent.status}
-        />
-        <span className="min-w-0 flex-1 truncate text-left">{title}</span>
-        <span
-          className={cn(
-            "shrink-0 text-xs",
-            agent.status === "failed" ? "text-error-foreground" : "text-muted-foreground",
-          )}
-        >
-          {threadRelationshipStatusLabel(agent.status)}
-        </span>
+        {children ?? (
+          <>
+            <ThreadRelationshipIcon
+              driver={agent.driver}
+              anyInstanceBadge={false}
+              fallbackIcon={BotIcon}
+              status={agent.status}
+            />
+            <span className="min-w-0 flex-1 truncate text-left">{title}</span>
+            <span
+              className={cn(
+                "shrink-0 text-xs",
+                agent.status === "failed" ? "text-error-foreground" : "text-muted-foreground",
+              )}
+            >
+              {threadRelationshipStatusLabel(agent.status)}
+            </span>
+          </>
+        )}
         <ChevronDownIcon
           className={cn(THREAD_DETAILS_PANEL_CHEVRON_CLASS, !expanded && "-rotate-90")}
         />

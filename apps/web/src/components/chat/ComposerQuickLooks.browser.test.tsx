@@ -102,7 +102,7 @@ it("keeps failed agents in History and its outcome and search across closes", as
   const thread: FakeThread = {
     ...base,
     subagents: [
-      agent(base.id, "lint", "Lint the change", "running"),
+      { ...agent(base.id, "lint", "Lint the change", "running"), prompt: "Inspect the patch." },
       agent(base.id, "build", "Build the app", "failed"),
       agent(base.id, "review", "Review the build", "completed"),
       agent(base.id, "docs", "Write the docs", "cancelled"),
@@ -123,6 +123,13 @@ it("keeps failed agents in History and its outcome and search across closes", as
       /Lint the change\s*Working/,
     ),
   );
+
+  const row = quickLook.getByRole("button", { name: /Lint the change/ });
+  await expect.element(row).toBeVisible();
+  await row.click();
+  await expect.element(quickLook.getByText("Inspect the patch.")).toBeVisible();
+  await row.click();
+  await expect.element(quickLook.getByText("Inspect the patch.")).not.toBeInTheDocument();
 
   await quickLook.getByRole("tab", { name: /^History/ }).click();
   const history = quickLook.getByRole("list", { name: "Agent history" });

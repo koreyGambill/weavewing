@@ -58,7 +58,7 @@ import {
   composerAgentSessions,
   filterComposerAgentHistory,
 } from "./composerRowItems";
-import { ThreadRelationshipsPanel } from "./ThreadRelationshipsControl";
+import { NativeSubagentRow, ThreadRelationshipsPanel } from "./ThreadRelationshipsControl";
 
 const AGENT_TABS = ["running", "history", "related"] as const;
 type AgentTab = (typeof AGENT_TABS)[number];
@@ -127,7 +127,7 @@ function AgentRow({
   const content = (
     <>
       <StatusIcon Icon={status.Icon} tone={status.tone} />
-      <span className="min-w-0 flex-1 break-words">{name}</span>
+      <span className="min-w-0 flex-1 text-left break-words whitespace-normal">{name}</span>
       <span className="flex shrink-0 items-center gap-1 text-muted-foreground tabular-nums">
         <span className={cn(agent.status === "failed" && "text-destructive")}>{status.label}</span>
         {agent.model ? <span>· {agent.model}</span> : null}
@@ -142,20 +142,16 @@ function AgentRow({
       </span>
     </>
   );
-  const rowClass = "flex items-start gap-2 rounded-md px-2 py-1.5 text-xs";
+  if (!agent.childThreadId) return <NativeSubagentRow agent={agent}>{content}</NativeSubagentRow>;
   return (
     <li>
-      {agent.childThreadId ? (
-        <ThreadOpenLink
-          thread={scopeThreadRef(threadRef.environmentId, agent.childThreadId)}
-          hint={{ subagent: true, title: name }}
-          className={`${rowClass} hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring`}
-        >
-          {content}
-        </ThreadOpenLink>
-      ) : (
-        <div className={rowClass}>{content}</div>
-      )}
+      <ThreadOpenLink
+        thread={scopeThreadRef(threadRef.environmentId, agent.childThreadId)}
+        hint={{ subagent: true, title: name }}
+        className="flex items-start gap-2 rounded-md px-2 py-1.5 text-xs hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring"
+      >
+        {content}
+      </ThreadOpenLink>
     </li>
   );
 }
