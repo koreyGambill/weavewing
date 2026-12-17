@@ -705,10 +705,10 @@ function decideRebuildCommand(input: {
       if (!isListedThreadLineage(input.thread.lineage) || rebuilding !== undefined)
         return NO_CHANGE;
       if (command.baseId !== nextRebuildBaseId(bases)) return NO_CHANGE;
-      const absorbing = rebuildCandidates(state);
+      const previous = bases.find((base) => base.id === command.baseId);
+      const absorbing = previous?.absorbing ?? rebuildCandidates(state);
       if (absorbing.length === 0) return NO_CHANGE;
       if (absorbing.length < command.minimum && !command.overBudget) return NO_CHANGE;
-      const previous = bases.find((base) => base.id === command.baseId);
       return {
         comments: [],
         entries: [],
@@ -719,9 +719,6 @@ function decideRebuildCommand(input: {
             status: "rebuilding",
             digest: "",
             absorbing,
-            forkThreadId: command.forkThreadId,
-            messageId: command.messageId,
-            guides: command.guides,
             attempts: (previous?.attempts ?? 0) + 1,
             createdAt: previous?.createdAt ?? now,
             updatedAt: now,
@@ -732,37 +729,36 @@ function decideRebuildCommand(input: {
     }
     case "comment-base.rebuild.settle": {
       const base = bases.find((candidate) => candidate.id === command.baseId);
-      if (base?.status !== "rebuilding" || base.messageId !== command.messageId) return NO_CHANGE;
-      const { messageId: _messageId, ...rest } = base;
+      if (base?.status !== "rebuilding" || base.attempts !== command.attempt) return NO_CHANGE;
       return {
         comments: [],
         entries: [],
-        bases: [{ ...rest, status: "failed", reason: command.reason, updatedAt: now }],
+        bases: [{ ...base, status: "failed", reason: command.reason, updatedAt: now }],
         effects: [],
       };
     }
     case "comment-base.rebuild.complete": {
       const base = bases.find((candidate) => candidate.id === command.baseId);
-      if (
-        base?.status !== "rebuilding" ||
-        base.forkThreadId !== command.forkThreadId ||
-        base.messageId !== command.messageId
-      )
+      if (base?.status !== "rebuilding" || base.attempts !== command.attempt)
         return new CommentDecisionError({
-          reason: `This turn is not running rebuild ${command.baseId}; it finished or a newer attempt replaced it.`,
+          reason: `Rebuild ${command.baseId} finished or a newer attempt replaced it.`,
         });
       const { missing, extra } = absorbedSetDifference(base.absorbing, command.absorbed);
-      if (missing.length > 0 || extra.length > 0)
+      if (
+        missing.length > 0 ||
+        extra.length > 0 ||
+        command.absorbed.length !== base.absorbing.length
+      )
         return new CommentDecisionError({
           reason: [
-            `absorbed must list exactly the ${base.absorbing.length} comments in this rebuild.`,
+            `absorbed must list each of the ${base.absorbing.length} comments in this rebuild once.`,
             missing.length > 0 ? `Missing: ${missing.join(", ")}.` : "",
             extra.length > 0 ? `Not in this rebuild: ${extra.join(", ")}.` : "",
           ]
             .filter((part) => part !== "")
             .join(" "),
         });
-      const { messageId: _messageId, reason: _reason, ...rest } = base;
+      const { reason: _reason, ...rest } = base;
       const absorbed = base.absorbing.flatMap((item) => {
         const comment = state.comments.find((candidate) => candidate.id === item.commentId);
         return comment === undefined

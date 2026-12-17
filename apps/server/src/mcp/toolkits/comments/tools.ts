@@ -1,5 +1,4 @@
 import {
-  COMMENT_DIGEST_MAX_LENGTH,
   COMMENT_POSTS_PER_RUN_LIMIT,
   COMMENT_TEXT_MAX_LENGTH,
   CommentId,
@@ -98,84 +97,6 @@ export const CommentReadToolkit = Toolkit.make(
   })
     .annotate(Tool.Readonly, true)
     .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients),
-);
-
-const StopEdit = Schema.Struct({
-  stop: Schema.Int.annotate({
-    description: "The stop's number as the guide in your prompt shows it.",
-  }),
-  summary: Schema.optional(
-    Schema.String.check(Schema.isMaxLength(4_000)).annotate({
-      description:
-        "A replacement summary, only where the comments showed the old one wrong or incomplete.",
-    }),
-  ),
-  notes: Schema.optional(
-    Schema.Array(
-      Schema.Struct({
-        path: Schema.String.check(Schema.isMinLength(1)),
-        line: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)),
-        title: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(200)),
-        body: Schema.String.check(Schema.isMaxLength(2_000)),
-      }),
-    )
-      .check(Schema.isMaxLength(5))
-      .annotate({ description: "Notes to add on lines of the stop's files, at most 5." }),
-  ),
-  questions: Schema.optional(
-    Schema.Array(Schema.String.check(Schema.isMaxLength(500)))
-      .check(Schema.isMaxLength(5))
-      .annotate({ description: "Review questions to add to the stop, at most 5." }),
-  ),
-});
-
-/** The tool of the hidden fork that rebuilds a thread's comment base. */
-export const CommentRebuildToolkit = Toolkit.make(
-  Tool.make("comment_rebuild_complete", {
-    description:
-      "Record the rebuild you were asked to run: the new digest, the exact comment ids it absorbed, and any review guide edits. It is refused unless `absorbed` lists exactly the comments in your prompt; the error names any missing or extra ids, so fix the list and call again.",
-    parameters: Schema.Struct({
-      absorbed: Schema.Array(CommentId).annotate({
-        description:
-          'Every comment id in your prompt\'s "Comments to absorb", such as ["C3", "C4"].',
-      }),
-      digest: Schema.String.check(
-        Schema.isMinLength(1),
-        Schema.isMaxLength(COMMENT_DIGEST_MAX_LENGTH),
-      ).annotate({
-        description:
-          "The new digest: what the current digest says that still holds plus what these comments established, citing comment ids.",
-      }),
-      guideEdits: Schema.optional(
-        Schema.Array(
-          Schema.Struct({
-            pullRequest: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)).annotate({
-              description: "The guide's pull request number.",
-            }),
-            edits: Schema.Array(StopEdit),
-          }),
-        ).annotate({ description: "Edits to the review guides in your prompt, if any need them." }),
-      ),
-    }),
-    success: Schema.Struct({
-      baseId: Schema.String,
-      absorbed: Schema.Int,
-      guides: Schema.Array(
-        Schema.Struct({
-          pullRequest: Schema.Int,
-          revised: Schema.Boolean,
-          reason: Schema.optional(Schema.String),
-        }),
-      ),
-    }),
-    failure: OrchestratorMcpFailure,
-    failureMode: "return",
-    // actsAsCaller checks the calling thread through ThreadManagementService.
-    dependencies,
-  })
-    .annotate(Tool.Destructive, false)
-    .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients)
-    .annotate(Tool.Meta, { "anthropic/alwaysLoad": true }),
 );
 
 /** Posting a comment on lines of code, for an agent working in a main thread. */

@@ -1,5 +1,4 @@
 import {
-  type CommentBaseId,
   type CommentId,
   ContextTransferId,
   OrchestrationV2Actor,
@@ -128,7 +127,6 @@ export interface ThreadForkServiceV2Shape {
     readonly title?: string;
     readonly sideChat?: boolean;
     readonly comment?: { readonly commentId: CommentId };
-    readonly commentBase?: { readonly baseId: CommentBaseId };
     readonly forkHistoryPolicy?: OrchestrationV2ContextTransfer["forkHistoryPolicy"];
     readonly contextArchive?: OrchestrationV2AppThread["lineage"]["contextArchive"];
     readonly sideChatAnchor?: SideChatAnchor;
@@ -215,7 +213,6 @@ export const layer: Layer.Layer<ThreadForkServiceV2> = Layer.succeed(
           rootThreadId: input.sourceProjection.thread.lineage.rootThreadId,
           ...(input.sideChat ? { sideChat: true } : {}),
           ...(input.comment === undefined ? {} : { comment: input.comment }),
-          ...(input.commentBase === undefined ? {} : { commentBase: input.commentBase }),
           ...(input.contextArchive === undefined ? {} : { contextArchive: input.contextArchive }),
           ...(input.sideChatAnchor === undefined ? {} : { sideChatAnchor: input.sideChatAnchor }),
         },

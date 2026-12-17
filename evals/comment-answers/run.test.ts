@@ -1,3 +1,5 @@
+import * as Schema from "effect/Schema";
+import { CommentRebuildOutput } from "../../apps/server/src/comments/commentRebuildOutput.ts";
 import { describe, expect, it } from "vite-plus/test";
 
 import { cases, type CheckCase, type QuickCase, type RebuildCase } from "./cases.ts";
@@ -73,29 +75,34 @@ describe("comment answer grading", () => {
     ) as RebuildCase;
     const ids = ["C1", "C2", "C3", "C4", "C5"];
     const edit = [{ pullRequest: 412, edits: [{ stop: 0, summary: "No timeout." }] }];
+    const output = Schema.decodeUnknownOption(CommentRebuildOutput);
     expect(
-      gradeRebuild(entry, [{ absorbed: ids, digest: "No timeout (C3).", guideEdits: edit }], ids)
-        .pass,
+      gradeRebuild(
+        entry,
+        output({ absorbed: ids, digest: "No timeout (C3).", guideEdits: edit }),
+        ids,
+      ).pass,
     ).toBe(true);
     expect(
       gradeRebuild(
         entry,
-        [
-          { absorbed: ["C1"], digest: "x" },
-          { absorbed: ids, digest: "No timeout (C3).", guideEdits: edit },
-        ],
+        output({ absorbed: ["C1", "C2"], digest: "No timeout.", guideEdits: [] }),
         ids,
       ).pass,
-    ).toBe(true);
-    expect(gradeRebuild(entry, [{ absorbed: ["C1", "C2"], digest: "No timeout." }], ids).pass).toBe(
-      false,
-    );
-    expect(gradeRebuild(entry, [{ absorbed: ids, digest: "No timeout (C3)." }], ids).pass).toBe(
-      false,
-    );
+    ).toBe(false);
     expect(
-      gradeRebuild(entry, [{ absorbed: ids, digest: "Single flight.", guideEdits: edit }], ids)
-        .pass,
+      gradeRebuild(
+        entry,
+        output({ absorbed: ids, digest: "No timeout (C3).", guideEdits: [] }),
+        ids,
+      ).pass,
+    ).toBe(false);
+    expect(
+      gradeRebuild(
+        entry,
+        output({ absorbed: ids, digest: "Single flight.", guideEdits: edit }),
+        ids,
+      ).pass,
     ).toBe(false);
   });
 });

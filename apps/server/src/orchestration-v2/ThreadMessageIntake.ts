@@ -251,11 +251,6 @@ export const dispatchCommand = Effect.fn("ThreadMessageIntake.dispatchCommand")(
       commandType: command.type,
       field: "comment",
     });
-  if (command.type === "thread.fork" && command.commentBase !== undefined)
-    return yield* new ThreadMessageIntakeServerFieldError({
-      commandType: command.type,
-      field: "commentBase",
-    });
   const incoming = withOwnPageAnswersInCommand(command);
   yield* logUnavailableReferences(incoming);
   if (incoming.type !== "queued-run.edit") return yield* dispatchAccepted(incoming);

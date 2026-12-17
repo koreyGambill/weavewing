@@ -649,10 +649,6 @@ export interface ProjectionStoreV2Shape {
   readonly getCommentByForkThread: (
     forkThreadId: ThreadId,
   ) => Effect.Effect<Comment | null, ProjectionStoreV2Error>;
-  /** The comment base a hidden rebuild fork belongs to, or null. */
-  readonly getCommentBaseByForkThread: (
-    forkThreadId: ThreadId,
-  ) => Effect.Effect<CommentBase | null, ProjectionStoreV2Error>;
 
   readonly apply: (
     event: OrchestrationV2DomainEvent,
@@ -3658,21 +3654,19 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
               const payloadJson = yield* encodeCommentBasePayload(event.payload);
               yield* sql`
               INSERT INTO orchestration_v2_projection_comment_bases (
-                thread_id, base_id, base_number, status, fork_thread_id, updated_at, payload_json
+                thread_id, base_id, base_number, status, updated_at, payload_json
               )
               VALUES (
                 ${event.payload.threadId},
                 ${event.payload.id},
                 ${commentBaseNumber(event.payload.id)},
                 ${event.payload.status},
-                ${event.payload.forkThreadId},
                 ${event.payload.updatedAt},
                 ${payloadJson}
               )
               ON CONFLICT(thread_id, base_id)
               DO UPDATE SET
                 status = excluded.status,
-                fork_thread_id = excluded.fork_thread_id,
                 updated_at = excluded.updated_at,
                 payload_json = excluded.payload_json
             `;
@@ -7696,20 +7690,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       (effect, forkThreadId) => effect.pipe(Effect.mapError(controlReadError(forkThreadId))),
     );
 
-    const getCommentBaseByForkThread: ProjectionStoreV2Shape["getCommentBaseByForkThread"] =
-      Effect.fn("ProjectionStore.getCommentBaseByForkThread")(
-        function* (forkThreadId) {
-          const rows = yield* sql<{ readonly payload_json: string }>`
-            SELECT payload_json FROM orchestration_v2_projection_comment_bases
-            WHERE fork_thread_id = ${forkThreadId}
-            LIMIT 1
-          `;
-          const row = rows[0];
-          return row === undefined ? null : yield* decodeCommentBasePayload(row.payload_json);
-        },
-        (effect, forkThreadId) => effect.pipe(Effect.mapError(controlReadError(forkThreadId))),
-      );
-
     const getThreadRecords: ProjectionStoreV2Shape["getThreadRecords"] = (
       threadId,
       fields,
@@ -10650,7 +10630,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
         getThreadRecords(threadId, fields, filter).pipe(NodeSqliteClient.readOnly),
       getThreadComments: readOnReader(getThreadComments),
       getCommentByForkThread: readOnReader(getCommentByForkThread),
-      getCommentBaseByForkThread: readOnReader(getCommentBaseByForkThread),
       getRuntimeRequest: readOnReader(getRuntimeRequest),
       getPlan: readOnReader(getPlan),
       getProviderControlContext: readOnReader(getProviderControlContext),

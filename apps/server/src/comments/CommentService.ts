@@ -1,3 +1,5 @@
+import { toJsonSchemaObject } from "@weave/provider-core/server/textGenerationUtils";
+import { CommentRebuildOutput } from "./commentRebuildOutput.ts";
 import {
   CommandId,
   DIFF_COMMENT_LINES_MAX_LENGTH,
@@ -43,6 +45,7 @@ import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolv
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import { pullRequestSyncKey } from "../pullRequest/pullRequestSyncKey.ts";
 import {
+  GUIDE_EDIT_ADDITIONS_MAX,
   reviseReviewGuide,
   type ReviewGuideStopEdit,
 } from "../pullRequest/pullRequestReviewGuideRevise.ts";
@@ -59,7 +62,6 @@ import { forkParked } from "../serverActivation.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import {
   COMMENT_QUICK_MODEL,
-  absorbedSetDifference,
   holdsCheckSlot,
   latestAskedOrdinal,
   nextRebuildBaseId,
@@ -68,6 +70,7 @@ import {
 } from "./commentDecisions.ts";
 import {
   COMMENT_LEDGER_BUDGET_CHARS,
+  COMMENT_REBUILD_SYSTEM_PROMPT,
   anchorPassage,
   assembleCommentLedger,
   latestCommentChange,
@@ -75,7 +78,7 @@ import {
   renderCheckTurn,
   renderConversationForAnswerer,
   renderQuickAnswerPrompt,
-  renderRebuildTurn,
+  renderRebuildPrompt,
   unabsorbedEntries,
   type RebuildGuide,
 } from "./commentPrompts.ts";
@@ -98,8 +101,11 @@ const PRIMER_TIMEOUT = Duration.seconds(90);
 const POOL_WAIT_TIMEOUT = Duration.seconds(30);
 /** A thread starts at most one warm-up in this window, because each may start a paid session. */
 const WARM_INTERVAL = Duration.minutes(4);
-/** A rebuild whose turn ends without completing is tried this many times before it waits for Retry. */
+/** A rebuild may make two attempts before it waits for Retry. */
 const REBUILD_ATTEMPTS = 2;
+const REBUILD_RETRY_DELAY = Duration.minutes(1);
+const rebuildOutputSchema = toJsonSchemaObject(CommentRebuildOutput);
+const decodeRebuildOutput = Schema.decodeUnknownEffect(CommentRebuildOutput);
 
 export class CommentServiceError extends Schema.TaggedError<CommentServiceError>()(
   "CommentServiceError",
@@ -110,25 +116,11 @@ export class CommentServiceError extends Schema.TaggedError<CommentServiceError>
   }
 }
 
+const isCommentServiceError = Schema.is(CommentServiceError);
+
 export interface CommentReadResult {
   readonly comment: Comment;
   readonly entries: ReadonlyArray<CommentEntry>;
-}
-
-/** Stop edits a rebuild makes to one pull request's guide. */
-export interface RebuildGuideEdits {
-  readonly pullRequest: number;
-  readonly edits: ReadonlyArray<ReviewGuideStopEdit>;
-}
-
-export interface RebuildCompletion {
-  readonly baseId: string;
-  readonly absorbed: number;
-  readonly guides: ReadonlyArray<{
-    readonly pullRequest: number;
-    readonly revised: boolean;
-    readonly reason?: string;
-  }>;
 }
 
 export class CommentService extends Context.Service<
@@ -169,13 +161,6 @@ export class CommentService extends Context.Service<
       readonly threadId: ThreadId;
       readonly requested: boolean;
     }) => Effect.Effect<void>;
-    /** Records a rebuild's digest and guide edits; only the rebuild's own claimed turn may call it. */
-    readonly completeRebuild: (input: {
-      readonly callerThreadId: ThreadId;
-      readonly absorbed: ReadonlyArray<CommentId>;
-      readonly digest: string;
-      readonly guideEdits: ReadonlyArray<RebuildGuideEdits>;
-    }) => Effect.Effect<RebuildCompletion, CommentServiceError>;
     /** Posts an agent's comment on lines of a file in the calling thread's workspace. */
     readonly post: (input: {
       readonly callerThreadId: ThreadId;
@@ -187,7 +172,7 @@ export class CommentService extends Context.Service<
       readonly lines: string;
       readonly pullRequest?: number | undefined;
     }) => Effect.Effect<{ readonly id: CommentId }, CommentServiceError>;
-    /** Follows check forks to their end and recovers checks a restart cut off. */
+    /** Follows check forks and recovers checks and rebuilds interrupted by a restart. */
     readonly start: () => Effect.Effect<void>;
   }
 >()("weave/comments/CommentService") {}
@@ -235,7 +220,6 @@ const make = Effect.gen(function* () {
     forkParked(effect).pipe(Scope.provide(serviceScope));
   const warmAllowed = makeWarmGate(WARM_INTERVAL);
   const checksLock = yield* Semaphore.make(1);
-  const rebuildLock = yield* Semaphore.make(1);
 
   const newId = (prefix: string) => random.uuidV4().pipe(Effect.map((uuid) => `${prefix}:${uuid}`));
 
@@ -627,15 +611,21 @@ const make = Effect.gen(function* () {
     function* (ownerThreadId: ThreadId) {
       const day = DateTime.formatIsoDateUtc(yield* DateTime.now);
       const rows = yield* sql<{ readonly count: number }>`
-        SELECT COUNT(*) AS count
-        FROM orchestration_v2_projection_runs AS run
-        JOIN orchestration_v2_projection_threads AS thread ON thread.thread_id = run.thread_id
-        WHERE json_extract(thread.payload_json, '$.lineage.parentThreadId') = ${ownerThreadId}
-          AND (
-            json_extract(thread.payload_json, '$.lineage.comment.commentId') IS NOT NULL
-            OR json_extract(thread.payload_json, '$.lineage.commentBase.baseId') IS NOT NULL
-          )
-          AND run.requested_at >= ${day}
+        SELECT (
+          SELECT COUNT(*)
+          FROM orchestration_v2_projection_runs AS run
+          JOIN orchestration_v2_projection_threads AS thread ON thread.thread_id = run.thread_id
+          WHERE json_extract(thread.payload_json, '$.lineage.parentThreadId') = ${ownerThreadId}
+            AND json_extract(thread.payload_json, '$.lineage.comment.commentId') IS NOT NULL
+            AND run.requested_at >= ${day}
+        ) + (
+          SELECT COUNT(*)
+          FROM orchestration_v2_command_receipts
+          WHERE thread_id = ${ownerThreadId}
+            AND command_type = 'comment-base.rebuild.start'
+            AND status = 'accepted'
+            AND accepted_at >= ${day}
+        ) AS count
       `;
       return rows[0]?.count ?? Number.POSITIVE_INFINITY;
     },
@@ -825,7 +815,7 @@ const make = Effect.gen(function* () {
           }
         }),
       );
-      yield* startRebuild({ threadId: input.threadId, requested: false, retry: false });
+      yield* rebuild({ threadId: input.threadId, requested: false });
     },
     Effect.catchCause((cause) =>
       Cause.hasInterruptsOnly(cause)
@@ -899,9 +889,7 @@ const make = Effect.gen(function* () {
           ),
         );
       const ownerThreadId =
-        (caller.thread.lineage.comment !== undefined ||
-          caller.thread.lineage.commentBase !== undefined) &&
-        caller.thread.lineage.parentThreadId !== null
+        caller.thread.lineage.comment !== undefined && caller.thread.lineage.parentThreadId !== null
           ? caller.thread.lineage.parentThreadId
           : caller.thread.id;
       const state = yield* commentsOf(ownerThreadId);
@@ -935,13 +923,7 @@ const make = Effect.gen(function* () {
     const comment = yield* projections
       .getCommentByForkThread(forkThreadId)
       .pipe(Effect.orElseSucceed(() => null));
-    if (comment === null) {
-      const base = yield* projections
-        .getCommentBaseByForkThread(forkThreadId)
-        .pipe(Effect.orElseSucceed(() => null));
-      if (base !== null) yield* settleRebuildRun(base, run);
-      return;
-    }
+    if (comment === null) return;
     const claim = comment.check.messageId;
     if (claim !== undefined && run.userMessageId === claim)
       yield* settle(comment, claim, run.status === "completed" ? "no-verdict" : "failed");
@@ -997,24 +979,6 @@ const make = Effect.gen(function* () {
       else continue;
       yield* startChecks({ threadId: comment.threadId });
     }
-    const rebuilding = yield* sql<{ readonly fork_thread_id: string }>`
-      SELECT fork_thread_id FROM orchestration_v2_projection_comment_bases
-      WHERE status = 'rebuilding' AND fork_thread_id IS NOT NULL
-    `;
-    for (const row of rebuilding) {
-      const forkThreadId = ThreadId.make(row.fork_thread_id);
-      const base = yield* projections
-        .getCommentBaseByForkThread(forkThreadId)
-        .pipe(Effect.orElseSucceed(() => null));
-      if (base?.messageId === undefined) continue;
-      const { runs } = yield* threads
-        .getThreadRecords(forkThreadId, ["runs"])
-        .pipe(Effect.orElseSucceed(() => ({ runs: [] })));
-      const claimedRun = runs.find((run) => run.userMessageId === base.messageId);
-      if (claimedRun === undefined)
-        yield* settleRebuildRun(base, { status: "failed", userMessageId: base.messageId });
-      else if (isTerminalRunStatus(claimedRun.status)) yield* settleRebuildRun(base, claimedRun);
-    }
   }).pipe(
     Effect.catchCause((cause) =>
       Cause.hasInterruptsOnly(cause)
@@ -1024,7 +988,10 @@ const make = Effect.gen(function* () {
   );
 
   const guideKeyFor = Effect.fn("CommentService.guideKeyFor")(function* (
-    target: Extract<DiffCommentTarget, { readonly type: "pullRequest" }>,
+    target: Pick<
+      Extract<DiffCommentTarget, { readonly type: "pullRequest" }>,
+      "projectId" | "repository" | "host" | "number"
+    >,
   ) {
     const project = yield* projects.getShell(target.projectId).pipe(
       Effect.map(Option.getOrUndefined),
@@ -1043,25 +1010,28 @@ const make = Effect.gen(function* () {
     );
   });
 
-  // The stored guides of the pull requests the comments were made on, keyed as the guide store
-  // keys them. A guide that cannot be read is left out rather than failing the rebuild.
   const guidesForRebuild = Effect.fn("CommentService.guidesForRebuild")(function* (
+    owner: OrchestrationV2AppThread,
     state: ThreadComments,
     commentIds: ReadonlyArray<CommentId>,
   ) {
     const keys = new Map<string, ThreadPullRequestKey>();
+    const targets: Array<Parameters<typeof guideKeyFor>[0]> = (owner.pullRequests ?? []).map(
+      (pr) => ({ ...pr, projectId: owner.projectId }),
+    );
     for (const id of commentIds) {
       const anchor = state.comments.find((comment) => comment.id === id)?.anchor;
-      if (anchor?.kind !== "diff" || anchor.target.type !== "pullRequest") continue;
-      const key = yield* guideKeyFor(anchor.target);
+      if (anchor?.kind === "diff" && anchor.target.type === "pullRequest") {
+        targets.push(anchor.target);
+      }
+    }
+    for (const target of targets) {
+      const key = yield* guideKeyFor(target);
       if (key !== null) keys.set(`${key.host}/${key.repository}#${key.number}`, key);
     }
     const found: Array<RebuildGuide & { readonly key: ThreadPullRequestKey }> = [];
     for (const key of keys.values()) {
-      const guide = yield* guides.get(key).pipe(
-        Effect.map(Option.getOrNull),
-        Effect.orElseSucceed(() => null),
-      );
+      const guide = yield* guides.get(key).pipe(Effect.map(Option.getOrNull));
       if (guide !== null)
         found.push({ key, number: key.number, repository: key.repository, guide });
     }
@@ -1070,7 +1040,6 @@ const make = Effect.gen(function* () {
 
   const settleRebuild = Effect.fn("CommentService.settleRebuild")(function* (
     base: CommentBase,
-    messageId: MessageId,
     reason: string,
   ) {
     yield* dispatchQuiet({
@@ -1078,288 +1047,238 @@ const make = Effect.gen(function* () {
       commandId: CommandId.make(yield* newId(`server:comment-rebuild-settle:${base.threadId}`)),
       threadId: base.threadId,
       baseId: base.id,
-      messageId,
+      attempt: base.attempts,
       reason,
     });
   });
 
-  // Claims the rebuild first, so the frozen set and the turn that may complete it are recorded
-  // before any fork exists; a start that loses the claim makes nothing.
-  const startRebuild = Effect.fn("CommentService.startRebuild")(
-    function* (input: {
-      readonly threadId: ThreadId;
-      /** The person asked (Retry): runs whatever is ready, even after a failure. */
-      readonly requested: boolean;
-      /** A failed attempt's automatic retry. */
-      readonly retry: boolean;
-    }) {
-      yield* rebuildLock.withPermits(1)(
-        Effect.gen(function* () {
-          const settings = yield* serverSettings.getSettings.pipe(Effect.orDie);
-          // Automatic rebuilds follow automatic checks; on request or off, only the person starts
-          // one. Each is a paid turn, so it counts against the daily cap like a check.
-          if (!input.requested && settings.commentChecks !== "always") return;
-          if (
-            !input.requested &&
-            (yield* checksStartedToday(input.threadId)) >= DAILY_CHECKS_PER_THREAD
-          )
-            return;
-          const state = yield* commentsOf(input.threadId);
-          const bases = state.bases ?? [];
-          if (bases.some((base) => base.status === "rebuilding")) return;
-          const baseId = nextRebuildBaseId(bases);
-          const pending = bases.find((base) => base.id === baseId);
-          if (pending?.status === "failed" && !input.requested && !input.retry) return;
-          const candidates = rebuildCandidates(state);
-          if (candidates.length === 0) return;
-          const current = currentCommentBase(bases);
-          const overBudget =
-            assembleCommentLedger({
-              comments: state.comments,
-              entries: state.entries,
-              newest: null,
-              digest:
-                current === null ? null : { text: current.digest, updatedAt: current.updatedAt },
-              budgetChars: Number.POSITIVE_INFINITY,
-            }).length >= COMMENT_LEDGER_BUDGET_CHARS;
-          const minimum = input.requested || input.retry ? 1 : settings.commentRebuildAfter;
-          if (candidates.length < minimum && !overBudget) return;
-          const { thread: owner } = yield* threads.getThreadRecords(input.threadId, []);
-          const rebuildGuides = yield* guidesForRebuild(
-            state,
-            candidates.map((item) => item.commentId),
-          );
-          const forkThreadId = ThreadId.make(yield* newId(`comment-rebuild:${owner.id}`));
-          const messageId = MessageId.make(yield* newId(`message:comment-rebuild:${forkThreadId}`));
-          const claimed = yield* orchestrator.dispatch({
-            type: "comment-base.rebuild.start",
-            commandId: CommandId.make(yield* newId(`server:comment-rebuild:${owner.id}`)),
-            threadId: owner.id,
-            baseId,
-            forkThreadId,
-            messageId,
-            guides: rebuildGuides.map(({ key, guide }) => ({ ...key, headSha: guide.headSha })),
-            minimum,
-            overBudget,
-          });
-          if (claimed.storedEvents.length === 0) return;
-          const frozen = yield* commentsOf(owner.id);
-          const base = frozen.bases?.find((candidate) => candidate.id === baseId);
-          if (base === undefined) return;
-          yield* Effect.gen(function* () {
-            yield* orchestrator.dispatch({
-              type: "thread.fork",
-              commandId: CommandId.make(yield* newId(`server:comment-rebuild-fork:${owner.id}`)),
-              sourceThreadId: owner.id,
-              targetThreadId: forkThreadId,
-              sourcePoint: { type: "latest_stable" },
-              sideChat: true,
-              commentBase: { baseId },
-              title: `Comment rebuild ${baseId}`,
-              createdBy: "system",
-              creationSource: "server",
-            });
-            yield* threads.sendToThread({
-              origin: { kind: "user" },
-              projectId: owner.projectId,
-              commandId: CommandId.make(
-                yield* newId(`server:comment-rebuild-turn:${forkThreadId}`),
-              ),
-              threadId: forkThreadId,
-              messageId,
-              text: renderRebuildTurn({
-                baseId,
-                digest: current?.digest ?? "",
-                comments: frozen.comments,
-                entries: frozen.entries,
-                absorbing: base.absorbing,
-                guides: rebuildGuides,
-              }),
-              attachments: [],
-              mode: "queue",
-              createdBy: "system",
-              creationSource: "server",
-            });
-          }).pipe(
-            Effect.tapCause(() => settleRebuild(base, messageId, "The rebuild could not start.")),
-          );
-        }),
-      );
-    },
-    Effect.catchCause((cause) =>
-      Cause.hasInterruptsOnly(cause)
-        ? Effect.interrupt
-        : Effect.logWarning("comment rebuild failed to start", { cause }),
-    ),
-  );
-
-  const rebuild: CommentService["Service"]["rebuild"] = (input) =>
-    startRebuild({ ...input, retry: false });
-
-  // A rebuild turn's run ending without completing fails the attempt, retried once.
-  const settleRebuildRun = Effect.fn("CommentService.settleRebuildRun")(function* (
-    base: CommentBase,
-    run: { readonly status: string; readonly userMessageId: MessageId | null },
-  ) {
-    if (base.status !== "rebuilding" || base.messageId === undefined) return;
-    if (run.userMessageId !== base.messageId) return;
-    yield* settleRebuild(
-      base,
-      base.messageId,
-      run.status === "completed"
-        ? "The rebuild ended without recording its digest."
-        : "The rebuild stopped before it finished.",
-    );
-    if (base.attempts < REBUILD_ATTEMPTS)
-      yield* startRebuild({ threadId: base.threadId, requested: false, retry: true });
+  const recoverRebuilds = Effect.fn("CommentService.recoverRebuilds")(function* () {
+    const rows = yield* sql<{ readonly thread_id: string }>`
+      SELECT DISTINCT thread_id FROM orchestration_v2_projection_comment_bases
+      WHERE status = 'rebuilding'
+    `;
+    for (const row of rows) {
+      const state = yield* projections.getThreadComments(ThreadId.make(row.thread_id));
+      for (const base of state.bases ?? []) {
+        if (base.status === "rebuilding") {
+          yield* settleRebuild(base, "The server restarted before the rebuild finished.");
+        }
+      }
+    }
   });
 
-  const completeRebuild: CommentService["Service"]["completeRebuild"] = Effect.fn(
-    "CommentService.completeRebuild",
-  )(function* (input) {
-    const base = yield* projections
-      .getCommentBaseByForkThread(input.callerThreadId)
-      .pipe(Effect.orElseSucceed(() => null));
-    if (base === null || base.status !== "rebuilding" || base.messageId === undefined)
-      return yield* new CommentServiceError({
-        reason: "Only a running comment rebuild can record a digest, and this thread is not one.",
-      });
-    const running = yield* projections
-      .getRunningTurnContext(input.callerThreadId)
-      .pipe(Effect.orElseSucceed(() => ({ run: undefined })));
-    if (running.run?.userMessageId !== base.messageId)
-      return yield* new CommentServiceError({
-        reason: `This turn is not running rebuild ${base.id}; it finished or a newer attempt replaced it.`,
-      });
-    const { missing, extra } = absorbedSetDifference(base.absorbing, input.absorbed);
-    if (missing.length > 0 || extra.length > 0)
-      return yield* new CommentServiceError({
-        reason: [
-          `absorbed must list exactly the ${base.absorbing.length} comments in this rebuild.`,
-          missing.length > 0 ? `Missing: ${missing.join(", ")}.` : "",
-          extra.length > 0 ? `Not in this rebuild: ${extra.join(", ")}.` : "",
-        ]
-          .filter((part) => part !== "")
-          .join(" "),
-      });
-    // Edits are checked before the digest is recorded, so the agent can fix them in this turn.
-    const planned: Array<{
-      readonly pullRequest: number;
-      readonly key: ThreadPullRequestKey;
-      readonly edits: ReadonlyArray<ReviewGuideStopEdit>;
-    }> = [];
-    for (const group of input.guideEdits) {
-      if (group.edits.length === 0) continue;
-      const shown = base.guides.filter((guide) => guide.number === group.pullRequest);
-      if (shown.length !== 1)
-        return yield* new CommentServiceError({
-          reason: `This rebuild was shown no guide for pull request #${group.pullRequest}. Guides it was shown: ${base.guides.map((guide) => `#${guide.number}`).join(", ") || "none"}.`,
-        });
-      const key = {
-        host: shown[0]!.host,
-        repository: shown[0]!.repository,
-        number: shown[0]!.number,
-      };
-      const stored = yield* guides.get(key).pipe(
-        Effect.map(Option.getOrNull),
-        Effect.orElseSucceed(() => null),
+  const claimRebuild = Effect.fn("CommentService.claimRebuild")(function* (input: {
+    readonly threadId: ThreadId;
+    readonly requested: boolean;
+    readonly retry?: Pick<CommentBase, "id" | "attempts">;
+  }) {
+    const settings = yield* serverSettings.getSettings;
+    if (settings.commentChecks !== "always") return;
+    if ((yield* checksStartedToday(input.threadId)) >= DAILY_CHECKS_PER_THREAD) return;
+    const state = yield* commentsOf(input.threadId);
+    const bases = state.bases ?? [];
+    if (bases.some((base) => base.status === "rebuilding")) return;
+    const baseId = nextRebuildBaseId(bases);
+    const pending = bases.find((base) => base.id === baseId);
+    if (input.requested && pending?.status !== "failed") return;
+    if (
+      input.retry !== undefined &&
+      (pending?.id !== input.retry.id || pending.attempts !== input.retry.attempts)
+    )
+      return;
+    if (pending?.status === "failed" && !input.requested && input.retry === undefined) return;
+    const current = currentCommentBase(bases);
+    const minimum = pending?.status === "failed" ? 1 : settings.commentRebuildAfter;
+    const candidates = pending?.absorbing ?? rebuildCandidates(state);
+    if (candidates.length === 0) return;
+    const overBudget =
+      candidates.length < minimum &&
+      assembleCommentLedger({
+        comments: state.comments,
+        entries: state.entries,
+        newest: null,
+        digest: current === null ? null : { text: current.digest, updatedAt: current.updatedAt },
+        budgetChars: Number.POSITIVE_INFINITY,
+      }).length >= COMMENT_LEDGER_BUDGET_CHARS;
+    if (candidates.length < minimum && !overBudget) return;
+    const { thread: owner } = yield* threads.getThreadRecords(input.threadId, []);
+    const claimed = yield* orchestrator.dispatch({
+      type: "comment-base.rebuild.start",
+      commandId: CommandId.make(yield* newId(`server:comment-rebuild:${owner.id}`)),
+      threadId: owner.id,
+      baseId,
+      minimum,
+      overBudget,
+    });
+    const started = claimed.storedEvents.find(({ event }) => event.type === "comment-base.updated");
+    if (started?.event.type !== "comment-base.updated") return;
+    return { base: started.event.payload, owner, digest: current?.digest ?? "" };
+  });
+
+  const runRebuild = Effect.fn("CommentService.runRebuild")(function* ({
+    base,
+    owner,
+    digest,
+  }: NonNullable<Effect.Success<ReturnType<typeof claimRebuild>>>) {
+    const instances = yield* providers.listInstances;
+    const owned = instances.find(
+      (instance) =>
+        instance.enabled &&
+        instance.instanceId === owner.modelSelection.instanceId &&
+        instance.textGeneration.generateToolFreeText !== undefined,
+    );
+    const instance =
+      owned ??
+      instances.find(
+        (candidate) =>
+          candidate.enabled &&
+          candidate.driverKind === "claudeAgent" &&
+          candidate.textGeneration.generateToolFreeText !== undefined,
       );
-      const stops = stored?.stops.length ?? 0;
-      const badStops = group.edits
-        .map((edit) => edit.stop)
-        .filter(
-          (stop) =>
-            stored !== null && stored.headSha === shown[0]!.headSha && (stop < 0 || stop >= stops),
-        );
-      if (badStops.length > 0)
-        return yield* new CommentServiceError({
-          reason: `Guide #${group.pullRequest} has stops 0 to ${stops - 1}; there is no stop ${badStops.join(", ")}.`,
-        });
-      planned.push({ pullRequest: group.pullRequest, key, edits: group.edits });
+    const generate = instance?.textGeneration.generateToolFreeText;
+    if (instance === undefined || generate === undefined) {
+      return yield* new CommentServiceError({
+        reason: "No provider is available for a tool-free rebuild.",
+      });
     }
-    const owner = base.threadId;
-    yield* orchestrator
-      .dispatch({
-        type: "comment-base.rebuild.complete",
-        commandId: CommandId.make(yield* newId(`server:comment-rebuild-complete:${owner}`)),
-        threadId: owner,
+    const state = yield* projections.getThreadComments(base.threadId);
+    const shown = yield* guidesForRebuild(
+      owner,
+      state,
+      base.absorbing.map((item) => item.commentId),
+    );
+    const cwd =
+      owner.worktreePath ??
+      Option.getOrUndefined(yield* projects.getShell(owner.projectId))?.workspaceRoot ??
+      process.cwd();
+    const output = yield* generate({
+      cwd,
+      systemPrompt: COMMENT_REBUILD_SYSTEM_PROMPT,
+      modelSelection:
+        owned === undefined ? answererSelection(instance.instanceId) : owner.modelSelection,
+      outputSchema: rebuildOutputSchema,
+      prompt: renderRebuildPrompt({
         baseId: base.id,
-        forkThreadId: input.callerThreadId,
-        messageId: base.messageId,
-        absorbed: input.absorbed,
-        digest: input.digest.trim(),
-      })
-      .pipe(
-        Effect.mapError(
-          (cause) =>
-            new CommentServiceError({
-              reason:
-                cause.message.length > 0 ? cause.message : "The digest could not be recorded.",
-            }),
-        ),
-      );
-    // The digest is recorded; a guide that moved to a new head since keeps its own text.
-    const state = yield* commentsOf(owner);
+        digest,
+        comments: state.comments,
+        entries: state.entries,
+        absorbing: base.absorbing,
+        guides: shown,
+      }),
+    }).pipe(Effect.flatMap(decodeRebuildOutput));
+    const editsByGuide = new Map<number, ReviewGuideStopEdit[]>();
+    for (const group of output.guideEdits) {
+      if (group.edits.length === 0) continue;
+      const edits = editsByGuide.get(group.pullRequest) ?? [];
+      edits.push(...group.edits);
+      editsByGuide.set(group.pullRequest, edits);
+    }
     const revisedAt = DateTime.formatIso(yield* DateTime.now);
-    const results: Array<RebuildCompletion["guides"][number]> = [];
-    for (const plan of planned) {
-      const shown = base.guides.find((guide) => guide.number === plan.pullRequest)!;
-      const stored = yield* guides.get(plan.key).pipe(
-        Effect.map(Option.getOrNull),
-        Effect.orElseSucceed(() => null),
-      );
-      if (stored === null || stored.headSha !== shown.headSha) {
-        results.push({
-          pullRequest: plan.pullRequest,
-          revised: false,
-          reason:
-            "The pull request has a newer guide for a newer head, so these edits were not applied.",
+    const guideRevisions = [];
+    for (const [pullRequest, edits] of editsByGuide) {
+      const matches = shown.filter((guide) => guide.number === pullRequest);
+      const [match] = matches;
+      if (match === undefined || matches.length !== 1) {
+        return yield* new CommentServiceError({
+          reason: "The rebuild named a guide it was not shown.",
         });
-        continue;
       }
-      const comments = base.absorbing
-        .map((item) => state.comments.find((comment) => comment.id === item.commentId))
-        .filter(
-          (comment): comment is Comment =>
-            comment !== undefined &&
-            comment.anchor.kind === "diff" &&
-            comment.anchor.target.type === "pullRequest" &&
-            comment.anchor.target.number === plan.pullRequest,
-        )
-        .map((comment) => comment.id);
-      const revised = reviseReviewGuide(stored, plan.edits, {
+      const { key, guide: expected } = match;
+      const additions = new Map<number, { notes: number; questions: number }>();
+      for (const edit of edits) {
+        const count = additions.get(edit.stop) ?? { notes: 0, questions: 0 };
+        count.notes += edit.notes?.length ?? 0;
+        count.questions += edit.questions?.length ?? 0;
+        if (count.notes > GUIDE_EDIT_ADDITIONS_MAX || count.questions > GUIDE_EDIT_ADDITIONS_MAX) {
+          return yield* new CommentServiceError({
+            reason: "The rebuild added too many notes or questions to a guide stop.",
+          });
+        }
+        additions.set(edit.stop, count);
+      }
+      const revised = reviseReviewGuide(expected, edits, {
         revisedAt,
-        threadId: owner,
-        comments,
+        threadId: owner.id,
+        comments: output.absorbed,
       });
       if ("missingStops" in revised) {
-        results.push({
-          pullRequest: plan.pullRequest,
-          revised: false,
-          reason: "A stop it named is gone.",
+        return yield* new CommentServiceError({
+          reason: "The rebuild named a guide stop that does not exist.",
         });
-        continue;
       }
-      const written = yield* guides.put(plan.key, revised).pipe(
-        Effect.as(true),
+      guideRevisions.push({ ...key, expected, revised });
+    }
+    yield* orchestrator.dispatch({
+      type: "comment-base.rebuild.complete",
+      commandId: CommandId.make(yield* newId(`server:comment-rebuild-complete:${owner.id}`)),
+      threadId: owner.id,
+      baseId: base.id,
+      attempt: base.attempts,
+      absorbed: output.absorbed,
+      digest: output.digest,
+      guideRevisions,
+    });
+  });
+
+  const rebuild: CommentService["Service"]["rebuild"] = Effect.fn("CommentService.rebuild")(
+    function* (input) {
+      const claimed = yield* checksLock.withPermits(1)(claimRebuild(input));
+      if (claimed === undefined) return;
+      const work = Effect.gen(function* () {
+        let active = claimed;
+        while (true) {
+          const success = yield* runRebuild(active).pipe(
+            Effect.as(true),
+            Effect.catchCause((cause) =>
+              Cause.hasInterruptsOnly(cause)
+                ? Effect.interrupt
+                : Effect.gen(function* () {
+                    const error = Option.getOrUndefined(Cause.findErrorOption(cause));
+                    yield* settleRebuild(
+                      active.base,
+                      isCommentServiceError(error) ? error.reason : "The rebuild could not finish.",
+                    );
+                  }).pipe(
+                    Effect.andThen(
+                      Effect.logWarning("comment rebuild failed", {
+                        threadId: active.base.threadId,
+                        baseId: active.base.id,
+                      }),
+                    ),
+                    Effect.as(false),
+                  ),
+            ),
+          );
+          if (!success && active.base.attempts >= REBUILD_ATTEMPTS) return;
+          if (!success) yield* Effect.sleep(REBUILD_RETRY_DELAY);
+          const next = yield* checksLock.withPermits(1)(
+            claimRebuild({
+              threadId: input.threadId,
+              requested: false,
+              ...(success ? {} : { retry: active.base }),
+            }),
+          );
+          if (next === undefined) return;
+          active = next;
+        }
+      }).pipe(
         Effect.catchCause((cause) =>
-          Effect.logWarning("comment rebuild could not revise a guide", { cause }).pipe(
-            Effect.as(false),
-          ),
+          Cause.hasInterruptsOnly(cause)
+            ? Effect.interrupt
+            : Effect.logWarning("comment rebuild could not start", { threadId: input.threadId }),
         ),
       );
-      results.push(
-        written
-          ? { pullRequest: plan.pullRequest, revised: true }
-          : {
-              pullRequest: plan.pullRequest,
-              revised: false,
-              reason: "The guide could not be saved.",
-            },
-      );
-    }
-    return { baseId: base.id, absorbed: base.absorbing.length, guides: results };
-  });
+      yield* forkInService(work);
+    },
+    (effect, input) =>
+      effect.pipe(
+        Effect.catchCause((cause) =>
+          Cause.hasInterruptsOnly(cause)
+            ? Effect.interrupt
+            : Effect.logWarning("comment rebuild could not start", { threadId: input.threadId }),
+        ),
+      ),
+  );
 
   const gitFailure = (reason: string) => () => new CommentServiceError({ reason });
 
@@ -1608,6 +1527,9 @@ const make = Effect.gen(function* () {
         ),
       ),
     );
+    yield* recoverRebuilds().pipe(
+      Effect.catch((cause) => Effect.logWarning("comment rebuild recovery failed", { cause })),
+    );
     yield* forkInService(recover);
   });
 
@@ -1618,7 +1540,6 @@ const make = Effect.gen(function* () {
     recordVerdict,
     read,
     rebuild,
-    completeRebuild,
     post,
     start,
   });

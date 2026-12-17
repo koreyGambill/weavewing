@@ -220,18 +220,6 @@ export const CommentAbsorbing = Schema.Struct({ commentId: CommentId, through: N
 export type CommentAbsorbing = typeof CommentAbsorbing.Type;
 
 /**
- * A pull request guide a rebuild was shown, so its edits apply only to the head they were
- * written against.
- */
-export const CommentBaseGuide = Schema.Struct({
-  host: TrimmedNonEmptyString,
-  repository: TrimmedNonEmptyString,
-  number: PositiveInt,
-  headSha: TrimmedNonEmptyString,
-});
-export type CommentBaseGuide = typeof CommentBaseGuide.Type;
-
-/**
  * What a rebuild learned from a set of comments. `B1` is the first rebuild; a thread with no
  * ready base has an empty digest. While `rebuilding`, `absorbing` is the frozen set the rebuild
  * must account for exactly.
@@ -242,11 +230,6 @@ export const CommentBase = Schema.Struct({
   status: Schema.Literals(["rebuilding", "ready", "failed"]),
   digest: Schema.String.check(Schema.isMaxLength(COMMENT_DIGEST_MAX_LENGTH)),
   absorbing: Schema.Array(CommentAbsorbing),
-  /** The hidden fork that runs the rebuild. */
-  forkThreadId: Schema.NullOr(ThreadId),
-  /** The fork message whose turn may complete the rebuild; only that turn's call counts. */
-  messageId: Schema.optionalKey(MessageId),
-  guides: Schema.Array(CommentBaseGuide),
   attempts: NonNegativeInt,
   reason: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(400))),
   createdAt: IsoDateTime,

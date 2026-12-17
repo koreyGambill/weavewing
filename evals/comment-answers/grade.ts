@@ -1,3 +1,5 @@
+import * as Option from "effect/Option";
+import type { CommentRebuildOutput } from "../../apps/server/src/comments/commentRebuildOutput.ts";
 import type { CheckCase, QuickCase, RebuildCase } from "./cases.ts";
 
 export interface Grade {
@@ -79,56 +81,42 @@ export function gradeCheck(entry: CheckCase, calls: ReadonlyArray<RecordedAnswer
   return { pass: true, reason: `${String(call.verdict)}${note === "" ? "" : " with a note"}` };
 }
 
-export interface RecordedRebuild {
-  readonly absorbed?: unknown;
-  readonly digest?: unknown;
-  readonly guideEdits?: unknown;
-}
-
-/**
- * Grades the accepted `comment_rebuild_complete` call: the one the stub took because its ids were
- * exact. Earlier refused calls are allowed; the agent may fix its list.
- */
+/** Grades the frozen IDs, digest and intended guide edits in the structured result. */
 export function gradeRebuild(
   entry: RebuildCase,
-  calls: ReadonlyArray<RecordedRebuild>,
+  output: Option.Option<typeof CommentRebuildOutput.Type>,
   expectedIds: ReadonlyArray<string>,
 ): Grade {
-  const exact = (call: RecordedRebuild) =>
-    Array.isArray(call.absorbed) &&
-    call.absorbed.length === expectedIds.length &&
-    expectedIds.every((id) => (call.absorbed as Array<unknown>).includes(id));
-  const accepted = calls.find(exact);
-  if (accepted === undefined)
+  if (Option.isNone(output)) return { pass: false, reason: "invalid structured output" };
+  const { absorbed, digest, guideEdits } = output.value;
+  if (
+    absorbed.length !== expectedIds.length ||
+    expectedIds.some((id) => !(absorbed as ReadonlyArray<string>).includes(id))
+  ) {
     return {
       pass: false,
-      reason:
-        calls.length === 0
-          ? "never called comment_rebuild_complete"
-          : `absorbed ${JSON.stringify(calls.at(-1)?.absorbed)}, expected ${expectedIds.join(", ")}`,
+      reason: `absorbed ${absorbed.join(", ")}, expected ${expectedIds.join(", ")}`,
     };
-  const digest = typeof accepted.digest === "string" ? accepted.digest.trim() : "";
-  if (digest === "" || digest.length > 6_000)
-    return { pass: false, reason: `digest of ${digest.length} chars` };
+  }
   const missing = entry.expect.digestMentions.filter(
     (pattern) => !new RegExp(pattern, "i").test(digest),
   );
   if (missing.length > 0) return { pass: false, reason: `digest misses ${missing.join(", ")}` };
-  const edits = Array.isArray(accepted.guideEdits)
-    ? accepted.guideEdits.filter(
-        (group: unknown) =>
-          typeof group === "object" &&
-          group !== null &&
-          Array.isArray((group as { edits?: unknown }).edits) &&
-          (group as { edits: Array<unknown> }).edits.length > 0,
-      )
-    : [];
+  if (entry.expect.digestOmits?.some((pattern) => new RegExp(pattern, "i").test(digest))) {
+    return { pass: false, reason: "digest included a note written after the frozen set" };
+  }
+  const edits = guideEdits.flatMap((group) =>
+    group.edits.map((edit) => ({ ...edit, pullRequest: group.pullRequest })),
+  );
+  if (edits.some((edit) => edit.pullRequest !== 412 || edit.stop !== 0)) {
+    return { pass: false, reason: "edited an unrelated guide or stop" };
+  }
   if (entry.expect.guideEdit === "required" && edits.length === 0)
     return { pass: false, reason: "left the contradicted guide unrevised" };
   if (entry.expect.guideEdit === "none" && edits.length > 0)
     return { pass: false, reason: "edited a guide it was not shown" };
   return {
     pass: true,
-    reason: `${calls.length} call(s), digest ${digest.length} chars${edits.length > 0 ? ", guide revised" : ""}`,
+    reason: `digest ${digest.length} chars${edits.length > 0 ? ", guide revised" : ""}`,
   };
 }

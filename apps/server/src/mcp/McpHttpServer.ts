@@ -118,7 +118,6 @@ import {
   CommentCheckToolkit,
   CommentPostToolkit,
   CommentReadToolkit,
-  CommentRebuildToolkit,
 } from "./toolkits/comments/tools.ts";
 import * as ReviewHandlers from "./toolkits/reviews/handlers.ts";
 import { ReviewToolkit } from "./toolkits/reviews/tools.ts";
@@ -1466,14 +1465,7 @@ const layerCommentToolkit = Layer.mergeAll(
     Layer.provide(commentToolsVisible((lineage) => lineage.comment !== undefined).layer),
   ),
   toolkitRegistration(CommentReadToolkit, CommentHandlers.layerRead).pipe(
-    Layer.provide(
-      commentToolsVisible(
-        (lineage) => lineage.comment !== undefined || lineage.commentBase !== undefined,
-      ).layer,
-    ),
-  ),
-  toolkitRegistration(CommentRebuildToolkit, CommentHandlers.layerRebuild).pipe(
-    Layer.provide(commentToolsVisible((lineage) => lineage.commentBase !== undefined).layer),
+    Layer.provide(commentToolsVisible((lineage) => lineage.comment !== undefined).layer),
   ),
   toolkitRegistration(CommentPostToolkit, CommentHandlers.layerPost).pipe(
     Layer.provide(commentToolsVisible(isListedThreadLineage).layer),

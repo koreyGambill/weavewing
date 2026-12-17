@@ -7429,7 +7429,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ...(command.title === undefined ? {} : { title: command.title }),
         ...(command.sideChat ? { sideChat: true } : {}),
         ...(command.comment === undefined ? {} : { comment: command.comment }),
-        ...(command.commentBase === undefined ? {} : { commentBase: command.commentBase }),
         forkHistoryPolicy: command.forkHistoryPolicy,
         ...(contextArchive === undefined
           ? {}
@@ -19122,6 +19121,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       Effect.filterOrFail(
         (planned) =>
           planned.events.length > 0 ||
+          (command.type === "comment-base.rebuild.retry" && planned.effects.length > 0) ||
           command.type === "thread.settle-delegates" ||
           command.type === "thread.delegate.settle" ||
           command.type === "thread.auto-settle" ||
@@ -19465,6 +19465,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 }).pipe(mapDispatchError(command)),
               ],
         effects: [...plan.effects, ...delegateDeliverySettlementEffects(plan.events)],
+        ...(command.type === "comment-base.rebuild.complete"
+          ? { commentGuideRevisions: command.guideRevisions }
+          : {}),
         ...(plan.cancelUnsettledEffects === undefined
           ? {}
           : { cancelUnsettledEffects: plan.cancelUnsettledEffects }),

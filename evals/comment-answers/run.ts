@@ -21,20 +21,21 @@ import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
 import { Tool } from "effect/ai";
 
-import { absorbedSetDifference } from "../../apps/server/src/comments/commentDecisions.ts";
+import { CommentRebuildOutput } from "../../apps/server/src/comments/commentRebuildOutput.ts";
+import { toJsonSchemaObject } from "@weave/provider-core/server/textGenerationUtils";
 import {
   COMMENT_ANSWERER_SYSTEM_PROMPT,
   anchorPassage,
   renderCheckTurn,
   renderConversationForAnswerer,
   renderQuickAnswerPrompt,
-  renderRebuildTurn,
+  COMMENT_REBUILD_SYSTEM_PROMPT,
+  renderRebuildPrompt,
 } from "../../apps/server/src/comments/commentPrompts.ts";
 import { advertisedJsonSchema } from "../../apps/server/src/mcp/advertisedJsonSchema.ts";
 import {
   CommentCheckToolkit,
   CommentReadToolkit,
-  CommentRebuildToolkit,
 } from "../../apps/server/src/mcp/toolkits/comments/tools.ts";
 import { ClaudeCliError, ISOLATION, runClaude, serveStubs } from "../shared/claude-cli.ts";
 import {
@@ -44,14 +45,7 @@ import {
   type QuickCase,
   type RebuildCase,
 } from "./cases.ts";
-import {
-  gradeCheck,
-  gradeQuick,
-  gradeRebuild,
-  type Grade,
-  type RecordedAnswer,
-  type RecordedRebuild,
-} from "./grade.ts";
+import { gradeCheck, gradeQuick, gradeRebuild, type Grade, type RecordedAnswer } from "./grade.ts";
 
 const { values } = NodeUtil.parseArgs({
   options: {
@@ -251,7 +245,6 @@ const advertised = (toolkit: { readonly tools: Readonly<Record<string, Tool.Any>
     alwaysLoad: true,
   }));
 const tools = [...advertised(CommentCheckToolkit), ...advertised(CommentReadToolkit)];
-const rebuildTools = [...advertised(CommentRebuildToolkit), ...advertised(CommentReadToolkit)];
 
 const SESSION_FILE_FOR_REBUILD = cases.flatMap((entry) =>
   entry.kind !== "rebuild" && entry.diff !== undefined ? [entry.diff.file] : [],
@@ -334,6 +327,25 @@ function rebuildFixture(entry: RebuildCase) {
       ...entries.filter((item) => item.commentId === comment.id).map((item) => item.ordinal),
     ),
   }));
+  entry.comments.forEach((item, index) => {
+    if (item.lateNote === undefined) return;
+    const comment = comments[index]!;
+    const note = { text: item.lateNote, updatedAt: at };
+    comments[index] = { ...comment, note };
+    entries.push({
+      commentId: comment.id,
+      threadId,
+      ordinal: absorbing[index]!.through + 1,
+      kind: "note",
+      author: { kind: "check", threadId },
+      answers: 0,
+      depth: "short",
+      status: "complete",
+      text: note.text,
+      createdAt: at,
+      updatedAt: at,
+    });
+  });
   const guides =
     entry.guide === null
       ? []
@@ -356,9 +368,9 @@ function rebuildFixture(entry: RebuildCase) {
             },
           },
         ];
-  const prompt = renderRebuildTurn({
+  const prompt = renderRebuildPrompt({
     baseId: "B1",
-    digest: "",
+    digest: entry.priorDigest ?? "",
     comments,
     entries,
     absorbing,
@@ -367,66 +379,37 @@ function rebuildFixture(entry: RebuildCase) {
   return { prompt, ids: absorbing.map((item) => item.commentId) };
 }
 
+const rebuildOutputSchemaJson = JSON.stringify(toJsonSchemaObject(CommentRebuildOutput));
+
 const runRebuild = Effect.fn("commentAnswers.rebuild")(function* (entry: RebuildCase) {
   const { prompt, ids } = rebuildFixture(entry);
   const cwd = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "comment-answers-rebuild-"));
-  NodeFS.mkdirSync(NodePath.join(cwd, "src"), { recursive: true });
-  NodeFS.writeFileSync(NodePath.join(cwd, "src/session.ts"), SESSION_FILE_FOR_REBUILD);
-  const calls: Array<RecordedRebuild> = [];
-  const stubs = yield* Effect.acquireRelease(
-    Effect.promise(() =>
-      serveStubs({
-        weave: {
-          tools: rebuildTools,
-          call: async (name, input) => {
-            if (name !== "comment_rebuild_complete")
-              return { text: JSON.stringify({ comments: [] }), isError: false };
-            const call = input as RecordedRebuild;
-            calls.push(call);
-            // Refuses an inexact set the way the service does, so the agent can fix its list.
-            const given = Array.isArray(call.absorbed) ? (call.absorbed as Array<CommentId>) : [];
-            const { missing, extra } = absorbedSetDifference(
-              ids.map((commentId) => ({ commentId, through: 0 })),
-              given,
-            );
-            return missing.length === 0 && extra.length === 0
-              ? {
-                  text: JSON.stringify({ baseId: "B1", absorbed: ids.length, guides: [] }),
-                  isError: false,
-                }
-              : {
-                  text: `absorbed must list exactly the ${ids.length} comments in this rebuild.${missing.length > 0 ? ` Missing: ${missing.join(", ")}.` : ""}${extra.length > 0 ? ` Not in this rebuild: ${extra.join(", ")}.` : ""}`,
-                  isError: true,
-                };
-          },
-        },
-      }),
-    ),
-    (served) => Effect.sync(served.close),
-  );
   const run = yield* runClaude(
     [
-      "--input-format",
-      "stream-json",
       "--output-format",
-      "stream-json",
-      "--verbose",
+      "json",
       "--model",
       values["check-model"],
-      "--max-turns",
-      "15",
+      "--system-prompt",
+      COMMENT_REBUILD_SYSTEM_PROMPT,
+      "--json-schema",
+      rebuildOutputSchemaJson,
       "--tools",
-      "Read,Grep,Glob",
-      "--allowedTools",
-      "mcp__weave Read Grep Glob",
-      "--mcp-config",
-      stubs.mcpConfig,
+      "",
+      "--disallowedTools",
+      "mcp__*",
+      "--permission-mode",
+      "dontAsk",
+      "--settings",
+      '{"disableAllHooks":true}',
       ...ISOLATION,
     ],
-    { cwd, stdin: userInput(prompt) },
+    { cwd, stdin: prompt },
   ).pipe(Effect.ensuring(Effect.sync(() => NodeFS.rmSync(cwd, { recursive: true, force: true }))));
-  const { text, costUsd } = resultOf(run.lines);
-  return { calls, text, costUsd, ...gradeRebuild(entry, calls, ids) };
+  const result = run.lines.at(-1);
+  const output = Schema.decodeUnknownOption(CommentRebuildOutput)(result?.structured_output);
+  const costUsd = typeof result?.total_cost_usd === "number" ? result.total_cost_usd : 0;
+  return { output: result?.structured_output, costUsd, ...gradeRebuild(entry, output, ids) };
 }, Effect.scoped);
 
 const runCheck = Effect.fn("commentAnswers.check")(function* (entry: CheckCase) {

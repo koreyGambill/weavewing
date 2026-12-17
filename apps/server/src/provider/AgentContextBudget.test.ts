@@ -178,7 +178,6 @@ it.effect(
         ["decision_record", { "anthropic/alwaysLoad": true }],
         ["answer_give", { "anthropic/alwaysLoad": true }],
         ["comment_answer", { "anthropic/alwaysLoad": true }],
-        ["comment_rebuild_complete", { "anthropic/alwaysLoad": true }],
         ["guide", { "anthropic/alwaysLoad": true }],
         ["context_rewind", { "anthropic/alwaysLoad": true }],
         ["enable_mcp_server", { "anthropic/alwaysLoad": true }],

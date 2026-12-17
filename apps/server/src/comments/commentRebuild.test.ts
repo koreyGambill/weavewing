@@ -2,7 +2,6 @@ import {
   CommandId,
   CommentBaseId,
   CommentId,
-  MessageId,
   ProjectId,
   RunId,
   ThreadId,
@@ -25,7 +24,7 @@ import {
   nextRebuildBaseId,
   rebuildCandidates,
 } from "./commentDecisions.ts";
-import { assembleCommentLedger, renderRebuildTurn } from "./commentPrompts.ts";
+import { assembleCommentLedger, renderRebuildPrompt } from "./commentPrompts.ts";
 
 const threadId = ThreadId.make("thread-owner");
 const now = "2026-12-16T00:00:00.000Z";
@@ -104,19 +103,13 @@ function ask(state: ThreadComments, line: number): { state: ThreadComments; id: 
   return { state: next, id: next.comments.at(-1)!.id };
 }
 
-const fork = (attempt: number) => ThreadId.make(`thread-rebuild-${attempt}`);
-const turn = (attempt: number) => MessageId.make(`message-rebuild-${attempt}`);
-
-function startRebuild(state: ThreadComments, attempt: number, minimum = 8) {
+function startRebuild(state: ThreadComments, minimum = 8) {
   return decide(
     {
       type: "comment-base.rebuild.start",
       commandId: commandId(),
       threadId,
       baseId: nextRebuildBaseId(state.bases ?? []),
-      forkThreadId: fork(attempt),
-      messageId: turn(attempt),
-      guides: [],
       minimum,
       overBudget: false,
     },
@@ -131,8 +124,8 @@ const complete = (state: ThreadComments, attempt: number, absorbed: ReadonlyArra
       commandId: commandId(),
       threadId,
       baseId: state.bases!.find((base) => base.status === "rebuilding")!.id,
-      forkThreadId: fork(attempt),
-      messageId: turn(attempt),
+      attempt,
+      guideRevisions: [],
       absorbed,
       digest: `digest ${attempt}`,
     },
@@ -175,8 +168,8 @@ describe("comment rebuilds", () => {
     }
     // C9's quick answer is still streaming and its check queued, so it waits.
     expect(rebuildCandidates(state).map((item) => item.commentId)).toEqual(ids.slice(0, 8));
-    expect(isCommentDecisionError(startRebuild(state, 1))).toBe(false);
-    state = apply(state, accepted(startRebuild(state, 1)));
+    expect(isCommentDecisionError(startRebuild(state))).toBe(false);
+    state = apply(state, accepted(startRebuild(state)));
     const frozen = rebuildingBase(state)!;
     expect(frozen.absorbing.map((item) => item.commentId)).toEqual(ids.slice(0, 8));
 
@@ -194,11 +187,12 @@ describe("comment rebuilds", () => {
     state = settle(late.state, late.id);
     state = settle(state, ids[8]!);
     // A second rebuild cannot start while one runs.
-    expect(accepted(startRebuild(state, 2, 1)).bases).toBeUndefined();
+    expect(accepted(startRebuild(state, 1)).bases).toBeUndefined();
 
+    expect(isCommentDecisionError(complete(state, 1, [...ids.slice(0, 8), ids[0]!]))).toBe(true);
     const wrong = complete(state, 1, [...ids.slice(0, 7), ids[8]!]);
     expect(isCommentDecisionError(wrong) ? wrong.reason : "").toBe(
-      `absorbed must list exactly the 8 comments in this rebuild. Missing: ${ids[7]}. Not in this rebuild: ${ids[8]}.`,
+      `absorbed must list each of the 8 comments in this rebuild once. Missing: ${ids[7]}. Not in this rebuild: ${ids[8]}.`,
     );
     state = apply(state, accepted(complete(state, 1, ids.slice(0, 8))));
     expect(state.bases).toMatchObject([{ id: "B1", status: "ready", digest: "digest 1" }]);
@@ -210,9 +204,9 @@ describe("comment rebuilds", () => {
       { commentId: ids[8], through: 1 },
       { commentId: late.id, through: 1 },
     ]);
-    state = apply(state, accepted(startRebuild(state, 2, 1)));
+    state = apply(state, accepted(startRebuild(state, 1)));
     expect(rebuildingBase(state)?.id).toBe("B2");
-    state = apply(state, accepted(complete(state, 2, [ids[1]!, ids[8]!, late.id])));
+    state = apply(state, accepted(complete(state, 1, [ids[1]!, ids[8]!, late.id])));
     expectNothingLost(state);
     expect(state.comments.find((comment) => comment.id === ids[1])?.absorbed).toEqual({
       baseId: "B2",
@@ -222,13 +216,53 @@ describe("comment rebuilds", () => {
     expect(rebuildCandidates(state)).toEqual([]);
   });
 
-  it("refuse a completion from any turn but the claimed one", () => {
+  it("keeps late notes in the next ledger and omits absorbed notes beside later replies", () => {
+    const asked = ask({ comments: [], entries: [] }, 1);
+    let state = settle(asked.state, asked.id);
+    state = apply(state, accepted(startRebuild(state, 1)));
+    const base = rebuildingBase(state)!;
+    const note = { text: "A note added after the rebuild started.", updatedAt: base.updatedAt };
+    state = upsertThreadComment(state, { ...state.comments[0]!, note });
+    state = upsertThreadCommentEntry(state, {
+      ...state.entries[0]!,
+      ordinal: 2,
+      kind: "note",
+      author: { kind: "check", threadId },
+      text: note.text,
+    });
+    expect(
+      renderRebuildPrompt({
+        baseId: base.id,
+        digest: "",
+        comments: state.comments,
+        entries: state.entries,
+        absorbing: base.absorbing,
+        guides: [],
+      }),
+    ).not.toContain(note.text);
+
+    state = apply(state, accepted(complete(state, 1, [asked.id])));
+    expectNothingLost(state);
+    state = apply(state, accepted(startRebuild(state, 1)));
+    state = apply(state, accepted(complete(state, 1, [asked.id])));
+    state = run(state, {
+      type: "comment.reply",
+      commandId: commandId(),
+      threadId,
+      commentId: asked.id,
+      text: "A later reply on the same comment.",
+      depth: "short",
+    });
+    expectNothingLost(state);
+  });
+
+  it("refuse completion from a stale attempt", () => {
     let state: ThreadComments = { comments: [], entries: [] };
     for (let line = 1; line <= 5; line++) {
       const asked = ask(state, line);
       state = settle(asked.state, asked.id);
     }
-    state = apply(state, accepted(startRebuild(state, 1, 5)));
+    state = apply(state, accepted(startRebuild(state, 5)));
     const ids = state.comments.map((comment) => comment.id);
     const stale = decide(
       {
@@ -236,8 +270,8 @@ describe("comment rebuilds", () => {
         commandId: commandId(),
         threadId,
         baseId: CommentBaseId.make("B1"),
-        forkThreadId: fork(1),
-        messageId: MessageId.make("an earlier turn"),
+        attempt: 0,
+        guideRevisions: [],
         absorbed: ids,
         digest: "late",
       },
@@ -247,14 +281,14 @@ describe("comment rebuilds", () => {
     expect(isCommentDecisionError(complete(state, 1, ids))).toBe(false);
   });
 
-  it("fail an attempt whose turn ended, then retry the same base with what is ready then", () => {
+  it("retry a failed base with the same frozen entries", () => {
     let state: ThreadComments = { comments: [], entries: [] };
     for (let line = 1; line <= 5; line++) {
       const asked = ask(state, line);
       state = settle(asked.state, asked.id);
     }
-    state = apply(state, accepted(startRebuild(state, 1, 5)));
-    // A settle naming another turn changes nothing.
+    state = apply(state, accepted(startRebuild(state, 5)));
+    // A settle naming another attempt changes nothing.
     expect(
       accepted(
         decide(
@@ -263,7 +297,7 @@ describe("comment rebuilds", () => {
             commandId: commandId(),
             threadId,
             baseId: CommentBaseId.make("B1"),
-            messageId: turn(9),
+            attempt: 9,
             reason: "ended",
           },
           state,
@@ -275,7 +309,7 @@ describe("comment rebuilds", () => {
       commandId: commandId(),
       threadId,
       baseId: CommentBaseId.make("B1"),
-      messageId: turn(1),
+      attempt: 1,
       reason: "The rebuild ended without recording its digest.",
     });
     expect(state.bases).toMatchObject([{ id: "B1", status: "failed", attempts: 1 }]);
@@ -286,16 +320,16 @@ describe("comment rebuilds", () => {
     ).toEqual([{ type: "comment-base.rebuild" }]);
     const late = ask(state, 6);
     state = settle(late.state, late.id);
-    state = apply(state, accepted(startRebuild(state, 2, 1)));
+    state = apply(state, accepted(startRebuild(state, 1)));
     expect(state.bases).toMatchObject([{ id: "B1", status: "rebuilding", attempts: 2 }]);
-    expect(rebuildingBase(state)?.absorbing).toHaveLength(6);
+    expect(rebuildingBase(state)?.absorbing).toHaveLength(5);
   });
 
   it("wait for the threshold unless the ledger is over budget", () => {
     let state: ThreadComments = { comments: [], entries: [] };
     const asked = ask(state, 1);
     state = settle(asked.state, asked.id);
-    expect(accepted(startRebuild(state, 1, 8)).bases).toBeUndefined();
+    expect(accepted(startRebuild(state)).bases).toBeUndefined();
     const overBudget = accepted(
       decide(
         {
@@ -303,9 +337,6 @@ describe("comment rebuilds", () => {
           commandId: commandId(),
           threadId,
           baseId: CommentBaseId.make("B1"),
-          forkThreadId: fork(1),
-          messageId: turn(1),
-          guides: [],
           minimum: 8,
           overBudget: true,
         },
@@ -321,8 +352,8 @@ describe("comment rebuilds", () => {
       const asked = ask(state, line);
       state = settle(asked.state, asked.id);
     }
-    state = apply(state, accepted(startRebuild(state, 1, 5)));
-    const prompt = renderRebuildTurn({
+    state = apply(state, accepted(startRebuild(state, 5)));
+    const prompt = renderRebuildPrompt({
       baseId: "B1",
       digest: "",
       comments: state.comments,
@@ -331,7 +362,6 @@ describe("comment rebuilds", () => {
       guides: [],
     });
     for (const comment of state.comments) expect(prompt).toContain(`(${comment.id},`);
-    expect(prompt).toContain("absorbed` listing exactly these ids: C1, C2, C3, C4, C5");
     state = apply(
       state,
       accepted(

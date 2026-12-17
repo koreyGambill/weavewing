@@ -4,12 +4,7 @@ import * as Effect from "effect/Effect";
 import * as CommentService from "../../../comments/CommentService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
-import {
-  CommentCheckToolkit,
-  CommentPostToolkit,
-  CommentReadToolkit,
-  CommentRebuildToolkit,
-} from "./tools.ts";
+import { CommentCheckToolkit, CommentPostToolkit, CommentReadToolkit } from "./tools.ts";
 
 const toFailure = (error: CommentService.CommentServiceError) =>
   new OrchestratorMcpFailure({ code: "invalid_request", message: error.reason });
@@ -63,24 +58,6 @@ export const layerRead = McpToolAccess.toLayer(CommentReadToolkit, {
           })),
         })),
       };
-    }),
-  ),
-});
-
-export const layerRebuild = McpToolAccess.toLayer(CommentRebuildToolkit, {
-  comment_rebuild_complete: McpToolAccess.actsAsCaller(({ absorbed, digest, guideEdits }) =>
-    Effect.gen(function* () {
-      const caller = yield* McpInvocationContext.McpInvocationContext;
-      const scope = yield* McpInvocationContext.requireThreadScope(caller, "Comment rebuilds");
-      const comments = yield* CommentService.CommentService;
-      return yield* comments
-        .completeRebuild({
-          callerThreadId: scope.thread.threadId,
-          absorbed,
-          digest,
-          guideEdits: guideEdits ?? [],
-        })
-        .pipe(Effect.mapError(toFailure));
     }),
   ),
 });

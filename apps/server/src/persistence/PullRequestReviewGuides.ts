@@ -7,7 +7,11 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as SqlSchema from "effect/sql/SqlSchema";
 
-import { PullRequestReviewGuide, ThreadPullRequestKey } from "@weave/contracts";
+import {
+  PullRequestReviewGuide,
+  ThreadPullRequestKey,
+  type OrchestrationV2InternalCommand,
+} from "@weave/contracts";
 
 import {
   PersistenceDecodeError,
@@ -35,6 +39,30 @@ export class PullRequestReviewGuideRepository extends Context.Service<
   }
 >()("weave/persistence/PullRequestReviewGuides/PullRequestReviewGuideRepository") {}
 
+const encodeGuide = Schema.encodeEffect(Schema.fromJsonString(PullRequestReviewGuide));
+
+type GuideRevision = Extract<
+  OrchestrationV2InternalCommand,
+  { readonly type: "comment-base.rebuild.complete" }
+>["guideRevisions"][number];
+
+/** Writes a revision only while the guide is still the version used to generate it. */
+export const replaceCurrentReviewGuide = Effect.fn(
+  "PullRequestReviewGuideRepository.replaceCurrent",
+)(function* ({ host, repository, number, expected, revised }: GuideRevision) {
+  const sql = yield* SqlClient.SqlClient;
+  const before = yield* encodeGuide(expected);
+  const after = yield* encodeGuide(revised);
+  const rows = yield* sql`
+      UPDATE pull_request_review_guides
+      SET guide_json = ${after}
+      WHERE host = ${host} AND repository = ${repository} AND number = ${number}
+        AND guide_json = ${before}
+      RETURNING number
+    `;
+  return rows.length === 1;
+});
+
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
 
@@ -48,7 +76,6 @@ const make = Effect.gen(function* () {
         WHERE host = ${host} AND repository = ${repository} AND number = ${number}
       `,
   });
-  const encodeGuide = Schema.encodeEffect(Schema.fromJsonString(PullRequestReviewGuide));
 
   return PullRequestReviewGuideRepository.of({
     get: Effect.fn("PullRequestReviewGuideRepository.get")(function (key) {

@@ -1,9 +1,9 @@
+import { PullRequestReviewGuide } from "./pullRequestReviewGuide.ts";
 import { SideChatAnchor } from "./assistantCitations.ts";
 import {
   Comment,
   CommentAnchor,
   CommentBase,
-  CommentBaseGuide,
   CommentBaseId,
   CommentCheckState,
   CommentEntry,
@@ -276,7 +276,7 @@ export const OrchestrationV2AppThreadLineage = Schema.Struct({
   comment: Schema.optionalKey(Schema.Struct({ commentId: CommentId })),
   /** A hidden, tool-less session that gives comments their quick answers. */
   commentAnswerer: Schema.optionalKey(Schema.Literal(true)),
-  /** A hidden fork that folds a thread's comments into a new base. */
+  /** Preserved for hiding rebuild forks saved by older servers. */
   commentBase: Schema.optionalKey(Schema.Struct({ baseId: CommentBaseId })),
 });
 export type OrchestrationV2AppThreadLineage = typeof OrchestrationV2AppThreadLineage.Type;
@@ -4317,7 +4317,6 @@ export const OrchestrationV2Command = Schema.Union([
     /** Only the server sets this, for the hidden fork that checks a comment. */
     comment: Schema.optionalKey(Schema.Struct({ commentId: CommentId })),
     /** Only the server sets this, for the hidden fork that rebuilds a thread's comment base. */
-    commentBase: Schema.optionalKey(Schema.Struct({ baseId: CommentBaseId })),
     forkHistoryPolicy: Schema.optionalKey(OrchestrationV2ForkHistoryPolicy),
     /**
      * Server only: the summary the agent wrote, in `runId`, of the turns a `rewind_to_reply`
@@ -4414,7 +4413,7 @@ export const OrchestrationV2Command = Schema.Union([
     anchor: CommentAnchor,
     text: CommentText,
   }),
-  /** Starts a rebuild that failed, absorbing the comments that are ready now. */
+  /** Retries the frozen set of a failed rebuild. */
   Schema.Struct({
     type: Schema.Literal("comment-base.rebuild.retry"),
     commandId: CommandId,
@@ -4455,42 +4454,42 @@ const OrchestrationV2InternalCommand = Schema.Union([
     /** The posting turn; a run posts at most `COMMENT_POSTS_PER_RUN_LIMIT` comments. */
     runId: RunId,
   }),
-  /**
-   * Claims a rebuild for one fork turn and freezes the comments it absorbs, before the fork is
-   * made and the turn is sent.
-   */
+  /** Freezes the comments a rebuild will absorb before starting generation. */
   Schema.Struct({
     type: Schema.Literal("comment-base.rebuild.start"),
     commandId: CommandId,
     threadId: ThreadId,
     baseId: CommentBaseId,
-    forkThreadId: ThreadId,
-    messageId: MessageId,
-    guides: Schema.Array(CommentBaseGuide),
-    /** Starts only past this many ready comments, unless the ledger is over budget. */
     minimum: NonNegativeInt,
-    /** The ledger is over budget, so any ready comment is worth absorbing. */
     overBudget: Schema.Boolean,
   }),
-  /** The claimed rebuild turn ended without completing. */
+  /** Marks an interrupted or failed generation as retryable. */
   Schema.Struct({
     type: Schema.Literal("comment-base.rebuild.settle"),
     commandId: CommandId,
     threadId: ThreadId,
     baseId: CommentBaseId,
-    messageId: MessageId,
+    attempt: NonNegativeInt,
     reason: Schema.String.check(Schema.isMaxLength(400)),
   }),
-  /** The rebuild's digest, recorded through `comment_rebuild_complete`. */
+  /** Commits the digest, absorbed entries and conditional guide revisions together. */
   Schema.Struct({
     type: Schema.Literal("comment-base.rebuild.complete"),
     commandId: CommandId,
     threadId: ThreadId,
     baseId: CommentBaseId,
-    forkThreadId: ThreadId,
-    messageId: MessageId,
+    attempt: NonNegativeInt,
     absorbed: Schema.Array(CommentId),
     digest: TrimmedNonEmptyString.check(Schema.isMaxLength(COMMENT_DIGEST_MAX_LENGTH)),
+    guideRevisions: Schema.Array(
+      Schema.Struct({
+        host: TrimmedNonEmptyString,
+        repository: TrimmedNonEmptyString,
+        number: PositiveInt,
+        expected: PullRequestReviewGuide,
+        revised: PullRequestReviewGuide,
+      }),
+    ),
   }),
   /** Writes an answer entry the quick tier streams or the check records. */
   Schema.Struct({

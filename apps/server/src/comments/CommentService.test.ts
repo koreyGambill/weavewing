@@ -100,7 +100,6 @@ const withService = <A, E>(
   input: {
     readonly runs: ReadonlyArray<Run>;
     readonly recoverFork?: boolean;
-    /** The rebuild the fork runs, when the fork is a rebuild rather than a check. */
     readonly base?: CommentBase;
     readonly git?: object;
     readonly identities?: object;
@@ -112,6 +111,7 @@ const withService = <A, E>(
   test: (harness: {
     readonly service: Comments.CommentService["Service"];
     readonly check: () => Comment["check"];
+    readonly base: () => CommentBase | undefined;
     readonly dispatched: Array<CommentCommand>;
     /** The fiber running restart recovery, once it has read the claimed checks. */
     readonly recovery: Deferred.Deferred<Fiber.Fiber<unknown>>;
@@ -150,16 +150,19 @@ const withService = <A, E>(
                   : decision.bases,
             };
             return Effect.succeed({
-              storedEvents: decision.comments.map((payload) => ({
-                event: { type: "comment.updated", payload },
-              })),
+              storedEvents: [
+                ...decision.comments.map((payload) => ({
+                  event: { type: "comment.updated", payload },
+                })),
+                ...(decision.bases ?? []).map((payload) => ({
+                  event: { type: "comment-base.updated", payload },
+                })),
+              ],
             });
           }),
       } as never),
       Layer.succeed(ProjectionStoreV2, {
         getCommentByForkThread: () => Effect.sync(() => state.comments[0] ?? null),
-        getCommentBaseByForkThread: () =>
-          Effect.sync(() => state.bases?.find((base) => base.forkThreadId === forkId) ?? null),
         getThreadComments: () => Effect.sync(() => state),
         getRunningTurnContext: () =>
           Effect.succeed({
@@ -179,15 +182,17 @@ const withService = <A, E>(
       } as never),
       Layer.succeed(ProviderInstanceRegistry, { listInstances: Effect.succeed([]) } as never),
       Layer.succeed(SqlClient.SqlClient, ((strings: TemplateStringsArray) =>
-        strings.join("").includes("$.check.forkThreadId")
-          ? Effect.withFiber((fiber) =>
-              Deferred.succeed(recovery, fiber as Fiber.Fiber<unknown>).pipe(
-                Effect.as(input.recoverFork === true ? [{ fork_thread_id: forkId }] : []),
-              ),
-            )
-          : strings.join("").includes("COUNT(*)") && input.todayCount !== undefined
-            ? Effect.succeed([{ count: input.todayCount }])
-            : Effect.succeed([])) as never),
+        strings.join("").includes("DISTINCT thread_id") && input.base !== undefined
+          ? Effect.succeed([{ thread_id: ownerId }])
+          : strings.join("").includes("$.check.forkThreadId")
+            ? Effect.withFiber((fiber) =>
+                Deferred.succeed(recovery, fiber as Fiber.Fiber<unknown>).pipe(
+                  Effect.as(input.recoverFork === true ? [{ fork_thread_id: forkId }] : []),
+                ),
+              )
+            : strings.join("").includes("COUNT(*)") && input.todayCount !== undefined
+              ? Effect.succeed([{ count: input.todayCount }])
+              : Effect.succeed([])) as never),
       SecureRandom.layerWebCrypto,
       Layer.succeed(ProjectStoreV2, {} as never),
       Layer.succeed(RepositoryIdentityResolver, (input.identities ?? {}) as never),
@@ -199,6 +204,7 @@ const withService = <A, E>(
     return yield* test({
       service,
       check: () => state.comments[0]!.check,
+      base: () => state.bases?.[0],
       dispatched,
       recovery,
     });
@@ -278,66 +284,22 @@ const rebuilding = {
   status: "rebuilding",
   digest: "",
   absorbing: [{ commentId: CommentId.make("C1"), through: 0 }],
-  forkThreadId: forkId,
-  messageId: claimedTurn,
-  guides: [],
   attempts: 1,
   createdAt: now,
   updatedAt: now,
 } as unknown as CommentBase;
 
-it.effect("records a rebuild only from the turn that claimed it", () =>
-  withService(
-    {
-      runs: [{ userMessageId: MessageId.make("another turn"), status: "running" }],
-      base: rebuilding,
-    },
-    ({ service, dispatched }) =>
-      Effect.gen(function* () {
-        const refused = yield* service
-          .completeRebuild({
-            callerThreadId: forkId,
-            absorbed: [CommentId.make("C1")],
-            digest: "C1 established the refresh is single-flight.",
-            guideEdits: [],
-          })
-          .pipe(Effect.flip);
-        assert.include(refused.reason, "not running rebuild B1");
-        assert.isFalse(
-          dispatched.some((command) => command.type === "comment-base.rebuild.complete"),
-        );
-      }),
-  ),
-);
-
-it.effect("names missing and extra ids before recording anything", () =>
-  withService(
-    { runs: [{ userMessageId: claimedTurn, status: "running" }], base: rebuilding },
-    ({ service, dispatched }) =>
-      Effect.gen(function* () {
-        const refused = yield* service
-          .completeRebuild({
-            callerThreadId: forkId,
-            absorbed: [CommentId.make("C2")],
-            digest: "x",
-            guideEdits: [],
-          })
-          .pipe(Effect.flip);
-        assert.strictEqual(
-          refused.reason,
-          "absorbed must list exactly the 1 comments in this rebuild. Missing: C1. Not in this rebuild: C2.",
-        );
-        const done = yield* service.completeRebuild({
-          callerThreadId: forkId,
-          absorbed: [CommentId.make("C1")],
-          digest: "C1 established the refresh is single-flight.",
-          guideEdits: [],
-        });
-        assert.deepStrictEqual(done, { baseId: "B1", absorbed: 1, guides: [] });
-        assert.isTrue(
-          dispatched.some((command) => command.type === "comment-base.rebuild.complete"),
-        );
-      }),
+it.effect("marks an unfinished rebuild failed on startup without consuming any entries", () =>
+  withService({ runs: [], base: rebuilding }, ({ service, base, dispatched }) =>
+    Effect.gen(function* () {
+      yield* service.start();
+      assert.equal(base()?.status, "failed");
+      assert.include(base()?.reason, "restarted");
+      assert.deepEqual(base()?.absorbing, rebuilding.absorbing);
+      assert.isFalse(
+        dispatched.some((command) => command.type === "comment-base.rebuild.complete"),
+      );
+    }),
   ),
 );
 
