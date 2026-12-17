@@ -155,7 +155,7 @@ describe("publishTailcatIosBuild", () => {
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
-  it.effect("replaces an entry stamped for another build", () =>
+  it.effect("fails without touching an entry stamped for another build", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
@@ -164,9 +164,9 @@ describe("publishTailcatIosBuild", () => {
       const staging = path.join(root, "entry.partial-3");
       yield* writeBuild(entry, "stale", "other-stamp");
       yield* writeBuild(staging, "fresh");
-      yield* publishTailcatIosBuild(staging, entry, "stamp");
-      expect(yield* fs.readFileString(path.join(entry, "marker"))).toBe("fresh");
-      expect((yield* fs.readFileString(path.join(entry, "VERSION"))).trim()).toBe("stamp");
+      const error = yield* publishTailcatIosBuild(staging, entry, "stamp").pipe(Effect.flip);
+      assert.include(error.message, `Delete ${entry}`);
+      expect(yield* fs.readFileString(path.join(entry, "marker"))).toBe("stale");
       expect(yield* fs.exists(staging)).toBe(false);
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
