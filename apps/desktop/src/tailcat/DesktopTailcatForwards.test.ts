@@ -42,6 +42,19 @@ const isAlive = (pid: number) => {
   }
 };
 
+const makeRenderer = (id: number) =>
+  Object.assign(new NodeEvents.EventEmitter(), { id, isDestroyed: () => false });
+
+const windowShowing = (webContents: ReturnType<typeof makeRenderer>) =>
+  Layer.mock(ElectronWindow.ElectronWindow, {
+    currentMainOrFirst: Effect.succeedSome({ webContents } as never),
+  });
+
+const currentDocumentOf = (renderer: { readonly id: number }) => ({
+  id: renderer.id,
+  isCurrentDocument: () => true,
+});
+
 describe("DesktopTailcatForwards", () => {
   it.live("runs a forward until it is closed, and closes the rest with the app", () =>
     Effect.gen(function* () {
@@ -52,15 +65,14 @@ describe("DesktopTailcatForwards", () => {
       yield* fs.writeFileString(binary, FAKE_TAILCAT);
       yield* fs.chmod(binary, 0o755);
       const appScope = yield* Scope.make();
+      const renderer = makeRenderer(1);
       const forwards = yield* DesktopTailcatForwards.make(binary).pipe(
         Scope.provide(appScope),
-        Effect.provide(
-          Layer.mock(ElectronWindow.ElectronWindow, { currentMainOrFirst: Effect.succeedNone }),
-        ),
+        Effect.provide(windowShowing(renderer)),
       );
 
-      const first = yield* forwards.open("tcFirst", 1);
-      const second = yield* forwards.open("tcSecond", 1);
+      const first = yield* forwards.open("tcFirst", currentDocumentOf(renderer));
+      const second = yield* forwards.open("tcSecond", currentDocumentOf(renderer));
       expect(first).toMatchObject({ type: "opened", httpBaseUrl: "http://127.0.0.1:5555/" });
       const pids = (yield* fs.readFileString(path.join(dir, "forwards.log")))
         .trim()
@@ -84,12 +96,11 @@ describe("DesktopTailcatForwards", () => {
 
   it.live("reports a missing tailcat as not installed", () =>
     Effect.gen(function* () {
+      const renderer = makeRenderer(1);
       const forwards = yield* DesktopTailcatForwards.make("/nonexistent/tailcat").pipe(
-        Effect.provide(
-          Layer.mock(ElectronWindow.ElectronWindow, { currentMainOrFirst: Effect.succeedNone }),
-        ),
+        Effect.provide(windowShowing(renderer)),
       );
-      expect(yield* forwards.open("tcAddress", 1)).toEqual({
+      expect(yield* forwards.open("tcAddress", currentDocumentOf(renderer))).toEqual({
         type: "failed",
         reason: "not-installed",
       });
@@ -118,25 +129,83 @@ describe("DesktopTailcatForwards", () => {
         ].join("\n"),
       );
       yield* fs.chmod(binary, 0o755);
-      const webContents = Object.assign(new NodeEvents.EventEmitter(), {
-        id: 7,
-        isDestroyed: () => false,
-      });
+      const webContents = makeRenderer(7);
       const forwards = yield* DesktopTailcatForwards.make(binary).pipe(
-        Effect.provide(
-          Layer.mock(ElectronWindow.ElectronWindow, {
-            currentMainOrFirst: Effect.succeedSome({ webContents } as never),
-          }),
-        ),
+        Effect.provide(windowShowing(webContents)),
       );
 
-      const opening = yield* forwards.open("tcAddress", 7).pipe(Effect.forkScoped);
+      const opening = yield* forwards
+        .open("tcAddress", currentDocumentOf(webContents))
+        .pipe(Effect.forkScoped);
       yield* Effect.promise(() => NodeFSP.readFile(started, "utf8"));
       webContents.emit("did-start-navigation", { isMainFrame: true, isSameDocument: false });
 
       expect(yield* Fiber.join(opening)).toEqual({ type: "failed", reason: "failed" });
       // Closing a forward waits for tailcat to exit, so its trap has run by now.
       expect((yield* fs.readFileString(stopped)).trim()).toBe("stopped");
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.live(
+    "closes a forward the old document opens after navigation starts, once the new one commits",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const dir = yield* fs.makeTempDirectoryScoped({ prefix: "tailcat-forward-commit-" });
+        const stopped = path.join(dir, "stopped");
+        NodeChildProcess.execFileSync("mkfifo", [stopped]);
+        // Reports the signal that stops it before it reaps its child, whose exit could interrupt the write.
+        const binary = path.join(dir, "tailcat");
+        yield* fs.writeFileString(
+          binary,
+          [
+            "#!/bin/sh",
+            `trap 'echo stopped > "${stopped}"; kill $!; exit 0' TERM`,
+            'echo "# forwarding 127.0.0.1:5555 -> remote localhost:80" >&2',
+            "sleep 1000 &",
+            "wait",
+            "",
+          ].join("\n"),
+        );
+        yield* fs.chmod(binary, 0o755);
+        const webContents = makeRenderer(7);
+        const forwards = yield* DesktopTailcatForwards.make(binary).pipe(
+          Effect.provide(windowShowing(webContents)),
+        );
+
+        webContents.emit("did-start-navigation", { isMainFrame: true, isSameDocument: false });
+        const late = yield* forwards.open("tcAddress", currentDocumentOf(webContents));
+        expect(late.type).toBe("opened");
+        const stopSignal = yield* Effect.promise(() => NodeFSP.readFile(stopped, "utf8")).pipe(
+          Effect.forkScoped,
+        );
+        webContents.emit("did-navigate");
+
+        expect((yield* Fiber.join(stopSignal)).trim()).toBe("stopped");
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.live("refuses a forward for a document that has already gone", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const dir = yield* fs.makeTempDirectoryScoped({ prefix: "tailcat-forward-gone-" });
+      const binary = path.join(dir, "tailcat");
+      yield* fs.writeFileString(binary, FAKE_TAILCAT);
+      yield* fs.chmod(binary, 0o755);
+      const webContents = makeRenderer(7);
+      const forwards = yield* DesktopTailcatForwards.make(binary).pipe(
+        Effect.provide(windowShowing(webContents)),
+      );
+
+      const result = yield* forwards.open("tcAddress", {
+        id: webContents.id,
+        isCurrentDocument: () => false,
+      });
+
+      expect(result).toEqual({ type: "failed", reason: "failed" });
+      expect(yield* fs.exists(path.join(dir, "forwards.log"))).toBe(false);
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 });

@@ -42,6 +42,7 @@ it.effect("runs go against the official checksum database whatever the caller's 
       GONOSUMDB: "",
       GOINSECURE: "",
       GOPRIVATE: "",
+      GOENV: "off",
       GOTOOLCHAIN: "go1.27.4",
     });
   }).pipe(Effect.provide(NodeServices.layer)),

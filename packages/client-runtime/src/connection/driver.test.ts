@@ -8,10 +8,11 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient";
 
 import * as RemoteEnvironmentAuthorization from "../authorization/service.ts";
 import * as RpcSession from "../rpc/session.ts";
-import type { ConnectionCatalogEntry } from "./catalog.ts";
+import { BearerConnectionProfile, type ConnectionCatalogEntry } from "./catalog.ts";
 import * as ConnectionDriver from "./driver.ts";
 import {
   ConnectionBlockedError,
+  BearerConnectionTarget,
   ConnectionTransientError,
   PrimaryConnectionTarget,
   SshConnectionTarget,
@@ -178,6 +179,67 @@ describe("ConnectionDriver", () => {
 
       expect(lease.prepared.target._tag).toBe("PrimaryConnectionTarget");
       expect(yield* Ref.get(opened)).toEqual(["PrimaryConnectionTarget"]);
+    }),
+  );
+
+  it.live("tries every silent direct route after the tailcat relay fails", () =>
+    Effect.gen(function* () {
+      const opened = yield* Ref.make<ReadonlyArray<string>>([]);
+      const driver = yield* makeDriver(
+        (prepared) =>
+          Ref.update(opened, (all) => [...all, prepared.target._tag]).pipe(
+            Effect.andThen(
+              prepared.target._tag === "PrimaryConnectionTarget"
+                ? Effect.fail(
+                    new ConnectionTransientError({ reason: "transport", detail: "Refused." }),
+                  )
+                : Effect.succeed({ ready: Effect.void } as unknown as RpcSession.RpcSession),
+            ),
+          ),
+        new ConnectionTransientError({ reason: "transport", detail: "Relay closed." }),
+      );
+      const environmentId = EnvironmentId.make("environment-1");
+      const entry: ConnectionCatalogEntry = {
+        target: new PrimaryConnectionTarget({
+          environmentId,
+          label: "Test environment",
+          httpBaseUrl: "http://127.0.0.1:1",
+          wsBaseUrl: "ws://127.0.0.1:1",
+        }),
+        profile: Option.none(),
+        enabled: true,
+        alternateRoutes: [
+          {
+            target: new TailcatConnectionTarget({
+              environmentId,
+              label: "Test environment",
+              connectionId: "tailcat-1",
+            }),
+            profile: Option.none(),
+          },
+          {
+            target: new BearerConnectionTarget({
+              environmentId,
+              label: "Test environment",
+              connectionId: "bearer-1",
+            }),
+            profile: Option.some(
+              new BearerConnectionProfile({
+                connectionId: "bearer-1",
+                environmentId,
+                label: "Test environment",
+                httpBaseUrl: "http://127.0.0.1:2",
+                wsBaseUrl: "ws://127.0.0.1:2",
+              }),
+            ),
+          },
+        ],
+      };
+
+      const lease = yield* driver.connect(entry, () => Effect.void).pipe(Effect.scoped);
+
+      expect(lease.prepared.target._tag).toBe("BearerConnectionTarget");
+      expect(yield* Ref.get(opened)).toEqual(["PrimaryConnectionTarget", "BearerConnectionTarget"]);
     }),
   );
 });

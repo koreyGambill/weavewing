@@ -27,17 +27,32 @@ export const parseForwardListener = (line: string): Option.Option<string> => {
   return match === null ? Option.none() : Option.some(`http://${match[1]}/`);
 };
 
+interface Owner {
+  readonly contents: number;
+  readonly document: number;
+}
+
 const isMissingBinary = (cause: unknown) =>
   (PlatformError.isPlatformError(cause) && cause.reason._tag === "NotFound") ||
   (cause instanceof Error &&
     "code" in cause &&
     (cause.code === "ENOENT" || cause.code === "ENOTDIR"));
 
+/** The document that asked for a forward; replacing or losing it closes the forward. */
+export interface DesktopTailcatForwardSender {
+  /** Its web contents' id. */
+  readonly id: number;
+  /** False once the document that sent the request has navigated away or gone. */
+  readonly isCurrentDocument: () => boolean;
+}
+
 export class DesktopTailcatForwards extends Context.Service<
   DesktopTailcatForwards,
   {
-    /** `owner` is the id of the renderer's web contents; its reload or exit closes the forward. */
-    readonly open: (address: string, owner: number) => Effect.Effect<DesktopTailcatForwardResult>;
+    readonly open: (
+      address: string,
+      sender: DesktopTailcatForwardSender,
+    ) => Effect.Effect<DesktopTailcatForwardResult>;
     readonly close: (id: string) => Effect.Effect<void>;
   }
 >()("@weave/desktop/tailcat/DesktopTailcatForwards") {}
@@ -51,13 +66,15 @@ export const make = Effect.fn("DesktopTailcatForwards.make")(function* (binary: 
   const electronWindow = yield* ElectronWindow.ElectronWindow;
   const layerScope = yield* Effect.scope;
   const forwards = yield* Ref.make(
-    new Map<string, { readonly scope: Scope.Closeable; readonly owner: number }>(),
+    new Map<string, { readonly scope: Scope.Closeable; readonly owner: Owner }>(),
   );
   let nextId = 0;
   let watched: Electron.WebContents | null = null;
+  // Counts the documents each web contents has committed, so a forward belongs to one of them.
+  const documents = new Map<number, number>();
 
   const closeWhere = Effect.fn("DesktopTailcatForwards.closeWhere")(function* (
-    matches: (owner: number) => boolean,
+    matches: (owner: Owner) => boolean,
   ) {
     const closing = yield* Ref.modify(forwards, (current) => {
       const kept = new Map(current);
@@ -76,20 +93,30 @@ export const make = Effect.fn("DesktopTailcatForwards.make")(function* (binary: 
     const webContents = window.value.webContents;
     if (watched === webContents) return;
     watched = webContents;
-    const owner = webContents.id;
-    const closeOwned = closeWhere((forwardOwner) => forwardOwner === owner);
+    const contents = webContents.id;
+    documents.set(contents, documents.get(contents) ?? 0);
+    const closeOwned = closeWhere((owner) => owner.contents === contents);
     const onNavigation = (
       event: Electron.Event<Electron.WebContentsDidStartNavigationEventParams>,
     ) => {
       if (event.isMainFrame && !event.isSameDocument) runFork(closeOwned);
     };
+    // The old document can still ask for a forward until the new one commits.
+    const onCommit = () => {
+      const document = (documents.get(contents) ?? 0) + 1;
+      documents.set(contents, document);
+      runFork(closeWhere((owner) => owner.contents === contents && owner.document < document));
+    };
     const onGone = () => runFork(closeOwned);
     webContents.on("did-start-navigation", onNavigation);
+    webContents.on("did-navigate", onCommit);
     webContents.on("render-process-gone", onGone);
     webContents.once("destroyed", () => {
       webContents.removeListener("did-start-navigation", onNavigation);
+      webContents.removeListener("did-navigate", onCommit);
       webContents.removeListener("render-process-gone", onGone);
       if (watched === webContents) watched = null;
+      documents.delete(contents);
       runFork(closeOwned);
     });
   });
@@ -123,8 +150,17 @@ export const make = Effect.fn("DesktopTailcatForwards.make")(function* (binary: 
     );
   });
 
-  const open = Effect.fn("DesktopTailcatForwards.open")(function* (address: string, owner: number) {
+  const open = Effect.fn("DesktopTailcatForwards.open")(function* (
+    address: string,
+    sender: DesktopTailcatForwardSender,
+  ) {
     yield* watchRenderer;
+    const document = documents.get(sender.id);
+    // Only a document the watcher sees replaced can own a forward.
+    if (document === undefined || !sender.isCurrentDocument()) {
+      return { type: "failed", reason: "failed" } as const;
+    }
+    const owner: Owner = { contents: sender.id, document };
     const scope = yield* Scope.fork(layerScope);
     // Registered before tailcat reports its listener, so a reload while it starts closes it too.
     const id = `tailcat-${++nextId}`;
