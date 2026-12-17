@@ -174,7 +174,7 @@ describe("DesktopTailcatForwards", () => {
           Effect.provide(windowShowing(webContents)),
         );
 
-          webContents.emit("did-start-navigation", { isMainFrame: true, isSameDocument: false });
+        webContents.emit("did-start-navigation", { isMainFrame: true, isSameDocument: false });
         const late = yield* forwards.open("tcAddress", currentDocumentOf(webContents));
         expect(late.type).toBe("opened");
         const stopSignal = yield* Effect.promise(() => NodeFSP.readFile(stopped, "utf8")).pipe(
