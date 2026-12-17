@@ -1,4 +1,8 @@
-import { noteThreadRecordWrite, threadRecordWrites } from "@weave/client-runtime/override-activity";
+import {
+  noteThreadRecordWrite,
+  overrideActivityRefreshWindowMs,
+  threadRecordWrites,
+} from "@weave/client-runtime/override-activity";
 import {
   createEnvironmentRpcCommand,
   createEnvironmentRpcQueryAtomFamily,
@@ -47,10 +51,9 @@ export const threadRecordRestore = createEnvironmentRpcCommand(connectionAtomRun
 });
 
 /**
- * The override changes agents made that reach a thread, newest first. The first page reads on
- * mount, when the thread's run starts or ends, and when any run in the environment ends, since
- * another thread's agent may have changed one; never on a timer. A new change always lands on the
- * first page, so an older page reads again only after this client writes the record.
+ * Agent override changes that reach a thread, newest first. The first page reads on mount and once
+ * per burst of this thread's run changes and environment run ends, never on a timer. A new change
+ * always lands on the first page, so an older page reads again only after this client writes.
  */
 export const threadRecordActivity = createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime, {
   label: "mobile:thread-record:activity",
@@ -61,4 +64,5 @@ export const threadRecordActivity = createEnvironmentRpcQueryAtomFamily(connecti
     input.before === undefined
       ? threadOrEnvironmentRunSignal(environmentId, input.threadId)
       : threadRecordWrites(environmentId),
+  refreshTriggerWindowMs: overrideActivityRefreshWindowMs,
 });

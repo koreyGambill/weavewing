@@ -224,6 +224,18 @@ export function moreInHistoryLabel(
 }
 
 /**
+ * How long a burst of run changes the first activity page collects before it reads again, as
+ * `refreshTriggerWindowMs`. Older pages refresh on this client's own writes, so they read at once.
+ */
+export function overrideActivityRefreshWindowMs({
+  input,
+}: {
+  readonly input: { readonly before?: number | undefined };
+}): number | undefined {
+  return input.before === undefined ? 2_000 : undefined;
+}
+
+/**
  * Counts this client's thread record writes in an environment. History pages older than the first
  * refresh on it rather than on every run, because only such a write changes what they can undo.
  */

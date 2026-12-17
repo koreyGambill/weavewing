@@ -1,4 +1,8 @@
-import { noteThreadRecordWrite, threadRecordWrites } from "@weave/client-runtime/override-activity";
+import {
+  noteThreadRecordWrite,
+  overrideActivityRefreshWindowMs,
+  threadRecordWrites,
+} from "@weave/client-runtime/override-activity";
 import { WS_METHODS, type EnvironmentId, type ThreadId } from "@weave/contracts";
 import {
   createEnvironmentRpcCommand,
@@ -24,8 +28,9 @@ export const threadRecordPreview = createEnvironmentRpcQueryAtomFamily(connectio
 });
 
 /**
- * Only the first page needs new changes from other threads. Older pages refresh after
- * local writes so Undo reflects the latest revision.
+ * Only the first page needs new changes from other threads: it reads once for each burst of run
+ * starts, ends and 15-second ticks of an open run. Older pages refresh after local writes so Undo
+ * reflects the latest revision.
  */
 export const threadRecordActivity = createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime, {
   label: "thread-record:activity",
@@ -36,6 +41,7 @@ export const threadRecordActivity = createEnvironmentRpcQueryAtomFamily(connecti
     input.before === undefined
       ? threadOrEnvironmentRunSignal(environmentId, input.threadId)
       : threadRecordWrites(environmentId),
+  refreshTriggerWindowMs: overrideActivityRefreshWindowMs,
 });
 
 function refreshRecord(

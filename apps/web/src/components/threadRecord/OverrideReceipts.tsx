@@ -44,7 +44,7 @@ const UNDONE_TITLE = {
  * Undo for a receipt through the user's revision-checked retire, revise and restore. Each
  * receipt's undo stays local once it succeeds, so the row says so instead of offering it again.
  */
-function useReceiptUndo(threadRef: ScopedThreadRef, onChanged: () => void) {
+function useReceiptUndo(threadRef: ScopedThreadRef, onSettled: (succeeded: boolean) => void) {
   const { environmentId } = threadRef;
   const canRetire = useAtomValue(threadRecordRetire.permissionAtom(environmentId));
   const canRevise = useAtomValue(threadRecordRevise.permissionAtom(environmentId));
@@ -66,7 +66,7 @@ function useReceiptUndo(threadRef: ScopedThreadRef, onChanged: () => void) {
           ? await retire({ environmentId, input: undo.input })
           : await restore({ environmentId, input: undo.input });
     setBusy(null);
-    onChanged();
+    onSettled(result._tag === "Success");
     if (result._tag === "Success") {
       setUndone((keys) => new Set([...keys, receipt.key]));
       toastManager.add(
@@ -233,7 +233,10 @@ export function ComposerOverrideReceipts({ threadRef }: { readonly threadRef: Sc
   );
   const seenThrough = useOverrideReceiptsSeenThrough(threadRef);
   const dismiss = useOverrideReceiptsStore((state) => state.dismiss);
-  const undo = useReceiptUndo(threadRef, query.refresh);
+  // A successful undo refreshes activity itself; a failed one may have met a newer revision.
+  const undo = useReceiptUndo(threadRef, (succeeded) => {
+    if (!succeeded) query.refresh();
+  });
   if (query.data === null) return null;
   const receipts = overrideReceipts(query.data.items, threadId, query.dataUpdatedAt, seenThrough);
   if (receipts.length === 0) return null;
@@ -315,8 +318,8 @@ export function OverrideActivityHistory({
         })
       : null,
   );
-  const undo = useReceiptUndo(threadRef, () => {
-    query.refresh();
+  const undo = useReceiptUndo(threadRef, (succeeded) => {
+    if (!succeeded) query.refresh();
     onChanged();
   });
   const receipts =
