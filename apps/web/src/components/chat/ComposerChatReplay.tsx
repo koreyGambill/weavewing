@@ -132,9 +132,9 @@ export function ComposerChatReplay({
         </div>
       </div>
       <p className="mt-1.5 text-muted-foreground">
-        Your first message after the provider compacts carries recent chat word for word, marked as
-        history. Tool activity and attachments are left out. Applies to every thread on this
-        connection.
+        After compaction, the next turn you start can include recent chat as history. Steering an
+        active turn leaves replay for the next turn. Tool activity and attachments stay out. This
+        setting applies to every thread on this connection.
       </p>
       {!canWrite ? (
         <p className="mt-1 text-muted-foreground">This connection cannot change settings.</p>

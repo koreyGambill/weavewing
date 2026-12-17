@@ -2382,7 +2382,7 @@ export function ThreadsSettingsPanel() {
           serverScoped
           settingKeys={["chatReplayTokens"]}
           {...searchableSetting("chat-replay")}
-          description="The first message you send after the provider compacts carries this much recent chat word for word, marked as history. Each thread's Context > Handoff shows about how many turns that is."
+          description="Choose how much recent chat the next turn you start can include after compaction. Steering an active turn leaves replay for the next turn. See estimated turn counts in Context > Handoff."
           resetAction={
             settings.chatReplayTokens !== DEFAULT_UNIFIED_SETTINGS.chatReplayTokens ? (
               <SettingResetButton
