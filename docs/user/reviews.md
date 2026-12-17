@@ -153,17 +153,20 @@ edit, discard or reject, and **Show history** for ones replaced, withdrawn,
 discarded or expired; an override ended early shows there as withdrawn.
 Neither the composer row nor **Waiting on you** counts them.
 
-When an agent applies, changes or ends an override, the **Overrides** block
-above the composer shows who made the change, which threads it affects, why
-and when it expires. You can compare the old and new values.
-If a lead changes a worker's override, both threads show the change. An idle
-thread receives the update when the other agent finishes its turn.
+When an agent applies, changes or ends an override, the bell shows one pending
+alert for that change. Only the issuing thread shows the **Overrides** block
+above the composer. If a lead changes a worker’s override, look in the lead’s
+thread to compare the old and new values and see the reason, scope and end time.
 
-**Undo** reverses the change in the thread that holds the override. It can
-restore an override that an agent ended early. If someone has since changed
-the override or its end date has passed, the block explains why Undo is
-unavailable. These notices require no response. Dismiss them on this device
-or open **History** to see earlier changes, including dismissed ones.
+Choose **Acknowledge** in that thread or in **Feed → Alerts**. Acknowledging
+once clears both notices across your devices. Opening the alert or marking
+everything read leaves it pending. Acknowledgment does not change whether
+the override is in effect. Each later change has its own alert.
+
+**History** keeps the changes, including those you acknowledged. **Undo**
+reverses a change in the thread that holds the override. It can restore an
+override that an agent ended early. If someone has since changed the override
+or its end date has passed, the block explains why Undo is unavailable.
 
 **Marks** lists personal to-dos you flagged in the conversation. Select one to jump
 to its passage, mark it **Done**, or choose **Snooze** to hide it until a time you

@@ -146,8 +146,10 @@ The thread's views open in the side panel on the right:
   change environment settings. That requires a running thread in Full access
   and default interaction mode. Work sent through a link paired below Full
   access cannot make those broader changes.
-  The **Overrides** block above the composer shows who changed what and why.
-  You can undo the change there or in **History**.
+  Only the thread whose agent made the change shows the **Overrides** block
+  above the composer. Choose **Acknowledge** there or in **Feed → Alerts** to
+  clear the pending notice everywhere. The change stays in **History**, where
+  you can still undo it if the revision and end time allow it.
   Most threads have none. Below them, **Permanent guidance** keeps any standing
   instructions and decisions recorded before overrides, with Edit and Withdraw,
   so you can move what still matters to its real home, such as project
