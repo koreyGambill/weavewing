@@ -175,9 +175,37 @@ function readRemoteAddressFromSource(source: unknown): string | undefined {
 const isLoopbackIpAddress = (address: string): boolean =>
   (NodeNet.isIPv4(address) && address.startsWith("127.")) || address === "::1";
 
+const remotePeerSockets = new WeakMap<object, { readonly address: string | undefined }>();
+
+/**
+ * Marks a loopback connection, such as a tunnel listener's, as a remote peer's: its requests lose
+ * the local exemption from sign-in limits and their forwarded header is ignored. Pass the address
+ * the listener verified to give the peer its own limits; without one, marked peers share them.
+ * @public
+ */
+export function markRemotePeerSocket(
+  socket: NodeNet.Socket,
+  peer: { readonly address?: string } = {},
+): void {
+  const address = normalizeIpAddress(peer.address);
+  remotePeerSockets.set(socket, {
+    address: address !== undefined && NodeNet.isIP(address) !== 0 ? address : undefined,
+  });
+}
+
+const remotePeerOf = (source: unknown) => {
+  const socket =
+    source && typeof source === "object" ? (source as { readonly socket?: unknown }).socket : null;
+  return socket && typeof socket === "object" ? remotePeerSockets.get(socket) : undefined;
+};
+
 // A loopback peer is a local reverse proxy (Tailscale Serve); trust only the entry it appended.
 function resolveClientIpAddress(request: HttpServerRequest.HttpServerRequest): string | undefined {
   const peer = readRemoteAddressFromSource(request.source);
+  const remotePeer = remotePeerOf(request.source);
+  if (remotePeer !== undefined) {
+    return remotePeer.address ?? peer;
+  }
   if (!peer || !isLoopbackIpAddress(peer)) {
     return peer;
   }
@@ -190,7 +218,8 @@ function resolveClientIpAddress(request: HttpServerRequest.HttpServerRequest): s
 
 /**
  * The client address that keys per-address limits. `local` is a loopback peer that sent no
- * forwarded header, so the request came from this machine rather than through a local proxy.
+ * forwarded header and that no listener marked remote (`markRemotePeerSocket`), so the request
+ * came from this machine rather than through a local proxy or tunnel.
  */
 export function resolveAuthClientAddress(request: HttpServerRequest.HttpServerRequest): {
   readonly address: string | undefined;
@@ -202,7 +231,8 @@ export function resolveAuthClientAddress(request: HttpServerRequest.HttpServerRe
     local:
       peer !== undefined &&
       isLoopbackIpAddress(peer) &&
-      request.headers["x-forwarded-for"] === undefined,
+      request.headers["x-forwarded-for"] === undefined &&
+      remotePeerOf(request.source) === undefined,
   };
 }
 
@@ -211,7 +241,13 @@ export function deriveAuthClientMetadata(input: {
   readonly presented?: AuthClientPresentationMetadata;
 }): AuthClientMetadata {
   const userAgent = normalizeNonEmptyString(input.request.headers["user-agent"]);
-  const ipAddress = resolveClientIpAddress(input.request);
+  // A marked peer with no address of its own would record this machine's loopback, and sessions
+  // with a loopback address count as this machine's.
+  const remotePeer = remotePeerOf(input.request.source);
+  const ipAddress =
+    remotePeer !== undefined && remotePeer.address === undefined
+      ? undefined
+      : resolveClientIpAddress(input.request);
   const os = input.presented?.os ?? inferOs(userAgent);
   const browser = inferBrowser(userAgent);
   return {

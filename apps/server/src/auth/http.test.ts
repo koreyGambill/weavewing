@@ -1,4 +1,6 @@
+// @effect-diagnostics nodeBuiltinImport:off
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeNet from "node:net";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
@@ -10,6 +12,7 @@ import {
   AuthTokenExchangeGrantType,
   AuthEnvironmentBootstrapTokenType,
   AuthAccessTokenType,
+  AuthAccessWriteScope,
   EnvironmentHttpApi,
 } from "@weave/contracts";
 import { expect, it } from "@effect/vitest";
@@ -28,9 +31,14 @@ import * as HttpPlatform from "effect/http/HttpPlatform";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 import * as HttpApi from "effect/http-api/HttpApi";
 import * as HttpRouter from "effect/http/HttpRouter";
+import * as HttpBody from "effect/http/HttpBody";
 import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as HttpServer from "effect/http/HttpServer";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as Stream from "effect/Stream";
+import * as AuthAttemptBackoff from "./AuthAttemptBackoff.ts";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerConfig from "../config.ts";
@@ -42,6 +50,7 @@ import { makeDpopKey } from "./dpop.testkit.ts";
 import * as ServerSecretStore from "./ServerSecretStore.ts";
 import * as AuthHttp from "./http.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
+import * as ServerHttp from "../http.ts";
 
 const DEV_TOKEN = "reusable-dev-auth-token-that-is-long-enough";
 class AuthTestApi extends HttpApi.make("environment").add(EnvironmentHttpApi.groups.auth) {}
@@ -637,4 +646,161 @@ it.effect("holds off repeated failed sign-ins with 429 while a valid session sti
       attempts.filter((attempt) => attempt.outcome === "backoff").map((attempt) => attempt.status),
     ).toEqual([429, 429, 429]);
   }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
+
+it.live("caps a body until its request signs in, answering 413 before the credential is read", () =>
+  Effect.gen(function* () {
+    const auth = yield* Layer.build(
+      EnvironmentAuth.layer.pipe(
+        Layer.provide(ManagedPolicy.layerTest()),
+        Layer.provideMerge(SqlitePersistence.layerMemory),
+        Layer.provideMerge(ServerSecretStore.layer),
+        Layer.provide(ServerEnvironment.layerIdentity),
+        Layer.provide(layerConfig),
+      ),
+    );
+    const writer = yield* Context.get(auth, EnvironmentAuth.EnvironmentAuth).issueSession({
+      scopes: [AuthAccessWriteScope, "orchestration:read"],
+    });
+    const routes = HttpApiBuilder.layer(AuthTestApi).pipe(
+      Layer.provide(AuthHttp.layer),
+      Layer.provide(AuthHttp.layerAuthenticatedAuth),
+      Layer.provide(Layer.succeedContext(auth)),
+    );
+    const server = yield* Layer.build(
+      HttpRouter.serve(Layer.merge(routes, ServerHttp.layerRequestBodyLimit), {
+        disableListenLog: true,
+        disableLogger: true,
+      }).pipe(
+        Layer.provideMerge(NodeHttpServer.layerTest),
+        Layer.provide(Layer.succeedContext(auth)),
+      ),
+    );
+    const client = Context.get(server, HttpClient.HttpClient);
+    // Chunked bodies carry no length, so the cap has to hold while the body streams in.
+    const paddedJson = (value: unknown) =>
+      HttpBody.stream(
+        Stream.make(
+          new TextEncoder().encode(
+            `${JSON.stringify(value)}${" ".repeat(ServerHttp.UNAUTHENTICATED_MAX_BODY_BYTES)}`,
+          ),
+        ),
+        "application/json",
+      );
+
+    // A sign-in body past the cap that never finishes: only a refusal mid-body can arrive.
+    const { port } = new URL(
+      HttpServer.formatAddress(Context.get(server, HttpServer.HttpServer).address),
+    );
+    const overCap = ServerHttp.UNAUTHENTICATED_MAX_BODY_BYTES + 1;
+    const signInStatus = yield* Effect.promise(
+      () =>
+        new Promise<string>((resolve, reject) => {
+          const socket = NodeNet.connect(Number(port), "127.0.0.1", () => {
+            socket.write(
+              "POST /api/auth/browser-session HTTP/1.1\r\nHost: 127.0.0.1\r\n" +
+                "Content-Type: application/json\r\nTransfer-Encoding: chunked\r\n\r\n",
+            );
+            socket.write(`${overCap.toString(16)}\r\n${" ".repeat(overCap)}\r\n`);
+          });
+          socket.once("data", (data) => {
+            resolve(String(data).split("\r\n", 1)[0] ?? "");
+            socket.destroy();
+          });
+          socket.once("error", reject);
+        }),
+    );
+    expect(signInStatus).toBe("HTTP/1.1 413 Payload Too Large");
+    const signedIn = yield* client.execute(
+      HttpClientRequest.post("/api/auth/pairing-token", {
+        headers: { authorization: `Bearer ${writer.token}` },
+        body: paddedJson({ scopes: ["orchestration:read"] }),
+      }),
+    );
+    expect(signedIn.status).toBe(200);
+
+    const attempts = Context.get(auth, ConnectionAttemptLog.ConnectionAttemptLog);
+    yield* attempts.drain;
+    expect(
+      (yield* attempts.listRecent({})).attempts.map(({ route, outcome }) => [route, outcome]),
+    ).toEqual([]);
+  }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
+
+it.effect(
+  "answers rejected session probes past the remote ceiling with 429, never a valid one",
+  () =>
+    Effect.gen(function* () {
+      const random = yield* SecureRandom.SecureRandom;
+      const unusedSecretStore = ServerSecretStore.ServerSecretStore.of({
+        get: () => Effect.succeedNone,
+        set: () => Effect.void,
+        create: () => Effect.void,
+        getOrCreateRandom: () => Effect.die("Not used by these routes."),
+        remove: () => Effect.void,
+      });
+      // The routes read the test's frozen clock, so the ceiling's window cannot lapse mid-test.
+      const requestContext = Context.make(SecureRandom.SecureRandom, random).pipe(
+        Context.add(ServerSecretStore.ServerSecretStore, unusedSecretStore),
+        Context.add(Clock.Clock, yield* Clock.Clock),
+      );
+      const auth = yield* Layer.build(
+        EnvironmentAuth.layer.pipe(
+          Layer.provide(ManagedPolicy.layerTest()),
+          Layer.provideMerge(SqlitePersistence.layerMemory),
+          Layer.provide(ServerSecretStore.layer),
+          Layer.provide(ServerEnvironment.layerIdentity),
+          Layer.provide(layerConfig),
+        ),
+      );
+      const serverAuth = Context.get(auth, EnvironmentAuth.EnvironmentAuth);
+      const reader = yield* serverAuth.issueSession({ scopes: ["orchestration:read"] });
+      const pairing = yield* serverAuth.issuePairingCredential({ scopes: ["orchestration:read"] });
+      const routes = HttpApiBuilder.layer(AuthTestApi).pipe(
+        Layer.provide(AuthHttp.layer),
+        Layer.provide(AuthHttp.layerAuthenticatedAuth),
+        Layer.provide(Layer.succeedContext(auth)),
+        Layer.provideMerge(
+          HttpPlatform.layer.pipe(
+            Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+            Layer.provideMerge(Etag.layerWeak),
+          ),
+        ),
+      );
+      const environment = yield* Effect.acquireRelease(
+        Effect.sync(() => HttpRouter.toWebHandler(routes, { disableLogger: true })),
+        (handler) => Effect.promise(() => handler.dispose()),
+      );
+      const probe = (headers: Record<string, string> = {}) =>
+        Effect.promise(() =>
+          environment.handler(
+            new Request("http://127.0.0.1/api/auth/session", { headers }),
+            requestContext,
+          ),
+        );
+      const forged = { authorization: "Bearer not-a-session" };
+
+      const signedOut: Array<number> = [];
+      for (let i = 0; i < AuthAttemptBackoff.REMOTE_FAILURES_BEFORE_CEILING; i++) {
+        signedOut.push((yield* probe(forged)).status);
+      }
+      expect(new Set(signedOut)).toEqual(new Set([200]));
+      const refused = yield* probe(forged);
+      expect(refused.status).toBe(429);
+      expect(refused.headers.get("retry-after")).toBe("60");
+
+      const anonymous = yield* probe();
+      expect(anonymous.status).toBe(200);
+      expect(yield* Effect.promise(() => anonymous.json())).toMatchObject({ authenticated: false });
+      const signedIn = yield* probe({ authorization: `Bearer ${reader.token}` });
+      expect(yield* Effect.promise(() => signedIn.json())).toMatchObject({ authenticated: true });
+      // The probes counted toward the shared ceiling only, so this address may still pair.
+      const paired = yield* Effect.promise(() =>
+        environment.handler(
+          postJson("/api/auth/browser-session", { credential: pairing.credential }),
+          requestContext,
+        ),
+      );
+      expect(paired.status).toBe(200);
+    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );

@@ -400,10 +400,52 @@ const layerCapabilities = Layer.effectContext(
       }),
     });
 
+    const tailcat = ClientCapabilities.TailcatForwarder.of({
+      available: window.desktopBridge !== undefined,
+      forward: Effect.fn("web.connectionPlatform.tailcat.forward")(function* (address) {
+        const bridge = window.desktopBridge;
+        if (bridge === undefined) {
+          return yield* new ConnectionBlockedError({
+            reason: "unsupported",
+            detail: "Tailcat routes are only available in the desktop app.",
+          });
+        }
+        const opened = yield* Effect.acquireRelease(
+          Effect.tryPromise({
+            try: () => bridge.openTailcatForward(address),
+            catch: () =>
+              new ConnectionTransientError({
+                reason: "remote-unavailable",
+                detail: "Could not start tailcat.",
+                hop: "device",
+              }),
+          }),
+          (result) =>
+            result.type === "opened"
+              ? Effect.promise(() => bridge.closeTailcatForward(result.id)).pipe(Effect.ignore)
+              : Effect.void,
+        );
+        if (opened.type === "opened") return { httpBaseUrl: opened.httpBaseUrl };
+        return yield* opened.reason === "not-installed"
+          ? new ConnectionBlockedError({
+              reason: "configuration",
+              detail:
+                "tailcat is not installed on this computer. Install tailcat: brew install tailcat",
+              hop: "device",
+            })
+          : new ConnectionTransientError({
+              reason: "remote-unavailable",
+              detail: "tailcat could not start a forward.",
+              hop: "device",
+            });
+      }),
+    });
+
     return Context.make(ClientCapabilities.AnalyticsDevice, analyticsDevice).pipe(
       Context.add(ClientCapabilities.PrimaryEnvironmentAuth, primaryAuth),
       Context.add(ClientCapabilities.ClientPresentation, presentation),
       Context.add(ClientCapabilities.SshEnvironmentGateway, ssh),
+      Context.add(ClientCapabilities.TailcatForwarder, tailcat),
     );
   }),
 );

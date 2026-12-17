@@ -1,5 +1,5 @@
 import type { ManagedPolicyDocument } from "@weave/contracts";
-import { assert, it } from "@effect/vitest";
+import { assert, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as PlatformError from "effect/PlatformError";
@@ -102,6 +102,26 @@ it.effect("refuses Serve independently while allowing LAN clients", () =>
   }),
 );
 
+it.each([
+  { label: "no policy file", policy: { document: undefined }, allowed: true },
+  { label: "a policy without limits", policy: policy(), allowed: true },
+  { label: "Serve turned off", policy: policy({ tailscaleServe: false }), allowed: false },
+  {
+    label: "Serve off but tailcat allowed",
+    policy: policy({ tailscaleServe: false, tailcat: true }),
+    allowed: true,
+  },
+  { label: "tailcat turned off", policy: policy({ tailcat: false }), allowed: false },
+  { label: "no remote clients", policy: desktopAndLocal, allowed: false },
+  {
+    label: "no remote clients, tailcat allowed",
+    policy: policy({ clients: ["desktop"], tailcat: true }),
+    allowed: false,
+  },
+])("decides tailcat under $label", ({ policy: document, allowed }) => {
+  expect(ManagedLimits.allowsTailcat(document)).toBe(allowed);
+});
+
 it.effect("refuses an auth policy the clients list leaves out", () =>
   Effect.gen(function* () {
     const error = yield* ManagedLimits.checkServerReachability(policy({ clients: ["desktop"] }), {
@@ -133,7 +153,7 @@ it.effect("allows the clients the policy lists", () =>
   }),
 );
 
-it.effect("tells clients Tailscale Serve is off when the policy leaves out remote clients", () =>
+it.effect("tells clients Serve and tailcat are off when the policy leaves out remote clients", () =>
   Effect.gen(function* () {
     const managed = yield* ManagedPolicy.fromDocument("/test/policy.json", {
       ...desktopAndLocal.document,
@@ -141,6 +161,7 @@ it.effect("tells clients Tailscale Serve is off when the policy leaves out remot
     assert.deepEqual(managed.summary?.limits, {
       clients: ["desktop", "local-browser"],
       tailscaleServe: false,
+      tailcat: false,
     });
   }),
 );

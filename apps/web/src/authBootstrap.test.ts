@@ -1,5 +1,6 @@
 import {
   EnvironmentAuthInvalidError,
+  EnvironmentTooManyAttemptsError,
   type AuthBrowserSessionResult,
   type AuthCreatePairingCredentialInput,
   type AuthSessionState,
@@ -213,6 +214,43 @@ describe("resolveInitialServerAuthGateState", () => {
     ]);
     expect(testApi.calls.browserSession).toEqual([{ credential: "desktop-bootstrap-token" }]);
   });
+
+  it.each([
+    {
+      url: "http://localhost/#token=pairing-token",
+      gate: { status: "authenticated" },
+      exchanged: [{ credential: "pairing-token" }],
+    },
+    { url: "http://localhost/", gate: { status: "requires-auth", auth: null }, exchanged: [] },
+  ])(
+    "goes on to pairing from $url when the server holds off the session probe",
+    async ({ url, gate, exchanged }) => {
+      const testApi = await installAuthApi({
+        session: () => authenticatedSession(LOOPBACK_AUTH),
+        browserSession: () => Effect.succeed(browserSession(["orchestration:read"])),
+      });
+      // A stale cookie past the server's remote ceiling: the probe answers 429, not signed out.
+      let heldOffProbes = 1;
+      __setPrimaryHttpRunnerForTests((effect) => {
+        if (heldOffProbes > 0) {
+          heldOffProbes -= 1;
+          return Promise.reject(
+            new EnvironmentTooManyAttemptsError({
+              code: "too_many_attempts",
+              retryAfterSeconds: 60,
+              traceId: "trace-ceiling",
+            }),
+          );
+        }
+        return testApi.run(effect);
+      });
+      installTestBrowser(url);
+      const { resolveInitialServerAuthGateState } = await import("./environments/primary");
+
+      await expect(resolveInitialServerAuthGateState()).resolves.toEqual(gate);
+      expect(testApi.calls.browserSession).toEqual(exchanged);
+    },
+  );
 
   it("takes a pairing token from the location hash and strips it immediately", async () => {
     const testWindow = installTestBrowser("http://localhost/#token=pairing-token");

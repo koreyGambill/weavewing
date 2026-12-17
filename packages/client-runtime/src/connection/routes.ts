@@ -4,17 +4,25 @@ import {
   isSharedAddressSpaceHost,
   isTailnetHost,
 } from "@weave/shared/hostClassification";
-import type { DesktopSshEnvironmentTarget } from "@weave/contracts";
+import type { DesktopSshEnvironmentTarget, ServerTailcatStatus } from "@weave/contracts";
 import * as Option from "effect/Option";
 
 import {
   BearerConnectionProfile,
   type ConnectionCatalogEntry,
   type ConnectionRoute,
+  TailcatConnectionProfile,
 } from "./catalog.ts";
-import { BearerConnectionTarget, type ConnectionTarget } from "./model.ts";
+import { BearerConnectionTarget, type ConnectionTarget, TailcatConnectionTarget } from "./model.ts";
 
-export type ConnectionRouteKind = "loopback" | "lan" | "tailnet" | "vpn" | "public" | "ssh";
+export type ConnectionRouteKind =
+  | "loopback"
+  | "lan"
+  | "tailnet"
+  | "vpn"
+  | "public"
+  | "ssh"
+  | "tailcat";
 
 export function connectionRouteId(target: ConnectionTarget): string {
   switch (target._tag) {
@@ -22,6 +30,7 @@ export function connectionRouteId(target: ConnectionTarget): string {
       return "primary";
     case "BearerConnectionTarget":
     case "SshConnectionTarget":
+    case "TailcatConnectionTarget":
       return target.connectionId;
   }
 }
@@ -81,6 +90,8 @@ export function connectionRouteKind(route: ConnectionRoute): ConnectionRouteKind
   switch (route.target._tag) {
     case "SshConnectionTarget":
       return "ssh";
+    case "TailcatConnectionTarget":
+      return "tailcat";
     case "PrimaryConnectionTarget":
     case "BearerConnectionTarget": {
       const hostname = routeHostname(route);
@@ -122,6 +133,8 @@ const ROUTE_KIND_RANK: Record<ConnectionRouteKind, number> = {
   vpn: 2,
   public: 3,
   ssh: 4,
+  // A fallback through Tailscale's relays, tried after every route the user set up.
+  tailcat: 5,
 };
 
 export function insertRoute(
@@ -167,6 +180,8 @@ function routeAddressKey(route: ConnectionRoute): string | null {
       return `bearer:${profile.httpBaseUrl.replace(/\/+$/, "")}`;
     case "SshConnectionProfile":
       return `ssh:${sshTargetKey(profile.target)}`;
+    case "TailcatConnectionProfile":
+      return `tailcat:${profile.address}`;
     default:
       return null;
   }
@@ -190,6 +205,8 @@ export function connectionRouteLabel(route: ConnectionRoute): string {
     }
     case "public":
       return routeHostname(route) ?? "Remote link";
+    case "tailcat":
+      return "Tailcat";
   }
 }
 
@@ -198,6 +215,8 @@ export function connectionRouteAddress(route: ConnectionRoute): string | null {
     const profile = Option.getOrNull(route.profile);
     return profile?._tag === "SshConnectionProfile" ? profile.target.alias : null;
   }
+  // The address is a secret, so it is never shown.
+  if (route.target._tag === "TailcatConnectionTarget") return null;
   return routeHttpBaseUrl(route);
 }
 
@@ -209,6 +228,11 @@ export function mergeLearnedRoutes(input: {
   readonly entry: ConnectionCatalogEntry;
   readonly activeRoute: ConnectionRoute;
   readonly reported: ReadonlyArray<ReportedEndpoint>;
+  /**
+   * The server's tailcat status. Absent means tailcat is off, which drops a learned tailcat route;
+   * a status with no address, while tailcat restarts, keeps it.
+   */
+  readonly reportedTailcat?: ServerTailcatStatus | undefined;
   /** Plain HTTP routes are unusable from an HTTPS page (mixed content). */
   readonly allowInsecure: boolean;
 }): ReadonlyArray<ConnectionRoute> | null {
@@ -240,7 +264,15 @@ export function mergeLearnedRoutes(input: {
       return url === null || isLearned(route) ? [] : [normalized(url)];
     }),
   );
+  const tailcat = input.reportedTailcat;
   const kept = saved.flatMap((route): ReadonlyArray<ConnectionRoute> => {
+    const tailcatAddress = routeTailcatAddress(route);
+    if (tailcatAddress !== null && isLearned(route)) {
+      return tailcat !== undefined &&
+        (tailcat.address === undefined || tailcat.address === tailcatAddress)
+        ? [route]
+        : [];
+    }
     const url = routeHttpBaseUrl(route);
     if (!isLearned(route)) {
       return [
@@ -289,11 +321,38 @@ export function mergeLearnedRoutes(input: {
       ),
     });
   }
+  const tailcatAddress = tailcat?.address;
+  if (
+    tailcatAddress !== undefined &&
+    !next.some((route) => routeTailcatAddress(route) === tailcatAddress)
+  ) {
+    const connectionId = learnedConnectionId(
+      entry.target.environmentId,
+      "tailcat",
+      sharedCredential,
+    );
+    next = insertRoute(next, {
+      target: new TailcatConnectionTarget({
+        environmentId: entry.target.environmentId,
+        label: entry.target.label,
+        connectionId,
+      }),
+      profile: Option.some(
+        new TailcatConnectionProfile({
+          connectionId,
+          environmentId: entry.target.environmentId,
+          label: entry.target.label,
+          address: tailcatAddress,
+          learned: true,
+        }),
+      ),
+    });
+  }
   const signature = (routes: ReadonlyArray<ConnectionRoute>) =>
     routes
       .map(
         (route) =>
-          `${connectionRouteId(route.target)} ${routeHttpBaseUrl(route) ?? ""} ${connectionRouteKind(route)}`,
+          `${connectionRouteId(route.target)} ${routeHttpBaseUrl(route) ?? routeTailcatAddress(route) ?? ""} ${connectionRouteKind(route)}`,
       )
       .join("\n");
   return signature(saved) === signature(next) ? null : next;
@@ -384,7 +443,15 @@ export function credentialConnectionId(connectionId: string): string {
 
 export function isLearned(route: ConnectionRoute): boolean {
   const profile = Option.getOrNull(route.profile);
-  return profile?._tag === "BearerConnectionProfile" && profile.learned === true;
+  return (
+    (profile?._tag === "BearerConnectionProfile" || profile?._tag === "TailcatConnectionProfile") &&
+    profile.learned === true
+  );
+}
+
+function routeTailcatAddress(route: ConnectionRoute): string | null {
+  const profile = Option.getOrNull(route.profile);
+  return profile?._tag === "TailcatConnectionProfile" ? profile.address : null;
 }
 
 /**

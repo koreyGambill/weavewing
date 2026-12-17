@@ -22,6 +22,9 @@ on both hosts. Linux also needs a C toolchain, pkg-config, libsecret development
 headers, ImageMagick, patchelf and zip. Windows also needs Clang, LLD and LLVM.
 Windows cross-builds install the pinned
 `cargo-xwin`, which downloads Microsoft's CRT and Windows SDK.
+Both hosts also need Go on PATH to build the bundled tailcat; the build fetches
+the exact toolchain tailcat's `go.mod` names and fails, naming the fix, when
+`go` is missing.
 
 ```bash
 sparkwing run release -C <worktree> --detach -- --worktree <worktree> --version 0.1.0 --stage plan

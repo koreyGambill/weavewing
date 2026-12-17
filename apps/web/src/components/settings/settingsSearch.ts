@@ -1416,6 +1416,12 @@ export const SETTINGS_SEARCH_ITEMS = [
     localBackendManagementOnly: true,
   },
   {
+    id: "tailcat",
+    title: "Tailcat",
+    to: "/settings/privacy",
+    searchTerms: ["relay derp any network anywhere without tailnet connect"],
+  },
+  {
     id: "tailnet-pairing",
     title: "Tailnet pairing",
     to: "/settings/privacy",

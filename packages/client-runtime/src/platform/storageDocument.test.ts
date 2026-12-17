@@ -10,13 +10,16 @@ import {
   BearerConnectionRegistration,
   SshConnectionProfile,
   SshConnectionRegistration,
+  TailcatConnectionProfile,
 } from "../connection/catalog.ts";
 import {
   BearerConnectionTarget,
   ConnectionTransientError,
   PrimaryConnectionTarget,
   SshConnectionTarget,
+  TailcatConnectionTarget,
 } from "../connection/model.ts";
+import { StoredPullRequestRoutingPermission } from "../connection/pullRequestRoutingPermissions.ts";
 import {
   PullRequestRoutingPermissions,
   makePullRequestRoutingPermissions,
@@ -24,6 +27,7 @@ import {
 import {
   ConnectionCatalogDocument,
   EMPTY_CONNECTION_CATALOG_DOCUMENT,
+  StoredConnectionCredential,
   catalogRoutes,
   setRoutesInCatalog,
   registerConnectionInCatalog,
@@ -402,5 +406,61 @@ describe("ConnectionCatalogDocument", () => {
     expect(
       setRoutesInCatalog(document, ENVIRONMENT_ID, [BEARER_TARGET, SSH_TARGET]).targets,
     ).toEqual([BEARER_TARGET, SSH_TARGET, other]);
+  });
+});
+
+// The catalog schema of builds that predate tailcat: their decoder rejects a target or profile kind
+// it does not know, and the desktop then replaces the whole catalog with an empty one.
+const PreTailcatCatalogDocument = Schema.Struct({
+  schemaVersion: Schema.Literal(1),
+  targets: Schema.Array(Schema.Union([BearerConnectionTarget, SshConnectionTarget])),
+  profiles: Schema.Array(Schema.Union([BearerConnectionProfile, SshConnectionProfile])),
+  credentials: Schema.Array(StoredConnectionCredential),
+  githubRoutingPermissions: Schema.optionalKey(Schema.Array(StoredPullRequestRoutingPermission)),
+  disabledEnvironmentIds: Schema.Array(EnvironmentId),
+});
+const decodePreTailcatCatalog = Schema.decodeUnknownSync(PreTailcatCatalogDocument);
+const encodeCatalog = Schema.encodeSync(ConnectionCatalogDocument);
+
+describe("tailcat routes in the stored catalog", () => {
+  const TAILCAT_ID = `learned:${ENVIRONMENT_ID}:tailcat@${BEARER_TARGET.connectionId}`;
+  const TAILCAT_TARGET = new TailcatConnectionTarget({
+    environmentId: ENVIRONMENT_ID,
+    label: "Remote",
+    connectionId: TAILCAT_ID,
+  });
+  const TAILCAT_PROFILE = new TailcatConnectionProfile({
+    connectionId: TAILCAT_ID,
+    environmentId: ENVIRONMENT_ID,
+    label: "Remote",
+    address: "tcSecretAddress",
+    learned: true,
+  });
+  const withTailcat = {
+    ...EMPTY_CONNECTION_CATALOG_DOCUMENT,
+    // The user moved tailcat ahead of SSH.
+    targets: [BEARER_TARGET, TAILCAT_TARGET, SSH_TARGET],
+    profiles: [BEARER_PROFILE, TAILCAT_PROFILE, SSH_PROFILE],
+    credentials: [
+      {
+        connectionId: BEARER_TARGET.connectionId,
+        credential: new BearerConnectionCredential({ token: "bearer-token" }),
+      },
+    ],
+  };
+
+  it("keeps every other connection when a build without tailcat reads the catalog", () => {
+    const stored = encodeCatalog(withTailcat);
+    const older = decodePreTailcatCatalog(stored);
+    expect(older.targets).toEqual([BEARER_TARGET, SSH_TARGET]);
+    expect(older.profiles).toEqual([BEARER_PROFILE, SSH_PROFILE]);
+    expect(older.credentials).toHaveLength(1);
+  });
+
+  it("restores tailcat routes in their place when read back", () => {
+    const stored = encodeCatalog(withTailcat);
+    const restored = decodeCatalogDocument(JSON.parse(JSON.stringify(stored)));
+    expect(restored.targets).toEqual([BEARER_TARGET, TAILCAT_TARGET, SSH_TARGET]);
+    expect(restored.profiles).toEqual(expect.arrayContaining([TAILCAT_PROFILE, SSH_PROFILE]));
   });
 });

@@ -728,6 +728,7 @@ function PairDeviceFields({
         {noAddressNote}
         <div className="-mx-6 border-y border-border/60">
           <PairingClientsList
+            tailcatAddress={server.environment.serverConfig?.tailcat?.address}
             servedByEnvironment={server.environment.entry.target._tag === "PrimaryConnectionTarget"}
             endpointUrl={null}
             endpoints={endpoints}

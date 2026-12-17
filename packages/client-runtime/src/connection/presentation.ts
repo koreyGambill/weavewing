@@ -149,6 +149,9 @@ export function connectionCatalogDisplayUrl(entry: ConnectionCatalogEntry): stri
       return Option.isSome(entry.profile) && entry.profile.value._tag === "SshConnectionProfile"
         ? `${entry.profile.value.target.username}@${entry.profile.value.target.hostname}`
         : null;
+    // The address is a secret, so it is never shown.
+    case "TailcatConnectionTarget":
+      return null;
   }
 }
 

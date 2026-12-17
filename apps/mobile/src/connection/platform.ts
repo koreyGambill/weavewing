@@ -151,6 +151,20 @@ const layerCapabilities = Layer.effectContext(
         }),
       ),
       Context.add(
+        ClientCapabilities.TailcatForwarder,
+        ClientCapabilities.TailcatForwarder.of({
+          available: false,
+          forward: Effect.fn("ClientCapabilities.TailcatForwarder.forward")(() =>
+            Effect.fail(
+              new ConnectionBlockedError({
+                reason: "unsupported",
+                detail: "Tailcat routes are only available in the desktop app.",
+              }),
+            ),
+          ),
+        }),
+      ),
+      Context.add(
         ClientCapabilities.SshEnvironmentGateway,
         ClientCapabilities.SshEnvironmentGateway.of({
           provision: Effect.fn("ClientCapabilities.SshEnvironmentGateway.provision")(() =>

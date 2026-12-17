@@ -233,6 +233,678 @@
           ]
         }
       ]
+    },
+    {
+      "name": "github.com/alexbrainman/sspi",
+      "version": "v0.0.0-20250919150558-7d374ff0d59e",
+      "license": "BSD-3-Clause",
+      "sourceUrl": "https://pkg.go.dev/github.com/alexbrainman/sspi@v0.0.0-20250919150558-7d374ff0d59e",
+      "bundles": ["tailcat"],
+      "includeInBundles": ["desktop", "server"],
+      "generatedNotices": [
+        {
+          "licenseId": "BSD-3-Clause",
+          "copyrights": ["Copyright (c) 2012 The Go Authors. All rights reserved."]
+        }
+      ]
+    },
+    {
+      "name": "github.com/anmitsu/go-shlex",
+      "version": "v0.0.0-20200514113438-38f4b401e2be",
+      "license": "MIT",
+      "sourceUrl": "https://pkg.go.dev/github.com/anmitsu/go-shlex@v0.0.0-20200514113438-38f4b401e2be",
+      "bundles": ["tailcat"],
+      "includeInBundles": ["desktop", "server"],
+      "generatedNotices": [
+        {
+          "licenseId": "MIT",
+          "copyrights": ["Copyright (c) anmitsu <anmitsu.s@gmail.com>"]
+        }
+      ]
+    },
+    {
+      "name": "github.com/axiomhq/hyperloglog",
+      "version": "v0.2.6",
+      "license": "MIT",
+      "sourceUrl": "https://pkg.go.dev/github.com/axiomhq/hyperloglog@v0.2.6",
+      "bundles": ["tailcat"],
+      "includeInBundles": ["desktop", "server"],
+      "generatedNotices": [
+        {
+          "licenseId": "MIT",
+          "copyrights": ["Copyright (c) 2021, Axiom, Inc."]
+        }
+      ]
+    },
+    {
+      "name": "github.com/coder/websocket",
+      "version": "v1.8.15",
+      "license": "ISC",
+      "sourceUrl": "https://pkg.go.dev/github.com/coder/websocket@v1.8.15",
+      "bundles": ["tailcat"],
+      "includeInBundles": ["desktop", "server"],
+      "generatedNotices": [
+        {
+          "licenseId": "ISC",
+          "copyrights": ["Copyright (c) 2025 Coder"]
+        }
+      ]
+    },
+    {
+      "name": "github.com/creack/pty",
+      "version": "v1.1.24",
+      "license": "MIT",
+      "sourceUrl": "https://pkg.go.dev/github.com/creack/pty@v1.1.24",
+      "bundles": ["tailcat"],
+      "includeInBundles": ["desktop", "server"],
+      "generatedNotices": [
+        {
+          "licenseId": "MIT",
+          "copyrights": ["Copyright (c) 2011 Keith Rarick"]
+        }
+      ]
+    },
+    {
+      "name": "github.com/dblohm7/wingoes",
+      "version": "v0.0.0-20260526185140-fb298caac7ca",
+      "license": "BSD-3-Clause",
+      "sourceUrl": "https://pkg.go.dev/github.com/dblohm7/wingoes@v0.0.0-20260526185140-fb298caac7ca",
+      "bundles": ["tailcat"],
+      "includeInBundles": ["desktop", "server"],
+      "generatedNotices": [
+        {
+          "licenseId": "BSD-3-Clause",
+          "copyrights": ["Copyright (c) 2022, Tailscale Inc."]
+        }
+      ]
+    },
+    {
+      "name": "github.com/dgryski/go-metro",
+      "version": "v0.0.0-20250106013310-edb8663e5e33",
+      "license": "MIT",
+      "sourceUrl": "https://pkg.go.dev/github.com/dgryski/go-metro@v0.0.0-20250106013310-edb8663e5e33",
+      "bundles": ["tailcat"],
+      "includeInBundles": ["desktop", "server"],
+      "generatedNotices": [
+        {
+          "licenseId": "MIT",
+          "copyrights": ["Copyright (c) 2016 Damian Gryski"]
+        }
+      ]
+    },
+    {
+      "name": "github.com/fxamacker/cbor/v2",
+      "version": "v2.9.3",
+      "license": "MIT",
+      "sourceUrl": "https://pkg.go.dev/github.com/fxamacker/cbor/v2@v2.9.3",
+      "bundles": ["tailcat"],
+      "includeInBundles": ["desktop", "server"],
+      "generatedNotices": [
+        {
+          "licenseId": "MIT",
+          "copyrights": ["Copyright (c) 2019-present Faye Amacker"]
+        }
+      ]
+    },
+    {
+      "name": "github.com/gaissmai/bart",
+      "version": "v0.29.0",
+      "license": "MIT",
+      "sourceUrl": "https://pkg.go.dev/github.com/gaissmai/bart@v0.29.0",
+      "bundles": ["tailcat"],
+      "includeInBundles": ["desktop", "server"],
+      "generatedNotices": [
+        {
+          "licenseId": "MIT",
+          "copyrights": ["Copyright (c) 2026 Karl Gaissmaier"]
+        }
+      ]
+    },
+    {
+      "name": "github.com/go-json-experiment/json",
+      "version": "v0.0.0-20260820222146-c27c302e5fc3",
+      "license": "BSD-3-Clause",
+      "sourceUrl": "https://pkg.go.dev/github.com/go-json-experiment/json@v0.0.0-20260820222146-c27c302e5fc3",
+      "bundles": ["tailcat"],
+      "includeInBundles": ["desktop", "server"],
+      "generatedNotices": [
+        {
+          "licenseId": "BSD-3-Clause",
+          "copyrights": ["Copyright (c) 2020 The Go Authors. All rights reserved."]
+        }
+      ]
+    },
+    {
+      "name": "github.com/go4org/hashtriemap",
+      "version": "v0.0.0-20260925222741-44e5305f85d9",
+      "license": "BSD-3-Clause",
+      "sourceUrl": "https://pkg.go.dev/github.com/go4org/hashtriemap@v0.0.0-20260925222741-44e5305f85d9",
+      "bundles": ["tailcat"],
+      "includeInBundles": ["desktop", "server"],
+      "generatedNotices": [
+        {
+          "licenseId": "BSD-3-Clause",
+          "copyrights": ["Copyright 2009 The Go Authors."]
+        }
+      ]
+    },
+    {
+      "name": "github.com/godbus/dbus/v5",
+      "version": "v5.2.2",
+      "license": "BSD-2-Clause",
+      "sourceUrl": "https://pkg.go.dev/github.com/godbus/dbus/v5@v5.2.2",
+      "bundles": ["tailcat"],
+      "includeInBundles": ["desktop", "server"],
+      "generatedNotices": [
+        {
+          "licenseId": "BSD-2-Clause",
+          "copyrights": ["Copyright (c) 2013, Georg Reinke (<guelfey at gmail dot com>), Google"]
+        }
+      ]
+    },
+    {
+      "name": "github.com/golang/groupcache",
+      "version": "v0.0.0-20241129210726-2c02b8208cf8",
+      "license": "Apache-2.0",
+      "sourceUrl": "https://pkg.go.dev/github.com/golang/groupcache@v0.0.0-20241129210726-2c02b8208cf8",
+      "bundles": ["tailcat"],
+      "includeInBundles": ["desktop", "server"],
+      "generatedNotices": [
+        {
+          "licenseId": "Apache-2.0"
+        }
+      ]
+    },
+    {
+      "name": "github.com/google/btree",
+      "version": "v1.1.3",
+      "license": "Apache-2.0",
+      "sourceUrl": "https://pkg.go.dev/github.com/google/btree@v1.1.3",
+      "bundles": ["tailcat"],
+      "includeInBundles": ["desktop", "server"],
+      "generatedNotices": [
+        {
+          "licenseId": "Apache-2.0"
+        }
+      ]
+    },
+    {
+      "name": "github.com/jsimonetti/rtnetlink",
+      "version": "v1.4.2",
+      "license": "MIT",
+      "sourceUrl": "https://pkg.go.dev/github.com/jsimonetti/rtnetlink@v1.4.2",
+      "bundles": ["tailcat"],
+      "includeInBundles": ["desktop", "server"],
+      "generatedNotices": [
+        {
+          "licenseId": "MIT",
+          "copyrights": ["Copyright (C) 2016 Jeroen Simonetti"]
+        }
+      ]
+    },
+    {
+      "name": "github.com/kamstrup/intmap",
+      "version": "v0.5.2",
+      "license": "BSD-2-Clause",
+      "sourceUrl": "https://pkg.go.dev/github.com/kamstrup/intmap@v0.5.2",
+      "bundles": ["tailcat"],
+      "includeInBundles": ["desktop", "server"],
+      "generatedNotices": [
+        {
+          "licenseId": "BSD-2-Clause",
+          "copyrights": ["Copyright (c) 2016, Brent Pedersen - Bioinformatics"]
+        }
+      ]
+    },
+    {
+      "name": "github.com/klauspost/compress",
+      "version": "v1.20.2",
+      "license": "Apache-2.0",
+      "sourceUrl": "https://pkg.go.dev/github.com/klauspost/compress@v1.20.2",
+      "bundles": ["tailcat"],
+      "includeInBundles": ["desktop", "server"],
+      "generatedNotices": [
+        {
+          "licenseId": "Apache-2.0",
+          "copyrights": [
+            "Copyright (c) 2012 The Go Authors. All rights reserved.",
+            "Copyright (c) 2019 Klaus Post. All rights reserved.",
+            "Copyright 2016-2017 The New York Times Company",
+            "Copyright (c) 2015 Klaus Post",
+            "Copyright (c) 2011 The Snappy-Go Authors. All rights reserved.",
+            "Copyright 2016 The filepathx Authors"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "github.com/kr/fs",
+      "version": "v0.1.0",
+      "license": "BSD-3-Clause",
+      "sourceUrl": "https://pkg.go.dev/github.com/kr/fs@v0.1.0",
+      "bundles": ["tailcat"],
+      "includeInBundles": ["desktop", "server"],
+      "generatedNotices": [
+        {
+          "licenseId": "BSD-3-Clause",
+          "copyrights": ["Copyright (c) 2012 The Go Authors. All rights reserved."]
+        }
+      ]
+    },
+    {
+      "name": "github.com/mattn/go-isatty",
+      "version": "v0.0.24",
+      "license": "MIT",
+      "sourceUrl": "https://pkg.go.dev/github.com/mattn/go-isatty@v0.0.24",
+      "bundles": ["tailcat"],
+      "includeInBundles": ["desktop", "server"],
+      "generatedNotices": [
+        {
+          "licenseId": "MIT",
+          "copyrights": ["Copyright (c) Yasuhiro MATSUMOTO <mattn.jp@gmail.com>"]
+        }
+      ]
+    },
+    {
+      "name": "github.com/mdlayher/netlink",
+      "version": "v1.11.2",
+      "license": "MIT",
+      "sourceUrl": "https://pkg.go.dev/github.com/mdlayher/netlink@v1.11.2",
+      "bundles": ["tailcat"],
+      "includeInBundles": ["desktop", "server"],
+      "generatedNotices": [
+        {
+          "licenseId": "MIT",
+          "copyrights": ["Copyright (C) 2016-2026 Matt Layher"]
+        }
+      ]
+    },
+    {
+      "name": "github.com/mdlayher/socket",
+      "version": "v0.7.0",
+      "license": "MIT",
+      "sourceUrl": "https://pkg.go.dev/github.com/mdlayher/socket@v0.7.0",
+      "bundles": ["tailcat"],
+      "includeInBundles": ["desktop", "server"],
+      "generatedNotices": [
+        {
+          "licenseId": "MIT",
+          "copyrights": ["Copyright (C) 2021 Matt Layher"]
+        }
+      ]
+    },
+    {
+      "name": "github.com/peterbourgon/ff/v4",
+      "version": "v4.0.0-beta.1",
+      "license": "Apache-2.0",
+      "sourceUrl": "https://pkg.go.dev/github.com/peterbourgon/ff/v4@v4.0.0-beta.1",
+      "bundles": ["tailcat"],
+      "includeInBundles": ["desktop", "server"],
+      "generatedNotices": [
+        {
+          "licenseId": "Apache-2.0"
+        }
+      ]
+    },
+    {
+      "name": "github.com/pkg/sftp",
+      "version": "v1.13.11",
+      "license": "BSD-2-Clause",
+      "sourceUrl": "https://pkg.go.dev/github.com/pkg/sftp@v1.13.11",
+      "bundles": ["tailcat"],
+      "includeInBundles": ["desktop", "server"],
+      "generatedNotices": [
+        {
+          "licenseId": "BSD-2-Clause",
+          "copyrights": ["Copyright (c) 2013, Dave Cheney"]
+        }
+      ]
+    },
+    {
+      "name": "github.com/safchain/ethtool",
+      "version": "v0.7.0",
+      "license": "Apache-2.0",
+      "sourceUrl": "https://pkg.go.dev/github.com/safchain/ethtool@v0.7.0",
+      "bundles": ["tailcat"],
+      "includeInBundles": ["desktop", "server"],
+      "generatedNotices": [
+        {
+          "licenseId": "Apache-2.0",
+          "copyrights": ["Copyright (c) 2015 The Ethtool Authors"]
+        }
+      ]
+    },
+    {
+      "name": "github.com/skip2/go-qrcode",
+      "version": "v0.0.0-20200617195104-da1b6568686e",
+      "license": "MIT",
+      "sourceUrl": "https://pkg.go.dev/github.com/skip2/go-qrcode@v0.0.0-20200617195104-da1b6568686e",
+      "bundles": ["tailcat"],
+      "includeInBundles": ["desktop", "server"],
+      "generatedNotices": [
+        {
+          "licenseId": "MIT",
+          "copyrights": ["Copyright (c) 2014 Tom Harwood"]
+        }
+      ]
+    },
+    {
+      "name": "github.com/tailscale/certstore",
+      "version": "v0.1.1-0.20260409135935-3638fb84b77d",
+      "license": "MIT",
+      "sourceUrl": "https://pkg.go.dev/github.com/tailscale/certstore@v0.1.1-0.20260409135935-3638fb84b77d",
+      "bundles": ["tailcat"],
+      "includeInBundles": ["desktop", "server"],
+      "generatedNotices": [
+        {
+          "licenseId": "MIT",
+          "copyrights": ["Copyright (c) 2017 Ben Toews."]
+        }
+      ]
+    },
+    {
+      "name": "github.com/tailscale/gliderssh",
+      "version": "v0.3.4-0.20261026144310-31f7cf365d3a",
+      "license": "BSD-3-Clause",
+      "sourceUrl": "https://pkg.go.dev/github.com/tailscale/gliderssh@v0.3.4-0.20261026144310-31f7cf365d3a",
+      "bundles": ["tailcat"],
+      "includeInBundles": ["desktop", "server"],
+      "generatedNotices": [
+        {
+          "licenseId": "BSD-3-Clause",
+          "copyrights": ["Copyright (c) 2016 Glider Labs. All rights reserved."]
+        }
+      ]
+    },
+    {
+      "name": "github.com/tailscale/go-winio",
+      "version": "v0.0.0-20231025203758-c4f33415bf55",
+      "license": "MIT",
+      "sourceUrl": "https://pkg.go.dev/github.com/tailscale/go-winio@v0.0.0-20231025203758-c4f33415bf55",
+      "bundles": ["tailcat"],
+      "includeInBundles": ["desktop", "server"],
+      "generatedNotices": [
+        {
+          "licenseId": "MIT",
+          "copyrights": ["Copyright (c) 2015 Microsoft"]
+        }
+      ]
+    },
+    {
+      "name": "github.com/tailscale/tailcat",
+      "version": "v0.8.0",
+      "license": "BSD-3-Clause",
+      "sourceUrl": "https://pkg.go.dev/github.com/tailscale/tailcat@v0.8.0",
+      "bundles": ["tailcat"],
+      "includeInBundles": ["desktop", "server"],
+      "generatedNotices": [
+        {
+          "licenseId": "BSD-3-Clause",
+          "copyrights": ["Copyright (c) 2020 Tailscale Inc & contributors."]
+        }
+      ]
+    },
+    {
+      "name": "github.com/tailscale/wireguard-go",
+      "version": "v0.0.0-20261117232807-a1800e9c5305",
+      "license": "MIT",
+      "sourceUrl": "https://pkg.go.dev/github.com/tailscale/wireguard-go@v0.0.0-20261117232807-a1800e9c5305",
+      "bundles": ["tailcat"],
+      "includeInBundles": ["desktop", "server"],
+      "generatedNotices": [
+        {
+          "licenseId": "MIT"
+        }
+      ]
+    },
+    {
+      "name": "github.com/toqueteos/webbrowser",
+      "version": "v1.2.1",
+      "license": "MIT",
+      "sourceUrl": "https://pkg.go.dev/github.com/toqueteos/webbrowser@v1.2.1",
+      "bundles": ["tailcat"],
+      "includeInBundles": ["desktop", "server"],
+      "generatedNotices": [
+        {
+          "licenseId": "MIT",
+          "copyrights": ["Copyright (c) 2012-23 by Carlos Cobo and contributors."]
+        }
+      ]
+    },
+    {
+      "name": "github.com/u-root/u-root",
+      "version": "v0.16.0",
+      "license": "BSD-3-Clause",
+      "sourceUrl": "https://pkg.go.dev/github.com/u-root/u-root@v0.16.0",
+      "bundles": ["tailcat"],
+      "includeInBundles": ["desktop", "server"],
+      "generatedNotices": [
+        {
+          "licenseId": "BSD-3-Clause",
+          "copyrights": ["Copyright (c) 2012-2019, u-root Authors"]
+        }
+      ]
+    },
+    {
+      "name": "github.com/x448/float16",
+      "version": "v0.8.4",
+      "license": "MIT",
+      "sourceUrl": "https://pkg.go.dev/github.com/x448/float16@v0.8.4",
+      "bundles": ["tailcat"],
+      "includeInBundles": ["desktop", "server"],
+      "generatedNotices": [
+        {
+          "licenseId": "MIT",
+          "copyrights": ["Copyright (c) 2019 Montgomery Edwards⁴⁴⁸ and Faye Amacker"]
+        }
+      ]
+    },
+    {
+      "name": "go4.org/mem",
+      "version": "v0.0.0-20240501181205-ae6ca9944745",
+      "license": "Apache-2.0",
+      "sourceUrl": "https://pkg.go.dev/go4.org/mem@v0.0.0-20240501181205-ae6ca9944745",
+      "bundles": ["tailcat"],
+      "includeInBundles": ["desktop", "server"],
+      "generatedNotices": [
+        {
+          "licenseId": "Apache-2.0"
+        }
+      ]
+    },
+    {
+      "name": "go4.org/netipx",
+      "version": "v0.0.0-20260823151212-3075585bcbeb",
+      "license": "BSD-3-Clause",
+      "sourceUrl": "https://pkg.go.dev/go4.org/netipx@v0.0.0-20260823151212-3075585bcbeb",
+      "bundles": ["tailcat"],
+      "includeInBundles": ["desktop", "server"],
+      "generatedNotices": [
+        {
+          "licenseId": "BSD-3-Clause",
+          "copyrights": ["Copyright (c) 2020 The Inet.af AUTHORS. All rights reserved."]
+        }
+      ]
+    },
+    {
+      "name": "golang.org/x/crypto",
+      "version": "v0.59.0",
+      "license": "BSD-3-Clause",
+      "sourceUrl": "https://pkg.go.dev/golang.org/x/crypto@v0.59.0",
+      "bundles": ["tailcat"],
+      "includeInBundles": ["desktop", "server"],
+      "generatedNotices": [
+        {
+          "licenseId": "BSD-3-Clause",
+          "copyrights": ["Copyright 2009 The Go Authors."]
+        }
+      ]
+    },
+    {
+      "name": "golang.org/x/exp",
+      "version": "v0.0.0-20260908205506-85c1c2202aba",
+      "license": "BSD-3-Clause",
+      "sourceUrl": "https://pkg.go.dev/golang.org/x/exp@v0.0.0-20260908205506-85c1c2202aba",
+      "bundles": ["tailcat"],
+      "includeInBundles": ["desktop", "server"],
+      "generatedNotices": [
+        {
+          "licenseId": "BSD-3-Clause",
+          "copyrights": ["Copyright 2009 The Go Authors."]
+        }
+      ]
+    },
+    {
+      "name": "golang.org/x/net",
+      "version": "v0.62.0",
+      "license": "BSD-3-Clause",
+      "sourceUrl": "https://pkg.go.dev/golang.org/x/net@v0.62.0",
+      "bundles": ["tailcat"],
+      "includeInBundles": ["desktop", "server"],
+      "generatedNotices": [
+        {
+          "licenseId": "BSD-3-Clause",
+          "copyrights": ["Copyright 2009 The Go Authors."]
+        }
+      ]
+    },
+    {
+      "name": "golang.org/x/sync",
+      "version": "v0.25.0",
+      "license": "BSD-3-Clause",
+      "sourceUrl": "https://pkg.go.dev/golang.org/x/sync@v0.25.0",
+      "bundles": ["tailcat"],
+      "includeInBundles": ["desktop", "server"],
+      "generatedNotices": [
+        {
+          "licenseId": "BSD-3-Clause",
+          "copyrights": ["Copyright 2009 The Go Authors."]
+        }
+      ]
+    },
+    {
+      "name": "golang.org/x/sys",
+      "version": "v0.50.0",
+      "license": "BSD-3-Clause",
+      "sourceUrl": "https://pkg.go.dev/golang.org/x/sys@v0.50.0",
+      "bundles": ["tailcat"],
+      "includeInBundles": ["desktop", "server"],
+      "generatedNotices": [
+        {
+          "licenseId": "BSD-3-Clause",
+          "copyrights": ["Copyright 2009 The Go Authors."]
+        }
+      ]
+    },
+    {
+      "name": "golang.org/x/term",
+      "version": "v0.48.0",
+      "license": "BSD-3-Clause",
+      "sourceUrl": "https://pkg.go.dev/golang.org/x/term@v0.48.0",
+      "bundles": ["tailcat"],
+      "includeInBundles": ["desktop", "server"],
+      "generatedNotices": [
+        {
+          "licenseId": "BSD-3-Clause",
+          "copyrights": ["Copyright 2009 The Go Authors."]
+        }
+      ]
+    },
+    {
+      "name": "golang.org/x/text",
+      "version": "v0.44.0",
+      "license": "BSD-3-Clause",
+      "sourceUrl": "https://pkg.go.dev/golang.org/x/text@v0.44.0",
+      "bundles": ["tailcat"],
+      "includeInBundles": ["desktop", "server"],
+      "generatedNotices": [
+        {
+          "licenseId": "BSD-3-Clause",
+          "copyrights": ["Copyright 2009 The Go Authors."]
+        }
+      ]
+    },
+    {
+      "name": "golang.org/x/time",
+      "version": "v0.16.0",
+      "license": "BSD-3-Clause",
+      "sourceUrl": "https://pkg.go.dev/golang.org/x/time@v0.16.0",
+      "bundles": ["tailcat"],
+      "includeInBundles": ["desktop", "server"],
+      "generatedNotices": [
+        {
+          "licenseId": "BSD-3-Clause",
+          "copyrights": ["Copyright 2009 The Go Authors."]
+        }
+      ]
+    },
+    {
+      "name": "golang.zx2c4.com/wintun",
+      "version": "v0.0.0-20230126152724-0fa3db229ce2",
+      "license": "MIT",
+      "sourceUrl": "https://pkg.go.dev/golang.zx2c4.com/wintun@v0.0.0-20230126152724-0fa3db229ce2",
+      "bundles": ["tailcat"],
+      "includeInBundles": ["desktop", "server"],
+      "generatedNotices": [
+        {
+          "licenseId": "MIT"
+        }
+      ]
+    },
+    {
+      "name": "golang.zx2c4.com/wireguard/windows",
+      "version": "v1.0.1",
+      "license": "MIT",
+      "sourceUrl": "https://pkg.go.dev/golang.zx2c4.com/wireguard/windows@v1.0.1",
+      "bundles": ["tailcat"],
+      "includeInBundles": ["desktop", "server"],
+      "generatedNotices": [
+        {
+          "licenseId": "MIT",
+          "copyrights": ["Copyright (C) 2018-2026 WireGuard LLC. All Rights Reserved."]
+        }
+      ]
+    },
+    {
+      "name": "gvisor.dev/gvisor",
+      "version": "v0.0.0-20261117040555-0303b2605d5e",
+      "license": "Apache-2.0",
+      "sourceUrl": "https://pkg.go.dev/gvisor.dev/gvisor@v0.0.0-20261117040555-0303b2605d5e",
+      "bundles": ["tailcat"],
+      "includeInBundles": ["desktop", "server"],
+      "generatedNotices": [
+        {
+          "licenseId": "Apache-2.0"
+        }
+      ]
+    },
+    {
+      "name": "tailscale.com",
+      "version": "v1.105.0-pre.0.20261118173401-6a92f86aceb2",
+      "license": "BSD-3-Clause",
+      "sourceUrl": "https://pkg.go.dev/tailscale.com@v1.105.0-pre.0.20261118173401-6a92f86aceb2",
+      "bundles": ["tailcat"],
+      "includeInBundles": ["desktop", "server"],
+      "generatedNotices": [
+        {
+          "licenseId": "BSD-3-Clause",
+          "copyrights": ["Copyright (c) 2020 Tailscale Inc & contributors."]
+        }
+      ]
+    },
+    {
+      "name": "Go standard library",
+      "version": "go1.27.4",
+      "license": "BSD-3-Clause",
+      "sourceUrl": "https://go.dev/LICENSE",
+      "bundles": ["tailcat"],
+      "includeInBundles": ["desktop", "server"],
+      "generatedNotices": [
+        {
+          "licenseId": "BSD-3-Clause",
+          "copyrights": ["Copyright 2009 The Go Authors."]
+        }
+      ]
     }
   ],
   "packageOverrides": [

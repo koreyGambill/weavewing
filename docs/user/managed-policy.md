@@ -246,6 +246,13 @@ registry value is `TailscaleServe` (`REG_DWORD`, `0` to refuse, `1` to allow).
 Deploy a build that supports this limit before adding the key: older builds reject unknown policy
 keys and refuse to start.
 
+`"tailcat"` controls [tailcat](./remote-access.md#tailcat), which reaches the server from any
+network, farther than Serve. When it is omitted it follows `tailscaleServe`, so a policy that
+refuses Serve refuses tailcat too; set `"tailcat": true` to allow it anyway, or `false` to refuse
+it on its own. Without `remote` in `clients` tailcat is always refused. A refused tailcat stays
+off, `weavewing connect` explains the refusal, and Settings shows it as managed. On Windows, the
+matching registry value is `Tailcat` (`REG_DWORD`). The same deployment caution applies.
+
 When Serve is refused, either by this limit or by leaving out `remote`, startup turns off each
 Tailscale Serve route, HTTPS or TCP, that forwards to this server and leaves other routes alone.
 It does not start while a detected route stays on, or while Tailscale's answer cannot be read;
