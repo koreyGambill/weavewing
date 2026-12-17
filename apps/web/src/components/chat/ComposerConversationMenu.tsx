@@ -5,6 +5,7 @@ import {
   ChevronDownIcon,
   FileOutputIcon,
   GitForkIcon,
+  MapPinIcon,
   MessagesSquareIcon,
   SendIcon,
 } from "lucide-react";
@@ -12,10 +13,24 @@ import { useRef, useState } from "react";
 
 import { useV2ItemSupport } from "../../state/v2ItemSupport";
 import { Button } from "../ui/button";
-import { Menu, MenuItem, MenuItemDetail, MenuItemLabel, MenuPopup, MenuTrigger } from "../ui/menu";
+import {
+  Menu,
+  MenuItem,
+  MenuItemDetail,
+  MenuItemLabel,
+  MenuPopup,
+  MenuSeparator,
+  MenuTrigger,
+} from "../ui/menu";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { COMPOSER_ICON_COLOR } from "./ComposerControl";
 import { useComposerMenuProps } from "./composerEventScope";
+import {
+  openComposerLocationMenu,
+  useComposerLocationPickerShown,
+  useContinueOnAnotherMachine,
+} from "./composerLocationActions";
+import { ContinueOnAnotherMachineItem } from "./ComposerWhereLine";
 import {
   type SummaryHandoffHandle,
   SummaryHandoffAction,
@@ -34,31 +49,45 @@ export type ComposerSideChatOption = {
   readonly onOpen: () => void;
 };
 
-const MENU_LABEL = "Hand off, fork, or side chat";
+const MENU_LABEL = "Hand off, fork, side chat, or location";
 
 /**
- * One paper-airplane menu for the ways to take a conversation elsewhere: Hand off, Fork and
- * Side chat. A null option leaves its item out; with none left the menu does not render.
+ * One paper-airplane menu for the ways to take a conversation elsewhere: Hand off, Fork, Side
+ * chat, and the thread's location, which opens the location picker or continues on another
+ * machine. A null option leaves its item out; with none left the menu does not render.
  * Its trigger is a plain button inside the composer form, so opening it never sends.
  */
 export function ComposerConversationMenu({
   handoffSource,
+  locationThread,
   fork,
   sideChat,
 }: {
   readonly handoffSource: ScopedThreadRef | null;
+  /** The started thread whose location the menu offers; null leaves the location out. */
+  readonly locationThread: ScopedThreadRef | null;
   readonly fork: ComposerForkOption | null;
   readonly sideChat: ComposerSideChatOption | null;
 }) {
   const triggerRef = useRef<HTMLButtonElement>(null);
   const handoff = useRef<SummaryHandoffHandle>(null);
   const handoffAvailable = useSummaryHandoffAvailable(handoffSource);
+  const locationShown = useComposerLocationPickerShown(locationThread);
+  const continueElsewhere = useContinueOnAnotherMachine(locationThread);
   const [forking, setForking] = useState(false);
+  // Set when an item opens another popup, so closing this menu does not take focus back.
+  const [focusHandedOff, setFocusHandedOff] = useState(false);
   const menuProps = useComposerMenuProps();
-  if (!handoffAvailable && fork === null && sideChat === null) return null;
+  const conversationItems = handoffAvailable || fork !== null || sideChat !== null;
+  const locationItems = locationShown || continueElsewhere !== null;
+  if (!conversationItems && !locationItems) return null;
   return (
     <>
-      <Menu>
+      <Menu
+        onOpenChange={(open) => {
+          if (open) setFocusHandedOff(false);
+        }}
+      >
         <Tooltip>
           <TooltipTrigger
             render={
@@ -80,7 +109,12 @@ export function ComposerConversationMenu({
           </TooltipTrigger>
           <TooltipPopup side="top">{MENU_LABEL}</TooltipPopup>
         </Tooltip>
-        <MenuPopup align="start" side="top" {...menuProps}>
+        <MenuPopup
+          align="start"
+          side="top"
+          {...menuProps}
+          finalFocus={focusHandedOff ? false : menuProps.finalFocus}
+        >
           {handoffAvailable ? (
             <MenuItem onClick={() => handoff.current?.open()}>
               <FileOutputIcon />
@@ -107,6 +141,27 @@ export function ComposerConversationMenu({
                 </MenuItemDetail>
               ) : null}
             </MenuItem>
+          ) : null}
+          {conversationItems && locationItems ? <MenuSeparator /> : null}
+          {locationShown && locationThread ? (
+            <MenuItem
+              onClick={() => {
+                setFocusHandedOff(true);
+                openComposerLocationMenu(locationThread);
+              }}
+            >
+              <MapPinIcon />
+              <MenuItemLabel>Location…</MenuItemLabel>
+            </MenuItem>
+          ) : null}
+          {continueElsewhere ? (
+            <ContinueOnAnotherMachineItem
+              disabledReason={continueElsewhere.disabledReason}
+              onOpen={() => {
+                setFocusHandedOff(true);
+                continueElsewhere.open();
+              }}
+            />
           ) : null}
         </MenuPopup>
       </Menu>

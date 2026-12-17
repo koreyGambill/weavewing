@@ -676,6 +676,8 @@ export function installFakeEnvironment(
     /** Advertise the links index, so Links reads `links.search`. */
     readonly linksIndex?: boolean;
     readonly xwingEnvironments?: boolean;
+    /** Advertise linked machines and thread handoff, so Continue on another machine is offered. */
+    readonly threadHandoff?: boolean;
     readonly vcsStatus?: typeof vcsStatusSnapshot;
     readonly keybindings?: ResolvedKeybindingsConfig;
     readonly extraProjects?: ReadonlyArray<Pick<OrchestrationProjectShell, "id" | "title">>;
@@ -708,6 +710,7 @@ export function installFakeEnvironment(
     options?.contextCarrySummary ||
     options?.linksIndex ||
     options?.xwingEnvironments ||
+    options?.threadHandoff ||
     options?.fileAttachmentMaxBytes !== undefined
   ) {
     baseServerConfig = {
@@ -730,8 +733,12 @@ export function installFakeEnvironment(
           ...(options.contextCarrySummary ? { contextCarrySummary: true } : {}),
           ...(options.linksIndex ? { linksIndex: true } : {}),
           ...(options.xwingEnvironments ? { xwingEnvironments: true } : {}),
+          ...(options.threadHandoff ? { peerLinks: true, threadHandoff: true } : {}),
         },
       },
+      ...(options.threadHandoff
+        ? { settings: { ...baseServerConfig.settings, linkedEnvironmentsEnabled: true } }
+        : {}),
     };
   }
   fakeGroups = options?.groups;

@@ -2306,6 +2306,7 @@ async function renderRowAtWidth(
     readonly refName: string;
     readonly pr: VcsStatusResult["pr"];
   } = { refName: "feature/row-under-the-composer-sweep", pr: null },
+  environment: { readonly threadHandoff?: boolean } = {},
 ) {
   await import("~/index.css");
   const stack = new AsyncDisposableStack();
@@ -2320,6 +2321,7 @@ async function renderRowAtWidth(
   };
   stack.use(
     installFakeEnvironment([thread], {
+      ...environment,
       vcsStatus: {
         _tag: "snapshot",
         local: {
@@ -2536,7 +2538,7 @@ it("gathers Hand off, Fork and Side chat under one composer menu that never send
     router: false,
   });
   await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
-  const menu = page.getByRole("button", { name: "Hand off, fork, or side chat" });
+  const menu = page.getByRole("button", { name: "Hand off, fork, side chat, or location" });
   await expect.element(menu).toBeVisible();
   for (const name of ["Hand off", "Fork conversation", "Open a side chat"]) {
     await expect.element(page.getByRole("button", { name, exact: true })).not.toBeInTheDocument();
@@ -2610,7 +2612,7 @@ it("opens Hand off idle and requests a summary only when Generate summary is cli
     router: false,
   });
   await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
-  const menu = page.getByRole("button", { name: "Hand off, fork, or side chat" });
+  const menu = page.getByRole("button", { name: "Hand off, fork, side chat, or location" });
   const dialog = page.getByRole("dialog", { name: "Hand off summary" });
   const openHandoff = async () => {
     await menu.click();
@@ -2737,6 +2739,90 @@ it("hands a thread off to a new worktree from the location menu", async () => {
       runSetupScript: true,
     }),
   ]);
+});
+
+it("names the project and worktree in one location picker that shows the full path", async () => {
+  await using _row = await renderRowAtWidth("row-location-worktree", "/w/render-retry", 1280);
+  const location = page.getByRole("button", { name: /^Location:/ });
+  await expect.element(location).toBeVisible();
+  // The project and the worktree's own folder, not the whole path.
+  await expect.element(location).toHaveTextContent("renderrender-retry");
+  // The read-only worktree chip folds into the location rather than repeating it.
+  expect(
+    document.querySelectorAll(
+      '[data-composer-row-item="location"] [data-composer-context-control]',
+    ),
+  ).toHaveLength(1);
+  await openLocationMenuByKeyboard(location);
+  await expect.element(page.getByText("/w/render-retry", { exact: true })).toBeVisible();
+  await expect.element(page.getByRole("menuitem", { name: /Change folder/ })).toHaveFocus();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(location).toHaveFocus();
+});
+
+it("continues on another machine from the location picker and the send menu", async () => {
+  await using _row = await renderRowAtWidth(
+    "row-continue-elsewhere",
+    null,
+    1280,
+    undefined,
+    undefined,
+    { threadHandoff: true },
+  );
+  const location = page.getByRole("button", { name: /^Location:/ });
+  await openLocationMenuByKeyboard(location);
+  await page.getByRole("menuitem", { name: "Continue on another machine…" }).click();
+  const dialog = page.getByRole("dialog", { name: "Continue on another machine" });
+  await expect.element(dialog).toBeVisible();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(dialog).not.toBeInTheDocument();
+
+  await page.getByRole("button", { name: "Hand off, fork, side chat, or location" }).click();
+  // The summary Hand off stays beside the location's ways out.
+  await expect.element(page.getByRole("menuitem", { name: "Location…" })).toBeVisible();
+  await page.getByRole("menuitem", { name: "Continue on another machine…" }).click();
+  await expect.element(dialog).toBeVisible();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(dialog).not.toBeInTheDocument();
+});
+
+it("explains why a running thread cannot continue on another machine", async () => {
+  await using _row = await renderRowAtWidth(
+    "row-continue-running",
+    null,
+    1280,
+    { status: "running", activeRunId: RunId.make("run-continue-running") },
+    undefined,
+    { threadHandoff: true },
+  );
+  await page.getByRole("button", { name: "Hand off, fork, side chat, or location" }).click();
+  const item = page.getByRole("menuitem", { name: /Continue on another machine/ });
+  await expect.element(item).toHaveAttribute("aria-disabled", "true");
+  await expect.element(item.getByText("Stop the turn or let it finish first.")).toBeVisible();
+  await userEvent.keyboard("{Escape}");
+  await openLocationMenuByKeyboard(page.getByRole("button", { name: /^Location:/ }));
+  await expect
+    .element(page.getByRole("menuitem", { name: /Continue on another machine/ }))
+    .toHaveAttribute("aria-disabled", "true");
+  await userEvent.keyboard("{Escape}");
+});
+
+it("opens the location picker from the send menu and keeps focus in it", async () => {
+  await using _row = await renderRowAtWidth("row-location-from-send", null, 1280);
+  await page.getByRole("button", { name: "Hand off, fork, side chat, or location" }).click();
+  await page.getByRole("menuitem", { name: "Location…" }).click();
+  const changeFolder = page.getByRole("menuitem", { name: /Change folder/ });
+  await expect.element(changeFolder).toBeVisible();
+  // The picker holds focus, so the keyboard walks its items rather than the composer.
+  await vi.waitFor(() =>
+    expect(document.activeElement?.closest('[role="menu"]')?.textContent).toContain(
+      "Change folder",
+    ),
+  );
+  await userEvent.keyboard("{ArrowDown}");
+  await expect.element(changeFolder).toHaveFocus();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(page.getByRole("button", { name: /^Location:/ })).toHaveFocus();
 });
 
 // The thread moves focus to its composer as it opens, which can land after the location takes

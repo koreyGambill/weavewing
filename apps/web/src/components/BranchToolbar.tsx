@@ -688,7 +688,15 @@ export const BranchToolbar = memo(function BranchToolbar({
     supportsXwing &&
     canReadThreads &&
     canOperateThreads;
+  // A started thread's location picker names its machine and checkout, so neither keeps a
+  // read-only chip of its own; a control that can still change either stays.
+  const locationNamesPlace = isServerThread && where != null;
+  const hideMachineChip =
+    locationNamesPlace && (envLocked || (!showEnvironmentPicker && addTargets.length === 0));
+  const hideWorkspaceChip = locationNamesPlace && envModeLocked;
   const locationActions = {
+    // Only where the row would have named the machine: several machines, or not this device.
+    machine: showEnvironmentIndicator ? activeEnvironmentOption : null,
     chooseXwingEnvironment: xwingChooserOffered
       ? (anchor: HTMLElement) => xwingChooserRef.current?.open(anchor)
       : undefined,
@@ -711,7 +719,7 @@ export const BranchToolbar = memo(function BranchToolbar({
       id: "computer",
       priority: null,
       shrinks: true,
-      hidden: !availableEnvironments || !showEnvironmentIndicator,
+      hidden: !availableEnvironments || !showEnvironmentIndicator || hideMachineChip,
       renderRowItem: () =>
         availableEnvironments ? (
           <BranchToolbarEnvironmentSelector
@@ -731,7 +739,7 @@ export const BranchToolbar = memo(function BranchToolbar({
       shrinks: true,
       renderRowItem: () => (
         <>
-          {showWorkspaceMode ? (
+          {showWorkspaceMode && !hideWorkspaceChip ? (
             <BranchToolbarEnvModeSelector
               hideLockedWorkspaceLabel={hideLockedWorkspaceLabel}
               forceNewWorktree={forceNewWorktree}

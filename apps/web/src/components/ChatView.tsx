@@ -4318,6 +4318,14 @@ export default function ChatView(props: ChatViewProps) {
                                                   activeThread.id,
                                                 )
                                           }
+                                          locationThread={
+                                            embedded
+                                              ? null
+                                              : scopeThreadRef(
+                                                  activeThread.environmentId,
+                                                  activeThread.id,
+                                                )
+                                          }
                                           fork={
                                             forkSource
                                               ? {
