@@ -716,13 +716,13 @@ it.effect("lists each led initiative's goals one line each and opens a goal's no
       await expect.element(strip.getByText("No lead note yet.")).not.toBeInTheDocument();
       // The full view is Work on the initiative, not the Workmap.
       await strip.getByRole("button", { name: "Open in panel" }).click();
+      const panel = page.getByRole("complementary", { name: "Side panel" });
       await expect
-        .element(
-          page
-            .getByRole("complementary", { name: "Side panel" })
-            .getByRole("tab", { name: /Initiative/ }),
-        )
+        .element(panel.getByRole("tab", { name: /Initiative/ }))
         .toHaveAttribute("aria-selected", "true");
+      await expect.element(strip.getByRole("region", { name: "Improve navigation" })).toBeVisible();
+      await panel.getByRole("tab", { name: /Initiative/ }).click();
+      await expect.element(strip).not.toBeInTheDocument();
     });
   }),
 );

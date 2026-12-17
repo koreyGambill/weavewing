@@ -749,10 +749,11 @@ In **Automations**, **On this thread** shows triggers, the latest result and the
 when available. **Browse** lets you switch matching event rules on or off for this thread.
 A globally paused rule stays paused.
 
-Pin a quick look to keep it open when you return to the thread. Drag its top edge or focus the edge
-and use the arrow keys to change its height. Expand it over the draft for more room.
-Escape restores the draft, then closes the quick look. **Open in panel** continues in
-the full tool when a matching view is available. When the row is too narrow, wakes, the pull request
+Pin a quick look to keep it open when you click elsewhere or return to the thread. Drag its top
+edge or focus the edge and use the arrow keys to change its height. Expand it over the draft for
+more room. Escape restores the draft, then closes the quick look. **Open in panel** continues in
+the full tool when a matching view is available, leaving the quick look on its tab. An unpinned
+quick look closes on your next click elsewhere, including in the panel. When the row is too narrow, wakes, the pull request
 and branch move into the thread menu (**⋯**) first, then Automations, then Tools; the
 computer stays in the row and shortens its name instead. **⋯** appears only when something
 has moved into it. Before a new thread's first message, the shortcut shows its details as a card

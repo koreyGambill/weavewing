@@ -198,19 +198,36 @@ it("resizes from its top edge by keyboard within bounds", async () => {
   expect(body().getBoundingClientRect().height).toBe(max);
 });
 
-it("switches tabs by keyboard and opens the panel, closing the quick look", async () => {
-  const { screen, onOpenInPanel } = await renderHarness();
-  await using _screen = screen;
-  await toggleButton().click();
-  await quickLook().getByRole("tab", { name: "First" }).click();
-  await userEvent.keyboard("{ArrowRight}");
-  await expect.element(quickLook().getByRole("tab", { name: "Second" })).toHaveFocus();
-  await userEvent.keyboard("{Enter}");
-  await expect.element(quickLook().getByText("Second content")).toBeVisible();
-  await quickLook().getByRole("button", { name: "Open in panel" }).click();
-  expect(onOpenInPanel).toHaveBeenCalledOnce();
-  await expect.element(quickLook()).not.toBeInTheDocument();
-});
+it.each([
+  ["unpinned", false],
+  ["pinned", true],
+] as const)(
+  "switches tabs by keyboard and opens the panel, staying %s on its tab until a click elsewhere",
+  async (_state, pinned) => {
+    const { screen, onOpenInPanel } = await renderHarness();
+    await using _screen = screen;
+    await toggleButton().click();
+    await quickLook().getByRole("tab", { name: "First" }).click();
+    await userEvent.keyboard("{ArrowRight}");
+    await expect.element(quickLook().getByRole("tab", { name: "Second" })).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(quickLook().getByText("Second content")).toBeVisible();
+    if (pinned) await quickLook().getByRole("button", { name: "Pin" }).click();
+    const pin = quickLook().getByRole("button", { name: pinned ? "Unpin" : "Pin" });
+
+    await quickLook().getByRole("button", { name: "Open in panel" }).click();
+    expect(onOpenInPanel).toHaveBeenCalledOnce();
+    await expect.element(quickLook().getByText("Second content")).toBeVisible();
+    await expect
+      .element(quickLook().getByRole("tab", { name: "Second" }))
+      .toHaveAttribute("aria-selected", "true");
+    await expect.element(pin).toBeVisible();
+
+    await page.getByText("Chat history").click();
+    if (pinned) await expect.element(quickLook().getByText("Second content")).toBeVisible();
+    else await expect.element(quickLook()).not.toBeInTheDocument();
+  },
+);
 
 it("takes the keyboard again when a control outside retargets it to another tab", async () => {
   const { screen } = await renderHarness();

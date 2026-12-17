@@ -334,7 +334,7 @@ it("closes the quick look when starting compaction", async () => {
     .not.toBeInTheDocument();
 });
 
-it("opens Tools in Context's Tools tab, and leaves for the thread brief, closing the quick look", async () => {
+it("opens Tools in Context's Tools tab, staying open there, and leaves for the thread brief, closing the quick look", async () => {
   tools.available = true;
   await using _restoreTools = { [Symbol.asyncDispose]: async () => void (tools.available = false) };
   const threadRef = {
@@ -369,6 +369,11 @@ it("opens Tools in Context's Tools tab, and leaves for the thread brief, closing
     thread: threadRef,
     section: "details:tools",
   });
+  await expect
+    .element(quickLook.getByRole("tab", { name: "Tools" }))
+    .toHaveAttribute("aria-selected", "true");
+  await expect.element(page.getByText("Tools panel")).toBeVisible();
+  await userEvent.keyboard("{Escape}");
   await expect.element(quickLook).not.toBeInTheDocument();
   show.mockClear();
 

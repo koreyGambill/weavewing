@@ -460,7 +460,9 @@ it("leaves snoozed and discussed items to Collaboration, below the composer", as
     expect(useToolSidebarStore.getState()).toMatchObject({ open: true, view: "questions" }),
   );
   expect(useWaitingToolStore.getState().tab).toBe("tasks");
-  await expect.element(collaborationArea).not.toBeInTheDocument();
+  await expect
+    .element(collaborationArea.getByRole("tab", { name: /Tasks/ }))
+    .toHaveAttribute("aria-selected", "true");
 });
 
 it("clears the row once the thread is caught up, keeping Collaboration below", async () => {
@@ -1001,6 +1003,38 @@ it.each([
   // The panel, not a tile beside the chat.
   expect(useRightPanelStore.getState().byThreadKey).toEqual({});
 });
+
+it.each([
+  ["closes an unpinned", false],
+  ["keeps a pinned", true],
+] as const)(
+  "opens the panel beside the quick look, then %s quick look on a click in the panel",
+  async (_case, pinned) => {
+    using _environment = installFakeEnvironment([current, busy]);
+    using _decisions = answerRpc(WS_METHODS.decisionsList, () => Effect.succeed(NO_DECISIONS));
+    await using _app = await mountApp();
+    await tasks().click();
+    const quickLook = area("Tasks in this thread");
+    if (pinned) await quickLook.getByRole("button", { name: "Pin" }).click();
+    await quickLook.getByRole("button", { name: "Open in panel" }).click();
+    const panel = page.getByRole("complementary", { name: "Side panel" });
+    // The panel is narrow here, so its tabs collapse into a selector.
+    await expect
+      .element(panel.getByRole("button", { name: /^Collaboration tabs: Tasks/ }))
+      .toBeVisible();
+    // Both show the task until the next click elsewhere.
+    const quickLookTask = quickLook.getByRole("button", { name: "T1: Item T1" });
+    await expect.element(quickLookTask).toBeVisible();
+    await expect.element(panel.getByText("Item T1").first()).toBeVisible();
+    await expect
+      .element(quickLook.getByRole("button", { name: pinned ? "Unpin" : "Pin" }))
+      .toBeVisible();
+
+    await panel.getByText("Item T1").first().click();
+    if (pinned) await expect.element(quickLookTask).toBeVisible();
+    else await expect.element(quickLook).not.toBeInTheDocument();
+  },
+);
 
 it("counts every Collaboration tab, zero included, and adds history only on request", async () => {
   const withHistory: FakeThread = {
