@@ -1,9 +1,11 @@
 // @effect-diagnostics nodeBuiltinImport:off
-import * as NodeHttp from "node:http";
 import * as NodeNet from "node:net";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import { describe, expect, it } from "@effect/vitest";
 import * as Context from "effect/Context";
+import * as HttpBody from "effect/http/HttpBody";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpServer from "effect/http/HttpServer";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -155,11 +157,7 @@ describe("webhook route", () => {
               ServerHttp.layerRequestBodyLimit,
             ),
             { disableListenLog: true, disableLogger: true },
-          ).pipe(
-            Layer.provideMerge(
-              NodeHttpServer.layer(NodeHttp.createServer, { host: "127.0.0.1", port: 0 }),
-            ),
-          ),
+          ).pipe(Layer.provideMerge(NodeHttpServer.layerTest)),
         );
         const origin = HttpServer.formatAddress(Context.get(server, HttpServer.HttpServer).address);
         const { port } = new URL(origin);
@@ -183,10 +181,9 @@ describe("webhook route", () => {
         );
         expect(yield* statusBeforeBodyEnds).toBe("HTTP/1.1 404 Not Found");
 
-        const live = yield* Effect.promise(() =>
-          fetch(`${origin}/api/hooks/id/live`, {
-            method: "POST",
-            body: new Uint8Array(WEBHOOK_MAX_BODY_BYTES),
+        const live = yield* Context.get(server, HttpClient.HttpClient).execute(
+          HttpClientRequest.post("/api/hooks/id/live", {
+            body: HttpBody.uint8Array(new Uint8Array(WEBHOOK_MAX_BODY_BYTES)),
           }),
         );
         expect(live.status).toBe(202);
