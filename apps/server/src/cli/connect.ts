@@ -156,8 +156,8 @@ export const connectCommand = Command.make("connect", {
       const enabled = !flags.off;
       if (enabled) {
         const policy = yield* ManagedPolicy.ManagedPolicy.pipe(Effect.provide(ManagedPolicy.layer));
-        if (!ManagedLimits.allowsRemoteClients(policy)) {
-          return yield* ManagedLimits.refuseRemoteClients(policy, "so tailcat cannot be turned on");
+        if (!ManagedLimits.allowsTailcat(policy)) {
+          return yield* ManagedLimits.refuseTailcat(policy);
         }
       }
       const logLevel = Option.getOrElse(yield* GlobalFlag.LogLevel, () => "Warn" as const);

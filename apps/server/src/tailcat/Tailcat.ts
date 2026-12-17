@@ -408,7 +408,7 @@ const make = Effect.gen(function* () {
     if (running !== undefined) yield* Fiber.interrupt(running);
     running = undefined;
     if (!next.enabled) return yield* SubscriptionRef.set(state, Option.none());
-    if (!ManagedLimits.allowsRemoteClients(policy)) {
+    if (!ManagedLimits.allowsTailcat(policy)) {
       return yield* setStatus({ state: "disallowed" });
     }
     running = yield* run(next.generation).pipe(Effect.forkIn(scope));

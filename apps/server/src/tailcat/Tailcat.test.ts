@@ -295,6 +295,31 @@ describe("Tailcat", () => {
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
+  it.live("keeps tailcat off when the managed policy keeps Tailscale Serve off", () =>
+    Effect.gen(function* () {
+      const { path, dir, binary } = yield* setUp();
+      const changes = yield* Queue.unbounded<ServerSettings>();
+      const tailcat = Context.get(
+        yield* Layer.build(
+          layerTailcat({
+            binary,
+            changes,
+            stateDir: path.join(dir, "state"),
+            policy: { schemaVersion: 1, organization: "Test", limits: { tailscaleServe: false } },
+          }),
+        ),
+        Tailcat.Tailcat,
+      );
+      yield* Queue.offer(changes, settingsWith(true));
+      const status = yield* tailcat.changes.pipe(
+        Stream.filter(Option.isSome),
+        Stream.runHead,
+        Effect.flatMap(Effect.fromOption),
+      );
+      expect(status.value).toEqual({ state: "disallowed" });
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
   it.live("keeps tailcat off when the managed policy allows no remote clients", () =>
     Effect.gen(function* () {
       const { path, dir, binary } = yield* setUp();

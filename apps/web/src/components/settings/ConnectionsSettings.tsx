@@ -576,7 +576,7 @@ function ConnectionsSettingsContent({
             environmentId={accessEnvironmentId}
             enabled={accessServerConfig.settings.tailcatEnabled}
             status={accessServerConfig.tailcat}
-            managed={managedCapabilityDenial(accessServerConfig.managedPolicy, "remoteClients")}
+            managed={managedCapabilityDenial(accessServerConfig.managedPolicy, "tailcat")}
             canWrite={canWriteAccess}
           />
         ) : null}
