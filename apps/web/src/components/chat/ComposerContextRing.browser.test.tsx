@@ -292,6 +292,44 @@ it("guards the connection setting separately from Compact and resets only the ov
   expect(onCompact).not.toHaveBeenCalled();
 });
 
+it("closes the quick look when starting compaction", async () => {
+  const threadRef = {
+    environmentId: EnvironmentId.make("local"),
+    threadId: ThreadId.make("compact-now"),
+  };
+  const onCompact = vi.fn();
+  await using _screen = await render(
+    <QuickLookStack threadRef={threadRef}>
+      <ComposerContextRing
+        threadRef={threadRef}
+        usage={deriveLatestContextWindowSnapshot([], {
+          usedTokens: 35_000,
+          inputTokens: 23_000,
+          cachedInputTokens: 9_000,
+          outputTokens: 12_000,
+          maxTokens: 200_000,
+          updatedAt: "2026-12-12T19:00:00.000Z",
+        })}
+        cost={null}
+        providerInstanceId={ProviderInstanceId.make("codex")}
+        settings={DEFAULT_UNIFIED_SETTINGS}
+        compactDisabledReason={null}
+        onCompact={onCompact}
+      />
+    </QuickLookStack>,
+  );
+  (page.getByRole("button", { name: /^Context:/ }).element() as HTMLElement).focus();
+  await userEvent.keyboard("{Enter}");
+  (page.getByRole("tab", { name: "Compaction" }).element() as HTMLElement).focus();
+  await userEvent.keyboard("{Enter}");
+  (page.getByRole("button", { name: "Compact", exact: true }).element() as HTMLElement).focus();
+  await userEvent.keyboard("{Enter}");
+  expect(onCompact).toHaveBeenCalledOnce();
+  await expect
+    .element(page.getByRole("region", { name: "Context inspector" }))
+    .not.toBeInTheDocument();
+});
+
 it("leaves for the thread brief by closing the quick look, and offers no panel for Tools", async () => {
   tools.available = true;
   await using _restoreTools = { [Symbol.asyncDispose]: async () => void (tools.available = false) };

@@ -336,25 +336,25 @@ function CollaborationArea({
             </>
           ),
         })),
+        trailing:
+          shown && current !== "flags" ? (
+            <div className="ms-auto shrink-0">
+              <Toggle
+                variant="pill"
+                size="segmented"
+                pressed={history}
+                onPressedChange={(pressed) => setComposerQuickLookHistory(threadRef, pressed)}
+              >
+                <HistoryIcon aria-hidden />
+                History
+              </Toggle>
+            </div>
+          ) : null,
       }}
       actions={
-        <>
-          {current === "questions" && waiting !== null ? (
-            <AnswerDraftedButton waiting={waiting} />
-          ) : null}
-          {/* Flagged keeps its own fold of received and dismissed flags as its history. */}
-          {shown && current !== "flags" ? (
-            <Toggle
-              variant="pill"
-              size="segmented"
-              pressed={history}
-              onPressedChange={(pressed) => setComposerQuickLookHistory(threadRef, pressed)}
-            >
-              <HistoryIcon aria-hidden />
-              History
-            </Toggle>
-          ) : null}
-        </>
+        current === "questions" && waiting !== null ? (
+          <AnswerDraftedButton waiting={waiting} />
+        ) : null
       }
       onOpenInPanel={() => openThreadQuestions(threadRef, false, { tab: current })}
     >

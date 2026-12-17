@@ -164,7 +164,10 @@ export function ComposerContextRing({
             reportingInstanceId={reportingInstanceId}
             settings={settings}
             compactionOverrides={compactionOverrides}
-            onCompact={onCompact}
+            onCompact={() => {
+              close();
+              onCompact();
+            }}
           />
         )}
       </ComposerQuickLookPortal>

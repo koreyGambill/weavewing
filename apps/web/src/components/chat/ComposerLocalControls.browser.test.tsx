@@ -1026,6 +1026,8 @@ it("counts every Collaboration tab, zero included, and adds history only on requ
   await expect.element(collaborationArea.getByText("Item Q2")).not.toBeInTheDocument();
 
   const historyToggle = collaborationArea.getByRole("button", { name: "History" });
+  const tabs = collaborationArea.getByRole("tablist", { name: "Collaboration views" });
+  expect(tabs.element().parentElement?.contains(historyToggle.element())).toBe(true);
   await expect.element(historyToggle).toHaveAttribute("aria-pressed", "false");
   await historyToggle.click();
   await expect.element(historyToggle).toHaveAttribute("aria-pressed", "true");

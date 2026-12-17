@@ -685,9 +685,10 @@ snooze limit stops by default. Providers without a reset time offer manual
 retry and the normal snooze choices.
 
 On web and desktop, use **Agents** to follow work delegated to subagents. Its quick look
-lists running, previous and failed agents, and its **Related** tab lists the thread's parent,
-forks and side chats, each opening in a tile beside the chat. **Agents** shows whenever the
-thread has either, and counts only agents.
+shows **Running** agents and a searchable **History**. Filter history by outcome to find
+failed, stopped or completed agents. The search and filter stay set for that thread until
+you reload the app. **Related** lists the parent, forks and side chats. Each opens in a
+tile beside the chat. Only agents count toward the badge.
 A subagent started with a role, such as `review` or `implementation`, shows it as
 a small label in its parent's rows, in **Links**, and in its own header.
 On mobile, open a subagent from its conversation card or tap **Agents** beside the composer. On iOS
@@ -724,12 +725,17 @@ On Windows and Linux, `Ctrl+Shift+B` also opens **Context** in the side panel. O
 **Agents**, **Collaboration**, **Goals**, **Tools** and **Automations** open quick looks
 in the same place, one at a time. **Tools** opens Context on its Tools tab. You can search
 built-in tools, MCP servers and skills separately. Switches take effect when you select
-**Restart agent session**. Automations shows what triggers each rule and when it runs next.
+**Restart agent session**. Restarting keeps the chat, but the next message may cost more
+if the provider cannot reuse cached input. Open **How tools load** for details.
 
-Pin a quick look to keep it open while reading chat. Drag its top edge or focus the edge
+In **Automations**, **On this thread** shows triggers, the latest result and the next run
+when available. **Browse** lets you switch matching event rules on or off for this thread.
+A globally paused rule stays paused.
+
+Pin a quick look to keep it open when you return to the thread. Drag its top edge or focus the edge
 and use the arrow keys to change its height. Expand it over the draft for more room.
 Escape restores the draft, then closes the quick look. **Open in panel** continues in
-the full tool. When the row is too narrow, wakes, the pull request
+the full tool when a matching view is available. When the row is too narrow, wakes, the pull request
 and branch move into the thread menu (**⋯**) first, then Automations, then Tools; the
 computer stays in the row and shortens its name instead. **⋯** appears only when something
 has moved into it. Before a new thread's first message, the shortcut shows its details as a card

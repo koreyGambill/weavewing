@@ -83,7 +83,9 @@ small dot to the hourglass rather than to its number, and a thread with nothing
 else waiting opens on **Flagged**. **Open in panel** opens the selected tab in
 **Collaboration** beside the chat. You can also open Collaboration with the
 hourglass on the right. The panel has **Questions**, **Answers**, **Tasks**
-and **Flagged** tabs.
+and **Flagged** tabs. In the quick look, select **History** beside the tabs to
+include earlier items without changing the counts. On **Flagged**, expand
+**Received and dismissed** instead.
 Rows with a timestamp show how many messages you sent in that thread
 since the item appeared. **This turn** means you have not sent
 another message since then. The count stops at **99+ turns ago**. Questions whose thread has
