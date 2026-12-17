@@ -42,7 +42,7 @@ const listResult = (write: ListWrite) => {
 export const layer = McpToolAccess.toLayer(ReviewToolkit, {
   thread_brief_read: McpToolAccess.reads((input) =>
     Effect.gen(function* () {
-      const { projection } = yield* readThread(input.threadId);
+      const { projection, scope } = yield* readThread(input.threadId);
       const workspace = yield* ThreadWorkspace;
       const saved = yield* workspace
         .get({ threadId: projection.thread.id, briefOnly: true })
@@ -50,7 +50,9 @@ export const layer = McpToolAccess.toLayer(ReviewToolkit, {
       return {
         brief: saved.brief ?? null,
         hasNewerRun: saved.briefHasNewerRun ?? false,
-        contextMap: briefContextMap(saved),
+        contextMap: briefContextMap(saved, {
+          ownThread: scope.thread?.threadId === projection.thread.id,
+        }),
       };
     }),
   ),

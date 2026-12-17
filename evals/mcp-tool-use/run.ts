@@ -1572,11 +1572,10 @@ const briefReadMock = (spec: Record<string, unknown>, withMap: boolean) => {
     hasNewerRun: spec.hasNewerRun ?? false,
     ...(withMap
       ? {
-          contextMap: briefContextMap({
-            items,
-            artifacts,
-            questions,
-          } as unknown as Parameters<typeof briefContextMap>[0]),
+          contextMap: briefContextMap(
+            { items, artifacts, questions } as unknown as Parameters<typeof briefContextMap>[0],
+            { ownThread: true },
+          ),
         }
       : {}),
   };

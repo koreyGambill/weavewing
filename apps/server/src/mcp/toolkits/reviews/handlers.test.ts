@@ -14,9 +14,23 @@ import { ThreadWorkspace, emptyWorkspace } from "../../../threadWorkspace/Thread
 import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as McpHttpServer from "../../McpHttpServer.ts";
 import * as Invocation from "../../McpInvocationContext.ts";
+import type { BriefContextMap } from "../../../threadWorkspace/briefContextMap.ts";
 import { idleThreadProjection, liveThreadShell } from "../../McpToolAccess.testkit.ts";
 const threadId = ThreadId.make("list-caller");
 const targetId = ThreadId.make("list-target");
+const question = (id: string, prompt: string, state: "open" | "deferred") => ({
+  id,
+  prompt,
+  options: [],
+  recommendedOptionIds: [],
+  multiSelect: false,
+  state,
+  createdAt: "2026-01-01T00:00:00.000Z",
+  closedAt: null,
+  answer: null,
+  answeredBy: null,
+  replacedBy: null,
+});
 const workspace = {
   ...emptyWorkspace(threadId),
   revision: 3,
@@ -55,6 +69,10 @@ const workspace = {
         },
       ],
     },
+  ],
+  questions: [
+    question("Q1", "Ship the migration Friday?", "open"),
+    question("Q2", "Snoozed rollout question", "deferred"),
   ],
 };
 const mutationWorkspace = (
@@ -251,6 +269,7 @@ it.effect("reads and writes a brief and rejects stale, cross-thread, and read-on
       contextMap: {
         openWork: expect.any(Array),
         artifacts: [expect.objectContaining({ id: "design" })],
+        openQuestions: [],
       },
     });
     expect(workspaceReads.at(-1)).toEqual({ threadId, briefOnly: true });
@@ -283,6 +302,19 @@ it.effect("returns a bounded context map without item details or artifact answer
       expect.objectContaining({ id: "design", version: 1, unansweredQuestions: 0 }),
     ]);
     expect(JSON.stringify(read)).not.toContain("Private");
+  }),
+);
+it.effect("lists only open questions, and only when a thread reads its own brief", () =>
+  Effect.gen(function* () {
+    const questionsOf = (result: McpSchema.CallToolResult) =>
+      (result.structuredContent as { readonly contextMap: BriefContextMap }).contextMap
+        .openQuestions;
+    expect(questionsOf(yield* call("thread_brief_read", {}))).toEqual([
+      { id: "Q1", prompt: "Ship the migration Friday?" },
+    ]);
+    const other = yield* call("thread_brief_read", { threadId: targetId });
+    expect(questionsOf(other)).toEqual([]);
+    expect(JSON.stringify(other.structuredContent)).not.toContain("Ship the migration");
   }),
 );
 it.effect("checks every thread in an all-threads read", () =>
