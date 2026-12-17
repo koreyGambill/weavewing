@@ -241,6 +241,7 @@ import {
   canForkFromBusySource,
 } from "./ThreadForkService.ts";
 import { planThreadDeletion } from "./ThreadDeletion.ts";
+import { isOverrideSteer } from "./overrideSteer.ts";
 import { threadHasUnfinishedWork, threadUnchangedSince } from "./threadWork.ts";
 import type * as ProviderAdapter from "@weave/provider-core/server/ProviderAdapter";
 import * as ServerSettings from "../serverSettings.ts";
@@ -8190,6 +8191,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }),
     );
 
+    if (steeringPolicy !== "active_steering" && isOverrideSteer(input.origin)) {
+      return yield* new OrchestratorAdvisorySkippedError({
+        threadId: input.command.threadId,
+        reason: "unsupported",
+      });
+    }
     if (steeringPolicy === "active_steering") {
       const instanceChanged =
         input.projection.thread.providerInstanceId !== input.modelSelection.instanceId;
@@ -9285,6 +9292,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       (yield* stopReachedRun(command, command.threadId, dispatchMode.targetRunId))
     ) {
       dispatchMode = { type: "start_immediately" };
+    }
+    if (isOverrideSteer(command.origin) && dispatchMode.type !== "steer_active") {
+      return yield* new OrchestratorAdvisorySkippedError({
+        threadId: command.threadId,
+        reason: dispatchMode.type === "restart_active" ? "unsupported" : "idle",
+      });
     }
     const freshContext = command.freshContext === true;
     let queuedRunStop:

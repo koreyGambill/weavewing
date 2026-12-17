@@ -8,6 +8,7 @@ import * as AgentContext from "./agentContext/AgentContext.ts";
 import * as ThreadTimeline from "./threadInsights/ThreadTimeline.ts";
 import * as ThreadNotes from "./threadNotes/ThreadNotes.ts";
 import * as ThreadRecord from "./threadRecord/ThreadRecord.ts";
+import * as OverrideSteering from "./threadRecord/overrideSteering.ts";
 import * as Decisions from "./decisions/Decisions.ts";
 import * as ThreadWorkspace from "./threadWorkspace/ThreadWorkspace.ts";
 import { OrchestrationDispatchCommandError } from "@weave/contracts";
@@ -3306,7 +3307,14 @@ export const layerWsRpc = (
         [WS_METHODS.threadUserTurnsGet]: (input) => threadTimeline.userTurns(input),
         [WS_METHODS.threadNotesGet]: (input) => threadNotes.get(input),
         [WS_METHODS.threadRecordRead]: (input) => threadRecord.read(input),
-        [WS_METHODS.threadRecordAdd]: (input) => threadRecord.add(input, "user"),
+        [WS_METHODS.threadRecordAdd]: (input) =>
+          OverrideSteering.addFromUser(input).pipe(
+            Effect.provideService(ThreadRecord.ThreadRecord, threadRecord),
+            Effect.provideService(
+              ThreadManagementService.ThreadManagementService,
+              threadManagement,
+            ),
+          ),
         [WS_METHODS.threadRecordRevise]: (input) => threadRecord.revise(input, "user"),
         [WS_METHODS.threadRecordRetire]: (input) => threadRecord.retire(input, "user"),
         [WS_METHODS.threadRecordPreview]: ({ threadId }) => threadRecord.preview(threadId),
