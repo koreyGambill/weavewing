@@ -290,7 +290,9 @@ describe("ConnectionResolver", () => {
               };
             }),
         });
-        const broker = yield* ConnectionResolver.ConnectionResolver.pipe(Effect.provide(layerBroker));
+        const broker = yield* ConnectionResolver.ConnectionResolver.pipe(
+          Effect.provide(layerBroker),
+        );
 
         const prepared = yield* Effect.scoped(
           broker

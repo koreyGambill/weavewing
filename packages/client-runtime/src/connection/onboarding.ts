@@ -109,54 +109,51 @@ function differentMachineError(label: string) {
  */
 const prepareTailcatPairingRegistration = Effect.fn(
   "clientRuntime.connection.onboarding.prepareTailcatPairingRegistration",
-)(
-  function* (input: PairingConnectionInput, address: string, credential: string) {
-    const presentation = yield* ClientCapabilities.ClientPresentation;
-    const forwarder = yield* ClientCapabilities.TailcatForwarder;
-    const { httpBaseUrl } = yield* forwarder.forward(address);
-    const descriptor = yield* fetchRemoteEnvironmentDescriptor({ httpBaseUrl }).pipe(
-      Effect.mapError(mapRemoteEnvironmentError),
-    );
-    if (
-      input.expectedEnvironmentId !== undefined &&
-      descriptor.environmentId !== input.expectedEnvironmentId
-    ) {
-      return yield* differentMachineError(descriptor.label);
-    }
-    const connectionId = `tailcat:${descriptor.environmentId}`;
-    const route = {
-      target: new TailcatConnectionTarget({
-        environmentId: descriptor.environmentId,
-        label: descriptor.label,
-        connectionId,
-      }),
-      profile: new TailcatConnectionProfile({
-        connectionId,
-        environmentId: descriptor.environmentId,
-        label: descriptor.label,
-        address,
-      }),
-    };
-    if (input.knownAddressOnly || input.expectedEnvironmentId === undefined) {
-      const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
-      yield* registry.assertKnownAddress({ ...route, profile: Option.some(route.profile) });
-    }
-    const compatibilityError = orchestrationProtocolCompatibilityError(descriptor);
-    if (compatibilityError !== null && compatibilityError.serverUpdateRequired !== true) {
-      return yield* compatibilityError;
-    }
-    const access = yield* bootstrapRemoteBearerSession({
-      httpBaseUrl,
-      credential,
-      clientMetadata: presentation.metadata,
-    }).pipe(Effect.mapError(mapRemoteEnvironmentError));
-    return new TailcatConnectionRegistration({
-      ...route,
-      credential: new BearerConnectionCredential({ token: access.access_token }),
-    });
-  },
-  Effect.scoped,
-);
+)(function* (input: PairingConnectionInput, address: string, credential: string) {
+  const presentation = yield* ClientCapabilities.ClientPresentation;
+  const forwarder = yield* ClientCapabilities.TailcatForwarder;
+  const { httpBaseUrl } = yield* forwarder.forward(address);
+  const descriptor = yield* fetchRemoteEnvironmentDescriptor({ httpBaseUrl }).pipe(
+    Effect.mapError(mapRemoteEnvironmentError),
+  );
+  if (
+    input.expectedEnvironmentId !== undefined &&
+    descriptor.environmentId !== input.expectedEnvironmentId
+  ) {
+    return yield* differentMachineError(descriptor.label);
+  }
+  const connectionId = `tailcat:${descriptor.environmentId}`;
+  const route = {
+    target: new TailcatConnectionTarget({
+      environmentId: descriptor.environmentId,
+      label: descriptor.label,
+      connectionId,
+    }),
+    profile: new TailcatConnectionProfile({
+      connectionId,
+      environmentId: descriptor.environmentId,
+      label: descriptor.label,
+      address,
+    }),
+  };
+  if (input.knownAddressOnly || input.expectedEnvironmentId === undefined) {
+    const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+    yield* registry.assertKnownAddress({ ...route, profile: Option.some(route.profile) });
+  }
+  const compatibilityError = orchestrationProtocolCompatibilityError(descriptor);
+  if (compatibilityError !== null && compatibilityError.serverUpdateRequired !== true) {
+    return yield* compatibilityError;
+  }
+  const access = yield* bootstrapRemoteBearerSession({
+    httpBaseUrl,
+    credential,
+    clientMetadata: presentation.metadata,
+  }).pipe(Effect.mapError(mapRemoteEnvironmentError));
+  return new TailcatConnectionRegistration({
+    ...route,
+    credential: new BearerConnectionCredential({ token: access.access_token }),
+  });
+}, Effect.scoped);
 
 export const preparePairingRegistration = Effect.fn(
   "clientRuntime.connection.onboarding.preparePairingRegistration",

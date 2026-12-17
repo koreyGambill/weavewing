@@ -31,7 +31,8 @@ export function pullRequestRoutingConnectionKey(entry: ConnectionCatalogEntry): 
   ].filter((route) => {
     const profile = Option.getOrNull(route.profile);
     return !(
-      (profile?._tag === "BearerConnectionProfile" || profile?._tag === "TailcatConnectionProfile") &&
+      (profile?._tag === "BearerConnectionProfile" ||
+        profile?._tag === "TailcatConnectionProfile") &&
       profile.learned === true
     );
   });

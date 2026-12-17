@@ -379,7 +379,11 @@ function ConnectionsSettingsContent({
       const message = error instanceof Error ? error.message : "Failed to change tailcat.";
       setDesktopServerExposureMutationError(message);
       toastManager.add(
-        stackedThreadToast({ type: "error", title: "Could not change tailcat", description: message }),
+        stackedThreadToast({
+          type: "error",
+          title: "Could not change tailcat",
+          description: message,
+        }),
       );
     }
     setIsUpdatingTailcat(false);
@@ -517,13 +521,16 @@ function ConnectionsSettingsContent({
           disabled={
             !desktopServerExposureState ||
             isUpdatingTailcat ||
-            (remoteClientsDenial !== undefined && desktopServerExposureState.tailcatEnabled !== true)
+            (remoteClientsDenial !== undefined &&
+              desktopServerExposureState.tailcatEnabled !== true)
           }
           onCheckedChange={(checked) => void handleTailcatChange(checked)}
           aria-label="Enable tailcat"
         />
       }
-      managed={desktopServerExposureState?.tailcatEnabled === true ? undefined : remoteClientsDenial}
+      managed={
+        desktopServerExposureState?.tailcatEnabled === true ? undefined : remoteClientsDenial
+      }
     >
       {tailcatStatusDescription ? (
         <p

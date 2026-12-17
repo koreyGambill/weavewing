@@ -325,7 +325,10 @@ describe("weave pair", () => {
         NodeFS.mkdirSync(NodePath.dirname(addressPath), { recursive: true });
         NodeFS.writeFileSync(addressPath, "tcRunningAddress\n");
         const withTailcat = yield* captureStdout(runCli(["pair", "--base-dir", baseDir]));
-        assert.match(withTailcat, /Pairing URL: \S+\/pair#token=[A-Z2-9]+&tailcat=tcRunningAddress\n/);
+        assert.match(
+          withTailcat,
+          /Pairing URL: \S+\/pair#token=[A-Z2-9]+&tailcat=tcRunningAddress\n/,
+        );
         assert.include(withTailcat, "tailcat address");
         assert.notInclude(withTailcat, "only reachable from this machine");
       }),

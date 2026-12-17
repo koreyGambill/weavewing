@@ -371,7 +371,7 @@ const resolveEditorConfig = Effect.fn("ws.resolveEditorConfig")(function* <E, R>
 });
 
 /** The address lets its holder reach the server, so only a session that may share access sees it. */
-export const tailcatForSession = (
+const tailcatForSession = (
   status: Option.Option<ServerTailcatStatus>,
   canShareAccess: boolean,
 ): ServerTailcatStatus | undefined => {
@@ -3870,10 +3870,7 @@ export const layerWsRpc = (
                 { resolve: () => Fiber.join(directResult) },
                 tailcat.changes.pipe(
                   Stream.map((status) =>
-                    tailcatForSession(
-                      status,
-                      currentSession.scopes.includes(AuthAccessWriteScope),
-                    ),
+                    tailcatForSession(status, currentSession.scopes.includes(AuthAccessWriteScope)),
                   ),
                 ),
               );

@@ -429,7 +429,8 @@ const layerCapabilities = Layer.effectContext(
         return yield* opened.reason === "not-installed"
           ? new ConnectionBlockedError({
               reason: "configuration",
-              detail: "tailcat is not installed on this computer. Install tailcat: brew install tailcat",
+              detail:
+                "tailcat is not installed on this computer. Install tailcat: brew install tailcat",
               hop: "device",
             })
           : new ConnectionTransientError({

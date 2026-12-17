@@ -163,7 +163,7 @@ export const getPairingTokenFromUrl = (url: URL): string | null => {
 };
 
 /** The tailcat address a pairing link offers as a fallback route, if any. */
-export const getPairingTailcatAddressFromUrl = (url: URL): string | null => {
+const getPairingTailcatAddressFromUrl = (url: URL): string | null => {
   const address = readHashParams(url).get(PAIRING_TAILCAT_PARAM)?.trim() ?? "";
   return address.startsWith("tc") ? address : null;
 };
@@ -180,7 +180,11 @@ export const stripPairingTokenFromUrl = (url: URL): URL => {
   return next;
 };
 
-export const setPairingTokenOnUrl = (url: URL, credential: string, tailcatAddress?: string): URL => {
+export const setPairingTokenOnUrl = (
+  url: URL,
+  credential: string,
+  tailcatAddress?: string,
+): URL => {
   const next = new URL(url.toString());
   next.searchParams.delete(PAIRING_TOKEN_PARAM);
   const hashParams = new URLSearchParams([[PAIRING_TOKEN_PARAM, credential]]);
