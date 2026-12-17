@@ -186,23 +186,13 @@ describe("diff comment passages", () => {
     before: "",
     after: "",
   };
-  const quoted: DiffCommentAnchor = { ...read, linesFrom: "agent" };
-
-  it("label lines an agent supplied as its unverified quote, in the passage and the ledger", () => {
-    expect(diffCommentPassage(quoted)).toContain(
-      "as the agent quoted it when posting. Weave did not check these lines against the file",
-    );
-    const ledger = assembleCommentLedger({
-      comments: [comment(1, { anchor: quoted })],
-      entries: [entry(1, 0, "question", "Why?")],
-      newest: CommentId.make("C1"),
-      budgetChars: 24_000,
-    });
-    expect(ledger).toContain("as the agent quoted it (unverified)");
-  });
-
-  it("show lines read from the file as the code, without the label", () => {
-    expect(diffCommentPassage(read)).not.toContain("quoted");
-    expect(diffCommentPassage(read)).toContain("> 2 | return parts;");
+  it("identifies the committed revision and shows its selected lines", () => {
+    const anchor: DiffCommentAnchor = {
+      ...read,
+      target: { type: "workspace", scope: "workspace", revision: { commitSha: "abc123" } },
+    };
+    const passage = diffCommentPassage(anchor);
+    expect(passage).toContain("commit abc123");
+    expect(passage).toContain("> 2 | return parts;");
   });
 });

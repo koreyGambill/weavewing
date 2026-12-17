@@ -63,13 +63,13 @@ export const layerRead = McpToolAccess.toLayer(CommentReadToolkit, {
 });
 
 export const layerPost = McpToolAccess.toLayer(CommentPostToolkit, {
-  comment_post: McpToolAccess.actsAsCaller(({ path, start, end, lines, text, pullRequest }) =>
+  comment_post: McpToolAccess.actsAsCaller(({ target, path, start, end, lines, text }) =>
     Effect.gen(function* () {
       const caller = yield* McpInvocationContext.McpInvocationContext;
       const scope = yield* McpInvocationContext.requireThreadScope(caller, "Comments");
       const comments = yield* CommentService.CommentService;
       return yield* comments
-        .post({ callerThreadId: scope.thread.threadId, path, start, end, lines, text, pullRequest })
+        .post({ callerThreadId: scope.thread.threadId, target, path, start, end, lines, text })
         .pipe(Effect.mapError(toFailure));
     }),
   ),

@@ -63,14 +63,12 @@ function card(anchor: DiffCommentAnchor) {
   );
 }
 
-it("shows outdated lines an agent supplied as its quote, not as code that changed", async () => {
-  await using screen = await render(card({ ...read, linesFrom: "agent" }));
-  await expect
-    .element(screen.getByText("Outdated: the agent's quote does not match src/a.ts"))
-    .toBeVisible();
-});
-
 it("shows outdated lines read from the file as lines that changed", async () => {
-  await using screen = await render(card(read));
+  await using screen = await render(
+    card({
+      ...read,
+      target: { type: "workspace", scope: "workspace", revision: { commitSha: "abc123" } },
+    }),
+  );
   await expect.element(screen.getByText("Outdated: these lines changed in src/a.ts")).toBeVisible();
 });

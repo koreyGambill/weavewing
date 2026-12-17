@@ -48,6 +48,13 @@ export const DiffCommentTarget = Schema.Union([
     type: Schema.Literal("workspace"),
     /** The diff panel's scope, such as `turn:<run>` or `branch`, for the reader's context. */
     scope: TrimmedNonEmptyString.check(Schema.isMaxLength(300)),
+    /** The immutable Git source of an agent's selection. */
+    revision: Schema.optionalKey(
+      Schema.Struct({
+        commitSha: TrimmedNonEmptyString,
+        checkpointRunId: Schema.optionalKey(RunId),
+      }),
+    ),
   }),
 ]);
 export type DiffCommentTarget = typeof DiffCommentTarget.Type;
@@ -77,12 +84,6 @@ export const DiffCommentAnchor = Schema.Struct({
    * on the part it kept. Anchors stored before this was recorded lack it and match only in full.
    */
   clipped: Schema.optional(Schema.Boolean),
-  /**
-   * `agent` when an agent supplied `lines` and nothing read them from the file. They are never a
-   * clipped excerpt, so they place only where every line matches, and are shown as the agent's
-   * quote rather than as the code.
-   */
-  linesFrom: Schema.optional(Schema.Literal("agent")),
 }).check(Schema.makeFilter((anchor) => anchor.end >= anchor.start));
 export type DiffCommentAnchor = typeof DiffCommentAnchor.Type;
 

@@ -75,19 +75,6 @@ const guideModel = Schema.decodeSync(ModelSelection)({
 });
 
 function diffAnchor(lines: Omit<DiffLines, "file">, file: string): DiffCommentAnchor {
-  if (lines.quoted !== undefined)
-    return {
-      kind: "diff",
-      target: { type: "workspace", scope: "workspace" },
-      path: lines.path,
-      side: "new",
-      start: lines.start,
-      end: lines.end,
-      lines: lines.quoted,
-      before: "",
-      after: "",
-      linesFrom: "agent",
-    };
   const text = diffCommentText(fileSideLines(file), lines.start, lines.end);
   if (text === null)
     throw new Error(`${lines.path}: lines ${lines.start}-${lines.end} are not in the file`);

@@ -2,7 +2,6 @@ import { toJsonSchemaObject } from "@weave/provider-core/server/textGenerationUt
 import { CommentRebuildOutput } from "./commentRebuildOutput.ts";
 import {
   CommandId,
-  DIFF_COMMENT_LINES_MAX_LENGTH,
   MessageId,
   ThreadId,
   commentNumber,
@@ -12,12 +11,12 @@ import {
   type CommentBase,
   type CommentEntry,
   type CommentId,
-  type DiffCommentAnchor,
   type DiffCommentTarget,
   type ModelSelection,
   type OrchestrationV2AppThread,
   type OrchestrationV2DomainEvent,
   type ProviderInstanceId,
+  type RunId,
   type ThreadComments,
   type ThreadPullRequestKey,
 } from "@weave/contracts";
@@ -53,6 +52,7 @@ import { sourceControlDefinitions } from "../sourceControl/sourceControlDefiniti
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import {
   COMMENT_FILE_MAX_BYTES,
+  type CommentPostTarget,
   agentCommentLines,
   commentPathProblem,
   remotesNamingRepository,
@@ -161,16 +161,15 @@ export class CommentService extends Context.Service<
       readonly threadId: ThreadId;
       readonly requested: boolean;
     }) => Effect.Effect<void>;
-    /** Posts an agent's comment on lines of a file in the calling thread's workspace. */
+    /** Posts an agent's comment on lines verified against a Git snapshot. */
     readonly post: (input: {
       readonly callerThreadId: ThreadId;
+      readonly target: typeof CommentPostTarget.Type;
       readonly path: string;
       readonly start: number;
       readonly end: number;
       readonly text: string;
-      /** The exact text of lines `start` to `end`, one per line, as the agent read them. */
-      readonly lines: string;
-      readonly pullRequest?: number | undefined;
+      readonly lines?: string | undefined;
     }) => Effect.Effect<{ readonly id: CommentId }, CommentServiceError>;
     /** Follows check forks and recovers checks and rebuilds interrupted by a restart. */
     readonly start: () => Effect.Effect<void>;
@@ -1329,7 +1328,13 @@ const make = Effect.gen(function* () {
         .execute({
           operation: "CommentService.resolvePullRequestHead",
           cwd,
-          args: ["rev-parse", "--verify", `${privateRef}^{commit}`],
+          args: [
+            "--no-replace-objects",
+            "rev-parse",
+            "--verify",
+            "--end-of-options",
+            `${privateRef}^{commit}`,
+          ],
         })
         .pipe(
           Effect.mapError(gitFailure(`Could not resolve pull request #${link.number}'s head.`)),
@@ -1349,32 +1354,43 @@ const make = Effect.gen(function* () {
     );
   });
 
-  // Reads a file as a commit has it, at most COMMENT_FILE_MAX_BYTES.
   const readCommitFile = Effect.fn("CommentService.readCommitFile")(function* (
     cwd: string,
     commit: string,
     relative: string,
+    unavailable: CommentServiceError,
   ) {
-    const object = `${commit}:${relative}`;
-    const missing = gitFailure(
-      `${relative} is not in the pull request's head ${commit.slice(0, 7)}.`,
-    );
-    const type = yield* git
+    // A symlink is a blob too. Only read regular files, and use the exact tree entry's object ID.
+    const entry = yield* git
       .execute({
-        operation: "CommentService.commitFileType",
+        operation: "CommentService.commitFileEntry",
         cwd,
-        args: ["cat-file", "-t", object],
+        args: [
+          "--no-replace-objects",
+          "ls-tree",
+          "--full-tree",
+          "-z",
+          commit,
+          "--",
+          `:(literal)${relative}`,
+        ],
       })
-      .pipe(Effect.mapError(missing));
-    if (type.stdout.trim() !== "blob") return yield* missing();
+      .pipe(Effect.mapError(() => unavailable));
+    const match = /^100(?:644|755) blob ([0-9a-f]{40}|[0-9a-f]{64})	/.exec(entry.stdout);
+    if (match === null || entry.stdout.slice(match[0].length) !== `${relative}\0`) {
+      return yield* unavailable;
+    }
+    const oid = match[1]!;
     const size = yield* git
       .execute({
         operation: "CommentService.commitFileSize",
         cwd,
-        args: ["cat-file", "-s", object],
+        args: ["--no-replace-objects", "cat-file", "-s", oid],
       })
-      .pipe(Effect.mapError(missing));
-    if (Number(size.stdout.trim()) > COMMENT_FILE_MAX_BYTES)
+      .pipe(Effect.mapError(() => unavailable));
+    const bytes = Number(size.stdout.trim());
+    if (!Number.isSafeInteger(bytes) || bytes < 0) return yield* unavailable;
+    if (bytes > COMMENT_FILE_MAX_BYTES)
       return yield* new CommentServiceError({
         reason: `${relative} is larger than 2 MB, too large to comment on.`,
       });
@@ -1382,11 +1398,127 @@ const make = Effect.gen(function* () {
       .execute({
         operation: "CommentService.commitFileContents",
         cwd,
-        args: ["cat-file", "blob", object],
+        args: ["--no-replace-objects", "cat-file", "blob", oid],
         maxOutputBytes: COMMENT_FILE_MAX_BYTES + 1,
       })
-      .pipe(Effect.mapError(missing));
+      .pipe(Effect.mapError(() => unavailable));
+    if (blob.stdoutTruncated || blob.stdout.includes("\0")) return yield* unavailable;
     return blob.stdout;
+  });
+
+  const resolvePostTarget = Effect.fn("CommentService.resolvePostTarget")(function* (
+    thread: OrchestrationV2AppThread,
+    cwd: string,
+    target: typeof CommentPostTarget.Type,
+  ): Effect.fn.Return<{ commit: string; target: DiffCommentTarget }, CommentServiceError> {
+    if (target.type === "pullRequest") {
+      const link = thread.pullRequests?.find((candidate) => candidate.number === target.number);
+      if (link === undefined)
+        return yield* new CommentServiceError({
+          reason: `This thread has no linked pull request #${target.number}.`,
+        });
+      const commit = yield* pullRequestHead(cwd, link);
+      return {
+        commit,
+        target: {
+          type: "pullRequest",
+          projectId: thread.projectId,
+          host: link.host,
+          repository: link.repository,
+          number: link.number,
+          headSha: commit,
+        },
+      };
+    }
+    let ref = target.type === "branch" ? `refs/heads/${target.name}` : "HEAD";
+    let checkpointRunId: RunId | undefined;
+    if (target.type === "checkpoint") {
+      const unavailable = new CommentServiceError({
+        reason:
+          "This checkout has no completed turn checkpoint. Wait for the next checkpoint or leave a regular reply.",
+      });
+      const { checkpoints, checkpointScopes, runs } = yield* projections
+        .getCheckpointContext(thread.id)
+        .pipe(Effect.mapError(() => unavailable));
+      const rootScopes = new Map(
+        checkpointScopes
+          .filter((scope) => scope.kind === "root_run")
+          .map((scope) => [scope.id, scope.cwd]),
+      );
+      const validRuns = new Set(
+        runs
+          .filter(
+            (run) =>
+              run.status === "completed" ||
+              run.status === "interrupted" ||
+              run.status === "cancelled",
+          )
+          .map((run) => run.id),
+      );
+      const latest = checkpoints.reduce<(typeof checkpoints)[number] | undefined>(
+        (best, checkpoint) =>
+          checkpoint.status === "ready" &&
+          checkpoint.appRunOrdinal !== null &&
+          checkpoint.runId !== null &&
+          validRuns.has(checkpoint.runId) &&
+          rootScopes.has(checkpoint.scopeId) &&
+          checkpoint.appRunOrdinal > (best?.appRunOrdinal ?? -1)
+            ? checkpoint
+            : best,
+        undefined,
+      );
+      if (latest?.runId == null) return yield* unavailable;
+      if (rootScopes.get(latest.scopeId) !== cwd)
+        return yield* new CommentServiceError({
+          reason:
+            "The latest checkpoint is from a different checkout. Wait for a checkpoint in this checkout or leave a regular reply.",
+        });
+      ref = latest.ref;
+      checkpointRunId = latest.runId;
+    }
+    if (target.type === "branch") {
+      // Verify this exact local ref before adding revision syntax to it.
+      yield* git
+        .execute({
+          operation: "CommentService.verifyBranchName",
+          cwd,
+          args: ["check-ref-format", ref],
+        })
+        .pipe(Effect.mapError(gitFailure("Name a valid local branch.")));
+    }
+    const resolved = yield* git
+      .execute({
+        operation: "CommentService.resolvePostCommit",
+        cwd,
+        args: [
+          "--no-replace-objects",
+          "rev-parse",
+          "--verify",
+          "--end-of-options",
+          `${ref}^{commit}`,
+        ],
+      })
+      .pipe(
+        Effect.mapError(
+          gitFailure(
+            target.type === "checkpoint"
+              ? "The latest checkpoint is unavailable. Wait for the next checkpoint or leave a regular reply."
+              : "The selected branch or HEAD has no commit to comment on.",
+          ),
+        ),
+      );
+    const commit = resolved.stdout.trim();
+    return {
+      commit,
+      target: {
+        type: "workspace",
+        scope: target.type === "branch" ? "branch" : "workspace",
+        revision: {
+          commitSha: commit,
+          ...(checkpointRunId === undefined ? {} : { checkpointRunId }),
+        },
+      },
+    };
   });
 
   const post: CommentService["Service"]["post"] = Effect.fn("CommentService.post")(
@@ -1410,63 +1542,44 @@ const make = Effect.gen(function* () {
       const relative = input.path.trim().replaceAll("\\", "/");
       const pathProblem = commentPathProblem(relative);
       if (pathProblem !== null) return yield* new CommentServiceError({ reason: pathProblem });
-      const given = agentCommentLines(input.lines, input.start, input.end);
-      if ("problem" in given) return yield* new CommentServiceError({ reason: given.problem });
-      // A workspace comment keeps the lines the agent read; the server reads no file for it, and
-      // the client shows the comment on code only where these lines match the diff.
-      let target: DiffCommentTarget = { type: "workspace", scope: "workspace" };
-      let text: Pick<DiffCommentAnchor, "lines" | "before" | "after" | "linesFrom"> = {
-        lines: given.lines.join("\n"),
-        before: "",
-        after: "",
-        linesFrom: "agent",
-      };
-      if (input.pullRequest !== undefined) {
-        const link = (thread.pullRequests ?? []).find(
-          (candidate) => candidate.number === input.pullRequest,
-        );
-        if (link === undefined)
-          return yield* new CommentServiceError({
-            reason: `This thread has no linked pull request #${input.pullRequest}.`,
-          });
-        const cwd =
-          thread.worktreePath ??
-          (yield* projects.getShell(thread.projectId).pipe(
-            Effect.map((project) => Option.getOrUndefined(project)?.workspaceRoot),
-            Effect.orElseSucceed(() => undefined),
-          ));
-        if (cwd === undefined)
-          return yield* new CommentServiceError({
-            reason: "This thread has no repository to read.",
-          });
-        // The lines come from the pull request's own head, so the anchor and its head agree.
-        const head = yield* pullRequestHead(cwd, link);
-        const lines = fileSideLines(yield* readCommitFile(cwd, head, relative));
-        const atHead = diffCommentText(lines, input.start, input.end);
-        if (atHead === null)
-          return yield* new CommentServiceError({
-            reason: `Lines ${input.start} to ${input.end} are not in ${relative} at the pull request's head ${head.slice(0, 7)}, which has ${lines.length} lines.`,
-          });
-        // Compare the whole range: the stored excerpt may be clipped, and a prefix is not a match.
-        const range = lines.slice(input.start - 1, input.end).map((line) => line.text);
-        if (range.join("\n").length > DIFF_COMMENT_LINES_MAX_LENGTH)
-          return yield* new CommentServiceError({
-            reason: `Lines ${input.start} to ${input.end} of ${relative} are longer than ${DIFF_COMMENT_LINES_MAX_LENGTH} characters; comment on fewer lines.`,
-          });
-        if (!sameCommentLines(range, given.lines))
-          return yield* new CommentServiceError({
-            reason: `Lines ${input.start} to ${input.end} of ${relative} at the pull request's head ${head.slice(0, 7)} read:\n${range.join("\n")}\nPass them exactly as lines.`,
-          });
-        text = atHead;
-        target = {
-          type: "pullRequest",
-          projectId: thread.projectId,
-          host: link.host,
-          repository: link.repository,
-          number: link.number,
-          headSha: head,
-        };
-      }
+      if (input.end < input.start)
+        return yield* new CommentServiceError({ reason: "end must not come before start." });
+      if (input.target.type === "checkpoint" && input.lines === undefined)
+        return yield* new CommentServiceError({
+          reason: "Pass the exact lines to verify the selection against the latest checkpoint.",
+        });
+      const given =
+        input.lines === undefined
+          ? undefined
+          : agentCommentLines(input.lines, input.start, input.end);
+      if (given !== undefined && "problem" in given)
+        return yield* new CommentServiceError({ reason: given.problem });
+      const cwd =
+        thread.worktreePath ??
+        (yield* projects.getShell(thread.projectId).pipe(
+          Effect.map((project) => Option.getOrUndefined(project)?.workspaceRoot),
+          Effect.orElseSucceed(() => undefined),
+        ));
+      if (cwd === undefined)
+        return yield* new CommentServiceError({ reason: "This thread has no repository to read." });
+      const { commit, target } = yield* resolvePostTarget(thread, cwd, input.target);
+      const unavailable = new CommentServiceError({
+        reason:
+          input.target.type === "checkpoint"
+            ? `The requested lines of ${relative} are not in the latest checkpoint. Wait for the next checkpoint or leave a regular reply.`
+            : `The requested lines of ${relative} are not in commit ${commit.slice(0, 7)}.`,
+      });
+      const lines = fileSideLines(yield* readCommitFile(cwd, commit, relative, unavailable));
+      const text = diffCommentText(lines, input.start, input.end);
+      if (text === null) return yield* unavailable;
+      const range = lines.slice(input.start - 1, input.end).map((line) => line.text);
+      if (given !== undefined && !sameCommentLines(range, given.lines))
+        return yield* new CommentServiceError({
+          reason:
+            input.target.type === "checkpoint"
+              ? `The requested lines of ${relative} differ from the latest checkpoint. Wait for the next checkpoint or leave a regular reply.`
+              : `The supplied lines of ${relative} differ from commit ${commit.slice(0, 7)}. Pass them exactly as lines.`,
+        });
       const posted = yield* orchestrator
         .dispatch({
           type: "comment.agent-post",
@@ -1495,8 +1608,8 @@ const make = Effect.gen(function* () {
         );
       const created = posted.storedEvents
         .map((stored) => stored.event)
-        .find((event) => event.type === "comment.updated");
-      if (created?.type !== "comment.updated")
+        .find((event) => event.type === "diff-comment.updated");
+      if (created?.type !== "diff-comment.updated")
         return yield* new CommentServiceError({ reason: "The comment could not be posted." });
       return { id: created.payload.id };
     },

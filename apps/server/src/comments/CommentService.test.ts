@@ -1,5 +1,9 @@
 import {
   CommentBaseId,
+  CheckpointRef,
+  CheckpointScopeId,
+  RunId,
+  commentEventType,
   CommentId,
   MessageId,
   ProjectId,
@@ -11,6 +15,10 @@ import {
   type ThreadComments,
   GitCommandError,
 } from "@weave/contracts";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
 import { assert, it } from "@effect/vitest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Deferred from "effect/Deferred";
@@ -21,10 +29,17 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 
 import { OrchestratorV2 } from "../orchestration-v2/Orchestrator.ts";
-import { ProjectionStoreV2 } from "../orchestration-v2/ProjectionStore.ts";
+import {
+  type ProjectionCheckpointContext,
+  ProjectionStoreV2,
+} from "../orchestration-v2/ProjectionStore.ts";
 import { ProjectStoreV2 } from "../orchestration-v2/ProjectStore.ts";
 import { PullRequestReviewGuideRepository } from "../persistence/PullRequestReviewGuides.ts";
 import { RepositoryIdentityResolver } from "../project/RepositoryIdentityResolver.ts";
+import * as ServerConfig from "../config.ts";
+import * as GitDriver from "../vcs/GitVcsDriver.ts";
+import * as VcsProcess from "../vcs/VcsProcess.ts";
+import { resolveDiffCommentAnchor, fileSideLines } from "@weave/shared/commentAnchors";
 import { GitVcsDriver } from "../vcs/GitVcsDriver.ts";
 import { ThreadManagementService } from "../orchestration-v2/ThreadManagementService.ts";
 import { ProviderInstanceRegistry } from "../provider/ProviderInstanceRegistry.ts";
@@ -73,6 +88,7 @@ const question = {
 } as unknown as CommentEntry;
 
 const claimed = {
+  anchor: { kind: "message", messageId: claimedTurn, text: "Claimed comment" },
   id: CommentId.make("C1"),
   threadId: ownerId,
   state: "open",
@@ -102,6 +118,8 @@ const withService = <A, E>(
     readonly recoverFork?: boolean;
     readonly base?: CommentBase;
     readonly git?: object;
+    readonly checkpointContext?: ProjectionCheckpointContext;
+    readonly worktreePath?: string;
     readonly identities?: object;
     readonly state?: ThreadComments;
     readonly settings?: object;
@@ -152,7 +170,7 @@ const withService = <A, E>(
             return Effect.succeed({
               storedEvents: [
                 ...decision.comments.map((payload) => ({
-                  event: { type: "comment.updated", payload },
+                  event: { type: commentEventType(payload.anchor), payload },
                 })),
                 ...(decision.bases ?? []).map((payload) => ({
                   event: { type: "comment-base.updated", payload },
@@ -164,6 +182,7 @@ const withService = <A, E>(
       Layer.succeed(ProjectionStoreV2, {
         getCommentByForkThread: () => Effect.sync(() => state.comments[0] ?? null),
         getThreadComments: () => Effect.sync(() => state),
+        getCheckpointContext: () => Effect.succeed(input.checkpointContext),
         getRunningTurnContext: () =>
           Effect.succeed({
             run: running,
@@ -174,7 +193,12 @@ const withService = <A, E>(
       Layer.succeed(ThreadManagementService, {
         getThreadRecords: (threadId: ThreadId) =>
           Effect.succeed(
-            threadId === forkId ? { thread: fork, runs: input.runs } : { thread: owner, runs: [] },
+            threadId === forkId
+              ? { thread: fork, runs: input.runs }
+              : {
+                  thread: { ...owner, worktreePath: input.worktreePath ?? owner.worktreePath },
+                  runs: [],
+                },
           ),
       } as never),
       Layer.succeed(ServerSettingsService, {
@@ -307,12 +331,28 @@ it.effect("refuses agent posts from hidden threads and paths outside the reposit
   withService({ runs: [{ userMessageId: claimedTurn, status: "running" }] }, ({ service }) =>
     Effect.gen(function* () {
       const hidden = yield* service
-        .post({ callerThreadId: forkId, path: "src/a.ts", start: 1, end: 1, lines: "x", text: "x" })
+        .post({
+          target: { type: "head" },
+          callerThreadId: forkId,
+          path: "src/a.ts",
+          start: 1,
+          end: 1,
+          lines: "x",
+          text: "x",
+        })
         .pipe(Effect.flip);
       assert.include(hidden.reason, "Only a main thread can post comments");
       for (const path of ["../secrets.txt", "/etc/passwd", "src/../../x", ".git/config"]) {
         const escaped = yield* service
-          .post({ callerThreadId: ownerId, path, start: 1, end: 1, lines: "x", text: "x" })
+          .post({
+            target: { type: "head" },
+            callerThreadId: ownerId,
+            path,
+            start: 1,
+            end: 1,
+            lines: "x",
+            text: "x",
+          })
           .pipe(Effect.flip);
         assert.match(escaped.reason, /relative to the repository root|stay inside|inside \.git/);
       }
@@ -320,46 +360,211 @@ it.effect("refuses agent posts from hidden threads and paths outside the reposit
   ),
 );
 
-it.effect("keeps a workspace post's lines as the agent gave them and reads no file", () =>
-  // Git and the project store are empty stubs, so any read of a file or a commit would fail.
-  withService(
-    { runs: [{ userMessageId: claimedTurn, status: "running" }] },
-    ({ service, dispatched }) =>
-      Effect.gen(function* () {
-        yield* service.post({
-          callerThreadId: ownerId,
-          path: "src/a.ts",
-          start: 12,
-          end: 13,
-          lines: 'const parts = input.split(",");\nreturn parts;',
-          text: "Empty ids survive.",
-        });
-        const posted = dispatched.find((command) => command.type === "comment.agent-post");
-        assert.deepStrictEqual(posted?.type === "comment.agent-post" ? posted.anchor : null, {
-          kind: "diff",
-          target: { type: "workspace", scope: "workspace" },
-          path: "src/a.ts",
-          side: "new",
-          start: 12,
-          end: 13,
-          lines: 'const parts = input.split(",");\nreturn parts;',
-          before: "",
-          after: "",
-          linesFrom: "agent",
-        });
-        const miscounted = yield* service
-          .post({
-            callerThreadId: ownerId,
-            path: "src/a.ts",
-            start: 12,
-            end: 12,
-            lines: "a\nb",
-            text: "x",
-          })
-          .pipe(Effect.flip);
-        assert.include(miscounted.reason, "lines must hold the 1 line from 12 to 12");
-      }),
+const layerGitFixture = VcsProcess.layer.pipe(
+  Layer.provideMerge(
+    ServerConfig.ServerConfig.layerTest(process.cwd(), { prefix: "weave-comment-post-test-" }),
   ),
+  Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+);
+
+it.live("reads HEAD, a local branch and the latest turn checkpoint from real Git objects", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "comment-post-" });
+    const git = yield* GitDriver.make;
+    const vcs = yield* GitDriver.makeVcsDriverShape();
+    const runGit = Effect.fn("CommentService.testGit")(function* (...args: string[]) {
+      const result = yield* git.execute({ operation: "comment-post-test", cwd, args });
+      return result.stdout.trim();
+    });
+    const commit = runGit.bind(
+      null,
+      "-c",
+      "user.name=Fixture",
+      "-c",
+      "user.email=fixture@example.test",
+      "commit",
+      "-qm",
+    );
+    const source = path.join(cwd, "sample.ts");
+    yield* runGit("init", "-q", "-b", "main");
+    yield* fs.writeFileString(path.join(cwd, ".gitignore"), "ignored.txt\n");
+    yield* fs.writeFileString(source, "branch line\n");
+    yield* runGit("add", ".");
+    yield* commit("Branch snapshot");
+    yield* runGit("branch", "review");
+    const branchSha = yield* runGit("rev-parse", "HEAD");
+    yield* fs.writeFileString(source, "head line\n");
+    // A symlink in HEAD must not be mistaken for an ordinary text blob.
+    const blob = yield* runGit("hash-object", "-w", "sample.ts");
+    yield* runGit("update-index", "--add", "--cacheinfo", `120000,${blob},link.ts`);
+    yield* runGit("add", "sample.ts");
+    yield* commit("Head snapshot");
+    const headSha = yield* runGit("rev-parse", "HEAD");
+    yield* fs.writeFileString(source, "checkpoint line \r\nfollowing line\n");
+    yield* fs.writeFileString(path.join(cwd, "ignored.txt"), "synthetic ignored data\n");
+    const checkpointRef = CheckpointRef.make("refs/weave/checkpoints/comment-post/turn/1");
+    yield* vcs.checkpoints!.captureCheckpoint({ cwd, checkpointRef });
+    const checkpointSha = yield* runGit("rev-parse", checkpointRef);
+    yield* fs.writeFileString(source, "mid-turn line\n");
+    yield* fs.writeFileString(path.join(cwd, "new.ts"), "a new mid-turn file\n");
+
+    const runId = RunId.make("previous-run");
+    const scopeId = CheckpointScopeId.make("checkpoint-scope");
+    yield* withService(
+      {
+        runs: [{ userMessageId: claimedTurn, status: "running" }],
+        worktreePath: cwd,
+        git,
+        checkpointContext: {
+          runs: [{ id: runId, status: "completed", ordinal: 1 }],
+          checkpointScopes: [{ id: scopeId, runId, kind: "root_run", cwd }],
+          checkpoints: [
+            {
+              scopeId,
+              runId,
+              ref: checkpointRef,
+              status: "ready",
+              appRunOrdinal: 1,
+              ordinalWithinScope: 1,
+            },
+            {
+              scopeId,
+              runId,
+              ref: CheckpointRef.make("refs/weave/checkpoints/missing"),
+              status: "missing",
+              appRunOrdinal: 2,
+              ordinalWithinScope: 2,
+            },
+          ],
+        },
+      },
+      ({ service, dispatched }) =>
+        Effect.gen(function* () {
+          const selection = {
+            callerThreadId: ownerId,
+            path: "sample.ts",
+            start: 1,
+            end: 1,
+            text: "Review finding.",
+          };
+          yield* service.post({ ...selection, target: { type: "head" } });
+          yield* service.post({
+            ...selection,
+            target: { type: "branch", name: "review" },
+            lines: "branch line",
+          });
+          yield* service.post({
+            ...selection,
+            target: { type: "checkpoint" },
+            lines: "checkpoint line ",
+          });
+          const posts = dispatched.filter((command) => command.type === "comment.agent-post");
+          assert.deepEqual(
+            posts.map(({ anchor }) => anchor.lines),
+            ["head line", "branch line", "checkpoint line \r"],
+          );
+          assert.deepEqual(
+            posts.map(({ anchor }) => anchor.target.type === "workspace" && anchor.target.revision),
+            [
+              { commitSha: headSha },
+              { commitSha: branchSha },
+              { commitSha: checkpointSha, checkpointRunId: runId },
+            ],
+          );
+          const checkpointAnchor = posts[2]!.anchor;
+          assert.equal(checkpointAnchor.after, "following line");
+          assert.equal(checkpointAnchor.clipped, false);
+          assert.equal(
+            resolveDiffCommentAnchor(checkpointAnchor, fileSideLines("mid-turn line\n")).status,
+            "outdated",
+          );
+          for (const rejected of [
+            { path: "sample.ts", lines: "mid-turn line" },
+            { path: "sample.ts", lines: "checkpoint line" },
+            { path: "new.ts", lines: "a new mid-turn file" },
+            { path: "ignored.txt", lines: "synthetic ignored data" },
+          ]) {
+            const error = yield* service
+              .post({ ...selection, ...rejected, target: { type: "checkpoint" } })
+              .pipe(Effect.flip);
+            assert.include(error.reason, "latest checkpoint");
+            assert.notInclude(error.reason, "synthetic ignored data");
+          }
+          const symlink = yield* service
+            .post({ ...selection, path: "link.ts", target: { type: "head" } })
+            .pipe(Effect.flip);
+          assert.include(symlink.reason, "not in commit");
+          const missingBranch = yield* service
+            .post({ ...selection, target: { type: "branch", name: "review~0" } })
+            .pipe(Effect.flip);
+          assert.include(missingBranch.reason, "valid local branch");
+          assert.lengthOf(
+            dispatched.filter((command) => command.type === "comment.agent-post"),
+            3,
+          );
+        }),
+    );
+  }).pipe(Effect.scoped, Effect.provide(layerGitFixture)),
+);
+
+it.effect(
+  "refuses to fall back to an earlier checkpoint after the thread changes checkouts",
+  () => {
+    const first = RunId.make("first");
+    const latest = RunId.make("latest");
+    const currentScope = CheckpointScopeId.make("current");
+    const otherScope = CheckpointScopeId.make("other");
+    return withService(
+      {
+        runs: [{ userMessageId: claimedTurn, status: "running" }],
+        checkpointContext: {
+          runs: [
+            { id: first, status: "completed", ordinal: 1 },
+            { id: latest, status: "completed", ordinal: 2 },
+          ],
+          checkpointScopes: [
+            { id: currentScope, runId: first, kind: "root_run", cwd: "/workspace" },
+            { id: otherScope, runId: latest, kind: "root_run", cwd: "/other" },
+          ],
+          checkpoints: [
+            {
+              scopeId: currentScope,
+              runId: first,
+              status: "ready",
+              ref: CheckpointRef.make("refs/weave/first"),
+              appRunOrdinal: 1,
+              ordinalWithinScope: 1,
+            },
+            {
+              scopeId: otherScope,
+              runId: latest,
+              status: "ready",
+              ref: CheckpointRef.make("refs/weave/latest"),
+              appRunOrdinal: 2,
+              ordinalWithinScope: 1,
+            },
+          ],
+        },
+      },
+      ({ service }) =>
+        Effect.gen(function* () {
+          const refused = yield* service
+            .post({
+              callerThreadId: ownerId,
+              target: { type: "checkpoint" },
+              path: "sample.ts",
+              start: 1,
+              end: 1,
+              lines: "line",
+              text: "Review finding.",
+            })
+            .pipe(Effect.flip);
+          assert.include(refused.reason, "latest checkpoint is from a different checkout");
+        }),
+    );
+  },
 );
 
 const head = "0123456789abcdef0123456789abcdef01234567";
@@ -380,7 +585,8 @@ function pullRequestGit(
     execute: (input: { readonly args: ReadonlyArray<string> }) =>
       Effect.suspend(() => {
         calls.push(input.args);
-        const [command, flag] = input.args;
+        const args = input.args[0] === "--no-replace-objects" ? input.args.slice(1) : input.args;
+        const [command, flag] = args;
         if (command === options.failing)
           return Effect.fail(
             new GitCommandError({
@@ -399,8 +605,8 @@ function pullRequestGit(
             ? remotes
             : command === "rev-parse"
               ? `${head}\n`
-              : command === "cat-file" && flag === "-t"
-                ? "blob\n"
+              : command === "ls-tree"
+                ? `100644 blob ${head}\tsrc/a.ts\0`
                 : command === "cat-file" && flag === "-s"
                   ? "24\n"
                   : command === "cat-file"
@@ -438,7 +644,7 @@ it.effect(
             end: 2,
             lines: "line two at head",
             text: "This line changed.",
-            pullRequest: 412,
+            target: { type: "pullRequest", number: 412 },
           });
           const fetch = calls.find((args) => args[0] === "fetch")!;
           const privateRef = fetch.at(-1)!.split(":")[1]!;
@@ -452,8 +658,14 @@ it.effect(
             `+refs/pull/412/head:${privateRef}`,
           ]);
           assert.deepStrictEqual(
-            calls.find((args) => args[0] === "rev-parse"),
-            ["rev-parse", "--verify", `${privateRef}^{commit}`],
+            calls.find((args) => args.includes("rev-parse")),
+            [
+              "--no-replace-objects",
+              "rev-parse",
+              "--verify",
+              "--end-of-options",
+              `${privateRef}^{commit}`,
+            ],
           );
           assert.deepStrictEqual(
             calls.find((args) => args[0] === "update-ref"),
@@ -494,7 +706,7 @@ it.effect("fetches from a remote whose name reads like an option as a remote", (
           end: 2,
           lines: "line two at head",
           text: "x",
-          pullRequest: 412,
+          target: { type: "pullRequest", number: 412 },
         });
         const fetch = calls.find((args) => args[0] === "fetch")!;
         assert.deepStrictEqual(fetch.slice(3, 5), ["--end-of-options", "--upload-pack=x"]);
@@ -516,7 +728,7 @@ it.effect.each(["fetch", "rev-parse"])("deletes the private head ref when %s fai
             end: 2,
             lines: "line two at head",
             text: "x",
-            pullRequest: 412,
+            target: { type: "pullRequest", number: 412 },
           })
           .pipe(Effect.flip);
         const privateRef = calls
@@ -544,7 +756,7 @@ it.effect("deletes the private head ref when the post is interrupted mid-fetch",
               end: 2,
               lines: "line two at head",
               text: "x",
-              pullRequest: 412,
+              target: { type: "pullRequest", number: 412 },
             })
             .pipe(Effect.forkChild);
           yield* Deferred.await(started);
@@ -559,29 +771,43 @@ it.effect("deletes the private head ref when the post is interrupted mid-fetch",
   }),
 );
 
-it.effect("refuses a pull request post whose lines are only the start of a longer line", () => {
-  const long = "a".repeat(8_001);
-  const { git } = pullRequestGit(remotes, { file: `${long}\n` });
-  return withService(
-    { runs: [{ userMessageId: claimedTurn, status: "running" }], git, identities },
-    ({ service, dispatched }) =>
-      Effect.gen(function* () {
-        const refused = yield* service
-          .post({
+it.effect(
+  "rejects a partial quote but records an explicitly clipped excerpt without a quote",
+  () => {
+    const long = "a".repeat(8_001);
+    const { git } = pullRequestGit(remotes, { file: `${long}\n` });
+    return withService(
+      { runs: [{ userMessageId: claimedTurn, status: "running" }], git, identities },
+      ({ service, dispatched }) =>
+        Effect.gen(function* () {
+          const refused = yield* service
+            .post({
+              callerThreadId: ownerId,
+              path: "src/a.ts",
+              start: 1,
+              end: 1,
+              lines: long.slice(0, 8_000),
+              text: "x",
+              target: { type: "pullRequest", number: 412 },
+            })
+            .pipe(Effect.flip);
+          assert.include(refused.reason, "differ from commit");
+          assert.isFalse(dispatched.some((command) => command.type === "comment.agent-post"));
+          yield* service.post({
             callerThreadId: ownerId,
             path: "src/a.ts",
             start: 1,
             end: 1,
-            lines: long.slice(0, 8_000),
             text: "x",
-            pullRequest: 412,
-          })
-          .pipe(Effect.flip);
-        assert.include(refused.reason, "longer than 8000 characters");
-        assert.isFalse(dispatched.some((command) => command.type === "comment.agent-post"));
-      }),
-  );
-});
+            target: { type: "pullRequest", number: 412 },
+          });
+          const posted = dispatched.find((command) => command.type === "comment.agent-post");
+          assert.equal(posted?.anchor.lines, long.slice(0, 8_000));
+          assert.isTrue(posted?.anchor.clipped);
+        }),
+    );
+  },
+);
 
 it.effect("refuses a pull request post whose lines differ from the head", () => {
   const { git } = pullRequestGit(remotes);
@@ -597,10 +823,11 @@ it.effect("refuses a pull request post whose lines differ from the head", () => 
             end: 2,
             lines: "line two in my working copy",
             text: "x",
-            pullRequest: 412,
+            target: { type: "pullRequest", number: 412 },
           })
           .pipe(Effect.flip);
-        assert.include(refused.reason, "line two at head");
+        assert.include(refused.reason, "differ from commit");
+        assert.notInclude(refused.reason, "line two at head");
         const spaced = yield* service
           .post({
             callerThreadId: ownerId,
@@ -609,7 +836,7 @@ it.effect("refuses a pull request post whose lines differ from the head", () => 
             end: 2,
             lines: "line two at head  ",
             text: "x",
-            pullRequest: 412,
+            target: { type: "pullRequest", number: 412 },
           })
           .pipe(Effect.flip);
         assert.include(spaced.reason, "Pass them exactly as lines.");
@@ -634,7 +861,7 @@ it.effect(
               end: 2,
               lines: "line two at head",
               text: "x",
-              pullRequest: 412,
+              target: { type: "pullRequest", number: 412 },
             })
             .pipe(Effect.flip);
           assert.include(

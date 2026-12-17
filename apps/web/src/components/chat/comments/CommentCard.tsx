@@ -291,9 +291,7 @@ export function CommentCard({
         ) : (
           <div className="flex min-w-0 flex-col gap-1 rounded-md bg-muted/60 px-2 py-1.5 text-xs">
             <span className="font-medium text-muted-foreground">
-              {anchor.linesFrom === "agent"
-                ? `Outdated: the agent's quote does not match ${anchor.path}`
-                : `Outdated: these lines changed in ${anchor.path}`}
+              {`Outdated: these lines changed in ${anchor.path}`}
             </span>
             <pre className="max-h-24 overflow-auto font-mono text-2xs whitespace-pre text-foreground">
               {anchor.lines}

@@ -1,4 +1,15 @@
-/** An agent's comment reads at most this much of a file at a pull request's head. */
+import * as Schema from "effect/Schema";
+import { PositiveInt, TrimmedNonEmptyString } from "@weave/contracts";
+
+/** Selects the Git snapshot used for a line comment. */
+export const CommentPostTarget = Schema.Union([
+  Schema.Struct({ type: Schema.Literal("pullRequest"), number: PositiveInt }),
+  Schema.Struct({ type: Schema.Literal("branch"), name: TrimmedNonEmptyString }),
+  Schema.Struct({ type: Schema.Literal("head") }),
+  Schema.Struct({ type: Schema.Literal("checkpoint") }),
+]);
+
+/** An agent's comment reads at most this much of a file at a Git revision. */
 export const COMMENT_FILE_MAX_BYTES = 2 * 1024 * 1024;
 
 /**
@@ -9,7 +20,8 @@ export function commentPathProblem(relative: string): string | null {
   const parts = relative.split("/");
   if (relative === "" || relative.startsWith("/") || /^[A-Za-z]:/.test(relative))
     return "path must be relative to the repository root.";
-  if (parts.includes("..")) return "path must stay inside the repository.";
+  if (relative.includes("\0") || parts.some((part) => part === "." || part === ".." || part === ""))
+    return "path must stay inside the repository.";
   if (parts.some((part) => part.toLowerCase() === ".git"))
     return "Files inside .git cannot be commented on.";
   return null;

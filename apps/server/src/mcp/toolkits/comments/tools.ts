@@ -7,6 +7,7 @@ import {
 import * as Schema from "effect/Schema";
 import { McpSchema, Tool, Toolkit } from "effect/ai";
 
+import { CommentPostTarget } from "../../../comments/commentPostLines.ts";
 import * as CommentService from "../../../comments/CommentService.ts";
 import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
@@ -102,31 +103,30 @@ export const CommentReadToolkit = Toolkit.make(
 /** Posting a comment on lines of code, for an agent working in a main thread. */
 export const CommentPostToolkit = Toolkit.make(
   Tool.make("comment_post", {
-    description: `Leave a comment on a range of lines in a file, shown beside those lines in the thread's diff panel, or in a linked pull request's review when you name it. Use it for a finding a reviewer should see on the exact lines, such as a bug, a risk or a missing test; not for progress notes or anything you will fix yourself this turn. Pass the lines exactly as the file reads them; for a pull request they must match its head. The person can reply and get answers. At most ${COMMENT_POSTS_PER_RUN_LIMIT} per turn.`,
+    description: `Leave a code review finding on exact lines in the thread's diff or a linked pull request. Choose the pull request head, a local branch, HEAD, or the latest checkpoint for uncommitted work from a previous turn. The server reads the selected Git snapshot. For a checkpoint, pass the exact lines. Ignored files and changes made after the latest checkpoint are unavailable there. If the lines are unavailable, explain in a regular reply. Use this for review findings, not for progress notes or work you will fix in this turn. At most ${COMMENT_POSTS_PER_RUN_LIMIT} per turn.`,
     parameters: Schema.Struct({
-      path: Schema.String.check(Schema.isMinLength(1)).annotate({
+      target: CommentPostTarget.annotate({
+        description:
+          "The Git snapshot to read. Use checkpoint for uncommitted changes from the latest completed turn.",
+      }),
+      path: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(1_000)).annotate({
         description: "The file, relative to the repository root.",
       }),
       start: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)).annotate({
-        description: "The first line, as the file reads now.",
+        description: "The first line in the selected snapshot.",
       }),
       end: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)).annotate({
-        description: "The last line.",
+        description: "The last line in the selected snapshot.",
       }),
-      lines: Schema.String.check(Schema.isMaxLength(8_000)).annotate({
-        description: "The exact text of lines start to end, one per line, copied from the file.",
+      lines: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(8_000))).annotate({
+        description: "Exact text of the selected lines, one per line. Required for checkpoint.",
       }),
       text: Schema.String.check(
         Schema.isMinLength(1),
         Schema.isMaxLength(COMMENT_TEXT_MAX_LENGTH),
       ).annotate({
-        description: "The comment: what is wrong or worth a look, and why, in a few sentences.",
+        description: "What the reviewer should look at and why.",
       }),
-      pullRequest: Schema.optional(
-        Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)).annotate({
-          description: "A pull request linked to this thread, to show the comment in its review.",
-        }),
-      ),
     }),
     success: Schema.Struct({ id: CommentId }),
     failure: OrchestratorMcpFailure,
