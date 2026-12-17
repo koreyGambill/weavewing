@@ -251,6 +251,13 @@ it("maps shared initiative leads and goal memberships, with finished goals and p
   await userEvent.click(release.getByRole("button", { name: "1 finished goal", exact: true }));
   expect(finished.elements()).toHaveLength(0);
 
+  await act(() => useToolSidebarStore.setState({ width: 640 }));
+  const workmapStrip = screen.getByRole("group", { name: "Workmap controls" });
+  const settledAction = workmapStrip.getByRole("button", { name: /settled threads/i });
+  expect(
+    workmapStrip.element().getBoundingClientRect().right -
+      settledAction.element().getBoundingClientRect().right,
+  ).toBeLessThan(12);
   await userEvent.click(screen.getByRole("button", { name: "Project: All projects" }));
   await userEvent.click(page.getByRole("menuitemradio", { name: "Docs project" }));
   await expect.element(release).not.toBeInTheDocument();

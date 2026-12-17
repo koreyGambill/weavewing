@@ -85,7 +85,11 @@ export function SideToolStrip({
       {views}
       {summary ? <div className="min-w-0 truncate">{summary}</div> : null}
       {search && <SideToolSearch {...search} />}
-      {filter}
+      {!search && filter ? (
+        <div className="ml-auto flex min-w-0 items-center gap-1">{filter}</div>
+      ) : (
+        filter
+      )}
       <div
         className={cn(
           "hidden shrink-0 items-center gap-1",

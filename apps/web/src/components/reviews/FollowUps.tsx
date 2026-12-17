@@ -583,47 +583,47 @@ export function FollowUpSection({
           isBookmarkTodo(item) &&
           (filter === "all" || (filter === "done") === (item.doneAt !== null)),
       );
-  const filterControl =
-    scoped || !bookmarksSupported ? null : (
-      <Tabs.Root
-        value={filter}
-        onValueChange={(next) => {
-          if (next === "all" || next === "todo" || next === "done") setFilter(next);
-        }}
-      >
-        <Tabs.List aria-label="Filter bookmark to-dos" className={NESTED_TAB_LIST_CLASS}>
-          <Tabs.Tab value="all" className={NESTED_TAB_CLASS}>
-            All
-          </Tabs.Tab>
-          <Tabs.Tab value="todo" className={NESTED_TAB_CLASS}>
-            To-do
-          </Tabs.Tab>
-          <Tabs.Tab value="done" className={NESTED_TAB_CLASS}>
-            Done
-          </Tabs.Tab>
-        </Tabs.List>
-      </Tabs.Root>
-    );
-  if (!items.length)
-    return !scoped && query.data ? (
-      <div className="space-y-2">
-        {filterControl}
-        <Empty size="compact">
-          <EmptyMedia variant="icon">
-            <BookmarkIcon />
-          </EmptyMedia>
-          <EmptyDescription>
-            {filter === "all"
-              ? "No bookmark to-dos. Bookmark a message or passage as a to-do to add it here."
-              : filter === "todo"
-                ? "No open bookmark to-dos."
-                : "No done bookmark to-dos."}
-          </EmptyDescription>
-        </Empty>
-      </div>
-    ) : null;
+  if (!items.length && (scoped || !query.data)) return null;
   const groups = new Map<ThreadId, MessageFollowUp[]>();
   for (const item of items) groups.set(item.threadId, [...(groups.get(item.threadId) ?? []), item]);
+  const content = items.length ? (
+    [...groups].map(([groupThreadId, group]) => (
+      <div key={groupThreadId} className="space-y-0.5">
+        {scoped ? null : (
+          <ThreadOpenLink
+            thread={scopeThreadRef(environmentId, groupThreadId)}
+            className="block truncate px-0.5 text-xs text-primary hover:underline"
+          >
+            {group[0]!.threadTitle || "Untitled thread"}
+          </ThreadOpenLink>
+        )}
+        <div role="list">
+          {group.map((item) => (
+            <FollowUpRow
+              key={bookmarkKey(item)}
+              environmentId={environmentId}
+              item={item}
+              hidesDone={scoped ? !showDone : filter !== "all"}
+              canWrite={canWrite}
+            />
+          ))}
+        </div>
+      </div>
+    ))
+  ) : (
+    <Empty size="compact">
+      <EmptyMedia variant="icon">
+        <BookmarkIcon />
+      </EmptyMedia>
+      <EmptyDescription>
+        {filter === "all"
+          ? "No bookmark to-dos. Bookmark a message or passage as a to-do to add it here."
+          : filter === "todo"
+            ? "No open bookmark to-dos."
+            : "No done bookmark to-dos."}
+      </EmptyDescription>
+    </Empty>
+  );
   return (
     <section
       data-follow-ups
@@ -637,30 +637,31 @@ export function FollowUpSection({
           {scoped ? items.filter((item) => item.doneAt === null).length : items.length}
         </span>
       </h3>
-      {filterControl}
-      {[...groups].map(([groupThreadId, group]) => (
-        <div key={groupThreadId} className="space-y-0.5">
-          {scoped ? null : (
-            <ThreadOpenLink
-              thread={scopeThreadRef(environmentId, groupThreadId)}
-              className="block truncate px-0.5 text-xs text-primary hover:underline"
-            >
-              {group[0]!.threadTitle || "Untitled thread"}
-            </ThreadOpenLink>
-          )}
-          <div role="list">
-            {group.map((item) => (
-              <FollowUpRow
-                key={bookmarkKey(item)}
-                environmentId={environmentId}
-                item={item}
-                hidesDone={scoped ? !showDone : filter !== "all"}
-                canWrite={canWrite}
-              />
-            ))}
-          </div>
-        </div>
-      ))}
+      {scoped || !bookmarksSupported ? (
+        content
+      ) : (
+        <Tabs.Root
+          value={filter}
+          onValueChange={(next) => {
+            if (next === "all" || next === "todo" || next === "done") setFilter(next);
+          }}
+        >
+          <Tabs.List aria-label="Filter bookmark to-dos" className={NESTED_TAB_LIST_CLASS}>
+            <Tabs.Tab value="all" className={NESTED_TAB_CLASS}>
+              All
+            </Tabs.Tab>
+            <Tabs.Tab value="todo" className={NESTED_TAB_CLASS}>
+              To-do
+            </Tabs.Tab>
+            <Tabs.Tab value="done" className={NESTED_TAB_CLASS}>
+              Done
+            </Tabs.Tab>
+          </Tabs.List>
+          <Tabs.Panel value={filter} className="space-y-1">
+            {content}
+          </Tabs.Panel>
+        </Tabs.Root>
+      )}
     </section>
   );
 }

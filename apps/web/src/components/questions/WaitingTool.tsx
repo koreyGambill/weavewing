@@ -309,7 +309,7 @@ export function WaitingTool({
                     variant={threadKey === null ? "ghost" : "secondary"}
                     size="xs"
                     aria-label={`Show threads: ${threadKey === null ? "All threads" : chosenTitle}`}
-                    className="ml-auto max-w-36 shrink-0"
+                    className="max-w-36 shrink-0"
                   />
                 }
               >

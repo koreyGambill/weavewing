@@ -74,7 +74,11 @@ import {
   useHiddenThreadKeys,
   useAnyEnvironmentHiding,
 } from "../../state/entities";
-import { useEnvironment, useEnvironmentProviders } from "../../state/environments";
+import {
+  environmentConnected,
+  useEnvironment,
+  useEnvironmentProviders,
+} from "../../state/environments";
 import { serverEnvironment } from "../../state/server";
 import {
   applyProviderInstanceSettings,
@@ -278,7 +282,7 @@ function currentSubagent<Agent extends RuntimeSubagent>(
 
 export function useRemoteAgentConnected(environmentId: EnvironmentId | null): boolean {
   const environment = useEnvironment(environmentId);
-  return environment?.entry.enabled === true && environment.connection.phase === "connected";
+  return environmentConnected(environment);
 }
 
 /**
@@ -433,6 +437,7 @@ function DelegatedFromRow(props: {
   const router = useRouter();
   const { delegatedFrom } = props;
   const environment = useEnvironment(delegatedFrom.environmentId);
+  const connected = environmentConnected(environment);
   const parentRef = scopeThreadRef(delegatedFrom.environmentId, delegatedFrom.threadId);
   // The title it had at delegation, until this client sees the parent itself.
   const parent = useQuietThreadShell(parentRef);
@@ -475,9 +480,9 @@ function DelegatedFromRow(props: {
               size="sm"
               variant="ghost"
               part="row"
-              aria-disabled={environment === null || undefined}
+              aria-disabled={!connected || undefined}
               onClick={() => {
-                if (environment === null) return;
+                if (!connected) return;
                 void openParent();
               }}
             />
@@ -503,9 +508,9 @@ function DelegatedFromRow(props: {
           <LineageTooltipContent
             title={title}
             hint={
-              environment === null
+              !connected
                 ? `Delegated from ${label ?? "a linked environment"}. Connect to it to open the parent thread.`
-                : `Open parent agent on ${environment.label}`
+                : `Open parent agent on ${label}`
             }
           />
         </TooltipPopup>

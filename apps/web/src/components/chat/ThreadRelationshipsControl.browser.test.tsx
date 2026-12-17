@@ -541,42 +541,49 @@ it("explains why Merge back is unavailable before the fork completes a run", asy
   expect(screen.router?.state.location.pathname).toBe("/environment/fork");
 });
 
-it("shows a delegated-from thread's full title in its tooltip even when its environment is unavailable", async () => {
-  setup();
-  const longTitle = "Parent task delegated from another machine that has a long description";
-  state.projection = {
-    ...(state.projection as Record<string, unknown>),
-    thread: {
-      ...(state.projection as { thread: Record<string, unknown> }).thread,
-      delegatedFrom: {
-        environmentId: EnvironmentId.make("parent-env"),
-        threadId: ThreadId.make("parent-thread"),
-        title: longTitle,
+it.each([null, { entry: { enabled: true }, connection: { phase: "offline" } }])(
+  "keeps a delegated parent unavailable when disconnected (%j)",
+  async (machine) => {
+    setup();
+    state.environment = machine;
+    const longTitle = "Parent task delegated from another machine that has a long description";
+    state.projection = {
+      ...(state.projection as Record<string, unknown>),
+      thread: {
+        ...(state.projection as { thread: Record<string, unknown> }).thread,
+        delegatedFrom: {
+          environmentId: EnvironmentId.make("parent-env"),
+          threadId: ThreadId.make("parent-thread"),
+          title: longTitle,
+        },
       },
-    },
-  };
-  await using screen = await render(
-    <ThreadRelationshipsPanel
-      environmentId={environmentId}
-      threadId={threadId}
-      showLineage
-      showSideChats={false}
-    />,
-    { router: "/environment/fork" },
-  );
+    };
+    await using screen = await render(
+      <ThreadRelationshipsPanel
+        environmentId={environmentId}
+        threadId={threadId}
+        showLineage
+        showSideChats={false}
+      />,
+      { router: "/environment/fork" },
+    );
 
-  const row = screen.getByRole("button", { name: new RegExp(longTitle) });
-  await userEvent.hover(row);
-  await vi.waitFor(() =>
-    expect(document.querySelector('[data-slot="tooltip-popup"]')?.textContent).toContain(longTitle),
-  );
-  expect(document.querySelector('[data-slot="tooltip-popup"]')?.textContent).toContain(
-    "Delegated from a linked environment. Connect to it to open the parent thread.",
-  );
+    const row = screen.getByRole("button", { name: new RegExp(longTitle) });
+    expect(row.element().getAttribute("aria-disabled")).toBe("true");
+    await userEvent.hover(row);
+    await vi.waitFor(() =>
+      expect(document.querySelector('[data-slot="tooltip-popup"]')?.textContent).toContain(
+        longTitle,
+      ),
+    );
+    expect(document.querySelector('[data-slot="tooltip-popup"]')?.textContent).toContain(
+      "Delegated from a linked environment. Connect to it to open the parent thread.",
+    );
 
-  await row.click({ force: true });
-  expect(screen.router?.state.location.pathname).toBe("/environment/fork");
-});
+    await row.click({ force: true });
+    expect(screen.router?.state.location.pathname).toBe("/environment/fork");
+  },
+);
 
 it("hides a deleted fork and keeps unloaded and archived forks with their current titles", async () => {
   setup();

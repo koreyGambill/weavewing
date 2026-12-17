@@ -8,7 +8,7 @@ import { projectedSubagentsToRuntime } from "@weave/client-runtime/state/subagen
 import { presentThreadWait } from "@weave/client-runtime/state/thread-execution";
 import type { ReactNode } from "react";
 import { useThreadShell, useQuietThreadShell, useProject } from "../../state/entities";
-import { useEnvironment } from "../../state/environments";
+import { environmentConnected, useEnvironment } from "../../state/environments";
 import { useOpenThread } from "../ThreadOpenLink";
 import { SubagentTooltipContent } from "./SubagentTooltipContent";
 import { useAtomValue } from "@effect/atom-react";
@@ -447,7 +447,7 @@ function SubagentTimelineLink(props: {
   const open =
     threadId !== null
       ? () => props.onOpenThread(threadId)
-      : remote !== undefined && remoteEnvironment !== null
+      : remote !== undefined && environmentConnected(remoteEnvironment)
         ? () => openThread(scopeThreadRef(remote.environmentId, remote.threadId))
         : null;
   const liveStatus = agent?.status ?? props.status;

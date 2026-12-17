@@ -108,6 +108,10 @@ export function useEnvironment(
     : projectEnvironmentPresentation(environmentId, presentation);
 }
 
+export function environmentConnected(environment: EnvironmentPresentation | null): boolean {
+  return environment?.entry.enabled === true && environment.connection.phase === "connected";
+}
+
 export function usePrimaryEnvironment(): EnvironmentPresentation | null {
   return useEnvironment(usePrimaryEnvironmentId());
 }

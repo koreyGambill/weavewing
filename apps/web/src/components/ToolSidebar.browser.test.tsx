@@ -1426,7 +1426,9 @@ it("lists bookmark to-dos in Marks All and leaves plain bookmarks out", async ()
   ).toBeLessThan(viewWidth / 2);
   await userEvent.click(filter.getByRole("tab", { name: "Done", exact: true }));
   await expect.element(checklist.getByText("No done bookmark to-dos.")).toBeVisible();
-  await userEvent.click(filter.getByRole("tab", { name: "All", exact: true }));
+  await expect.element(filter.getByRole("tab", { name: "Done", exact: true })).toHaveFocus();
+  await userEvent.keyboard("{ArrowRight}{Enter}");
+  await expect.element(filter.getByRole("tab", { name: "All", exact: true })).toHaveFocus();
   await expect
     .element(checklist.getByRole("checkbox", { name: "Mark done: Follow up" }))
     .toBeVisible();
