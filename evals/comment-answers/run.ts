@@ -380,6 +380,7 @@ function rebuildFixture(entry: RebuildCase) {
 }
 
 const rebuildOutputSchemaJson = JSON.stringify(toJsonSchemaObject(CommentRebuildOutput));
+const decodeRebuildOutput = Schema.decodeUnknownOption(CommentRebuildOutput);
 
 const runRebuild = Effect.fn("commentAnswers.rebuild")(function* (entry: RebuildCase) {
   const { prompt, ids } = rebuildFixture(entry);
@@ -407,7 +408,7 @@ const runRebuild = Effect.fn("commentAnswers.rebuild")(function* (entry: Rebuild
     { cwd, stdin: prompt },
   ).pipe(Effect.ensuring(Effect.sync(() => NodeFS.rmSync(cwd, { recursive: true, force: true }))));
   const result = run.lines.at(-1);
-  const output = Schema.decodeUnknownOption(CommentRebuildOutput)(result?.structured_output);
+  const output = decodeRebuildOutput(result?.structured_output);
   const costUsd = typeof result?.total_cost_usd === "number" ? result.total_cost_usd : 0;
   return { output: result?.structured_output, costUsd, ...gradeRebuild(entry, output, ids) };
 }, Effect.scoped);
