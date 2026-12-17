@@ -134,7 +134,7 @@ export const connectCommand = Command.make("connect", {
 }).pipe(
   Command.withShortDescription("Reach this machine from any network through tailcat."),
   Command.withDescription(
-    "Turn on tailcat for this machine's Weavewing server and print a pairing link. Tailcat carries connections over Tailscale's relays, with no tailnet or account, so a desktop app on any network can reach this machine. Anyone holding the link's tailcat address can reach the server's port; a pairing code is still required. The choice is saved, so the server starts tailcat again after a restart.",
+    "Turn on tailcat for this machine's Weavewing server and print a pairing link. Tailcat carries connections over Tailscale's relays, with no tailnet or account, so the desktop and iOS apps can reach this machine from any network. Anyone holding the link's tailcat address can reach the server's port; a pairing code is still required. The choice is saved, so the server starts tailcat again after a restart.",
   ),
   Command.withExamples([
     { command: "weavewing connect", description: "Turn tailcat on and print a pairing link." },

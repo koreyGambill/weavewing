@@ -615,7 +615,7 @@ export const printPairing = Effect.fn("pair.printPairing")(function* (flags: {
 
   if (tailcatAddress !== undefined) {
     notes.push(
-      "The link also carries this server's tailcat address, so the desktop app can reach it from any network. Share it only with devices you trust: the address lets its holder reach the server's port.",
+      "The link also carries this server's tailcat address, so the desktop and iOS apps can reach it from any network. Share it only with devices you trust: the address lets its holder reach the server's port.",
     );
   }
   const issued = yield* mintPairingLink({

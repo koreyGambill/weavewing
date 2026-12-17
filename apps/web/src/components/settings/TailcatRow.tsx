@@ -27,7 +27,7 @@ export function TailcatRow({
   const change = async (next: boolean) => {
     if (next) {
       const confirmed = await (requestConfirmDialog(
-        "Turn on tailcat? Desktops you pair can then reach this computer from any network through Tailscale's relays, with no tailnet. Anyone holding its tailcat address can reach its port; pairing is still required.",
+        "Turn on tailcat? Desktops and iPhones you pair can then reach this computer from any network through Tailscale's relays, with no tailnet. Anyone holding its tailcat address can reach its port; pairing is still required.",
       ) ?? Promise.resolve(true));
       if (!confirmed) return;
     }
@@ -36,7 +36,7 @@ export function TailcatRow({
   return (
     <SettingsRow
       {...searchableSetting("tailcat")}
-      description="Lets desktops you pair reach this computer from any network through Tailscale's relays, with no tailnet."
+      description="Lets desktops and iPhones you pair reach this computer from any network through Tailscale's relays, with no tailnet."
       status={managed ? <ManagedNotice>{managed}</ManagedNotice> : null}
       managed={
         !canWrite ? "This connection cannot change access settings." : enabled ? undefined : managed

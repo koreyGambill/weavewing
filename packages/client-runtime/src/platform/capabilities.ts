@@ -47,8 +47,8 @@ export class PrimaryEnvironmentAuth extends Context.Service<
 >()("@weave/client-runtime/platform/capabilities/PrimaryEnvironmentAuth") {}
 
 /**
- * Runs `tailcat forward` to an environment's tailcat address. Only the desktop app can run it;
- * other clients fail with an "unsupported" error, and the connection driver moves past the route.
+ * Opens a loopback forward to an environment's tailcat address. The desktop and iOS apps can; other
+ * clients fail with an "unsupported" error, and the connection driver moves past the route.
  */
 export class TailcatForwarder extends Context.Service<
   TailcatForwarder,
