@@ -84,7 +84,10 @@ import { buildCodexAdditionalContext } from "../../apps/server/src/provider/Code
 import { makeSideChatContext } from "../../apps/server/src/orchestration-v2/ContextHandoffService.ts";
 import { renderGoalCurationContext } from "../../apps/server/src/orchestration-v2/groups/goalCurationContext.ts";
 import { withInlineContext } from "../../apps/server/src/orchestration-v2/ContextHandoffDelivery.ts";
-import { briefUpkeepNote } from "../../apps/server/src/orchestration-v2/briefUpkeep.ts";
+import {
+  briefUpkeepNote,
+  historicalBriefContext,
+} from "../../apps/server/src/orchestration-v2/briefUpkeep.ts";
 import { briefContextMap } from "../../apps/server/src/threadWorkspace/briefContextMap.ts";
 import {
   orderStandingGuidance,
@@ -523,6 +526,11 @@ export const McpToolUseCase = Schema.Struct({
      * Weave's upkeep request rides the prompt: context is near compaction and the brief is missing
      * or stale, or, with `reconcile`, turns followed a save at that `stage`.
      */
+    /**
+     * The saved brief Weave puts first on the turn after the agent lost its earlier context, such
+     * as a fresh session resuming the thread.
+     */
+    historicalBrief: Schema.optional(Contracts.ThreadBrief),
     briefUpkeep: Schema.optional(
       Schema.Struct({
         percent: Schema.Number,
@@ -1987,6 +1995,7 @@ export const buildMessages = (sample: Sample) => {
   const canListDecisions = role === "top" && testCase.setup.questions !== undefined;
   // Weave lists what waits on the user ahead of a user's own message, after any handoff or side-chat context.
   const inlineContext = [
+    historicalBriefContext(testCase.setup.historicalBrief, { canWrite: true }),
     contextHandoffContext ?? "",
     sideChatContext ?? "",
     role === "top" && testCase.setup.questions !== undefined
