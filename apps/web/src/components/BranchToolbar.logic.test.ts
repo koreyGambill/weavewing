@@ -10,6 +10,7 @@ import {
   resolveConfirmedSelectedRef,
   resolveDefaultWorktreeBaseBranch,
   resolveLocalCheckoutBranchMismatch,
+  resolveLocationMachine,
   resolveLockedWorkspaceLabel,
   resolveNewCheckoutOptionLabel,
   sanitizeNewRefName,
@@ -430,5 +431,75 @@ describe("resolveConfirmedSelectedRef", () => {
     expect(resolveConfirmedSelectedRef(listed, refs === null ? null : { refs }).worktreePath).toBe(
       expected,
     );
+  });
+});
+
+describe("resolveLocationMachine", () => {
+  // Two connected machines: this laptop has the project, and the thread runs on a remote server.
+  const laptop = {
+    environmentId: EnvironmentId.make("environment-laptop"),
+    projectId: null,
+    label: "Laptop",
+    isPrimary: true,
+    onThisComputer: true,
+    machine: "laptop" as const,
+  };
+  const server = {
+    ...laptop,
+    environmentId: EnvironmentId.make("environment-server"),
+    label: "Build server",
+    isPrimary: false,
+    onThisComputer: false,
+    machine: "server" as const,
+  };
+
+  it("names a started thread's remote machine in the location and offers adding the project elsewhere", () => {
+    expect(
+      resolveLocationMachine({
+        locationNamesPlace: true,
+        showEnvironmentPicker: false,
+        showEnvironmentIndicator: true,
+        activeEnvironment: server,
+        addTargetCount: 1,
+      }),
+    ).toEqual({ hideMachineChip: true, machine: server, offerAddToMachine: true });
+  });
+
+  it("names this computer in the location when the project is on both machines", () => {
+    expect(
+      resolveLocationMachine({
+        locationNamesPlace: true,
+        showEnvironmentPicker: false,
+        showEnvironmentIndicator: true,
+        activeEnvironment: laptop,
+        addTargetCount: 0,
+      }),
+    ).toEqual({ hideMachineChip: true, machine: laptop, offerAddToMachine: false });
+  });
+
+  it("leaves the machine out of the location on a single machine", () => {
+    expect(
+      resolveLocationMachine({
+        locationNamesPlace: true,
+        showEnvironmentPicker: false,
+        showEnvironmentIndicator: false,
+        activeEnvironment: laptop,
+        addTargetCount: 0,
+      }),
+    ).toEqual({ hideMachineChip: true, machine: null, offerAddToMachine: false });
+  });
+
+  it("keeps the machine chip, with its own add, while a draft can still switch machines", () => {
+    for (const locationNamesPlace of [true, false]) {
+      expect(
+        resolveLocationMachine({
+          locationNamesPlace,
+          showEnvironmentPicker: true,
+          showEnvironmentIndicator: true,
+          activeEnvironment: laptop,
+          addTargetCount: 1,
+        }),
+      ).toEqual({ hideMachineChip: false, machine: null, offerAddToMachine: false });
+    }
   });
 });

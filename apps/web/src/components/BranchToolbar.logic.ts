@@ -65,6 +65,33 @@ export function shouldShowEnvironmentIndicator(input: {
   return input.activeEnvironment !== null && !input.activeEnvironment.isPrimary;
 }
 
+/**
+ * Where a thread's machine shows in the row. A started thread's location picker names the machine
+ * and offers adding the project to another one, so the machine chip stays only while it can still
+ * switch machines.
+ */
+export function resolveLocationMachine(input: {
+  /** Whether a started thread's location picker shows in the row. */
+  readonly locationNamesPlace: boolean;
+  readonly showEnvironmentPicker: boolean;
+  /** Whether the row names the machine at all: several machines, or not this device. */
+  readonly showEnvironmentIndicator: boolean;
+  readonly activeEnvironment: EnvironmentOption | null;
+  readonly addTargetCount: number;
+}): {
+  readonly hideMachineChip: boolean;
+  /** The machine the location names, or null when the chip or nothing names it. */
+  readonly machine: EnvironmentOption | null;
+  readonly offerAddToMachine: boolean;
+} {
+  const inLocation = input.locationNamesPlace && !input.showEnvironmentPicker;
+  return {
+    hideMachineChip: inLocation,
+    machine: inLocation && input.showEnvironmentIndicator ? input.activeEnvironment : null,
+    offerAddToMachine: inLocation && input.addTargetCount > 0,
+  };
+}
+
 // Hysteresis prevents labels and icons from flapping at the width boundary.
 const CONTEXT_STRIP_COMPACT_EXPAND_HYSTERESIS_PX = 16;
 

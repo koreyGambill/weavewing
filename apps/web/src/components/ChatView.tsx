@@ -343,6 +343,7 @@ import { useDockedToolClearanceRef } from "./dockedToolClearance";
 import { ChatComposer, type ChatComposerHandle } from "./chat/ChatComposer";
 import { DraftHeroHeadline } from "./chat/DraftHeroHeadline";
 import { ComposerWhereLine } from "./chat/ComposerWhereLine";
+import type { ComposerLocationHandle } from "./chat/composerLocationActions";
 import { ExpandedImageDialogHost, openExpandedImagePreview } from "./chat/ExpandedImageDialog";
 import {
   BranchRestoreConfirmHost,
@@ -772,6 +773,7 @@ export default function ChatView(props: ChatViewProps) {
   const composerFilesRef = useRef<ComposerFileAttachment[]>([]);
   const composerTerminalContextsRef = useRef<TerminalContextDraft[]>([]);
   const branchToolbarRef = useRef<BranchToolbarHandle>(null);
+  const composerLocationRef = useRef<ComposerLocationHandle>(null);
   const citeAssistantText = (
     citation: AssistantCitation,
     sourceAnchor: AssistantCitationSourceAnchor,
@@ -4326,6 +4328,9 @@ export default function ChatView(props: ChatViewProps) {
                                                   activeThread.id,
                                                 )
                                           }
+                                          location={
+                                            showComposerContextStrip ? composerLocationRef : null
+                                          }
                                           fork={
                                             forkSource
                                               ? {
@@ -4585,6 +4590,7 @@ export default function ChatView(props: ChatViewProps) {
                                 }
                                 where={
                                   <ComposerWhereLine
+                                    ref={composerLocationRef}
                                     environmentId={activeThread.environmentId}
                                     threadId={activeThread.id}
                                     projectId={activeThread.projectId}

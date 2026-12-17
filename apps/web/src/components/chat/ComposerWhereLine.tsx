@@ -1,8 +1,12 @@
 import type { EnvironmentId, ProjectId, ScopedThreadRef, ThreadId } from "@weave/contracts";
-import { scopeProjectRef, scopeThreadRef } from "@weave/client-runtime/environment";
+import {
+  scopedThreadKey,
+  scopeProjectRef,
+  scopeThreadRef,
+} from "@weave/client-runtime/environment";
 import { projectPickerPathLabel } from "@weave/client-runtime/project-picker";
 import { useAtomValue } from "@effect/atom-react";
-import { useEffect, useState } from "react";
+import { type Ref, useEffect, useImperativeHandle, useState } from "react";
 import {
   ArrowRightIcon,
   Boxes,
@@ -20,6 +24,7 @@ import { shortcutLabelForCommand } from "~/keybindings";
 import { registerCommands } from "~/shortcuts/dispatcher";
 import { useProject, useQuietThreadShell } from "~/state/entities";
 import { primaryServerKeybindingsAtom } from "~/state/server";
+import { changeThreadFolder } from "~/state/xwingEnvironments";
 import { cn } from "~/lib/utils";
 import { InlineButton } from "../ui/button";
 import {
@@ -42,9 +47,9 @@ import { xwingEnvironmentLabel } from "../xwing/xwingEnvironments.logic";
 import { ComposerControl } from "./ComposerControl";
 import { composerFloatingLayerProps } from "./composerEventScope";
 import {
-  registerComposerLocationPicker,
+  type ComposerLocation,
+  type ComposerLocationHandle,
   useComposerLocationActions,
-  useComposerLocationMenuOpen,
   useContinueOnAnotherMachine,
 } from "./composerLocationActions";
 import { handoffDestination } from "./handoffWorktree.logic";
@@ -58,6 +63,7 @@ import { useProjectPickerHomes } from "./useProjectPickerBrowse";
  * opens the project picker; afterwards it opens the location menu. Muted at the default place.
  */
 export function ComposerWhereLine({
+  ref,
   environmentId,
   threadId,
   projectId,
@@ -67,6 +73,8 @@ export function ComposerWhereLine({
   onEnvironmentChange,
   onComposerFocusRequest,
 }: {
+  /** The started thread's location picker, for menus that offer its actions too. */
+  readonly ref?: Ref<ComposerLocationHandle> | undefined;
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
   readonly projectId: ProjectId;
@@ -105,6 +113,7 @@ export function ComposerWhereLine({
         name: boundEnvironment.name,
       })
     : null;
+  const canChangeFolder = useAtomValue(changeThreadFolder.permissionAtom(environmentId));
   const ownsRoute =
     routeTarget?.kind === "server" &&
     routeTarget.threadRef.environmentId === environmentId &&
@@ -117,12 +126,12 @@ export function ComposerWhereLine({
       {
         "projectPicker.open": (event) => {
           event.preventDefault();
-          openChangeThreadFolder(scopeThreadRef(environmentId, threadId));
+          if (canChangeFolder) openChangeThreadFolder(scopeThreadRef(environmentId, threadId));
         },
       },
       { when: () => !isCommandPaletteOpen() },
     );
-  }, [started, ownsRoute, environmentId, threadId]);
+  }, [started, ownsRoute, canChangeFolder, environmentId, threadId]);
 
   if (project === null || folder === null) return null;
   const folderLabel = projectPickerPathLabel(folder, homes.get(environmentId));
@@ -157,6 +166,9 @@ export function ComposerWhereLine({
   if (started) {
     return (
       <ComposerLocationMenu
+        // Each thread gets its own picker, so an open menu never follows the view to another.
+        key={scopedThreadKey(threadRef)}
+        ref={ref}
         threadRef={threadRef}
         projectTitle={isScratch ? null : project.title}
         folder={folder}
@@ -227,7 +239,11 @@ const finalFolderName = (path: string) => path.split(/[\\/]/).findLast(Boolean) 
  * A started thread's one location picker: the machine, the project or folder, and any Xwing
  * environment or worktree it works in, opening the ways to move it, including to another machine.
  */
-function ComposerLocationMenu(props: {
+function ComposerLocationMenu({
+  ref,
+  ...props
+}: {
+  readonly ref?: Ref<ComposerLocationHandle> | undefined;
   readonly threadRef: ScopedThreadRef;
   /** Null for a scratch folder, which the folder's own name stands for. */
   readonly projectTitle: string | null;
@@ -237,34 +253,37 @@ function ComposerLocationMenu(props: {
   readonly environmentLabel: string | null;
   readonly shortcut: string | null;
 }) {
-  const { threadRef } = props;
   const actions = useComposerLocationActions();
-  const continueElsewhere = useContinueOnAnotherMachine(threadRef);
-  const [open, setOpen] = useComposerLocationMenuOpen(threadRef);
   const [trigger, setTrigger] = useState<HTMLButtonElement | null>(null);
   // Set when an item hands focus to another popup, so the menu does not take it back.
   const [focusHandedOff, setFocusHandedOff] = useState(false);
-  const { machine, chooseXwingEnvironment, newEnvironment, handoffWorktree } = actions;
-  const handoffTo = useEnvironmentSettings(threadRef.environmentId, (settings) =>
-    handoffDestination(settings.worktreeProvider),
-  );
-  const { environmentId, threadId } = threadRef;
-  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- tells the send menu a picker exists to open for this thread
-  useEffect(
-    () => registerComposerLocationPicker(scopeThreadRef(environmentId, threadId)),
-    [environmentId, threadId],
-  );
+  const location: ComposerLocation = {
+    threadRef: props.threadRef,
+    folder: props.folder,
+    environmentLabel: props.environmentLabel,
+    shortcut: props.shortcut,
+    actions,
+  };
+  useImperativeHandle(ref, () => ({ location: () => location }));
+  const { machine } = actions;
 
   const locality = machine
     ? `${machine.label} · ${machine.onThisComputer ? "this computer" : "another machine"}`
     : null;
+  const mainLabel = props.projectTitle ?? finalFolderName(props.folder);
   const place =
     props.environmentLabel !== null
       ? { Icon: Boxes, label: props.environmentLabel }
       : props.worktreePath !== null
-        ? { Icon: FolderGit2Icon, label: finalFolderName(props.worktreePath) }
+        ? {
+            Icon: FolderGit2Icon,
+            // A worktree folder named like its project keeps only its icon beside the name.
+            label:
+              finalFolderName(props.worktreePath) === mainLabel
+                ? null
+                : finalFolderName(props.worktreePath),
+          }
         : null;
-  const mainLabel = props.projectTitle ?? finalFolderName(props.folder);
   const ariaLabel = [
     "Location:",
     [locality, props.environmentLabel, props.projectTitle, props.folderLabel]
@@ -276,10 +295,8 @@ function ComposerLocationMenu(props: {
     .join(" · ");
   return (
     <Menu
-      open={open}
       onOpenChange={(next) => {
         if (next) setFocusHandedOff(false);
-        setOpen(next);
       }}
     >
       <Tooltip>
@@ -314,9 +331,14 @@ function ComposerLocationMenu(props: {
                 <span className="min-w-0 truncate whitespace-pre font-medium">{mainLabel}</span>
                 {place ? (
                   // Phone widths keep the environment or worktree, which the project name implies less.
-                  <span className="flex min-w-0 max-w-[60%] shrink-0 items-center gap-1 ps-1.5 text-muted-foreground @max-md/composer-surface:max-w-full">
+                  <span
+                    className="flex min-w-0 max-w-[60%] shrink-0 items-center gap-1 ps-1.5 text-muted-foreground @max-md/composer-surface:max-w-full"
+                    data-composer-location-place
+                  >
                     <place.Icon aria-hidden className="size-3 shrink-0" />
-                    <span className="min-w-0 truncate">{place.label}</span>
+                    {place.label === null ? null : (
+                      <span className="min-w-0 truncate">{place.label}</span>
+                    )}
                   </span>
                 ) : null}
               </span>
@@ -332,77 +354,127 @@ function ComposerLocationMenu(props: {
         finalFocus={!focusHandedOff}
         {...composerFloatingLayerProps}
       >
-        <MenuGroup aria-label="Current location">
-          <div className="flex flex-col gap-0.5 px-2 py-1.5 text-muted-foreground text-xs">
-            {machine ? (
-              <span className="flex min-w-0 items-center gap-1.5 font-medium text-foreground">
-                <EnvironmentMachineIcon
-                  kind={machine.machine}
-                  aria-hidden
-                  className={cn(
-                    "size-3.5 shrink-0",
-                    machine.onThisComputer ? "text-success-foreground" : "text-warning-foreground",
-                  )}
-                />
-                <span className="min-w-0 truncate">{machine.label}</span>
-                <span className="shrink-0 font-normal text-muted-foreground">
-                  {machine.onThisComputer ? "This computer" : "Another machine"}
-                </span>
-              </span>
-            ) : null}
-            {props.environmentLabel ? (
-              <span className="flex min-w-0 items-center gap-1.5">
-                <Boxes aria-hidden className="size-3.5 shrink-0" />
-                <span className="min-w-0 truncate">{props.environmentLabel}</span>
-              </span>
-            ) : null}
-            <span className="select-text break-all font-mono" data-composer-location-path>
-              {props.folder}
-            </span>
-          </div>
-        </MenuGroup>
-        <MenuSeparator />
-        <MenuItem onClick={() => openChangeThreadFolder(threadRef)}>
-          <FolderIcon />
-          Change folder…
-          {props.shortcut ? <MenuShortcut>{props.shortcut}</MenuShortcut> : null}
-        </MenuItem>
-        {chooseXwingEnvironment && trigger ? (
-          <MenuItem
-            onClick={() => {
-              setFocusHandedOff(true);
-              chooseXwingEnvironment(trigger);
-            }}
-          >
-            <Boxes />
-            Xwing environment…
-          </MenuItem>
-        ) : null}
-        {newEnvironment ? (
-          <MenuItem onClick={newEnvironment}>
-            <PlusIcon />
-            New environment…
-          </MenuItem>
-        ) : null}
-        {handoffWorktree ? (
-          <MenuItem onClick={() => handoffWorktree(trigger)}>
-            <FolderGit2Icon />
-            Hand off to {handoffTo}…
-          </MenuItem>
-        ) : null}
-        {continueElsewhere ? (
-          <ContinueOnAnotherMachineItem
-            disabledReason={continueElsewhere.disabledReason}
-            onOpen={() => {
-              setFocusHandedOff(true);
-              continueElsewhere.open();
-            }}
-          />
-        ) : null}
+        <ComposerLocationMenuContent
+          location={location}
+          anchor={() => trigger}
+          onHandOff={() => setFocusHandedOff(true)}
+          withContinue
+        />
       </MenuPopup>
     </Menu>
   );
 }
+
+/**
+ * The location's full path and the ways to move the thread, shared by the location picker and
+ * the send menu's Location submenu.
+ */
+export function ComposerLocationMenuContent(props: {
+  readonly location: ComposerLocation;
+  /** The control a chooser opens from and focus returns to. */
+  readonly anchor: () => HTMLElement | null;
+  /** Called when an item hands focus to another popup, so the menu does not take it back. */
+  readonly onHandOff: () => void;
+  /** Whether to offer Continue on another machine, which the send menu lists on its own. */
+  readonly withContinue: boolean;
+}) {
+  const { threadRef, actions } = props.location;
+  const { machine, addToMachine, chooseXwingEnvironment, newEnvironment, handoffWorktree } =
+    actions;
+  const canChangeFolder = useAtomValue(changeThreadFolder.permissionAtom(threadRef.environmentId));
+  const continueElsewhere = useContinueOnAnotherMachine(props.withContinue ? threadRef : null);
+  const handoffTo = useEnvironmentSettings(threadRef.environmentId, (settings) =>
+    handoffDestination(settings.worktreeProvider),
+  );
+  return (
+    <>
+      <MenuGroup aria-label="Current location">
+        <div className="flex flex-col gap-0.5 px-2 py-1.5 text-muted-foreground text-xs">
+          {machine ? (
+            <span className="flex min-w-0 items-center gap-1.5 font-medium text-foreground">
+              <EnvironmentMachineIcon
+                kind={machine.machine}
+                aria-hidden
+                className={cn(
+                  "size-3.5 shrink-0",
+                  machine.onThisComputer ? "text-success-foreground" : "text-warning-foreground",
+                )}
+              />
+              <span className="min-w-0 truncate">{machine.label}</span>
+              <span className="shrink-0 font-normal text-muted-foreground">
+                {machine.onThisComputer ? "This computer" : "Another machine"}
+              </span>
+            </span>
+          ) : null}
+          {props.location.environmentLabel ? (
+            <span className="flex min-w-0 items-center gap-1.5">
+              <Boxes aria-hidden className="size-3.5 shrink-0" />
+              <span className="min-w-0 truncate">{props.location.environmentLabel}</span>
+            </span>
+          ) : null}
+          <span className="select-text break-all font-mono" data-composer-location-path>
+            {props.location.folder}
+          </span>
+        </div>
+      </MenuGroup>
+      <MenuSeparator />
+      <MenuItem disabled={!canChangeFolder} onClick={() => openChangeThreadFolder(threadRef)}>
+        <FolderIcon />
+        <MenuItemLabel>Change folder…</MenuItemLabel>
+        {canChangeFolder ? null : (
+          <MenuItemDetail truncate title={CHANGE_FOLDER_DENIED}>
+            {CHANGE_FOLDER_DENIED}
+          </MenuItemDetail>
+        )}
+        {canChangeFolder && props.location.shortcut ? (
+          <MenuShortcut>{props.location.shortcut}</MenuShortcut>
+        ) : null}
+      </MenuItem>
+      {chooseXwingEnvironment ? (
+        <MenuItem
+          onClick={() => {
+            const anchor = props.anchor();
+            if (anchor === null) return;
+            props.onHandOff();
+            chooseXwingEnvironment(anchor);
+          }}
+        >
+          <Boxes />
+          Xwing environment…
+        </MenuItem>
+      ) : null}
+      {newEnvironment ? (
+        <MenuItem onClick={newEnvironment}>
+          <PlusIcon />
+          New environment…
+        </MenuItem>
+      ) : null}
+      {handoffWorktree ? (
+        <MenuItem onClick={() => handoffWorktree(props.anchor())}>
+          <FolderGit2Icon />
+          Hand off to {handoffTo}…
+        </MenuItem>
+      ) : null}
+      {addToMachine ? (
+        <MenuItem onClick={addToMachine}>
+          <PlusIcon />
+          Add to another machine…
+        </MenuItem>
+      ) : null}
+      {continueElsewhere ? (
+        <ContinueOnAnotherMachineItem
+          disabledReason={continueElsewhere.disabledReason}
+          onOpen={() => {
+            props.onHandOff();
+            continueElsewhere.open();
+          }}
+        />
+      ) : null}
+    </>
+  );
+}
+
+const CHANGE_FOLDER_DENIED = "You don’t have permission to change the folder.";
 
 /** Continue on another machine, shared by the location picker and the send menu. */
 export function ContinueOnAnotherMachineItem(props: {

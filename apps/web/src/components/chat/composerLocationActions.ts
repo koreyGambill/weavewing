@@ -1,13 +1,14 @@
-import { scopedThreadKey } from "@weave/client-runtime/environment";
 import { threadRuntimeCanArchive } from "@weave/client-runtime/state/models";
 import type { ScopedThreadRef } from "@weave/contracts";
 import { useAtomValue } from "@effect/atom-react";
-import { Atom } from "effect/reactivity";
 import { createContext, use } from "react";
 
-import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { useQuietThreadShell } from "~/state/entities";
-import { canHandoffThreadAtom, openThreadHandoff } from "~/state/peerLinks";
+import {
+  canHandoffThreadAtom,
+  cannotHandoffThreadAtom,
+  openThreadHandoff,
+} from "~/state/peerLinks";
 import type { EnvironmentOption } from "../BranchToolbar.logic";
 
 /**
@@ -17,7 +18,9 @@ import type { EnvironmentOption } from "../BranchToolbar.logic";
 export interface ComposerLocationActions {
   /** The machine the thread runs on, which the location names in place of its own control. */
   readonly machine?: EnvironmentOption | null | undefined;
-  /** Opens the Xwing environment chooser anchored to the location, returning focus there. */
+  /** Opens the dialog that clones the thread's project onto another connected machine. */
+  readonly addToMachine?: (() => void) | undefined;
+  /** Opens the Xwing environment chooser anchored to `anchor`, returning focus there. */
   readonly chooseXwingEnvironment?: ((anchor: HTMLElement) => void) | undefined;
   /** Opens the dialog that creates an Xwing environment and moves the thread into it. */
   readonly newEnvironment?: (() => void) | undefined;
@@ -34,44 +37,22 @@ export function useComposerLocationActions(): ComposerLocationActions {
   return use(ComposerLocationActionsContext);
 }
 
-/** Whether each started thread's location menu is open, by thread key. */
-const locationMenuOpenAtom = Atom.family((_threadKey: string) =>
-  Atom.make(false).pipe(Atom.keepAlive),
-);
-
-/** How many location pickers show each thread, so other menus offer one only while it exists. */
-const locationPickersAtom = Atom.family((_threadKey: string) => Atom.make(0).pipe(Atom.keepAlive));
-
-export function useComposerLocationMenuOpen(threadRef: ScopedThreadRef) {
-  const atom = locationMenuOpenAtom(scopedThreadKey(threadRef));
-  return [useAtomValue(atom), (open: boolean) => appAtomRegistry.set(atom, open)] as const;
+/** Where a started thread runs and the ways to move it, as its location picker shows them. */
+export interface ComposerLocation {
+  readonly threadRef: ScopedThreadRef;
+  readonly folder: string;
+  readonly environmentLabel: string | null;
+  readonly shortcut: string | null;
+  readonly actions: ComposerLocationActions;
 }
 
-/** Counts a mounted location picker for `threadRef` until the returned cleanup runs. */
-export function registerComposerLocationPicker(threadRef: ScopedThreadRef): () => void {
-  const atom = locationPickersAtom(scopedThreadKey(threadRef));
-  appAtomRegistry.update(atom, (count) => count + 1);
-  return () => appAtomRegistry.update(atom, (count) => count - 1);
+/**
+ * A chat view's handle on its location picker, so the send menu offers the same actions. Read it
+ * as a menu opens; it is null while no started thread's location is showing.
+ */
+export interface ComposerLocationHandle {
+  readonly location: () => ComposerLocation;
 }
-
-/** Opens the thread's location picker, or returns false when none is showing. */
-export function openComposerLocationMenu(threadRef: ScopedThreadRef): boolean {
-  const key = scopedThreadKey(threadRef);
-  if (appAtomRegistry.get(locationPickersAtom(key)) === 0) return false;
-  appAtomRegistry.set(locationMenuOpenAtom(key), true);
-  return true;
-}
-
-export function useComposerLocationPickerShown(threadRef: ScopedThreadRef | null): boolean {
-  return (
-    useAtomValue(
-      threadRef === null ? NO_PICKERS_ATOM : locationPickersAtom(scopedThreadKey(threadRef)),
-    ) > 0
-  );
-}
-
-const NO_PICKERS_ATOM = Atom.make(0);
-const CANNOT_HANDOFF_ATOM = Atom.make(false);
 
 /**
  * Continue on another machine for a started thread: null when the thread's server cannot hand
@@ -82,7 +63,7 @@ export function useContinueOnAnotherMachine(threadRef: ScopedThreadRef | null): 
   readonly open: () => void;
 } | null {
   const offered = useAtomValue(
-    threadRef === null ? CANNOT_HANDOFF_ATOM : canHandoffThreadAtom(threadRef.environmentId),
+    threadRef === null ? cannotHandoffThreadAtom : canHandoffThreadAtom(threadRef.environmentId),
   );
   const shell = useQuietThreadShell(threadRef);
   if (threadRef === null || !offered || shell === null || shell.archivedAt !== null) return null;

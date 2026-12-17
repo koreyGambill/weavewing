@@ -14,6 +14,8 @@ import {
   type OrchestrationV2Subagent,
   type ScopedThreadRef,
   type ThreadQuestion,
+  AuthOrchestrationOperateScope,
+  AuthStandardClientScopes,
   type ThreadWorkspace,
   type VcsStatusResult,
   ORCHESTRATION_V2_WS_METHODS,
@@ -27,6 +29,7 @@ import {
   ThreadWorkspaceError,
 } from "@weave/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@weave/contracts/settings";
+import { executeAtomQuery } from "@weave/client-runtime/state/runtime";
 import { threadQuestionAnswerRecord } from "@weave/client-runtime/state/thread-questions";
 import { waitingItemDiscussRecord } from "@weave/client-runtime/state/waiting-item-references";
 import { unavailableComposerContextReferences } from "@weave/shared/composerContextReferences";
@@ -35,7 +38,7 @@ import type * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import * as DateTime from "effect/DateTime";
-import type { ReviewDiffPreviewInput } from "@weave/contracts";
+import type { AuthEnvironmentScope, ReviewDiffPreviewInput } from "@weave/contracts";
 import { expect, it, vi } from "vite-plus/test";
 import { cdp, page, userEvent } from "vite-plus/test/browser";
 
@@ -60,6 +63,7 @@ import { getRouter } from "~/router";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { composerRowPickerBranchAtom } from "~/components/chat/composerRowPickerBranch";
 import { serverEnvironment } from "~/state/server";
+import { environmentSession } from "~/state/session";
 import { environmentThreadDetails } from "~/state/threads";
 import {
   ENVIRONMENT_ID,
@@ -2306,7 +2310,10 @@ async function renderRowAtWidth(
     readonly refName: string;
     readonly pr: VcsStatusResult["pr"];
   } = { refName: "feature/row-under-the-composer-sweep", pr: null },
-  environment: { readonly threadHandoff?: boolean } = {},
+  environment: {
+    readonly threadHandoff?: boolean;
+    readonly scopes?: ReadonlyArray<AuthEnvironmentScope>;
+  } = {},
 ) {
   await import("~/index.css");
   const stack = new AsyncDisposableStack();
@@ -2779,7 +2786,7 @@ it("continues on another machine from the location picker and the send menu", as
 
   await page.getByRole("button", { name: "Hand off, fork, side chat, or location" }).click();
   // The summary Hand off stays beside the location's ways out.
-  await expect.element(page.getByRole("menuitem", { name: "Location…" })).toBeVisible();
+  await expect.element(page.getByRole("menuitem", { name: "Location", exact: true })).toBeVisible();
   await page.getByRole("menuitem", { name: "Continue on another machine…" }).click();
   await expect.element(dialog).toBeVisible();
   await userEvent.keyboard("{Escape}");
@@ -2807,22 +2814,98 @@ it("explains why a running thread cannot continue on another machine", async () 
   await userEvent.keyboard("{Escape}");
 });
 
-it("opens the location picker from the send menu and keeps focus in it", async () => {
-  await using _row = await renderRowAtWidth("row-location-from-send", null, 1280);
-  await page.getByRole("button", { name: "Hand off, fork, side chat, or location" }).click();
-  await page.getByRole("menuitem", { name: "Location…" }).click();
+it("offers the location picker's actions in the send menu's Location submenu", async () => {
+  await using _row = await renderRowAtWidth("row-location-from-send", "/w/send-location", 1280);
+  const send = page.getByRole("button", { name: "Hand off, fork, side chat, or location" });
+  await send.click();
+  await page.getByRole("menuitem", { name: "Location", exact: true }).click();
+  // The submenu shows the same full path and actions as the picker, not a jump to it.
+  await expect.element(page.getByText("/w/send-location", { exact: true })).toBeVisible();
   const changeFolder = page.getByRole("menuitem", { name: /Change folder/ });
   await expect.element(changeFolder).toBeVisible();
-  // The picker holds focus, so the keyboard walks its items rather than the composer.
-  await vi.waitFor(() =>
-    expect(document.activeElement?.closest('[role="menu"]')?.textContent).toContain(
-      "Change folder",
-    ),
-  );
-  await userEvent.keyboard("{ArrowDown}");
-  await expect.element(changeFolder).toHaveFocus();
+  expect(document.querySelectorAll("[data-composer-location-path]")).toHaveLength(1);
+  await changeFolder.click();
+  const dialog = page.getByRole("dialog", { name: /Change folder/ });
+  await expect.element(dialog).toBeVisible();
   await userEvent.keyboard("{Escape}");
-  await expect.element(page.getByRole("button", { name: /^Location:/ })).toHaveFocus();
+  await expect.element(dialog).not.toBeInTheDocument();
+  // The picker itself stayed closed and keeps the keyboard when opened next.
+  const location = page.getByRole("button", { name: /^Location:/ });
+  expect(document.querySelector('[role="menu"]')).toBeNull();
+  await openLocationMenuByKeyboard(location);
+  await userEvent.keyboard("{Escape}");
+  await expect.element(location).toHaveFocus();
+});
+
+it("names a worktree folder called like its project once", async () => {
+  await using _row = await renderRowAtWidth("row-location-same-name", "/w/render", 1280);
+  const location = page.getByRole("button", { name: /^Location:/ });
+  await vi.waitFor(async () => expect((await location.element()).textContent).toBe("render"));
+  // The worktree icon still says the thread works in a worktree.
+  expect((await location.element()).querySelector("[data-composer-location-place] svg")).not.toBe(
+    null,
+  );
+  await openLocationMenuByKeyboard(location);
+  await expect.element(page.getByText("/w/render", { exact: true })).toBeVisible();
+  await userEvent.keyboard("{Escape}");
+});
+
+it("disables Change folder for a client that cannot change it", async () => {
+  const scopes: AuthEnvironmentScope[] = AuthStandardClientScopes.filter(
+    (scope) => scope !== AuthOrchestrationOperateScope,
+  );
+  await using _row = await renderRowAtWidth(
+    "row-location-read-only",
+    null,
+    1280,
+    undefined,
+    undefined,
+    { scopes },
+  );
+  // The session outlives each test, so it is read again for this one's grants and the next's.
+  const session = environmentSession.sessionStateAtom(ENVIRONMENT_ID);
+  await using restore = new AsyncDisposableStack();
+  restore.defer(async () => {
+    scopes.splice(0, scopes.length, ...AuthStandardClientScopes);
+    await executeAtomQuery(appAtomRegistry, session, { refresh: true });
+  });
+  await act(() => appAtomRegistry.refresh(session));
+  await openLocationMenuByKeyboard(page.getByRole("button", { name: /^Location:/ }));
+  const changeFolder = page.getByRole("menuitem", { name: /Change folder/ });
+  await expect.element(changeFolder).toHaveAttribute("aria-disabled", "true");
+  await expect
+    .element(changeFolder.getByText("You don’t have permission to change the folder."))
+    .toBeVisible();
+  await userEvent.keyboard("{Escape}");
+});
+
+it("leaves a thread's location picker closed after switching threads while it was open", async () => {
+  await import("~/index.css");
+  const first = { ...threadWithHistory("location-switch-first", 1), olderSettled: true as const };
+  const second = { ...threadWithHistory("location-switch-second", 1), olderSettled: true as const };
+  using _environment = installFakeEnvironment([first, second]);
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${first.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, { router: false });
+  await expect.element(page.getByText(`Answer 0 for ${first.id}.`)).toBeVisible();
+  await openLocationMenuByKeyboard(page.getByRole("button", { name: /^Location:/ }));
+
+  await router.navigate({ to: `/${ENVIRONMENT_ID}/${second.id}` });
+  await expect.element(page.getByText(`Answer 0 for ${second.id}.`)).toBeVisible();
+  await vi.waitFor(() =>
+    expect(document.querySelector("[data-composer-location-path]")).toBeNull(),
+  );
+
+  await router.navigate({ to: `/${ENVIRONMENT_ID}/${first.id}` });
+  await expect.element(page.getByText(`Answer 0 for ${first.id}.`)).toBeVisible();
+  await expect.element(page.getByRole("button", { name: /^Location:/ })).toBeVisible();
+  expect(document.querySelector("[data-composer-location-path]")).toBeNull();
 });
 
 // The thread moves focus to its composer as it opens, which can land after the location takes
