@@ -203,7 +203,15 @@ in `apps/server/src/auth/AuthAttemptBackoff.ts`.
   and speech sockets, and `/mcp`.
 - A loopback peer with no `X-Forwarded-For` header is treated as this machine, such as the desktop
   app or the CLI, and is never counted. A remote client that reaches the server through a local
-  proxy sending no forwarded header, such as an SSH tunnel, is exempt the same way.
+  proxy sending no forwarded header, such as an SSH tunnel, is exempt the same way, unless the
+  listener that accepted it marked the connection remote with `markRemotePeerSocket` in
+  `apps/server/src/auth/utils.ts`. A marked connection is counted, its `X-Forwarded-For` is ignored,
+  and it is keyed by the peer address its listener verified, or by the loopback address when it has
+  none.
+- Above the per-client limit, remote clients together may have 60 credentials rejected within 60
+  seconds. Past that, each further rejection is answered with 429 and the wait until the window has
+  room. The ceiling applies only after a credential fails, so it never refuses a valid credential
+  or session, and it still applies when the client table below is full.
 - The client is its address, read the same way the attempt log reads it, except that an IPv6
   address is grouped by its /64, because one client usually holds a whole /64. Inside the tailnet
   range `fd7a:115c:a1e0::/48` each address is its own client. The attempt log keeps the full
@@ -215,6 +223,20 @@ in `apps/server/src/auth/AuthAttemptBackoff.ts`.
   detail. Clients wait at most 10 minutes of a `Retry-After` before retrying on their own; a retry
   the user asks for, or a network change, tries at once, and the server refuses it without
   extending the wait if it is too soon.
+
+### Connection Limits
+
+- Before a request authenticates, the server buffers at most 64 KiB of its body and answers a
+  larger one with 413, whether or not it sent `Content-Length`. Authenticated requests have no
+  general limit; speech, webhook and upload routes keep their own.
+- A connection that sends no bytes within 60 seconds of opening is closed.
+- One session may hold 64 live `/ws` sockets, and the server 256 across all sessions. A socket past
+  either limit is refused with 429 (session) or 503 (server) and `Retry-After: 5`, and recorded as a
+  `too_many_connections` attempt whose detail names the limit. Browsers see a failed connection and
+  retry with the normal reconnect backoff.
+- The server closes a `/ws` socket with code 1001 when its client has sent no frame for 5 minutes,
+  so a client that vanished without closing its socket does not hold a slot. The constants live in
+  `apps/server/src/auth/SessionStore.ts` and `apps/server/src/idleSocket.ts`.
 
 ### Related Artifacts
 
