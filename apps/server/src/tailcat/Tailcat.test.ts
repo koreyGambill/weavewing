@@ -121,9 +121,11 @@ describe("runTailcatServe", () => {
   );
 });
 
+const DEFAULT_SETTINGS = Schema.decodeSync(ServerSettings)({});
+
 describe("Tailcat", () => {
   const settingsWith = (tailcatEnabled: boolean) => ({
-    ...Schema.decodeSync(ServerSettings)({}),
+    ...DEFAULT_SETTINGS,
     tailcatEnabled,
   });
 

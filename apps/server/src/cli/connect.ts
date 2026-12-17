@@ -1,5 +1,4 @@
 import { AuthStandardClientScopes } from "@weave/contracts";
-import * as HostProcess from "@weave/shared/HostProcess";
 import { resolveCommandPath } from "@weave/shared/shell";
 import * as Console from "effect/Console";
 import * as Duration from "effect/Duration";

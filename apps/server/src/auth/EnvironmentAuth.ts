@@ -1631,8 +1631,7 @@ const revokePairedClientsThePolicyDisallows = Effect.fn(
       // session with no address, such as one paired through tailcat, is not known to be local.
       (!remoteAllowed &&
         session.subject === INTERNAL_ADMINISTRATIVE_BOOTSTRAP_SUBJECT &&
-        (session.client.ipAddress === undefined ||
-          !isLocalLoopbackHost(session.client.ipAddress))),
+        (session.client.ipAddress === undefined || !isLocalLoopbackHost(session.client.ipAddress))),
   );
   const links = (yield* stores.pairingLinks.listActive()).filter(
     (link) =>

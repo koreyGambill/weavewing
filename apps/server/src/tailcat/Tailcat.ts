@@ -274,7 +274,7 @@ export const runTailcatServe = Effect.fn("Tailcat.runTailcatServe")(function* (
 });
 
 /** The executable name tailcat ships under on this platform. */
-export const tailcatExecutableName = (platform: NodeJS.Platform) =>
+const tailcatExecutableName = (platform: NodeJS.Platform) =>
   platform === "win32" ? "tailcat.exe" : "tailcat";
 
 /**

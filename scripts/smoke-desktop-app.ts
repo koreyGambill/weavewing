@@ -36,14 +36,16 @@ const artifactsDir = NodePath.resolve(values["artifacts-dir"] ?? "desktop-launch
 
 // A packaged app bundles tailcat beside its resources; an unpackaged one (--app) has none.
 if (!values.app) {
+  // A macOS app keeps resources beside Contents/MacOS; Windows names executables with .exe.
+  const executableDir = NodePath.dirname(executable);
   const resources =
-    process.platform === "darwin"
-      ? NodePath.join(NodePath.dirname(executable), "../Resources")
-      : NodePath.join(NodePath.dirname(executable), "resources");
+    NodePath.basename(executableDir) === "MacOS"
+      ? NodePath.join(executableDir, "../Resources")
+      : NodePath.join(executableDir, "resources");
   const tailcat = NodePath.join(
     resources,
     "tailcat",
-    process.platform === "win32" ? "tailcat.exe" : "tailcat",
+    executable.toLowerCase().endsWith(".exe") ? "tailcat.exe" : "tailcat",
   );
   const version = NodeChildProcess.execFileSync(tailcat, ["version"], { encoding: "utf8" });
   if (!version.includes(TAILCAT_VERSION)) {
