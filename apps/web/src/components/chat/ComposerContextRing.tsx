@@ -222,6 +222,8 @@ function ContextQuickLook({
     ...(tools === null ? [] : ([CONTEXT_TOOLS_TAB] as const)),
   ];
   const current: ContextTab = tabs.find((entry) => entry === tab) ?? "Overview";
+  const { select } = useComposerLocalArea(threadRef);
+  // The side panel has no tools view, so the Tools tab offers no way to open one.
   const openInPanel = () =>
     useThreadContextSidebarStore.getState().show("details", {
       thread: threadRef,
@@ -247,9 +249,10 @@ function ContextQuickLook({
           label: entry === "Latest" && running ? "Current" : entry,
         })),
       }}
-      onOpenInPanel={openInPanel}
+      onOpenInPanel={current === CONTEXT_TOOLS_TAB ? undefined : openInPanel}
     >
-      <div className="px-2 pb-2">
+      {/* Tools ends in a sticky footer, which padding below would leave rows showing under. */}
+      <div className={cn("px-2", current !== CONTEXT_TOOLS_TAB && "pb-2")}>
         {meter?.usedPercent != null && current !== CONTEXT_TOOLS_TAB ? (
           <div className="mb-2 h-1.5 overflow-hidden rounded-full bg-border">
             <div
@@ -273,6 +276,7 @@ function ContextQuickLook({
           compactionOverrides={compactionOverrides}
           onCompact={onCompact}
           tools={tools}
+          onLeave={() => select(null)}
         />
       </div>
     </ComposerLocalArea>
@@ -294,6 +298,7 @@ function ContextTabContent({
   compactionOverrides,
   onCompact,
   tools,
+  onLeave,
 }: {
   readonly tab: ContextTab;
   readonly threadRef: ScopedThreadRef;
@@ -309,6 +314,8 @@ function ContextTabContent({
   readonly compactionOverrides?: OrchestrationV2AppThread["compactionOverrides"];
   readonly onCompact: () => void;
   readonly tools: ThreadToolsSource | null;
+  /** Closes the quick look once an action opens the full view elsewhere. */
+  readonly onLeave: () => void;
 }) {
   if (tab === CONTEXT_TOOLS_TAB)
     return tools === null ? null : <ThreadToolsPanel source={tools} measured={measured} />;
@@ -321,12 +328,13 @@ function ContextTabContent({
         <Button
           size="xs"
           variant="outline"
-          onClick={() =>
+          onClick={() => {
             useThreadContextSidebarStore.getState().show("details", {
               thread: threadRef,
               section: "details:brief",
-            })
-          }
+            });
+            onLeave();
+          }}
         >
           Open thread brief
         </Button>

@@ -3,6 +3,7 @@ import {
   CLAUDE_AI_CONNECTORS_ESTIMATED_TOKENS,
   type ClaudeSettings,
   type EnvironmentId,
+  type ProjectId,
   type ThreadId,
   type ProviderInstanceId,
   type ProviderTurnContextBreakdown,
@@ -17,9 +18,10 @@ import {
 } from "@weave/client-runtime/state/runtime";
 import { managedToolsForThread } from "@weave/client-runtime/providerSkills";
 import { AsyncResult, Atom } from "effect/reactivity";
-import { WrenchIcon } from "lucide-react";
+import { useNavigate } from "@tanstack/react-router";
+import { InfoIcon, SettingsIcon, WrenchIcon } from "lucide-react";
 import { Tabs } from "@base-ui/react/tabs";
-import { useState } from "react";
+import { useId, useState } from "react";
 import { create } from "zustand";
 import { createPortal } from "react-dom";
 
@@ -40,6 +42,7 @@ import { useComposerRowItemPlacement } from "./ComposerRow";
 import { COMPOSER_ROW_PRIORITY, type ComposerRowItem } from "./composerRowItems";
 import { QUICK_LOOK_TAB_CLASS } from "./ComposerLocalArea";
 import { useComposerLocalArea } from "./composerLocalAreaState";
+import { useSettingsProjectGroups } from "../settings/useSettingsProjectGroups";
 import {
   connectorsDescription,
   connectorsOn,
@@ -106,6 +109,8 @@ export function resetStagedToolOverrides() {
 /** What a thread's Tools tab reads: its provider's tool settings and the tools Settings manages. */
 export interface ThreadToolsSource {
   readonly environmentId: EnvironmentId;
+  /** The thread's project, whose Settings defaults its Settings-managed tools follow. */
+  readonly projectId: ProjectId | null;
   readonly thread: ComposerToolsThread;
   readonly provider: Pick<
     ClaudeSettings,
@@ -143,6 +148,7 @@ export function useThreadToolsSource(threadRef: ScopedThreadRef | null): ThreadT
     return null;
   return {
     environmentId,
+    projectId: shell.projectId,
     thread: shell,
     provider: provider ?? NO_CLAUDE_TOOLS,
     showClaudeTools: provider !== null,
@@ -238,14 +244,28 @@ const TOOL_KIND_LABEL: Record<ToolKind, string> = {
   mcp: "MCP",
   skills: "Skills",
 };
+/** The measured context category each tab's tools fill. */
+const TOOL_KIND_CATEGORY = {
+  builtin: "tools",
+  mcp: "mcp",
+  skills: "skills",
+} as const satisfies Record<ToolKind, keyof ProviderTurnContextBreakdown["categories"]>;
+
+/** A token count as far as anything knows it: measured by the provider, estimated, or unknown. */
+type TokenReading =
+  | { readonly kind: "measured"; readonly tokens: number }
+  | { readonly kind: "estimate"; readonly tokens: number }
+  | { readonly kind: "unknown" };
+
+const UNKNOWN_TOKENS: TokenReading = { kind: "unknown" };
 
 /**
  * A thread's tools: built-in tools, MCP servers and skills on their own tabs, with a search over
  * the open tab. Switches are staged until Restart agent session, which a running turn or
- * background work blocks, so nothing restarts the session by surprise.
+ * background work blocks, so browsing never restarts the session.
  */
 export function ThreadToolsPanel({
-  source: { environmentId, thread, provider, showClaudeTools, managed },
+  source: { environmentId, projectId, thread, provider, showClaudeTools, managed },
   measured = null,
   onApplied,
 }: {
@@ -294,10 +314,17 @@ export function ThreadToolsPanel({
         ? showClaudeTools || managed.some((entry) => entry.kind === "mcpServers")
         : showClaudeTools,
   );
-  const [kind, setKind] = useState<ToolKind>(kinds[0] ?? "builtin");
+  const [chosenKind, setKind] = useState<ToolKind>(kinds[0] ?? "builtin");
+  // A tab can disappear while open, as when the thread moves off Claude; fall back to the first.
+  const kind = kinds.includes(chosenKind) ? chosenKind : (kinds[0] ?? "builtin");
   const [query, setQuery] = useState("");
+  const [showHelp, setShowHelp] = useState(false);
+  const helpId = useId();
   const needle = query.trim().toLowerCase();
   const matches = (name: string) => name.toLowerCase().includes(needle);
+  const measuredTokens = new Map(
+    (measured?.mcpServers ?? []).map((server) => [server.name, server.tokens]),
+  );
   const restart = async () => {
     setSending(true);
     setFailure(null);
@@ -317,11 +344,32 @@ export function ThreadToolsPanel({
     onApplied?.();
   };
   const visibleRows = rows.filter((row) => matches(row.label));
+  const kindTotal = (entry: ToolKind) =>
+    showClaudeTools ? (
+      <MeasuredTotal
+        label={entry === "builtin" ? "Built-in tools" : TOOL_KIND_LABEL[entry]}
+        measured={measured}
+        category={TOOL_KIND_CATEGORY[entry]}
+      />
+    ) : null;
   return (
     <section aria-label="Tools for this thread" className="flex min-h-0 flex-col">
-      <p className="px-2 pb-1.5 text-muted-foreground text-xs">
-        Changes apply after the agent session restarts.
-      </p>
+      <div className="flex items-start gap-1 px-2 pb-1.5">
+        <p className="min-w-0 flex-1 text-muted-foreground text-xs">
+          These switches change only this thread. They apply after its agent session restarts.
+        </p>
+        <Button
+          size="icon-xs"
+          variant="ghost"
+          aria-label="How tools load"
+          aria-expanded={showHelp}
+          aria-controls={helpId}
+          onClick={() => setShowHelp((shown) => !shown)}
+        >
+          <InfoIcon aria-hidden="true" />
+        </Button>
+      </div>
+      {showHelp ? <ToolsHelp id={helpId} measured={measured} /> : null}
       <Tabs.Root
         value={kind}
         onValueChange={(value) => setKind(value as ToolKind)}
@@ -346,6 +394,7 @@ export function ThreadToolsPanel({
           />
         </div>
         <Tabs.Panel value="builtin">
+          {kindTotal("builtin")}
           {rows.length === 0 ? (
             <p className="px-3 py-2 text-muted-foreground text-xs">
               No built-in tools are left out for this provider.
@@ -359,7 +408,7 @@ export function ThreadToolsPanel({
                   key={row.key}
                   label={row.label}
                   description={row.description}
-                  estimatedTokens={row.estimatedTokens}
+                  tokens={{ kind: "estimate", tokens: row.estimatedTokens }}
                   on={isRowOn(row, staged)}
                   onChange={(on) => onStage(withRowSwitched(staged, row.key, on))}
                 />
@@ -368,6 +417,7 @@ export function ThreadToolsPanel({
           )}
         </Tabs.Panel>
         <Tabs.Panel value="mcp">
+          {kindTotal("mcp")}
           {showClaudeTools && (
             <McpServersSection
               canList={canList}
@@ -375,27 +425,44 @@ export function ThreadToolsPanel({
               onRetry={retryInventory}
               provider={provider}
               measured={measured}
+              measuredTokens={measuredTokens}
               saved={saved}
               staged={staged}
               onStage={onStage}
+              searching={needle.length > 0}
               matches={matches}
             />
           )}
           <ManagedSection
             kind="mcpServers"
             managed={managed}
+            measuredTokens={showClaudeTools ? measuredTokens : null}
             staged={staged}
             onStage={onStage}
             matches={matches}
           />
+          <ToolDefaultsLink
+            environmentId={environmentId}
+            projectId={projectId}
+            tab="mcp"
+            shown={managed.some((entry) => entry.kind === "mcpServers")}
+          />
         </Tabs.Panel>
         <Tabs.Panel value="skills">
+          {kindTotal("skills")}
           <ManagedSection
             kind="skills"
             managed={managed}
+            measuredTokens={null}
             staged={staged}
             onStage={onStage}
             matches={matches}
+          />
+          <ToolDefaultsLink
+            environmentId={environmentId}
+            projectId={projectId}
+            tab="skills"
+            shown={managed.some((entry) => entry.kind === "skills")}
           />
         </Tabs.Panel>
       </Tabs.Root>
@@ -410,15 +477,150 @@ export function ThreadToolsPanel({
   );
 }
 
+/** How tools reach the model's context, and what a restart can do to cached input. */
+function ToolsHelp({
+  id,
+  measured,
+}: {
+  id: string;
+  measured: ProviderTurnContextBreakdown | null;
+}) {
+  const toolSearch = measured?.toolSearch;
+  return (
+    <div
+      id={id}
+      className="mx-2 mb-1.5 space-y-1 rounded-md border bg-muted/40 px-2.5 py-2 text-xs"
+    >
+      <p>
+        Tools that are on load with the agent session, so their definitions take context before your
+        first message and stay there each turn. Off and On request keep them out.
+      </p>
+      <p className="text-muted-foreground">
+        {toolSearch === undefined
+          ? "The provider has not reported whether it defers MCP tool definitions."
+          : toolSearch.enabled
+            ? "Tool search is on: the provider loads MCP tool definitions only when a task needs them."
+            : "Tool search is off: every MCP tool's full definition loads with each request."}
+      </p>
+      <p className="text-muted-foreground">
+        Plain counts were measured by the provider after the latest turn. Counts marked est. are
+        Weave's estimates. Unknown means nothing has measured it yet.
+      </p>
+      <p className="text-muted-foreground">
+        Restarting reloads this thread's tools, settings, skills and MCP servers even when nothing
+        changed. The chat stays, but the next message may not reuse cached input, which can make it
+        slower and cost more.
+      </p>
+    </div>
+  );
+}
+
+/** One tab's measured share of the context window, or unknown before the provider reports it. */
+function MeasuredTotal({
+  label,
+  measured,
+  category,
+}: {
+  label: string;
+  measured: ProviderTurnContextBreakdown | null;
+  category: keyof ProviderTurnContextBreakdown["categories"];
+}) {
+  return (
+    <p className="flex items-baseline justify-between gap-2 px-3 pb-1 text-muted-foreground text-xs">
+      <span>{label} in context</span>
+      <TokenCount
+        reading={
+          measured === null
+            ? UNKNOWN_TOKENS
+            : { kind: "measured", tokens: measured.categories[category] }
+        }
+      />
+    </p>
+  );
+}
+
+/**
+ * Opens the Settings page that owns the defaults these Settings-managed tools follow, scoped to
+ * this thread's checkout. Hidden where there is no such tool or the checkout can't be found, so it
+ * never lands on a broader scope than the thread's.
+ */
+function ToolDefaultsLink({
+  environmentId,
+  projectId,
+  tab,
+  shown,
+}: {
+  environmentId: EnvironmentId;
+  projectId: ProjectId | null;
+  tab: "mcp" | "skills";
+  shown: boolean;
+}) {
+  if (!shown || projectId === null) return null;
+  return (
+    <ToolDefaultsLinkForProject environmentId={environmentId} projectId={projectId} tab={tab} />
+  );
+}
+
+function ToolDefaultsLinkForProject({
+  environmentId,
+  projectId,
+  tab,
+}: {
+  environmentId: EnvironmentId;
+  projectId: ProjectId;
+  tab: "mcp" | "skills";
+}) {
+  const navigate = useNavigate();
+  const groups = useSettingsProjectGroups();
+  const group = groups.find((candidate) =>
+    candidate.memberProjects.some(
+      (member) => member.id === projectId && member.environmentId === environmentId,
+    ),
+  );
+  const checkout = group?.memberProjects.find(
+    (member) => member.id === projectId && member.environmentId === environmentId,
+  );
+  if (group === undefined || checkout === undefined) return null;
+  return (
+    <div className="flex flex-wrap items-center gap-2 border-t px-3 py-2 text-xs">
+      <p className="min-w-0 flex-1 text-muted-foreground">
+        Defaults in Settings apply to every thread in this checkout, this one included after a
+        restart. Switches set here stay.
+      </p>
+      <Button
+        size="xs"
+        variant="outline"
+        onClick={() =>
+          void navigate({
+            to: "/settings/tools",
+            search: {
+              tab,
+              project: group.projectKey,
+              machine: environmentId,
+              checkout: checkout.physicalProjectKey,
+            },
+          })
+        }
+      >
+        <SettingsIcon aria-hidden="true" />
+        {tab === "skills" ? "Skill defaults" : "MCP server defaults"}
+      </Button>
+    </div>
+  );
+}
+
 function ManagedSection({
   kind,
   managed,
+  measuredTokens,
   staged,
   onStage,
   matches,
 }: {
   kind: "mcpServers" | "skills";
   managed: ReturnType<typeof managedToolsForThread>;
+  /** Per-server counts the provider measured, or null where it measures none for this kind. */
+  measuredTokens: ReadonlyMap<string, number> | null;
   staged: ThreadToolOverrides;
   onStage: (value: ThreadToolOverrides) => void;
   matches: (name: string) => boolean;
@@ -436,26 +638,36 @@ function ManagedSection({
         </p>
       )}
       <ul className="divide-y">
-        {visible.map(({ name, enabled }) => (
-          <li key={name}>
-            <label className="flex cursor-pointer items-center gap-2.5 px-3 py-1.5 hover:bg-accent/50">
-              <Switch
-                size="sm"
-                checked={typeof staged[kind]?.[name] === "boolean" ? staged[kind][name] : enabled}
-                onCheckedChange={(on) => {
-                  const switches: Record<string, boolean> = { ...staged[kind] };
-                  if (on === enabled) delete switches[name];
-                  else switches[name] = on;
-                  onStage({ ...staged, [kind]: switches });
-                }}
-              />
-              <span className="min-w-0 flex-1 truncate text-sm">{name}</span>
-              {typeof staged[kind]?.[name] === "boolean" && (
-                <span className="shrink-0 text-xs text-muted-foreground">Set for this thread</span>
-              )}
-            </label>
-          </li>
-        ))}
+        {visible.map(({ name, enabled }) => {
+          const tokens = measuredTokens?.get(name);
+          return (
+            <li key={name}>
+              <label className="flex cursor-pointer items-center gap-2.5 px-3 py-1.5 hover:bg-accent/50">
+                <Switch
+                  size="sm"
+                  checked={typeof staged[kind]?.[name] === "boolean" ? staged[kind][name] : enabled}
+                  onCheckedChange={(on) => {
+                    const switches: Record<string, boolean> = { ...staged[kind] };
+                    if (on === enabled) delete switches[name];
+                    else switches[name] = on;
+                    onStage({ ...staged, [kind]: switches });
+                  }}
+                />
+                <span className="min-w-0 flex-1 text-sm [overflow-wrap:anywhere]">{name}</span>
+                {typeof staged[kind]?.[name] === "boolean" && (
+                  <span className="shrink-0 text-xs text-muted-foreground">
+                    Set for this thread
+                  </span>
+                )}
+                {measuredTokens === null ? null : (
+                  <TokenCount
+                    reading={tokens === undefined ? UNKNOWN_TOKENS : { kind: "measured", tokens }}
+                  />
+                )}
+              </label>
+            </li>
+          );
+        })}
       </ul>
     </section>
   );
@@ -467,9 +679,11 @@ function McpServersSection({
   onRetry,
   provider,
   measured,
+  measuredTokens,
   saved,
   staged,
   onStage,
+  searching,
   matches,
 }: {
   canList: boolean;
@@ -477,9 +691,11 @@ function McpServersSection({
   onRetry: () => void;
   provider: Pick<ClaudeSettings, "claudeAiConnectors" | "onRequestMcpServers">;
   measured: ProviderTurnContextBreakdown | null;
+  measuredTokens: ReadonlyMap<string, number>;
   saved: ThreadToolOverrides;
   staged: ThreadToolOverrides;
   onStage: (value: ThreadToolOverrides) => void;
+  searching: boolean;
   matches: (name: string) => boolean;
 }) {
   const servers = AsyncResult.isSuccess(inventory) ? inventory.value.servers : [];
@@ -495,10 +711,21 @@ function McpServersSection({
     staged,
     onRequestDefaults: group.onRequestDefaults,
   });
-  const measuredTokens = new Map(
-    (measured?.mcpServers ?? []).map((server) => [server.name, server.tokens]),
-  );
+  const visibleServers = sections.servers.filter((row) => matches(row.name));
+  const visibleConnectors = sections.connectors.filter((row) => matches(row.name));
+  // The connectors switch stays while a search finds it or one of its connectors.
+  const showMaster = matches("claude.ai connectors") || visibleConnectors.length > 0;
   const measuredConnectors = measured?.mcpServers.filter((server) => server.connector) ?? [];
+  const tokensOf = (name: string): TokenReading => {
+    const tokens = measuredTokens.get(name);
+    return tokens === undefined ? UNKNOWN_TOKENS : { kind: "measured", tokens };
+  };
+  const modeChange = (name: string) => (mode: "off" | "on" | "request") =>
+    onStage(
+      mode === "request"
+        ? withMcpServerOnRequest(staged, name, group)
+        : withMcpServerSwitched(staged, name, mode === "on", group),
+    );
   return (
     <section className="border-t" aria-label="MCP servers">
       <h3 className="px-3 pt-2 font-medium text-muted-foreground text-xs">MCP servers</h3>
@@ -522,56 +749,45 @@ function McpServersSection({
       ) : AsyncResult.isSuccess(inventory) ? null : (
         <p className="px-3 pb-2 text-muted-foreground text-xs">Loading MCP servers…</p>
       )}
-      {sections.servers.length === 0 ? null : (
+      {searching && visibleServers.length === 0 && !showMaster ? (
+        <p className="px-3 py-2 text-muted-foreground text-xs">No matching servers.</p>
+      ) : null}
+      {visibleServers.length === 0 ? null : (
         <ul className="divide-y" aria-label="MCP servers">
-          {sections.servers
-            .filter((row) => matches(row.name))
-            .map((row) => (
-              <McpServerModeRow
-                key={row.name}
-                row={row}
-                measuredTokens={measuredTokens.get(row.name)}
-                onModeChange={(mode) =>
-                  onStage(
-                    mode === "request"
-                      ? withMcpServerOnRequest(staged, row.name, group)
-                      : withMcpServerSwitched(staged, row.name, mode === "on", group),
-                  )
-                }
-              />
-            ))}
+          {visibleServers.map((row) => (
+            <McpServerModeRow
+              key={row.name}
+              row={row}
+              tokens={tokensOf(row.name)}
+              onModeChange={modeChange(row.name)}
+            />
+          ))}
         </ul>
       )}
-      <ConnectorsMaster
-        group={group}
-        measuredTokens={
-          measuredConnectors.length === 0
-            ? undefined
-            : measuredConnectors.reduce((sum, server) => sum + server.tokens, 0)
-        }
-        saved={saved}
-        staged={staged}
-        onStage={onStage}
-      />
-      {sections.connectors.length === 0 ? null : (
+      {showMaster ? (
+        <ConnectorsMaster
+          group={group}
+          measuredTokens={
+            measuredConnectors.length === 0
+              ? undefined
+              : measuredConnectors.reduce((sum, server) => sum + server.tokens, 0)
+          }
+          saved={saved}
+          staged={staged}
+          onStage={onStage}
+        />
+      ) : null}
+      {visibleConnectors.length === 0 ? null : (
         <ul aria-label="claude.ai connectors" className="pb-1">
-          {sections.connectors
-            .filter((row) => matches(row.name))
-            .map((row) => (
-              <McpServerModeRow
-                key={row.name}
-                row={row}
-                nested
-                measuredTokens={measuredTokens.get(row.name)}
-                onModeChange={(mode) =>
-                  onStage(
-                    mode === "request"
-                      ? withMcpServerOnRequest(staged, row.name, group)
-                      : withMcpServerSwitched(staged, row.name, mode === "on", group),
-                  )
-                }
-              />
-            ))}
+          {visibleConnectors.map((row) => (
+            <McpServerModeRow
+              key={row.name}
+              row={row}
+              nested
+              tokens={tokensOf(row.name)}
+              onModeChange={modeChange(row.name)}
+            />
+          ))}
         </ul>
       )}
     </section>
@@ -602,9 +818,11 @@ function ConnectorsMaster({
       <ToolSwitchRow
         label="claude.ai connectors"
         description={connectorsDescription(group, staged, reset)}
-        {...(measuredTokens === undefined
-          ? { estimatedTokens: CLAUDE_AI_CONNECTORS_ESTIMATED_TOKENS }
-          : { measuredTokens })}
+        tokens={
+          measuredTokens === undefined
+            ? { kind: "estimate", tokens: CLAUDE_AI_CONNECTORS_ESTIMATED_TOKENS }
+            : { kind: "measured", tokens: measuredTokens }
+        }
         on={connectorsOn(group.provider, staged)}
         onChange={(on) => {
           setDroppedUnsaved(!on && connectorsPartial(group, staged));
@@ -619,12 +837,12 @@ function ConnectorsMaster({
 function McpServerModeRow({
   row,
   nested = false,
-  measuredTokens,
+  tokens,
   onModeChange,
 }: {
   row: McpServerRow;
   nested?: boolean;
-  measuredTokens: number | undefined;
+  tokens: TokenReading;
   onModeChange: (mode: "off" | "on" | "request") => void;
 }) {
   const mode = row.onRequest ? "request" : row.on ? "on" : "off";
@@ -642,7 +860,7 @@ function McpServerModeRow({
             <span className="text-muted-foreground text-xs"> · not loaded in this session</span>
           )}
         </span>
-        {measuredTokens === undefined ? null : <MeasuredTokens tokens={measuredTokens} />}
+        <TokenCount reading={tokens} />
       </div>
       <ToggleGroup
         aria-label={row.name}
@@ -663,16 +881,14 @@ function McpServerModeRow({
 function ToolSwitchRow({
   label,
   description,
-  estimatedTokens,
-  measuredTokens,
+  tokens,
   on,
   onChange,
   asListItem = true,
 }: {
   label: string;
   description: string;
-  estimatedTokens?: number;
-  measuredTokens?: number;
+  tokens: TokenReading;
   on: boolean;
   onChange: (on: boolean) => void;
   asListItem?: boolean;
@@ -684,30 +900,51 @@ function ToolSwitchRow({
         <span className="block font-medium text-sm">{label}</span>
         <span className="block text-muted-foreground text-xs">{description}</span>
       </span>
-      {measuredTokens !== undefined ? (
-        <MeasuredTokens tokens={measuredTokens} className="pt-0.5" />
-      ) : estimatedTokens === undefined ? null : (
-        <span className="pt-0.5 font-mono text-muted-foreground text-xs tabular-nums">
-          ~{formatTokenEstimate(estimatedTokens)}
-        </span>
-      )}
+      <TokenCount reading={tokens} className="pt-0.5" />
     </label>
   );
   return asListItem ? <li>{content}</li> : content;
 }
 
-/** A count Claude measured, so it carries no "~" and says where it came from on hover. */
-function MeasuredTokens({ tokens, className }: { tokens: number; className?: string }) {
+const TOKEN_READING_NOTE: Record<TokenReading["kind"], string> = {
+  measured: "Measured by the provider after the latest turn",
+  estimate: "Weave's estimate; the provider has not measured it",
+  unknown: "Nothing has measured this yet",
+};
+
+/**
+ * A token count that says how it is known: a measured count is plain, an estimate is marked est.,
+ * and an unknown one says so. Screen readers hear the source with the number.
+ */
+function TokenCount({ reading, className }: { reading: TokenReading; className?: string }) {
+  const visible =
+    reading.kind === "unknown"
+      ? "Unknown"
+      : reading.kind === "estimate"
+        ? `~${formatTokenEstimate(reading.tokens)} est.`
+        : formatTokenEstimate(reading.tokens);
+  const spoken =
+    reading.kind === "unknown"
+      ? "Token count unknown"
+      : reading.kind === "estimate"
+        ? `About ${formatTokenEstimate(reading.tokens)} tokens, estimated`
+        : `${formatTokenEstimate(reading.tokens)} tokens, measured after the latest turn`;
   return (
     <Tooltip>
       <TooltipTrigger
         render={
-          <span className={cn("font-mono text-muted-foreground text-xs tabular-nums", className)} />
+          <span
+            className={cn(
+              "shrink-0 font-mono text-muted-foreground text-xs tabular-nums",
+              className,
+            )}
+          />
         }
       >
-        {formatTokenEstimate(tokens)}
+        <span aria-hidden="true">{visible}</span>
+        <span className="sr-only">{spoken}</span>
       </TooltipTrigger>
-      <TooltipPopup side="top">Measured by Claude after the latest turn</TooltipPopup>
+      <TooltipPopup side="top">{TOKEN_READING_NOTE[reading.kind]}</TooltipPopup>
     </Tooltip>
   );
 }
@@ -743,18 +980,20 @@ function ToolsFooter({
           <>
             <p>Nothing changed</p>
             <p className="text-muted-foreground">
-              Restart the agent session to pick up changed settings, skills or MCP servers.
+              Restarting still reloads this thread's settings, skills and MCP servers.
             </p>
           </>
         ) : (
           <>
             <p>{toolsChangedSummary(state)}</p>
             <p className="text-muted-foreground">
-              The session restarts before the next message and keeps the conversation. That message
-              can raise the uncached input.
+              Applies to this thread from the next message, after its session restarts.
             </p>
           </>
         )}
+        <p className="text-muted-foreground">
+          The chat stays. The next message may not reuse cached input, so it can cost more.
+        </p>
         {permitted ? null : (
           <p className="text-muted-foreground">Your access can't change this thread's tools.</p>
         )}

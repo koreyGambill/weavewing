@@ -1,7 +1,9 @@
 import {
   EnvironmentId,
   OrchestrationV2SetThreadToolOverridesError,
+  ProjectId,
   ProviderInstanceId,
+  type ProviderTurnContextBreakdown,
   ThreadId,
 } from "@weave/contracts";
 import * as Cause from "effect/Cause";
@@ -17,6 +19,7 @@ import {
   ComposerToolsControl,
   type ComposerToolsThread,
   ThreadToolsPanel,
+  type ThreadToolsSource,
   resetStagedToolOverrides,
 } from "./ComposerToolsControl";
 
@@ -27,6 +30,11 @@ const state = vi.hoisted(() => ({
   run: vi.fn(),
   inventory: vi.fn(),
   inventoryPermitted: true,
+  projectGroups: [] as ReadonlyArray<unknown>,
+}));
+
+vi.mock(import("../settings/useSettingsProjectGroups"), () => ({
+  useSettingsProjectGroups: (() => state.projectGroups) as never,
 }));
 
 vi.mock(import("../../state/orchestration"), async (original) => {
@@ -70,6 +78,7 @@ function setup(
     .mockReset()
     .mockResolvedValue({ _tag: "Success", value: { outcome: "restart-scheduled" } });
   state.inventory.mockReset().mockReturnValue(inventory);
+  state.projectGroups = [];
   resetStaged();
 }
 
@@ -105,13 +114,17 @@ const threadRef = { environmentId, threadId: idleThread.id };
 function ToolsHarness(props: {
   readonly thread: ComposerToolsThread;
   readonly provider: typeof provider;
+  readonly source?: Partial<ThreadToolsSource>;
+  readonly measured?: ProviderTurnContextBreakdown;
 }) {
-  const source = {
+  const source: ThreadToolsSource = {
     environmentId,
+    projectId: null,
     thread: props.thread,
     provider: props.provider,
     showClaudeTools: true,
     managed: [],
+    ...props.source,
   };
   const { open, close } = useComposerLocalArea(threadRef);
   return (
@@ -124,7 +137,7 @@ function ToolsHarness(props: {
           regionLabel="Context inspector"
           icon={null}
         >
-          <ThreadToolsPanel source={source} onApplied={close} />
+          <ThreadToolsPanel source={source} measured={props.measured ?? null} onApplied={close} />
         </ComposerLocalArea>
       ) : null}
       <ComposerToolsControl threadRef={threadRef} source={source} />
@@ -525,4 +538,203 @@ it("still says the saved connector choices reset after the quick look is closed 
   await userEvent.click(trigger);
   await showMcp();
   await expect.element(notice()).toBeVisible();
+});
+
+const measuredBreakdown: ProviderTurnContextBreakdown = {
+  measuredAt: "2026-12-16T12:00:00.000Z",
+  totalTokens: 40_000,
+  categories: {
+    systemPrompt: 3_000,
+    tools: 12_000,
+    mcp: 2_400,
+    instructions: 1_000,
+    skills: 600,
+    agents: 0,
+    conversation: 21_000,
+    other: 0,
+  },
+  deferredTokens: 0,
+  mcpServers: [
+    {
+      name: "fixture-notes",
+      connector: false,
+      tokens: 2_400,
+      deferredTokens: 0,
+      tools: 3,
+      loadedTools: 3,
+    },
+  ],
+  toolSearch: { enabled: true },
+};
+
+const tokenNote = (text: string) => dialogOf().getByText(text, { exact: true });
+
+it("labels estimates and unknown counts until the provider measures them", async () => {
+  setup();
+  await using screen = await renderControl();
+  await userEvent.click(screen.getByRole("button", { name: /Tools 8 off/ }));
+  await expect
+    .element(
+      dialogOf()
+        .getByText(/ est\.$/)
+        .first(),
+    )
+    .toBeVisible();
+  await expect.element(tokenNote("Built-in tools in context")).toBeVisible();
+  await expect.element(tokenNote("Token count unknown").first()).toBeInTheDocument();
+  await showMcp();
+  await expect
+    .element(
+      dialogOf()
+        .getByRole("listitem")
+        .filter({ hasText: "fixture-notes" })
+        .getByText("Token count unknown"),
+    )
+    .toBeInTheDocument();
+});
+
+it("shows measured counts and whether tool search defers MCP definitions", async () => {
+  setup();
+  await using screen = await render(
+    <ToolsHarness thread={idleThread} provider={provider} measured={measuredBreakdown} />,
+  );
+  await userEvent.click(screen.getByRole("button", { name: /Tools 8 off/ }));
+  await expect
+    .element(tokenNote("12,000 tokens, measured after the latest turn"))
+    .toBeInTheDocument();
+  await showMcp();
+  await expect
+    .element(
+      dialogOf()
+        .getByRole("listitem")
+        .filter({ hasText: "fixture-notes" })
+        .getByText("2,400 tokens, measured after the latest turn"),
+    )
+    .toBeInTheDocument();
+
+  const help = dialogOf().getByRole("button", { name: "How tools load" });
+  await expect.element(help).toHaveAttribute("aria-expanded", "false");
+  await userEvent.click(help);
+  await expect.element(help).toHaveAttribute("aria-expanded", "true");
+  await expect
+    .element(dialogOf().getByText(/take context before your first message/))
+    .toBeVisible();
+  await expect.element(dialogOf().getByText(/^Tool search is on/)).toBeVisible();
+  await expect.element(dialogOf().getByText(/even when nothing\s+changed/)).toBeVisible();
+  expect(state.run).not.toHaveBeenCalled();
+});
+
+it("restarts this thread's session on request with nothing changed, warning about cache first", async () => {
+  setup();
+  await using screen = await renderControl();
+  await userEvent.click(screen.getByRole("button", { name: /Tools 8 off/ }));
+  const dialog = dialogOf();
+  await expect.element(dialog.getByText(/change only this thread/)).toBeVisible();
+  await expect.element(dialog.getByText(/may not reuse cached input/)).toBeVisible();
+  // Browsing the tabs and searching never restarts anything.
+  await showMcp();
+  await userEvent.fill(dialog.getByRole("searchbox"), "notes");
+  await userEvent.click(dialog.getByRole("tab", { name: "Built-in" }));
+  expect(state.run).not.toHaveBeenCalled();
+
+  const restart = dialog.getByRole("button", { name: "Restart agent session" });
+  await expect.element(dialog.getByText("Nothing changed")).toBeVisible();
+  await expect.element(restart).toBeEnabled();
+  await userEvent.click(restart);
+  expect(state.run).toHaveBeenCalledExactlyOnceWith({
+    environmentId,
+    input: {
+      threadId: idleThread.id,
+      toolOverrides: {
+        enabledBuiltinTools: [],
+        claudeAiConnectors: "default",
+        omittedMcpServers: [],
+      },
+    },
+  });
+});
+
+it("says when a search matches no MCP server and hides the connectors switch", async () => {
+  setup();
+  await using screen = await renderControl();
+  await userEvent.click(screen.getByRole("button", { name: /Tools 8 off/ }));
+  const dialog = dialogOf();
+  await showMcp();
+  const search = dialog.getByRole("searchbox", { name: "Search MCP tools" });
+  await userEvent.fill(search, "nothing like this");
+  await expect.element(dialog.getByText("No matching servers.")).toBeVisible();
+  await expect
+    .element(dialog.getByRole("switch", { name: /claude\.ai connectors/ }))
+    .not.toBeInTheDocument();
+  await userEvent.fill(search, "Board");
+  await expect.element(dialog.getByText("No matching servers.")).not.toBeInTheDocument();
+  await expect.element(dialog.getByRole("switch", { name: /claude\.ai connectors/ })).toBeVisible();
+  await expect
+    .element(dialog.getByRole("group", { name: "claude.ai Fixture Mail" }))
+    .not.toBeInTheDocument();
+});
+
+it("falls back to a remaining tab when the open one goes away", async () => {
+  setup();
+  const managed = [{ name: "fixture-skill", kind: "skills", enabled: true }] as const;
+  await using screen = await render(
+    <ToolsHarness thread={idleThread} provider={provider} source={{ managed }} />,
+  );
+  await userEvent.click(screen.getByRole("button", { name: /Tools 8 off/ }));
+  await expect
+    .element(dialogOf().getByRole("tab", { name: "Built-in" }))
+    .toHaveAttribute("aria-selected", "true");
+  await screen.rerender(
+    <ToolsHarness
+      thread={idleThread}
+      provider={provider}
+      source={{ managed, showClaudeTools: false }}
+    />,
+  );
+  await expect
+    .element(dialogOf().getByRole("tab", { name: "Skills" }))
+    .toHaveAttribute("aria-selected", "true");
+  await expect.element(dialogOf().getByText("fixture-skill")).toBeVisible();
+});
+
+it("opens Settings on this thread's checkout only for tools Settings manages", async () => {
+  setup();
+  const projectId = ProjectId.make("project-fixture");
+  const managed = [{ name: "fixture-server", kind: "mcpServers", enabled: true }] as const;
+  const renderWith = (groups: ReadonlyArray<unknown>) => {
+    state.projectGroups = groups;
+    return render(
+      <ToolsHarness thread={idleThread} provider={provider} source={{ managed, projectId }} />,
+    );
+  };
+  {
+    await using screen = await renderWith([]);
+    await userEvent.click(screen.getByRole("button", { name: /Tools 8 off/ }));
+    await showMcp();
+    await expect.element(dialogOf().getByText("fixture-server")).toBeVisible();
+    await expect
+      .element(dialogOf().getByRole("button", { name: "MCP server defaults" }))
+      .not.toBeInTheDocument();
+  }
+  resetStaged();
+  await using screen = await renderWith([
+    {
+      projectKey: "group-fixture",
+      memberProjects: [{ id: projectId, environmentId, physicalProjectKey: "checkout-fixture" }],
+    },
+  ]);
+  await userEvent.click(screen.getByRole("button", { name: /Tools 8 off/ }));
+  await expect
+    .element(dialogOf().getByRole("button", { name: "MCP server defaults" }))
+    .not.toBeInTheDocument();
+  await showMcp();
+  await userEvent.click(dialogOf().getByRole("button", { name: "MCP server defaults" }));
+  expect(screen.router?.state.location.pathname).toBe("/settings/tools");
+  expect(screen.router?.state.location.search).toEqual({
+    tab: "mcp",
+    project: "group-fixture",
+    machine: environmentId,
+    checkout: "checkout-fixture",
+  });
+  expect(state.run).not.toHaveBeenCalled();
 });
