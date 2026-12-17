@@ -157,6 +157,29 @@ describe("resolveDiffCommentAnchor", () => {
     ).toEqual({ status: "placed", start: 110, end: 110 });
   });
 
+  it("moves a comment off a duplicate at its saved line to the copy whose context matches", () => {
+    const lines = [
+      { number: 10, text: "other block" },
+      { number: 11, text: "value()" },
+      { number: 12, text: "other exit" },
+      { number: 109, text: "expected context" },
+      { number: 110, text: "value()" },
+      { number: 111, text: "expected exit" },
+    ];
+    expect(
+      resolveDiffCommentAnchor(
+        {
+          start: 11,
+          end: 11,
+          lines: "value()",
+          before: "expected context",
+          after: "expected exit",
+        },
+        lines,
+      ),
+    ).toEqual({ status: "placed", start: 110, end: 110 });
+  });
+
   it("reports two equally good copies as outdated instead of guessing", () => {
     const lines = [
       { number: 5, text: "value()" },

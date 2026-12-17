@@ -100,9 +100,10 @@ export function isDiffCommentFile(
 }
 
 /**
- * Places a diff comment on a newer revision: its own lines when unchanged, else the copy whose
- * context matches best, then the nearest. A tie on both is outdated rather than a guess. A
- * selection cut short to fit matches on the part it kept.
+ * Places a diff comment on a revision: on the copy of its lines whose context matches best, with
+ * the saved line only breaking ties, so a duplicate at the saved line cannot take a comment whose
+ * block moved. A tie on both is outdated rather than a guess. A selection cut short to fit
+ * matches on the part it kept.
  */
 export function resolveDiffCommentAnchor(
   anchor: Pick<DiffCommentAnchor, "start" | "end" | "lines" | "before" | "after">,
@@ -124,7 +125,6 @@ export function resolveDiffCommentAnchor(
     return true;
   };
   const span = count - 1;
-  if (matchesAt(anchor.start)) return { status: "placed", start: anchor.start, end: anchor.end };
 
   const before = splitLines(anchor.before);
   const after = splitLines(anchor.after);
