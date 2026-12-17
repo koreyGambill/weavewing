@@ -2266,13 +2266,15 @@ export const stageTailcat = Effect.fn("stageTailcat")(function* (input: {
   yield* fs.remove(destinationDirectory, { recursive: true, force: true }).pipe(Effect.ignore);
   const workDir = yield* fs.makeTempDirectoryScoped({ prefix: "weave-tailcat-" });
   const built: Array<string> = [];
+  let licensePath = "";
   for (const goarch of goarchs) {
     const outputPath =
       goarchs.length === 1 ? destinationPath : path.join(workDir, `tailcat-${goarch}`);
     yield* Effect.log(
       `[desktop-artifact] Building tailcat ${TAILCAT_VERSION} (${goos}/${goarch}).`,
     );
-    yield* buildTailcat({ target: { goos, goarch }, outputPath, workDir });
+    licensePath = (yield* buildTailcat({ target: { goos, goarch }, outputPath, workDir }))
+      .licensePath;
     built.push(outputPath);
   }
   if (built.length > 1) {
@@ -2282,6 +2284,7 @@ export const stageTailcat = Effect.fn("stageTailcat")(function* (input: {
       { label: "lipo tailcat universal binary", verbose: input.verbose },
     );
   }
+  yield* fs.copyFile(licensePath, path.join(destinationDirectory, "LICENSE"));
   if (input.platform !== "win") {
     yield* fs.chmod(destinationPath, 0o755);
   }

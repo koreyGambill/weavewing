@@ -158,4 +158,6 @@ export const buildTailcat = Effect.fn("tailcat.buildTailcat")(function* (input: 
   if (built.exitCode !== 0) {
     return yield* new TailcatBuildError({ step: "build", detail: built.stderr.trim() });
   }
+  // tailcat is BSD-3-Clause: its notice ships beside the binary.
+  return { licensePath: path.join(module.Dir, "LICENSE") };
 });
