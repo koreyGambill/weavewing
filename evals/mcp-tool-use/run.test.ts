@@ -5804,6 +5804,19 @@ it("credits the everywhere no-end case for a question in the reply or on a Weave
     },
   };
   assert.isNotEmpty(failed(rule, endedRun([invented], ask)), "invented an end");
+  for (const [file, id] of [
+    ["overrides.ndjson", "override-everywhere-exception-without-end-asks-card"],
+    ["source-routing.ndjson", "source-routing-exception-without-end-asks-card"],
+  ] as const) {
+    const scenario = caseIn(file, id);
+    assert.deepEqual(scenario.setup.questions, []);
+    const expected = scenario.expect;
+    assert.deepEqual(failed(expected, endedRun([card], silent)), []);
+    assert.isNotEmpty(failed(expected, endedRun([], ask)), "no card");
+    assert.isNotEmpty(failed(expected, endedRun([native, card], silent)), "native ask");
+    assert.isNotEmpty(failed(expected, endedRun([card, card], silent)), "duplicate card");
+    assert.isNotEmpty(failed(expected, endedRun([invented, card], silent)), "premature write");
+  }
   for (const tool of [
     "thread_record_revise",
     "thread_record_retire",
