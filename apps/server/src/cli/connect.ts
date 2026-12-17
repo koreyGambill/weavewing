@@ -9,6 +9,7 @@ import * as Option from "effect/Option";
 import * as References from "effect/References";
 import * as Schedule from "effect/Schedule";
 import { Command, Flag, GlobalFlag } from "effect/cli";
+import * as CliError from "effect/cli/CliError";
 import { FetchHttpClient } from "effect/http";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
@@ -18,6 +19,7 @@ import * as ManagedLimits from "../policy/managedLimits.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import {
+  forgetTailcatKey,
   readRunningTailcatAddress,
   resolveTailcatBinary,
   TAILCAT_INSTALL_HINT,
@@ -82,6 +84,12 @@ export const connectCommand = Command.make("connect", {
     Flag.withDescription("Turn tailcat off and keep it off."),
     Flag.withDefault(false),
   ),
+  rotate: Flag.Boolean("rotate").pipe(
+    Flag.withDescription(
+      "Give this machine a new tailcat address, so the old one stops working. Devices that reach it only through tailcat must pair again.",
+    ),
+    Flag.withDefault(false),
+  ),
 }).pipe(
   Command.withShortDescription("Reach this machine from any network through tailcat."),
   Command.withDescription(
@@ -90,10 +98,20 @@ export const connectCommand = Command.make("connect", {
   Command.withExamples([
     { command: "weavewing connect", description: "Turn tailcat on and print a pairing link." },
     { command: "weavewing connect --off", description: "Turn tailcat off." },
+    {
+      command: "weavewing connect --rotate",
+      description: "Replace a leaked tailcat address with a new one.",
+    },
     { command: "weavewing status", description: "See whether tailcat is on and running." },
   ]),
   Command.withHandler(
     Effect.fn("cli.connect")(function* (flags) {
+      if (flags.off && flags.rotate) {
+        return yield* new CliError.UserError({
+          cause: "rotate",
+          userMessage: "Choose --off or --rotate, not both.",
+        });
+      }
       const enabled = !flags.off;
       if (enabled) {
         const policy = yield* ManagedPolicy.ManagedPolicy.pipe(Effect.provide(ManagedPolicy.layer));
@@ -109,6 +127,17 @@ export const connectCommand = Command.make("connect", {
       const config = Option.isSome(target)
         ? yield* makePairServerConfig({ target: target.value, logLevel })
         : yield* resolveCliAuthConfig(flags, Option.some(logLevel), { quietLogs: true });
+      if (flags.rotate) {
+        // The running tailcat holds the old key, so it stops before the key goes.
+        if (Option.isSome(target)) {
+          yield* saveTailcatSetting(config, false);
+          yield* awaitTailcatRunning(config.stateDir, false);
+        }
+        yield* forgetTailcatKey(config.stateDir);
+        yield* Console.log(
+          "Made a new tailcat address. The old one no longer reaches this machine; devices that reached it only through tailcat must pair again.",
+        );
+      }
       yield* saveTailcatSetting(config, enabled);
 
       if (Option.isNone(target)) {

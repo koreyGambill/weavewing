@@ -90,6 +90,18 @@ export const tailcatPaths = (path: Path.Path, stateDir: string): TailcatPaths =>
   addressPath: path.join(stateDir, "tailcat", "address"),
 });
 
+/**
+ * Deletes this home's tailcat key, so the next tailcat start makes a new one with a new address and
+ * the old address stops reaching the server. Call it while tailcat is stopped.
+ */
+export const forgetTailcatKey = Effect.fn("Tailcat.forgetTailcatKey")(function* (stateDir: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const paths = tailcatPaths(path, stateDir);
+  yield* fs.remove(paths.keyPath, { force: true });
+  yield* fs.remove(paths.addressPath, { force: true });
+});
+
 /** The address `weavewing pair` puts in a pairing link, while this home's server runs tailcat. */
 export const readRunningTailcatAddress = Effect.fn("Tailcat.readRunningTailcatAddress")(function* (
   stateDir: string,

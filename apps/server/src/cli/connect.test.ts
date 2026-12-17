@@ -39,5 +39,21 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
         assert.isFalse(yield* readSavedTailcatSetting(settingsPath));
       }),
     );
+
+    it.effect("rotates the address by forgetting the key, and turns tailcat on", () =>
+      Effect.gen(function* () {
+        const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "weave-connect-test-"));
+        const keyPath = NodePath.join(baseDir, "userdata", "tailcat", "server.private.json");
+        NodeFS.mkdirSync(NodePath.dirname(keyPath), { recursive: true });
+        NodeFS.writeFileSync(keyPath, "{}");
+
+        const rotated = yield* runCli(["connect", "--rotate", "--base-dir", baseDir]);
+        assert.include(rotated, "Made a new tailcat address.");
+        assert.isFalse(NodeFS.existsSync(keyPath));
+        assert.isTrue(
+          yield* readSavedTailcatSetting(NodePath.join(baseDir, "userdata", "settings.json")),
+        );
+      }),
+    );
   },
 );

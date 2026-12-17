@@ -220,7 +220,11 @@ describe("Tailcat", () => {
             binary,
             changes,
             stateDir: path.join(dir, "state"),
-            policy: { organization: "Test", limits: { clients: ["desktop", "local-browser"] } },
+            policy: {
+              schemaVersion: 1,
+              organization: "Test",
+              limits: { clients: ["desktop", "local-browser"] },
+            },
           }),
         ),
         Tailcat.Tailcat,
