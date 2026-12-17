@@ -1,6 +1,11 @@
 import { ACCENT_COLORS } from "@weave/client-runtime/accent-colors";
 import type { ServerProviderUsageLimits, ServerProviderUsageWindow } from "@weave/contracts";
-import { hasVisibleUsageWindows, type LimitAccount } from "@weave/shared/usageLimits";
+import {
+  hasVisibleUsageWindows,
+  type LimitAccount,
+  paceOf,
+  paceRemainingPercent,
+} from "@weave/shared/usageLimits";
 
 import { providerClients } from "../settings/providerDriverMeta";
 import { accountInitials } from "./usageProviders";
@@ -8,7 +13,15 @@ import { accountInitials } from "./usageProviders";
 /** A sidebar reading goes stale one hour after its window was observed. */
 const READING_FRESH_MS = 60 * 60 * 1_000;
 
-export const SIDEBAR_METER_STYLES = ["numbers", "bars", "cubes", "rings"] as const;
+export const SIDEBAR_METER_STYLES = [
+  "numbers",
+  "bars",
+  "cubes",
+  "rings",
+  "pace-numbers",
+  "pace-bar",
+  "pace-rings",
+] as const;
 export type SidebarMeterStyle = (typeof SIDEBAR_METER_STYLES)[number];
 
 /** Whether every usage limit reads as the share used or the share left. */
@@ -123,6 +136,41 @@ export function limitMeasure(pins: SidebarUsagePins): LimitMeasure {
 export function limitPercent(usedPercent: number, measure: LimitMeasure): number {
   const used = Math.max(0, Math.min(100, usedPercent));
   return Math.round(measure === "left" ? 100 - used : used);
+}
+
+/** Pace styles set the share of the limit against the share of the window, with advice. */
+export function isPaceStyle(style: SidebarMeterStyle): boolean {
+  return style.startsWith("pace-");
+}
+
+/**
+ * Speeding up spends spare quota before the window resets; slowing down stretches quota that
+ * would otherwise run out first.
+ */
+export type PaceAdvice = "speedUp" | "steady" | "slowDown";
+
+export interface PaceReading {
+  /** The share of the limit, under the chosen measure. */
+  readonly usage: number;
+  /** The share of the window's time, under the chosen measure: left or elapsed. */
+  readonly window: number;
+  readonly advice: PaceAdvice;
+}
+
+/** The limit against its window, or null when the window has no clock to compare with. */
+export function paceReading(
+  reading: SidebarLimitReading,
+  measure: LimitMeasure,
+  now: number,
+): PaceReading | null {
+  const timeLeft = paceRemainingPercent(reading.window, now);
+  const pace = paceOf(reading.window, now);
+  if (timeLeft === null || pace === null) return null;
+  return {
+    usage: limitPercent(reading.window.usedPercent, measure),
+    window: paceMarkPercent(timeLeft, measure),
+    advice: pace === "ahead" ? "slowDown" : pace === "under" ? "speedUp" : "steady",
+  };
 }
 
 /** Where the even-pace tick sits, from the share of the window's time left. */

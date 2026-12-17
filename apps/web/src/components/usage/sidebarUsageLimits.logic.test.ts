@@ -25,6 +25,7 @@ import {
   orderAccounts,
   sidebarLimitReading,
   sortLimitSteps,
+  paceReading,
   limitPercent,
   togglePin,
 } from "./sidebarUsageLimits.logic";
@@ -217,4 +218,34 @@ it("rounds a limit after inverting it, so used and left agree with every surface
   expect(limitPercent(89.5, "used")).toBe(90);
   expect(limitPercent(89.5, "left")).toBe(11);
   expect(limitPercent(120, "left")).toBe(0);
+});
+
+it("sets a limit against its window and advises speeding up or slowing down", () => {
+  const at = Date.parse("2026-11-19T16:30:00Z");
+  const reading = (usedPercent: number) =>
+    sidebarLimitReading({
+      checkedAt: "2026-11-19T16:30:00Z",
+      windows: [
+        {
+          id: "weekly",
+          kind: "weekly",
+          label: "Weekly",
+          usedPercent,
+          resetsAt: "2026-11-24T16:30:00Z",
+          windowDurationMins: 7 * 24 * 60,
+        },
+      ],
+    })!;
+  expect(paceReading(reading(20), "left", at)).toEqual({
+    usage: 80,
+    window: 71,
+    advice: "speedUp",
+  });
+  expect(paceReading(reading(30), "used", at)).toEqual({ usage: 30, window: 29, advice: "steady" });
+  expect(paceReading(reading(60), "left", at)?.advice).toBe("slowDown");
+  const unclocked = sidebarLimitReading({
+    checkedAt: "2026-11-19T16:30:00Z",
+    windows: [{ id: "weekly", kind: "weekly", label: "Weekly", usedPercent: 60 }],
+  })!;
+  expect(paceReading(unclocked, "left", at)).toBeNull();
 });

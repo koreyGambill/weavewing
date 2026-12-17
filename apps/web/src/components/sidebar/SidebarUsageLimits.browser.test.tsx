@@ -521,3 +521,91 @@ it("shows live turn windows alongside the probe failure warning note", async () 
   await expect.element(page.getByText("80% left")).toBeVisible();
   await expect.element(page.getByText(/Claude returned no limit values\./)).toBeVisible();
 });
+
+it("sets each limit against its window in the pace styles, with advice and its explanation", async () => {
+  setup();
+  using _timers = fakeTimers();
+  vi.setSystemTime(now);
+  // Five of seven days left: 71% of the window.
+  const weekly = (usedPercent: number): ServerProvider["usageLimits"] => ({
+    checkedAt: now,
+    windows: [
+      {
+        id: "weekly",
+        kind: "weekly",
+        label: "Weekly",
+        usedPercent,
+        resetsAt: "2026-11-24T16:30:00Z",
+        windowDurationMins: 7 * 24 * 60,
+      },
+    ],
+  });
+  localStorage.setItem(SIDEBAR_USAGE_PINS_KEY, JSON.stringify({ style: "pace-numbers" }));
+  await using screen = await render(
+    <RegistryProvider
+      initialValues={[
+        [
+          environmentPresentations.presentationsWithProvidersAtom,
+          new Map([
+            [
+              EnvironmentId.make("fixture"),
+              {
+                entry: { target: { label: "Fixture" } },
+                serverConfig: {
+                  providers: [
+                    provider("codex", "Codex", weekly(20)),
+                    provider("claudeAgent", "Claude", weekly(60)),
+                  ],
+                },
+              },
+            ],
+          ]),
+        ],
+      ]}
+    >
+      <TooltipProvider>
+        <div className="flex">
+          <SidebarUsageLimits />
+        </div>
+        <UsageSidebarPins />
+      </TooltipProvider>
+    </RegistryProvider>,
+  );
+
+  await vi.waitFor(() =>
+    expect(rings(screen.container).map((meter) => meter.textContent)).toEqual(["80/71", "40/71"]),
+  );
+  expect(
+    rings(screen.container).map(
+      (meter) => meter.querySelector<SVGElement>("[data-pace-advice]")?.dataset.paceAdvice,
+    ),
+  ).toEqual(["speedUp", "slowDown"]);
+  await expect
+    .element(screen.getByText(/sets the limit left against the window left/))
+    .toBeVisible();
+
+  await userEvent.hover(screen.getByRole("button", { name: /^Usage limits:/ }));
+  vi.advanceTimersByTime(1_000);
+  await expect.element(page.getByText("80% usage left · 71% window left")).toBeVisible();
+  await expect.element(page.getByText("Room to spare: speed up")).toBeVisible();
+  await expect.element(page.getByText(/^Runs out in 1d \d+h: slow down$/)).toBeVisible();
+
+  await userEvent.click(screen.getByRole("combobox", { name: "Meter style" }));
+  await userEvent.click(page.getByRole("option", { name: "Pace circles" }));
+  await vi.waitFor(() =>
+    expect(
+      rings(screen.container).map((meter) =>
+        meter.querySelector("[data-window-arc]")?.getAttribute("stroke-dasharray"),
+      ),
+    ).toEqual(["71 100", "71 100"]),
+  );
+  await userEvent.click(screen.getByRole("combobox", { name: "Meter style" }));
+  await userEvent.click(page.getByRole("option", { name: "Pace bar" }));
+  await vi.waitFor(() =>
+    expect(
+      rings(screen.container).map(
+        (meter) => meter.querySelector<HTMLElement>("[data-window-tick]")?.style.left,
+      ),
+    ).toEqual([expect.stringContaining(" 71%,"), expect.stringContaining(" 71%,")]),
+  );
+});

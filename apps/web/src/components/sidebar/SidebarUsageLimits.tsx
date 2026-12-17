@@ -5,7 +5,9 @@ import {
   limitsAgeNote,
   limitsNotice,
   type LimitAccount,
+  runOutOf,
 } from "@weave/shared/usageLimits";
+import { ArrowDownIcon, ArrowUpIcon, MinusIcon } from "lucide-react";
 
 import { useLayoutEffect, useState } from "react";
 
@@ -19,6 +21,7 @@ import { providerClients } from "../settings/providerDriverMeta";
 import { Button } from "../ui/button";
 import { PreviewCard, PreviewCardPopup, PreviewCardTrigger } from "../ui/preview-card";
 import {
+  isPaceStyle,
   isPinned,
   limitAccountLabel,
   orderAccounts,
@@ -28,10 +31,13 @@ import {
   limitStepFor,
   limitSteps,
   limitPercent,
+  paceReading,
   sidebarLimitReading,
   sidebarMeterStyle,
   type LimitColorStep,
   type LimitMeasure,
+  type PaceAdvice,
+  type PaceReading,
   type SidebarLimitReading,
   type SidebarMeterStyle,
 } from "../usage/sidebarUsageLimits.logic";
@@ -48,6 +54,11 @@ const RING_CLASS = "mx-0! size-3.5 text-current";
 const CUBES = 4;
 // Cubes fill from the bottom row up, left to right; the grid lays them out top row first.
 const CUBE_FILL_ORDER = [2, 3, 0, 1];
+// The pace rings keep the limit's arc thick and draw the window's thin inside it.
+const PACE_OUTER_STROKE = 3;
+const PACE_OUTER_RADIUS = RING_CENTER - PACE_OUTER_STROKE / 2;
+const PACE_INNER_STROKE = 1.5;
+const PACE_INNER_RADIUS = 2.5;
 
 function RingMeter({ percent }: { readonly percent: number }) {
   return (
@@ -111,12 +122,98 @@ function NumberMeter({ percent }: { readonly percent: number }) {
   return <span className="text-2xs leading-none font-semibold tabular-nums">{percent}%</span>;
 }
 
+const PACE_ADVICE: Record<
+  PaceAdvice,
+  { readonly hint: string; readonly icon: typeof ArrowUpIcon; readonly className: string }
+> = {
+  speedUp: { hint: "Room to spare: speed up", icon: ArrowUpIcon, className: "text-success" },
+  steady: { hint: "On pace", icon: MinusIcon, className: "text-muted-foreground" },
+  slowDown: {
+    hint: "Running out early: slow down",
+    icon: ArrowDownIcon,
+    className: "text-warning-foreground",
+  },
+};
+
+function PaceArrow({ advice }: { readonly advice: PaceAdvice }) {
+  const { icon: Icon, className } = PACE_ADVICE[advice];
+  return <Icon data-pace-advice={advice} aria-hidden className={cn("mx-0! size-3", className)} />;
+}
+
+/** The limit's share over the window's share, as "49/23". */
+function PaceNumbers({ pace }: { readonly pace: PaceReading }) {
+  return (
+    <span className="text-2xs leading-none font-semibold tabular-nums">
+      {pace.usage}
+      <span className="font-normal text-muted-foreground">/{pace.window}</span>
+    </span>
+  );
+}
+
+/** The limit's share as a fill, with a tick at the window's share. */
+function PaceBar({ pace }: { readonly pace: PaceReading }) {
+  return (
+    <span className="relative block h-1.5 w-7 rounded-full bg-muted-foreground/25">
+      <span
+        data-limit-fill=""
+        className="absolute inset-y-0 left-0 rounded-full bg-current"
+        style={{ width: `${pace.usage}%` }}
+      />
+      <span
+        data-window-tick=""
+        className="absolute -inset-y-0.5 w-0.5 -translate-x-1/2 rounded-full bg-foreground"
+        style={{ left: `clamp(1px, ${pace.window}%, calc(100% - 1px))` }}
+      />
+    </span>
+  );
+}
+
+/** The limit's share as the outer ring and the window's share as a thin inner ring. */
+function PaceRings({ pace }: { readonly pace: PaceReading }) {
+  return (
+    <svg viewBox="0 0 14 14" className={RING_CLASS} aria-hidden>
+      <circle
+        cx={RING_CENTER}
+        cy={RING_CENTER}
+        r={PACE_OUTER_RADIUS}
+        fill="none"
+        strokeWidth={PACE_OUTER_STROKE}
+        className="stroke-muted-foreground/25"
+      />
+      <circle
+        data-limit-arc=""
+        cx={RING_CENTER}
+        cy={RING_CENTER}
+        r={PACE_OUTER_RADIUS}
+        fill="none"
+        strokeWidth={PACE_OUTER_STROKE}
+        stroke="currentColor"
+        pathLength={100}
+        strokeDasharray={`${pace.usage} 100`}
+        transform={`rotate(-90 ${RING_CENTER} ${RING_CENTER})`}
+      />
+      <circle
+        data-window-arc=""
+        cx={RING_CENTER}
+        cy={RING_CENTER}
+        r={PACE_INNER_RADIUS}
+        fill="none"
+        strokeWidth={PACE_INNER_STROKE}
+        className="stroke-foreground"
+        pathLength={100}
+        strokeDasharray={`${pace.window} 100`}
+        transform={`rotate(-90 ${RING_CENTER} ${RING_CENTER})`}
+      />
+    </svg>
+  );
+}
+
 /** The unread state of each style: a dashed outline of its shape, or a dash for numbers. */
 function UnknownMeter({ style }: { readonly style: SidebarMeterStyle }) {
-  if (style === "numbers") {
+  if (style === "numbers" || style === "pace-numbers") {
     return <span className="text-2xs leading-none text-muted-foreground">–</span>;
   }
-  if (style === "rings") {
+  if (style === "rings" || style === "pace-rings") {
     return (
       <svg viewBox="0 0 14 14" className={RING_CLASS} aria-hidden>
         <circle
@@ -134,8 +231,8 @@ function UnknownMeter({ style }: { readonly style: SidebarMeterStyle }) {
   return (
     <span
       className={cn(
-        "block h-3.5 rounded-xs border border-dashed border-muted-foreground",
-        style === "bars" ? "w-1.75" : "w-3.5",
+        "block rounded-xs border border-dashed border-muted-foreground",
+        style === "bars" ? "h-3.5 w-1.75" : style === "pace-bar" ? "h-1.5 w-7" : "size-3.5",
       )}
     />
   );
@@ -155,6 +252,7 @@ function LimitMeter({
 }) {
   const reading = sidebarLimitReading(account.limits);
   const stale = useDeadlinePassed(reading?.staleAt ?? null);
+  const now = minuteTickMs(useNowMinute());
   if (!reading) {
     return (
       <span data-limit-meter={style} data-limit-step="unknown" className="flex shrink-0">
@@ -165,17 +263,34 @@ function LimitMeter({
   const step = limitStepFor(reading.usedPercent, steps);
   const color = limitStepColor(step);
   const percent = limitPercent(reading.window.usedPercent, measure);
+  // Without a window clock there is nothing to pace against, so a pace style shows the share alone.
+  const pace = isPaceStyle(style) ? paceReading(reading, measure, now) : null;
   return (
     <span
       data-limit-meter={style}
       data-limit-step={step && color ? step.color : "base"}
       data-stale={stale || undefined}
-      className={cn("flex shrink-0", !color && "text-success", stale && "opacity-45")}
+      className={cn(
+        "flex shrink-0 items-center gap-0.5",
+        !color && "text-success",
+        stale && "opacity-45",
+      )}
       style={color ? { color } : undefined}
     >
-      {style === "rings" ? (
+      {pace ? (
+        <>
+          {style === "pace-rings" ? (
+            <PaceRings pace={pace} />
+          ) : style === "pace-bar" ? (
+            <PaceBar pace={pace} />
+          ) : (
+            <PaceNumbers pace={pace} />
+          )}
+          <PaceArrow advice={pace.advice} />
+        </>
+      ) : style === "rings" || style === "pace-rings" ? (
         <RingMeter percent={percent} />
-      ) : style === "bars" ? (
+      ) : style === "bars" || style === "pace-bar" ? (
         <BarMeter percent={percent} />
       ) : style === "cubes" ? (
         <CubeMeter percent={percent} />
@@ -190,10 +305,12 @@ function LimitSummaryRow({
   account,
   now,
   measure,
+  showPace,
 }: {
   readonly account: LimitAccount;
   readonly now: number;
   readonly measure: LimitMeasure;
+  readonly showPace: boolean;
 }) {
   const reading = sidebarLimitReading(account.limits);
   const stale = reading !== null && now >= reading.staleAt;
@@ -219,17 +336,54 @@ function LimitSummaryRow({
               .join(" · ")
           : (limitsNotice(account.limits) ?? "No limits reported.")}
       </span>
+      {showPace && reading ? (
+        <PaceSummary account={account} reading={reading} now={now} measure={measure} />
+      ) : null}
       {failureNote ? <span className="col-span-2 text-muted-foreground">{failureNote}</span> : null}
     </li>
+  );
+}
+
+/** What a pace meter's two numbers and arrow say, spelled out. */
+function PaceSummary({
+  account,
+  reading,
+  now,
+  measure,
+}: {
+  readonly account: LimitAccount;
+  readonly reading: SidebarLimitReading;
+  readonly now: number;
+  readonly measure: LimitMeasure;
+}) {
+  const pace = paceReading(reading, measure, now);
+  if (!pace) return null;
+  const runOut = runOutOf(reading.window, now, account.limits.checkedAt);
+  const { hint, className } = PACE_ADVICE[pace.advice];
+  return (
+    <>
+      <span className="col-span-2 text-foreground tabular-nums">
+        {pace.usage}% usage {measure} · {pace.window}% window{" "}
+        {measure === "left" ? "left" : "elapsed"}
+      </span>
+      <span className={cn("col-span-2 flex items-center gap-1", className)}>
+        <PaceArrow advice={pace.advice} />
+        {pace.advice === "slowDown" && runOut?.kind === "at"
+          ? `Runs out in ${formatDuration(runOut.at - now)}: slow down`
+          : hint}
+      </span>
+    </>
   );
 }
 
 function LimitSummary({
   accounts,
   measure,
+  showPace,
 }: {
   readonly accounts: ReadonlyArray<LimitAccount>;
   readonly measure: LimitMeasure;
+  readonly showPace: boolean;
 }) {
   const now = minuteTickMs(useNowMinute());
   return (
@@ -237,7 +391,13 @@ function LimitSummary({
       <span className="text-sm font-medium text-foreground">Usage limits</span>
       <ul className="flex flex-col gap-2">
         {accounts.map((account) => (
-          <LimitSummaryRow key={account.key} account={account} now={now} measure={measure} />
+          <LimitSummaryRow
+            key={account.key}
+            account={account}
+            now={now}
+            measure={measure}
+            showPace={showPace}
+          />
         ))}
       </ul>
     </div>
@@ -357,7 +517,7 @@ export function SidebarUsageLimits({ onOpen }: { readonly onOpen?: () => void })
             </span>
           </PreviewCardTrigger>
           <PreviewCardPopup side="top" align="start">
-            <LimitSummary accounts={pinned} measure={measure} />
+            <LimitSummary accounts={pinned} measure={measure} showPace={isPaceStyle(style)} />
           </PreviewCardPopup>
         </PreviewCard>
       </span>

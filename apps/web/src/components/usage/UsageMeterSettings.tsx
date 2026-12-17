@@ -8,6 +8,7 @@ import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import {
   addLimitStep,
+  isPaceStyle,
   limitStepColor,
   limitSteps,
   MAX_LIMIT_STEPS,
@@ -25,6 +26,9 @@ const STYLE_LABEL: Record<SidebarMeterStyle, string> = {
   bars: "Bars",
   cubes: "Cubes",
   rings: "Circles",
+  "pace-numbers": "Pace numbers",
+  "pace-bar": "Pace bar",
+  "pace-rings": "Pace circles",
 };
 
 function Swatch({ color }: { readonly color: string }) {
@@ -81,6 +85,13 @@ export function UsageMeterSettings() {
           </SelectPopup>
         </Select>
       </div>
+      {isPaceStyle(style) ? (
+        <p className="text-muted-foreground">
+          {measure === "left"
+            ? "Each meter sets the limit left against the window left. ↑ means more limit than time is left, so there is room to speed up; ↓ means the limit will run out first, so slow down."
+            : "Each meter sets the limit used against the window elapsed. ↑ means less limit than time is used, so there is room to speed up; ↓ means the limit will run out first, so slow down."}
+        </p>
+      ) : null}
       <div className="flex items-center justify-between gap-2">
         <span className="text-muted-foreground">Colour steps</span>
         <Button
