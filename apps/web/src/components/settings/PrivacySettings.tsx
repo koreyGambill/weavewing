@@ -60,7 +60,7 @@ export function PrivacySettings({ environmentId }: { environmentId: EnvironmentI
       <SettingsSection {...searchableSetting("what-weavewing-sends")}>
         <SettingsRow
           {...searchableSetting("provider-update-checks")}
-          description="The server checks providers for new versions and fetches model catalogs. On desktop, the local environment’s setting also controls app update checks. You can check manually from Providers or desktop About."
+          description="The server checks for provider updates and fetches model catalogs. The local environment also controls desktop update checks. Check manually from Providers or desktop About."
           managed={managedUpdates}
           status={managedUpdates ? <ManagedNotice>{managedUpdates}</ManagedNotice> : null}
           control={
