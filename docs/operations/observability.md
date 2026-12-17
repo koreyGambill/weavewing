@@ -231,7 +231,8 @@ in `apps/server/src/auth/AuthAttemptBackoff.ts`.
 - Before a request authenticates, the server buffers at most 64 KiB of its body and answers a
   larger one with 413, whether or not it sent `Content-Length`. Authenticated requests have no
   general limit; speech, webhook and upload routes keep their own.
-- A connection that sends no bytes within 60 seconds of opening is closed.
+- Node's own `headersTimeout` closes a connection that has not sent a full request head, including
+  one that sends nothing, with 408 after 60 seconds, checked every 30.
 - One session may hold 64 live `/ws` sockets, and the server 256 across all sessions. A socket past
   either limit is refused with 429 (session) or 503 (server) and `Retry-After: 5`, and recorded as a
   `too_many_connections` attempt whose detail names the limit. Browsers see a failed connection and
