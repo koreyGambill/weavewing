@@ -51,12 +51,15 @@ off **Settings → General → Use last project** to choose a project every time
 When you pick a project that is on more than one machine, the thread starts on
 a connected one if any is connected.
 
-After the first message, select the project under the composer to open **Location**.
-A thread outside a project shows its folder name instead. The menu shows the full path
-and offers **Change folder** and the available worktree and Xwing actions. You can
-also open **Location** from the paper-airplane menu. To move the conversation to a linked
-machine, choose [Continue on another machine](remote-access.md#continue-a-thread-on-another-machine)
-from either menu after the turn finishes. **Hand off** prepares a summary.
+After the first message, select the project name below the composer to open **Location**.
+Outside a project, select the folder name instead. The paper-airplane menu has the same
+**Location** submenu. Both show the full path and offer **Change folder**, worktree and
+Xwing actions, and **Add to another machine** when available.
+
+To move the conversation to a linked machine, wait for the turn to finish, then choose
+[Continue on another machine](remote-access.md#continue-a-thread-on-another-machine)
+directly from the paper-airplane menu or from the picker below the composer.
+**Hand off** prepares a summary.
 
 Before the first message, click the folder, press `mod+shift+o`, or choose
 **Change project or folder…** in the command palette. After the first message,
