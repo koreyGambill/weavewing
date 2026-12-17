@@ -107,14 +107,12 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("SessionStore.lay
     Effect.gen(function* () {
       const sessions = yield* SessionStore.SessionStore;
       const connect = (sessionId: SessionStore.IssuedSession["sessionId"]) =>
-        sessions
-          .markConnected(sessionId)
-          .pipe(
-            Effect.as("connected"),
-            Effect.catchTags({
-              SessionConnectionLimitError: (error) => Effect.succeed(error.limit),
-            }),
-          );
+        sessions.markConnected(sessionId).pipe(
+          Effect.as("connected"),
+          Effect.catchTags({
+            SessionConnectionLimitError: (error) => Effect.succeed(error.limit),
+          }),
+        );
       const fill = Effect.fn("fill")(function* () {
         const session = yield* sessions.issue({ subject: "browser" });
         for (let i = 0; i < SessionStore.MAX_CONNECTIONS_PER_SESSION; i++) {
