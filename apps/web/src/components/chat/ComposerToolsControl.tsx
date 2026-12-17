@@ -21,7 +21,7 @@ import { AsyncResult, Atom } from "effect/reactivity";
 import { useNavigate } from "@tanstack/react-router";
 import { InfoIcon, SettingsIcon, WrenchIcon } from "lucide-react";
 import { Tabs } from "@base-ui/react/tabs";
-import { useId, useState } from "react";
+import { type CSSProperties, useEffect, useId, useState } from "react";
 import { create } from "zustand";
 import { createPortal } from "react-dom";
 
@@ -35,6 +35,7 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { Switch } from "../ui/switch";
 import { ToggleGroup, ToggleGroupItem } from "../ui/toggle-group";
 import { toastManager } from "../ui/toast";
+import { observeResize } from "~/lib/observeResize";
 import { cn } from "~/lib/utils";
 import { ComposerControl } from "./ComposerControl";
 import { useComposerRowItemPlacement } from "./ComposerRow";
@@ -332,6 +333,7 @@ export function ThreadToolsPanel({
     backgroundWork: thread.pendingBackgroundTasks.length > 0,
   });
   const [sending, setSending] = useState(false);
+  const pinnedFooter = usePinnedFooter();
   const kinds = TOOL_KINDS.filter((kind) =>
     kind === "skills"
       ? managed.some((entry) => entry.kind === "skills")
@@ -383,7 +385,11 @@ export function ThreadToolsPanel({
       />
     ) : null;
   return (
-    <section aria-label="Tools for this thread" className="flex min-h-0 flex-col">
+    <section
+      aria-label="Tools for this thread"
+      className="flex min-h-0 flex-col [&_*]:scroll-mb-(--tools-footer-height)"
+      style={{ "--tools-footer-height": `${pinnedFooter.pinnedHeight ?? 0}px` } as CSSProperties}
+    >
       <div className="flex items-start gap-1 px-2 pb-1.5">
         <p className="min-w-0 flex-1 text-muted-foreground text-xs">
           These switches change only this thread. They apply after its agent session restarts.
@@ -498,6 +504,8 @@ export function ThreadToolsPanel({
         failure={failure}
         sending={sending}
         onRestart={() => void restart()}
+        footerRef={pinnedFooter.ref}
+        pinned={pinnedFooter.pinnedHeight !== null}
       />
     </section>
   );
@@ -975,50 +983,85 @@ function TokenCount({ reading, className }: { reading: TokenReading; className?:
   );
 }
 
+/** The nearest ancestor that scrolls vertically, which a sticky footer pins against. */
+function scrollParent(element: HTMLElement) {
+  for (let parent = element.parentElement; parent !== null; parent = parent.parentElement) {
+    if (/auto|scroll/.test(getComputedStyle(parent).overflowY)) return parent;
+  }
+  return null;
+}
+
+/**
+ * Pins the footer to the bottom of its scroll container only while it takes at most a third of
+ * it, so a short or resized quick look scrolls the footer with the list instead of covering it.
+ * Returns the pinned height, which rows keep clear of when focus scrolls them into view.
+ */
+function usePinnedFooter() {
+  const [footer, setFooter] = useState<HTMLElement | null>(null);
+  const [pinnedHeight, setPinnedHeight] = useState<number | null>(null);
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- measures the footer against its scroll container with observeResize to decide whether pinning it leaves room for the list
+  useEffect(() => {
+    const scroller = footer === null ? null : scrollParent(footer);
+    if (footer === null || scroller === null) return;
+    return observeResize([footer, scroller], () => {
+      const height = footer.offsetHeight;
+      setPinnedHeight(height * 3 <= scroller.clientHeight ? height : null);
+    });
+  }, [footer]);
+  return { ref: setFooter, pinnedHeight };
+}
+
 function ToolsFooter({
   state,
   permitted,
   failure,
   sending,
   onRestart,
+  footerRef,
+  pinned,
 }: {
   state: ToolsFooterState;
   permitted: boolean;
   failure: string | null;
   sending: boolean;
   onRestart: () => void;
+  footerRef: (element: HTMLElement | null) => void;
+  pinned: boolean;
 }) {
   const blocked = state.kind === "running" || state.kind === "background";
   return (
-    <footer className="sticky bottom-0 flex shrink-0 items-center gap-3 border-t bg-card px-3 py-2.5">
-      <div className="min-w-0 flex-1 text-xs" aria-live="polite">
+    <footer
+      ref={footerRef}
+      className={cn(
+        "flex shrink-0 flex-wrap items-center justify-end gap-x-3 gap-y-1.5 border-t bg-card px-3 py-2",
+        pinned && "sticky bottom-0",
+      )}
+    >
+      <div className="min-w-0 flex-[1_1_16rem] space-y-0.5 text-xs" aria-live="polite">
         {state.kind === "running" ? (
           <p className="text-warning-foreground">
-            A turn is running. Stop it or wait for it to finish, then restart the agent session.
-            Your switches are kept.
+            A turn is running. Stop it or let it finish, then restart. Your switches are kept.
           </p>
         ) : state.kind === "background" ? (
           <p className="text-warning-foreground">
-            This session is running background agents or commands that a restart would end. Wait for
-            them, or press Stop.
+            Background agents or commands are running, and a restart would end them. Wait, or press
+            Stop.
           </p>
         ) : state.kind === "unchanged" ? (
-          <>
-            <p>Nothing changed</p>
-            <p className="text-muted-foreground">
-              Restarting still reloads this thread's settings, skills and MCP servers.
-            </p>
-          </>
+          <p>
+            <span className="font-medium">Nothing changed</span>.{" "}
+            <span className="text-muted-foreground">
+              A restart still reloads settings, skills and MCP servers.
+            </span>
+          </p>
         ) : (
-          <>
-            <p>{toolsChangedSummary(state)}</p>
-            <p className="text-muted-foreground">
-              Applies to this thread from the next message, after its session restarts.
-            </p>
-          </>
+          <p>
+            <span className="font-medium">{toolsChangedSummary(state)}</span>.{" "}
+            <span className="text-muted-foreground">Applies from the next message.</span>
+          </p>
         )}
         <p className="text-muted-foreground">
-          The chat stays. The next message may not reuse cached input, so it can cost more.
+          The chat stays, but the next message may not reuse cached input and can cost more.
         </p>
         {permitted ? null : (
           <p className="text-muted-foreground">Your access can't change this thread's tools.</p>

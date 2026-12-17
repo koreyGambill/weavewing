@@ -8,13 +8,17 @@ import {
 } from "@weave/contracts";
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, onTestFinished, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import { render } from "../../../test/render";
 import { toastManager } from "../ui/toast";
 import { ComposerLocalArea } from "./ComposerLocalArea";
-import { dropComposerLocalArea, useComposerLocalArea } from "./composerLocalAreaState";
+import {
+  dropComposerLocalArea,
+  setComposerQuickLookHeight,
+  useComposerLocalArea,
+} from "./composerLocalAreaState";
 import {
   ComposerToolsControl,
   type ComposerToolsThread,
@@ -116,7 +120,7 @@ function ToolsHarness(props: {
   readonly provider: typeof provider;
   readonly source?: Partial<ThreadToolsSource>;
   readonly measured?: ProviderTurnContextBreakdown;
-  readonly width?: number;
+  readonly width?: number | undefined;
 }) {
   const source: ThreadToolsSource = {
     environmentId,
@@ -204,7 +208,7 @@ it.each([
   [
     "background work",
     { ...idleThread, pendingBackgroundTasks: [{}] },
-    /^This session is running background agents or commands/,
+    /^Background agents or commands are running/,
   ],
 ] as const)(
   "disables Restart agent session during %s and keeps the switches",
@@ -499,24 +503,82 @@ it.each([
   },
 );
 
-it("keeps Restart agent session in view while the lists scroll in a short window", async () => {
-  await page.viewport(640, 420);
+/** Whether a click at the element's center lands on it rather than on whatever covers it. */
+const receivesClicks = (element: Element) => {
+  const box = element.getBoundingClientRect();
+  const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+  return hit !== null && element.contains(hit);
+};
+
+it("keeps Restart agent session in view while the lists scroll in a tall window", async () => {
+  await page.viewport(1000, 900);
   setup();
   await using screen = await renderControl();
+  onTestFinished(() => page.viewport(640, 420));
   await userEvent.click(screen.getByRole("button", { name: /Tools 8 off/ }));
   const dialog = dialogOf();
   await expect.element(page.getByRole("list", { name: "Built-in tools" })).toBeVisible();
   const button = dialog.getByRole("button", { name: "Restart agent session" }).element();
   const scroller = document.querySelector<HTMLElement>("[data-composer-quick-look-body]")!;
   expect(scroller.scrollHeight).toBeGreaterThan(scroller.clientHeight);
-  const inView = () => {
-    const box = button.getBoundingClientRect();
-    return box.top >= 0 && box.bottom <= window.innerHeight;
-  };
-  expect(inView()).toBe(true);
+  await vi.waitFor(() => expect(receivesClicks(button)).toBe(true));
+  const switches = dialog.getByRole("switch").elements();
+  expect(receivesClicks(switches[0]!)).toBe(true);
+  // Focus scrolls a row clear of the pinned footer rather than under it.
+  (switches.at(-1) as HTMLElement).focus();
+  expect(receivesClicks(switches.at(-1)!)).toBe(true);
   scroller.scrollTop = scroller.scrollHeight;
-  expect(inView()).toBe(true);
+  expect(receivesClicks(button)).toBe(true);
 });
+
+it.each([
+  ["a short window", 420, undefined, null],
+  ["a short narrow window", 420, 220, null],
+  ["a quick look resized short", 900, undefined, 96],
+  ["a quick look resized short and narrow", 900, 220, 96],
+] as const)(
+  "never covers search, tabs or rows with the footer in %s",
+  async (_name, viewportHeight, width, height) => {
+    await page.viewport(640, viewportHeight);
+    setup();
+    setComposerQuickLookHeight(height);
+    onTestFinished(async () => {
+      setComposerQuickLookHeight(null);
+      await page.viewport(640, 420);
+    });
+    await using screen = await render(
+      <ToolsHarness thread={idleThread} provider={provider} width={width} />,
+    );
+    await userEvent.click(screen.getByRole("button", { name: /Tools 8 off/ }));
+    const dialog = dialogOf();
+    const tabs = dialog.getByRole("tab");
+    await expect.element(tabs.first()).toBeVisible();
+    const lens = dialog.getByRole("button", { name: "Search Built-in tools" }).element();
+    const scroller = document.querySelector<HTMLElement>("[data-composer-quick-look-body]")!;
+    await vi.waitFor(() => {
+      for (const tab of tabs.elements()) expect(receivesClicks(tab)).toBe(true);
+      expect(receivesClicks(lens)).toBe(true);
+    });
+    // Every row and the restart button can be reached and clicked, by keyboard or by scrolling.
+    const targets = [
+      ...dialog.getByRole("switch").elements(),
+      dialog.getByRole("button", { name: "Restart agent session" }).element(),
+    ];
+    for (const target of targets) {
+      (target as HTMLElement).focus();
+      expect(receivesClicks(target), target.outerHTML).toBe(true);
+    }
+    scroller.scrollTop = 0;
+    await userEvent.click(dialog.getByRole("switch").first());
+    await expect.element(dialog.getByText("1 switched on, about +12,900 tokens")).toBeVisible();
+    // The warning keeps a readable measure instead of sharing a narrow line with the button.
+    const warning = dialog
+      .getByText(/may not reuse cached input/)
+      .element()
+      .getBoundingClientRect();
+    expect(warning.width).toBeGreaterThan(150);
+  },
+);
 
 it("still says the saved connector choices reset after the quick look is closed and reopened", async () => {
   setup();
