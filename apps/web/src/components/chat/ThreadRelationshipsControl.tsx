@@ -351,49 +351,61 @@ function RemoteSubagentRow(props: {
   );
 }
 
+/** A task with no thread to open; its row expands its details instead. */
 export function NativeSubagentRow({
   agent,
   children,
+  tooltip,
 }: {
   readonly agent: OrchestrationV2Subagent;
   readonly children?: ReactNode;
+  /** Shown on hover and keyboard focus of the whole row. */
+  readonly tooltip?: ReactNode;
 }) {
   const [expanded, setExpanded] = useState(false);
   const title = relationshipThreadTitle({ title: agent.title ?? "Subagent", isSubagent: true });
   const notes = agent.result || agent.progress || agent.prompt;
   return (
     <li>
-      <ThreadDetailsControl
-        size="sm"
-        variant="ghost"
-        part="row"
-        multiline={children !== undefined}
-        aria-expanded={expanded}
-        onClick={() => setExpanded(!expanded)}
-      >
-        {children ?? (
-          <>
-            <ThreadRelationshipIcon
-              driver={agent.driver}
-              anyInstanceBadge={false}
-              fallbackIcon={BotIcon}
-              status={agent.status}
+      <Tooltip disabled={tooltip === undefined}>
+        <TooltipTrigger
+          delay={200}
+          render={
+            <ThreadDetailsControl
+              size="sm"
+              variant="ghost"
+              part="row"
+              multiline={children !== undefined}
+              aria-expanded={expanded}
+              onClick={() => setExpanded(!expanded)}
             />
-            <span className="min-w-0 flex-1 truncate text-left">{title}</span>
-            <span
-              className={cn(
-                "shrink-0 text-xs",
-                agent.status === "failed" ? "text-error-foreground" : "text-muted-foreground",
-              )}
-            >
-              {threadRelationshipStatusLabel(agent.status)}
-            </span>
-          </>
-        )}
-        <ChevronDownIcon
-          className={cn(THREAD_DETAILS_PANEL_CHEVRON_CLASS, !expanded && "-rotate-90")}
-        />
-      </ThreadDetailsControl>
+          }
+        >
+          {children ?? (
+            <>
+              <ThreadRelationshipIcon
+                driver={agent.driver}
+                anyInstanceBadge={false}
+                fallbackIcon={BotIcon}
+                status={agent.status}
+              />
+              <span className="min-w-0 flex-1 truncate text-left">{title}</span>
+              <span
+                className={cn(
+                  "shrink-0 text-xs",
+                  agent.status === "failed" ? "text-error-foreground" : "text-muted-foreground",
+                )}
+              >
+                {threadRelationshipStatusLabel(agent.status)}
+              </span>
+            </>
+          )}
+          <ChevronDownIcon
+            className={cn(THREAD_DETAILS_PANEL_CHEVRON_CLASS, !expanded && "-rotate-90")}
+          />
+        </TooltipTrigger>
+        {tooltip === undefined ? null : <TooltipPopup side="left">{tooltip}</TooltipPopup>}
+      </Tooltip>
       {expanded ? (
         <p className="px-3 py-2 text-xs whitespace-pre-wrap wrap-anywhere text-muted-foreground">
           {notes || "No agent details yet."}

@@ -1,5 +1,7 @@
 import { createMemoryHistory } from "@tanstack/react-router";
+import { scopeThreadRef } from "@weave/client-runtime/environment";
 import {
+  EnvironmentId,
   NodeId,
   type OrchestrationV2Subagent,
   ScheduledTaskId,
@@ -20,6 +22,7 @@ import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { getRouter } from "~/router";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { serverEnvironment } from "~/state/server";
+import { useComposerDraftStore } from "../../composerDraftStore";
 import { useRightPanelStore } from "../../rightPanelStore";
 import { useToolSidebarStore } from "../../toolSidebarStore";
 import {
@@ -92,10 +95,11 @@ async function mountApp(threadId: ThreadId) {
     createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${threadId}`] }),
   );
   await router.load();
-  return render(<AppRoot router={router} />, { router: false });
+  return Object.assign(await render(<AppRoot router={router} />, { router: false }), { router });
 }
 
 const area = (name: string) => page.getByRole("region", { name });
+const tooltip = () => document.querySelector('[data-slot="tooltip-popup"]')?.textContent ?? "";
 
 it("keeps failed agents in History and its outcome and search across closes", async () => {
   const base = threadWithHistory("quick-agents", 1);
@@ -126,6 +130,8 @@ it("keeps failed agents in History and its outcome and search across closes", as
 
   const row = quickLook.getByRole("button", { name: /Lint the change/ });
   await expect.element(row).toBeVisible();
+  await userEvent.hover(row);
+  await vi.waitFor(() => expect(tooltip()).toMatch(/^Working.*Running now/));
   await row.click();
   await expect.element(quickLook.getByText("Inspect the patch.")).toBeVisible();
   await row.click();
@@ -160,6 +166,85 @@ it("keeps failed agents in History and its outcome and search across closes", as
     ),
   );
   await expect.element(reopened.getByText("Review the build")).not.toBeInTheDocument();
+});
+
+it("opens local and remote agents' own threads beside the chat with their status on hover", async () => {
+  const base = threadWithHistory("quick-agents-open", 1);
+  const local = threadWithHistory("quick-local-child", 1);
+  const worker = threadWithHistory("quick-remote-worker", 1);
+  const thread: FakeThread = {
+    ...base,
+    subagents: [
+      { ...agent(base.id, "local", "Check locally", "running"), childThreadId: local.id },
+      {
+        ...agent(base.id, "remote", "Build remotely", "running"),
+        progress: "Compiling 3 of 9 packages",
+        remoteChild: { environmentId: ENVIRONMENT_ID, threadId: worker.id, label: "Build Mac" },
+      },
+    ],
+  };
+  using _environment = installFakeEnvironment([thread, local, worker]);
+  await using app = await mountApp(thread.id);
+  const threadRef = scopeThreadRef(ENVIRONMENT_ID, thread.id);
+  act(() => useComposerDraftStore.getState().setPrompt(threadRef, "Keep this draft"));
+  await expect.element(page.getByTestId("composer-editor")).toHaveTextContent("Keep this draft");
+
+  await page.getByRole("button", { name: /^Agents:/ }).click();
+  const running = area("Agents in this thread").getByRole("list", { name: "Running agents" });
+  const remote = running.getByRole("link", { name: /Build remotely/ });
+  await vi.waitFor(() =>
+    expect(remote.element().textContent).toMatch(/Build remotely\s*Working\s*· on Build Mac/),
+  );
+  await userEvent.hover(remote);
+  await vi.waitFor(() =>
+    expect(tooltip()).toMatch(/^Working\s*Compiling 3 of 9 packages\s*Runs on Build Mac$/),
+  );
+  await remote.click();
+  await expect.element(page.getByText(/^Answer 0 for quick-remote-worker/)).toBeVisible();
+
+  // Opening a tile leaves Agents open for the next row.
+  await running.getByRole("link", { name: /Check locally/ }).click();
+  await expect.element(page.getByText(/^Answer 0 for quick-local-child/)).toBeVisible();
+  expect(app.router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${thread.id}`);
+  expect(useComposerDraftStore.getState().getComposerDraft(threadRef)?.prompt).toBe(
+    "Keep this draft",
+  );
+});
+
+it("keeps an agent on an unreachable machine in place and says so on keyboard focus", async () => {
+  const base = threadWithHistory("quick-agents-offline", 1);
+  const thread: FakeThread = {
+    ...base,
+    subagents: [
+      {
+        ...agent(base.id, "offline", "Test on the lab box", "completed"),
+        prompt: "Run the lab suite.",
+        remoteChild: {
+          environmentId: EnvironmentId.make("lab-box"),
+          threadId: ThreadId.make("lab-thread"),
+          label: "Lab box",
+        },
+      },
+    ],
+  };
+  using _environment = installFakeEnvironment([thread]);
+  await using app = await mountApp(thread.id);
+
+  await page.getByRole("button", { name: /^Agents:/ }).click();
+  const quickLook = area("Agents in this thread");
+  await quickLook.getByRole("tab", { name: /^History/ }).click();
+  const row = quickLook.getByRole("button", { name: /Test on the lab box/ });
+  await expect.element(row).toHaveAttribute("aria-disabled", "true");
+  await userEvent.keyboard("{Shift}");
+  row.element().focus();
+  await vi.waitFor(() =>
+    expect(tooltip()).toContain(
+      "Finished and reported its result.Runs on Lab box. Connect to it to open the thread there.",
+    ),
+  );
+  await row.click({ force: true });
+  await expect.element(quickLook.getByText("Run the lab suite.")).not.toBeInTheDocument();
+  expect(app.router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${thread.id}`);
 });
 
 it("fits History search and outcome on the tab line and lets Escape clear search before closing", async () => {

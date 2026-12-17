@@ -2,6 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { scopedThreadKey, scopeThreadRef } from "@weave/client-runtime/environment";
 import {
   AuthOrchestrationReadScope,
+  isOrchestrationV2WorkActive,
   type OrchestrationV2Subagent,
   type ScheduledTaskId,
   type ScopedThreadRef,
@@ -26,6 +27,7 @@ import { create } from "zustand";
 import { minuteTickMs } from "@weave/client-runtime/clock";
 import { useNowMinute } from "~/hooks/useNowMinute";
 import { cn } from "~/lib/utils";
+import { useEnvironment } from "../../state/environments";
 import { useEnvironmentQuery } from "../../state/query";
 import { scheduledTaskSummariesByEnvironmentAtom } from "../../state/scheduledTasks";
 import { serverEnvironment } from "../../state/server";
@@ -65,20 +67,60 @@ type AgentTab = (typeof AGENT_TABS)[number];
 
 /**
  * Each status has its own shape as well as its tone, and its name beside it, so the list reads
- * without color.
+ * without color. The meaning explains it on hover when the agent reports nothing newer.
  */
 const AGENT_STATUS: Record<
   OrchestrationV2Subagent["status"],
-  { readonly label: string; readonly Icon: LucideIcon; readonly tone: string }
+  {
+    readonly label: string;
+    readonly meaning: string;
+    readonly Icon: LucideIcon;
+    readonly tone: string;
+  }
 > = {
-  pending: { label: "Starting", Icon: CircleDashedIcon, tone: "text-info" },
-  running: { label: "Working", Icon: CircleDotIcon, tone: "text-info" },
-  waiting: { label: "Waiting", Icon: CircleEllipsisIcon, tone: "text-warning" },
-  idle: { label: "Idle", Icon: CircleIcon, tone: "text-muted-foreground" },
-  completed: { label: "Completed", Icon: CircleCheckIcon, tone: "text-success" },
-  failed: { label: "Failed", Icon: CircleXIcon, tone: "text-destructive" },
-  cancelled: { label: "Stopped", Icon: CircleStopIcon, tone: "text-muted-foreground" },
-  interrupted: { label: "Interrupted", Icon: CircleStopIcon, tone: "text-muted-foreground" },
+  pending: {
+    label: "Starting",
+    meaning: "Its session is starting.",
+    Icon: CircleDashedIcon,
+    tone: "text-info",
+  },
+  running: { label: "Working", meaning: "Running now.", Icon: CircleDotIcon, tone: "text-info" },
+  waiting: {
+    label: "Waiting",
+    meaning: "Waiting on an answer or on work it started.",
+    Icon: CircleEllipsisIcon,
+    tone: "text-warning",
+  },
+  idle: {
+    label: "Idle",
+    meaning: "Its thread is open with nothing running.",
+    Icon: CircleIcon,
+    tone: "text-muted-foreground",
+  },
+  completed: {
+    label: "Completed",
+    meaning: "Finished and reported its result.",
+    Icon: CircleCheckIcon,
+    tone: "text-success",
+  },
+  failed: {
+    label: "Failed",
+    meaning: "Ended with an error.",
+    Icon: CircleXIcon,
+    tone: "text-destructive",
+  },
+  cancelled: {
+    label: "Stopped",
+    meaning: "Stopped before it finished.",
+    Icon: CircleStopIcon,
+    tone: "text-muted-foreground",
+  },
+  interrupted: {
+    label: "Interrupted",
+    meaning: "Cut off before it finished, such as by a restart.",
+    Icon: CircleStopIcon,
+    tone: "text-muted-foreground",
+  },
 };
 
 const HISTORY_FILTERS: ReadonlyArray<{
@@ -116,6 +158,50 @@ function StatusIcon({ Icon, tone }: { readonly Icon: LucideIcon; readonly tone: 
   return <Icon aria-hidden className={cn("mt-0.5 size-3.5 shrink-0", tone)} />;
 }
 
+/**
+ * What an agent's status means right now: its own progress while it works, its error once it
+ * fails, or else what the status itself means, and where it runs when that is another machine.
+ */
+function AgentStatusTooltip({
+  agent,
+  reachable,
+}: {
+  readonly agent: OrchestrationV2Subagent;
+  readonly reachable: boolean;
+}) {
+  const status = AGENT_STATUS[agent.status];
+  const reported = isOrchestrationV2WorkActive(agent.status)
+    ? agent.progress
+    : agent.status === "failed"
+      ? agent.result
+      : null;
+  const machine = agent.remoteChild?.label;
+  return (
+    <span className="flex max-w-72 flex-col gap-0.5">
+      <span className={cn("flex items-center gap-1 font-medium", status.tone)}>
+        <status.Icon aria-hidden className="size-3 shrink-0" />
+        {status.label}
+      </span>
+      <span className="line-clamp-4 whitespace-pre-wrap wrap-anywhere">
+        {reported?.trim() || status.meaning}
+      </span>
+      {machine === undefined ? null : (
+        <span className="text-muted-foreground">
+          {reachable
+            ? `Runs on ${machine}`
+            : `Runs on ${machine}. Connect to it to open the thread there.`}
+        </span>
+      )}
+    </span>
+  );
+}
+
+const AGENT_ROW_CLASS = "flex w-full items-start gap-2 rounded-md px-2 py-1.5 text-xs";
+
+/**
+ * An agent opens its own thread beside the chat, here or on the machine it runs on. One with no
+ * thread, or on a machine this client cannot reach, stays in place.
+ */
 function AgentRow({
   threadRef,
   session: { agent, name },
@@ -123,6 +209,9 @@ function AgentRow({
   readonly threadRef: ScopedThreadRef;
   readonly session: ComposerAgentSession<OrchestrationV2Subagent>;
 }) {
+  const { remoteChild } = agent;
+  const remoteEnvironment = useEnvironment(remoteChild?.environmentId ?? null);
+  const reachable = remoteChild === undefined || remoteEnvironment !== null;
   const status = AGENT_STATUS[agent.status];
   const content = (
     <>
@@ -130,6 +219,7 @@ function AgentRow({
       <span className="min-w-0 flex-1 text-left break-words whitespace-normal">{name}</span>
       <span className="flex shrink-0 items-center gap-1 text-muted-foreground tabular-nums">
         <span className={cn(agent.status === "failed" && "text-destructive")}>{status.label}</span>
+        {remoteChild ? <span className="max-w-28 truncate">· on {remoteChild.label}</span> : null}
         {agent.model ? <span>· {agent.model}</span> : null}
         <AgentElapsed
           agent={{
@@ -142,16 +232,48 @@ function AgentRow({
       </span>
     </>
   );
-  if (!agent.childThreadId) return <NativeSubagentRow agent={agent}>{content}</NativeSubagentRow>;
+  const tooltip = <AgentStatusTooltip agent={agent} reachable={reachable} />;
+  const thread = remoteChild
+    ? scopeThreadRef(remoteChild.environmentId, remoteChild.threadId)
+    : agent.childThreadId && scopeThreadRef(threadRef.environmentId, agent.childThreadId);
+  if (!thread) {
+    return (
+      <NativeSubagentRow agent={agent} tooltip={tooltip}>
+        {content}
+      </NativeSubagentRow>
+    );
+  }
   return (
     <li>
-      <ThreadOpenLink
-        thread={scopeThreadRef(threadRef.environmentId, agent.childThreadId)}
-        hint={{ subagent: true, title: name }}
-        className="flex items-start gap-2 rounded-md px-2 py-1.5 text-xs hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring"
-      >
-        {content}
-      </ThreadOpenLink>
+      <Tooltip>
+        <TooltipTrigger
+          delay={200}
+          render={
+            reachable ? (
+              <ThreadOpenLink
+                thread={thread}
+                hint={{ subagent: true, title: name }}
+                className={cn(
+                  AGENT_ROW_CLASS,
+                  "hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring",
+                )}
+              />
+            ) : (
+              <button
+                type="button"
+                aria-disabled
+                className={cn(
+                  AGENT_ROW_CLASS,
+                  "cursor-not-allowed focus-visible:outline-2 focus-visible:outline-ring",
+                )}
+              />
+            )
+          }
+        >
+          {content}
+        </TooltipTrigger>
+        <TooltipPopup side="left">{tooltip}</TooltipPopup>
+      </Tooltip>
     </li>
   );
 }
