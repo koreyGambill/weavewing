@@ -703,7 +703,11 @@ retry and the normal snooze choices.
 On web and desktop, use **Agents** to follow work delegated to subagents. Its quick look
 shows **Running** agents and a searchable **History**. Filter history by outcome to find
 failed, stopped or completed agents. The search and filter stay set for that thread until
-you reload the app. **Related** lists the parent, forks and side chats. Each opens in a
+you reload the app. Hover over an agent or focus its row to see its status and any
+reported progress. Select a local or remote agent to open its thread beside the chat.
+If the agent has no separate thread, select it to expand its notes.
+
+**Related** lists the parent, forks and side chats. Each opens in a
 tile beside the chat. Only agents count toward the badge.
 A subagent started with a role, such as `review` or `implementation`, shows it as
 a small label in its parent's rows, in **Links**, and in its own header.
@@ -749,11 +753,16 @@ In **Automations**, **On this thread** shows triggers, the latest result and the
 when available. **Browse** lets you switch matching event rules on or off for this thread.
 A globally paused rule stays paused.
 
-Pin a quick look to keep it open when you click elsewhere or return to the thread. Drag its top
-edge or focus the edge and use the arrow keys to change its height. Expand it over the draft for
-more room. Escape restores the draft, then closes the quick look. **Open in panel** continues in
-the full tool when a matching view is available, leaving the quick look on its tab. An unpinned
-quick look closes on your next click elsewhere, including in the panel. When the row is too narrow, wakes, the pull request
+Switching tabs keeps the quick look at a steady height. Drag the top edge or focus it
+and use the arrow keys to resize. Expand it over the draft for more room. Escape restores
+the draft, then closes the quick look.
+
+**Open in panel** opens the matching tool and leaves the quick look on its current tab.
+Clicking or typing in the composer keeps it open. Clicking in the conversation or the
+panel closes it unless you pin it. A pinned quick look also stays open when you return
+to the thread.
+
+When the row is too narrow, wakes, the pull request
 and branch move into the thread menu (**⋯**) first, then Automations, then Tools; the
 computer stays in the row and shortens its name instead. **⋯** appears only when something
 has moved into it. Before a new thread's first message, the shortcut shows its details as a card
