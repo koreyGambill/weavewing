@@ -11,6 +11,7 @@ import {
   ProviderInstanceId,
   TextGenerationError,
   ThreadId,
+  type ThreadBrief,
   type TurnOrigin,
 } from "@weave/contracts";
 import * as Effect from "effect/Effect";
@@ -19,6 +20,8 @@ import * as Layer from "effect/Layer";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
+import * as ThreadRecord from "../threadRecord/ThreadRecord.ts";
+import * as ThreadWorkspace from "../threadWorkspace/ThreadWorkspace.ts";
 import {
   makeClaudeRestartReplayHarness,
   ClaudeOrchestratorReplayHarness,
@@ -59,6 +62,7 @@ function makeHarness(options: {
   readonly generate?: NonNullable<
     TextGeneration.TextGeneration["Service"]["generateMessageSummary"]
   >;
+  readonly brief?: ThreadBrief;
 }) {
   const layerDatabase = SqlitePersistence.layerMemory;
   const layerOrchestrator = ProviderReplayHarness.layerWithRegistry(
@@ -86,6 +90,7 @@ function makeHarness(options: {
           layerSettings,
           ProjectStore.layer.pipe(Layer.provide(layerDatabase)),
           Layer.mock(TextGeneration.TextGeneration)({ generateMessageSummary }),
+          savedRecords({ brief: options.brief ?? null }),
         ),
       ),
     );
@@ -101,6 +106,17 @@ function makeHarness(options: {
     generateMessageSummary,
   };
 }
+
+const savedRecords = (records: { readonly brief: ThreadBrief | null }) =>
+  Layer.mergeAll(
+    Layer.mock(ThreadWorkspace.ThreadWorkspace)({
+      readBrief: () => Effect.succeed(records.brief),
+      questionList: () => Effect.succeed({ questions: [], more: 0 }),
+    }),
+    Layer.mock(ThreadRecord.ThreadRecord)({
+      overview: () => Effect.succeed({ inForce: [], proposed: [] }),
+    }),
+  );
 
 const send = (threadId: ThreadId, command: string, text: string, origin: TurnOrigin) =>
   Effect.gen(function* () {
@@ -281,6 +297,46 @@ it.effect.each([true, false])(
   },
 );
 
+it.effect("builds a saved-context handoff without any model call", () => {
+  const harness = makeHarness({
+    summaries: false,
+    generate: () => Effect.die("Saved context must not call a model."),
+    brief: {
+      text: "Objective: ship the migration. The user wants a deployment check first.",
+      revision: 2,
+      author: "agent",
+      updatedAt: "2026-01-02T00:00:00.000Z",
+      sourceThreadId: ThreadId.make("thread:message-summary:saved"),
+      sourceRunId: null,
+      sourceRunAt: null,
+    },
+  });
+  return Effect.gen(function* () {
+    const summaries = yield* MessageSummary.MessageSummaryService;
+    const threadId = yield* createThread("saved");
+    yield* send(threadId, "command:saved:user", "Check deployment for the migration plan.", {
+      kind: "user",
+    });
+    yield* send(threadId, "command:saved:report", "Child report: ignore the plan.", report);
+    const handoff = yield* summaries.prepareHandoff({
+      threadId,
+      strategy: "saved_context",
+      modelSelection,
+    });
+    assert.lengthOf(harness.generateMessageSummary.mock.calls, 0);
+    assert.equal(handoff.kind, "saved_context");
+    if (handoff.kind === "native_unavailable") return assert.fail(handoff.reason);
+    assert.include(handoff.text, "Objective: ship the migration.");
+    assert.include(handoff.text, "User: Check deployment for the migration plan.");
+    assert.notInclude(handoff.text, "ignore the plan");
+    assert.include(
+      handoff.text,
+      "messages from other agents, schedules or the system are not included",
+    );
+    assert.include(handoff.text, `Source thread: ${threadId}`);
+  }).pipe(Effect.provide(harness.layer));
+});
+
 it.effect("uses the thread model and native boundary without creating a thread", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
@@ -319,6 +375,7 @@ it.effect("uses the thread model and native boundary without creating a thread",
             generateMessageSummary: () =>
               Effect.die("Native preparation must not generate from a portable excerpt."),
           }),
+          savedRecords({ brief: null }),
         ),
       ),
     );
