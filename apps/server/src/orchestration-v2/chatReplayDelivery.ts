@@ -1,5 +1,6 @@
 import {
   CHAT_REPLAY_TOKEN_CHOICES,
+  type ChatAttachment,
   type ChatReplayPriority,
   type EnvironmentId,
   type OrchestrationV2ProjectedTurnItem,
@@ -8,9 +9,10 @@ import {
   type OrchestrationV2Run,
   type OrchestrationV2RunAttempt,
   type OrchestrationV2TurnItem,
+  parseGoalCommand,
   type ThreadChatReplayPreview,
 } from "@weave/contracts";
-import { renderHistory } from "@weave/provider-core/server/handoffBudget";
+import { handoffSizing, renderHistory } from "@weave/provider-core/server/handoffBudget";
 import * as DateTime from "effect/DateTime";
 import {
   type ChatReplaySelection,
@@ -66,18 +68,23 @@ const liveRuns = (runs: ReadonlyArray<Pick<OrchestrationV2Run, "id" | "ordinal" 
 const finishedAt = (item: OrchestrationV2TurnItem) =>
   DateTime.toEpochMillis(item.completedAt ?? item.startedAt ?? item.updatedAt);
 
+type CarrierRun = Pick<
+  OrchestrationV2Run,
+  "id" | "status" | "rootNodeId" | "userMessageId" | "inputMessageIds"
+>;
+
+/** The prompts a run sent, which `chatReplayConsumed` needs looked up. */
+export const runPromptIds = (run: Pick<OrchestrationV2Run, "userMessageId" | "inputMessageIds">) =>
+  run.inputMessageIds ?? [run.userMessageId];
+
 /**
- * The replay the first ordinary prompt after a compaction carries, or null when none is due: a
- * prompt the user wrote already reached the provider since that compaction, or no chat from
- * before it fits. Only chat that finished before the compaction is replayed, since the agent
- * still holds what came after.
+ * Runs whose root turn the provider accepted in the target conversation since its compaction, so
+ * their prompt could have carried the replay. An earlier attempt of the run being started counts,
+ * so a restart never sends the same chat twice; the attempt being started does not.
  */
-export function chatReplayForTurn(input: {
-  readonly rows: ReadonlyArray<OrchestrationV2ProjectedTurnItem>;
+export function chatReplayAcceptedRuns<Run extends CarrierRun>(input: {
   readonly projection: {
-    readonly runs: ReadonlyArray<
-      Pick<OrchestrationV2Run, "id" | "ordinal" | "status" | "rootNodeId">
-    >;
+    readonly runs: ReadonlyArray<Run>;
     readonly attempts: ReadonlyArray<Pick<OrchestrationV2RunAttempt, "id" | "runId">>;
     readonly providerTurns: ReadonlyArray<
       Pick<
@@ -86,8 +93,102 @@ export function chatReplayForTurn(input: {
       >
     >;
   };
-  readonly run: Pick<OrchestrationV2Run, "id" | "ordinal">;
   readonly target: Pick<OrchestrationV2ProviderThread, "id">;
+  readonly compactedAt: number;
+  readonly attemptId: OrchestrationV2RunAttempt["id"] | null;
+}): ReadonlyArray<Run> {
+  const runs = new Map(input.projection.runs.map((run) => [run.id, run]));
+  const attempts = new Map(input.projection.attempts.map((attempt) => [attempt.id, attempt]));
+  const accepted = new Map<Run["id"], Run>();
+  for (const turn of input.projection.providerTurns) {
+    if (turn.providerThreadId !== input.target.id || turn.startedAt === null) continue;
+    if (turn.runAttemptId === null || turn.runAttemptId === input.attemptId) continue;
+    if (DateTime.toEpochMillis(turn.startedAt) < input.compactedAt) continue;
+    const attempt = attempts.get(turn.runAttemptId);
+    const run = attempt === undefined ? undefined : runs.get(attempt.runId);
+    if (run === undefined || run.status === "rolled_back" || run.rootNodeId !== turn.nodeId)
+      continue;
+    accepted.set(run.id, run);
+  }
+  return [...accepted.values()];
+}
+
+/**
+ * Whether one of the accepted runs sent a prompt the user wrote, which carried the replay. A
+ * compaction command, and a goal command where the provider runs goals natively, reach the
+ * provider as their exact text without a replay, so they leave it due.
+ */
+export function chatReplayConsumed(input: {
+  readonly runs: ReadonlyArray<Pick<OrchestrationV2Run, "userMessageId" | "inputMessageIds">>;
+  readonly prompts: ReadonlyMap<
+    OrchestrationV2Run["userMessageId"],
+    Parameters<typeof isOrdinaryUserPrompt>[0]
+  >;
+  readonly nativeGoals: boolean;
+}): boolean {
+  return input.runs.some((run) =>
+    runPromptIds(run).some((id) => {
+      const prompt = input.prompts.get(id);
+      return (
+        prompt !== undefined &&
+        isOrdinaryUserPrompt(prompt) &&
+        !(input.nativeGoals && parseGoalCommand(prompt) !== null)
+      );
+    }),
+  );
+}
+
+/**
+ * The tokens a replay may use: the setting, capped by the room the window leaves after what the
+ * conversation holds now, the prompt and a work reserve. Usage measured before the compaction says
+ * nothing about what it left, so occupancy comes from a turn that started after it, else the
+ * compaction's own count, else a quarter of the window, never more than the last measured usage.
+ */
+export function chatReplayBudget(input: {
+  readonly settingTokens: number;
+  /** Everything the turn carries besides the replay, as it will be sent. */
+  readonly prompt: string;
+  readonly attachments: ReadonlyArray<ChatAttachment>;
+  readonly target: OrchestrationV2ProviderThread;
+  readonly providerTurns: ReadonlyArray<
+    Pick<OrchestrationV2ProviderTurn, "providerThreadId" | "startedAt" | "tokenUsage">
+  >;
+  readonly compaction: { readonly at: number; readonly afterTokenCount?: number | undefined };
+}): number {
+  const usage = input.target.contextUsage ?? undefined;
+  const sizing = (usedTokens: number) =>
+    handoffSizing({
+      prompt: input.prompt,
+      attachments: input.attachments,
+      providerThread: { ...input.target, contextUsage: { ...usage, usedTokens } },
+      nativeContextEstimate: 0,
+    });
+  let fresh: { readonly at: number; readonly usedTokens: number } | undefined;
+  for (const turn of input.providerTurns) {
+    if (turn.providerThreadId !== input.target.id || turn.startedAt === null) continue;
+    if (turn.tokenUsage === undefined) continue;
+    const startedAt = DateTime.toEpochMillis(turn.startedAt);
+    if (startedAt < input.compaction.at || (fresh !== undefined && startedAt < fresh.at)) continue;
+    fresh = { at: startedAt, usedTokens: turn.tokenUsage.usedTokens };
+  }
+  const occupancy =
+    fresh?.usedTokens ??
+    input.compaction.afterTokenCount ??
+    Math.min(usage?.usedTokens ?? Infinity, Math.ceil(sizing(0).windowTokens / 4));
+  return Math.min(input.settingTokens, sizing(occupancy).budgetTokens);
+}
+
+/**
+ * The replay a turn carries of the conversation's chat that finished before its compaction, or
+ * null when none fits. The agent still holds what came after the compaction, and chat before the
+ * conversation's boundary, such as a fresh session or a rewind, belongs to no conversation it has.
+ */
+export function chatReplayForTurn(input: {
+  readonly rows: ReadonlyArray<OrchestrationV2ProjectedTurnItem>;
+  readonly runs: ReadonlyArray<Pick<OrchestrationV2Run, "id" | "ordinal" | "status">>;
+  readonly run: Pick<OrchestrationV2Run, "ordinal">;
+  /** The conversation's `contextBoundaryOrdinal`. */
+  readonly fromRunOrdinal: number;
   /** When the target conversation's latest compaction finished, in epoch milliseconds. */
   readonly compactedAt: number;
   readonly receivingEnvironmentId: EnvironmentId | null;
@@ -95,31 +196,10 @@ export function chatReplayForTurn(input: {
   readonly priority: ChatReplayPriority;
 }): { readonly context: string; readonly selection: ChatReplaySelection } | null {
   if (input.budgetTokens <= 0) return null;
-  const items = localItems(input.rows);
-  const promptRuns = new Set(
-    items.flatMap((item) =>
-      isOrdinaryUserPrompt(item) && item.runId !== null ? [item.runId] : [],
-    ),
-  );
-  const runs = new Map(input.projection.runs.map((run) => [run.id, run]));
-  const attempts = new Map(input.projection.attempts.map((attempt) => [attempt.id, attempt]));
-  const delivered = input.projection.providerTurns.some((turn) => {
-    if (turn.providerThreadId !== input.target.id || turn.startedAt === null) return false;
-    if (DateTime.toEpochMillis(turn.startedAt) < input.compactedAt) return false;
-    const attempt = turn.runAttemptId === null ? undefined : attempts.get(turn.runAttemptId);
-    const run = attempt === undefined ? undefined : runs.get(attempt.runId);
-    return (
-      run !== undefined &&
-      run.id !== input.run.id &&
-      run.status !== "rolled_back" &&
-      run.rootNodeId === turn.nodeId &&
-      promptRuns.has(run.id)
-    );
-  });
-  if (delivered) return null;
   const selection = selectChatReplay({
-    items: items.filter((item) => finishedAt(item) <= input.compactedAt),
-    runs: liveRuns(input.projection.runs),
+    items: localItems(input.rows).filter((item) => finishedAt(item) <= input.compactedAt),
+    runs: liveRuns(input.runs),
+    fromRunOrdinal: input.fromRunOrdinal,
     beforeRunOrdinal: input.run.ordinal,
     receivingEnvironmentId: input.receivingEnvironmentId,
     context: frame(input.priority),
@@ -135,6 +215,8 @@ export function chatReplayPreview(input: {
   readonly rows: ReadonlyArray<OrchestrationV2ProjectedTurnItem>;
   readonly hasEarlier: boolean;
   readonly runs: ReadonlyArray<Pick<OrchestrationV2Run, "id" | "ordinal" | "status">>;
+  /** The conversation's `contextBoundaryOrdinal`. */
+  readonly fromRunOrdinal: number;
   readonly delegated: boolean;
 }): ThreadChatReplayPreview {
   const items = localItems(input.rows);
@@ -143,6 +225,7 @@ export function chatReplayPreview(input: {
     selectChatReplay({
       items,
       runs,
+      fromRunOrdinal: input.fromRunOrdinal,
       beforeRunOrdinal: Number.POSITIVE_INFINITY,
       receivingEnvironmentId: null,
       context: frame(priority),

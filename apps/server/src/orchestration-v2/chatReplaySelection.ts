@@ -3,6 +3,7 @@ import {
   type ComposerContextRecord,
   type EnvironmentId,
   isCompactionCommandMessage,
+  type OrchestrationV2ConversationMessage,
   type OrchestrationV2HistoricalMessage,
   type OrchestrationV2Run,
   type OrchestrationV2TurnItem,
@@ -27,6 +28,8 @@ export interface ChatReplayInput {
   /** Visible items the caller may read for this thread, oldest first. */
   readonly items: ReadonlyArray<OrchestrationV2TurnItem>;
   readonly runs: ReadonlyArray<Pick<OrchestrationV2Run, "id" | "ordinal">>;
+  /** The conversation's `contextBoundaryOrdinal`; items of earlier runs are left out. */
+  readonly fromRunOrdinal: number;
   /** Items of this run and later are left out, so the turn being started is never replayed. */
   readonly beforeRunOrdinal: number;
   readonly receivingEnvironmentId: EnvironmentId | null;
@@ -68,13 +71,26 @@ function questionRecords(records: ReadonlyArray<ComposerContextRecord>) {
   );
 }
 
+/** The fields that say who sent a prompt, shared by user turn items and conversation messages. */
+type PromptFields = Pick<
+  OrchestrationV2ConversationMessage,
+  | "createdBy"
+  | "origin"
+  | "senderThreadId"
+  | "linkedSender"
+  | "scheduledTaskId"
+  | "delegatedCompletion"
+  | "workflowScript"
+  | "text"
+  | "attachments"
+>;
+
 /**
- * Whether an item is a prompt the user wrote themselves, rather than one a schedule, another
- * agent, a workflow or a compaction command sent.
+ * Whether a prompt is one the user wrote themselves, rather than one a schedule, another agent, a
+ * workflow or a compaction command sent.
  */
-export function isOrdinaryUserPrompt(item: OrchestrationV2TurnItem): boolean {
+export function isOrdinaryUserPrompt(item: PromptFields): boolean {
   return (
-    item.type === "user_message" &&
     item.createdBy === "user" &&
     (item.origin === undefined || item.origin.kind === "user") &&
     item.senderThreadId === undefined &&
@@ -90,9 +106,10 @@ function chatCandidate(
   item: OrchestrationV2TurnItem,
   receivingEnvironmentId: EnvironmentId | null,
 ): Candidate | null {
-  if (item.status === "cancelled" || item.status === "failed") return null;
   if (item.type === "assistant_message") {
+    // An interrupted, failed or unfinished reply may stop mid-sentence or never have reached the agent.
     if (
+      item.status !== "completed" ||
       item.streaming ||
       item.textOmitted ||
       item.phase === "commentary" ||
@@ -103,6 +120,7 @@ function chatCandidate(
     const message = historicalMessage(item, receivingEnvironmentId);
     return message === null ? null : { message, answersQuestionCard: false };
   }
+  if (item.status === "cancelled" || item.status === "failed") return null;
   if (item.type !== "user_message" || item.textOmitted || !isOrdinaryUserPrompt(item)) return null;
   const sent = sentMessageContext(item);
   const records = questionRecords(sent.records);
@@ -150,7 +168,9 @@ export function selectChatReplay(input: ChatReplayInput): ChatReplaySelection {
   const before = input.items.filter((item) => {
     // Imported items have no run and precede every run.
     const ordinal = item.runId === null ? 0 : ordinalByRunId.get(item.runId);
-    return ordinal !== undefined && ordinal < input.beforeRunOrdinal;
+    return (
+      ordinal !== undefined && ordinal >= input.fromRunOrdinal && ordinal < input.beforeRunOrdinal
+    );
   });
   const candidates = before.flatMap((item) => {
     const candidate = chatCandidate(item, input.receivingEnvironmentId);

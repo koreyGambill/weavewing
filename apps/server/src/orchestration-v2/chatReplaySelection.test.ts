@@ -131,10 +131,12 @@ const select = (
   budgetTokens: number,
   priority: ChatReplayPriority,
   beforeRunOrdinal = 99,
+  fromRunOrdinal = 0,
 ) =>
   selectChatReplay({
     items,
     runs: runsThrough(98),
+    fromRunOrdinal,
     beforeRunOrdinal,
     receivingEnvironmentId: null,
     context,
@@ -327,4 +329,32 @@ it("excludes forwarded messages without origin and partial replies", () => {
     user(3, 0, "My correction"),
   ];
   assert.deepStrictEqual(texts(select(items, 2_000, "user_first")), ["user: My correction"]);
+});
+
+it("replays only assistant replies that completed", () => {
+  const items = [
+    user(1, 0, "Ship the fix."),
+    assistant(1, 1, "INTERRUPTED", { status: "interrupted" }),
+    assistant(1, 2, "FAILED", { status: "failed" }),
+    assistant(1, 3, "CANCELLED", { status: "cancelled" }),
+    assistant(1, 4, "RUNNING", { status: "running" }),
+    assistant(1, 5, "Shipped."),
+  ];
+  assert.deepStrictEqual(texts(select(items, 2_000, "chronological")), [
+    "user: Ship the fix.",
+    "assistant: Shipped.",
+  ]);
+});
+
+it("leaves out chat before the conversation's boundary, imported chat included", () => {
+  const imported = { ...user(0, 0, "IMPORTED"), runId: null };
+  const items = [imported, user(1, 0, "BEFORE-CLEAR"), user(3, 0, "After the clear.")];
+  assert.deepStrictEqual(texts(select(items, 2_000, "chronological", 99, 3)), [
+    "user: After the clear.",
+  ]);
+  assert.deepStrictEqual(texts(select(items, 2_000, "chronological")), [
+    "user: IMPORTED",
+    "user: BEFORE-CLEAR",
+    "user: After the clear.",
+  ]);
 });

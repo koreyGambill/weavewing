@@ -525,7 +525,13 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
       inject === undefined ? "inline" : "native",
     );
     if (plan.type === "skip") {
-      return { context: "", delivered: Effect.void, unsent: Effect.void, deferred: plan.deferred };
+      return {
+        context: "",
+        injected: false,
+        delivered: Effect.void,
+        unsent: Effect.void,
+        deferred: plan.deferred,
+      };
     }
     const {
       nativeThreadId,
@@ -539,6 +545,7 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
     const fail = input.deferInline
       ? Effect.succeed({
           context: "",
+          injected: false,
           delivered: Effect.void,
           unsent: Effect.void,
           deferred: true,
@@ -613,13 +620,25 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
       if (yield* inject(history)) {
         yield* persist("injected", selected);
         yield* reportDelivered(selected);
-        return { context: "", delivered: Effect.void, unsent: Effect.void, deferred: false };
+        return {
+          context: "",
+          injected: true,
+          delivered: Effect.void,
+          unsent: Effect.void,
+          deferred: false,
+        };
       }
       // Only a definitive refusal makes it safe to clear the native attempt before re-planning.
       yield* unsent;
     }
     if (input.deferInline) {
-      return { context: "", delivered: Effect.void, unsent: Effect.void, deferred: true };
+      return {
+        context: "",
+        injected: false,
+        delivered: Effect.void,
+        unsent: Effect.void,
+        deferred: true,
+      };
     }
     const selected = plan.select("inline");
     if (selected === undefined) return yield* fail;
@@ -631,6 +650,7 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
     yield* persist("pending", selected);
     return {
       context,
+      injected: false,
       delivered: persist("inline", selected).pipe(Effect.andThen(reportDelivered(selected))),
       unsent,
       deferred: false,

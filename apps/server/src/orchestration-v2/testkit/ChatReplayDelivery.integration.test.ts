@@ -43,9 +43,13 @@ const REPLIES = {
   2: "Done: Tickets lives in Work only.",
 };
 
-const runSequence = (chatReplayTokens: ChatReplayTokens | null) =>
+const runSequence = (
+  chatReplayTokens: ChatReplayTokens | null,
+  sequence: ReadonlyArray<Step> = SEQUENCE,
+  name = `${chatReplayTokens ?? "off"}`,
+) =>
   Effect.gen(function* () {
-    const cwd = yield* checkpointWorkspace(`chat-replay-${chatReplayTokens ?? "off"}`);
+    const cwd = yield* checkpointWorkspace(`chat-replay-${name}`);
     const capturedTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
     const nativeThreadGeneration = yield* Ref.make(0);
     const layerRegistry = ProviderAdapterRegistry.layerFromAdapters([
@@ -78,7 +82,7 @@ const runSequence = (chatReplayTokens: ChatReplayTokens | null) =>
         worktreePath: cwd,
       });
       let ordinal = 0;
-      for (const step of SEQUENCE) {
+      for (const step of sequence) {
         yield* TestClock.adjust("1 second");
         if (step.kind === "compact") {
           const run = (yield* orchestrator.getThreadProjection(threadId)).runs.at(-1)!;
@@ -136,7 +140,7 @@ const runSequence = (chatReplayTokens: ChatReplayTokens | null) =>
       Effect.provide(
         ProviderReplayHarness.layerWithRegistry(
           {
-            name: `chat-replay-${chatReplayTokens ?? "off"}`,
+            name: `chat-replay-${name}`,
             runtimePolicyOverride: {
               cwd,
               approvalPolicy: "never",
@@ -179,5 +183,21 @@ it.effect("replays the chat before a compaction once, on the next prompt the use
     // The current prompt follows the block and is not part of it.
     assert.notInclude(block, userTexts[2]!);
     assert.isTrue(replayed.endsWith(userTexts[2]!));
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect("keeps the replay for the next prompt after a /goal show control turn", () =>
+  Effect.gen(function* () {
+    const sequence: ReadonlyArray<Step> = [
+      ...SEQUENCE.slice(0, 3),
+      { kind: "send", text: "/goal show" },
+      ...SEQUENCE.slice(3),
+    ];
+    const turns = yield* runSequence(5_000, sequence, "goal-show");
+    assert.lengthOf(turns, 5);
+    assert.equal(turns[2], "/goal show");
+    assert.include(turns[3]!, "<weave_chat_replay>");
+    assert.include(turns[3]!, REPLIES[2]);
+    assert.notInclude(turns[4]!, "<weave_chat_replay>");
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
