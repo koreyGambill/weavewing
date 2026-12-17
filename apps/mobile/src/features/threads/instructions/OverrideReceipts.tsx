@@ -2,6 +2,7 @@ import { useAtomSet, useAtomValue } from "@effect/atom-react";
 import { scopedThreadKey, scopeThreadRef } from "@weave/client-runtime/environment";
 import {
   dismissedThrough,
+  moreInHistoryLabel,
   overrideReceipts,
   rememberDismissal,
   type OverrideReceipt,
@@ -202,18 +203,18 @@ export function ThreadOverrideReceipts(props: { readonly threadRef: ScopedThread
   const receipts =
     query.data === null || seenThrough === null
       ? []
-      : overrideReceipts(
-          query.data.items,
-          threadId,
-          query.successResult?.timestamp ?? 0,
-          seenThrough,
-        );
+      : overrideReceipts(query.data.items, threadId, query.dataUpdatedAt, seenThrough);
   return (
     <>
       {receipts.length === 0 || query.data === null ? null : (
         <ReceiptsBlock
           receipts={receipts}
-          more={Math.max(0, receipts.length - COMPOSER_LIMIT) + (query.data.next === null ? 0 : 1)}
+          more={moreInHistoryLabel(
+            receipts.length,
+            COMPOSER_LIMIT,
+            query.data.next,
+            seenThrough ?? 0,
+          )}
           threadRef={props.threadRef}
           undo={undo}
           onHistory={() => setShowHistory(true)}
@@ -244,7 +245,7 @@ export function ThreadOverrideReceipts(props: { readonly threadRef: ScopedThread
 
 function ReceiptsBlock(props: {
   readonly receipts: ReadonlyArray<OverrideReceipt>;
-  readonly more: number;
+  readonly more: string | null;
   readonly threadRef: ScopedThreadRef;
   readonly undo: ReceiptUndo;
   readonly onHistory: () => void;
@@ -286,16 +287,16 @@ function ReceiptsBlock(props: {
           undo={props.undo}
         />
       ))}
-      {more > 0 ? (
+      {more === null ? null : (
         <View className="items-start">
           <Button
-            label={more === 1 ? "1 more in History" : "More in History"}
+            label={more}
             size="compact"
             tone="text"
             onPress={props.onHistory}
           />
         </View>
-      ) : null}
+      )}
     </View>
   );
 }
@@ -328,13 +329,16 @@ export function OverrideActivityHistory(props: {
   readonly onChanged: () => void;
 }) {
   const { environmentId, threadId } = props.threadRef;
+  const canRead = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
   const [cursors, setCursors] = useState<readonly number[]>([]);
   const before = cursors.at(-1);
   const query = useEnvironmentQuery(
-    threadRecordActivity({
-      environmentId,
-      input: { threadId, ...(before === undefined ? {} : { before }) },
-    }),
+    canRead
+      ? threadRecordActivity({
+          environmentId,
+          input: { threadId, ...(before === undefined ? {} : { before }) },
+        })
+      : null,
   );
   const undo = useReceiptUndo(props.threadRef, () => {
     query.refresh();
@@ -343,7 +347,7 @@ export function OverrideActivityHistory(props: {
   const receipts =
     query.data === null
       ? []
-      : overrideReceipts(query.data.items, threadId, query.successResult?.timestamp ?? 0);
+      : overrideReceipts(query.data.items, threadId, query.dataUpdatedAt);
   const next = query.data?.next ?? null;
   return (
     <View accessibilityLabel="Agent override changes" className="gap-1">
@@ -353,7 +357,11 @@ export function OverrideActivityHistory(props: {
       >
         Agent override changes
       </Text>
-      {query.error !== null ? (
+      {!canRead ? (
+        <Text className="px-1 font-sans text-sm text-foreground-secondary">
+          This connection cannot read override changes.
+        </Text>
+      ) : query.error !== null ? (
         <Text selectable className="px-1 text-sm text-danger-foreground">
           {`Could not load override changes. ${query.error}`}
         </Text>
@@ -375,7 +383,7 @@ export function OverrideActivityHistory(props: {
           ))}
         </View>
       )}
-      {cursors.length > 0 || next !== null ? (
+      {canRead && (cursors.length > 0 || next !== null) ? (
         <View className="flex-row flex-wrap gap-2">
           {cursors.length > 0 ? (
             <Button

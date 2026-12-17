@@ -614,6 +614,16 @@ const revalidateOnMount =
 export const selectEnvironmentQueryData = <A, E>(result: AsyncResult.AsyncResult<A, E>): A | null =>
   AsyncResult.getOrElse(result, () => null);
 
+/**
+ * When the data a query result holds was read: the success it shows, also while a refresh is
+ * pending, or the last success a failure keeps. Zero before any data arrives.
+ */
+export function queryUpdatedAt(result: AsyncResult.AsyncResult<unknown, unknown>): number {
+  if (result._tag === "Success") return result.timestamp;
+  if (result._tag === "Failure") return Option.getOrNull(result.previousSuccess)?.timestamp ?? 0;
+  return 0;
+}
+
 type EnvironmentConnection = readonly [
   SupervisorConnectionState,
   Option.Option<RpcSession.RpcSession>,

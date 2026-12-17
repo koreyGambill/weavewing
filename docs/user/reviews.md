@@ -145,22 +145,17 @@ edit, discard or reject, and **Show history** for ones replaced, withdrawn,
 discarded or expired; an override ended early shows there as withdrawn.
 Neither the composer row nor **Waiting on you** counts them.
 
-When an agent applies, changes or ends an override that reaches the thread, or
-one in another thread, an **Overrides** block above the composer says so:
-**Agent applied override**, **Agent updated override** or **Agent deleted
-override**, with the agent's reason, which thread's agent did it, the thread that
-holds the override when it is not this one, its scope and end, and each changed
-field before and after. A lead's change to a worker shows in both: the lead reads
-**This thread's agent** with the worker's title, and the worker names the lead.
-An override kept to one other thread reads **Only** and that thread's title; an
-environment-wide one reads **All projects in this environment**. **Undo** acts
-on the thread that holds the override and reverses one change while nothing has
-changed it since and it has not ended; otherwise the block says why it can't.
-The block asks nothing of you and adds to no count. A thread you are not using
-picks up another thread's change when that thread's turn ends. Dismiss the block
-to hide those changes on that device, including after a restart. Every change
-stays under **History**, on the block or in **Context → Overrides**, or under
-**Show history** in the mobile **Overrides**.
+When an agent applies, changes or ends an override, the **Overrides** block
+above the composer shows who made the change, which threads it affects, why
+and when it expires. You can compare the old and new values.
+If a lead changes a worker's override, both threads show the change. An idle
+thread receives the update when the other agent finishes its turn.
+
+**Undo** reverses the change in the thread that holds the override. It can
+restore an override that an agent ended early. If someone has since changed
+the override or its end date has passed, the block explains why Undo is
+unavailable. These notices require no response. Dismiss them on this device
+or open **History** to see earlier changes, including dismissed ones.
 
 **Marks** lists personal to-dos you flagged in the conversation. Select one to jump
 to its passage, mark it **Done**, or choose **Snooze** to hide it until a time you

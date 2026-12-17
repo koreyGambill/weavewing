@@ -2,6 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@weave/client-runtime/environment";
 import {
   dismissedThrough,
+  moreInHistoryLabel,
   overrideReceipts,
   type OverrideReceipt,
   type OverrideReceiptThread,
@@ -237,7 +238,7 @@ export function ComposerOverrideReceipts({ threadRef }: { readonly threadRef: Sc
   const receipts = overrideReceipts(query.data.items, threadId, query.dataUpdatedAt, seenThrough);
   if (receipts.length === 0) return null;
   const shown = receipts.slice(0, COMPOSER_LIMIT);
-  const more = receipts.length - shown.length + (query.data.next === null ? 0 : 1);
+  const more = moreInHistoryLabel(receipts.length, COMPOSER_LIMIT, query.data.next, seenThrough);
   return (
     <ComposerBanner.Root
       role="region"
@@ -280,11 +281,11 @@ export function ComposerOverrideReceipts({ threadRef }: { readonly threadRef: Sc
             />
           ))}
         </ul>
-        {more > 0 ? (
+        {more === null ? null : (
           <Button size="xs" variant="ghost" onClick={() => openOverrideHistory(threadRef)}>
-            {more === 1 ? "1 more in History" : "More in History"}
+            {more}
           </Button>
-        ) : null}
+        )}
       </ComposerBanner.Children>
     </ComposerBanner.Root>
   );

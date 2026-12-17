@@ -1,5 +1,6 @@
 import {
   decisionScopeLabel,
+  type EnvironmentId,
   type ThreadId,
   type ThreadRecordDraft,
   type ThreadRecordEntry,
@@ -8,6 +9,7 @@ import {
   type ThreadRecordRetireInput,
   type ThreadRecordReviseInput,
 } from "@weave/contracts";
+import { Atom, type AtomRegistry } from "effect/reactivity";
 
 import { latestRunCompletedAt } from "./state/models.ts";
 
@@ -201,6 +203,40 @@ export function overrideReceipts(
     const receipt = overrideReceipt(item, threadId, nowMs);
     return receipt === null ? [] : [receipt];
   });
+}
+
+/**
+ * What the block above the composer says of the receipts beyond the `limit` it lists: the exact
+ * count when the first page holds every unseen change, or "More in History" while an older page,
+ * which starts below `next`, may still hold one newer than `seenThrough`. Null when it leaves
+ * nothing out.
+ */
+export function moreInHistoryLabel(
+  receipts: number,
+  limit: number,
+  next: number | null,
+  seenThrough = 0,
+): string | null {
+  if (next !== null && next - 1 > seenThrough) return "More in History";
+  const hidden = receipts - limit;
+  if (hidden <= 0) return null;
+  return hidden === 1 ? "1 more in History" : `${hidden} more in History`;
+}
+
+/**
+ * Counts this client's thread record writes in an environment. History pages older than the first
+ * refresh on it rather than on every run, because only such a write changes what they can undo.
+ */
+export const threadRecordWrites = Atom.family((environmentId: EnvironmentId) =>
+  Atom.make(0).pipe(Atom.keepAlive, Atom.withLabel(`thread-record:writes:${environmentId}`)),
+);
+
+/** Marks a thread record write in `environmentId`, so open older History pages read again. */
+export function noteThreadRecordWrite(
+  registry: AtomRegistry.AtomRegistry,
+  environmentId: EnvironmentId,
+): void {
+  registry.update(threadRecordWrites(environmentId), (count) => count + 1);
 }
 
 // Enough threads for everyday use; the oldest dismissal drops first, and its receipts return once.

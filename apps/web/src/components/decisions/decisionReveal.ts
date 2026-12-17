@@ -52,6 +52,7 @@ function showDecisionsPanel(threadRef: ScopedThreadRef) {
  */
 export function openDecisionInPanel(threadRef: ScopedThreadRef, id: DecisionId) {
   clearRecordEntryFocusRequest(threadRef);
+  clearOverrideHistoryRequest(threadRef);
   focusDecision(threadRef, id);
   showDecisionsPanel(threadRef);
 }
@@ -63,6 +64,7 @@ export function openDecisionInPanel(threadRef: ScopedThreadRef, id: DecisionId) 
 export function openRecordEntryInPanel(threadRef: ScopedThreadRef, entryId: string) {
   const key = scopedThreadKey(threadRef);
   clearDecisionFocusRequest(threadRef);
+  clearOverrideHistoryRequest(threadRef);
   useDecisionFocusStore.setState(({ entries }) => ({ entries: { ...entries, [key]: entryId } }));
   showDecisionsPanel(threadRef);
 }
@@ -91,9 +93,14 @@ function clearEntryRequest(key: string) {
   });
 }
 
-/** Opens Context's Overrides on the thread's History, where agents' override changes are listed. */
+/**
+ * Opens Context's Overrides on the thread's History, where agents' override changes are listed. It
+ * replaces any decision or entry the panel was asked to show and has not shown yet.
+ */
 export function openOverrideHistory(threadRef: ScopedThreadRef) {
   const key = scopedThreadKey(threadRef);
+  clearDecisionFocusRequest(threadRef);
+  clearRecordEntryFocusRequest(threadRef);
   useDecisionFocusStore.setState(({ history }) => ({ history: new Set([...history, key]) }));
   openThreadInstructions(threadRef);
 }
@@ -117,6 +124,7 @@ export function clearOverrideHistoryRequest(threadRef: ScopedThreadRef) {
 /** Opens Instructions on what awaits the user, even when the panel is already showing History. */
 export function openPendingDecisions(thread: ScopedThreadRef, arriving = false) {
   clearRecordEntryFocusRequest(thread);
+  clearOverrideHistoryRequest(thread);
   focusDecision(thread, null);
   openThreadInstructions(thread, arriving);
 }
