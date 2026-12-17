@@ -138,8 +138,10 @@ your draft answer or discussion in the composer. **Answers** lists replies ready
 read. **Tasks** lists checklist items assigned to you. Marking one **Done** starts
 no turn. Proposed instructions and decisions wait under **Proposed** in the
 thread's **Context → Overrides** instead. On mobile, open the thread's menu,
-choose **Thread details**, then **Overrides**. It lists the thread's
-**Overrides**, each with **End now**, then any **Permanent guidance** from before
+choose **Thread details**, then **Overrides**. **Add override** there works as
+on desktop, including **Send to affected threads immediately**, with a week, a month or
+three months as its end. It lists
+the thread's **Overrides**, each with **End now**, then any **Permanent guidance** from before
 overrides with **Edit** and **Withdraw**, then **Proposed** items to confirm,
 edit, discard or reject, and **Show history** for ones replaced, withdrawn,
 discarded or expired; an override ended early shows there as withdrawn.

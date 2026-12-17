@@ -59,6 +59,7 @@ import {
 } from "./RecordEntryRows";
 import { OverrideActivityHistory } from "../threadRecord/OverrideReceipts";
 import { useThreadRecordTab } from "../threadRecord/ThreadRecordTab";
+import { threadRecordAdd } from "../threadRecord/threadRecordState";
 import {
   clearDecisionFocusRequest,
   clearOverrideHistoryRequest,
@@ -70,7 +71,6 @@ import {
 } from "./decisionReveal";
 import {
   decisionsHistory,
-  decisionsAuthor,
   decisionsHistoryPage,
   decisionsList,
   decisionsOverview,
@@ -141,7 +141,7 @@ export function DecisionsView({
   const canRead = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
   const canWithdraw = useAtomValue(decisionsWithdraw.permissionAtom(environmentId));
   const canRestore = useAtomValue(decisionsRestore.permissionAtom(environmentId));
-  const canAuthor = useAtomValue(decisionsAuthor.permissionAtom(environmentId));
+  const canAuthor = useAtomValue(threadRecordAdd.permissionAtom(environmentId));
   const canRescope = useAtomValue(decisionsRescope.permissionAtom(environmentId));
   const canEdit = useAtomValue(decisionsCorrect.permissionAtom(environmentId));
   const withdraw = useAtomCommand(decisionsWithdraw);
@@ -400,7 +400,7 @@ export function DecisionsView({
             <HelpButton
               help={
                 canAuthor
-                  ? "Make a temporary exception with a scope and an end date. It applies once added and stops on its own."
+                  ? "Make a temporary exception with a scope and an end date. It applies from each thread’s next turn, or at once to running agents if you choose, and stops on its own."
                   : READ_ONLY_HELP
               }
               variant="ghost-muted"
@@ -488,12 +488,18 @@ export function DecisionsView({
                     <AddOverrideForm
                       threadRef={threadRef}
                       scopes={overview.scopes}
-                      onAdded={(decision) => {
-                        setAdding(false);
-                        settled(`${decision.id} added`);
+                      onAdded={(entry, reported) => {
+                        refreshRecord();
+                        if (!reported)
+                          toastManager.add(
+                            stackedThreadToast({
+                              type: "success",
+                              title: `Added ${withoutInvisibleCharacters(entry.label)}`,
+                            }),
+                          );
                       }}
                       onReachChanged={query.refresh}
-                      onCancel={() => setAdding(false)}
+                      onClose={() => setAdding(false)}
                     />
                   ) : null}
                   {overview.record !== undefined || recordDrafts === 0 ? null : (

@@ -125,6 +125,13 @@ The thread's views open in the side panel on the right:
   an unsaved edit stays while you switch tabs. **Overrides** lists the rare,
   temporary exceptions that apply to the thread, each with its scope and end
   date. **Add override** makes one with an end; **End now** stops one early.
+  Choose what it covers, where it applies and when it ends. For a project or
+  the whole environment, confirm the number of threads it reaches. Each agent
+  receives the override on its next turn. Select **Send to affected threads
+  immediately** to also notify agents during their current turn without
+  interrupting them. The form reports the outcome for each running thread.
+  An older server may save the override for this thread only and skip immediate
+  delivery. The form tells you if that happens.
   An agent can apply, change or end a temporary override without asking you
   first, in its own thread or another thread it can manage. To reach a whole
   project or all projects in the environment, the agent needs permission to

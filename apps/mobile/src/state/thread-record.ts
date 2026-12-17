@@ -66,3 +66,9 @@ export const threadRecordActivity = createEnvironmentRpcQueryAtomFamily(connecti
       : threadRecordWrites(environmentId),
   refreshTriggerWindowMs: overrideActivityRefreshWindowMs,
 });
+
+export const threadRecordAdd = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "mobile:thread-record:add",
+  tag: WS_METHODS.threadRecordAdd,
+  onSuccess: noteWrite,
+});

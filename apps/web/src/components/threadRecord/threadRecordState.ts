@@ -84,3 +84,9 @@ export const threadRecordRestore = createEnvironmentRpcCommand(connectionAtomRun
   tag: WS_METHODS.threadRecordRestore,
   onSuccess: refreshRecord,
 });
+
+export const threadRecordAdd = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "Add override",
+  tag: WS_METHODS.threadRecordAdd,
+  onSuccess: refreshRecord,
+});

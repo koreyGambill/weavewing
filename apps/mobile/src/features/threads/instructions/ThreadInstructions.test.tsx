@@ -64,6 +64,7 @@ vi.mock("../../../state/decisions", () => ({
   decisionsOverview: () => "overview",
 }));
 vi.mock("../../../state/thread-record", () => ({
+  threadRecordAdd: { permissionAtom: () => null, name: "add" },
   threadRecordRead: ({ input }: { input: { view: string; after?: number } }) =>
     `history:${input.view}${!input.after ? "" : ":" + input.after}`,
   threadRecordRevise: { permissionAtom: () => null, name: "revise" },
@@ -110,6 +111,13 @@ vi.mock("../decisions/DecisionCard", () => ({
   ),
 }));
 
+vi.mock("./AddOverrideCard", () => ({
+  AddOverrideCard: ({ onClose }: { onClose: () => void }) => (
+    <button type="button" onClick={onClose}>
+      Close add form
+    </button>
+  ),
+}));
 vi.mock("./OverrideReceipts", () => ({
   OverrideActivityHistory: () => <p>Agent override changes</p>,
 }));
@@ -450,4 +458,16 @@ describe("live updates", () => {
       await unmount();
     }
   });
+});
+
+it("opens the Add override form from Overrides and closes it again", async () => {
+  harness.overview = overviewWith([], {});
+  harness.decisions = { decisions: [] };
+  const { container, unmount } = await render();
+  await act(async () => button(container, "Add override")!.click());
+  expect(button(container, "Add override")!.disabled).toBe(true);
+  await act(async () => button(container, "Close add form")!.click());
+  expect(button(container, "Close add form")).toBeUndefined();
+  expect(button(container, "Add override")!.disabled).toBe(false);
+  await unmount();
 });
