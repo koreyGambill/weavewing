@@ -37,7 +37,7 @@ import {
 import {
   clampQuickLookHeight,
   QUICK_LOOK_MIN_HEIGHT,
-  quickLookContentMaxHeight,
+  quickLookContentHeight,
   quickLookExpandedHeight,
   quickLookHeightBounds,
   quickLookHeightForKey,
@@ -206,21 +206,27 @@ export function ComposerLocalArea({
   // A stored height applies within today's bounds; the stored preference itself is left as it is,
   // so a taller pane gives the height back.
   const contentHeight =
-    layout === null ? null : quickLookContentMaxHeight(height, layout.chatHeight, layout.bounds);
+    layout === null ? null : quickLookContentHeight(height, layout.chatHeight, layout.bounds);
+  // Tabs hold one height, so switching between a short and a long tab never moves the header, the
+  // tabs or the draft; a quick look without tabs fits its content up to that height.
+  const fixedHeight = height !== null || tabs !== undefined;
   const body = (
     <div
       ref={bodyRef}
       data-composer-quick-look-body
       className={cn(
         "min-h-0 overflow-y-auto overscroll-contain",
-        expanded ? "flex-1" : contentHeight === null && "max-h-[min(24rem,40dvh)]",
+        expanded
+          ? "flex-1"
+          : contentHeight === null &&
+              (fixedHeight ? "h-[min(24rem,40dvh)]" : "max-h-[min(24rem,40dvh)]"),
       )}
       style={
         expanded || contentHeight === null
           ? undefined
-          : height === null
-            ? { maxHeight: contentHeight }
-            : { height: contentHeight }
+          : fixedHeight
+            ? { height: contentHeight }
+            : { maxHeight: contentHeight }
       }
     >
       {tabs ? <Tabs.Panel value={tabs.value}>{children}</Tabs.Panel> : children}
