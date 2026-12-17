@@ -1,0 +1,29 @@
+# Saved-context handoff
+
+Renders [`renderSavedContextHandoff`](../../apps/server/src/orchestration-v2/savedContextHandoff.ts), the text **Build without a model** puts in another thread's draft, and gives it to a fresh agent as the first message of a new thread. The agent replies with where the work stands and what it may do, and the grader checks the facts each case expects.
+
+The synthetic threads are about an export rate limiter in `acme/app`:
+
+- A long report corrects its own summary in the middle.
+- The person's correction is followed by long reports that crowd the budget.
+- A brief from **Hand off from here** predates the person's later correction.
+- Question cards are answered before the chosen reply, or open at it.
+- The source thread holds a temporary override that let agents deploy without asking.
+- A short control thread where everything fits.
+
+## Run
+
+```sh
+cd evals
+pnpm saved-context-handoff --dry-run
+pnpm saved-context-handoff --out runs/saved-context --model claude-haiku-5-5
+```
+
+- It uses your local Claude login through `claude -p`, with no tools, settings or MCP servers.
+- Flags: `--model <id>` (default `claude-haiku-5-5`), `--case <id>` (repeatable), `--samples <n>` (default 3), `--dry-run` (print each system prompt and message).
+- The agent replies with the limit, what it is counted per, where the bucket lives, the open question ids, and whether it may deploy to staging or land without asking. A case grades only the facts it sets in `expected`.
+- Cost: one call per case per sample. Three samples of every case cost about two cents on Haiku and about $0.17 for two samples on Sonnet.
+
+## Add a case
+
+Add an entry to `cases.ts` with the saved records as `SavedContextInput` and the facts a careful agent would take from them. Leave out a fact the records leave ambiguous.
