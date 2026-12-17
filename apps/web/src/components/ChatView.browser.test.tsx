@@ -2731,7 +2731,7 @@ it("builds a handoff without a model only when asked, and never falls back to on
   await router.load();
   await using _app = await render(<AppRoot router={router} />, { router: false });
   await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
-  await page.getByRole("button", { name: "Hand off, fork, or side chat" }).click();
+  await page.getByRole("button", { name: "Hand off, fork, side chat, or location" }).click();
   await page.getByRole("menuitem", { name: "Hand off", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Hand off summary" });
   await expect
