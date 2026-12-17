@@ -230,9 +230,9 @@ export const make = Effect.gen(function* () {
     target: ConnectionTarget,
   ) {
     const profile: Option.Option<ConnectionProfile> =
-      target._tag === "BearerConnectionTarget" || target._tag === "SshConnectionTarget"
-        ? yield* profiles.get(target.connectionId)
-        : Option.none();
+      target._tag === "PrimaryConnectionTarget"
+        ? Option.none()
+        : yield* profiles.get(target.connectionId);
     return { target, profile } satisfies ConnectionRoute;
   });
   const persistedRoutesByEnvironment = new Map<EnvironmentId, Array<ConnectionTarget>>();
