@@ -14,6 +14,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as Statement from "effect/sql/Statement";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as Decisions from "../decisions/Decisions.ts";
@@ -1449,6 +1450,60 @@ it.effect("lists agent override changes where they reach, with safe undo through
     // Clients built before override changes still decode the entries.
     const older = yield* decodeOlderEntries(JSON.stringify(page.items.map(({ entry }) => entry)));
     expect(older).toHaveLength(4);
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("pages override history past ordinary revisions through the override index", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const record = yield* ThreadRecord.ThreadRecord;
+    const lead = yield* createThread("activity-index-lead");
+    const until = yield* later;
+    let latest = yield* record.applyOverride(
+      { threadId: lead, override: override(until), reason: "Batch" },
+      lead,
+      Effect.void,
+    );
+    for (let step = 1; step <= 25; step++) {
+      yield* record.add({ threadId: lead, entry: { ...draft, label: `Idea ${step}` } }, "agent");
+      latest = yield* record.updateOverride(
+        {
+          threadId: lead,
+          id: latest.id,
+          expectedRevision: latest.revision,
+          override: { ...override(until), text: `Step ${step}.` },
+          reason: `Step ${step}`,
+        },
+        lead,
+        Effect.void,
+      );
+    }
+
+    const statements: Array<readonly [string, ReadonlyArray<unknown>]> = [];
+    const capture: Statement.Transformer = (statement) => {
+      const compiled = statement.compile();
+      if (compiled[0].includes("ORDER BY changed.sequence DESC")) statements.push(compiled);
+      return Effect.succeed(statement);
+    };
+    const first = yield* record
+      .activity({ threadId: lead })
+      .pipe(Effect.provideService(Statement.CurrentTransformer, capture));
+    const rest = yield* record
+      .activity({ threadId: lead, before: first.next! })
+      .pipe(Effect.provideService(Statement.CurrentTransformer, capture));
+    expect(first.items).toHaveLength(24);
+    expect(rest.next).toBeNull();
+    expect(
+      [...first.items, ...rest.items].map(({ entry }) => entry.overrideChange?.reason),
+    ).toEqual([...Array.from({ length: 25 }, (_, index) => `Step ${25 - index}`), "Batch"]);
+
+    expect(statements).toHaveLength(2);
+    for (const [query, params] of statements) {
+      const plan = yield* sql.unsafe<{ detail: string }>(`EXPLAIN QUERY PLAN ${query}`, params);
+      expect(plan.map(({ detail }) => detail)).toContain(
+        "SEARCH changed USING INDEX thread_record_override_activity_idx (sequence<?)",
+      );
+    }
   }).pipe(Effect.provide(layer)),
 );
 
