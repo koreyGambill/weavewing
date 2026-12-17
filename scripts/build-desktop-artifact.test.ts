@@ -806,7 +806,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
       assert.isNotEmpty(prompts);
       for (const [key, prompt] of prompts) {
         assert.include(prompt, "Weavewing", key);
-        assert.notInclude(prompt, "Weavewing", key);
+        assert.notInclude(prompt, "T3 Code", key);
       }
     }),
   );
@@ -1994,7 +1994,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
   it("parses Windows bsdtar member listings with CRLF line endings", () => {
     assert.deepStrictEqual(
       parseWslRuntimeArchiveMembers(
-        "./weave-1.2.3-linux-x64/weave\r\nt3-1.2.3-linux-x64/client/\r\n",
+        "./weave-1.2.3-linux-x64/weave\r\nweave-1.2.3-linux-x64/client/\r\n",
       ),
       ["weave-1.2.3-linux-x64/weave", "weave-1.2.3-linux-x64/client"],
     );
