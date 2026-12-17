@@ -10,7 +10,13 @@ import {
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { observeResize } from "../lib/observeResize";
 import { cn } from "../lib/utils";
-import { NESTED_TAB_CLASS, NESTED_TAB_COUNT_CLASS, NESTED_TAB_LIST_CLASS } from "../views/viewTabs";
+import {
+  NESTED_TAB_CLASS,
+  NESTED_TAB_COUNT_CLASS,
+  NESTED_TAB_LIST_CLASS,
+  VIEW_TAB_CLASS,
+  VIEW_TAB_LIST_CLASS,
+} from "../views/viewTabs";
 import { CheckedLabel } from "./ToolFilterMenuTrigger";
 import { Menu, MenuPopup, MenuRadioGroup, MenuRadioItem, MenuTrigger } from "./ui/menu";
 import { create } from "zustand";
@@ -119,21 +125,35 @@ export function SideToolTabs({
   tabs,
   value,
   onChange,
+  primary = false,
 }: {
   label: string;
   tabs: ReadonlyArray<{ value: string; label: string; count?: number }>;
   value: string;
   onChange: (value: string) => void;
+  /**
+   * Draws the tabs as a view's primary tab card, for a row of their own above the strip. The card
+   * wraps rather than collapsing, so the selector takes over only below the narrowest side area.
+   */
+  primary?: boolean;
 }) {
   const selected = tabs.find((tab) => tab.value === value);
   return (
     <>
       <Tabs.List
         aria-label={label}
-        className={cn(NESTED_TAB_LIST_CLASS, "hidden shrink-0 @min-[500px]/side-tool:flex")}
+        className={
+          primary
+            ? cn(VIEW_TAB_LIST_CLASS, "hidden @min-[280px]/side-tool:flex")
+            : cn(NESTED_TAB_LIST_CLASS, "hidden shrink-0 @min-[500px]/side-tool:flex")
+        }
       >
         {tabs.map((tab) => (
-          <Tabs.Tab key={tab.value} value={tab.value} className={NESTED_TAB_CLASS}>
+          <Tabs.Tab
+            key={tab.value}
+            value={tab.value}
+            className={primary ? VIEW_TAB_CLASS : NESTED_TAB_CLASS}
+          >
             {tab.label}
             {tab.count === undefined ? null : (
               <span className={NESTED_TAB_COUNT_CLASS}>{tab.count}</span>
@@ -141,7 +161,12 @@ export function SideToolTabs({
           </Tabs.Tab>
         ))}
       </Tabs.List>
-      <div className="mr-auto min-w-0 @min-[500px]/side-tool:hidden">
+      <div
+        className={cn(
+          "mr-auto min-w-0",
+          primary ? "@min-[280px]/side-tool:hidden" : "@min-[500px]/side-tool:hidden",
+        )}
+      >
         <Menu>
           <MenuTrigger
             render={

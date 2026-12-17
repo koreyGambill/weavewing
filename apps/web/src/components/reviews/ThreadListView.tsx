@@ -1,3 +1,4 @@
+import { Tabs } from "@base-ui/react/tabs";
 import { minuteTickMs } from "@weave/client-runtime/clock";
 import { AnswersSection } from "../answers/AnswersSection";
 import { ViewSection, ViewSectionGroup } from "../../views/ViewSection";
@@ -73,6 +74,7 @@ import { FollowUpSection, useThreadFollowUpList } from "./FollowUps";
 import { shownThreadMarks } from "./bookmarks.logic";
 import { useConnectedEnvironmentIds, useEnvironments } from "../../state/environments";
 import { ToggleGroup, ToggleGroupItem as GroupToggle } from "../ui/toggle-group";
+import { VIEW_TAB_CLASS, VIEW_TAB_LIST_CLASS } from "../../views/viewTabs";
 import {
   todoIndentMove,
   todoTabUpdate,
@@ -859,7 +861,7 @@ export function ThreadListSummary({ threadRef }: { threadRef: ScopedThreadRef })
   );
 }
 
-/** Todos with a Thread | All switch; All lists the environment's open follow-ups. */
+/** Todos with Thread and All scope tabs; All lists the environment's open follow-ups. */
 export function ThreadTodosView({ threadRef }: { threadRef: ScopedThreadRef }) {
   const scope = useThreadContextSidebarStore((state) => state.todoScope);
   const waitingCardsEnabled = useAtomValue(waitingCardsEnvironmentIdsAtom).includes(
@@ -870,33 +872,37 @@ export function ThreadTodosView({ threadRef }: { threadRef: ScopedThreadRef }) {
   const environmentLabel = presentationById.get(threadRef.environmentId)?.entry.target.label;
   return (
     <ViewSectionGroup order={["checklist:answers"]}>
-      <div
+      <Tabs.Root
         data-todos-view
+        value={scope}
+        onValueChange={(next) => {
+          if (next === "thread" || next === "all")
+            useThreadContextSidebarStore.getState().setTodoScope(next);
+        }}
         className="@container mx-auto w-full max-w-4xl space-y-2 px-2.5 py-2.5 text-xs"
       >
-        <ToggleGroup
-          aria-label="Checklist scope"
-          size="segmented-compact"
-          className="w-full *:flex-1"
-          value={[scope]}
-          onValueChange={(value) => {
-            const next = value[0];
-            if (next === "thread" || next === "all")
-              useThreadContextSidebarStore.getState().setTodoScope(next);
-          }}
+        <Tabs.List aria-label="Checklist scope" className={VIEW_TAB_LIST_CLASS}>
+          <Tabs.Tab value="thread" className={VIEW_TAB_CLASS}>
+            Thread
+          </Tabs.Tab>
+          <Tabs.Tab value="all" className={VIEW_TAB_CLASS}>
+            All
+          </Tabs.Tab>
+        </Tabs.List>
+        <Tabs.Panel
+          value={scope}
+          className="space-y-2 rounded-md outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
         >
-          <GroupToggle value="thread">Thread</GroupToggle>
-          <GroupToggle value="all">All</GroupToggle>
-        </ToggleGroup>
-        {scope === "all" && connected.length > 1 && environmentLabel ? (
-          <p className="truncate px-0.5 text-muted-foreground">On {environmentLabel}</p>
-        ) : null}
-        {scope === "thread" ? (
-          <ThreadListView threadRef={threadRef} />
-        ) : (
-          <FollowUpSection environmentId={threadRef.environmentId} showDone={false} />
-        )}
-      </div>
+          {scope === "all" && connected.length > 1 && environmentLabel ? (
+            <p className="truncate px-0.5 text-muted-foreground">On {environmentLabel}</p>
+          ) : null}
+          {scope === "thread" ? (
+            <ThreadListView threadRef={threadRef} />
+          ) : (
+            <FollowUpSection environmentId={threadRef.environmentId} showDone={false} />
+          )}
+        </Tabs.Panel>
+      </Tabs.Root>
       {waitingCardsEnabled ? (
         <ViewSection id="checklist:answers" title="Answers">
           {(actions) => (
