@@ -9162,8 +9162,8 @@ describe("orchestration v2 provider switching", () => {
               id: EventId.make(`event:scheduled-fresh-user-chat:filler:${index}`),
               type: "turn-item.updated" as const,
               threadId,
-              runId: lastReply.runId,
-              nodeId: lastReply.nodeId,
+              runId: lastReply.runId ?? undefined,
+              nodeId: lastReply.nodeId ?? undefined,
               occurredAt,
               payload: {
                 ...lastReply,
