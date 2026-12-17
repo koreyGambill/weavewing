@@ -1,3 +1,4 @@
+import { OVERRIDE_NOTIFICATION_PREFIX } from "@weave/contracts";
 import {
   notificationTab,
   type NotificationInbox,
@@ -209,7 +210,11 @@ export async function openInboxThread(
 > {
   const { threadId } = item.notification;
   if (threadId === null) return { _tag: "stay", error: null };
-  if (canUpdate && item.notification.readAt === null) {
+  if (
+    canUpdate &&
+    item.notification.readAt === null &&
+    !item.notification.id.startsWith(OVERRIDE_NOTIFICATION_PREFIX)
+  ) {
     const outcome = await markRead();
     if (!outcome.ok) return { _tag: "stay", error: outcome.error };
   }
@@ -248,7 +253,9 @@ export function inboxActionLabel(action: NotificationAction["type"]): string {
 export function inboxItemActions(
   notification: Notification,
   tab: NotificationTab,
-): ReadonlyArray<"snooze" | "unsnooze" | "dismiss" | "restore" | "read" | "unread"> {
+): ReadonlyArray<NotificationAction["type"]> {
+  if (notification.id.startsWith(OVERRIDE_NOTIFICATION_PREFIX))
+    return notification.readAt === null ? ["acknowledge"] : [];
   return [
     ...(tab === "snoozed" ? (["unsnooze"] as const) : tab === "inbox" ? (["snooze"] as const) : []),
     tab === "dismissed" ? "restore" : "dismiss",

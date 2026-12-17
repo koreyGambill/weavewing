@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import { scopeThreadRef } from "@weave/client-runtime/environment";
+import { scopedThreadKey, scopeThreadRef } from "@weave/client-runtime/environment";
 import {
   pendingOverrideReceipts,
   overrideReceipts,
@@ -17,7 +17,6 @@ import {
   type NotificationId,
   type ScopedThreadRef,
 } from "@weave/contracts";
-import { AsyncResult } from "effect/reactivity";
 import { useState } from "react";
 import { ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -179,44 +178,67 @@ function OverrideReceiptRow(props: {
   );
 }
 
-export function ThreadOverrideReceipts(props: { readonly threadRef: ScopedThreadRef }) {
-  const { environmentId, threadId } = props.threadRef;
+export function ThreadOverrideReceipts({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
+  return <PendingOverrideReceipts key={scopedThreadKey(threadRef)} threadRef={threadRef} />;
+}
+
+function PendingOverrideReceipts({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
+  const { environmentId, threadId } = threadRef;
   const canRead = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
+  const [cursors, setCursors] = useState<readonly number[]>([]);
+  const [acknowledging, setAcknowledging] = useState(false);
+  const before = cursors.at(-1);
   const query = useEnvironmentQuery(
-    canRead ? threadRecordActivity({ environmentId, input: { threadId } }) : null,
+    canRead
+      ? threadRecordActivity({
+          environmentId,
+          input: { threadId, pendingOnly: true, ...(before === undefined ? {} : { before }) },
+        })
+      : null,
   );
-  const inbox = useAtomValue(serverEnvironment.notificationsLive({ environmentId, input: {} }));
   const canAcknowledge = useAtomValue(
     serverEnvironment.updateNotifications.permissionAtom(environmentId),
   );
-  const acknowledge = useAtomCommand(serverEnvironment.updateNotifications);
+  const acknowledge = useAtomCommand(serverEnvironment.updateNotifications, COMMAND_OPTIONS);
   const [showHistory, setShowHistory] = useState(false);
-  const undo = useReceiptUndo(props.threadRef, query.refresh);
+  const undo = useReceiptUndo(threadRef, query.refresh);
   const receipts =
-    !canRead || query.data === null || !AsyncResult.isSuccess(inbox)
+    !canRead || query.data === null
       ? []
-      : pendingOverrideReceipts(query.data.items, inbox.value.items, threadId, query.dataUpdatedAt);
+      : pendingOverrideReceipts(query.data, threadId, query.dataUpdatedAt);
+  const next = query.data?.pendingOnly === true ? query.data.next : null;
+  async function ack(id: NotificationId) {
+    if (!canAcknowledge || acknowledging) return;
+    setAcknowledging(true);
+    const result = await acknowledge({
+      environmentId,
+      input: { ids: [id], action: { type: "acknowledge" } },
+    });
+    if (result._tag === "Success") query.refresh();
+    else if (!isAtomCommandInterrupted(result)) {
+      Dialog.alert("Could not acknowledge the override change", "Try again.");
+    }
+    setAcknowledging(false);
+  }
+
   return (
     <>
-      {receipts.length === 0 || query.data === null ? null : (
+      {canRead && (receipts.length > 0 || before !== undefined || next !== null || query.error) ? (
         <ReceiptsBlock
           receipts={receipts}
-          threadRef={props.threadRef}
+          threadRef={threadRef}
           undo={undo}
           onHistory={() => setShowHistory(true)}
-          onAcknowledge={
-            canAcknowledge
-              ? (id) =>
-                  void acknowledge({
-                    environmentId,
-                    input: { ids: [id], action: { type: "acknowledge" } },
-                  })
-              : undefined
-          }
+          onAcknowledge={canAcknowledge ? (id) => void ack(id) : undefined}
+          acknowledging={acknowledging || query.isPending}
+          onNewer={before === undefined ? undefined : () => setCursors(cursors.slice(0, -1))}
+          onOlder={next === null ? undefined : () => setCursors([...cursors, next])}
+          error={query.error ? "Could not load override changes." : null}
+          onRetry={query.refresh}
         />
-      )}
+      ) : null}
       {showHistory ? (
-        <OverrideHistorySheet threadRef={props.threadRef} onClose={() => setShowHistory(false)} />
+        <OverrideHistorySheet threadRef={threadRef} onClose={() => setShowHistory(false)} />
       ) : null}
     </>
   );
@@ -227,6 +249,11 @@ function ReceiptsBlock(props: {
   readonly threadRef: ScopedThreadRef;
   readonly undo: ReceiptUndo;
   readonly onHistory: () => void;
+  readonly acknowledging: boolean;
+  readonly onNewer: (() => void) | undefined;
+  readonly onOlder: (() => void) | undefined;
+  readonly error: string | null;
+  readonly onRetry: () => void;
   readonly onAcknowledge: ((id: NotificationId) => void) | undefined;
 }) {
   const { receipts } = props;
@@ -249,6 +276,13 @@ function ReceiptsBlock(props: {
           onPress={props.onHistory}
         />
       </View>
+      {props.error ? (
+        <Button label={`${props.error} Retry`} size="compact" onPress={props.onRetry} />
+      ) : null}
+      <View className="flex-row gap-2">
+        {props.onNewer ? <Button label="Newer" size="compact" onPress={props.onNewer} /> : null}
+        {props.onOlder ? <Button label="Older" size="compact" onPress={props.onOlder} /> : null}
+      </View>
       <ScrollView className="max-h-64" nestedScrollEnabled>
         {receipts.map((receipt) => (
           <View key={receipt.key}>
@@ -257,6 +291,7 @@ function ReceiptsBlock(props: {
               <View className="items-start">
                 <Button
                   label="Acknowledge"
+                  disabled={props.acknowledging}
                   size="compact"
                   onPress={() => props.onAcknowledge?.(receipt.notificationId)}
                 />

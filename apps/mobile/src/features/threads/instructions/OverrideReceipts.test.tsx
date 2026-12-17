@@ -18,7 +18,7 @@ const harness = vi.hoisted(() => ({
   canWrite: true,
   /** A refresh is pending, so the cached page has no settled success behind it. */
   refreshing: false,
-  inboxLoaded: true,
+  older: null as ThreadRecordActivityPage | null,
   acknowledged: new Set<NotificationId>(),
   legacy: false,
   reads: [] as Array<unknown>,
@@ -37,24 +37,7 @@ vi.mock("react-native", () => ({
   }) => <div aria-label={accessibilityLabel}>{children}</div>,
 }));
 vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ bottom: 0 }) }));
-vi.mock("@effect/atom-react", async () => {
-  const { AsyncResult } = await import("effect/reactivity");
-  return {
-    useAtomValue: (atom: unknown) =>
-      atom === "inbox"
-        ? harness.inboxLoaded
-          ? AsyncResult.success({
-              items: harness.legacy
-                ? []
-                : (harness.page?.items.map(({ entry }) => {
-                    const id = overrideNotificationId(entry.threadId, entry.id, entry.revision);
-                    return { id, readAt: harness.acknowledged.has(id) ? entry.writtenAt : null };
-                  }) ?? []),
-            })
-          : AsyncResult.initial()
-        : harness.canWrite,
-  };
-});
+vi.mock("@effect/atom-react", () => ({ useAtomValue: () => harness.canWrite }));
 vi.mock("../../../components/ui/AppText", () => ({
   AppText: ({ children }: { children: ReactNode }) => <span>{children}</span>,
 }));
@@ -91,7 +74,6 @@ vi.mock("../../../state/entities", () => ({
 }));
 vi.mock("../../../state/server", () => ({
   serverEnvironment: {
-    notificationsLive: () => "inbox",
     updateNotifications: { permissionAtom: () => null, name: "acknowledge" },
   },
 }));
@@ -103,11 +85,28 @@ vi.mock("../../../state/thread-record", () => ({
   threadRecordRestore: { permissionAtom: () => null, name: "restore" },
 }));
 vi.mock("../../../state/query", () => ({
-  useEnvironmentQuery: (atom: unknown) => {
+  useEnvironmentQuery: (atom: { input: { pendingOnly?: boolean; before?: number } } | null) => {
     if (atom !== null) harness.reads.push(atom);
     const readAt = Date.parse("2026-12-16T12:00:00Z");
+    const page =
+      atom?.input.pendingOnly && atom.input.before !== undefined ? harness.older : harness.page;
+    const pending = atom?.input.pendingOnly && !harness.legacy && page;
     return {
-      data: atom === null ? null : harness.page,
+      data:
+        atom === null
+          ? null
+          : pending
+            ? {
+                ...page,
+                pendingOnly: true,
+                items: page.items.filter(
+                  ({ entry }) =>
+                    !harness.acknowledged.has(
+                      overrideNotificationId(entry.threadId, entry.id, entry.revision),
+                    ),
+                ),
+              }
+            : page,
       dataUpdatedAt: atom === null ? 0 : readAt,
       successResult: atom === null || harness.refreshing ? null : { timestamp: readAt },
       error: null,
@@ -128,6 +127,7 @@ vi.mock("../../../state/use-atom-command", () => ({
     },
 }));
 
+import * as Dialog from "../../../components/ui/Dialog";
 import { OverrideActivityHistory, ThreadOverrideReceipts } from "./OverrideReceipts";
 
 const threadRef = { environmentId: EnvironmentId.make("env"), threadId: ThreadId.make("chat") };
@@ -178,7 +178,7 @@ afterEach(() => {
   harness.refuseUndo = false;
   harness.canWrite = true;
   harness.refreshing = false;
-  harness.inboxLoaded = true;
+  harness.older = null;
   harness.acknowledged.clear();
   harness.legacy = false;
   harness.reads = [];
@@ -304,6 +304,33 @@ describe("ThreadOverrideReceipts", () => {
     await view.unmount();
   });
 
+  it("pages to the 25th pending change and keeps it after a failed acknowledgment", async () => {
+    const items = Array.from({ length: 25 }, (_, index) => {
+      const entry = applied({ label: `Override ${index + 1}`, revision: index + 1 });
+      return { sequence: 25 - index, entry, current: entry };
+    });
+    harness.page = { items: items.slice(0, 24), next: 2 };
+    harness.older = { items: items.slice(24), next: null };
+    const view = await render();
+    expect(view.container.textContent).not.toContain("Override 25");
+    await act(async () => button(view.container, "Older")?.click());
+    expect(view.container.textContent).toContain("Override 25");
+    harness.refuseUndo = true;
+    await act(async () => button(view.container, "Acknowledge")?.click());
+    expect(view.container.textContent).toContain("Override 25");
+    expect(harness.acknowledged.size).toBe(0);
+    expect(Dialog.alert).toHaveBeenCalledWith(
+      "Could not acknowledge the override change",
+      "Try again.",
+    );
+    harness.refuseUndo = false;
+    await act(async () => button(view.container, "Acknowledge")?.click());
+    expect(view.container.textContent).not.toContain("Override 25");
+    await act(async () => button(view.container, "Newer")?.click());
+    expect(view.container.textContent).toContain("24 changes by agents");
+    await view.unmount();
+  });
+
   it("reads nothing on a connection that cannot read the thread", async () => {
     harness.canRead = false;
     const view = await render();
@@ -324,12 +351,15 @@ describe("ThreadOverrideReceipts", () => {
     await history.unmount();
   });
 
-  it("shows nothing until the inbox loads", async () => {
+  it("shows server-confirmed receipts without inbox items", async () => {
     const entry = applied();
-    harness.page = { items: [{ sequence: 7, entry, current: entry }], next: null };
-    harness.inboxLoaded = false;
+    harness.page = {
+      items: [{ sequence: 7, entry, current: entry }],
+      next: null,
+      pendingOnly: true,
+    };
     const view = await render();
-    expect(view.container.textContent).toBe("");
+    expect(view.container.textContent).toContain("Agent applied override");
     await view.unmount();
   });
 

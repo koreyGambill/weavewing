@@ -9,13 +9,10 @@ import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
-  dismissedThrough,
   latestRunEnd,
-  moreInHistoryLabel,
   overrideActivityRefreshWindowMs,
   overrideReceipt,
   overrideReceipts,
-  rememberDismissal,
 } from "./overrideActivity.ts";
 
 const threadId = ThreadId.make("thread-1");
@@ -305,55 +302,14 @@ describe("latestRunEnd", () => {
 });
 
 describe("overrideReceipts", () => {
-  it("hides changes at or below the dismissed sequence and skips revisions without a change", () => {
+  it("lists all changes in History and skips revisions without a change", () => {
     const items = [
       activity(entry(), { sequence: 9 }),
       activity(unchanged(), { sequence: 8 }),
       activity(entry(), { sequence: 5 }),
     ];
-    expect(overrideReceipts(items, threadId, now, 5).map(({ sequence }) => sequence)).toEqual([9]);
+    expect(overrideReceipts(items, threadId, now).map(({ sequence }) => sequence)).toEqual([9, 5]);
     expect(overrideReceipts([], threadId, now)).toEqual([]);
-  });
-
-  it("dismisses through the newest receipt without moving back", () => {
-    expect(dismissedThrough([{ sequence: 4 }, { sequence: 9 }], 2)).toBe(9);
-    expect(dismissedThrough([], 6)).toBe(6);
-  });
-
-  it("remembers each thread's dismissal apart, never moving one back", () => {
-    const seen = rememberDismissal({ "env-a:chat": 4 }, "env-b:chat", 2);
-    expect(seen).toEqual({ "env-a:chat": 4, "env-b:chat": 2 });
-    expect(rememberDismissal(seen, "env-a:chat", 3)).toBe(seen);
-    expect(rememberDismissal(seen, "env-a:chat", 9)).toEqual({ "env-b:chat": 2, "env-a:chat": 9 });
-  });
-
-  it("drops the oldest thread's dismissal once it holds 300 threads", () => {
-    let seen: Readonly<Record<string, number>> = {};
-    for (let index = 0; index < 301; index++) seen = rememberDismissal(seen, `t${index}`, 1);
-    expect(Object.keys(seen)).toHaveLength(300);
-    expect(seen).not.toHaveProperty("t0");
-    expect(seen).toHaveProperty("t300", 1);
-  });
-});
-
-describe("moreInHistoryLabel", () => {
-  it("counts the changes left out when the first page holds every unseen one", () => {
-    expect(moreInHistoryLabel(4, 3, null)).toBe("1 more in History");
-    expect(moreInHistoryLabel(6, 3, null)).toBe("3 more in History");
-    expect(moreInHistoryLabel(3, 3, null)).toBeNull();
-    expect(moreInHistoryLabel(2, 3, null)).toBeNull();
-  });
-
-  it("counts only what it knows of when every older change was dismissed", () => {
-    // The older page holds sequences below 12, and the user dismissed through 11.
-    expect(moreInHistoryLabel(3, 3, 12, 11)).toBeNull();
-    expect(moreInHistoryLabel(4, 3, 12, 11)).toBe("1 more in History");
-    expect(moreInHistoryLabel(4, 3, 5, 20)).toBe("1 more in History");
-  });
-
-  it("points at History without a count while an older page may hold an unseen change", () => {
-    expect(moreInHistoryLabel(3, 3, 12, 10)).toBe("More in History");
-    expect(moreInHistoryLabel(4, 3, 12)).toBe("More in History");
   });
 });
 
