@@ -56,9 +56,9 @@ network. `weavewing status` says so, and `weavewing up --no-lan` turns it off. A
 `WEAVE_HOST` value replaces this setting.
 
 To reach the service from any network without a shared one, run
-`weavewing up --tailcat`, which sets `WEAVE_TAILCAT=true` in `service.env`. The
-service then runs [tailcat](./remote-access.md#tailcat) while it stays on this
-machine's own addresses; `weavewing up --no-tailcat` turns it off.
+`weavewing connect`. The service then runs [tailcat](./remote-access.md#tailcat)
+while it stays on this machine's own addresses; `weavewing connect --off` turns
+it off.
 
 ## Configure the service environment
 
