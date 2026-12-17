@@ -72,7 +72,8 @@ it("shares a Tailcat address only when the explicit Tailcat choice is used", () 
     false,
   );
   const local = createAdvertisedEndpoint({
-    ...directEndpoints[0]!,
+    provider: directEndpoints[0]!.provider,
+    source: directEndpoints[0]!.source,
     id: "desktop-core:loopback:http",
     label: "This machine",
     httpBaseUrl: "http://127.0.0.1:3774/",

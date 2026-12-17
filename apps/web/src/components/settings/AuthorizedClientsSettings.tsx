@@ -39,7 +39,6 @@ import {
   formatAccessTimestamp,
   selectPairingEndpoint,
   isTailscaleHttpsEndpoint,
-  endpointDefaultPreferenceKey,
   resolveAdvertisedEndpointPairingUrl,
   resolveCurrentOriginPairingUrl,
   isHostedAppPairingUrl,
