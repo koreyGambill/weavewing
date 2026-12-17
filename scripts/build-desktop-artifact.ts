@@ -49,6 +49,7 @@ import { loadRepoEnv } from "./lib/public-config.ts";
 import { selectDesktopRuntimeExternalDependencies } from "./lib/desktop-external-packages.ts";
 import { resolveCatalogDependencies } from "./lib/resolve-catalog.ts";
 import { resolveTaggedSourceVersion } from "./lib/tagged-source-version.ts";
+import { buildTailcat, TAILCAT_VERSION, tailcatExecutableName } from "./lib/tailcat.ts";
 
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -740,6 +741,7 @@ const WindowsPackagedPayloadValidationReason = Schema.Literals([
   "sidecar-invalid",
   "unpacked-native-missing",
   "resource-monitor-missing",
+  "tailcat-missing",
   "wsl-runtime-missing",
   "wsl-runtime-invalid",
   "file-limit-exceeded",
@@ -765,6 +767,9 @@ export class WindowsPackagedPayloadValidationError extends Schema.TaggedError<Wi
     }
     if (this.reason === "resource-monitor-missing") {
       return "Windows packaged payload is missing the resource monitor executable.";
+    }
+    if (this.reason === "tailcat-missing") {
+      return "Windows packaged payload is missing the bundled tailcat executable.";
     }
     if (this.reason === "wsl-runtime-missing") {
       return "Windows packaged payload is missing the WSL runtime archive or SHA-256 sidecar.";
@@ -1096,6 +1101,10 @@ export const DESKTOP_EXTRA_RESOURCES = [
   {
     from: "apps/desktop/prod-resources/resource-monitor",
     to: "resource-monitor",
+  },
+  {
+    from: "apps/desktop/prod-resources/tailcat",
+    to: "tailcat",
   },
 ] as const;
 export const LINUX_CAPTURE_EXTRA_RESOURCES = [
@@ -2239,6 +2248,45 @@ export const stageResourceMonitor = Effect.fn("stageResourceMonitor")(function* 
   }
 });
 
+/** Builds the pinned tailcat outside the ASAR, where the backend and the app's forwards run it. */
+export const stageTailcat = Effect.fn("stageTailcat")(function* (input: {
+  readonly stageResourcesDir: string;
+  readonly platform: typeof BuildPlatform.Type;
+  readonly arch: typeof BuildArch.Type;
+  readonly verbose: boolean;
+}) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const goos = input.platform === "mac" ? "darwin" : input.platform === "win" ? "windows" : "linux";
+  const goarchs: ReadonlyArray<"arm64" | "amd64"> =
+    input.arch === "universal" ? ["arm64", "amd64"] : [input.arch === "x64" ? "amd64" : "arm64"];
+  const executableName = tailcatExecutableName({ goos, goarch: goarchs[0]! });
+  const destinationDirectory = path.join(input.stageResourcesDir, "tailcat");
+  const destinationPath = path.join(destinationDirectory, executableName);
+  yield* fs.remove(destinationDirectory, { recursive: true, force: true }).pipe(Effect.ignore);
+  const workDir = yield* fs.makeTempDirectoryScoped({ prefix: "weave-tailcat-" });
+  const built: Array<string> = [];
+  for (const goarch of goarchs) {
+    const outputPath =
+      goarchs.length === 1 ? destinationPath : path.join(workDir, `tailcat-${goarch}`);
+    yield* Effect.log(
+      `[desktop-artifact] Building tailcat ${TAILCAT_VERSION} (${goos}/${goarch}).`,
+    );
+    yield* buildTailcat({ target: { goos, goarch }, outputPath, workDir });
+    built.push(outputPath);
+  }
+  if (built.length > 1) {
+    yield* fs.makeDirectory(destinationDirectory, { recursive: true });
+    yield* runCommand(
+      ChildProcess.make("lipo", ["-create", ...built, "-output", destinationPath]),
+      { label: "lipo tailcat universal binary", verbose: input.verbose },
+    );
+  }
+  if (input.platform !== "win") {
+    yield* fs.chmod(destinationPath, 0o755);
+  }
+}, Effect.scoped);
+
 export const stageBrowserSecret = Effect.fn("stageBrowserSecret")(function* (input: {
   readonly repoRoot: string;
   readonly stageResourcesDir: string;
@@ -2782,8 +2830,9 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
     const winConfig: Record<string, unknown> = {
       target: [target],
       icon: "icon.ico",
-      // Smart App Control validates unpacked native libraries independently; sign them too.
-      signExts: [".node", ".dll"],
+      // Smart App Control validates unpacked native libraries and helper executables, such as
+      // tailcat.exe, independently; sign them too.
+      signExts: [".node", ".dll", ".exe"],
       // Resource editing sets product icons even when code signing is disabled.
       signAndEditExecutable: true,
     };
@@ -3242,6 +3291,13 @@ export const validateWindowsPackagedPayload = Effect.fn(
       missingFiles: ["resource-monitor/weave-resource-monitor.exe"],
     });
   }
+  if (!(yield* isFile(path.join(resourcesDir, "tailcat", "tailcat.exe")))) {
+    return yield* new WindowsPackagedPayloadValidationError({
+      reason: "tailcat-missing",
+      packagedAppDir,
+      missingFiles: ["tailcat/tailcat.exe"],
+    });
+  }
 
   const wslArchivePath = path.join(resourcesDir, WSL_RUNTIME_ARCHIVE_NAME);
   const wslArchiveHashPath = path.join(resourcesDir, WSL_RUNTIME_ARCHIVE_HASH_NAME);
@@ -3628,6 +3684,12 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
   }
   yield* stageResourceMonitor({
     repoRoot,
+    stageResourcesDir,
+    platform: options.platform,
+    arch: options.arch,
+    verbose: options.verbose,
+  });
+  yield* stageTailcat({
     stageResourcesDir,
     platform: options.platform,
     arch: options.arch,

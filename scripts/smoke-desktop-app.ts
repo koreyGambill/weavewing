@@ -2,12 +2,15 @@
 // Launches a packaged desktop app against a seeded Weave home, opens a thread, and checks its
 // messages render. Release jobs run it so a build whose backend or bundle cannot start fails
 // before it is published.
+import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeTimersPromises from "node:timers/promises";
 import * as NodeUtil from "node:util";
 import { _electron, type ElectronApplication } from "playwright-core";
+
+import { TAILCAT_VERSION } from "./lib/tailcat.ts";
 
 // A snapshot from an older build on purpose: the packaged server must migrate it forward, as it
 // does for every upgrading user. It holds one project and two threads, nothing else.
@@ -30,6 +33,24 @@ if (!executable)
     "Usage: smoke-desktop-app.ts --executable <app> [--app <dir>] [--artifacts-dir <dir>]",
   );
 const artifactsDir = NodePath.resolve(values["artifacts-dir"] ?? "desktop-launch-check");
+
+// A packaged app bundles tailcat beside its resources; an unpackaged one (--app) has none.
+if (!values.app) {
+  const resources =
+    process.platform === "darwin"
+      ? NodePath.join(NodePath.dirname(executable), "../Resources")
+      : NodePath.join(NodePath.dirname(executable), "resources");
+  const tailcat = NodePath.join(
+    resources,
+    "tailcat",
+    process.platform === "win32" ? "tailcat.exe" : "tailcat",
+  );
+  const version = NodeChildProcess.execFileSync(tailcat, ["version"], { encoding: "utf8" });
+  if (!version.includes(TAILCAT_VERSION)) {
+    throw new Error(`The bundled tailcat reported ${version.trim()}, expected ${TAILCAT_VERSION}.`);
+  }
+  console.log(`Bundled tailcat runs: ${version.trim()}.`);
+}
 
 const home = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "weave-desktop-launch-"));
 const weaveHome = NodePath.join(home, "weave");
