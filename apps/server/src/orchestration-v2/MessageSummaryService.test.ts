@@ -403,6 +403,12 @@ it.effect("leaves forwarded messages and partial replies out of a saved-context 
       text: "Final: the gate is green.",
       streaming: false,
     });
+    yield* item(6, {
+      type: "assistant_message",
+      status: "interrupted",
+      text: "Interrupted: the release is live.",
+      streaming: false,
+    });
     const handoff = yield* summaries.prepareHandoff({ threadId, strategy: "saved_context" });
     if (handoff.kind === "native_unavailable") return assert.fail(handoff.reason);
     assert.include(handoff.text, "> Typed by the person.");
@@ -410,6 +416,7 @@ it.effect("leaves forwarded messages and partial replies out of a saved-context 
     assert.notInclude(handoff.text, "Forwarded by thread id.");
     assert.notInclude(handoff.text, "Forwarded from a linked machine.");
     assert.notInclude(handoff.text, "Partial: the gate is red.");
+    assert.notInclude(handoff.text, "Interrupted: the release is live.");
     assert.include(handoff.text, "2 messages from other agents, schedules, the system");
   }).pipe(Effect.provide(ProjectionStore.layer.pipe(Layer.provideMerge(harness.layer))));
 });

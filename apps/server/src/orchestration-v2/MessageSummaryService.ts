@@ -250,7 +250,10 @@ const make = Effect.fn("MessageSummaryService.make")(function* (dailyLimit: numb
         // Commentary and partial answers are progress; the run's final reply follows them.
         if (
           item.type === "assistant_message" &&
-          (item.streaming || item.phase === "commentary" || item.phase === "partial_answer")
+          (item.status !== "completed" ||
+            item.streaming ||
+            item.phase === "commentary" ||
+            item.phase === "partial_answer")
         )
           continue;
         const attachments = item.attachments?.length ?? 0;
