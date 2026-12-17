@@ -119,11 +119,8 @@ export const ThreadRecordAddInput = Schema.Struct({
 export type ThreadRecordAddInput = typeof ThreadRecordAddInput.Type;
 
 /**
- * What became of an override sent at once into one thread's running turn. `steered` means that
- * turn accepted it and was not stopped; if the turn ends before its provider takes it, it is dropped
- * rather than started as a turn. `turn_ended` and `unavailable` threads get the override on their
- * next turn only, as every thread it reaches does. `not_permitted` means the caller
- * may not send to that thread, and `failed` that the send could not be completed.
+ * A steer joins a running turn. If the turn ends before the provider takes it, the steer
+ * is dropped. Every affected thread still receives the override on its next turn.
  */
 export const ThreadRecordSteerOutcome = Schema.Literals([
   "steered",

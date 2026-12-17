@@ -27,11 +27,8 @@ export const threadRecordPreview = createEnvironmentRpcQueryAtomFamily(connectio
 });
 
 /**
- * The override changes agents made that reach a thread, newest first. The first page reads on
- * mount, when the thread's run starts or ends and while it runs, when any run in the environment
- * ends, since another thread's agent may have changed one, and after an undo here; never on a timer
- * for an idle chat. A new change always lands on the first page, so an older page reads again only
- * after this client writes the record.
+ * Only the first page needs new changes from other threads. Older pages refresh after
+ * local writes so Undo reflects the latest revision.
  */
 export const threadRecordActivity = createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime, {
   label: "thread-record:activity",

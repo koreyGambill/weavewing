@@ -406,7 +406,10 @@ function heldAnswer<A>(value: A) {
   const gate = Deferred.makeUnsafe<void>();
   return {
     answer: () => Deferred.await(gate).pipe(Effect.as(value)),
-    release: () => act(() => Effect.runPromise(Deferred.succeed(gate, undefined))),
+    release: () =>
+      act(() => {
+        Deferred.doneUnsafe(gate, Effect.void);
+      }),
   };
 }
 
@@ -461,17 +464,15 @@ it("reads an older History page again after an Undo, but not when another thread
   const lead = threadWithHistory("override-receipt-older-page-lead", 1);
   const [newest, older] = numberedChanges(before, [9, 3]);
   const reads = { first: 0, older: 0 };
-  using _activity = answerRpc(
-    WS_METHODS.threadRecordActivity,
-    (input: ThreadRecordActivityInput) =>
-      Effect.sync((): ThreadRecordActivityPage => {
-        if (input.before === undefined) {
-          reads.first++;
-          return { items: [newest!], next: 9 };
-        }
-        reads.older++;
-        return { items: [older!], next: null };
-      }),
+  using _activity = answerRpc(WS_METHODS.threadRecordActivity, (input: ThreadRecordActivityInput) =>
+    Effect.sync((): ThreadRecordActivityPage => {
+      if (input.before === undefined) {
+        reads.first++;
+        return { items: [newest!], next: 9 };
+      }
+      reads.older++;
+      return { items: [older!], next: null };
+    }),
   );
   using _retire = answerRpc(WS_METHODS.threadRecordRetire, () =>
     Effect.sync(() => ({ ...newest!.entry, state: "retired", revision: 2 })),
@@ -565,4 +566,3 @@ it("opens History when asked after a decision the panel had not shown yet", asyn
     .element(panel.getByRole("region", { name: "D-24: decision awaiting your confirmation" }))
     .not.toBeInTheDocument();
 });
-
