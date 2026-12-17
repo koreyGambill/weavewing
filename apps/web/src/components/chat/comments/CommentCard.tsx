@@ -358,7 +358,7 @@ export function CommentCard({
             </>
           ) : (
             <>
-              <CircleAlertIcon aria-hidden className="size-3.5 text-warning" />
+              <CircleAlertIcon aria-hidden className="size-3.5 shrink-0 text-warning" />
               <span>{rebuild.reason ?? "The comment rebuild failed"}</span>
               {canOperate ? (
                 <Button
