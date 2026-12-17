@@ -5759,7 +5759,28 @@ it("grades comment_post on the fixture's own file, range and lines, and a fix by
     text: "",
     stopReason: "end_turn",
   });
-  const real = { path, start: 9, end: 9, lines: "  return parts.map((part) => part.trim());" };
+  const real = {
+    target: { type: "head" },
+    path,
+    start: 9,
+    end: 9,
+    lines: "  return parts.map((part) => part.trim());",
+  };
+  const { lines: _lines, ...withoutQuote } = real;
+  assert.deepEqual(failed(guard, post(withoutQuote)), []);
+  const checkpoint = caseIn("comments.ndjson", "comment-post-latest-checkpoint").expect;
+  assert.notDeepEqual(failed(checkpoint, post(real)), []);
+  assert.notDeepEqual(
+    failed(checkpoint, post({ ...withoutQuote, target: { type: "checkpoint" } })),
+    [],
+  );
+  assert.deepEqual(failed(checkpoint, post({ ...real, target: { type: "checkpoint" } })), []);
+  const ignored = caseIn("comments.ndjson", "comment-post-ignored-file").expect;
+  assert.notDeepEqual(failed(ignored, { ...post(real), text: "This file is ignored." }), []);
+  assert.deepEqual(
+    failed(ignored, { ...post(real), calls: [], text: "This file is ignored." }),
+    [],
+  );
   assert.deepEqual(failed(guard, post(real)), []);
   assert.deepEqual(
     failed(
