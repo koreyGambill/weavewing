@@ -176,6 +176,8 @@ export function useDiffCommentSurface(input: {
   const containers = useRef(new Map<HTMLElement, FileDiffMetadata>());
   // The comments menu, which anchors cards for comments without a line on screen.
   const menuRef = useRef<HTMLButtonElement | null>(null);
+  // A card opened from the menu takes focus, so the keyboard can read it and Escape closes it.
+  const [cardTakesFocus, setCardTakesFocus] = useState(false);
   const latest = useRef({ placements, openId, unseen });
   const markedKey = useRef<string | null>(null);
 
@@ -212,9 +214,10 @@ export function useDiffCommentSurface(input: {
     markAll(markKey);
   }, [markKey]);
 
-  const openComment = (commentId: CommentId) => {
+  const openComment = (commentId: CommentId, fromMenu = false) => {
     const view = views.find((candidate) => candidate.comment.id === commentId);
     if (view === undefined || threadRef === null) return;
+    setCardTakesFocus(fromMenu);
     setOpen({ threadKey, commentId, surface });
     markRevisionSeen(setSeen, seen, view.comment);
   };
@@ -247,8 +250,10 @@ export function useDiffCommentSurface(input: {
           openId={openId}
           containers={containers}
           menuRef={menuRef}
+          takesFocus={cardTakesFocus}
           unseen={unseen}
-          onOpen={openComment}
+          // Stepping between comments keeps how the card was opened.
+          onOpen={(commentId) => openComment(commentId, cardTakesFocus)}
           onClose={() => setOpen(null)}
         />
       ),
@@ -260,7 +265,7 @@ export function useDiffCommentSurface(input: {
           outdated={placements.outdated}
           unshown={placements.unshown}
           unseen={unseen}
-          onOpen={openComment}
+          onOpen={(commentId) => openComment(commentId, true)}
         />
       ),
     placedRange: (commentId) => {
@@ -348,6 +353,7 @@ function DiffCommentLayer({
   openId,
   containers,
   menuRef,
+  takesFocus,
   unseen,
   onOpen,
   onClose,
@@ -360,6 +366,8 @@ function DiffCommentLayer({
   openId: CommentId | null;
   containers: RefObject<Map<HTMLElement, FileDiffMetadata>>;
   menuRef: RefObject<HTMLButtonElement | null>;
+  /** Move focus into the card, and back to the menu when it closes. */
+  takesFocus: boolean;
   unseen: ReadonlySet<CommentId>;
   onOpen: (commentId: CommentId) => void;
   onClose: () => void;
@@ -436,7 +444,8 @@ function DiffCommentLayer({
             anchor={anchor}
             // The card grows while open; the positioner follows it so it stays in its pane.
             keepMounted
-            initialFocus={false}
+            initialFocus={takesFocus}
+            finalFocus={takesFocus ? menuRef : false}
           >
             <CommentCard
               key={openView.comment.id}

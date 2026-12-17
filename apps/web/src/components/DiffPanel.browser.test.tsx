@@ -433,9 +433,7 @@ it("opens a file from a tool call's diff by the path its agent recorded", async 
   );
 });
 
-it("keeps the diff's comments in the toolbar menu when no file is left to show", async () => {
-  using context = setup("origin/orphan");
-  useDiffPanelStore.getState().selectBranchBaseRef(context.threadRef, null);
+function goneFileComment(threadId: string) {
   const anchor = {
     kind: "diff",
     target: { type: "workspace", scope: "branch" },
@@ -447,11 +445,11 @@ it("keeps the diff's comments in the toolbar menu when no file is left to show",
     before: "",
     after: "",
   };
-  state.commentViews = [
+  return [
     {
       comment: {
         id: "C1",
-        threadId: context.threadRef.threadId,
+        threadId,
         anchor,
         state: "open",
         check: { state: "off", forkThreadId: null, updatedAt: "2026-12-16T00:00:00.000Z" },
@@ -464,6 +462,12 @@ it("keeps the diff's comments in the toolbar menu when no file is left to show",
       exchanges: [],
     },
   ];
+}
+
+it("keeps the diff's comments in the toolbar menu when no file is left to show", async () => {
+  using context = setup("origin/orphan");
+  useDiffPanelStore.getState().selectBranchBaseRef(context.threadRef, null);
+  state.commentViews = goneFileComment(context.threadRef.threadId);
   await using screen = await render(
     <RegistryContext.Provider value={context.registry}>
       <DiffPanel composerDraftTarget={context.threadRef} workspaceMutationId={null} visible />
@@ -475,4 +479,25 @@ it("keeps the diff's comments in the toolbar menu when no file is left to show",
   await userEvent.click(menu);
   await expect.element(page.getByText("Not shown in this view")).toBeVisible();
   await expect.element(page.getByRole("menuitem", { name: "#1 gone.ts L3" })).toBeVisible();
+});
+
+it("closes a comment opened from the menu with Escape and returns focus to the menu", async () => {
+  using context = setup("origin/orphan");
+  useDiffPanelStore.getState().selectBranchBaseRef(context.threadRef, null);
+  state.commentViews = goneFileComment(context.threadRef.threadId);
+  await using screen = await render(
+    <RegistryContext.Provider value={context.registry}>
+      <DiffPanel composerDraftTarget={context.threadRef} workspaceMutationId={null} visible />
+    </RegistryContext.Provider>,
+  );
+  const menu = screen.getByRole("button", { name: "1 comment" });
+  await expect.element(menu).toBeVisible();
+  await userEvent.click(menu);
+  await expect.element(page.getByRole("menuitem", { name: "#1 gone.ts L3" })).toBeVisible();
+  await userEvent.keyboard("{ArrowDown}{Enter}");
+  const card = page.getByRole("dialog", { name: "Comment #1" });
+  await expect.element(card).toBeVisible();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(card).not.toBeInTheDocument();
+  await expect.element(menu).toHaveFocus();
 });
