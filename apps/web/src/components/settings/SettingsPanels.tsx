@@ -21,6 +21,7 @@ import {
   resolveFollowUpBehavior,
 } from "@weave/client-runtime/state/composer-dispatch";
 import {
+  CHAT_REPLAY_TOKEN_CHOICES,
   DEFAULT_UNIFIED_SETTINGS,
   type DiffLayout,
   type FollowUpBehavior,
@@ -608,6 +609,12 @@ export function useSettingsRestore(onRestored?: () => void) {
     DEFAULT_UNIFIED_SETTINGS.briefRefreshThresholdPercent
       ? ["Brief refresh request"]
       : []),
+    ...(settings.chatReplayTokens !== DEFAULT_UNIFIED_SETTINGS.chatReplayTokens
+      ? ["Chat replay after compaction"]
+      : []),
+    ...(settings.chatReplayPriority !== DEFAULT_UNIFIED_SETTINGS.chatReplayPriority
+      ? ["Chat replay priority"]
+      : []),
     ...(settings.confirmThreadUnpin !== DEFAULT_UNIFIED_SETTINGS.confirmThreadUnpin
       ? ["Unpin confirmation"]
       : []),
@@ -731,6 +738,8 @@ export function useSettingsRestore(onRestored?: () => void) {
       commentChecks: DEFAULT_UNIFIED_SETTINGS.commentChecks,
       commentAnswerPoolSize: DEFAULT_UNIFIED_SETTINGS.commentAnswerPoolSize,
       briefRefreshThresholdPercent: DEFAULT_UNIFIED_SETTINGS.briefRefreshThresholdPercent,
+      chatReplayTokens: DEFAULT_UNIFIED_SETTINGS.chatReplayTokens,
+      chatReplayPriority: DEFAULT_UNIFIED_SETTINGS.chatReplayPriority,
       confirmThreadArchive: DEFAULT_UNIFIED_SETTINGS.confirmThreadArchive,
       confirmThreadDelete: DEFAULT_UNIFIED_SETTINGS.confirmThreadDelete,
       confirmThreadUnpin: DEFAULT_UNIFIED_SETTINGS.confirmThreadUnpin,
@@ -2365,6 +2374,100 @@ export function ThreadsSettingsPanel() {
                     {`At ${percent}%`}
                   </SelectItem>
                 ))}
+              </SelectPopup>
+            </Select>
+          }
+        />
+        <SettingsRow
+          serverScoped
+          settingKeys={["chatReplayTokens"]}
+          {...searchableSetting("chat-replay")}
+          description="The first message you send after the provider compacts carries this much recent chat word for word, marked as history. Each thread's Context > Handoff shows about how many turns that is."
+          resetAction={
+            settings.chatReplayTokens !== DEFAULT_UNIFIED_SETTINGS.chatReplayTokens ? (
+              <SettingResetButton
+                label="chat replay"
+                onClick={() =>
+                  updateSettings({ chatReplayTokens: DEFAULT_UNIFIED_SETTINGS.chatReplayTokens })
+                }
+              />
+            ) : null
+          }
+          control={
+            <Select
+              value={settings.chatReplayTokens === null ? "off" : String(settings.chatReplayTokens)}
+              onValueChange={(value) => {
+                if (value === "off") {
+                  updateSettings({ chatReplayTokens: null });
+                  return;
+                }
+                const tokens = CHAT_REPLAY_TOKEN_CHOICES.find((choice) => String(choice) === value);
+                if (tokens !== undefined) updateSettings({ chatReplayTokens: tokens });
+              }}
+            >
+              <SelectTrigger
+                size="sm"
+                className="w-full sm:w-56"
+                aria-label="Chat replay after compaction"
+              >
+                <SelectValue>
+                  {(value: string) =>
+                    value === "off" ? "Off" : `${Number(value) / 1_000}k tokens`
+                  }
+                </SelectValue>
+              </SelectTrigger>
+              <SelectPopup align="end" alignItemWithTrigger={false}>
+                <SelectItem hideIndicator value="off">
+                  Off
+                </SelectItem>
+                {CHAT_REPLAY_TOKEN_CHOICES.map((tokens) => (
+                  <SelectItem key={tokens} hideIndicator value={String(tokens)}>
+                    {`${tokens / 1_000}k tokens`}
+                  </SelectItem>
+                ))}
+              </SelectPopup>
+            </Select>
+          }
+        />
+        <SettingsRow
+          serverScoped
+          settingKeys={["chatReplayPriority"]}
+          {...searchableSetting("chat-replay-priority")}
+          description="What a chat replay keeps when it cannot keep everything: the newest stretch of chat, or your messages and answered questions before the agent's replies."
+          resetAction={
+            settings.chatReplayPriority !== DEFAULT_UNIFIED_SETTINGS.chatReplayPriority ? (
+              <SettingResetButton
+                label="chat replay priority"
+                onClick={() =>
+                  updateSettings({
+                    chatReplayPriority: DEFAULT_UNIFIED_SETTINGS.chatReplayPriority,
+                  })
+                }
+              />
+            ) : null
+          }
+          control={
+            <Select
+              value={settings.chatReplayPriority}
+              onValueChange={(value) => {
+                if (value === "chronological" || value === "user_first")
+                  updateSettings({ chatReplayPriority: value });
+              }}
+            >
+              <SelectTrigger size="sm" className="w-full sm:w-56" aria-label="Chat replay priority">
+                <SelectValue>
+                  {(value: string) =>
+                    value === "user_first" ? "Your messages first (experiment)" : "Chronological"
+                  }
+                </SelectValue>
+              </SelectTrigger>
+              <SelectPopup align="end" alignItemWithTrigger={false}>
+                <SelectItem hideIndicator value="chronological">
+                  Chronological
+                </SelectItem>
+                <SelectItem hideIndicator value="user_first">
+                  Your messages first (experiment)
+                </SelectItem>
               </SelectPopup>
             </Select>
           }

@@ -6,6 +6,7 @@ import * as ThreadInsights from "./threadInsights/ThreadInsights.ts";
 import * as DefaultContext from "./threadInsights/DefaultContext.ts";
 import * as AgentContext from "./agentContext/AgentContext.ts";
 import * as ThreadTimeline from "./threadInsights/ThreadTimeline.ts";
+import * as ChatReplay from "./orchestration-v2/ChatReplay.ts";
 import * as ThreadNotes from "./threadNotes/ThreadNotes.ts";
 import * as ThreadRecord from "./threadRecord/ThreadRecord.ts";
 import * as OverrideSteering from "./threadRecord/overrideSteering.ts";
@@ -1611,6 +1612,7 @@ export const layerWsRpc = (
       const defaultContext = yield* DefaultContext.DefaultContext;
       const agentContext = yield* AgentContext.AgentContext;
       const threadTimeline = yield* ThreadTimeline.ThreadTimeline;
+      const chatReplay = yield* ChatReplay.ChatReplay;
       const threadNotes = yield* ThreadNotes.ThreadNotes;
       const comments = yield* CommentService.CommentService;
       const threadRecord = yield* ThreadRecord.ThreadRecord;
@@ -3341,6 +3343,7 @@ export const layerWsRpc = (
         [WS_METHODS.agentContextSave]: (input) => agentContext.save(input),
         [WS_METHODS.threadTimelineGet]: (input) => threadTimeline.get(input),
         [WS_METHODS.threadUserTurnsGet]: (input) => threadTimeline.userTurns(input),
+        [WS_METHODS.threadChatReplayGet]: (input) => chatReplay.preview(input),
         [WS_METHODS.threadNotesGet]: (input) => threadNotes.get(input),
         [WS_METHODS.threadRecordRead]: (input) => threadRecord.read(input),
         [WS_METHODS.threadRecordAdd]: (input) =>

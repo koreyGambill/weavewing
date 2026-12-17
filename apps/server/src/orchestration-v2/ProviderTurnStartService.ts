@@ -116,6 +116,8 @@ import {
 import * as ProviderAdapter from "@weave/provider-core/server/ProviderAdapter";
 import * as IdAllocator from "@weave/provider-core/server/IdAllocator";
 import * as ProjectionStore from "./ProjectionStore.ts";
+import { readChatReplayWindow } from "./ChatReplay.ts";
+import { chatReplayForTurn } from "./chatReplayDelivery.ts";
 import { unsentManualContinuationSource } from "./manualContinuation.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import {
@@ -3555,6 +3557,19 @@ export const layer: Layer.Layer<
         Effect.orElseSucceed(() => DEFAULT_BRIEF_REFRESH_THRESHOLD_PERCENT),
       );
       const upkeepShare = upkeepPercent === null ? null : upkeepPercent / 100;
+      const replaySettings = yield* serverSettings.getSettings.pipe(
+        Effect.map((settings) => ({
+          tokens: settings.chatReplayTokens,
+          priority: settings.chatReplayPriority,
+        })),
+        Effect.orElseSucceed(() => ({ tokens: null, priority: "chronological" as const })),
+      );
+      // Only a prompt the user wrote carries a replay; a schedule or a delegating agent sends its own.
+      const replayWanted =
+        replaySettings.tokens !== null &&
+        inputMessages.some(fromUser) &&
+        !scheduledInput &&
+        !isDelegatedAppThread(projection.thread);
       const upkeepWatch =
         upkeepShare !== null &&
         available.lists &&
@@ -3566,7 +3581,7 @@ export const layer: Layer.Layer<
           brief,
           share: upkeepShare,
         });
-      const readsHistory = resetContext || upkeepWatch;
+      const readsHistory = resetContext || upkeepWatch || replayWanted;
       const compactItems = readsHistory
         ? yield* projectionStore
             .getThreadRecords(projection.thread.id, ["turnItems"], {
@@ -3587,6 +3602,17 @@ export const layer: Layer.Layer<
           ? projection.messages.filter(isCompactionCommandMessage).map(({ id }) => id)
           : [],
       );
+      const replayRows =
+        replayWanted && (compactItems.length > 0 || compactMessages.size > 0)
+          ? yield* readChatReplayWindow(projectionStore, projection.thread.id).pipe(
+              Effect.map((page) => page.items),
+              Effect.catch((cause) =>
+                Effect.logWarning("Failed to read chat for a replay", { cause }).pipe(
+                  Effect.as([]),
+                ),
+              ),
+            )
+          : [];
       const goalMessages = new Set(
         readsHistory
           ? projection.messages
@@ -3779,25 +3805,60 @@ export const layer: Layer.Layer<
           deliveryState.guidanceDigest !== guidanceDigest;
         const guidance = deferred || input.resume || !guidanceDue ? "" : channelGuidance;
         // The user's standing guidance comes last, so a reminder never follows an exception.
-        const context = [
-          historicalBrief,
-          input.history,
-          rewindSummaryContext,
-          sideChatContext,
-          restartNote,
-          newestContext,
-          questions,
-          deferred || input.resume ? "" : goals,
-          upkeep === null ? "" : briefUpkeepNote(upkeep),
-          orderStandingGuidance({
-            guidance,
-            record: recordDelivery,
-            decisions: decisionsContext,
-            exceptions: deferred || input.resume ? "" : (recordPrompt?.exceptions ?? ""),
-          }),
-        ]
-          .filter((part) => part !== "")
-          .join("\n\n");
+        const assemble = (chatReplay: string) =>
+          [
+            historicalBrief,
+            chatReplay,
+            input.history,
+            rewindSummaryContext,
+            sideChatContext,
+            restartNote,
+            newestContext,
+            questions,
+            deferred || input.resume ? "" : goals,
+            upkeep === null ? "" : briefUpkeepNote(upkeep),
+            orderStandingGuidance({
+              guidance,
+              record: recordDelivery,
+              decisions: decisionsContext,
+              exceptions: deferred || input.resume ? "" : (recordPrompt?.exceptions ?? ""),
+            }),
+          ]
+            .filter((part) => part !== "")
+            .join("\n\n");
+        const replayAt = Math.max(
+          -Infinity,
+          ...compactedAt.filter((time) => time >= conversationStart),
+        );
+        // A handoff carries its own history, and a new conversation has nothing compacted.
+        const replay =
+          deferred ||
+          input.resume ||
+          !sameConversation ||
+          input.history !== "" ||
+          replayRows.length === 0 ||
+          replayAt === -Infinity
+            ? null
+            : chatReplayForTurn({
+                rows: replayRows,
+                projection,
+                run,
+                target: input.target,
+                compactedAt: replayAt,
+                receivingEnvironmentId,
+                // The replay shrinks to the room the window leaves after the prompt and a reserve.
+                budgetTokens: Math.min(
+                  replaySettings.tokens ?? 0,
+                  handoffSizing({
+                    prompt: renderInput(withInlineContext(assemble(""), userText)),
+                    attachments: providerMessage.attachments,
+                    providerThread: input.target,
+                    nativeContextEstimate: 0,
+                  }).budgetTokens,
+                ),
+                priority: replaySettings.priority,
+              });
+        const context = assemble(replay?.context ?? "");
         return {
           context,
           text: renderInput(goalCommand ? userText : withInlineContext(context, userText)),

@@ -56,6 +56,8 @@ import {
   ThreadTimelineGetInput,
   ThreadUserTurns,
   ThreadUserTurnsGetInput,
+  ThreadChatReplayGetInput,
+  ThreadChatReplayPreview,
   ThreadContextGetInput,
   ThreadContextResult,
   DefaultContextGetInput,
@@ -684,6 +686,7 @@ export const WS_METHODS = {
   threadDefaultContextItem: "threadInsights.defaultContextItem",
   threadTimelineGet: "threadInsights.timeline",
   threadUserTurnsGet: "threadInsights.userTurns",
+  threadChatReplayGet: "threadInsights.chatReplay",
   agentContextGet: "agentContext.get",
   agentContextRead: "agentContext.read",
   agentContextSave: "agentContext.save",
@@ -1949,6 +1952,12 @@ const WsThreadTimelineGetRpc = Rpc.make(WS_METHODS.threadTimelineGet, {
 const WsThreadUserTurnsGetRpc = Rpc.make(WS_METHODS.threadUserTurnsGet, {
   payload: ThreadUserTurnsGetInput,
   success: ThreadUserTurns,
+  error: Schema.Union([ThreadInsightsError, EnvironmentAuthorizationError]),
+});
+
+const WsThreadChatReplayGetRpc = Rpc.make(WS_METHODS.threadChatReplayGet, {
+  payload: ThreadChatReplayGetInput,
+  success: ThreadChatReplayPreview,
   error: Schema.Union([ThreadInsightsError, EnvironmentAuthorizationError]),
 });
 
@@ -3341,6 +3350,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsThreadContextGetRpc,
   WsThreadTimelineGetRpc,
   WsThreadUserTurnsGetRpc,
+  WsThreadChatReplayGetRpc,
   WsThreadNotesGetRpc,
   WsThreadRecordReadRpc,
   WsThreadRecordAddRpc,

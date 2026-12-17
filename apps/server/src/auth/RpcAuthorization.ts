@@ -45,6 +45,7 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.agentContextRead]: AuthFilesystemReadScope,
   [WS_METHODS.threadTimelineGet]: AuthOrchestrationReadScope,
   [WS_METHODS.threadUserTurnsGet]: AuthOrchestrationReadScope,
+  [WS_METHODS.threadChatReplayGet]: AuthOrchestrationReadScope,
   [WS_METHODS.threadNotesGet]: AuthOrchestrationReadScope,
   [WS_METHODS.threadRecordRead]: AuthOrchestrationReadScope,
   [WS_METHODS.threadRecordPreview]: AuthOrchestrationReadScope,
