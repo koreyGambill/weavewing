@@ -221,6 +221,7 @@ it("opens link tab results from the keyboard and switches the displayed time zon
   await expect.element(table.getByRole("cell", { name: /Design reference/ })).toBeVisible();
   const utc = panel.getByRole("button", { name: "Show times in UTC" });
   await expect.element(utc).toHaveAttribute("aria-pressed", "false");
+  expect(getComputedStyle(utc.element()).borderTopColor).toBe("rgba(0, 0, 0, 0)");
   await utc.click();
   await expect.element(utc).toHaveAttribute("aria-pressed", "true");
   await expect.element(table.getByText("8 Dec 18:27")).toHaveAttribute("datetime", timestamp);

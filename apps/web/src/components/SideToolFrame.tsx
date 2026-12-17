@@ -458,7 +458,7 @@ export function SideToolUtcToggle({
         render={
           <Toggle
             size="compact"
-            variant="outline"
+            variant="ghost"
             aria-label="Show times in UTC"
             pressed={utc}
             onPressedChange={onChange}
