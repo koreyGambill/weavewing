@@ -67,9 +67,12 @@ function setup(input: { providerInstanceId?: string; capability?: boolean } = {}
 function OpenQuickLook() {
   const open = useComposerQuickLookState(threadRef);
   return (
-    <output aria-label="Open quick look">
-      {open ? `${open.kind}:${open.tab} from ${open.opener?.getAttribute("aria-label")}` : "none"}
-    </output>
+    <>
+      <output aria-label="Open quick look">{open ? `${open.kind}:${open.tab}` : "none"}</output>
+      <output aria-label="Quick look opener">
+        {open?.opener?.getAttribute("aria-label") ?? ""}
+      </output>
+    </>
   );
 }
 
@@ -140,7 +143,10 @@ it("leaves whole into the thread menu, which shows its value and opens the same 
   await userEvent.click(menuRow);
   await expect
     .element(screen.getByRole("status", { name: "Open quick look" }))
-    .toHaveTextContent("context:Tools from Thread menu");
+    .toHaveTextContent("context:Tools");
+  await expect
+    .element(screen.getByRole("status", { name: "Quick look opener" }))
+    .toHaveTextContent("Thread menu");
   // ⋯ hands the keyboard to the quick look rather than taking it back as it closes.
   await expect.element(page.getByRole("menu")).not.toBeInTheDocument();
   expect(document.activeElement).not.toBe(
