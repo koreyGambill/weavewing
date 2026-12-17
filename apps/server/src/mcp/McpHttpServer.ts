@@ -28,6 +28,7 @@ import {
 import packageJson from "../../package.json" with { type: "json" };
 import type { AuthAttemptBackoffError } from "../auth/AuthAttemptBackoff.ts";
 import { parseBearerToken } from "../auth/EnvironmentAuth.ts";
+import { withAuthenticatedBodyLimit } from "../auth/http.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as DeviceService from "../device/DeviceService.ts";
@@ -331,6 +332,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
     const admitted = yield* authenticateRequest(request);
     if (HttpServerResponse.isHttpServerResponse(admitted)) return admitted;
     return yield* httpEffect.pipe(
+      withAuthenticatedBodyLimit,
       Effect.provideService(McpInvocationContext.McpInvocationContext, admitted),
       Effect.map(normalizeMcpHttpResponse),
     );

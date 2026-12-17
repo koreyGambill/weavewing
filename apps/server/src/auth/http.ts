@@ -164,6 +164,13 @@ export const refuseOutdatedClient =
     });
   });
 
+/**
+ * Lifts the pre-sign-in body cap once a request has authenticated. Routes with their own budget,
+ * such as speech, webhooks and multipart uploads, still set it inside.
+ */
+export const withAuthenticatedBodyLimit = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+  Effect.provideService(effect, HttpServerRequest.MaxBodySize, undefined);
+
 /** Answers 429 with `Retry-After` for an address the sign-in backoff is holding off. */
 export function failEnvironmentTooManyAttempts(error: AuthAttemptBackoff.AuthAttemptBackoffError) {
   const retryAfter = String(error.retryAfterSeconds);
@@ -376,6 +383,7 @@ export const layerAuthenticatedAuth = Layer.effect(
           ),
         );
         return yield* httpEffect.pipe(
+          withAuthenticatedBodyLimit,
           Effect.provideService(EnvironmentAuthenticatedPrincipal, {
             ...session,
             scopes: new Set(session.scopes),

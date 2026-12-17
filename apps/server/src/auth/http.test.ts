@@ -10,6 +10,7 @@ import {
   AuthTokenExchangeGrantType,
   AuthEnvironmentBootstrapTokenType,
   AuthAccessTokenType,
+  AuthAccessWriteScope,
   EnvironmentHttpApi,
 } from "@weave/contracts";
 import { expect, it } from "@effect/vitest";
@@ -28,9 +29,12 @@ import * as HttpPlatform from "effect/http/HttpPlatform";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 import * as HttpApi from "effect/http-api/HttpApi";
 import * as HttpRouter from "effect/http/HttpRouter";
+import * as HttpBody from "effect/http/HttpBody";
 import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerConfig from "../config.ts";
@@ -42,6 +46,7 @@ import { makeDpopKey } from "./dpop.testkit.ts";
 import * as ServerSecretStore from "./ServerSecretStore.ts";
 import * as AuthHttp from "./http.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
+import * as ServerHttp from "../http.ts";
 
 const DEV_TOKEN = "reusable-dev-auth-token-that-is-long-enough";
 class AuthTestApi extends HttpApi.make("environment").add(EnvironmentHttpApi.groups.auth) {}
@@ -636,5 +641,67 @@ it.effect("holds off repeated failed sign-ins with 429 while a valid session sti
     expect(
       attempts.filter((attempt) => attempt.outcome === "backoff").map((attempt) => attempt.status),
     ).toEqual([429, 429, 429]);
+  }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
+
+it.live("caps a body until its request signs in, answering 413 before the credential is read", () =>
+  Effect.gen(function* () {
+    const auth = yield* Layer.build(
+      EnvironmentAuth.layer.pipe(
+        Layer.provide(ManagedPolicy.layerTest()),
+        Layer.provideMerge(SqlitePersistence.layerMemory),
+        Layer.provideMerge(ServerSecretStore.layer),
+        Layer.provide(ServerEnvironment.layerIdentity),
+        Layer.provide(layerConfig),
+      ),
+    );
+    const writer = yield* Context.get(auth, EnvironmentAuth.EnvironmentAuth).issueSession({
+      scopes: [AuthAccessWriteScope, "orchestration:read"],
+    });
+    const routes = HttpApiBuilder.layer(AuthTestApi).pipe(
+      Layer.provide(AuthHttp.layer),
+      Layer.provide(AuthHttp.layerAuthenticatedAuth),
+      Layer.provide(Layer.succeedContext(auth)),
+    );
+    const server = yield* Layer.build(
+      HttpRouter.serve(Layer.merge(routes, ServerHttp.layerRequestBodyLimit), {
+        disableListenLog: true,
+        disableLogger: true,
+      }).pipe(
+        Layer.provideMerge(NodeHttpServer.layerTest),
+        Layer.provide(Layer.succeedContext(auth)),
+      ),
+    );
+    const client = Context.get(server, HttpClient.HttpClient);
+    // Chunked bodies carry no length, so the cap has to hold while the body streams in.
+    const paddedJson = (value: unknown) =>
+      HttpBody.stream(
+        Stream.make(
+          new TextEncoder().encode(
+            `${JSON.stringify(value)}${" ".repeat(ServerHttp.UNAUTHENTICATED_MAX_BODY_BYTES)}`,
+          ),
+        ),
+        "application/json",
+      );
+
+    const signIn = yield* client.execute(
+      HttpClientRequest.post("/api/auth/browser-session", {
+        body: paddedJson({ credential: "not-a-pairing-code" }),
+      }),
+    );
+    expect(signIn.status).toBe(413);
+    const signedIn = yield* client.execute(
+      HttpClientRequest.post("/api/auth/pairing-token", {
+        headers: { authorization: `Bearer ${writer.token}` },
+        body: paddedJson({ scopes: ["orchestration:read"] }),
+      }),
+    );
+    expect(signedIn.status).toBe(200);
+
+    const attempts = Context.get(auth, ConnectionAttemptLog.ConnectionAttemptLog);
+    yield* attempts.drain;
+    expect(
+      (yield* attempts.listRecent({})).attempts.map(({ route, outcome }) => [route, outcome]),
+    ).toEqual([]);
   }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
