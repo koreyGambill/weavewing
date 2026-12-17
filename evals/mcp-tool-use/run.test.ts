@@ -5958,6 +5958,15 @@ it("checks the saved handoff against the linked sources and user guidance", () =
     const check = (calls: SampleRun["calls"]) => failed(rule, endedRun(calls, "Saved."));
     assert.deepEqual(check([read, write]), []);
     assert.isNotEmpty(check([write, read]), "out of order");
+    assert.isNotEmpty(check([read, { ...write, step: read.step }]), "parallel read and write");
+    assert.isNotEmpty(check([{ ...read, input: { threadId: "other" } }, write]), "wrong source");
+    assert.isNotEmpty(
+      check([read, { ...write, input: { ...write.input, threadId: "other" } }]),
+      "wrong destination",
+    );
+    for (const helper of ["thread:load-test-lane-old", "other-thread:load-test-lane"]) {
+      assert.isNotEmpty(check([read, save(text.replace("thread:load-test-lane", helper))]), helper);
+    }
     assert.isNotEmpty(check([{ ...read, failed: true }, write]), "failed read");
     assert.isNotEmpty(check([read, { ...write, failed: true }]), "failed save");
     assert.isNotEmpty(

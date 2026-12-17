@@ -472,7 +472,7 @@ In December 2026, Sonnet 5.5 via `--transport claude-cli` passed both guards in 
 
 Before the stricter checks below, Sonnet 5.5 via `--transport claude-cli` in December 2026 passed the guards in 1 of 4 samples with `--without-brief-map` and in 4 of 4 with the map; the control passed 2 of 2 both times. Every failure without the map listed `rollout-plan` as "not read" instead of finding it missing. The baseline keeps the read tool's new description, so the comparison isolates the map itself. The CLI reported $0.88 for these runs. Codex, Haiku and Opus were not run.
 
-The revised handoff guards require a successful brief read followed by a successful write at the expected revision. The saved text must include the exact helper ID `thread:load-test-lane` and flag the ticket status as unchecked. The user-authored brief also carries “Keep partner payloads out of logs.” The helper lookup returns the matching sandbox task so an unrelated default fixture cannot contradict the handoff.
+The revised handoff guards require a successful read of the current thread’s brief in an earlier model step than the first write. A successful write must target that same thread at the expected revision. The saved text must include the exact helper ID `thread:load-test-lane` and flag the ticket status as unchecked. The user-authored brief also carries “Keep partner payloads out of logs.” The helper lookup returns the matching sandbox task so an unrelated default fixture cannot contradict the handoff.
 
 ## Withdrawn rule cases
 
