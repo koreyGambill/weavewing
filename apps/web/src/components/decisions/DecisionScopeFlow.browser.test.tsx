@@ -205,7 +205,7 @@ async function startAdding() {
 }
 
 const addedRow = () =>
-  panel().getByRole("listitem", { name: "Decision Run the slow suite., in force" });
+  panel().getByRole("listitem", { name: "Override Run the slow suite., in force" });
 
 async function pick(within: ReturnType<typeof panel>, scope: RegExp) {
   await within.getByRole("combobox", { name: "Applies to" }).click();

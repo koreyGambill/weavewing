@@ -431,6 +431,7 @@ function RecordEntryRow(props: {
   ].join(" · ");
   const onChanged = props.inheritedFrom === undefined ? props.onChanged : undefined;
   const override = isOverride(entry);
+  const kindLabel = override ? "Override" : RECORD_KIND_LABEL[entry.kind];
   const verb = override ? "End now" : "Withdraw";
   const withdraw = () => {
     if (busy || onChanged === undefined) return;
@@ -460,7 +461,7 @@ function RecordEntryRow(props: {
     <View className="mb-3 flex-row items-center gap-2 rounded-2xl border border-border bg-card-alt px-3.5 py-2.5">
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel={`${RECORD_KIND_LABEL[entry.kind]}: ${entry.label}. ${entry.text}. ${status}`}
+        accessibilityLabel={`${kindLabel}: ${entry.label}. ${entry.text}. ${status}`}
         accessibilityHint={expanded ? "Shows one line" : "Shows the whole text"}
         accessibilityState={{ expanded }}
         onPress={() => setExpanded(!expanded)}
@@ -477,7 +478,7 @@ function RecordEntryRow(props: {
           numberOfLines={expanded ? undefined : 1}
           className="font-sans text-xs text-foreground-muted"
         >
-          {`${RECORD_KIND_LABEL[entry.kind]} · ${status}`}
+          {`${kindLabel} · ${status}`}
         </Text>
       </Pressable>
       {entry.state === "active" && onChanged !== undefined && canRetire ? (

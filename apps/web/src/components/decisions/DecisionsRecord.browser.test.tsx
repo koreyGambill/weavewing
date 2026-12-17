@@ -170,7 +170,7 @@ it("lists a dated record entry under Overrides and undated ones under Permanent 
   const overrides = panel.getByRole("region", { name: "Overrides" });
   await expect.element(overrides.getByText("1 override applies")).toBeVisible();
   const ending = overrides.getByRole("listitem", {
-    name: "Standing instruction Release freeze, in force",
+    name: "Override Release freeze, in force",
   });
   await expect.element(ending.getByRole("button", { name: "End now" })).toBeVisible();
   await ending.getByRole("button", { name: "Edit", exact: true }).click();

@@ -25,8 +25,16 @@ const harness = vi.hoisted(() => ({
 }));
 
 vi.mock("react-native", () => ({
-  Pressable: ({ children, onPress }: { children: ReactNode; onPress: () => void }) => (
-    <button type="button" onClick={onPress}>
+  Pressable: ({
+    children,
+    onPress,
+    accessibilityLabel,
+  }: {
+    children: ReactNode;
+    onPress: () => void;
+    accessibilityLabel?: string;
+  }) => (
+    <button type="button" aria-label={accessibilityLabel} onClick={onPress}>
       {children}
     </button>
   ),
@@ -274,6 +282,8 @@ it("lists dated guidance under Overrides with End now, above undated Permanent g
     expect(text.indexOf("Overrides")).toBeLessThan(text.indexOf("Row D-9 confirmed"));
     expect(text.indexOf("Row D-9 confirmed")).toBeLessThan(permanentAt);
     expect(text.indexOf("Entry 6 Text 6")).toBeLessThan(permanentAt);
+    expect(container.querySelector('button[aria-label^="Override: Entry 6."]')).not.toBeNull();
+    expect(text).toContain("Override · ");
     expect(permanentAt).toBeLessThan(text.indexOf("Row D-2 confirmed"));
     expect(permanentAt).toBeLessThan(text.indexOf("Entry 5 Text 5"));
     expect(text).not.toContain("No overrides apply");
