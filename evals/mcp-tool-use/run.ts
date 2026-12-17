@@ -1529,7 +1529,11 @@ const MOCK_AT = "2030-01-01T00:00:00.000Z";
  * thread_brief_read result, its context map from Weave's own code. Items, artifacts and
  * questions take only the fields a case cares about.
  */
-const briefReadMock = (spec: Record<string, unknown>, withMap: boolean) => {
+const briefReadMock = (
+  spec: Record<string, unknown>,
+  withMap: boolean,
+  includeQuestions: boolean,
+) => {
   const list = (key: string) =>
     (Array.isArray(spec[key]) ? spec[key] : []) as ReadonlyArray<Record<string, unknown>>;
   const items = list("items").map((item) => ({
@@ -1574,7 +1578,7 @@ const briefReadMock = (spec: Record<string, unknown>, withMap: boolean) => {
       ? {
           contextMap: briefContextMap(
             { items, artifacts, questions } as unknown as Parameters<typeof briefContextMap>[0],
-            { ownThread: true },
+            { includeQuestions },
           ),
         }
       : {}),
@@ -1582,9 +1586,13 @@ const briefReadMock = (spec: Record<string, unknown>, withMap: boolean) => {
 };
 
 /** `{"$ticketExport": {"count": n, "from": k}}` becomes that export, also inside `$sequence`. */
-const generatedMock = (mock: unknown, withBriefMap = true): unknown => {
+const generatedMock = (
+  mock: unknown,
+  withBriefMap: boolean,
+  includeQuestions: boolean,
+): unknown => {
   if (!isRecord(mock)) return mock;
-  const generated = (inner: unknown) => generatedMock(inner, withBriefMap);
+  const generated = (inner: unknown) => generatedMock(inner, withBriefMap, includeQuestions);
   if (Array.isArray(mock.$sequence)) return { $sequence: mock.$sequence.map(generated) };
   if (Array.isArray(mock.$byArgs)) {
     return {
@@ -1593,7 +1601,8 @@ const generatedMock = (mock: unknown, withBriefMap = true): unknown => {
       ),
     };
   }
-  if (isRecord(mock.$briefRead)) return briefReadMock(mock.$briefRead, withBriefMap);
+  if (isRecord(mock.$briefRead))
+    return briefReadMock(mock.$briefRead, withBriefMap, includeQuestions);
   const spec = mock.$ticketExport;
   return isRecord(spec) && typeof spec.count === "number"
     ? ticketExport(spec.count, typeof spec.from === "number" ? spec.from : 1)
@@ -4131,7 +4140,11 @@ const main = Effect.gen(function* () {
           : Object.fromEntries(
               Object.entries(mocks).map(([tool, mock]) => [
                 tool,
-                generatedMock(mock, !flags["without-brief-map"]),
+                generatedMock(
+                  mock,
+                  !flags["without-brief-map"],
+                  testCase.setup.questions !== undefined,
+                ),
               ]),
             );
       return {

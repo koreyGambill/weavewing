@@ -304,18 +304,27 @@ it.effect("returns a bounded context map without item details or artifact answer
     expect(JSON.stringify(read)).not.toContain("Private");
   }),
 );
-it.effect("lists only open questions, and only when a thread reads its own brief", () =>
-  Effect.gen(function* () {
-    const questionsOf = (result: McpSchema.CallToolResult) =>
-      (result.structuredContent as { readonly contextMap: BriefContextMap }).contextMap
-        .openQuestions;
-    expect(questionsOf(yield* call("thread_brief_read", {}))).toEqual([
-      { id: "Q1", prompt: "Ship the migration Friday?" },
-    ]);
-    const other = yield* call("thread_brief_read", { threadId: targetId });
-    expect(questionsOf(other)).toEqual([]);
-    expect(JSON.stringify(other.structuredContent)).not.toContain("Ship the migration");
-  }),
+it.effect(
+  "includes open questions only for a caller with question access reading its own brief",
+  () =>
+    Effect.gen(function* () {
+      const questionsOf = (result: McpSchema.CallToolResult) =>
+        (result.structuredContent as { readonly contextMap: BriefContextMap }).contextMap
+          .openQuestions;
+      const withQuestions: Invocation.McpInvocationScope = {
+        ...scope,
+        capabilities: new Set(["orchestration", "questions"]),
+      };
+      const restricted = yield* call("thread_brief_read", {});
+      expect(questionsOf(restricted)).toEqual([]);
+      expect(JSON.stringify(restricted.structuredContent)).not.toContain("Ship the migration");
+      expect(questionsOf(yield* call("thread_brief_read", {}, withQuestions))).toEqual([
+        { id: "Q1", prompt: "Ship the migration Friday?" },
+      ]);
+      const other = yield* call("thread_brief_read", { threadId: targetId }, withQuestions);
+      expect(questionsOf(other)).toEqual([]);
+      expect(JSON.stringify(other.structuredContent)).not.toContain("Ship the migration");
+    }),
 );
 it.effect("checks every thread in an all-threads read", () =>
   Effect.gen(function* () {

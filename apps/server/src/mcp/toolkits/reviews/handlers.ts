@@ -51,7 +51,8 @@ export const layer = McpToolAccess.toLayer(ReviewToolkit, {
         brief: saved.brief ?? null,
         hasNewerRun: saved.briefHasNewerRun ?? false,
         contextMap: briefContextMap(saved, {
-          ownThread: scope.thread?.threadId === projection.thread.id,
+          includeQuestions:
+            scope.capabilities.has("questions") && scope.thread?.threadId === projection.thread.id,
         }),
       };
     }),

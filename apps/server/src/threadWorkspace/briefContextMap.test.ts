@@ -4,7 +4,7 @@ import { BRIEF_CONTEXT_MAP_MAX_BYTES, briefContextMap } from "./briefContextMap.
 import { emptyWorkspace } from "./ThreadWorkspace.ts";
 
 const at = "2026-12-01T10:00:00.000Z";
-const own = { ownThread: true };
+const own = { includeQuestions: true };
 const item = (
   id: string,
   text: string,
@@ -307,10 +307,10 @@ describe("briefContextMap", () => {
     const ownMap = briefContextMap({ ...workspace, questions }, own);
     expect(ownMap.openQuestions.map((question) => question.id)).toEqual(["Q1"]);
     expect(JSON.stringify(ownMap)).not.toContain("Snoozed rollout");
-    const other = briefContextMap({ ...workspace, questions }, { ownThread: false });
+    const other = briefContextMap({ ...workspace, questions }, { includeQuestions: false });
     expect(other.openQuestions).toEqual([]);
     expect(other.omitted).toBeUndefined();
-    expect(other.basis).toContain("only when a thread reads its own brief");
+    expect(other.basis).toContain("require question access");
     expect(other.links).toEqual(briefContextMap(workspace, own).links);
   });
 });

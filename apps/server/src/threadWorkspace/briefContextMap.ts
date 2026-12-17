@@ -89,8 +89,8 @@ export type BriefContextMap = typeof BriefContextMap.Type;
 
 const BASIS =
   "Derived from this thread's saved list, artifacts and questions when read, newest and open work first, within a size budget. Artifact versions are current. Ticket, thread, PR and URL links are labels as saved, not checked: read one before relying on its state. Snoozed questions and sources named only in the brief, such as documents, are not listed.";
-const BASIS_OTHER_THREAD =
-  "Derived from that thread's saved list and artifacts when read, newest and open work first, within a size budget. Artifact versions are current. Ticket, thread, PR and URL links are labels as saved, not checked: read one before relying on its state. Questions are listed only when a thread reads its own brief, and sources named only in the brief are not listed.";
+const BASIS_WITHOUT_QUESTIONS =
+  "Derived from this thread's saved list and artifacts when read, newest and open work first, within a size budget. Artifact versions are current. Ticket, thread, PR and URL links are labels as saved, not checked: read one before relying on its state. Questions require question access on the calling thread. Sources named only in the brief are not listed.";
 
 type Work = typeof OpenWork.Type;
 type Link = Omit<typeof LinkEntry.Type, "citedBy"> & { citedBy: Array<string> };
@@ -114,19 +114,19 @@ const fill = <A>(entries: ReadonlyArray<A>, max: number, budget: number) => {
  * The context map for a thread's brief: its open work, the sources that work links, its artifacts
  * by version and, for the thread's own read, the questions waiting on the user. Deterministic for
  * one saved revision, and its JSON stays within BRIEF_CONTEXT_MAP_MAX_BYTES. Questions are left
- * out unless `ownThread`, matching question_list, which only the thread itself may call.
+ * out unless `includeQuestions`, which requires the same access as question_list.
  */
 export const briefContextMap = (
   workspace: Pick<ThreadWorkspace, "items" | "artifacts" | "questions">,
-  { ownThread }: { readonly ownThread: boolean },
+  { includeQuestions }: { readonly includeQuestions: boolean },
 ): BriefContextMap => {
-  const basis = ownThread ? BASIS : BASIS_OTHER_THREAD;
+  const basis = includeQuestions ? BASIS : BASIS_WITHOUT_QUESTIONS;
   let budget =
     BRIEF_CONTEXT_MAP_MAX_BYTES -
     bytes({ basis, openWork: [], links: [], artifacts: [], openQuestions: [] }) -
     OMITTED_RESERVE_BYTES;
 
-  const waiting = ownThread
+  const waiting = includeQuestions
     ? workspace.questions.filter((question) => question.state === "open").toReversed()
     : [];
   const questions = fill(
