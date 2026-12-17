@@ -304,6 +304,8 @@ describe("weave pair", () => {
         assert.include(output, `Pairing URL: ${origin}/pair#token=`);
         assert.isTrue(output.includes("█") || output.includes("▀") || output.includes("▄"));
         assert.include(output, "only reachable from this machine");
+        assert.include(output, "run `weavewing connect`");
+        assert.notInclude(output, "--tailcat");
 
         const token = /#token=([A-Z2-9]+)/.exec(output)?.[1];
         assert.isString(token);

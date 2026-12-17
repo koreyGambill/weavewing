@@ -742,6 +742,7 @@ const WindowsPackagedPayloadValidationReason = Schema.Literals([
   "unpacked-native-missing",
   "resource-monitor-missing",
   "tailcat-missing",
+  "tailcat-invalid",
   "wsl-runtime-missing",
   "wsl-runtime-invalid",
   "file-limit-exceeded",
@@ -770,6 +771,9 @@ export class WindowsPackagedPayloadValidationError extends Schema.TaggedError<Wi
     }
     if (this.reason === "tailcat-missing") {
       return "Windows packaged payload is missing the bundled tailcat executable.";
+    }
+    if (this.reason === "tailcat-invalid") {
+      return `Windows packaged tailcat did not report ${TAILCAT_VERSION} when run.`;
     }
     if (this.reason === "wsl-runtime-missing") {
       return "Windows packaged payload is missing the WSL runtime archive or SHA-256 sidecar.";
@@ -1599,6 +1603,7 @@ const runCommand = Effect.fn("runCommand")(function* (
       ...(stderr.trim() ? { stderrTail: stderr } : {}),
     });
   }
+  return stdout;
 });
 
 export class DesktopBuildAlreadyRunningError extends Schema.TaggedError<DesktopBuildAlreadyRunningError>()(
@@ -3172,9 +3177,41 @@ export const verifyWindowsPrimaryFffNativeLoad = Effect.fn(
   );
 });
 
+/** Runs the packaged tailcat.exe, which needs a Windows host of the target's architecture. */
+const verifyWindowsBundledTailcat = Effect.fn("desktopArtifact.verifyWindowsBundledTailcat")(
+  function* (input: {
+    readonly packagedAppDir: string;
+    readonly targetArch: typeof BuildArch.Type;
+    readonly verbose: boolean;
+  }) {
+    const hostPlatform = yield* HostProcess.Platform;
+    const hostArchitecture = yield* HostProcess.Architecture;
+    if (hostPlatform !== "win32" || hostArchitecture !== input.targetArch) return;
+    const path = yield* Path.Path;
+    const invalid = (cause: unknown) =>
+      new WindowsPackagedPayloadValidationError({
+        reason: "tailcat-invalid",
+        packagedAppDir: input.packagedAppDir,
+        cause,
+      });
+    const output = yield* runCommand(
+      ChildProcess.make(
+        path.join(input.packagedAppDir, "resources", "tailcat", "tailcat.exe"),
+        ["version"],
+        { cwd: input.packagedAppDir, stdout: "pipe", stderr: "pipe" },
+      ),
+      { label: "Windows packaged tailcat version", verbose: input.verbose },
+    ).pipe(Effect.timeout(WINDOWS_PRIMARY_NATIVE_PROBE_TIMEOUT), Effect.mapError(invalid));
+    if (!output.includes(TAILCAT_VERSION)) {
+      return yield* invalid(new Error(`It reported: ${output.trim()}`));
+    }
+    yield* Effect.log(`[desktop-artifact] Bundled tailcat runs: ${output.trim()}.`);
+  },
+);
+
 /**
- * The fff probe needs a host of the target's platform and architecture; the
- * bundle self-check needs a Windows host. A cross build defers both to
+ * The fff probe and the tailcat run need a host of the target's platform and
+ * architecture; the bundle self-check needs a Windows host. A cross build defers them to
  * scripts/verify-windows-desktop-artifact.ts.
  */
 export const verifyWindowsPackagedRuntime = Effect.fn(
@@ -3188,6 +3225,7 @@ export const verifyWindowsPackagedRuntime = Effect.fn(
   const path = yield* Path.Path;
   const asarPath = path.join(input.packagedAppDir, "resources", WINDOWS_SERVER_ASAR_RESOURCE);
   yield* verifyWindowsPrimaryFffNativeLoad({ ...input, asarPath });
+  yield* verifyWindowsBundledTailcat(input);
   const hostPlatform = yield* HostProcess.Platform;
   if (hostPlatform !== "win32") {
     yield* Effect.log(

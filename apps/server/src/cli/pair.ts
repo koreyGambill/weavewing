@@ -599,7 +599,7 @@ export const printPairing = Effect.fn("pair.printPairing")(function* (flags: {
     pairingBaseUrl = resolveDirectPairingBaseUrl(target.state, yield* HostProcess.Platform);
     if (isLoopbackHost(new URL(pairingBaseUrl).hostname) && tailcatAddress === undefined) {
       notes.push(
-        "This URL is only reachable from this machine. To reach it from your other devices, run `weavewing up`, re-run with --tailscale, or start the server with --tailcat.",
+        "This URL is only reachable from this machine. To reach it from your other devices, run `weavewing up`, re-run with --tailscale, or run `weavewing connect`.",
       );
     } else if (target.state.privateNetworkOnly) {
       notes.push(
