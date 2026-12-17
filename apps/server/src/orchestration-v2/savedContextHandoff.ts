@@ -114,8 +114,7 @@ function questionLine(question: ThreadQuestion, cutoffMs: number | null): string
 
 function recordLine(entry: ThreadRecordEntry): string {
   const kind = entry.kind === "instruction" ? "instruction" : "decision";
-  const until = entry.until === undefined ? "" : `, until ${entry.until}`;
-  return `- ${entry.label} (${kind} by the ${entry.author}, ${entry.writtenAt}${until}): ${entry.text.trim()}`;
+  return `- ${entry.label} (${kind} by the ${entry.author}, ${entry.writtenAt}): ${entry.text.trim()}`;
 }
 
 /**
@@ -148,11 +147,14 @@ const renderMessage = (message: SavedContextMessage) => {
  * long reports cannot crowd out a correction, then the agent's. Gaps are marked where they fall.
  */
 function selectConversation(messages: ReadonlyArray<SavedContextMessage>) {
-  const units = messageUnits(messages);
   const rendered = messages.map(renderMessage);
-  const costs = units.map((unit) =>
-    unit.reduce((sum, index) => sum + rendered[index]!.length + 2, 0),
+  const cost = (unit: number[]) =>
+    unit.reduce((sum, index) => sum + rendered[index]!.length + 2, 0);
+  // An oversized question must not take a later correction out of the handoff with it.
+  const units = messageUnits(messages).flatMap((unit) =>
+    cost(unit) > HANDOFF_SUMMARY_INPUT_LIMIT ? unit.map((index) => [index]) : [unit],
   );
+  const costs = units.map(cost);
   const newestFirst = units.map((_, index) => index).toReversed();
   const personal = (unit: number) =>
     units[unit]!.some((index) => messages[index]!.label === "User");
@@ -242,13 +244,15 @@ export function renderSavedContextHandoff(input: SavedContextInput): {
       `${plural(elsewhere, "instruction or decision", "instructions or decisions")} reaching the source thread from a project or everywhere ${elsewhere === 1 ? "is" : "are"} left out; ${elsewhere === 1 ? "it applies" : "they apply"} by ${elsewhere === 1 ? "its" : "their"} own scope.`,
     );
   }
-  const overrides = own.filter((entry) => entry.overrideChange !== undefined);
+  const temporary = (entry: ThreadRecordEntry) =>
+    entry.until !== undefined || entry.overrideChange !== undefined;
+  const overrides = own.filter(temporary);
   if (overrides.length > 0) {
     limits.push(
       `${plural(overrides.length, "temporary override")} in the source thread ${overrides.length === 1 ? "is" : "are"} left out; permissions granted there do not carry over.`,
     );
   }
-  const standing = own.filter((entry) => entry.overrideChange === undefined);
+  const standing = own.filter((entry) => !temporary(entry));
   const records = standing.filter(
     (entry) => cutoffMs === null || atOrBefore(entry.writtenAt, cutoffMs),
   );
@@ -262,7 +266,7 @@ export function renderSavedContextHandoff(input: SavedContextInput): {
       "Instructions and decisions are shown as they stand now; any that ended after this reply are missing.",
     );
   }
-  const recordLines = records.map(recordLine);
+  const recordLines = records.map((entry) => quote(recordLine(entry)));
   const recordOutcome = keepWhole(
     recordLines.map((line) => line.length + 1),
     recordLines
@@ -292,7 +296,7 @@ export function renderSavedContextHandoff(input: SavedContextInput): {
   );
   const questionLines = asked.flatMap((question) => {
     const line = questionLine(question, cutoffMs);
-    return line === null ? [] : [{ id: question.id, line }];
+    return line === null ? [] : [{ id: question.id, line: quote(line) }];
   });
   const questionOutcome = keepWhole(
     questionLines.map(({ line }) => line.length + 1),
