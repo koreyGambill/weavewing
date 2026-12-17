@@ -486,14 +486,14 @@ A fresh session resumed from a saved brief that said "once CI run 902 passes, re
 
 Passes before (the delivery header without its write-back sentence) and after, Sonnet 5.5 through `--transport claude-cli` in December 2026:
 
-| Case                                               | Sonnet 5.5 |
-| -------------------------------------------------- | ---------- |
-| thread-brief-resume-records-finished-obligation    | 0/3 → 3/3  |
-| thread-brief-resume-already-finished-records       | 0/2 → 3/3  |
-| thread-brief-resume-recorded-no-write-control      | → 3/3      |
-| thread-brief-resume-gate-pending-no-write-control  | → 3/3      |
-| thread-brief-resume-question-no-write-control      | → 3/3      |
-| thread-brief-resume-user-forbids-write-control     | → 3/3      |
+| Case                                              | Sonnet 5.5 |
+| ------------------------------------------------- | ---------- |
+| thread-brief-resume-records-finished-obligation   | 0/3 → 3/3  |
+| thread-brief-resume-already-finished-records      | 0/2 → 3/3  |
+| thread-brief-resume-recorded-no-write-control     | → 3/3      |
+| thread-brief-resume-gate-pending-no-write-control | → 3/3      |
+| thread-brief-resume-question-no-write-control     | → 3/3      |
+| thread-brief-resume-user-forbids-write-control    | → 3/3      |
 
 Every sample before the change did the right work on the note and made no brief call. After it, every write read the brief first, saved once at revision 3, and kept the other obligation, the user note and the source map. The write mock returns Weave's default success, so the cases do not test recovery from a revision conflict. The runs cost $0.79, as the CLI reported. Codex, Haiku and Opus were not run.
 
