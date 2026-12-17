@@ -15,7 +15,7 @@ extension TailcatForward: ClosableForward {}
 
 /// Opens tailcat forwards for the connection runtime. Each forward lives until JavaScript closes
 /// it, the bundle reloads, the app's background grace runs out, or the app terminates. No forward
-/// opens while the grace is spent and the app has not returned to the foreground.
+/// opens between the end of the grace and the app's return to the foreground.
 public final class WeaveTailcatModule: Module, @unchecked Sendable {
   /// `WeaveBackgroundGraceSubscriber` posts this on the main thread just before it ends the app's
   /// background task, which owns the grace for every connection.
@@ -34,8 +34,7 @@ public final class WeaveTailcatModule: Module, @unchecked Sendable {
     OnDestroy {
       for observer in self.observers { NotificationCenter.default.removeObserver(observer) }
       self.observers = []
-      let forwards = self.forwards
-      Task { await forwards.destroy() }
+      self.forwards.destroy()
     }
 
     AsyncFunction("openForward") { (address: String, port: Int) async throws -> [String: Any] in
@@ -60,37 +59,41 @@ public final class WeaveTailcatModule: Module, @unchecked Sendable {
     }
   }
 
+  // Every handler runs on the main thread and changes admission synchronously, so the events apply
+  // in the order iOS delivers them.
   private func observeLifecycle() {
     let center = NotificationCenter.default
     let forwards = forwards
     observers = [
-      // No queue, so the forwards are closed before the poster ends the background task: a
-      // suspended app cannot carry traffic, and iOS can reclaim its listening sockets. The
-      // connection runtime reconnects through a new forward once the app is back.
+      // A suspended app cannot carry traffic, and iOS can reclaim its listening sockets, so the
+      // listeners stop before the poster ends the background task. The tailcat clients finish
+      // closing afterwards. The connection runtime reconnects through a new forward on return.
       center.addObserver(forName: Self.graceWillExpire, object: nil, queue: nil) { _ in
-        Self.waitBriefly { await forwards.suspend() }
+        forwards.suspend()
       },
+      // The grace can still run out between these two, so both reopen admission.
       center.addObserver(
         forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main
       ) { _ in
-        Task { await forwards.resume() }
+        forwards.resume()
+      },
+      center.addObserver(
+        forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main
+      ) { _ in
+        forwards.resume()
       },
       center.addObserver(
         forName: UIApplication.willTerminateNotification, object: nil, queue: .main
       ) { _ in
-        Self.waitBriefly { await forwards.destroy() }
+        let closing = forwards.destroy()
+        // Up to a second for the forwards to tell the host their connections ended.
+        let done = DispatchSemaphore(value: 0)
+        Task.detached {
+          await closing.value
+          done.signal()
+        }
+        _ = done.wait(timeout: .now() + 1)
       },
     ]
-  }
-
-  /// Runs `work` off the calling thread and waits up to a second, long enough for the forwards to
-  /// tell the host their connections ended.
-  private static func waitBriefly(_ work: @escaping @Sendable () async -> Void) {
-    let done = DispatchSemaphore(value: 0)
-    Task.detached {
-      await work()
-      done.signal()
-    }
-    _ = done.wait(timeout: .now() + 1)
   }
 }

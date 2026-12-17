@@ -119,13 +119,17 @@ between apps, so while a forward is open this device's running apps can reach
 it too. They gain only what holding the address gives: pairing and bearer
 tokens still apply, and the host treats the traffic as remote. The module
 closes every forward when the JavaScript bundle reloads and when the app
-terminates, and it closes them and opens no new ones once the app's background
-grace runs out, until the app returns to the foreground: a suspended app can
+terminates. Once the app's background grace runs out it closes them too, and
+opens no new ones until the app returns to the foreground: a suspended app can
 carry no traffic and can lose its listening socket. A quick app switch keeps
 them. `WeaveBackgroundGraceSubscriber` owns that grace as the app's one
-background task and announces its end, so the forwards close before iOS
-suspends the app. After suspension, the connection runtime's wake-up probe
-finds the old loopback origin dead and reconnects through a new forward. Expo's iOS prebuild
+background task and announces its end. The module then stops every listener
+accepting connections before the task ends, and the tailcat clients finish
+closing afterwards, which can be after iOS suspends the app. Lifecycle events
+change admission synchronously and in order, and both `willEnterForeground`
+and `didBecomeActive` reopen it, because the grace can run out between them.
+After suspension, the connection runtime's wake-up probe finds the old
+loopback origin dead and reconnects through a new forward. Expo's iOS prebuild
 builds `CTailcat.xcframework` from the same pinned source as the desktop's
 tailcat with tailcat's own `make xcframework`, caches it per user under
 `~/Library/Caches/weave/tailcat-ios`, and copies it into the module's ignored

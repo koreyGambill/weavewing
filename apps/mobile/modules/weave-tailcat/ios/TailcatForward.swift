@@ -108,14 +108,19 @@ final class TailcatForward: Sendable {
     }
   }
 
+  /// Stops accepting connections; those already accepted keep running until `close`.
+  func stopAccepting() {
+    state.withLock { $0.closed = true }
+    listener.cancel()
+  }
+
   /// Stops listening and ends every connection through the forward. Safe to call more than once.
   func close() async {
+    stopAccepting()
     let bridges = state.withLock { state in
-      state.closed = true
       defer { state.bridges.removeAll() }
       return Array(state.bridges.values)
     }
-    listener.cancel()
     for bridge in bridges { bridge.cancel() }
     // Closing the client also closes its connections, which ends their pending reads.
     await client.close()

@@ -9,12 +9,20 @@ func check(_ passed: Bool, _ message: String) {
 
 final class StubForward: ClosableForward, @unchecked Sendable {
   private let lock = NSLock()
+  private var stoppedValue = false
   private var closedValue = false
+  private let closeGate: Gate?
+  init(closeGate: Gate? = nil) { self.closeGate = closeGate }
+  var stopped: Bool { lock.withLock { stoppedValue } }
   var closed: Bool { lock.withLock { closedValue } }
-  func close() async { lock.withLock { closedValue = true } }
+  func stopAccepting() { lock.withLock { stoppedValue = true } }
+  func close() async {
+    await closeGate?.wait()
+    lock.withLock { closedValue = true }
+  }
 }
 
-/// Lets a test hold a forward mid-start while it suspends or destroys the registry.
+/// Holds a start or a close until the test releases it.
 final class Gate: @unchecked Sendable {
   private let lock = NSLock()
   private var continuation: CheckedContinuation<Void, Never>?
@@ -39,36 +47,74 @@ final class Gate: @unchecked Sendable {
   }
 }
 
-func opens(_ registry: TailcatForwardRegistry<StubForward>, _ forward: StubForward) async -> Bool {
+typealias Registry = TailcatForwardRegistry<StubForward>
+
+func opens(_ registry: Registry, _ forward: StubForward = StubForward()) async -> Bool {
   (try? await registry.open { (forward, 1234) }) != nil
+}
+
+/// Yields until `condition` holds, failing the test if it never does.
+func eventually(_ message: String, _ condition: () -> Bool) async {
+  for _ in 0..<10_000 {
+    if condition() { return }
+    await Task.yield()
+  }
+  check(false, message)
 }
 
 // A suspended registry refuses forwards until it resumes.
 do {
-  let registry = TailcatForwardRegistry<StubForward>()
+  let registry = Registry()
   let first = StubForward()
   check(await opens(registry, first), "a new registry opens a forward")
-  await registry.suspend()
+  await registry.suspend().value
   check(first.closed, "suspend closes the open forward")
-  check(!(await opens(registry, StubForward())), "a suspended registry refuses a forward")
-  await registry.resume()
-  check(await opens(registry, StubForward()), "a resumed registry opens a forward")
+  check(!(await opens(registry)), "a suspended registry refuses a forward")
+  registry.resume()
+  check(await opens(registry), "a resumed registry opens a forward")
 }
 
-// A destroyed registry refuses forwards for good, even after a foreground resume.
+// Suspend stops every listener before it returns, and closes the forwards afterwards.
 do {
-  let registry = TailcatForwardRegistry<StubForward>()
+  let registry = Registry()
+  let gate = Gate()
+  let slow = StubForward(closeGate: gate)
+  let quick = StubForward()
+  check(await opens(registry, slow), "the slow forward opens")
+  check(await opens(registry, quick), "the quick forward opens")
+  let closing = registry.suspend()
+  check(slow.stopped && quick.stopped, "suspend stops both listeners before it returns")
+  await eventually("one forward closes while another is still closing") { quick.closed }
+  check(!slow.closed, "the slow forward is still closing")
+  gate.open()
+  await closing.value
+  check(slow.closed, "the slow forward finishes closing")
+}
+
+// The grace can run out between willEnterForeground and didBecomeActive; both resume.
+do {
+  let registry = Registry()
+  registry.resume()  // willEnterForeground
+  registry.suspend()  // the grace runs out
+  registry.resume()  // didBecomeActive
+  check(await opens(registry), "a forward opens after expiry between the foreground signals")
+}
+
+// Destroy refuses at once and for good, even after a foreground resume.
+do {
+  let registry = Registry()
   let first = StubForward()
   check(await opens(registry, first), "a new registry opens a forward")
-  await registry.destroy()
-  check(first.closed, "destroy closes the open forward")
-  await registry.resume()
-  check(!(await opens(registry, StubForward())), "a destroyed registry refuses a forward")
+  registry.destroy()
+  check(first.stopped, "destroy stops the open forward before it returns")
+  check(!(await opens(registry)), "a destroyed registry refuses a forward")
+  registry.resume()
+  check(!(await opens(registry)), "a destroyed registry stays closed after resume")
 }
 
 // A forward still starting when the registry suspends closes as it finishes.
 do {
-  let registry = TailcatForwardRegistry<StubForward>()
+  let registry = Registry()
   let starting = StubForward()
   let gate = Gate()
   let (started, startedSignal) = AsyncStream<Void>.makeStream()
@@ -80,18 +126,17 @@ do {
     }
   }
   for await _ in started { break }
-  // The actor is free while a start is parked, so the suspend completes first.
-  await registry.suspend()
+  registry.suspend()
   gate.open()
   if case .success = await opening.result {
     check(false, "a forward that finished starting after suspend must not open")
   }
-  check(starting.closed, "a forward that finished starting after suspend is closed")
+  check(starting.stopped && starting.closed, "a forward that finished starting after suspend is closed")
 }
 
 // Closing by id closes only that forward.
 do {
-  let registry = TailcatForwardRegistry<StubForward>()
+  let registry = Registry()
   let kept = StubForward()
   let closed = StubForward()
   let keptId = try await registry.open { (kept, 1) }.id
