@@ -1866,14 +1866,13 @@ export const makeChatReplayContext = (
     id: RunId.make(id),
     ordinal: index + 1,
     status: "completed" as const,
-    rootNodeId: null,
   }));
   return (
     chatReplayForTurn({
       rows,
-      projection: { runs, attempts: [], providerTurns: [] },
-      run: { id: RunId.make("run:current"), ordinal: runIds.length + 1 },
-      target: { id: providerThreadId },
+      runs,
+      run: { ordinal: runs.length + 1 },
+      fromRunOrdinal: 1,
       compactedAt: DateTime.toEpochMillis(HANDOFF_TIMESTAMP) + 1,
       receivingEnvironmentId: null,
       budgetTokens: replay.budgetTokens,

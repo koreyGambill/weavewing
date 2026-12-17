@@ -5386,6 +5386,35 @@ it("answers a $byArgs mock with the first entry whose args match the call", () =
   ).toBe("here");
 });
 
+it.each([
+  {
+    id: "chat-replay-keeps-authorization-past-long-reports",
+    history: ["you're cleared to run scripts/drop-legacy-s", "Keep going.", "Continue."],
+    omitted: "Status report on session.",
+  },
+  {
+    id: "chat-replay-short-answer-keeps-its-question",
+    history: ["should I also delete the old docs/v1 pages", "keep them", "Got it."],
+  },
+  {
+    id: "chat-replay-does-not-redo-handled-request",
+    history: ["Bump the version in package.json", "Done: package.json now says 2.4.0"],
+  },
+])("renders $id before the current prompt", ({ id, history, omitted }) => {
+  const testCase = caseIn("chat-replay.ndjson", id);
+  const base = buildBase(template, { model: "claude-haiku-5-5", keepUserInstructions: false });
+  const messages = buildMessages(makeSample(testCase, base));
+  const prompt = String(messages.at(-1)?.content.at(-1)?.text ?? "");
+  let offset = prompt.indexOf("<weave_chat_replay>");
+  assert.isAtLeast(offset, 0);
+  for (const excerpt of [...history, "</weave_chat_replay>", testCase.prompt]) {
+    const next = prompt.indexOf(excerpt, offset);
+    assert.isAtLeast(next, offset, excerpt);
+    offset = next + excerpt.length;
+  }
+  if (omitted !== undefined) assert.notInclude(prompt, omitted);
+});
+
 const contextHandoffCases = () =>
   NodeFS.readFileSync(new URL("./cases/context-handoff.ndjson", import.meta.url), "utf8")
     .trim()
