@@ -55,6 +55,7 @@ const reactTests = [
   "src/features/threads/decisions/DecisionCard.test.tsx",
   "src/features/threads/waiting/ThreadWaitingStrip.test.tsx",
   "src/features/threads/instructions/ThreadInstructions.test.tsx",
+  "src/features/threads/instructions/OverrideReceipts.test.tsx",
   "src/features/threads/ThreadDetailsSheet.test.tsx",
   "src/features/threads/waiting/WaitingThreadsSheet.test.tsx",
   "src/features/threads/waiting/TrackedAnswerCard.test.tsx",

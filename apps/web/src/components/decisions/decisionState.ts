@@ -1,41 +1,14 @@
 import { scopeThreadRef } from "@weave/client-runtime/environment";
-import { WS_METHODS, type Decision, type EnvironmentId, type ThreadId } from "@weave/contracts";
+import { WS_METHODS, type Decision, type EnvironmentId } from "@weave/contracts";
 import {
   createEnvironmentRpcCommand,
   createEnvironmentRpcQueryAtomFamily,
 } from "@weave/client-runtime/state/runtime";
 import * as Effect from "effect/Effect";
-import { Atom, type AtomRegistry } from "effect/reactivity";
+import type { AtomRegistry } from "effect/reactivity";
 import { connectionAtomRuntime } from "../../connection/runtime";
-import { environmentThreadShells } from "../../state/threads";
+import { threadRunSignal } from "../../state/threadRunSignal";
 import { settleDecisionFocusRequest } from "./decisionReveal";
-
-// The thread's latest run and whether it is still open. Shell updates within one run leave it
-// unchanged, so nothing that reads it refreshes on them.
-const runKey = Atom.family((key: string) => {
-  const [environmentId, threadId] = JSON.parse(key) as [EnvironmentId, ThreadId];
-  return Atom.make((get) => {
-    const run = get(
-      environmentThreadShells.threadShellAtom(scopeThreadRef(environmentId, threadId)),
-    )?.latestRun;
-    return run ? `${run.runId}:${run.completedAt === null ? "open" : "done"}` : null;
-  }).pipe(Atom.withLabel(`decisions:run-key:${key}`));
-});
-
-// Ticks every 5 seconds while a thread with an open run reads it, and stops once none does.
-const openRunTick = Atom.make(() => Date.now()).pipe(
-  Atom.withRefresh("5 seconds"),
-  Atom.withLabel("decisions:open-run-tick"),
-);
-
-// Changes when the thread starts or finishes a run, and every 5 seconds while one is open, which
-// is when its agent records decisions. An idle thread's signal holds still.
-const runSignal = Atom.family((key: string) =>
-  Atom.make((get) => {
-    const run = get(runKey(key));
-    return run?.endsWith(":open") ? `${run}:${get(openRunTick)}` : run;
-  }).pipe(Atom.withLabel(`decisions:run-signal:${key}`)),
-);
 
 /**
  * The decisions a thread recorded, which its chat cards, the Waiting strip and the Decisions
@@ -47,8 +20,7 @@ export const decisionsList = createEnvironmentRpcQueryAtomFamily(connectionAtomR
   tag: WS_METHODS.decisionsList,
   staleTimeMs: 0,
   idleTtlMs: 0,
-  refreshTrigger: ({ environmentId, input }) =>
-    runSignal(JSON.stringify([environmentId, input.threadId])),
+  refreshTrigger: ({ environmentId, input }) => threadRunSignal(environmentId, input.threadId),
 });
 
 /**

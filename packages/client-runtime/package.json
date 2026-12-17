@@ -127,6 +127,10 @@
       "types": "./src/decisions.ts",
       "default": "./src/decisions.ts"
     },
+    "./override-activity": {
+      "types": "./src/overrideActivity.ts",
+      "default": "./src/overrideActivity.ts"
+    },
     "./comments": {
       "types": "./src/comments.ts",
       "default": "./src/comments.ts"

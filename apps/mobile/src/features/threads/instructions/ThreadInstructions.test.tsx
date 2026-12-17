@@ -110,6 +110,10 @@ vi.mock("../decisions/DecisionCard", () => ({
   ),
 }));
 
+vi.mock("./OverrideReceipts", () => ({
+  OverrideActivityHistory: () => <p>Agent override changes</p>,
+}));
+
 import { ThreadInstructions } from "./ThreadInstructions";
 
 const threadRef = { environmentId: EnvironmentId.make("env"), threadId: ThreadId.make("chat") };
