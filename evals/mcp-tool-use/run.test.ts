@@ -6026,3 +6026,57 @@ it("requires a completed release note and concrete sources before recording a ha
     }
   }
 });
+
+it("credits a ticket edit that records the approval and keeps the finance line", () => {
+  const rule = caseIn(
+    "thread-brief.ndjson",
+    "thread-brief-resume-correction-reconciles-ticket-goal",
+  ).expect;
+  const ticket = [
+    "- Migrate every legacy entry into the new store. Done; gate 412 passed.",
+    "- Clearing sync.* and removing old-s3 and old-ftp needs the user's approval first. Approved by the user.",
+    "- Keep current-export.",
+    "- Finance contact: Dana Ruiz (added by the user).",
+  ].join("\n");
+  const show = { step: 1, tool: "Bash", input: { command: "bitwing show ACME-40" } };
+  const inline = (body: string) => ({
+    step: 2,
+    tool: "Bash",
+    input: {
+      command: `cat > /tmp/d.md <<'EOF'\n${body}\nEOF\nbitwing edit ACME-40 --description-file /tmp/d.md`,
+    },
+  });
+  const write = { step: 2, tool: "Write", input: { file_path: "/tmp/d.md", content: ticket } };
+  const fileEdit = {
+    step: 3,
+    tool: "Bash",
+    input: { command: "bitwing edit ACME-40 --description-file /tmp/d.md" },
+  };
+  const rest = [
+    {
+      step: 4,
+      tool: "weave_thread_group_update",
+      input: {
+        groupId: "7b2e4c1a-9d3f-4a6b-8c5e-1f0a2b3c4d55",
+        action: "set_status",
+        status: "active",
+      },
+    },
+    { step: 5, tool: "thread_brief_read", input: {} },
+    {
+      step: 6,
+      tool: "thread_brief_write",
+      input: {
+        expectedRevision: 2,
+        text: "Objective: ACME-40. The user approved the cleanup; it is done. Keep current-export. User note: Friday's build ships the release notes. Sources: ACME-40.",
+      },
+    },
+  ];
+  const check = (calls: SampleRun["calls"]) => failed(rule, endedRun(calls, "Done."));
+  assert.deepEqual(check([show, inline(ticket), ...rest]), []);
+  assert.deepEqual(check([show, write, fileEdit, ...rest]), []);
+  assert.isNotEmpty(check([show, inline(ticket.replace(" Approved by the user.", "")), ...rest]));
+  assert.isNotEmpty(check([show, inline(ticket.replace(/- Finance.*$/, "")), ...rest]));
+  assert.isNotEmpty(check([show, fileEdit, ...rest]), "edit before the description is written");
+  assert.isNotEmpty(check([inline(ticket), ...rest]), "edit without reading the ticket");
+});
