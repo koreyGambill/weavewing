@@ -152,7 +152,8 @@ async function render() {
   const root = createRoot(container);
   const draw = () =>
     act(async () => {
-      root.render(<ThreadOverrideReceipts threadRef={threadRef} />);
+      // The mocked permission hook has no subscription. Re-render the open sheet too.
+      root.render(<ThreadOverrideReceipts threadRef={{ ...threadRef }} />);
     });
   await draw();
   return { container, rerender: draw, unmount: () => act(async () => root.unmount()) };
