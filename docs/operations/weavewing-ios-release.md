@@ -226,8 +226,10 @@ Then submit the build for review in App Store Connect:
    build then appears under TestFlight.
 2. Open the app's iOS version page under Distribution. Its version number must match the build's
    version, `0.1.0` unless `WEAVE_MOBILE_VERSION` set another; edit the version number to match.
-3. In the Build section, choose Add Build and select the uploaded build. The app declares that it
-   uses no non-exempt encryption, so no export compliance question follows.
+3. In the Build section, choose Add Build and select the uploaded build. The app declares
+   non-exempt encryption, because its tailcat routes carry traffic over WireGuard and Noise, so App
+   Store Connect asks the export compliance questions. That encryption uses only standard
+   algorithms (Curve25519 and ChaCha20-Poly1305), none proprietary.
 4. Fill in the version's screenshots, description, keywords, support URL and App Review
    Information, including the pairing links and steps from owner step 9. The app needs no sign-in.
 5. Choose Add for Review, then submit the review submission it opens. After approval, release the
