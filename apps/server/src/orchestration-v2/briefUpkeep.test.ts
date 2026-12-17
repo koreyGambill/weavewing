@@ -474,6 +474,13 @@ describe("historicalBriefContext", () => {
     }
   });
 
+  it("routes a correction to the brief, goals and editable tickets, and not on a read-only turn", () => {
+    expect(BRIEF_WRITEBACK_GUIDANCE).toContain("did the user correct or decide something");
+    expect(BRIEF_WRITEBACK_GUIDANCE).toContain("set_status when its status no longer fits");
+    expect(BRIEF_WRITEBACK_GUIDANCE).toContain("Ticket, only one you may edit");
+    expect(BRIEF_WRITEBACK_GUIDANCE).toContain("when the user said not to make changes");
+  });
+
   it("delivers nothing when the brief is missing or blank", () => {
     expect(historicalBriefContext(null, { canWrite: true })).toBe("");
     expect(historicalBriefContext({ ...brief, text: " \u200b " }, { canWrite: true })).toBe("");

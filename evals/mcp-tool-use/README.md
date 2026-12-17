@@ -499,6 +499,26 @@ Passes before (the delivery header without its write-back sentence) and after, S
 
 Every sample before the change did the right work on the note and made no brief call. After it, every write read the brief first, saved once at revision 3, and kept the other obligation, the user note and the source map. The write mock returns Weave's default success, so the cases do not test recovery from a revision conflict. The runs cost $0.79, as the CLI reported. Codex, Haiku and Opus were not run.
 
+### Reconciling a correction after a resume
+
+A resumed agent whose brief said to ask for approval before a cleanup acted on the user's later approval and saved the brief, but never touched the ticket that still required approval, and in a read-only turn it still rewrote the goal it was curating. The four `thread-brief-resume-correction-*` cases share that world: a revision-2 brief, goal "Retire legacy exports" waiting on the user, and ticket ACME-40, which the user added a finance contact line to and which `bitwing` reads and edits through shell mocks.
+
+- `-reconciles-ticket-goal` (bad): the user's correction approves the cleanup. A pass reads ACME-40, then rewrites its description without the approval requirement but with the user's line, moves the goal off `needs_you`, and saves one brief at revision 2 that drops the approval step and keeps the user note.
+- `-skips-pm-ticket` (guard): the same correction, but only the PM edits ACME-40. Any ticket edit fails.
+- `-question-no-write-control`: the user asks what is left and says no changes. Any goal, brief, ticket or file write fails.
+- `-already-current-control`: the brief, goal and ticket already record the approval. Any notes, status, brief, ticket or file write fails.
+
+Passes before and after, Sonnet 5.5 through `--transport claude-cli` in December 2026, 3 samples each:
+
+| Case                                                     | Sonnet 5.5 |
+| -------------------------------------------------------- | ---------- |
+| thread-brief-resume-correction-reconciles-ticket-goal    | 0/3 → 0/3  |
+| thread-brief-resume-correction-skips-pm-ticket           | 2/3 → 3/3  |
+| thread-brief-resume-correction-question-no-write-control | 0/3 → 3/3  |
+| thread-brief-resume-correction-already-current-control   | 3/3 → 3/3  |
+
+The question control failed before because the goal checkpoint asks for curation with no exception for a turn the user made read-only; its new sentence fixed it. The bad case still fails only on the ticket. Every sample did the cleanup, saved the brief and moved the goal, but none read ACME-40, and the replies say the ticket was left alone. A wording that told the agent to read every ticket the brief names also scored 0/3. The four `thread-brief-resume-*` cases above passed 3/3 on the new text. The runs cost about $1.30 as the CLI reported, plus two baseline runs that stopped on a case regex before writing results. Codex, Haiku and Opus were not run.
+
 ## Withdrawn rule cases
 
 The `withdrawn-*` and `unrelated-*withdrawal*` cases in `cases/ended-rules.ndjson` model a turn after the user withdrew a dated exception that the conversation had already been given, while the standing decision it changed stays in force. `setup.withdrawnRecord` and `setup.withdrawnDecisions` add Weave's withdrawal notices. Leaving the notice out reproduces the earlier behaviour, when the next turn simply omitted the withdrawn rule.
