@@ -7,8 +7,16 @@ import {
   SearchIcon,
   XIcon,
 } from "lucide-react";
-import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { observeResize } from "../lib/observeResize";
 import { cn } from "../lib/utils";
+import {
+  NESTED_TAB_CLASS,
+  NESTED_TAB_COUNT_CLASS,
+  NESTED_TAB_LIST_CLASS,
+  VIEW_TAB_CLASS,
+  VIEW_TAB_LIST_CLASS,
+} from "../views/viewTabs";
 import { CheckedLabel } from "./ToolFilterMenuTrigger";
 import { Menu, MenuPopup, MenuRadioGroup, MenuRadioItem, MenuTrigger } from "./ui/menu";
 import { create } from "zustand";
@@ -55,6 +63,7 @@ export function SideToolStrip({
   actions,
   overflowActions,
   wideActions = false,
+  restoreOverflowFocus = true,
 }: {
   name: string;
   views?: ReactNode;
@@ -65,79 +74,27 @@ export function SideToolStrip({
   overflowActions: ReactNode;
   /** Keeps `actions` in the overflow menu until the host is 640px wide, for a strip with many tabs. */
   wideActions?: boolean;
+  restoreOverflowFocus?: boolean;
 }) {
-  const [searchOpen, setSearchOpen] = useState(false);
-  const inputRef = useRef<HTMLInputElement>(null);
-  const searchButton = useRef<HTMLButtonElement>(null);
-
-  const closeSearch = () => {
-    setSearchOpen(false);
-    searchButton.current?.focus();
-  };
-
-  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- Focus the input after the compact strip has made it visible.
-  useLayoutEffect(() => {
-    if (searchOpen) inputRef.current?.focus();
-  }, [searchOpen]);
-
   return (
     <div
       aria-label={`${name} controls`}
       role="group"
       className="sticky top-0 z-[1] flex min-w-0 items-center gap-1 px-2 py-1 text-xs border-b bg-background"
     >
-      <div className={cn("contents", search && searchOpen && "@max-[520px]/side-tool:hidden")}>
-        {views}
-        {summary ? (
-          <div className="min-w-0 truncate @max-[520px]/side-tool:flex-1">{summary}</div>
-        ) : null}
-      </div>
-      {search && (
-        <>
-          <div
-            className={cn("min-w-0 flex-1", !searchOpen && "hidden @min-[520px]/side-tool:block")}
-          >
-            <SideToolSearchField
-              {...search}
-              inputRef={inputRef}
-              onEmptyEscape={(event) => {
-                if (!searchOpen || !searchButton.current?.offsetWidth) return;
-                event.stopPropagation();
-                closeSearch();
-              }}
-            />
-          </div>
-          <div className="ml-auto shrink-0 @min-[520px]/side-tool:hidden">
-            <Button
-              ref={searchButton}
-              variant={search.value && !searchOpen ? "secondary" : "ghost"}
-              size="icon-sm"
-              aria-label={
-                searchOpen ? (search.value ? "Clear search" : "Close search") : search.label
-              }
-              aria-expanded={searchOpen}
-              onClick={() => {
-                if (!searchOpen) {
-                  setSearchOpen(true);
-                } else if (search.value) {
-                  search.onChange("");
-                  inputRef.current?.focus();
-                } else {
-                  closeSearch();
-                }
-              }}
-            >
-              {searchOpen ? <XIcon /> : <SearchIcon />}
-            </Button>
-          </div>
-        </>
+      {views}
+      {summary ? <div className="min-w-0 truncate">{summary}</div> : null}
+      {search && <SideToolSearch {...search} />}
+      {!search && filter ? (
+        <div className="ml-auto flex min-w-0 items-center gap-1">{filter}</div>
+      ) : (
+        filter
       )}
-      {filter}
       <div
         className={cn(
           "hidden shrink-0 items-center gap-1",
           wideActions ? "@min-[640px]/side-tool:flex" : "@min-[400px]/side-tool:flex",
-          !search && "ml-auto",
+          !search && !filter && "ml-auto",
         )}
       >
         {actions}
@@ -147,7 +104,7 @@ export function SideToolStrip({
           className={cn(
             "shrink-0",
             wideActions ? "@min-[640px]/side-tool:hidden" : "@min-[400px]/side-tool:hidden",
-            wideActions && !search && "ml-auto",
+            wideActions && !search && !filter && "ml-auto",
           )}
         >
           <Menu>
@@ -156,7 +113,9 @@ export function SideToolStrip({
             >
               <EllipsisIcon />
             </MenuTrigger>
-            <MenuPopup align="end">{overflowActions}</MenuPopup>
+            <MenuPopup align="end" finalFocus={restoreOverflowFocus ? undefined : false}>
+              {overflowActions}
+            </MenuPopup>
           </Menu>
         </div>
       ) : null}
@@ -170,33 +129,45 @@ export function SideToolTabs({
   tabs,
   value,
   onChange,
+  primary = false,
 }: {
   label: string;
   tabs: ReadonlyArray<{ value: string; label: string; count?: number }>;
   value: string;
   onChange: (value: string) => void;
+  /** Primary tabs wrap and stay visible down to the minimum side panel width. */
+  primary?: boolean;
 }) {
   const selected = tabs.find((tab) => tab.value === value);
   return (
     <>
       <Tabs.List
         aria-label={label}
-        className="hidden shrink-0 items-center gap-0.5 @min-[500px]/side-tool:flex"
+        className={
+          primary
+            ? cn(VIEW_TAB_LIST_CLASS, "hidden min-w-0 @min-[280px]/side-tool:flex")
+            : cn(NESTED_TAB_LIST_CLASS, "hidden shrink-0 @min-[500px]/side-tool:flex")
+        }
       >
         {tabs.map((tab) => (
           <Tabs.Tab
             key={tab.value}
             value={tab.value}
-            className="flex items-center gap-1 whitespace-nowrap rounded-md px-1.5 py-1 text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring data-active:bg-accent data-active:text-foreground pointer-coarse:min-h-8"
+            className={primary ? VIEW_TAB_CLASS : NESTED_TAB_CLASS}
           >
             {tab.label}
             {tab.count === undefined ? null : (
-              <span className="tabular-nums opacity-75">{tab.count}</span>
+              <span className={NESTED_TAB_COUNT_CLASS}>{tab.count}</span>
             )}
           </Tabs.Tab>
         ))}
       </Tabs.List>
-      <div className="mr-auto min-w-0 @min-[500px]/side-tool:hidden">
+      <div
+        className={cn(
+          "mr-auto min-w-0",
+          primary ? "@min-[280px]/side-tool:hidden" : "@min-[500px]/side-tool:hidden",
+        )}
+      >
         <Menu>
           <MenuTrigger
             render={
@@ -237,55 +208,159 @@ export interface SideToolSearchProps {
   onChange: (value: string) => void;
 }
 
-function SideToolSearchField({
-  label,
-  value,
-  onChange,
-  inputRef,
-  onEmptyEscape,
-}: SideToolSearchProps & {
-  inputRef: React.RefObject<HTMLInputElement | null>;
-  onEmptyEscape: (event: React.KeyboardEvent<HTMLInputElement>) => void;
-}) {
+const SEARCH_MAX_WIDTH = 240;
+const SEARCH_MIN_INLINE_WIDTH = 120;
+
+/**
+ * Search that fills its row's free room up to a cap. Without enough room it stays a fixed
+ * magnifier that opens the field over the controls to its left, so nothing in the row moves.
+ * Its row must be a positioned flex container, since the overlay's reach is measured from the
+ * row's start.
+ */
+export function SideToolSearch({ label, value, onChange }: SideToolSearchProps) {
+  const slotRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const lensRef = useRef<HTMLButtonElement>(null);
+  const fieldId = useId();
+  const [room, setRoom] = useState({ inline: true, reach: SEARCH_MAX_WIDTH });
+  const [open, setOpen] = useState(false);
+  const overlay = !room.inline && open;
+
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- The strip's free room decides between an inline field and a magnifier.
+  useLayoutEffect(() => {
+    const slot = slotRef.current;
+    const strip = slot?.parentElement;
+    if (!slot || !strip) return;
+    // Layout offsets, since the panel's open animation transforms its bounding boxes.
+    const measure = () => {
+      const start = parseFloat(getComputedStyle(strip).paddingLeft);
+      const next = {
+        inline: slot.offsetWidth >= SEARCH_MIN_INLINE_WIDTH,
+        reach: Math.min(SEARCH_MAX_WIDTH, slot.offsetLeft + slot.offsetWidth - start),
+      };
+      if (next.inline) setOpen(false);
+      setRoom((previous) =>
+        previous.inline === next.inline && previous.reach === next.reach ? previous : next,
+      );
+    };
+    measure();
+    return observeResize([slot, strip], measure);
+  }, []);
+
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- Focus the field once the overlay has rendered it.
+  useLayoutEffect(() => {
+    if (overlay) inputRef.current?.focus();
+  }, [overlay]);
+
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- A press outside the open overlay dismisses it.
+  useEffect(() => {
+    if (!overlay) return;
+    const dismiss = (event: PointerEvent) => {
+      if (!slotRef.current?.contains(event.target as Node)) setOpen(false);
+    };
+    document.addEventListener("pointerdown", dismiss, true);
+    return () => document.removeEventListener("pointerdown", dismiss, true);
+  }, [overlay]);
+
+  const close = () => {
+    setOpen(false);
+    lensRef.current?.focus();
+  };
+
+  const lensLabel = room.inline
+    ? label
+    : overlay
+      ? "Close search"
+      : value
+        ? `${label}: “${value}”`
+        : label;
+
   return (
-    <InputGroup>
-      <InputGroupAddon>
-        <SearchIcon />
-      </InputGroupAddon>
-      <InputGroupInput
-        ref={inputRef}
-        aria-label={label}
-        type="search"
-        size="compact"
-        placeholder="Search"
-        value={value}
-        onChange={(event) => onChange(event.currentTarget.value)}
-        onKeyDown={(event) => {
-          if (event.key !== "Escape") return;
-          if (value) {
-            event.stopPropagation();
-            onChange("");
-          } else {
-            onEmptyEscape(event);
-          }
-        }}
-      />
-      {value ? (
-        <InputGroupAddon align="inline-end" className="@max-[520px]/side-tool:hidden">
-          <Button
-            variant="ghost"
-            aria-label="Clear search"
-            size="icon-micro"
-            onClick={() => {
-              inputRef.current?.focus();
-              onChange("");
-            }}
-          >
-            <XIcon />
-          </Button>
-        </InputGroupAddon>
+    <div
+      ref={slotRef}
+      className="relative ml-auto h-8 min-w-8 max-w-60 flex-1 basis-0 sm:h-7 sm:min-w-7"
+      onBlur={(event) => {
+        const next = event.relatedTarget;
+        if (overlay && next && !event.currentTarget.contains(next)) setOpen(false);
+      }}
+    >
+      {room.inline || overlay ? (
+        <div
+          id={fieldId}
+          className={cn(
+            "absolute top-1/2 right-0 -translate-y-1/2",
+            room.inline ? "w-full" : "z-10 rounded-md bg-popover shadow-lg/10",
+          )}
+          style={overlay ? { width: room.reach } : undefined}
+        >
+          <InputGroup>
+            <InputGroupInput
+              ref={inputRef}
+              aria-label={label}
+              type="search"
+              size="compact"
+              placeholder="Search"
+              value={value}
+              onChange={(event) => onChange(event.currentTarget.value)}
+              onKeyDown={(event) => {
+                if (overlay && (event.key === "Escape" || event.key === "Enter")) {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  close();
+                } else if (event.key === "Escape" && value) {
+                  event.stopPropagation();
+                  onChange("");
+                }
+              }}
+            />
+            <InputGroupAddon align="inline-end">
+              {value ? (
+                <Button
+                  variant="ghost"
+                  aria-label="Clear search"
+                  size="icon-micro"
+                  onClick={() => {
+                    inputRef.current?.focus();
+                    onChange("");
+                  }}
+                >
+                  <XIcon />
+                </Button>
+              ) : null}
+              {/* Room for the magnifier, which sits over the field's end. */}
+              <span aria-hidden className="w-8 shrink-0 sm:w-7" />
+            </InputGroupAddon>
+          </InputGroup>
+        </div>
       ) : null}
-    </InputGroup>
+      <Tooltip>
+        <TooltipTrigger
+          render={
+            <Button
+              ref={lensRef}
+              variant={!room.inline && !overlay && value ? "secondary" : "ghost"}
+              size="icon-sm"
+              aria-label={lensLabel}
+              aria-controls={room.inline || overlay ? fieldId : undefined}
+              aria-expanded={room.inline ? undefined : overlay}
+              tabIndex={room.inline ? -1 : undefined}
+              className="absolute top-1/2 right-0 z-[11] -translate-y-1/2"
+              onClick={() => {
+                if (room.inline) inputRef.current?.focus();
+                else if (overlay) close();
+                else setOpen(true);
+              }}
+            />
+          }
+        >
+          <SearchIcon />
+          {!room.inline && !overlay && value ? (
+            <span aria-hidden className="absolute top-1 right-1 size-1.5 rounded-full bg-info" />
+          ) : null}
+        </TooltipTrigger>
+        <TooltipPopup>{lensLabel}</TooltipPopup>
+      </Tooltip>
+    </div>
   );
 }
 
@@ -410,7 +485,7 @@ export function SideToolUtcToggle({
         render={
           <Toggle
             size="compact"
-            variant="outline"
+            variant="ghost"
             aria-label="Show times in UTC"
             pressed={utc}
             onPressedChange={onChange}

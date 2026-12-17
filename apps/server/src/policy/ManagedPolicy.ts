@@ -142,6 +142,7 @@ function summarizeLimits(
     ...(maxRuntimeMode === undefined ? {} : { maxRuntimeMode }),
     ...(clients === undefined ? {} : { clients }),
     ...(ManagedLimits.allowsTailscaleServe({ document }) ? {} : { tailscaleServe: false }),
+    ...(ManagedLimits.allowsTailcat({ document }) ? {} : { tailcat: false }),
     ...(webhookTasks === undefined ? {} : { webhookTasks }),
     ...(telemetry === undefined ? {} : { telemetry }),
     ...(browserCookieImport === undefined ? {} : { browserCookieImport }),

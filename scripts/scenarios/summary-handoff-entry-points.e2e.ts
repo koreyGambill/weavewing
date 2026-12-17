@@ -15,7 +15,9 @@ test(
     await weave.open(thread);
     await screen.getByRole("region", "Conversation", { exact: true }).waitFor({ timeout: 120_000 });
     await app.screenshot("handoff-actions");
-    await screen.getByRole("button", "Hand off, fork, or side chat", { exact: true }).tap();
+    await screen
+      .getByRole("button", "Hand off, fork, side chat, or location", { exact: true })
+      .tap();
     await expect(screen.getByRole("menuitem", "Hand off", { exact: true })).toBeVisible();
     await app.screenshot("composer-conversation-menu");
     await browser.keyboard.press("Escape");

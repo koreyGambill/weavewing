@@ -242,8 +242,10 @@ export interface FakeThread {
       | "visibleItemCount"
       | "waitingCounts"
       | "waitingAnswers"
+      | "waitingFlags"
       | "tags"
       | "settledOverride"
+      | "latestRunCompletedAt"
     >
   >;
   /** Makes this a side chat of that thread. */
@@ -264,6 +266,8 @@ export interface FakeThread {
   readonly runs: ReadonlyArray<OrchestrationV2Run>;
   readonly items: ReadonlyArray<OrchestrationV2TurnItem>;
   readonly runtimeRequests?: OrchestrationV2ThreadProjection["runtimeRequests"];
+  /** Agents the thread delegated. */
+  readonly subagents?: OrchestrationV2ThreadProjection["subagents"];
 }
 
 /** A thread of `turns` user prompts, each answered in markdown with a list and inline code. */
@@ -418,7 +422,7 @@ function projectionOf(thread: FakeThread): OrchestrationV2ThreadProjection {
     runs: [...thread.runs],
     attempts: [],
     nodes: [],
-    subagents: [],
+    subagents: [...(thread.subagents ?? [])],
     providerSessions: [],
     providerThreads: [...(thread.providerThreads ?? [])],
     providerTurns: [],
@@ -659,12 +663,15 @@ export function installFakeEnvironment(
     readonly groups?: FakeGroups;
     readonly threadStop?: boolean;
     readonly messageBookmarks?: boolean;
+    readonly notifications?: boolean;
     /** Advertise bookmark reminders, which snooze a Mark until it is due. */
     readonly messageBookmarkReminders?: boolean;
     readonly sideChats?: boolean;
     readonly summaryHandoff?: boolean;
     /** Advertise summary model choice and handoffs through a chosen reply. */
     readonly summaryHandoffOptions?: boolean;
+    /** Advertise handoffs built from saved records without a model. */
+    readonly summaryHandoffSavedContext?: boolean;
     readonly fileAttachmentMaxBytes?: number;
     readonly rewindToReply?: boolean;
     readonly contextCarry?: boolean;
@@ -672,6 +679,8 @@ export function installFakeEnvironment(
     /** Advertise the links index, so Links reads `links.search`. */
     readonly linksIndex?: boolean;
     readonly xwingEnvironments?: boolean;
+    /** Advertise linked machines and thread handoff, so Continue on another machine is offered. */
+    readonly threadHandoff?: boolean;
     readonly vcsStatus?: typeof vcsStatusSnapshot;
     readonly keybindings?: ResolvedKeybindingsConfig;
     readonly extraProjects?: ReadonlyArray<Pick<OrchestrationProjectShell, "id" | "title">>;
@@ -697,13 +706,16 @@ export function installFakeEnvironment(
     options?.sideChats ||
     options?.summaryHandoff ||
     options?.summaryHandoffOptions ||
+    options?.summaryHandoffSavedContext ||
     options?.rewindToReply ||
     options?.messageBookmarks ||
+    options?.notifications ||
     options?.messageBookmarkReminders ||
     options?.contextCarry ||
     options?.contextCarrySummary ||
     options?.linksIndex ||
     options?.xwingEnvironments ||
+    options?.threadHandoff ||
     options?.fileAttachmentMaxBytes !== undefined
   ) {
     baseServerConfig = {
@@ -712,12 +724,14 @@ export function installFakeEnvironment(
         ...baseServerConfig.environment,
         capabilities: {
           ...baseServerConfig.environment.capabilities,
+          ...(options.notifications ? { notifications: true } : {}),
           ...(options.messageBookmarks ? { messageBookmarks: true } : {}),
           ...(options.messageBookmarkReminders ? { messageBookmarkReminders: true } : {}),
           ...(options.threadStop ? { threadStop: true } : {}),
           ...(options.sideChats ? { sideChats: true } : {}),
           ...(options.summaryHandoff ? { summaryHandoff: true } : {}),
           ...(options.summaryHandoffOptions ? { summaryHandoffOptions: true } : {}),
+          ...(options.summaryHandoffSavedContext ? { summaryHandoffSavedContext: true } : {}),
           ...(options.fileAttachmentMaxBytes === undefined
             ? {}
             : { fileAttachments: { maxUploadBytes: options.fileAttachmentMaxBytes } }),
@@ -726,8 +740,12 @@ export function installFakeEnvironment(
           ...(options.contextCarrySummary ? { contextCarrySummary: true } : {}),
           ...(options.linksIndex ? { linksIndex: true } : {}),
           ...(options.xwingEnvironments ? { xwingEnvironments: true } : {}),
+          ...(options.threadHandoff ? { peerLinks: true, threadHandoff: true } : {}),
         },
       },
+      ...(options.threadHandoff
+        ? { settings: { ...baseServerConfig.settings, linkedEnvironmentsEnabled: true } }
+        : {}),
     };
   }
   fakeGroups = options?.groups;

@@ -51,6 +51,7 @@ import {
   type ScheduledTaskThreadMode,
   type ScheduledTaskUpsertInput,
   isEventDrivenWake,
+  isThreadBriefTemplatePrompt,
   managedPolicyDeniedMessage,
   scheduledTaskThreadMode,
   scheduledTaskEventLabel,
@@ -94,6 +95,7 @@ import { readWorktreeProvider } from "../git/worktreeProvider.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as Metrics from "../observability/Metrics.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
+import { ThreadWorkspace } from "../threadWorkspace/ThreadWorkspace.ts";
 import { OrchestratorDispatchError } from "../orchestration-v2/Orchestrator.ts";
 import { userFacingDispatchErrorMessage } from "../orchestration-v2/UserFacingErrors.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
@@ -135,6 +137,7 @@ const REACTOR_RETRY = Schedule.exponential("1 second").pipe(
 const isScheduledTaskError = Schema.is(ScheduledTaskError);
 const isOrchestratorDispatchError = Schema.is(OrchestratorDispatchError);
 const PROMPT_TOO_LONG = "The filled-in prompt is too long.";
+const ENDED_RUN_STATUSES = new Set(["completed", "failed", "cancelled", "interrupted"]);
 const WEBHOOK_DELIVERY_RETENTION = 50;
 const WEBHOOK_DEDUPE_DELIVERY_RETENTION = 20;
 const WEBHOOK_FILTERED_DELIVERY_RETENTION = 20;
@@ -203,6 +206,8 @@ const webhookFilters = (filters: ReadonlyArray<ScheduledTaskWebhookFilter> | und
 
 const decodeTask = Schema.decodeUnknownEffect(ScheduledTask);
 const decodeTaskId = Schema.decodeUnknownOption(ScheduledTaskId);
+/** As long as a real webhook token: 32 random bytes in base64url. Never admits on its own. */
+const UNKNOWN_HOOK_TOKEN = "x".repeat(43);
 const decodeScheduleJson = Schema.decodeUnknownEffect(
   Schema.fromJsonString(ScheduledTask.fields.schedule),
 );
@@ -398,6 +403,19 @@ export class ScheduledTaskService extends Context.Service<
     readonly getWebhookDelivery: (
       input: ScheduledTaskGetWebhookDeliveryInput,
     ) => Effect.Effect<ScheduledTaskGetWebhookDeliveryResult, ScheduledTaskError>;
+    /**
+     * Checks a delivery's URL before its body is read: the hook must exist, take webhooks, carry
+     * this token, and not be blocked by policy. Records a refusal as the delivery's outcome.
+     */
+    readonly admitWebhook: (input: {
+      readonly hookId: string;
+      readonly token: string;
+    }) => Effect.Effect<
+      | { readonly _tag: "admitted" }
+      | { readonly _tag: "not_found" }
+      | { readonly _tag: "blocked_by_policy" },
+      ScheduledTaskError
+    >;
     /** Verifies, logs and dispatches; returns after logging while the run continues in the background. */
     readonly triggerWebhook: (
       request: WebhookTriggerRequest,
@@ -670,6 +688,7 @@ export const layer = Layer.effect(
     );
     const serverConfig = yield* Effect.serviceOption(ServerConfig.ServerConfig);
     const fileSystem = yield* Effect.serviceOption(FileSystem.FileSystem);
+    const threadWorkspace = yield* Effect.serviceOption(ThreadWorkspace);
     const releaseMessageAttachments = (
       threadId: ThreadId | null,
       message: ScheduledTaskMessage | undefined,
@@ -1639,6 +1658,84 @@ export const layer = Layer.effect(
                 taskError("Could not record skipped check-in.", { taskId: active.id, cause }),
               ),
             );
+            yield* recordSkip(active.id, startedAtIso, runTrigger);
+            yield* notifyChanged;
+            return {
+              task: {
+                ...active,
+                nextRunAt: next,
+                lastRunAt: startedAtIso,
+                lastRunStatus: "skipped" as const,
+                lastRunError: null,
+              },
+              threadId: null,
+              dispatchFailed: false,
+            };
+          }
+        }
+
+        // An unedited Refresh thread brief template has nothing to add once the brief was saved
+        // during or after the thread's latest turn, whichever path saved it.
+        if (
+          eventFire !== null &&
+          eventSchedule !== null &&
+          Option.isSome(threadWorkspace) &&
+          scheduledTaskThreadMode(active) === "triggering_thread" &&
+          isThreadBriefTemplatePrompt(active.prompt) &&
+          !/^(?:status|channel):/.test(eventFire.subject)
+        ) {
+          const subject = ThreadId.make(eventFire.subject);
+          const brief = yield* threadWorkspace.value
+            .readBrief(subject)
+            .pipe(Effect.orElseSucceed(() => null));
+          const [latest] =
+            brief === null
+              ? []
+              : yield* sql<{ status: string; started_at: string | null }>`
+                  SELECT status, json_extract(payload_json, '$.startedAt') AS started_at
+                  FROM orchestration_v2_projection_runs
+                  WHERE thread_id = ${subject} ORDER BY ordinal DESC LIMIT 1
+                `.pipe(Effect.orElseSucceed(() => []));
+          if (
+            brief !== null &&
+            latest !== undefined &&
+            ENDED_RUN_STATUSES.has(latest.status) &&
+            latest.started_at !== null &&
+            Date.parse(brief.updatedAt) >= Date.parse(latest.started_at)
+          ) {
+            const next = yield* sql
+              .withTransaction(
+                EventTriggers.settleEventFire(
+                  active.id,
+                  eventSchedule,
+                  eventFire,
+                  startedAtIso,
+                  true,
+                ).pipe(
+                  // A skip runs nothing, so it leaves the hourly cap to fires that do.
+                  Effect.andThen(
+                    peeked === null || peeked.reservation === null
+                      ? Effect.void
+                      : EventTriggers.releaseEventReservation(peeked.reservation),
+                  ),
+                  Effect.andThen(EventTriggers.pendingEventRunAt(active.id)),
+                  Effect.tap(
+                    (pending) => sql`UPDATE scheduled_tasks SET next_run_at = ${pending},
+                      last_run_at = ${startedAtIso}, last_run_status = 'skipped',
+                      last_run_error = NULL, updated_at = ${startedAtIso}
+                      WHERE task_id = ${active.id}`,
+                  ),
+                ),
+              )
+              .pipe(
+                withSql,
+                Effect.mapError((cause) =>
+                  taskError("Could not record a skipped brief refresh.", {
+                    taskId: active.id,
+                    cause,
+                  }),
+                ),
+              );
             yield* recordSkip(active.id, startedAtIso, runTrigger);
             yield* notifyChanged;
             return {
@@ -3557,10 +3654,7 @@ export const layer = Layer.effect(
     });
 
     // Delivery attributes belong to the enclosing triggerWebhook span.
-    const observeDelivery = Effect.fnUntraced(function* (
-      request: WebhookTriggerRequest,
-      outcome: WebhookDeliveryOutcome,
-    ) {
+    const observeDelivery = Effect.fnUntraced(function* (outcome: WebhookDeliveryOutcome) {
       yield* Effect.annotateCurrentSpan({ "scheduled_task.webhook.outcome": outcome });
       yield* Metrics.increment(Metrics.webhookDeliveriesTotal, { outcome });
     });
@@ -3569,7 +3663,7 @@ export const layer = Layer.effect(
       triggerWebhookUnobserved(request).pipe(
         // Accepted deliveries may have queued a coalescing window.
         Effect.ensuring(pendingWebhooks.invalidate),
-        Effect.tapError(() => observeDelivery(request, "error")),
+        Effect.tapError(() => observeDelivery("error")),
         Metrics.withMetrics({ timer: Metrics.webhookDeliveryDuration }),
         Effect.withSpan("ScheduledTaskService.triggerWebhook", {
           attributes: {
@@ -3579,43 +3673,61 @@ export const layer = Layer.effect(
         }),
       );
 
-    // triggerWebhook owns the operation span and its task-id annotation.
-    const triggerWebhookUnobserved = Effect.fnUntraced(function* (request: WebhookTriggerRequest) {
-      // Refused before any lookup or log, so a blocked hook neither runs nor records a delivery.
-      if (webhookPolicyBlock !== undefined) {
-        return yield* observeDelivery(request, "blocked_by_policy").pipe(
-          Effect.as({ _tag: "blocked_by_policy" as const }),
-        );
-      }
-      const taskId = decodeTaskId(request.hookId);
-      const notFound = observeDelivery(request, "not_found").pipe(
-        Effect.as({ _tag: "not_found" as const }),
-      );
-      if (Option.isNone(taskId)) return yield* notFound;
+    // A wrong token is indistinguishable from an unknown hook, so the URL does not reveal which
+    // hooks exist. Untraced: it runs inside admitWebhook's and triggerWebhook's spans.
+    const findWebhookTask = Effect.fnUntraced(function* (hookId: string, token: string) {
+      const taskId = decodeTaskId(hookId);
+      if (Option.isNone(taskId)) return Option.none();
       const rows = yield* getRows(taskId.value).pipe(
         Effect.mapError((cause) =>
           taskError("Could not load schedule task.", { taskId: taskId.value, cause }),
         ),
       );
       const row = rows[0];
-      // A wrong token is indistinguishable from an unknown hook, so the URL
-      // does not reveal which hooks exist.
-      if (
-        row === undefined ||
-        row.webhook_token === null ||
-        !(yield* constantTimeEquals(request.token, row.webhook_token).pipe(
-          Effect.provideService(Digest.Digest, digest),
-        ))
-      ) {
-        return yield* notFound;
-      }
+      const stored = row?.webhook_token ?? null;
+      // A hook with no token is compared against a stand-in, so it costs what a wrong token does.
+      const matches = yield* constantTimeEquals(token, stored ?? UNKNOWN_HOOK_TOKEN).pipe(
+        Effect.provideService(Digest.Digest, digest),
+      );
+      if (row === undefined || stored === null || !matches) return Option.none();
       const task = yield* decodeRow(row);
       yield* Effect.annotateCurrentSpan({ "scheduled_task.id": task.id });
+      return task.schedule.type === "webhook" ? Option.some({ row, task }) : Option.none();
+    });
+
+    const admitWebhook: ScheduledTaskService["Service"]["admitWebhook"] = Effect.fn(
+      "ScheduledTaskService.admitWebhook",
+    )(function* ({ hookId, token }) {
+      if (webhookPolicyBlock !== undefined) {
+        yield* observeDelivery("blocked_by_policy");
+        return { _tag: "blocked_by_policy" } as const;
+      }
+      if (Option.isNone(yield* findWebhookTask(hookId, token))) {
+        yield* observeDelivery("not_found");
+        return { _tag: "not_found" } as const;
+      }
+      return { _tag: "admitted" } as const;
+    });
+
+    // triggerWebhook owns the operation span and its task-id annotation.
+    const triggerWebhookUnobserved = Effect.fnUntraced(function* (request: WebhookTriggerRequest) {
+      // Refused before any lookup or log, so a blocked hook neither runs nor records a delivery.
+      if (webhookPolicyBlock !== undefined) {
+        return yield* observeDelivery("blocked_by_policy").pipe(
+          Effect.as({ _tag: "blocked_by_policy" as const }),
+        );
+      }
+      const found = yield* findWebhookTask(request.hookId, request.token);
+      if (Option.isNone(found)) {
+        return yield* observeDelivery("not_found").pipe(Effect.as({ _tag: "not_found" as const }));
+      }
+      const { row, task } = found.value;
       const schedule = task.schedule;
-      if (schedule.type !== "webhook") return yield* notFound;
+      // findWebhookTask returns only webhook tasks; this narrows the schedule's type.
+      if (schedule.type !== "webhook") return { _tag: "not_found" as const };
 
       const now = yield* localNow;
-      const observe = (outcome: WebhookDeliveryOutcome) => observeDelivery(request, outcome);
+      const observe = observeDelivery;
       const deliveryId = ScheduledTaskWebhookDeliveryId.make(
         `delivery:${yield* random
           .uuidV4()
@@ -4025,6 +4137,7 @@ export const layer = Layer.effect(
       listRuns,
       listWebhookDeliveries,
       getWebhookDelivery,
+      admitWebhook,
       triggerWebhook,
     });
   }),

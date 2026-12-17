@@ -76,6 +76,17 @@ export const allowsRemoteClients = (policy: PolicyDocument) =>
 export const allowsTailscaleServe = (policy: PolicyDocument) =>
   policy.document?.limits?.tailscaleServe !== false && allowsRemoteClients(policy);
 
+/** Tailcat reaches farther than Serve, so an unset `tailcat` follows `tailscaleServe`. */
+export const allowsTailcat = (policy: PolicyDocument) =>
+  (policy.document?.limits?.tailcat ?? policy.document?.limits?.tailscaleServe) !== false &&
+  allowsRemoteClients(policy);
+
+/** Explains whether tailcat itself or all remote access is refused. */
+export const refuseTailcat = (policy: PolicyDocument) =>
+  allowsRemoteClients(policy)
+    ? refuse(policy, "tailcat")
+    : refuseRemoteClients(policy, "so tailcat cannot be turned on");
+
 const refuse = (policy: PolicyDocument, action: string, detail?: string) =>
   new ManagedPolicyRefusedError({
     organization: policy.document?.organization ?? "Your organization",

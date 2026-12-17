@@ -11,6 +11,7 @@ import {
   decisionScopeOptionLabel,
   decisionWidenWarning,
   type DecisionExpiryChoice,
+  isOverride,
 } from "@weave/client-runtime/decisions";
 import {
   isAtomCommandInterrupted,
@@ -114,7 +115,7 @@ function DecisionSource(props: { readonly decision: Decision }) {
   return <>{questionId === undefined ? "Your answer" : `Your answer to ${questionId}`}</>;
 }
 
-function Field(props: { readonly label: string; readonly children: ReactNode }) {
+export function Field(props: { readonly label: string; readonly children: ReactNode }) {
   return (
     <View className="flex-row items-center gap-2">
       <Text className="w-20 font-sans text-xs text-foreground-muted">{props.label}</Text>
@@ -128,7 +129,7 @@ function FieldValue(props: { readonly children: ReactNode }) {
 }
 
 /** A field whose value opens a menu of its choices. */
-function FieldMenu(props: {
+export function FieldMenu(props: {
   readonly label: string;
   readonly value: string;
   readonly disabled: boolean;
@@ -446,6 +447,7 @@ export function SettledDecisionRow(props: {
 }) {
   const { decision } = props;
   const inherited = props.inheritedFrom !== undefined;
+  const override = isOverride(decision);
   const { environmentId } = props.threadRef;
   const canWithdraw = useAtomValue(decisionsWithdraw.permissionAtom(environmentId));
   const canCorrect = useAtomValue(decisionsCorrect.permissionAtom(environmentId));
@@ -542,17 +544,22 @@ export function SettledDecisionRow(props: {
         ) : null}
         {decision.state === "confirmed" && !inherited && canWithdraw ? (
           <Button
-            label="Withdraw"
+            label={override ? "End now" : "Withdraw"}
             size="compact"
-            accessibilityLabel={`Withdraw ${decision.id}`}
-            accessibilityHint="Stop applying it; threads it reaches drop it from their next turn."
+            accessibilityLabel={`${override ? "End now" : "Withdraw"} ${decision.id}`}
+            accessibilityHint={
+              override
+                ? "Ends it before its end date; threads it reaches drop it from their next turn."
+                : "Stop applying it; threads it reaches drop it from their next turn."
+            }
             disabled={busy}
             onPress={() => {
               if (busy) return;
               setBusy(true);
               void withdraw({ environmentId, input: { id: decision.id } }).then((result) => {
                 setBusy(false);
-                if (settled("Could not withdraw decision", result)) props.onChanged();
+                const failure = override ? "Could not end decision" : "Could not withdraw decision";
+                if (settled(failure, result)) props.onChanged();
               });
             }}
           />

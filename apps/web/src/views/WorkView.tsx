@@ -97,7 +97,7 @@ function useWorkTabAccess(
   };
 }
 
-/** The Work tool's tabs, stretched across its side panel or tile, around the selected tab's panel. */
+/** The Work tool's tabs, as wide as their labels, around the selected tab's panel. */
 function WorkTabs({
   tab,
   allowed,
@@ -122,10 +122,7 @@ function WorkTabs({
       className="flex min-h-0 min-w-0 flex-1 flex-col"
     >
       <div className="@container/work-tabs shrink-0 px-2.5 py-2">
-        <Tabs.List
-          aria-label="Work tabs"
-          className={cn(VIEW_TAB_LIST_CLASS, "w-full flex-wrap *:flex-auto")}
-        >
+        <Tabs.List aria-label="Work tabs" className={VIEW_TAB_LIST_CLASS}>
           {WORK_TABS.filter((id) => id === tab || !off.has(id)).map((id) => (
             <Tabs.Tab
               key={id}

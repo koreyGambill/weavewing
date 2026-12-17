@@ -1,3 +1,4 @@
+import { TAILCAT_ADDRESS_PATTERN } from "@weave/contracts";
 import { readHostedPairingRequest } from "@weave/shared/remote";
 import * as Schema from "effect/Schema";
 
@@ -27,22 +28,30 @@ export class PairingQrPayloadEmptyError extends Schema.TaggedError<PairingQrPayl
   }
 }
 
-export function buildPairingUrl(host: string, code: string): string {
+/** A link's tailcat address rides along with its token, so a host the phone cannot reach directly
+ * still pairs through tailcat. */
+export function buildPairingUrl(host: string, code: string, tailcatAddress?: string): string {
   const h = host.trim();
   const c = code.trim();
   if (!h) return "";
   if (!c) return h;
+  const hash = new URLSearchParams([["token", c]]);
+  if (tailcatAddress !== undefined) hash.set("tailcat", tailcatAddress);
 
   try {
     const url = new URL(h.includes("://") ? h : `${isIpLiteral(h) ? "http" : "https"}://${h}`);
-    url.hash = new URLSearchParams([["token", c]]).toString();
+    url.hash = hash.toString();
     return url.toString();
   } catch {
-    return `${h}#token=${c}`;
+    return `${h}#${hash.toString()}`;
   }
 }
 
-export function parsePairingUrl(url: string): { host: string; code: string } {
+export function parsePairingUrl(url: string): {
+  host: string;
+  code: string;
+  tailcatAddress?: string;
+} {
   const trimmed = url.trim();
   if (!trimmed) return { host: "", code: "" };
 
@@ -60,11 +69,16 @@ export function parsePairingUrl(url: string): { host: string; code: string } {
     const hashToken = hashParams.get("token");
     const queryToken = parsed.searchParams.get("token");
     const code = hashToken || queryToken || "";
+    const tailcatAddress = hashParams.get("tailcat")?.trim() ?? "";
 
     parsed.hash = "";
     parsed.search = "";
     parsed.pathname = "/";
-    return { host: parsed.toString().replace(/\/$/, ""), code };
+    return {
+      host: parsed.toString().replace(/\/$/, ""),
+      code,
+      ...(TAILCAT_ADDRESS_PATTERN.test(tailcatAddress) ? { tailcatAddress } : {}),
+    };
   } catch {
     return { host: trimmed, code: "" };
   }

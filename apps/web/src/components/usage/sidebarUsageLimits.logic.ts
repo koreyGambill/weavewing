@@ -1,6 +1,11 @@
 import { ACCENT_COLORS } from "@weave/client-runtime/accent-colors";
 import type { ServerProviderUsageLimits, ServerProviderUsageWindow } from "@weave/contracts";
-import { hasVisibleUsageWindows, type LimitAccount } from "@weave/shared/usageLimits";
+import {
+  hasVisibleUsageWindows,
+  type LimitAccount,
+  paceOf,
+  paceRemainingPercent,
+} from "@weave/shared/usageLimits";
 
 import { providerClients } from "../settings/providerDriverMeta";
 import { accountInitials } from "./usageProviders";
@@ -8,8 +13,20 @@ import { accountInitials } from "./usageProviders";
 /** A sidebar reading goes stale one hour after its window was observed. */
 const READING_FRESH_MS = 60 * 60 * 1_000;
 
-export const SIDEBAR_METER_STYLES = ["numbers", "bars", "cubes", "rings"] as const;
+export const SIDEBAR_METER_STYLES = [
+  "numbers",
+  "bars",
+  "cubes",
+  "rings",
+  "pace-numbers",
+  "pace-bar",
+  "pace-rings",
+] as const;
 export type SidebarMeterStyle = (typeof SIDEBAR_METER_STYLES)[number];
+
+/** Whether every usage limit reads as the share used or the share left. */
+export const LIMIT_MEASURES = ["used", "left"] as const;
+export type LimitMeasure = (typeof LIMIT_MEASURES)[number];
 
 /**
  * From `usedPercent` up, a limit draws in `color`, a name from the accent palette. Below the
@@ -93,17 +110,72 @@ export function limitAccountLabel(account: LimitAccount): string {
  * The sidebar meter choices. `null`, or no `pinned` list, means the user never chose which accounts
  * show, so every account does. No `order` keeps the accounts' own order, provider icons show
  * unless `showIcons` is false, and no `style` or `steps` means rings coloured by the default steps.
+ * No `measure` shows the share left. Colour steps always read the share used, whichever shows.
  */
 export type SidebarUsagePins = {
   readonly pinned?: ReadonlyArray<string> | undefined;
   readonly order?: ReadonlyArray<string> | undefined;
   readonly showIcons?: boolean | undefined;
   readonly style?: SidebarMeterStyle | undefined;
+  readonly measure?: LimitMeasure | undefined;
   readonly steps?: ReadonlyArray<LimitColorStep> | undefined;
 } | null;
 
 export function sidebarMeterStyle(pins: SidebarUsagePins): SidebarMeterStyle {
   return pins?.style ?? "rings";
+}
+
+export function limitMeasure(pins: SidebarUsagePins): LimitMeasure {
+  return pins?.measure ?? "left";
+}
+
+/**
+ * A limit's share under the chosen measure, rounded after inverting so every surface shows the same
+ * whole number for one reading.
+ */
+export function limitPercent(usedPercent: number, measure: LimitMeasure): number {
+  const used = Math.max(0, Math.min(100, usedPercent));
+  return Math.round(measure === "left" ? 100 - used : used);
+}
+
+/** Pace styles set the share of the limit against the share of the window, with advice. */
+export function isPaceStyle(style: SidebarMeterStyle): boolean {
+  return style.startsWith("pace-");
+}
+
+/**
+ * Speeding up spends spare quota before the window resets; slowing down stretches quota that
+ * would otherwise run out first.
+ */
+export type PaceAdvice = "speedUp" | "steady" | "slowDown";
+
+export interface PaceReading {
+  /** The share of the limit, under the chosen measure. */
+  readonly usage: number;
+  /** The share of the window's time, under the chosen measure: left or elapsed. */
+  readonly window: number;
+  readonly advice: PaceAdvice;
+}
+
+/** The limit against its window, or null when the window has no clock to compare with. */
+export function paceReading(
+  reading: SidebarLimitReading,
+  measure: LimitMeasure,
+  now: number,
+): PaceReading | null {
+  const timeLeft = paceRemainingPercent(reading.window, now);
+  const pace = paceOf(reading.window, now);
+  if (timeLeft === null || pace === null) return null;
+  return {
+    usage: limitPercent(reading.window.usedPercent, measure),
+    window: paceMarkPercent(timeLeft, measure),
+    advice: pace === "ahead" ? "slowDown" : pace === "under" ? "speedUp" : "steady",
+  };
+}
+
+/** Where the even-pace tick sits, from the share of the window's time left. */
+export function paceMarkPercent(timeLeftPercent: number, measure: LimitMeasure): number {
+  return measure === "left" ? timeLeftPercent : 100 - timeLeftPercent;
 }
 
 export function limitSteps(pins: SidebarUsagePins): ReadonlyArray<LimitColorStep> {
@@ -121,6 +193,13 @@ export function addLimitStep(steps: ReadonlyArray<LimitColorStep>): ReadonlyArra
     ...steps,
     { usedPercent: steps.length === 0 ? 50 : Math.min(100, highest + 5), color: color.name },
   ];
+}
+
+/** Steps from the lowest share used up, so the list reads in order once an edit settles. */
+export function sortLimitSteps(
+  steps: ReadonlyArray<LimitColorStep>,
+): ReadonlyArray<LimitColorStep> {
+  return steps.toSorted((left, right) => left.usedPercent - right.usedPercent);
 }
 
 export function updateLimitStep(

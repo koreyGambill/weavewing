@@ -16,6 +16,7 @@ import { environmentPresentations } from "../../state/presentation";
 import { useToolSidebarStore } from "../../toolSidebarStore";
 import { TooltipProvider } from "../ui/tooltip";
 import { SIDEBAR_USAGE_PINS_KEY } from "../usage/sidebarUsagePins";
+import { LimitMeasureToggle } from "../usage/UsageLimits";
 import { UsageSidebarPins } from "../usage/UsageSidebarPins";
 import { SidebarUsageLimits } from "./SidebarUsageLimits";
 
@@ -108,6 +109,7 @@ function Fixture() {
         <div className="flex">
           <SidebarUsageLimits />
         </div>
+        <LimitMeasureToggle />
         <UsageSidebarPins />
       </TooltipProvider>
     </RegistryProvider>
@@ -118,14 +120,14 @@ function rings(container: HTMLElement) {
   return [...container.querySelectorAll<HTMLElement>("[data-limit-meter]")];
 }
 
-it("draws one ring per account filled to its tightest limit in its step colour, unknown dashed", async () => {
+it("drains one ring per account to what its tightest limit has left, coloured by its step, unknown dashed", async () => {
   setup();
   using _timers = fakeTimers();
   vi.setSystemTime(now);
   await using screen = await render(<Fixture />);
 
   const chart = screen.getByRole("button", {
-    name: "Usage limits: Cursor Weekly 95% used, 1 unavailable. Open Usage",
+    name: "Usage limits: Cursor Weekly 5% left, 1 unavailable. Open Usage",
   });
   await expect.element(chart).toBeVisible();
   const [codex, claude, cursor, unknown] = rings(screen.container);
@@ -138,10 +140,10 @@ it("draws one ring per account filled to its tightest limit in its step colour, 
   ]);
   expect(codex!.classList).toContain("text-success");
   const success = getComputedStyle(codex!).color;
-  for (const [ring, color, used] of [
-    [codex, success, 40],
-    [claude, "rgb(183, 92, 23)", 85],
-    [cursor, "rgb(233, 23, 12)", 95],
+  for (const [ring, color, left] of [
+    [codex, success, 60],
+    [claude, "rgb(183, 92, 23)", 15],
+    [cursor, "rgb(233, 23, 12)", 5],
   ] as const) {
     expect(ring!.dataset.limitMeter).toBe("rings");
     expect(ring!.getBoundingClientRect().width).toBe(14);
@@ -149,11 +151,11 @@ it("draws one ring per account filled to its tightest limit in its step colour, 
     // The arc itself paints in the step colour, whatever the trigger Button does to its icons.
     expect(getComputedStyle(arc).stroke).toBe(color);
     // pathLength 100 turned a quarter back: the arc starts at the top and runs clockwise.
-    expect(arc.getAttribute("stroke-dasharray")).toBe(`${used} 100`);
+    expect(arc.getAttribute("stroke-dasharray")).toBe(`${left} 100`);
     expect(arc.getAttribute("transform")).toBe("rotate(-90 7 7)");
     expect(Number(arc.getAttribute("stroke-width"))).toBeGreaterThanOrEqual(4);
   }
-  // A reading older than an hour is dimmed, not dropped.
+  // A reading older than an hour is underlined, not dropped.
   expect(rings(screen.container).map((ring) => ring.dataset.stale === "true")).toEqual([
     false,
     true,
@@ -171,9 +173,9 @@ it("draws one ring per account filled to its tightest limit in its step colour, 
 
   await userEvent.hover(chart);
   vi.advanceTimersByTime(1_000);
-  await expect.element(page.getByText("95% used")).toBeVisible();
+  await expect.element(page.getByText("5% left")).toBeVisible();
   expect(page.getByText("Weekly · resets in 1d 2h", { exact: true }).elements()).toHaveLength(2);
-  await expect.element(page.getByText("Weekly · resets in 1d 2h · read 1h 30m ago")).toBeVisible();
+  await expect.element(page.getByText("Weekly · resets in 1d 2h · stale, read 1h 30m ago")).toBeVisible();
   await expect.element(page.getByText("OpenCode returned no limit values.")).toBeVisible();
 });
 
@@ -315,6 +317,86 @@ it("hides provider icons beside the meters on request, and the hover still names
   }
 });
 
+it("fills the meters with the share used once Used is picked, keeping the step colours", async () => {
+  setup();
+  await using screen = await render(<Fixture />);
+  const arcs = () =>
+    rings(screen.container).map(
+      (ring) => ring.querySelector("[data-limit-arc]")?.getAttribute("stroke-dasharray") ?? null,
+    );
+  await vi.waitFor(() => expect(arcs()).toEqual(["60 100", "15 100", "5 100", null]));
+
+  await userEvent.click(screen.getByRole("button", { name: "Used", exact: true }));
+  await vi.waitFor(() => expect(arcs()).toEqual(["40 100", "85 100", "95 100", null]));
+  await expect
+    .element(
+      screen.getByRole("button", {
+        name: "Usage limits: Cursor Weekly 95% used, 1 unavailable. Open Usage",
+      }),
+    )
+    .toBeVisible();
+  expect(rings(screen.container).map((ring) => ring.dataset.limitStep)).toEqual([
+    "base",
+    "Orange",
+    "Red",
+    "unknown",
+  ]);
+  expect(JSON.parse(localStorage.getItem(SIDEBAR_USAGE_PINS_KEY)!)).toMatchObject({
+    measure: "used",
+  });
+});
+
+it("edits colour steps as shares left and sorts them once an edit settles", async () => {
+  setup();
+  await using screen = await render(<Fixture />);
+  const fields = () =>
+    [1, 2, 3].map((step) =>
+      screen.getByRole("textbox", { name: `Step ${step} percent left` }).element(),
+    ) as HTMLInputElement[];
+  await vi.waitFor(() => expect(fields().map((field) => field.value)).toEqual(["50", "25", "10"]));
+  await expect.element(screen.getByText("Green above 50% left.")).toBeVisible();
+
+  // Yellow moves from 50% left to 5% left and stays put while focus is still in the list.
+  await userEvent.fill(fields()[0]!, "5");
+  await userEvent.tab();
+  expect(fields().map((field) => field.value)).toEqual(["5", "25", "10"]);
+  // Leaving the list settles it in order.
+  await userEvent.click(screen.getByText("Meter style"));
+  await vi.waitFor(() =>
+    expect(JSON.parse(localStorage.getItem(SIDEBAR_USAGE_PINS_KEY)!).steps).toEqual([
+      { usedPercent: 75, color: "Orange" },
+      { usedPercent: 90, color: "Red" },
+      { usedPercent: 95, color: "Yellow" },
+    ]),
+  );
+  expect(fields().map((field) => field.value)).toEqual(["25", "10", "5"]);
+  await expect.element(screen.getByText("Green above 25% left.")).toBeVisible();
+
+  await userEvent.click(screen.getByRole("button", { name: "Used", exact: true }));
+  await expect
+    .element(screen.getByRole("textbox", { name: "Step 1 percent used" }))
+    .toHaveValue("75");
+});
+
+it("keeps a colour picker on its own step while an edited list waits to sort", async () => {
+  setup();
+  await using screen = await render(<Fixture />);
+  const field = screen.getByRole("textbox", { name: "Step 1 percent left" });
+  await expect.element(field).toHaveValue("50");
+
+  await userEvent.fill(field.element() as HTMLInputElement, "5");
+  await userEvent.click(screen.getByRole("combobox", { name: "Step 1 colour" }));
+  await userEvent.click(page.getByRole("option", { name: "Teal" }));
+  await userEvent.click(screen.getByText("Meter style"));
+  await vi.waitFor(() =>
+    expect(JSON.parse(localStorage.getItem(SIDEBAR_USAGE_PINS_KEY)!).steps).toEqual([
+      { usedPercent: 75, color: "Orange" },
+      { usedPercent: 90, color: "Red" },
+      { usedPercent: 95, color: "Teal" },
+    ]),
+  );
+});
+
 it("draws every meter in the style picked in the Usage tool and recolours on edited steps", async () => {
   setup();
   await using screen = await render(<Fixture />);
@@ -325,9 +407,9 @@ it("draws every meter in the style picked in the Usage tool and recolours on edi
   await userEvent.click(page.getByRole("option", { name: "Numbers" }));
   await vi.waitFor(() => expect(styles()).toEqual(["numbers", "numbers", "numbers", "numbers"]));
   expect(rings(screen.container).map((meter) => meter.textContent)).toEqual([
-    "40%",
-    "85%",
-    "95%",
+    "60%",
+    "15%",
+    "5%",
     "–",
   ]);
 
@@ -335,7 +417,7 @@ it("draws every meter in the style picked in the Usage tool and recolours on edi
   await userEvent.click(page.getByRole("option", { name: "Bars" }));
   await vi.waitFor(() => expect(styles()).toEqual(["bars", "bars", "bars", "bars"]));
   const fill = rings(screen.container)[claude]!.querySelector<HTMLElement>("[data-limit-fill]")!;
-  expect(fill.offsetHeight / fill.parentElement!.clientHeight).toBeCloseTo(0.85, 1);
+  expect(fill.offsetHeight / fill.parentElement!.clientHeight).toBeCloseTo(0.15, 1);
 
   await userEvent.click(screen.getByRole("combobox", { name: "Meter style" }));
   await userEvent.click(page.getByRole("option", { name: "Cubes" }));
@@ -344,7 +426,7 @@ it("draws every meter in the style picked in the Usage tool and recolours on edi
     [codex, claude, cursor].map(
       (at) => rings(screen.container)[at]!.querySelectorAll("[data-limit-cube='filled']").length,
     ),
-  ).toEqual([2, 3, 4]);
+  ).toEqual([2, 1, 1]);
 
   await userEvent.click(screen.getByRole("combobox", { name: "Meter style" }));
   await userEvent.click(page.getByRole("option", { name: "Circles" }));
@@ -430,12 +512,100 @@ it("shows live turn windows alongside the probe failure warning note", async () 
   );
 
   const chart = screen.getByRole("button", {
-    name: "Usage limits: Claude Weekly 20% used. Open Usage",
+    name: "Usage limits: Claude Weekly 80% left. Open Usage",
   });
   await expect.element(chart).toBeVisible();
   expect(rings(screen.container).map((ring) => ring.dataset.limitStep)).toEqual(["base"]);
   await userEvent.hover(chart);
   vi.advanceTimersByTime(1_000);
-  await expect.element(page.getByText("20% used")).toBeVisible();
+  await expect.element(page.getByText("80% left")).toBeVisible();
   await expect.element(page.getByText(/Claude returned no limit values\./)).toBeVisible();
+});
+
+it("sets each limit against its window in the pace styles, with advice and its explanation", async () => {
+  setup();
+  using _timers = fakeTimers();
+  vi.setSystemTime(now);
+  // Five of seven days left: 71% of the window.
+  const weekly = (usedPercent: number): ServerProvider["usageLimits"] => ({
+    checkedAt: now,
+    windows: [
+      {
+        id: "weekly",
+        kind: "weekly",
+        label: "Weekly",
+        usedPercent,
+        resetsAt: "2026-11-24T16:30:00Z",
+        windowDurationMins: 7 * 24 * 60,
+      },
+    ],
+  });
+  localStorage.setItem(SIDEBAR_USAGE_PINS_KEY, JSON.stringify({ style: "pace-numbers" }));
+  await using screen = await render(
+    <RegistryProvider
+      initialValues={[
+        [
+          environmentPresentations.presentationsWithProvidersAtom,
+          new Map([
+            [
+              EnvironmentId.make("fixture"),
+              {
+                entry: { target: { label: "Fixture" } },
+                serverConfig: {
+                  providers: [
+                    provider("codex", "Codex", weekly(20)),
+                    provider("claudeAgent", "Claude", weekly(60)),
+                  ],
+                },
+              },
+            ],
+          ]),
+        ],
+      ]}
+    >
+      <TooltipProvider>
+        <div className="flex">
+          <SidebarUsageLimits />
+        </div>
+        <UsageSidebarPins />
+      </TooltipProvider>
+    </RegistryProvider>,
+  );
+
+  await vi.waitFor(() =>
+    expect(rings(screen.container).map((meter) => meter.textContent)).toEqual(["80/71", "40/71"]),
+  );
+  expect(
+    rings(screen.container).map(
+      (meter) => meter.querySelector<SVGElement>("[data-pace-advice]")?.dataset.paceAdvice,
+    ),
+  ).toEqual(["speedUp", "slowDown"]);
+  await expect
+    .element(screen.getByText(/sets the limit left against the window left/))
+    .toBeVisible();
+
+  await userEvent.hover(screen.getByRole("button", { name: /^Usage limits:/ }));
+  vi.advanceTimersByTime(1_000);
+  await expect.element(page.getByText("80% usage left · 71% window left")).toBeVisible();
+  await expect.element(page.getByText("Room to spare: speed up")).toBeVisible();
+  await expect.element(page.getByText(/^Runs out in 1d \d+h: slow down$/)).toBeVisible();
+
+  await userEvent.click(screen.getByRole("combobox", { name: "Meter style" }));
+  await userEvent.click(page.getByRole("option", { name: "Pace circles" }));
+  await vi.waitFor(() =>
+    expect(
+      rings(screen.container).map((meter) =>
+        meter.querySelector("[data-window-arc]")?.getAttribute("stroke-dasharray"),
+      ),
+    ).toEqual(["71 100", "71 100"]),
+  );
+  await userEvent.click(screen.getByRole("combobox", { name: "Meter style" }));
+  await userEvent.click(page.getByRole("option", { name: "Pace bar" }));
+  await vi.waitFor(() =>
+    expect(
+      rings(screen.container).map(
+        (meter) => meter.querySelector<HTMLElement>("[data-window-tick]")?.style.left,
+      ),
+    ).toEqual([expect.stringContaining(" 71%,"), expect.stringContaining(" 71%,")]),
+  );
 });

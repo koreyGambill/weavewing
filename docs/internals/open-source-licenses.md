@@ -63,6 +63,14 @@ The `agent-device` and `expo-device-hub` custom notices take their versions from
 [installer pins](../../apps/server/src/device/deviceToolVersions.json). Keep their package names
 in the config; their versions do not need manual updates.
 
+The bundled tailcat links Go modules that no npm scan can see. Its components, the Go standard
+library included, are custom notices bundled as `tailcat`, which `vp run licenses:sync-tailcat`
+writes from what the pinned tailcat links. The desktop and CLI artifact builds fail when that list
+no longer matches, as does the iOS app's prebuild, so run the script after changing tailcat's
+version and commit the config. Both artifacts also ship `tailcat/THIRD_PARTY_NOTICES`, built from
+each module's own license file. The iOS app links a subset of the modules the command links, so
+the mobile notices list them all.
+
 Use `packageOverrides` only when an installed npm archive omits its notice or has incorrect
 metadata:
 

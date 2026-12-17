@@ -164,8 +164,8 @@ runs when a turn ends with the thread's context window at least that full, and t
 the percentage it reached. It runs once per thread until usage drops below the percent, after
 a compaction or a new session, and then crosses it again. A thread whose provider reports no
 context window size never triggers it. With **The thread that triggered the run** as its
-destination, it tells that thread's agent itself, for example "Update your Thread record
-with the goal, state and next step before compaction." It can't be combined with
+destination, it tells that thread's agent itself, for example "Bring your checklist and goals up to
+date before compaction." It can't be combined with
 **Every**, and agents' scheduling tool does not offer it.
 
 To remind an agent that a tool exists without pushing it to use one, fill in **Skip if this
@@ -180,25 +180,63 @@ because it was mentioned. Agents' scheduling tool does not offer this setting.
 
 To start from these two rules, use **New from template** (the template icon beside **New** in
 Automations, also offered when there are no automations yet) and pick **Checkpoint before
-compaction** (at 80% context, the thread records its goal, state and next step) or **Tool
+compaction** (at 80% context, the thread brings its checklist, goals and tickets up to date) or **Tool
 reminder** (every 20 turns, unless `question_ask` was used). Both run in the thread that
 triggered them and watch all projects; the editor opens filled in, and nothing is created until
 you save.
 
-Without any automation, a thread whose context passes three quarters of the point its provider
+With or without automations, a thread whose context passes three quarters of the point its provider
 compacts at gets one request, inside its next ordinary turn, to refresh a thread brief that is
-missing or older than that point. No extra turn runs. Scheduled runs, plan and read-only turns,
+missing or older than that point. **Brief refresh request** in Settings → Threads sets that share,
+from 50% to 90%, or turns the request off. No extra turn runs. Scheduled runs, plan and read-only turns,
 and the turn that restores context after a compaction never carry it, so the next turn that can
 gets it instead. A turn that carried it but was interrupted or failed is followed by another
-request, and after the server restarts a brief that is still stale is asked for once more. The
-request yields to your instructions, so an agent you told to leave the brief alone does. It
-counts only the main agent's usage in the provider's current conversation, and measures it
+request, and after the server restarts a brief that is still stale is asked for once more.
+
+Later changes get two more chances before they are lost, each at most once per compaction window
+and never when the request is off. Near the compaction point (90%, or halfway from a higher share
+to it), a brief still older than the share is asked for again, since a finished turn does not
+prove the agent saved it; a brief saved since then, with turns after the save, gets a request to
+change only what those turns made wrong. After a compaction, a brief saved before it gets the
+same conditional request on the turn after the one that restored it. Either way the agent leaves
+a brief that is still right alone, and a brief no turn has followed since its save is never asked
+for. Every request yields to your instructions, so an agent you told to leave the brief alone
+does. They count only the main agent's usage in the provider's current conversation, and measure it
 against the compaction point the provider reported, or the model's window when it reported none.
-It never comes when the provider reports automatic compaction off, when the provider cannot
+They never come when the provider reports automatic compaction off or no compaction point, even
+after a compaction you ran yourself, when the provider cannot
 attach Weave's tools, or for providers that report usage only for the whole thread rather than
-per turn, such as the ACP-based ones. The **Refresh thread brief** automation at 80% keeps
-running as you set it: when its run saves the brief first, no request follows, and when your
-next message comes first, both ask.
+per turn, such as the ACP-based ones.
+
+Automations never silence the request, because one can be skipped or fire only after compaction.
+A **Refresh thread brief** automation runs as you set it, with one exception: when its prompt is
+the template's, unedited, and the brief was saved after the thread's latest turn began, whether by
+the request, by you or by the agent, the run is skipped and shows as skipped in the automation's
+runs, so the brief is not rewritten with nothing new. A skipped run does not count toward the
+automation's hourly limit. Edit the prompt in any way and it always
+runs. The request in turn stays quiet when the brief was saved after context passed the share,
+whichever path saved it.
+
+**Chat replay after compaction**, off by default, sets how much recent conversation the next
+ordinary prompt you start after a compaction carries word for word: 2k, 5k, 10k or 20k estimated
+tokens. Steering an active turn or using `/compact` leaves replay for your next ordinary prompt.
+On providers with native goal controls, all `/goal` commands leave replay for that prompt too.
+
+Set it in Settings → Threads or in a thread's Context → Handoff, which shows about how many turns
+each budget would keep of that thread's chat. The replay holds whole user and assistant messages in
+their original order, keeps a short answer with the question it answers, and is marked as history
+so the agent treats only your new message as a request. It leaves out tool activity, attachments,
+reasoning, internal and agent-sent messages, fresh-session scheduled runs, replies that were
+interrupted or never finished, chat the agent still holds after the compaction, chat from before a
+fresh session (`/clear`) or a rewind
+point, and chat inherited from the thread a fork started from. **Chat replay priority** chooses
+what it keeps when not everything fits: the newest stretch of chat, or your messages before the
+agent's replies, an experiment. A replay shrinks to fit the room the context window has left after
+the compaction while keeping room for the agent's work, and no extra turn or model call assembles
+it. Scheduled runs, messages from other agents, a turn that already carries a provider handoff,
+and threads delegated by another agent never carry one. If the prompt's turn never reaches the
+provider, the next prompt carries the replay instead; once one reaches it, no later prompt replays
+the same compaction, including a restart that sends the same prompt again.
 
 To hand news from a script to an agent, choose **A post arrives in a channel** and pick the
 channel under **When a post arrives in**. The task runs only when a post arrives there, so a
@@ -321,7 +359,7 @@ In a review automation, choose **Context use** and select Claude Haiku. New
 context reviews start paused. Enable one to opt in, or
 run it once manually. Each run reviews recent context records with a 3,000-token
 output limit and a $0.05 budget. Suggestions appear as proposed Workspace
-decisions under **Context → Instructions**. Accept or reject them before asking an agent to change instructions,
+decisions under **Context → Overrides**. Accept or reject them before asking an agent to change instructions,
 skills or knowledge. The reviewer never edits those files itself.
 
 ## Webhook automations

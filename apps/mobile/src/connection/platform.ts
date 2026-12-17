@@ -12,10 +12,12 @@ import { AppState } from "react-native";
 
 import { authClientMetadata } from "../lib/authClientMetadata";
 import * as Runtime from "../lib/runtime";
+import { nativeTailcat } from "../native/nativeTailcat";
 import * as MobileStorage from "../persistence/mobile-storage";
 import { mobileApplicationActiveWakeup } from "./app-state-wakeups";
 import * as EnvironmentOwnedDataCleanup from "./environment-owned-data-cleanup";
 import * as ConnectionStorage from "./storage";
+import { makeTailcatForwarder } from "./tailcat-forwarder";
 
 function networkStatus(state: Network.NetworkState): "unknown" | "offline" | "online" {
   if (state.isConnected === false) {
@@ -150,6 +152,7 @@ const layerCapabilities = Layer.effectContext(
           metadata: authClientMetadata(Constants.expoConfig?.version),
         }),
       ),
+      Context.add(ClientCapabilities.TailcatForwarder, makeTailcatForwarder(nativeTailcat)),
       Context.add(
         ClientCapabilities.SshEnvironmentGateway,
         ClientCapabilities.SshEnvironmentGateway.of({

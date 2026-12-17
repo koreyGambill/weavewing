@@ -30,6 +30,7 @@ import {
 import { assertLinuxArm64PageCompatibility } from "./lib/linux-arm64-sea.ts";
 import { selectCliRuntimeExternalDependencies } from "./lib/cli-external-packages.ts";
 import { signWithJsign } from "./lib/windows-jsign.ts";
+import { buildTailcat, TAILCAT_VERSION, tailcatExecutableName } from "./lib/tailcat.ts";
 import { windowsSystemTar } from "./lib/windows-tar.ts";
 import { resolveCatalogDependencies } from "./lib/resolve-catalog.ts";
 
@@ -446,7 +447,8 @@ export const signMacArchiveContents = Effect.fn("signMacArchiveContents")(functi
         entry.endsWith(".node") ||
         entry.endsWith(".dylib") ||
         entry.endsWith("spawn-helper") ||
-        entry.endsWith("weave-resource-monitor"),
+        entry.endsWith("weave-resource-monitor") ||
+        entry === path.join("tailcat", "tailcat"),
     )
     .map((entry) => path.join(input.contentDir, entry));
 
@@ -654,6 +656,25 @@ const buildCliArchive = Effect.fn("buildCliArchive")(function* (input: {
   yield* fs.copyFile(builtExecutable, path.join(contentDir, executableName));
   yield* stageWebClient(webClient, path.join(contentDir, "client"));
   yield* fs.copy(resourceMonitorDir, path.join(contentDir, "resource-monitor"));
+  const tailcatTarget = {
+    goos: input.platform === "mac" ? "darwin" : input.platform === "win" ? "windows" : "linux",
+    goarch: input.arch === "x64" ? "amd64" : "arm64",
+  } as const;
+  // The server runs this copy before any tailcat on PATH.
+  const tailcatPath = path.join(contentDir, "tailcat", tailcatExecutableName(tailcatTarget));
+  yield* Effect.log(`[cli-archive] Building tailcat ${TAILCAT_VERSION}...`);
+  const { licensePath: tailcatLicense, noticesText: tailcatNotices } = yield* buildTailcat({
+    target: tailcatTarget,
+    outputPath: tailcatPath,
+    workDir: yield* fs.makeTempDirectoryScoped({ prefix: "weave-tailcat-" }),
+  });
+  const stagedLicense = path.join(path.dirname(tailcatPath), "LICENSE");
+  yield* fs.copyFile(tailcatLicense, stagedLicense);
+  if (input.platform === "mac") yield* fs.chmod(stagedLicense, 0o644);
+  yield* fs.writeFileString(
+    path.join(path.dirname(tailcatPath), "THIRD_PARTY_NOTICES"),
+    tailcatNotices,
+  );
   yield* stageRuntimeExternals({
     repoRoot,
     stageDir: contentDir,
@@ -683,6 +704,7 @@ const buildCliArchive = Effect.fn("buildCliArchive")(function* (input: {
     });
   } else if (input.platform === "win") {
     yield* signWindowsExecutable(executablePath);
+    yield* signWindowsExecutable(tailcatPath);
   }
   if (input.platform !== "win") {
     yield* fs.chmod(executablePath, 0o755);

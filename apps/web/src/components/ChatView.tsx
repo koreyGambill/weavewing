@@ -343,6 +343,7 @@ import { useDockedToolClearanceRef } from "./dockedToolClearance";
 import { ChatComposer, type ChatComposerHandle } from "./chat/ChatComposer";
 import { DraftHeroHeadline } from "./chat/DraftHeroHeadline";
 import { ComposerWhereLine } from "./chat/ComposerWhereLine";
+import type { ComposerLocationHandle } from "./chat/composerLocationActions";
 import { ExpandedImageDialogHost, openExpandedImagePreview } from "./chat/ExpandedImageDialog";
 import {
   BranchRestoreConfirmHost,
@@ -409,6 +410,7 @@ import {
 } from "./chat/ComposerRuntimeModeChange";
 import { useThreadWaiting } from "./waiting/useThreadWaiting";
 import { ComposerLocalControls } from "./chat/ComposerLocalControls";
+import { ComposerOverrideReceipts } from "./threadRecord/OverrideReceipts";
 import { waitingRefreshKey } from "./waiting/waitingStrip.logic";
 import { questionDismissalEntries } from "./questions/questionDismissals.logic";
 import { questionSurfaceIdsToClose } from "@weave/client-runtime/state/question-surfaces";
@@ -771,6 +773,7 @@ export default function ChatView(props: ChatViewProps) {
   const composerFilesRef = useRef<ComposerFileAttachment[]>([]);
   const composerTerminalContextsRef = useRef<TerminalContextDraft[]>([]);
   const branchToolbarRef = useRef<BranchToolbarHandle>(null);
+  const composerLocationRef = useRef<ComposerLocationHandle>(null);
   const citeAssistantText = (
     citation: AssistantCitation,
     sourceAnchor: AssistantCitationSourceAnchor,
@@ -3627,7 +3630,6 @@ export default function ChatView(props: ChatViewProps) {
     branch: activeThreadBranch,
     gitStatus: gitStatusQuery.data,
     agents: serverProjection?.subagents,
-    contextBreakdown: activeContextBreakdown,
   });
 
   const canAttachPreviewFile =
@@ -3823,13 +3825,21 @@ export default function ChatView(props: ChatViewProps) {
     !showComposerContextStrip && composerRowItems.some((item) => !item.hidden);
   const conversationColumn = (
     <div
-      className="flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden"
+      className={cn(
+        "flex min-h-0 min-w-0 flex-1 flex-col",
+        inlineSideChat ? "overflow-x-clip" : "overflow-x-hidden",
+      )}
       data-chat-column
       onMouseUp={preventMiddleClickPasteOutsideEditable}
     >
       {tiledWorkspace ? null : conversationHeader}
 
-      <div className="relative flex min-h-0 min-w-0 flex-1 [container-type:size]">
+      <div
+        className={cn(
+          "relative flex min-h-0 min-w-0 flex-1",
+          inlineSideChat ? "[container-type:inline-size]" : "[container-type:size]",
+        )}
+      >
         <ThreadFindCanvas
           findOptions={{
             skills: timelineSkills,
@@ -4195,12 +4205,11 @@ export default function ChatView(props: ChatViewProps) {
             inert={isRevertingCheckpoint && phase !== "running"}
             data-chat-composer-overlay="true"
             className={cn(
-              "docked-tool-clearance",
               inlineSideChat
-                ? "relative py-1"
+                ? "docked-tool-clearance relative py-1"
                 : isDraftHeroState
-                  ? "pointer-events-none absolute inset-0 z-20 flex items-center [@media(max-height:34rem)]:items-end"
-                  : "pointer-events-none absolute inset-x-0 bottom-0 z-20 pt-1.5 sm:pt-2",
+                  ? "docked-tool-composer-clearance pointer-events-none absolute inset-0 z-20 flex items-center [@media(max-height:34rem)]:items-end"
+                  : "docked-tool-composer-clearance pointer-events-none absolute inset-x-0 bottom-0 z-20 pt-1.5 sm:pt-2",
             )}
           >
             <div ref={draftHeroTransitionGroupRef} className="chat-composer-lane w-full">
@@ -4239,7 +4248,14 @@ export default function ChatView(props: ChatViewProps) {
                 >
                   <ChildThreadApprovals threadRef={activeThreadRef} titles={childApprovalTitles} />
                   {composerMounted && threadWaiting !== null && !composerRequestOpen ? (
-                    <ComposerLocalControls waiting={threadWaiting} />
+                    <ComposerOverrideReceipts threadRef={threadWaiting.threadRef} />
+                  ) : null}
+                  {composerMounted && isServerThread && activeThreadRef ? (
+                    <ComposerLocalControls
+                      threadRef={activeThreadRef}
+                      waiting={threadWaiting}
+                      stepAside={composerRequestOpen}
+                    />
                   ) : null}
                   <div className="relative">
                     <ComposerSurface.Shell contextRow={showComposerContextStrip}>
@@ -4303,6 +4319,17 @@ export default function ChatView(props: ChatViewProps) {
                                                   activeThread.environmentId,
                                                   activeThread.id,
                                                 )
+                                          }
+                                          locationThread={
+                                            embedded
+                                              ? null
+                                              : scopeThreadRef(
+                                                  activeThread.environmentId,
+                                                  activeThread.id,
+                                                )
+                                          }
+                                          location={
+                                            showComposerContextStrip ? composerLocationRef : null
                                           }
                                           fork={
                                             forkSource
@@ -4563,6 +4590,7 @@ export default function ChatView(props: ChatViewProps) {
                                 }
                                 where={
                                   <ComposerWhereLine
+                                    ref={composerLocationRef}
                                     environmentId={activeThread.environmentId}
                                     threadId={activeThread.id}
                                     projectId={activeThread.projectId}
@@ -4624,7 +4652,7 @@ export default function ChatView(props: ChatViewProps) {
               </div>
             </div>
             {showComposerRowAlone ? (
-              <div className="pointer-events-auto flex pl-(--workspace-gutter-start) pb-safe">
+              <div className="docked-tool-clearance pointer-events-auto flex pl-(--workspace-gutter-start) pb-safe">
                 <ComposerRow items={composerRowItems} />
               </div>
             ) : null}
@@ -4689,7 +4717,10 @@ export default function ChatView(props: ChatViewProps) {
   const content = (
     <div
       ref={setWorkspaceLayoutElement}
-      className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden bg-background"
+      className={cn(
+        "relative flex min-h-0 min-w-0 flex-1 bg-background",
+        inlineSideChat ? "overflow-x-clip" : "overflow-hidden",
+      )}
     >
       {embedded ? null : (
         <DeviceSetupDialogHost

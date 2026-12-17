@@ -1,0 +1,360 @@
+import { assert, describe, it } from "@effect/vitest";
+import {
+  type ArtifactAnswerContextRecord,
+  ChatAttachmentId,
+  type ChatReplayPriority,
+  type ComposerContextKind,
+  ComposerContextId,
+  EnvironmentId,
+  MessageId,
+  type OrchestrationV2TurnItem,
+  ProviderThreadId,
+  RunId,
+  THREAD_QUESTION_COMMENTS_ARTIFACT_ID,
+  THREAD_QUESTIONS_ARTIFACT_ID,
+  ThreadId,
+  TurnItemId,
+} from "@weave/contracts";
+import { historyCost } from "@weave/provider-core/server/handoffBudget";
+import { formatComposerContextReference } from "@weave/shared/composerContextReferences";
+import * as DateTime from "effect/DateTime";
+
+import { selectChatReplay } from "./chatReplaySelection.ts";
+
+const now = DateTime.makeUnsafe("2026-12-17T00:00:00Z");
+const threadId = ThreadId.make("thread:replay");
+const context = "Replayed chat header.";
+
+const base = (run: number, slot: number) => ({
+  id: TurnItemId.make(`item:${run}:${slot}`),
+  threadId,
+  runId: RunId.make(`run:${run}`),
+  nodeId: null,
+  providerThreadId: ProviderThreadId.make("provider-thread:source"),
+  providerTurnId: null,
+  nativeItemRef: null,
+  parentItemId: null,
+  ordinal: run * 10 + slot,
+  status: "completed" as const,
+  title: null,
+  startedAt: now,
+  completedAt: now,
+  updatedAt: now,
+});
+
+const user = (
+  run: number,
+  slot: number,
+  text: string,
+  extra: Partial<Extract<OrchestrationV2TurnItem, { type: "user_message" }>> = {},
+): OrchestrationV2TurnItem => ({
+  ...base(run, slot),
+  type: "user_message",
+  createdBy: "user",
+  creationSource: "web",
+  inputIntent: "turn_start",
+  messageId: MessageId.make(`message:${run}:${slot}`),
+  text,
+  attachments: [],
+  ...extra,
+});
+
+const assistant = (
+  run: number,
+  slot: number,
+  text: string,
+  extra: Partial<Extract<OrchestrationV2TurnItem, { type: "assistant_message" }>> = {},
+): OrchestrationV2TurnItem => ({
+  ...base(run, slot),
+  type: "assistant_message",
+  messageId: MessageId.make(`message:${run}:${slot}:answer`),
+  text,
+  streaming: false,
+  ...extra,
+});
+
+const command = (run: number, slot: number): OrchestrationV2TurnItem => ({
+  ...base(run, slot),
+  type: "command_execution",
+  input: "vp test",
+  output: "TOOL-OUTPUT",
+  exitCode: 0,
+});
+
+const runsThrough = (last: number) =>
+  Array.from({ length: last }, (_, index) => ({
+    id: RunId.make(`run:${index + 1}`),
+    ordinal: index + 1,
+  }));
+
+const reference = (kind: ComposerContextKind, contextId: string, label: string) =>
+  formatComposerContextReference({ kind, contextId: ComposerContextId.make(contextId), label });
+
+const questionRecord = (input: {
+  readonly contextId: string;
+  readonly artifactId: string;
+  readonly questionId: string;
+  readonly question: string;
+  readonly choice: string;
+  readonly note: string;
+}): ArtifactAnswerContextRecord => ({
+  ...input,
+  version: 1,
+  contextId: ComposerContextId.make(input.contextId),
+  label: input.questionId,
+  kind: "artifact-answer",
+  answerRevision: 0,
+  title: "Questions",
+  artifactVersion: 1,
+});
+
+// The user's card answer to Q1 as the composer sends it: a reference in the text and its record.
+const cardAnswer = (run: number, choice: string, note: string) =>
+  user(run, 1, reference("artifact-answer", "ctx_q1", "Q1"), {
+    context: {
+      version: 1,
+      records: [
+        questionRecord({
+          contextId: "ctx_q1",
+          artifactId: THREAD_QUESTIONS_ARTIFACT_ID,
+          questionId: "Q1",
+          question: "Approve the legacy cleanup?",
+          choice,
+          note,
+        }),
+      ],
+    },
+  });
+
+const select = (
+  items: ReadonlyArray<OrchestrationV2TurnItem>,
+  budgetTokens: number,
+  priority: ChatReplayPriority,
+  beforeRunOrdinal = 99,
+  fromRunOrdinal = 0,
+) =>
+  selectChatReplay({
+    items,
+    runs: runsThrough(98),
+    fromRunOrdinal,
+    beforeRunOrdinal,
+    receivingEnvironmentId: null,
+    context,
+    budgetTokens,
+    priority,
+  });
+
+const texts = (selection: ReturnType<typeof select>) =>
+  selection.messages.map((message) => `${message.role}: ${message.text}`);
+
+// Authorization early, then long assistant reports, then the user's latest correction.
+const crowdedConversation = [
+  user(1, 0, "Please clean up the legacy entries."),
+  assistant(1, 2, "Should I also remove the two legacy destinations?"),
+  user(2, 0, "AUTHORIZE: clear sync.* and remove both legacy destinations, keep current-export."),
+  cardAnswer(3, "Approve all cleanup", "No need to ask me again."),
+  assistant(4, 1, `REPORT-A ${"a".repeat(24_000)}`),
+  assistant(5, 1, `REPORT-B ${"b".repeat(24_000)}`),
+  user(6, 0, "CORRECTION: only ui.* was cleared; sync.* and both destinations remain."),
+  assistant(6, 1, "Understood, sync.* and the destinations are still there."),
+];
+
+describe("selectChatReplay", () => {
+  it("replays only whole user and assistant chat before the cutoff, in order and by speaker", () => {
+    const items = [
+      user(1, 0, "Rename the export."),
+      command(1, 1),
+      { ...base(1, 2), type: "reasoning", text: "HIDDEN-REASONING", streaming: false },
+      assistant(1, 3, "NARRATION", { phase: "commentary" }),
+      assistant(1, 4, "Renamed it."),
+      user(2, 0, "AGENT-SENT", {
+        origin: {
+          kind: "thread",
+          event: "message",
+          title: "Other",
+          threadId: ThreadId.make("thread:other"),
+          environmentId: EnvironmentId.make("env:local"),
+        },
+      }),
+      user(2, 1, "SERVER-SENT", { createdBy: "system", creationSource: "server" }),
+      user(2, 2, "/compact"),
+      assistant(2, 3, "PARTIAL", { streaming: true }),
+      user(3, 0, "ATTACHMENT-ONLY", {
+        attachments: [
+          {
+            type: "image",
+            id: ChatAttachmentId.make("att"),
+            name: "a.png",
+            mimeType: "image/png",
+            sizeBytes: 1,
+          },
+        ],
+        text: `ATTACHMENT-ONLY ${reference("image", "ctx_img", "A")}`,
+      }),
+      user(4, 0, "NEW-TURN-PROMPT"),
+    ] satisfies ReadonlyArray<OrchestrationV2TurnItem>;
+
+    const selection = select(items, 50_000, "user_first", 4);
+
+    assert.deepStrictEqual(texts(selection), [
+      "user: Rename the export.",
+      "assistant: Renamed it.",
+      'user: ATTACHMENT-ONLY [Image: A; ref=ctx_img]\n\n<weave_context version="1">\n<context kind="image" id="ctx_img" unavailable="true"/>\n</weave_context>',
+    ]);
+    assert.strictEqual(selection.excludedItems, 7);
+    assert.deepStrictEqual(selection.userMessages, { kept: 2, available: 2 });
+    assert.strictEqual(selection.runsRepresented, 2);
+  });
+
+  it("carries a card answer's prompt, choice and note, and marks a comment as not an answer", () => {
+    const comment = user(
+      2,
+      0,
+      `${reference("artifact-answer", "ctx_q2", "Q2")} How would locks work?`,
+      {
+        context: {
+          version: 1,
+          records: [
+            questionRecord({
+              contextId: "ctx_q2",
+              artifactId: THREAD_QUESTION_COMMENTS_ARTIFACT_ID,
+              questionId: "Q2",
+              question: "Add opt-in locks?",
+              choice: "",
+              note: "Maybe later.",
+            }),
+          ],
+        },
+      },
+    );
+
+    const [answer, discussion] = select(
+      [cardAnswer(1, "Approve all cleanup", "No need to ask me again."), comment],
+      50_000,
+      "chronological",
+    ).messages;
+
+    assert.include(answer!.text, "Approve the legacy cleanup?");
+    assert.include(answer!.text, "Approve all cleanup");
+    assert.include(answer!.text, "No need to ask me again.");
+    assert.include(discussion!.text, "comment on question Q2, not an answer");
+    assert.include(discussion!.text, "Maybe later.");
+  });
+
+  it("keeps the authorization when long reports crowd it out, unlike the newest stretch", () => {
+    const budget = 10_000;
+    const chronological = select(crowdedConversation, budget, "chronological");
+    const userFirst = select(crowdedConversation, budget, "user_first");
+
+    assert.isFalse(texts(chronological).some((text) => text.includes("AUTHORIZE")));
+    assert.deepStrictEqual(chronological.userMessages, { kept: 1, available: 4 });
+    assert.deepStrictEqual(userFirst.userMessages, { kept: 4, available: 4 });
+    assert.isTrue(texts(userFirst).some((text) => text.includes("AUTHORIZE")));
+    assert.isTrue(texts(userFirst).some((text) => text.includes("No need to ask me again.")));
+    assert.isTrue(texts(userFirst).at(-2)!.startsWith("user: CORRECTION"));
+    // A short correction after a report must not be dropped along with that report.
+    assert.isTrue(
+      texts(select(crowdedConversation, 4_000, "user_first")).some((text) =>
+        text.startsWith("user: CORRECTION"),
+      ),
+    );
+    for (const selection of [chronological, userFirst]) {
+      assert.strictEqual(selection.costTokens, historyCost(selection.messages, context));
+      assert.isAtMost(selection.costTokens, budget);
+      assert.deepStrictEqual(
+        selection.messages.map((message) => message.itemId),
+        crowdedConversation
+          .map((item) => item.id)
+          .filter((id) => selection.messages.some((message) => message.itemId === id)),
+      );
+    }
+  });
+
+  it("keeps a short reply only together with the question it answers", () => {
+    const longQuestion = `${"Context. ".repeat(4_000)}Should I delete production data?`;
+    const items = [
+      assistant(1, 1, longQuestion),
+      user(2, 0, "yes"),
+      assistant(2, 1, "Deleted."),
+      user(3, 0, "Thanks, now write up what changed in the release notes please."),
+    ];
+
+    const tight = select(items, 2_000, "user_first");
+    const roomy = select(items, 40_000, "user_first");
+
+    assert.isFalse(texts(tight).includes("user: yes"));
+    assert.deepStrictEqual(
+      tight.omitted.map((entry) => entry.reason),
+      ["too_long", "too_long"],
+    );
+    assert.deepStrictEqual(texts(roomy).slice(0, 2), [`assistant: ${longQuestion}`, "user: yes"]);
+  });
+
+  it("replays nothing when off and represents more turns as the budget grows", () => {
+    const rows = [0, 2_000, 4_000, 10_000, 40_000].map((budget) => {
+      const chronological = select(crowdedConversation, budget, "chronological");
+      const userFirst = select(crowdedConversation, budget, "user_first");
+      return [budget, chronological.runsRepresented, userFirst.runsRepresented];
+    });
+
+    assert.deepStrictEqual(rows, [
+      [0, 0, 0],
+      [2_000, 1, 4],
+      [4_000, 1, 4],
+      [10_000, 2, 5],
+      [40_000, 6, 6],
+    ]);
+    const off = select(crowdedConversation, 0, "user_first");
+    assert.strictEqual(off.costTokens, 0);
+    assert.strictEqual(off.omitted.length, crowdedConversation.length);
+    assert.deepStrictEqual(
+      select(crowdedConversation, 10_000, "user_first"),
+      select(crowdedConversation, 10_000, "user_first"),
+    );
+  });
+});
+
+it("excludes forwarded messages without origin and partial replies", () => {
+  const senderThreadId = ThreadId.make("thread:sender");
+  const items = [
+    user(1, 0, "Forwarded", { senderThreadId }),
+    user(2, 0, "Linked", {
+      linkedSender: {
+        environmentId: EnvironmentId.make("remote"),
+        threadId: senderThreadId,
+        title: "Sender",
+      },
+    }),
+    assistant(2, 1, "Unfinished", { phase: "partial_answer" }),
+    user(3, 0, "My correction"),
+  ];
+  assert.deepStrictEqual(texts(select(items, 2_000, "user_first")), ["user: My correction"]);
+});
+
+it("replays only assistant replies that completed", () => {
+  const items = [
+    user(1, 0, "Ship the fix."),
+    assistant(1, 1, "INTERRUPTED", { status: "interrupted" }),
+    assistant(1, 2, "FAILED", { status: "failed" }),
+    assistant(1, 3, "CANCELLED", { status: "cancelled" }),
+    assistant(1, 4, "RUNNING", { status: "running" }),
+    assistant(1, 5, "Shipped."),
+  ];
+  assert.deepStrictEqual(texts(select(items, 2_000, "chronological")), [
+    "user: Ship the fix.",
+    "assistant: Shipped.",
+  ]);
+});
+
+it("leaves out chat before the conversation's boundary, imported chat included", () => {
+  const imported = { ...user(0, 0, "IMPORTED"), runId: null };
+  const items = [imported, user(1, 0, "BEFORE-CLEAR"), user(3, 0, "After the clear.")];
+  assert.deepStrictEqual(texts(select(items, 2_000, "chronological", 99, 3)), [
+    "user: After the clear.",
+  ]);
+  assert.deepStrictEqual(texts(select(items, 2_000, "chronological")), [
+    "user: IMPORTED",
+    "user: BEFORE-CLEAR",
+    "user: After the clear.",
+  ]);
+});

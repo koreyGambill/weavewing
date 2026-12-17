@@ -59,7 +59,10 @@ const reachOutdatedHost = Effect.fn("clientRuntime.connection.reachOutdatedHost"
 
 // The normal session cannot read config from a host behind the protocol gate.
 export const describeOutdatedHost = (environmentId: EnvironmentId) =>
-  reachOutdatedHost(environmentId).pipe(Effect.map(({ descriptor }) => descriptor));
+  reachOutdatedHost(environmentId).pipe(
+    Effect.map(({ descriptor }) => descriptor),
+    Effect.scoped,
+  );
 
 /**
  * The normal session refuses to open against such a host, so this opens a bare
@@ -224,6 +227,8 @@ export const updateOutdatedHost = Effect.fn("clientRuntime.connection.updateOutd
     yield* switchBackOn;
     return { ...result, targetVersion: resumed.value.serverVersion };
   },
+  // A tailcat route's forward stays open for the whole update.
+  Effect.scoped,
 );
 
 function isCompatibleDescriptor(descriptor: ExecutionEnvironmentDescriptor): boolean {

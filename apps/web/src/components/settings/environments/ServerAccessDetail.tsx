@@ -215,6 +215,7 @@ function WaitingLinks({ server }: { readonly server: ReachServer }) {
   return (
     <div className="-mx-3 rounded-lg border border-border/60 sm:-mx-4">
       <PairingClientsList
+        tailcatAddress={server.environment.serverConfig?.tailcat?.address}
         servedByEnvironment={server.environment.entry.target._tag === "PrimaryConnectionTarget"}
         endpointUrl={null}
         endpoints={endpoints}

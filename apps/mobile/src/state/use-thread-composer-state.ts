@@ -153,6 +153,7 @@ import { dispatchingQueuedMessageIdAtom, useThreadOutboxMessages } from "./use-t
 import { threadEnvironment } from "./threads";
 import { useAtomCommand } from "./use-atom-command";
 import { useThreadQuestionsWorkspace } from "./thread-questions";
+import { settleComposerQuestionAnswers } from "../features/threads/questions/questionComposer";
 import { questionDraft } from "../features/threads/questions/questionDrafts";
 import {
   saveDiscussedNotes,
@@ -707,6 +708,17 @@ export function useThreadComposerState(input: {
 
     const threadKey = scopedThreadKey(selectedThreadShell.environmentId, selectedThreadShell.id);
     if (appAtomRegistry.get(threadSubmissionAtom(threadKey))?.kind === "rewind") return null;
+    // Answer chips carry what their cards saved, so an edit still saving or refused never sends stale.
+    if (questionThreadRef !== null) {
+      const refusal = await settleComposerQuestionAnswers(
+        questionThreadRef,
+        questionWorkspace ?? null,
+      );
+      if (refusal !== null) {
+        Dialog.alert("Your message did not send", refusal);
+        return null;
+      }
+    }
     // Before the snapshot, so nothing typed while the save runs is left out of it.
     const savedNotes = await saveDiscussedDrafts(getComposerDraftSnapshot(threadKey).context);
     const draft = getComposerDraftSnapshot(threadKey);

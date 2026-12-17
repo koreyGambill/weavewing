@@ -18,8 +18,10 @@ import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
+import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -48,7 +50,7 @@ const subscribe = Effect.gen(function* () {
   const service = yield* Service.NotificationService;
   const events = yield* Queue.unbounded<NotificationStreamEvent>();
   yield* Stream.runForEach(service.subscribe(), (event) => Queue.offer(events, event)).pipe(
-    Effect.forkScoped,
+    Effect.forkScoped({ startImmediately: true }),
   );
   return events;
 });
@@ -2098,5 +2100,123 @@ it.effect("keeps a Post-to-feeds grant to its feeds and hourly rate and marks it
       feedGrant: { ...grant, key: "session-alex" },
     });
     yield* service.postChannel({ name: "shared-work", title: "Owner again" }, owner);
+  }).pipe(Effect.provide(testLayer)),
+);
+
+it.effect("keeps override alerts pending until explicitly acknowledged", () =>
+  Effect.gen(function* () {
+    const service = yield* Service.NotificationService;
+    const sql = yield* SqlClient.SqlClient;
+    const id = NotificationId.make("override-change:test");
+    const later = NotificationId.make("override-change:later");
+    const now = "2026-12-17T12:00:00.000Z";
+    const insert = (id: NotificationId) => sql`INSERT INTO notifications
+      (id, created_at, updated_at, severity, title, source_json, dedupe_key)
+      VALUES (${id}, ${now}, ${now}, 'warning', 'Agent changed an override',
+        '{"kind":"agent","threadId":"issuer"}', ${id})`;
+    yield* insert(id);
+    assert.strictEqual((yield* service.markAllRead()).count, 0);
+    yield* service.update({ ids: [id], action: { type: "read" } });
+    yield* service.update({ ids: [id], action: { type: "dismiss" } });
+
+    const events = yield* subscribe;
+    const pending = yield* Queue.take(events);
+    assert.strictEqual(pending.unreadCount, 1);
+    assert.strictEqual(pending.items[0]?.dismissedAt, null);
+    assert.deepStrictEqual((yield* service.pageChannelByName("Alerts", {})).posts, []);
+    const [alerts] = yield* service.listChannels();
+    assert.strictEqual(alerts?.pendingOverrideCount, 1);
+
+    yield* service.update({ ids: [id], action: { type: "acknowledge" } });
+    assert.strictEqual((yield* Queue.take(events)).unreadCount, 0);
+
+    const secondEvents = yield* subscribe;
+    assert.strictEqual((yield* Queue.take(secondEvents)).unreadCount, 0);
+    const inserted = yield* Deferred.make<void>();
+    const release = yield* Deferred.make<void>();
+    const commit = yield* service
+      .commitOverrideWrite(
+        sql.withTransaction(
+          insert(later).pipe(
+            Effect.andThen(Deferred.succeed(inserted, undefined)),
+            Effect.andThen(Deferred.await(release)),
+          ),
+        ),
+        () => later,
+      )
+      .pipe(Effect.forkScoped);
+    yield* Deferred.await(inserted);
+    const joiningEvents = yield* subscribe;
+    yield* Deferred.succeed(release, undefined);
+    yield* Fiber.join(commit);
+    const joined = yield* Queue.take(joiningEvents);
+    assert.deepInclude(joined, { type: "snapshot", unreadCount: 1 });
+    assert.deepStrictEqual(
+      joined.items.map((item) => item.id),
+      [later],
+    );
+    const raised = yield* Queue.take(events);
+    assert.deepInclude(raised, { type: "upsert", unreadCount: 1 });
+    assert.deepStrictEqual(
+      raised.items.map((item) => item.id),
+      [later],
+    );
+    assert.deepStrictEqual(yield* Queue.take(secondEvents), raised);
+    yield* service.dispatchChannel(
+      {
+        type: "channel.set-settings",
+        channelId: alerts!.id,
+        settings: {
+          unreadDot: "muted",
+          notify: "never",
+          historyDays: 90,
+          raiseBell: false,
+          mustAcknowledge: false,
+        },
+      },
+      { kind: "user", id: "owner" },
+    );
+    const muted = yield* Queue.take(events);
+    assert.deepStrictEqual(yield* Queue.take(secondEvents), muted);
+    assert.deepStrictEqual(yield* Queue.take(joiningEvents), muted);
+    const page = yield* service.pageChannel({ channelId: alerts!.id, notificationId: later });
+    const [post] = page.posts;
+    assert.strictEqual(post?.alert?.requiresAcknowledgment, true);
+    yield* service.dispatchChannel(
+      {
+        type: "channel.post-action",
+        channelId: alerts!.id,
+        postId: post!.id,
+        action: { type: "acknowledge" },
+      },
+      { kind: "user", id: "owner" },
+    );
+    const acknowledged = yield* Queue.take(events);
+    assert.deepInclude(acknowledged, { type: "upsert", unreadCount: 0 });
+    assert.strictEqual(acknowledged.items[0]?.id, later);
+    assert.isNotNull(acknowledged.items[0]?.readAt);
+    assert.deepStrictEqual(yield* Queue.take(secondEvents), acknowledged);
+    assert.deepStrictEqual(yield* Queue.take(joiningEvents), acknowledged);
+    assert.strictEqual(yield* Queue.size(events), 0);
+    assert.strictEqual(yield* Queue.size(secondEvents), 0);
+
+    yield* sql`WITH RECURSIVE backlog(n) AS (
+      SELECT 1 UNION ALL SELECT n + 1 FROM backlog WHERE n < 201
+    )
+    INSERT INTO notifications (id, created_at, updated_at, severity, title, source_json, dedupe_key)
+    SELECT 'override-change:backlog-' || n, ${now}, ${now}, 'warning', 'Agent changed an override',
+      '{"kind":"agent","threadId":"issuer"}', 'override-change:backlog-' || n FROM backlog`;
+    const context = yield* Layer.build(Layer.fresh(Service.layer));
+    const restarted = Context.get(context, Service.NotificationService);
+    const snapshot = yield* Stream.runHead(restarted.subscribe());
+    assert.strictEqual(Option.getOrUndefined(snapshot)?.unreadCount, 201);
+    assert.lengthOf(Option.getOrUndefined(snapshot)?.items ?? [], 200);
+    assert.strictEqual((yield* restarted.markAllRead()).count, 0);
+    const older = yield* restarted.pageChannel({
+      channelId: alerts!.id,
+      notificationId: NotificationId.make("override-change:backlog-1"),
+      unacknowledged: true,
+    });
+    assert.lengthOf(older.posts, 1);
   }).pipe(Effect.provide(testLayer)),
 );

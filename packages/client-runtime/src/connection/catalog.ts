@@ -1,4 +1,4 @@
-import { DesktopSshEnvironmentTargetSchema, EnvironmentId } from "@weave/contracts";
+import { DesktopSshEnvironmentTargetSchema, EnvironmentId, TailcatAddress } from "@weave/contracts";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
@@ -6,6 +6,7 @@ import {
   BearerConnectionTarget,
   PrimaryConnectionTarget,
   SshConnectionTarget,
+  TailcatConnectionTarget,
   type ConnectionTarget,
 } from "./model.ts";
 
@@ -38,7 +39,22 @@ export class SshConnectionProfile extends Schema.TaggedClass<SshConnectionProfil
   },
 ) {}
 
-export const ConnectionProfile = Schema.Union([BearerConnectionProfile, SshConnectionProfile]);
+export class TailcatConnectionProfile extends Schema.TaggedClass<TailcatConnectionProfile>()(
+  "TailcatConnectionProfile",
+  {
+    ...ConnectionProfileBase,
+    /** A bearer secret: whoever holds it reaches the environment's port. Never log or show it. */
+    address: TailcatAddress,
+    /** Learned from the server's config; borrows the credential of the route it was learned over. */
+    learned: Schema.optionalKey(Schema.Literal(true)),
+  },
+) {}
+
+export const ConnectionProfile = Schema.Union([
+  BearerConnectionProfile,
+  SshConnectionProfile,
+  TailcatConnectionProfile,
+]);
 export type ConnectionProfile = typeof ConnectionProfile.Type;
 
 export interface ConnectionRoute {
@@ -91,9 +107,20 @@ export class SshConnectionRegistration extends Schema.TaggedClass<SshConnectionR
   },
 ) {}
 
+export class TailcatConnectionRegistration extends Schema.TaggedClass<TailcatConnectionRegistration>()(
+  "TailcatConnectionRegistration",
+  {
+    target: TailcatConnectionTarget,
+    profile: TailcatConnectionProfile,
+    /** The token from pairing over tailcat. */
+    credential: BearerConnectionCredential,
+  },
+) {}
+
 export const ConnectionRegistration = Schema.Union([
   BearerConnectionRegistration,
   SshConnectionRegistration,
+  TailcatConnectionRegistration,
 ]);
 export type ConnectionRegistration = typeof ConnectionRegistration.Type;
 
@@ -121,6 +148,7 @@ export function connectionRegistrationCatalogEntry(
       };
     case "BearerConnectionRegistration":
     case "SshConnectionRegistration":
+    case "TailcatConnectionRegistration":
       return {
         target: registration.target,
         profile: Option.some(registration.profile),

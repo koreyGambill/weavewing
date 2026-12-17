@@ -77,10 +77,17 @@ A replaced question links to its replacement with **Replaced by Qn**, and the
 newer question links back with **Replaces Qn**.
 
 Questions also show under **Questions** above the composer, where
-**Answer all drafted** queues every draft. **Open panel** opens **Collaboration**
-beside the chat. The hourglass on the right opens the same tool.
-Its three tabs show **Questions**, **Answers** to read and **Tasks**. Rows with a timestamp show how many messages you sent in that thread
-since the question, task or answer appeared. **This turn** means you have not sent
+**Answer all drafted** queues every draft. The hourglass under the composer opens
+a quick look above your draft, with the same tabs as the panel. Open flags add a
+small dot to the hourglass rather than to its number, and a thread with nothing
+else waiting opens on **Flagged**. **Open in panel** opens the selected tab in
+**Collaboration** beside the chat. You can also open Collaboration with the
+hourglass on the right. The panel has **Questions**, **Answers**, **Tasks**
+and **Flagged** tabs. In the quick look, select **History** beside the tabs to
+include earlier items without changing the counts. On **Flagged**, expand
+**Received and dismissed** instead.
+Rows with a timestamp show how many messages you sent in that thread
+since the item appeared. **This turn** means you have not sent
 another message since then. The count stops at **99+ turns ago**. Questions whose thread has
 stopped come first and read **Blocks thread**, and questions you set aside fold
 under **Set aside**. The thread filter shows **This thread** when Collaboration opens,
@@ -92,9 +99,19 @@ queues every drafted answer of the chosen thread, or of the thread on screen.
 **Refresh questions** adds a request to your message box asking the agent to
 withdraw questions that no longer matter and replace outdated ones; it is sent
 only when you send your message. The Collaboration badge counts questions and tasks
-in every thread, not answers; hover it to see each kind. Standing instructions
-and decisions, including ones an agent proposes, live in the thread's
-**Context → Instructions** and add nothing to the badge. It turns amber while a question blocks its thread.
+in every thread, not answers; hover it to see each kind. Overrides, older
+permanent guidance and what an agent proposes live in the thread's
+**Context → Overrides** and add nothing to the badge. It turns amber while a question blocks its thread.
+
+In **Flagged**, an agent can point out a passage worth keeping, such as a reply
+ready to forward. Open the flag to read or copy the passage. **Got it** records
+that you received it without sending a message or starting a turn. **Dismiss**
+sets it aside. Both actions keep the passage in **Received and dismissed** on
+the web or in **History** on mobile. Only **Save to Marks** adds a personal
+bookmark. Flags stay out of the task count. When a passage the agent wrote
+never reached the thread, for example because its turn was stopped, the flag
+shows the copy saved when it was flagged. You can copy it and choose **Got it**,
+but it has no place in the thread to open or save to Marks.
 
 An idle thread with questions waiting reads **Needs Decision** in the thread
 list.
@@ -126,11 +143,30 @@ On a narrow phone you may see just the icons and counts.
 your draft answer or discussion in the composer. **Answers** lists replies ready to
 read. **Tasks** lists checklist items assigned to you. Marking one **Done** starts
 no turn. Proposed instructions and decisions wait under **Proposed** in the
-thread's **Context → Instructions** instead. On mobile, open the thread's menu,
-choose **Thread details**, then **Instructions**. It lists what is **In force**,
-with **Edit** and **Withdraw**, then **Proposed** items to confirm, edit, discard
-or reject, and **Show history** for ones replaced, withdrawn, discarded or expired.
+thread's **Context → Overrides** instead. On mobile, open the thread's menu,
+choose **Thread details**, then **Overrides**. **Add override** there works as
+on desktop, including **Send to affected threads immediately**, with a week, a month or
+three months as its end. It lists
+the thread's **Overrides**, each with **End now**, then any **Permanent guidance** from before
+overrides with **Edit** and **Withdraw**, then **Proposed** items to confirm,
+edit, discard or reject, and **Show history** for ones replaced, withdrawn,
+discarded or expired; an override ended early shows there as withdrawn.
 Neither the composer row nor **Waiting on you** counts them.
+
+When an agent applies, changes or ends an override, the bell shows one pending
+alert for that change. Only the issuing thread shows the **Overrides** block
+above the composer. If a lead changes a worker’s override, look in the lead’s
+thread to compare the old and new values and see the reason, scope and end time.
+
+Choose **Acknowledge** in that thread or in **Feed → Alerts**. Acknowledging
+once clears both notices across your devices. Opening the alert or marking
+everything read leaves it pending. Acknowledgment does not change whether
+the override is in effect. Each later change has its own alert.
+
+**History** keeps the changes, including those you acknowledged. **Undo**
+reverses a change in the thread that holds the override. It can restore an
+override that an agent ended early. If someone has since changed the override
+or its end date has passed, the block explains why Undo is unavailable.
 
 **Marks** lists personal to-dos you flagged in the conversation. Select one to jump
 to its passage, mark it **Done**, or choose **Snooze** to hide it until a time you

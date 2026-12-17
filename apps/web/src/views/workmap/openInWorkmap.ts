@@ -32,11 +32,6 @@ export function threadSection(ref: ScopedThreadRef): ViewSectionId {
   return `${THREAD_SECTION}${scopedThreadKey(ref)}`;
 }
 
-/** Opens the Workmap beside the current page, scrolled to an initiative's row. */
-export function openInitiativeInWorkmap(environmentId: EnvironmentId, initiativeId: GroupId) {
-  showWorkmap(initiativeSection(environmentId, initiativeId));
-}
-
 /** Opens the Workmap beside the current page with one thread selected and scrolled into view. */
 export function openThreadInWorkmap(ref: ScopedThreadRef) {
   showWorkmap(threadSection(ref));

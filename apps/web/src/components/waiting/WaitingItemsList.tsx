@@ -92,7 +92,7 @@ export function WaitingItemsList({
       aria-label={label}
       tabIndex={-1}
       ref={focusOnOpen}
-      className="@container max-h-[min(18rem,40vh)] space-y-1.5 overflow-y-auto rounded-md outline-none"
+      className="@container space-y-1.5 rounded-md outline-none"
     >
       {groups.map((group) => (
         <section key={group.kind} aria-label={WAITING_KIND_HEADING[group.kind]}>

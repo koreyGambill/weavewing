@@ -1,4 +1,9 @@
-import { NotificationId, ThreadId, type Notification } from "@weave/contracts";
+import {
+  OVERRIDE_NOTIFICATION_PREFIX,
+  NotificationId,
+  ThreadId,
+  type Notification,
+} from "@weave/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -73,6 +78,19 @@ describe("notification inbox", () => {
     );
     expect(counts).toMatchObject({ unreadCount: 0, maxUnreadSeverity: null });
     expect(counts.items).toHaveLength(3);
+  });
+
+  it("bounds saved override alerts while keeping the exact server unread count", () => {
+    const items = Array.from({ length: 501 }, (_, index) =>
+      item(`${OVERRIDE_NOTIFICATION_PREFIX}${index}`),
+    );
+    const inbox = applyNotificationEvent(
+      EMPTY_NOTIFICATION_INBOX,
+      { type: "upsert", items, unreadCount: 900, maxUnreadSeverity: "warning" },
+      NOW,
+    );
+    expect(inbox.items).toHaveLength(500);
+    expect(inbox.unreadCount).toBe(900);
   });
 
   it("files items under the tab their state names, ending snoozes by the clock", () => {

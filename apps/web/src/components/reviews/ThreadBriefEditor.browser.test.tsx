@@ -9,16 +9,22 @@ import { render } from "../../../test/render";
 import { useToolSidebarStore } from "../../toolSidebarStore";
 import { ComposerContextRing } from "../chat/ComposerContextRing";
 import { ThreadBriefEditor } from "./ThreadBriefEditor";
+import { QuickLookStack } from "../../../test/quickLookOutlet";
 
 const state = vi.hoisted(() => ({
   workspace: null as ThreadWorkspace | null,
   writable: true,
   update: vi.fn(),
+  workspaceGet: vi.fn(() => "workspace"),
 }));
 
 vi.mock(import("../../state/query"), async (original) => ({
   ...(await original()),
-  useEnvironmentQuery: (() => ({ data: state.workspace, error: null, refresh: () => {} })) as never,
+  useEnvironmentQuery: ((query: unknown) => ({
+    data: query === "workspace" ? state.workspace : null,
+    error: null,
+    refresh: () => {},
+  })) as never,
 }));
 vi.mock(import("../../state/session"), async (original) => ({
   ...(await original()),
@@ -29,7 +35,7 @@ vi.mock(import("../../state/threadWorkspace"), async () => {
   const allowed = Atom.make(true);
   const denied = Atom.make(false);
   return {
-    threadWorkspaceGet: (() => null) as never,
+    threadWorkspaceGet: state.workspaceGet as never,
     threadBriefUpdate: { permissionAtom: () => (state.writable ? allowed : denied) } as never,
   };
 });
@@ -54,6 +60,7 @@ const brief: ThreadBrief = {
 const setup = (writable: boolean) => {
   state.writable = writable;
   state.update.mockReset();
+  state.workspaceGet.mockClear();
   state.workspace = {
     threadId: threadRef.threadId,
     revision: 1,
@@ -100,6 +107,10 @@ it("keeps both texts on conflict and saves against the reviewed revision", async
 it("keeps a read-only brief visible without write controls", async () => {
   setup(false);
   await using screen = await render(<ThreadBriefEditor threadRef={threadRef} />);
+  expect(state.workspaceGet).toHaveBeenCalledWith({
+    environmentId: threadRef.environmentId,
+    input: { threadId: threadRef.threadId, includeBriefSource: true, briefOnly: true },
+  });
   await expect
     .element(screen.getByRole("textbox", { name: "Thread brief" }))
     .toHaveAttribute("readonly");
@@ -135,19 +146,23 @@ it("opens the brief from the context popup", async () => {
     maxTokens: 100,
     updatedAt: brief.updatedAt,
   });
+  // The meter opens its quick look above the draft, which a chat provides.
   await using screen = await render(
-    <ComposerContextRing
-      threadRef={threadRef}
-      usage={usage}
-      cost={null}
-      compactDisabledReason={null}
-      providerInstanceId={null}
-      settings={DEFAULT_UNIFIED_SETTINGS}
-      onCompact={() => {}}
-    />,
+    <QuickLookStack threadRef={threadRef}>
+      <ComposerContextRing
+        threadRef={threadRef}
+        usage={usage}
+        cost={null}
+        compactDisabledReason={null}
+        providerInstanceId={null}
+        settings={DEFAULT_UNIFIED_SETTINGS}
+        onCompact={() => {}}
+      />
+    </QuickLookStack>,
   );
   await userEvent.click(screen.getByRole("button", { name: /^Context:/ }));
   await userEvent.click(page.getByRole("tab", { name: "Handoff" }));
+  await expect.element(page.getByLabelText("Replay chat after compaction")).toBeVisible();
   await userEvent.click(page.getByRole("button", { name: "Open thread brief" }));
   expect(useToolSidebarStore.getState().revealSection).toBe("details:brief");
 });

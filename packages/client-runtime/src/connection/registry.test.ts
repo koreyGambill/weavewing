@@ -31,6 +31,7 @@ import {
   PrimaryConnectionRegistration,
   SshConnectionProfile,
   SshConnectionRegistration,
+  TailcatConnectionProfile,
   type ConnectionCredential,
   type ConnectionProfile,
 } from "./catalog.ts";
@@ -45,6 +46,7 @@ import {
   BearerConnectionTarget,
   PrimaryConnectionTarget,
   SshConnectionTarget,
+  TailcatConnectionTarget,
   type ConnectionTarget,
   type PreparedConnection,
   type SupervisorConnectionState,
@@ -426,6 +428,13 @@ const makeHarness = Effect.fn("TestEnvironmentRegistry.makeHarness")(function* (
         Layer.succeed(ConnectionProfileStore.ConnectionProfileStore, profileStore),
         Layer.succeed(ConnectionCredentialStore.ConnectionCredentialStore, credentialStore),
         Layer.succeed(ClientCapabilities.SshEnvironmentGateway, sshGateway),
+        Layer.succeed(
+          ClientCapabilities.TailcatForwarder,
+          ClientCapabilities.TailcatForwarder.of({
+            available: true,
+            forward: () => Effect.die("unused"),
+          }),
+        ),
         Layer.succeed(Connectivity.Connectivity, connectivity),
         Layer.succeed(
           ConnectionWakeups.ConnectionWakeups,
@@ -1910,6 +1919,35 @@ describe("EnvironmentRegistry routes", () => {
         expect(entries.get(LAN_TARGET.environmentId)?.alternateRoutes?.[0]?.target).toEqual(
           REMOTE_TARGET,
         );
+      }).pipe(Effect.provide(harness.layer), Effect.scoped);
+    }),
+  );
+
+  it.effect("loads a saved tailcat route with its profile", () =>
+    Effect.gen(function* () {
+      const tailcatTarget = new TailcatConnectionTarget({
+        environmentId: LAN_TARGET.environmentId,
+        label: LAN_TARGET.label,
+        connectionId: `tailcat:${LAN_TARGET.environmentId}`,
+      });
+      const tailcatProfile = new TailcatConnectionProfile({
+        connectionId: tailcatTarget.connectionId,
+        environmentId: tailcatTarget.environmentId,
+        label: tailcatTarget.label,
+        address: "tcSavedAddress",
+      });
+      const harness = yield* makeHarness(
+        [tailcatTarget],
+        [tailcatProfile],
+        [[tailcatTarget.connectionId, BEARER_CREDENTIAL]],
+      );
+      yield* Effect.gen(function* () {
+        const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+        const entry = (yield* SubscriptionRef.get(registry.entries)).get(
+          tailcatTarget.environmentId,
+        );
+        expect(entry?.target).toEqual(tailcatTarget);
+        expect(entry?.profile).toEqual(Option.some(tailcatProfile));
       }).pipe(Effect.provide(harness.layer), Effect.scoped);
     }),
   );

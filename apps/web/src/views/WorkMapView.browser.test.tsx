@@ -494,7 +494,13 @@ it("holds Initiative and optional Bitwing as Work tabs, with no rail buttons of 
     const list = tabs.element().getBoundingClientRect();
     expect(tabs.element().scrollWidth).toBeLessThanOrEqual(tabs.element().clientWidth);
     for (const name of names) {
-      const box = tab(name).element().getBoundingClientRect();
+      const target = tab(name).element();
+      const box = target.getBoundingClientRect();
+      expect(getComputedStyle(target).getPropertyValue("-webkit-app-region")).toBe("no-drag");
+      for (const y of [box.top + 2, box.top + box.height / 2, box.bottom - 2]) {
+        const hit = document.elementFromPoint(box.left + box.width / 2, y);
+        expect(target.contains(hit), name).toBe(true);
+      }
       expect(box.left).toBeGreaterThanOrEqual(list.left - 0.5);
       expect(box.right).toBeLessThanOrEqual(list.right + 0.5);
       const label = document.createRange();

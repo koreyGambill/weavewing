@@ -52,9 +52,30 @@ export const defaultConcurrency = (cores: number, availableBytes: number) =>
 
 export type Outcome = "pass" | "FAIL" | "TIMEOUT";
 
+// Keeps the end of a step's output, the part that shows where it stalled, so a
+// noisy step killed at its timeout cannot exhaust memory.
+export const makeOutputTail = (limit = 64 * 1024) => {
+  let text = "";
+  let dropped = 0;
+  return {
+    append: (chunk: string) => {
+      text += chunk;
+      if (text.length > limit) {
+        dropped += text.length - limit;
+        text = text.slice(-limit);
+      }
+    },
+    read: () => (dropped > 0 ? `[${dropped} earlier characters dropped]\n${text}` : text),
+  };
+};
+export type OutputTail = ReturnType<typeof makeOutputTail>;
+
 export interface Step<R> {
   readonly name: string;
-  readonly run: Effect.Effect<{ readonly ok: boolean; readonly output: string }, never, R>;
+  // Writes its output to the tail as it runs, which is printed if the timeout kills it.
+  readonly run: (
+    tail: OutputTail,
+  ) => Effect.Effect<{ readonly ok: boolean; readonly output: string }, never, R>;
   // Budget slots the step holds: one per worker it runs in parallel.
   readonly weight?: number;
   // Vitest runs started together race to rebuild node_modules/.vitest-cache (ENOTEMPTY).
@@ -77,7 +98,11 @@ export const runSteps = Effect.fn("checkChanged.runSteps")(function* <R>(
     (step) => {
       const timed = Effect.gen(function* () {
         const started = yield* Clock.currentTimeMillis;
-        const result = yield* Effect.timeoutOption(step.run, `${options.timeoutSeconds} seconds`);
+        const tail = makeOutputTail();
+        const result = yield* Effect.timeoutOption(
+          step.run(tail),
+          `${options.timeoutSeconds} seconds`,
+        );
         const seconds = ((yield* Clock.currentTimeMillis) - started) / 1000;
         const outcome: Outcome = Option.match(result, {
           onNone: () => "TIMEOUT",
@@ -88,7 +113,10 @@ export const runSteps = Effect.fn("checkChanged.runSteps")(function* <R>(
             ? `killed after ${options.timeoutSeconds}s`
             : `${seconds.toFixed(1)}s`;
         yield* Console.log(`\n> vp ${step.name}  ${outcome}  ${time}`);
-        const output = Option.getOrUndefined(result)?.output.trimEnd();
+        const output = Option.match(result, {
+          onNone: () => tail.read(),
+          onSome: (finished) => finished.output,
+        })?.trimEnd();
         if (output) yield* Console.log(output);
         return { name: step.name, outcome, time };
       });
@@ -508,7 +536,7 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
 
   // Output is piped, so keep the colors a terminal would get.
   const env = process.stdout.isTTY ? { FORCE_COLOR: "1" } : {};
-  const vp = (args: ReadonlyArray<string>, cwd = root) =>
+  const vp = (args: ReadonlyArray<string>, cwd: string, tail: OutputTail) =>
     Effect.scoped(
       Effect.gen(function* () {
         const [command, commandArgs] = vitePlusCommand(args, platform);
@@ -520,11 +548,20 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
             forceKillAfter: "5 seconds",
           }),
         );
-        const [output, exitCode] = yield* Effect.all(
-          [Stream.mkString(Stream.decodeText(handle.all)), handle.exitCode],
+        const chunks: Array<string> = [];
+        const [, exitCode] = yield* Effect.all(
+          [
+            Stream.runForEach(Stream.decodeText(handle.all), (text) =>
+              Effect.sync(() => {
+                chunks.push(text);
+                tail.append(text);
+              }),
+            ),
+            handle.exitCode,
+          ],
           { concurrency: 2 },
         );
-        return { ok: exitCode === 0, output };
+        return { ok: exitCode === 0, output: chunks.join("") };
       }),
     ).pipe(Effect.catch((error) => Effect.succeed({ ok: false, output: error.message })));
 
@@ -536,8 +573,8 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
     onSome: (log) => path.join(path.dirname(log), "check-changed-typecheck.log"),
     onNone: () => inRoot("node_modules/.cache/check-changed-typecheck.log"),
   });
-  const runTypecheck = (args: ReadonlyArray<string>) =>
-    vp(args).pipe(
+  const runTypecheck = (args: ReadonlyArray<string>) => (tail: OutputTail) =>
+    vp(args, root, tail).pipe(
       Effect.flatMap(({ ok, output }) => {
         const { display, suggestions, errors } = summarizeTypecheck(output);
         const notes: Array<string> = [];
@@ -566,39 +603,40 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   // Resolve without the lockfile in a temp copy to preserve the working tree and lockfile.
   // Copy mobile modules too: they are file: dependencies, not workspace packages.
   // Cached registry metadata limits this to patches stranded by local changes, not registry drift.
-  const checkPatches = Effect.scoped(
-    Effect.gen(function* () {
-      const temp = yield* fs.makeTempDirectoryScoped({ prefix: "weave-patch-check-" });
-      const copy = Effect.fnUntraced(function* (relative: string) {
-        const dest = path.join(temp, relative);
-        yield* fs.makeDirectory(path.dirname(dest), { recursive: true });
-        yield* fs.copy(inRoot(relative), dest);
-      });
-      yield* copy("package.json");
-      yield* copy("pnpm-workspace.yaml");
-      for (const pkg of packages) yield* copy(`${pkg.dir}/package.json`);
-      const modulesDir = "apps/mobile/modules";
-      if (yield* fs.exists(inRoot(modulesDir))) {
-        for (const entry of yield* fs.readDirectory(inRoot(modulesDir))) {
-          const manifest = `${modulesDir}/${entry}/package.json`;
-          if (yield* fs.exists(inRoot(manifest))) yield* copy(manifest);
+  const checkPatches = (tail: OutputTail) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const temp = yield* fs.makeTempDirectoryScoped({ prefix: "weave-patch-check-" });
+        const copy = Effect.fnUntraced(function* (relative: string) {
+          const dest = path.join(temp, relative);
+          yield* fs.makeDirectory(path.dirname(dest), { recursive: true });
+          yield* fs.copy(inRoot(relative), dest);
+        });
+        yield* copy("package.json");
+        yield* copy("pnpm-workspace.yaml");
+        for (const pkg of packages) yield* copy(`${pkg.dir}/package.json`);
+        const modulesDir = "apps/mobile/modules";
+        if (yield* fs.exists(inRoot(modulesDir))) {
+          for (const entry of yield* fs.readDirectory(inRoot(modulesDir))) {
+            const manifest = `${modulesDir}/${entry}/package.json`;
+            if (yield* fs.exists(inRoot(manifest))) yield* copy(manifest);
+          }
         }
-      }
-      for (const extra of ["apps/mobile/deps", "apps/web/deps", "patches", ".pnpmfile.cjs"]) {
-        if (yield* fs.exists(inRoot(extra))) yield* copy(extra);
-      }
-      const result = yield* vp(["install", "--lockfile-only", "--ignore-scripts"], temp);
-      if (result.ok || !result.output.includes("ERR_PNPM_UNUSED_PATCH")) return result;
-      return {
-        ok: false,
-        output:
-          `${result.output}\nUnused dependency patches: remove each patch named above from ` +
-          "patchedDependencies in pnpm-workspace.yaml and from patches/, " +
-          "update it to the version the install resolves, " +
-          "or pin the dependency that pulls it in to the patched version.",
-      };
-    }),
-  ).pipe(Effect.catch((error) => Effect.succeed({ ok: false, output: error.message })));
+        for (const extra of ["apps/mobile/deps", "apps/web/deps", "patches", ".pnpmfile.cjs"]) {
+          if (yield* fs.exists(inRoot(extra))) yield* copy(extra);
+        }
+        const result = yield* vp(["install", "--lockfile-only", "--ignore-scripts"], temp, tail);
+        if (result.ok || !result.output.includes("ERR_PNPM_UNUSED_PATCH")) return result;
+        return {
+          ok: false,
+          output:
+            `${result.output}\nUnused dependency patches: remove each patch named above from ` +
+            "patchedDependencies in pnpm-workspace.yaml and from patches/, " +
+            "update it to the version the install resolves, " +
+            "or pin the dependency that pulls it in to the patched version.",
+        };
+      }),
+    ).pipe(Effect.catch((error) => Effect.succeed({ ok: false, output: error.message })));
 
   // CI's Lint job checks that generated GraphQL operations match their sources.
   const graphql = ["apps/server", "packages/source-control-github"].filter((dir) =>
@@ -606,7 +644,10 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   );
   const filters = (names: ReadonlyArray<string>) => names.flatMap((name) => ["--filter", name]);
   const typecheckWorkers = Math.min(concurrency, affected.length);
-  const command = (name: string, args: ReadonlyArray<string>) => ({ name, run: vp(args) });
+  const command = (name: string, args: ReadonlyArray<string>) => ({
+    name,
+    run: (tail: OutputTail) => vp(args, root, tail),
+  });
   const compilerFiles = compilerApps.reduce((count, app) => count + app.names.length, 0);
 
   const steps: Array<Step<never>> = [
@@ -690,8 +731,8 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   }
   if (results.some((result) => result.outcome === "TIMEOUT")) {
     summary.push(
-      `  TIMEOUT: ran past ${timeoutSeconds}s and was killed; this is not a check failure. ` +
-        "Raise --timeout or lower --concurrency.",
+      `  TIMEOUT: ran past ${timeoutSeconds}s and was killed; its output before the kill is above. ` +
+        "A test that stopped reporting may hang; otherwise raise --timeout or lower --concurrency.",
     );
   }
   const ciOnly = Object.entries({

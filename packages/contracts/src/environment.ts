@@ -135,6 +135,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   forkHistoryPolicy: Schema.optionalKey(Schema.Literal(true)),
   summaryHandoff: Schema.optionalKey(Schema.Literal(true)),
   summaryHandoffOptions: Schema.optionalKey(Schema.Literal(true)),
+  /** Serves `prepareSummaryHandoff` with `strategy: "saved_context"`, which calls no model. */
+  summaryHandoffSavedContext: Schema.optionalKey(Schema.Literal(true)),
   conversationContextRewind: Schema.optionalKey(Schema.Literal(true)),
   rewindToReply: Schema.optionalKey(Schema.Literal(true)),
   /** Serves `orchestration.rewindWithSummary`; hide the action where it is absent. */

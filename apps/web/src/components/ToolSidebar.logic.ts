@@ -525,6 +525,7 @@ const CONTEXT_TABS = [
   "details:brief",
   "details:instructions",
   "details:inspect",
+  "details:tools",
 ] as const;
 export type ContextTab = (typeof CONTEXT_TABS)[number];
 
@@ -774,7 +775,7 @@ const RETIRED_VIEWS: Partial<
   "thread-map": { view: "work-map", section: "work-map:workmap" },
   // Artifacts became Library's second tab, beside Links.
   artifacts: { view: "links", section: "links:artifacts" },
-  // Decisions, which had taken in the thread record, became Context's Instructions.
+  // Decisions, which had taken in the thread record, became Context's Overrides tab.
   decisions: { view: "details", section: "details:instructions" },
   "thread-record": { view: "details", section: "details:instructions" },
   // Initiative and Bitwing became Work tabs.
@@ -842,7 +843,8 @@ export type ViewSectionId =
   | "details:thread"
   | "details:brief"
   | "details:instructions"
-  | "details:inspect";
+  | "details:inspect"
+  | "details:tools";
 
 /**
  * The current view for a view id stored by any earlier version: the left rail's views, the

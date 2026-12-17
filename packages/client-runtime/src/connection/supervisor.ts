@@ -1,3 +1,4 @@
+import type { ServerTailcatStatus } from "@weave/contracts";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -160,6 +161,7 @@ export interface EnvironmentSupervisorOptions {
   readonly learnRoutes?: (input: {
     readonly activeRoute: ConnectionRoute;
     readonly reported: ReadonlyArray<ReportedEndpoint>;
+    readonly reportedTailcat?: ServerTailcatStatus | undefined;
   }) => Effect.Effect<Option.Option<ConnectionCatalogEntry>>;
 }
 
@@ -370,12 +372,15 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     if (activeRoute === undefined) return;
     yield* lease.session.subscribeServerConfig().pipe(
       Stream.filter((event) => event.type === "snapshot"),
-      Stream.map((event) => event.config.directEndpoints),
-      Stream.filter((reported) => reported !== undefined),
+      Stream.filter((event) => event.config.directEndpoints !== undefined),
+      Stream.map((event) => ({
+        reported: event.config.directEndpoints ?? [],
+        reportedTailcat: event.config.tailcat,
+      })),
       Stream.changesWith((previous, next) => JSON.stringify(previous) === JSON.stringify(next)),
-      Stream.runForEach((reported) =>
+      Stream.runForEach(({ reported, reportedTailcat }) =>
         Effect.gen(function* () {
-          const updated = yield* learn({ activeRoute, reported });
+          const updated = yield* learn({ activeRoute, reported, reportedTailcat });
           if (Option.isSome(updated)) {
             yield* Ref.set(currentEntry, updated.value);
             yield* requestBetterRouteCheck(lease);

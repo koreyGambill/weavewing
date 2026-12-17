@@ -62,7 +62,8 @@ const mocks = vi.hoisted(() => {
   return { createState, state: createState() };
 });
 
-vi.mock("@weave/client-runtime/state/runtime", () => ({
+vi.mock("@weave/client-runtime/state/runtime", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@weave/client-runtime/state/runtime")>()),
   executeAtomQuery: (_registry: unknown, query: Query, options: { signal?: AbortSignal }) =>
     new Promise<Result>((resolve) =>
       mocks.state.requests.push({ query, signal: options.signal, resolve }),

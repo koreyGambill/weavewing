@@ -6,14 +6,16 @@ export function channelBellAttention(channels: Iterable<Channel>) {
   let pendingPosts = 0;
   let unreadPosts = 0;
   for (const channel of channels) {
-    if (channel.settings.unreadDot === "muted") continue;
     if (channel.kind === "alerts") {
-      if (channel.settings.raiseBell) {
+      if (channel.settings.raiseBell && channel.settings.unreadDot !== "muted") {
         alerts += channel.unacknowledgedAlerts?.urgent ?? 0;
         alerts += channel.unacknowledgedAlerts?.important ?? 0;
+      } else {
+        alerts += channel.pendingOverrideCount ?? 0;
       }
       continue;
     }
+    if (channel.settings.unreadDot === "muted") continue;
     if (channel.settings.unreadDot === "bell-and-list") unreadPosts += channel.unreadCount;
     if (channel.settings.raiseBell && channel.settings.mustAcknowledge) {
       pendingPosts += channel.unacknowledgedAttentionCount ?? channel.unacknowledgedCount;

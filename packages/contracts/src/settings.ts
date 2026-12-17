@@ -23,6 +23,7 @@ import {
   TrimmedNonEmptyString,
   TrimmedString,
   LiteralsWithLegacy,
+  NonNegativeInt,
 } from "./baseSchemas.ts";
 import { UsageLimitSourceId } from "./usageLimitSourceId.ts";
 import { UsageModelFilter } from "./usage.ts";
@@ -113,6 +114,23 @@ export type SidebarProjectGroupingMode = typeof SidebarProjectGroupingMode.Type;
 const DEFAULT_SIDEBAR_PROJECT_GROUPING_MODE: SidebarProjectGroupingMode = "repository";
 export const MIN_SIDEBAR_AUTO_SETTLE_AFTER_DAYS = 1;
 export const MAX_SIDEBAR_AUTO_SETTLE_AFTER_DAYS = 90;
+/** Percent of the compaction point at which an agent is asked to refresh a stale brief. */
+export const BriefRefreshThresholdPercent = Schema.Int.check(
+  Schema.isBetween({ minimum: 1, maximum: 99 }),
+);
+export type BriefRefreshThresholdPercent = typeof BriefRefreshThresholdPercent.Type;
+export const DEFAULT_BRIEF_REFRESH_THRESHOLD_PERCENT: BriefRefreshThresholdPercent = 75;
+/** Estimated tokens of recent chat replayed on the first ordinary turn after a compaction. */
+export const CHAT_REPLAY_TOKEN_CHOICES = [2_000, 5_000, 10_000, 20_000] as const;
+export const ChatReplayTokens = Schema.Literals(CHAT_REPLAY_TOKEN_CHOICES);
+export type ChatReplayTokens = typeof ChatReplayTokens.Type;
+/**
+ * Which chat a replay keeps first when it cannot keep everything: `chronological` the newest
+ * unbroken stretch, `user_first` the user's messages and their answered questions before reports.
+ */
+export const ChatReplayPriority = Schema.Literals(["chronological", "user_first"]);
+export type ChatReplayPriority = typeof ChatReplayPriority.Type;
+
 export const SidebarAutoSettleAfterDays = Schema.Number.check(
   Schema.isBetween({
     minimum: MIN_SIDEBAR_AUTO_SETTLE_AFTER_DAYS,
@@ -1946,6 +1964,16 @@ export const ServerSettings = Schema.Struct({
   tailnetConnect: TailnetConnectSettings.pipe(
     Schema.withDecodingDefault(Effect.succeed(Schema.decodeSync(TailnetConnectSettings)({}))),
   ),
+  /**
+   * Runs tailcat so desktops paired with this server reach it from any network. The server applies
+   * a change at once; `weavewing connect` and the desktop's Settings write it.
+   */
+  tailcatEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  /**
+   * Raising it asks the server to replace its tailcat key, so the old address stops working. A
+   * counter rather than an off-and-on toggle, which the settings watcher could merge into nothing.
+   */
+  tailcatKeyGeneration: NonNegativeInt.pipe(Schema.withDecodingDefault(Effect.succeed(0))),
   /** Beta: Claude and Codex predict the next prompt after completed turns. Codex follows a change at once; open Claude threads after they restart. */
   promptSuggestionsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   sidebarAutoSettleKeepPullRequests: Schema.Boolean.pipe(
@@ -2004,6 +2032,23 @@ export const ServerSettings = Schema.Struct({
   commentAnswerPoolSize: CommentAnswerPoolSize.pipe(Schema.withDecodingDefault(Effect.succeed(3))),
   /** How many checked comments a thread gathers before a rebuild folds them into its base. */
   commentRebuildAfter: CommentRebuildAfter.pipe(Schema.withDecodingDefault(Effect.succeed(8))),
+  /**
+   * When a thread nears compaction, the share of the compaction point at which its next ordinary
+   * turn asks the agent to refresh a stale brief; null turns the request off.
+   */
+  briefRefreshThresholdPercent: Schema.NullOr(BriefRefreshThresholdPercent).pipe(
+    Schema.withDecodingDefault(Effect.succeed(DEFAULT_BRIEF_REFRESH_THRESHOLD_PERCENT)),
+  ),
+  /**
+   * How much of the chat before a compaction the first ordinary turn after it replays verbatim;
+   * null, the default, replays none.
+   */
+  chatReplayTokens: Schema.NullOr(ChatReplayTokens).pipe(
+    Schema.withDecodingDefault(Effect.succeed(null)),
+  ),
+  chatReplayPriority: ChatReplayPriority.pipe(
+    Schema.withDecodingDefault(Effect.succeed("chronological" as const)),
+  ),
   textGenerationModelSelection: ModelSelection.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_TEXT_GENERATION_MODEL_SELECTION)),
   ),
@@ -2432,6 +2477,8 @@ export const ServerSettingsPatch = Schema.Struct({
   linkedEnvironmentsEnabled: Schema.optionalKey(Schema.Boolean),
   waitingCardsEnabled: Schema.optionalKey(Schema.Boolean),
   disabledGuideTopics: Schema.optionalKey(Schema.Array(Schema.String)),
+  tailcatEnabled: Schema.optionalKey(Schema.Boolean),
+  tailcatKeyGeneration: Schema.optionalKey(NonNegativeInt),
   tailnetConnect: Schema.optionalKey(
     Schema.Struct({
       enabled: Schema.optionalKey(Schema.Boolean),
@@ -2466,6 +2513,9 @@ export const ServerSettingsPatch = Schema.Struct({
   commentChecks: Schema.optionalKey(CommentChecksMode),
   commentAnswerPoolSize: Schema.optionalKey(CommentAnswerPoolSize),
   commentRebuildAfter: Schema.optionalKey(CommentRebuildAfter),
+  briefRefreshThresholdPercent: Schema.optionalKey(Schema.NullOr(BriefRefreshThresholdPercent)),
+  chatReplayTokens: Schema.optionalKey(Schema.NullOr(ChatReplayTokens)),
+  chatReplayPriority: Schema.optionalKey(ChatReplayPriority),
   textGenerationModelSelection: Schema.optionalKey(ModelSelectionPatch),
   textGenerationFollowsThread: Schema.optionalKey(Schema.Boolean),
   threadTitleInstructions: Schema.optionalKey(TrimmedString),
@@ -2612,8 +2662,13 @@ export function requiredScopesForServerSettingsPatch(
   return [
     ...(changesSettings || !changesProviders ? [AuthSettingsWriteScope] : []),
     ...(changesProviders ? [AuthProvidersManageScope] : []),
-    // Tailnet pairing decides who may pair, so it needs the authority that creates pairing links.
-    ...(patch.tailnetConnect !== undefined ? [AuthAccessWriteScope] : []),
+    // Tailnet pairing decides who may pair, and tailcat who may reach the server, so both need the
+    // authority that creates pairing links.
+    ...(patch.tailnetConnect !== undefined ||
+    patch.tailcatEnabled !== undefined ||
+    patch.tailcatKeyGeneration !== undefined
+      ? [AuthAccessWriteScope]
+      : []),
   ];
 }
 

@@ -4,7 +4,7 @@ import {
   type AuthEnvironmentScope,
   ORCHESTRATION_PROTOCOL_VERSION,
 } from "@weave/contracts";
-import { describe, expect, it } from "@effect/vitest";
+import { assert, describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
@@ -162,6 +162,7 @@ function layerPairingHttp(
 function layerPairingOnboarding(
   options?: Parameters<typeof layerPairingHttp>[1],
   calls: Array<{ readonly url: string; readonly init: RequestInit }> = [],
+  forwards: Array<string> = [],
 ) {
   const dependencies = Layer.mergeAll(
     layerClientPresentation,
@@ -181,6 +182,20 @@ function layerPairingOnboarding(
       put: () => Effect.void,
     }),
     Layer.mock(ClientCapabilities.SshEnvironmentGateway)({}),
+    Layer.succeed(
+      ClientCapabilities.TailcatForwarder,
+      ClientCapabilities.TailcatForwarder.of({
+        available: true,
+        forward: (address) =>
+          Effect.acquireRelease(
+            Effect.sync(() => {
+              forwards.push(`open ${address}`);
+              return { httpBaseUrl: "http://127.0.0.1:54321/" };
+            }),
+            () => Effect.sync(() => void forwards.push("close")),
+          ),
+      }),
+    ),
     Layer.succeed(
       Connectivity.Connectivity,
       Connectivity.Connectivity.of({ status: Effect.succeed("online"), changes: Stream.never }),
@@ -235,6 +250,26 @@ const registerSwitchedOffEnvironment = Effect.gen(function* () {
 });
 
 describe("connection onboarding", () => {
+  it.effect("pairs only through tailcat when the link's host is loopback", () =>
+    Effect.gen(function* () {
+      const calls: Array<{ readonly url: string; readonly init: RequestInit }> = [];
+      const forwards: Array<string> = [];
+      const registration = yield* preparePairingRegistration({
+        pairingUrl: "http://127.0.0.1:3773/pair#token=pairing-token&tailcat=tcHostAddress",
+      }).pipe(Effect.provide(layerPairingOnboarding(undefined, calls, forwards)));
+
+      expect(registration).toMatchObject({
+        _tag: "TailcatConnectionRegistration",
+        target: { environmentId: "environment-paired", connectionId: "tailcat:environment-paired" },
+        profile: { address: "tcHostAddress" },
+        credential: { token: "bearer-token" },
+      });
+      // Nothing goes to the link's loopback address, which on this device is some other server.
+      expect(calls.every((call) => call.url.startsWith("http://127.0.0.1:54321/"))).toBe(true);
+      expect(forwards).toEqual(["open tcHostAddress", "close"]);
+    }),
+  );
+
   it.effect("prepares a persisted bearer registration from pairing details", () =>
     Effect.gen(function* () {
       const calls: Array<{ readonly url: string; readonly init: RequestInit }> = [];
@@ -533,6 +568,7 @@ describe("connection onboarding", () => {
         pairingCode: "pairing-token",
       });
 
+      assert(registration.profile._tag === "BearerConnectionProfile");
       const session = yield* fetchRemoteSessionState({
         httpBaseUrl: registration.profile.httpBaseUrl,
         bearerToken: registration.credential.token,

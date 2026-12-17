@@ -1,5 +1,6 @@
 import { EnvironmentHttpApi } from "@weave/contracts";
 import * as ByteSize from "effect/ByteSize";
+import type * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as HttpIncomingMessage from "effect/http/HttpIncomingMessage";
@@ -31,6 +32,32 @@ export const layer = HttpApiBuilder.group(
   "webhooks",
   Effect.fnUntraced(function* (handlers) {
     const scheduledTasks = yield* ScheduledTaskService.ScheduledTaskService;
+    const respond = (
+      result: ScheduledTaskService.WebhookTriggerResult | { readonly _tag: "error" },
+    ) => {
+      switch (result._tag) {
+        case "accepted":
+          return json(202, { deliveryId: result.deliveryId }, result.outcome);
+        case "not_found":
+          return json(404, { error: "hook_not_found" }, "not_found");
+        case "rejected_signature":
+          return json(401, { error: "invalid_signature" }, "rejected_signature");
+        case "disabled":
+          return json(409, { error: "hook_disabled" }, "disabled");
+        case "blocked_by_policy":
+          return json(403, { error: "blocked_by_policy" }, "blocked_by_policy");
+        case "rate_limited":
+          return json(429, { error: result.outcome }, result.outcome);
+        case "error":
+          return json(500, { error: "internal_error" }, "error");
+      }
+    };
+    const failed = (hookId: string) => (cause: Cause.Cause<unknown>) =>
+      Effect.logWarning("Webhook delivery failed").pipe(
+        Effect.annotateLogs({ hookId }),
+        Effect.andThen(Effect.logDebug("Webhook delivery failure cause", { cause })),
+        Effect.as({ _tag: "error" as const }),
+      );
     /**
      * The endpoint is raw so the signature is checked over the exact body
      * bytes; the service checks the token and signature.
@@ -48,6 +75,12 @@ export const layer = HttpApiBuilder.group(
           allow: "GET, POST, PUT, PATCH",
         });
       }
+      // Only a URL that names a live hook and its token earns the larger body budget; any other
+      // is answered before a byte of its body is read.
+      const admission = yield* scheduledTasks
+        .admitWebhook({ hookId: params.hookId, token: params.token })
+        .pipe(Effect.catchCause(failed(params.hookId)));
+      if (admission._tag !== "admitted") return respond(admission);
       const contentLength = Number(request.headers["content-length"] ?? "0");
       if (!Number.isFinite(contentLength) || contentLength > WEBHOOK_MAX_BODY_BYTES) {
         return json(413, { error: "body_too_large" }, "body_too_large");
@@ -86,32 +119,8 @@ export const layer = HttpApiBuilder.group(
           body: body.value,
           bodyText: new TextDecoder().decode(body.value),
         })
-        .pipe(
-          Effect.catchCause((cause) =>
-            Effect.logWarning("Webhook delivery failed").pipe(
-              Effect.annotateLogs({ hookId: params.hookId }),
-              Effect.andThen(Effect.logDebug("Webhook delivery failure cause", { cause })),
-              Effect.as({ _tag: "error" as const }),
-            ),
-          ),
-        );
-
-      switch (result._tag) {
-        case "accepted":
-          return json(202, { deliveryId: result.deliveryId }, result.outcome);
-        case "not_found":
-          return json(404, { error: "hook_not_found" }, "not_found");
-        case "rejected_signature":
-          return json(401, { error: "invalid_signature" }, "rejected_signature");
-        case "disabled":
-          return json(409, { error: "hook_disabled" }, "disabled");
-        case "blocked_by_policy":
-          return json(403, { error: "blocked_by_policy" }, "blocked_by_policy");
-        case "rate_limited":
-          return json(429, { error: result.outcome }, result.outcome);
-        case "error":
-          return json(500, { error: "internal_error" }, "error");
-      }
+        .pipe(Effect.catchCause(failed(params.hookId)));
+      return respond(result);
     });
     return handlers
       .handleRaw("webhookPost", handler)

@@ -5,7 +5,10 @@ export function feedAttention(channels: Iterable<Channel>) {
   let important = 0;
   let unread = 0;
   for (const channel of channels) {
-    if (!channel.settings.raiseBell || channel.settings.unreadDot === "muted") continue;
+    if (!channel.settings.raiseBell || channel.settings.unreadDot === "muted") {
+      if (channel.kind === "alerts") important += channel.pendingOverrideCount ?? 0;
+      continue;
+    }
     const attention = channel.unacknowledgedAttentionCount ?? channel.unacknowledgedCount;
     if (channel.kind === "alerts") {
       urgent += channel.unacknowledgedAlerts?.urgent ?? 0;

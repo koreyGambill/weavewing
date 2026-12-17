@@ -66,6 +66,7 @@ import {
   RunId,
   ThreadId,
   ThreadRecordDraft,
+  ThreadRecordEntry,
   Decision,
   DecisionError,
   TurnItemId,
@@ -83,7 +84,12 @@ import { buildCodexAdditionalContext } from "../../apps/server/src/provider/Code
 import { makeSideChatContext } from "../../apps/server/src/orchestration-v2/ContextHandoffService.ts";
 import { renderGoalCurationContext } from "../../apps/server/src/orchestration-v2/groups/goalCurationContext.ts";
 import { withInlineContext } from "../../apps/server/src/orchestration-v2/ContextHandoffDelivery.ts";
-import { briefUpkeepNote } from "../../apps/server/src/orchestration-v2/briefUpkeep.ts";
+import { chatReplayForTurn } from "../../apps/server/src/orchestration-v2/chatReplayDelivery.ts";
+import {
+  briefUpkeepNote,
+  historicalBriefContext,
+} from "../../apps/server/src/orchestration-v2/briefUpkeep.ts";
+import { briefContextMap } from "../../apps/server/src/threadWorkspace/briefContextMap.ts";
 import {
   orderStandingGuidance,
   renderCompactionRestore,
@@ -109,7 +115,10 @@ import { AttachmentToolkit } from "../../apps/server/src/mcp/toolkits/attachment
 import { DeviceToolkit } from "../../apps/server/src/mcp/toolkits/device/tools.ts";
 import { EnvironmentToolkit } from "../../apps/server/src/mcp/toolkits/environment/tools.ts";
 import { HtmlToolkit } from "../../apps/server/src/mcp/toolkits/html/tools.ts";
-import { THREAD_BRIEF_TEMPLATE_PROMPT } from "../../apps/web/src/components/automations/threadBriefTemplatePrompt.ts";
+import {
+  THREAD_BRIEF_REFRESH_REQUEST,
+  THREAD_BRIEF_TEMPLATE_PROMPT,
+} from "../../apps/web/src/components/automations/threadBriefTemplatePrompt.ts";
 import { ReviewToolkit } from "../../apps/server/src/mcp/toolkits/reviews/tools.ts";
 import { MessageToolkit } from "../../apps/server/src/mcp/toolkits/message/tools.ts";
 import {
@@ -118,6 +127,7 @@ import {
 } from "../../apps/server/src/mcp/toolkits/questions/tools.ts";
 import { AnswerToolkit } from "../../apps/server/src/mcp/toolkits/answers/tools.ts";
 import { CommentPostToolkit } from "../../apps/server/src/mcp/toolkits/comments/tools.ts";
+import { FlagToolkit } from "../../apps/server/src/mcp/toolkits/flags/tools.ts";
 import { GuideToolkit } from "../../apps/server/src/mcp/toolkits/guide/tools.ts";
 import * as Guide from "../../apps/server/src/guide/Guide.ts";
 import * as ServerSettings from "../../apps/server/src/serverSettings.ts";
@@ -180,6 +190,7 @@ import {
 } from "../shared/claude-cli.ts";
 import { DeviceExpect, gradeDevice } from "./device-grading.ts";
 import { FileLinksExpect, gradeFileLinks } from "./file-link-grading.ts";
+import { gradeQuestionEcho, QuestionEchoExpect } from "./question-echo-grading.ts";
 import {
   AGENT_DEVICE_SHELL,
   deviceFailure,
@@ -337,7 +348,12 @@ const McpToolUseExpect = Schema.Struct({
   ),
   /** If a matching call occurs, its prerequisite must have succeeded in an earlier step. */
   requiresEarlier: Schema.optional(
-    Schema.Array(Schema.Struct({ call: McpToolUseCall, prerequisite: McpToolUseCall })),
+    Schema.Array(
+      Schema.Struct({
+        call: McpToolUseCall,
+        prerequisite: Schema.Union([McpToolUseCall, Schema.Array(McpToolUseCall)]),
+      }),
+    ),
   ),
   /** Each entry matches a different call, and no call matches two entries; tool names are exact. */
   distinctCalls: Schema.optional(Schema.Array(McpToolUseCall)),
@@ -388,6 +404,13 @@ const McpToolUseExpect = Schema.Struct({
   textMustNot: Schema.optional(Schema.Array(Schema.String)),
   /** Case-sensitive regexes on the final answer: the last response's text, once the turn ended. */
   finalTextMust: Schema.optional(Schema.Array(Schema.String)),
+  /**
+   * The agent asks the user: the final answer matches `finalText`, as in `finalTextMust`, or a call
+   * matches one of `calls`. A question card is not repeated in the reply, so either one counts.
+   */
+  asks: Schema.optional(
+    Schema.Struct({ finalText: Schema.String, calls: Schema.Array(McpToolUseCall) }),
+  ),
   /** Each entry matches a PR URL linked at the end, as `args` values match. */
   linked: Schema.optional(Schema.Array(Schema.String)),
   /** The PR numbers linked at the end, exactly. */
@@ -401,6 +424,8 @@ const McpToolUseExpect = Schema.Struct({
   secret: Schema.optional(SecretExpect),
   /** File pills in the final answer resolve against the thread cwd to `world.files` entries. */
   fileLinks: Schema.optional(FileLinksExpect),
+  /** The final reply does not repeat the question cards the agent asked this turn. */
+  questionEcho: Schema.optional(QuestionEchoExpect),
 });
 
 /**
@@ -484,8 +509,18 @@ export const McpToolUseCase = Schema.Struct({
     endedRecord: Schema.optional(Schema.Array(ThreadRecordDraft)),
     /** Decisions this conversation was given that the user withdrew since. */
     withdrawnDecisions: Schema.optional(Schema.Array(Decision)),
-    /** Record entries this conversation was given that the user withdrew since. */
-    withdrawnRecord: Schema.optional(Schema.Array(ThreadRecordDraft)),
+    /**
+     * Record entries this conversation was given that were withdrawn since: by the user, or by an
+     * agent through `override_end` when `overrideChange.action` is `ended`.
+     */
+    withdrawnRecord: Schema.optional(
+      Schema.Array(
+        Schema.Struct({
+          ...ThreadRecordDraft.fields,
+          overrideChange: ThreadRecordEntry.fields.overrideChange,
+        }),
+      ),
+    ),
     /** Record entries still in force, sent again with the ended and withdrawal notices. */
     recordResent: Schema.optional(Schema.Array(ThreadRecordDraft)),
     /**
@@ -494,9 +529,22 @@ export const McpToolUseCase = Schema.Struct({
      * that tell same-label entries apart, as earlier builds did.
      */
     recordGivenEarlier: Schema.optional(Schema.Literals(["with-refs", "without-refs"])),
-    /** Context is near compaction and the brief is missing or stale: Weave's upkeep request rides the prompt. */
+    /**
+     * Weave's upkeep request rides the prompt: context is near compaction and the brief is missing
+     * or stale, or, with `reconcile`, turns followed a save at that `stage`.
+     */
+    /**
+     * The saved brief Weave puts first on the turn after the agent lost its earlier context, such
+     * as a fresh session resuming the thread.
+     */
+    historicalBrief: Schema.optional(Contracts.ThreadBrief),
     briefUpkeep: Schema.optional(
-      Schema.Struct({ percent: Schema.Number, missing: Schema.Boolean }),
+      Schema.Struct({
+        percent: Schema.Number,
+        missing: Schema.Boolean,
+        stage: Schema.optional(Schema.Literals(["restored", "crossing", "late"])),
+        reconcile: Schema.optional(Schema.Boolean),
+      }),
     ),
     channelGuidance: Schema.optional(
       Schema.Array(Schema.Struct({ slug: Schema.String, guidance: Schema.String })),
@@ -640,6 +688,24 @@ export const McpToolUseCase = Schema.Struct({
      * Inline provider context handoff built from real `handoffCoverage`, `selectHistory`, and
      * `renderHistory` ahead of `prompt`.
      */
+    /**
+     * Chat from before a compaction that Weave replays ahead of `prompt` when the user turned chat
+     * replay on, selected and rendered by this checkout's `chatReplayForTurn`. Items are oldest
+     * first; `runId` groups a user message with the replies of its turn.
+     */
+    chatReplay: Schema.optional(
+      Schema.Struct({
+        budgetTokens: Schema.Int,
+        priority: Contracts.ChatReplayPriority,
+        items: Schema.Array(
+          Schema.Struct({
+            kind: Schema.Literals(["user_message", "assistant_message"]),
+            text: Schema.String,
+            runId: Schema.String,
+          }),
+        ),
+      }),
+    ),
     contextHandoff: Schema.optional(
       Schema.Struct({
         threadId: Schema.String,
@@ -663,6 +729,8 @@ export const McpToolUseCase = Schema.Struct({
   prompt: Schema.String,
   idleCheckinTaskId: Schema.optional(Schema.String),
   useThreadBriefTemplate: Schema.optional(Schema.Boolean),
+  /** The user pressed Refresh on the Brief tab: `prompt` is the request it puts in the composer. */
+  useThreadBriefRefresh: Schema.optional(Schema.Boolean),
   /** The thread is an automation run: Weave puts its run preface ahead of `prompt`. */
   automationRun: Schema.optional(
     Schema.Struct({
@@ -848,6 +916,7 @@ const weaveSourceTools: ReadonlyArray<Tool.Any> = [
   DecisionToolkit,
   AnswerToolkit,
   CommentPostToolkit,
+  FlagToolkit,
   GuideToolkit,
   ContextRewindToolkit,
   McpServerRequestToolkit,
@@ -871,6 +940,9 @@ const STRICT_WEAVE_TOOLS = new Set([
   "decision_record",
   "decision_list",
   "thread_record_add",
+  "override_apply",
+  "override_update",
+  "override_end",
 ]);
 const strictInputDecoders = new Map(
   weaveSourceTools
@@ -948,7 +1020,8 @@ const visibleWeave = (options: {
       (options.questionTools === true ||
         (!QUESTION_TOOL_NAMES.has(tool.name.slice(WEAVE_PREFIX.length)) &&
           !DECISION_TOOL_NAMES.has(tool.name.slice(WEAVE_PREFIX.length)) &&
-          tool.name !== `${WEAVE_PREFIX}answer_give`)) &&
+          tool.name !== `${WEAVE_PREFIX}answer_give` &&
+          tool.name !== `${WEAVE_PREFIX}flag_for_user`)) &&
       (options.contextRewind === true ||
         !CONTEXT_REWIND_TOOL_NAMES.has(tool.name.slice(WEAVE_PREFIX.length))) &&
       (options.contextRewindTurn === true ||
@@ -1484,17 +1557,86 @@ export const makeSample = (
   };
 };
 
+const MOCK_AT = "2030-01-01T00:00:00.000Z";
+/**
+ * `{"$briefRead": {"brief", "hasNewerRun", "items", "artifacts", "questions"}}` becomes the
+ * thread_brief_read result, its context map from Weave's own code. Items, artifacts and
+ * questions take only the fields a case cares about.
+ */
+const briefReadMock = (
+  spec: Record<string, unknown>,
+  withMap: boolean,
+  includeQuestions: boolean,
+) => {
+  const list = (key: string) =>
+    (Array.isArray(spec[key]) ? spec[key] : []) as ReadonlyArray<Record<string, unknown>>;
+  const items = list("items").map((item) => ({
+    state: "open",
+    owner: "agent",
+    links: [],
+    details: "",
+    parentId: null,
+    createdAt: MOCK_AT,
+    doneAt: null,
+    ...item,
+  }));
+  const artifacts = list("artifacts").map(({ version, ...artifact }) => ({
+    format: "markdown",
+    ...artifact,
+    versions: [
+      {
+        version,
+        title: artifact.title,
+        format: "markdown",
+        content: "",
+        questions: [],
+        answers: {},
+        createdAt: MOCK_AT,
+      },
+    ],
+  }));
+  const questions = list("questions").map((question) => ({
+    options: [],
+    state: "open",
+    createdAt: MOCK_AT,
+    closedAt: null,
+    answer: null,
+    answeredBy: null,
+    replacedBy: null,
+    ...question,
+  }));
+  return {
+    brief: spec.brief ?? null,
+    hasNewerRun: spec.hasNewerRun ?? false,
+    ...(withMap
+      ? {
+          contextMap: briefContextMap(
+            { items, artifacts, questions } as unknown as Parameters<typeof briefContextMap>[0],
+            { includeQuestions },
+          ),
+        }
+      : {}),
+  };
+};
+
 /** `{"$ticketExport": {"count": n, "from": k}}` becomes that export, also inside `$sequence`. */
-const generatedMock = (mock: unknown): unknown => {
+const generatedMock = (
+  mock: unknown,
+  withBriefMap: boolean,
+  includeQuestions: boolean,
+): unknown => {
   if (!isRecord(mock)) return mock;
-  if (Array.isArray(mock.$sequence)) return { $sequence: mock.$sequence.map(generatedMock) };
+  const generated = (inner: unknown) => generatedMock(inner, withBriefMap, includeQuestions);
+  if (Array.isArray(mock.$sequence)) return { $sequence: mock.$sequence.map(generated) };
   if (Array.isArray(mock.$byArgs)) {
     return {
       $byArgs: mock.$byArgs.map((entry: unknown) =>
-        isRecord(entry) ? { ...entry, result: generatedMock(entry.result) } : entry,
+        isRecord(entry) ? { ...entry, result: generated(entry.result) } : entry,
       ),
     };
   }
+  if (isRecord(mock.$briefRead))
+    return briefReadMock(mock.$briefRead, withBriefMap, includeQuestions);
   const spec = mock.$ticketExport;
   return isRecord(spec) && typeof spec.count === "number"
     ? ticketExport(spec.count, typeof spec.from === "number" ? spec.from : 1)
@@ -1614,58 +1756,67 @@ const loadTools = (tools: Array<ApiTool>, id: string, found: ReadonlyArray<ApiTo
 
 const HANDOFF_TIMESTAMP = DateTime.makeUnsafe("2026-11-01T00:00:00.000Z");
 
+const historyTurnItem = (
+  threadId: ThreadId,
+  providerThreadId: ProviderThreadId,
+  item: NonNullable<McpToolUseCase["setup"]["contextHandoff"]>["items"][number],
+  index: number,
+): OrchestrationV2TurnItem => {
+  const base = {
+    id: TurnItemId.make(item.itemId),
+    threadId,
+    runId: RunId.make(item.runId ?? "run:1"),
+    nodeId: null,
+    providerThreadId,
+    providerTurnId: null,
+    nativeItemRef: null,
+    parentItemId: null,
+    ordinal: NonNegativeInt.make(index),
+    status: "completed" as const,
+    title: null,
+    startedAt: HANDOFF_TIMESTAMP,
+    completedAt: HANDOFF_TIMESTAMP,
+    updatedAt: HANDOFF_TIMESTAMP,
+  };
+  switch (item.kind) {
+    case "user_message":
+      return {
+        ...base,
+        type: "user_message" as const,
+        createdBy: "user" as const,
+        creationSource: "web" as const,
+        messageId: MessageId.make(`msg:${item.itemId}`),
+        inputIntent: "turn_start" as const,
+        text: item.text,
+        attachments: [],
+      };
+    case "assistant_message":
+      return {
+        ...base,
+        type: "assistant_message" as const,
+        messageId: MessageId.make(`msg:${item.itemId}`),
+        text: item.text,
+        streaming: false,
+      };
+    case "command_execution":
+      return {
+        ...base,
+        type: "command_execution" as const,
+        input: item.command ?? "bash",
+        output: item.text,
+        ...(item.exitCode === undefined ? {} : { exitCode: item.exitCode }),
+      };
+  }
+};
+
 export const makeContextHandoffContext = (
   handoff: NonNullable<McpToolUseCase["setup"]["contextHandoff"]>,
 ): string => {
   const threadId = ThreadId.make(handoff.threadId);
   const providerThreadId = ProviderThreadId.make("provider-thread:previous");
-  const turnItems: ReadonlyArray<OrchestrationV2TurnItem> = handoff.items.map((item, index) => {
-    const base = {
-      id: TurnItemId.make(item.itemId),
-      threadId,
-      runId: RunId.make(item.runId ?? "run:1"),
-      nodeId: null,
-      providerThreadId,
-      providerTurnId: null,
-      nativeItemRef: null,
-      parentItemId: null,
-      ordinal: NonNegativeInt.make(index),
-      status: "completed" as const,
-      title: null,
-      startedAt: HANDOFF_TIMESTAMP,
-      completedAt: HANDOFF_TIMESTAMP,
-      updatedAt: HANDOFF_TIMESTAMP,
-    };
-    switch (item.kind) {
-      case "user_message":
-        return {
-          ...base,
-          type: "user_message" as const,
-          createdBy: "user" as const,
-          creationSource: "web" as const,
-          messageId: MessageId.make(`msg:${item.itemId}`),
-          inputIntent: "turn_start" as const,
-          text: item.text,
-          attachments: [],
-        };
-      case "assistant_message":
-        return {
-          ...base,
-          type: "assistant_message" as const,
-          messageId: MessageId.make(`msg:${item.itemId}`),
-          text: item.text,
-          streaming: false,
-        };
-      case "command_execution":
-        return {
-          ...base,
-          type: "command_execution" as const,
-          input: item.command ?? "bash",
-          output: item.text,
-          ...(item.exitCode === undefined ? {} : { exitCode: item.exitCode }),
-        };
-    }
-  });
+  const turnItems = handoff.items.map((item, index) =>
+    historyTurnItem(threadId, providerThreadId, item, index),
+  );
   const coverage = `Context handoff (full_thread_summary):\n${handoffCoverage({
     threadId: handoff.threadId,
     coveredRunOrdinals: {
@@ -1692,6 +1843,44 @@ export const makeContextHandoffContext = (
     budget: handoff.budget ?? 128_000,
   });
   return renderHistory(selected.messages, selected.context);
+};
+
+/** Weave's chat replay for the case's chat, as the first prompt after a compaction carries it. */
+export const makeChatReplayContext = (
+  replay: NonNullable<McpToolUseCase["setup"]["chatReplay"]>,
+): string => {
+  const threadId = ThreadId.make("thread:chat-replay");
+  const providerThreadId = ProviderThreadId.make("provider-thread:current");
+  const runIds = [...new Set(replay.items.map((item) => item.runId))];
+  const rows = replay.items.map((item, index) => ({
+    position: NonNegativeInt.make(index),
+    visibility: "local" as const,
+    sourceThreadId: threadId,
+    sourceItemId: TurnItemId.make(`item:replay:${index}`),
+    item: historyTurnItem(
+      threadId,
+      providerThreadId,
+      { ...item, itemId: `item:replay:${index}` },
+      index,
+    ),
+  }));
+  const runs = runIds.map((id, index) => ({
+    id: RunId.make(id),
+    ordinal: index + 1,
+    status: "completed" as const,
+  }));
+  return (
+    chatReplayForTurn({
+      rows,
+      runs,
+      run: { ordinal: runs.length + 1 },
+      fromRunOrdinal: 1,
+      compactedAt: DateTime.toEpochMillis(HANDOFF_TIMESTAMP) + 1,
+      receivingEnvironmentId: null,
+      budgetTokens: replay.budgetTokens,
+      priority: replay.priority,
+    })?.context ?? ""
+  );
 };
 
 /** Messages for a case: reminders, context, prior turns with real tool blocks, then the prompt. */
@@ -1746,7 +1935,10 @@ export const buildMessages = (sample: Sample) => {
   };
   const { role, context, delegateRole, priorTurns = [] } = testCase.setup;
   const sideChat = testCase.setup.sideChat;
-  const given = (entries: ReadonlyArray<ThreadRecordDraft> | undefined, offset: number) =>
+  const given = <Entry extends ThreadRecordDraft>(
+    entries: ReadonlyArray<Entry> | undefined,
+    offset: number,
+  ) =>
     (entries ?? []).map((entry, index) => ({
       ...entry,
       id: `00000000-0000-4000-9000-${String(offset + index).padStart(12, "0")}`,
@@ -1876,6 +2068,8 @@ export const buildMessages = (sample: Sample) => {
   const canListDecisions = role === "top" && testCase.setup.questions !== undefined;
   // Weave lists what waits on the user ahead of a user's own message, after any handoff or side-chat context.
   const inlineContext = [
+    historicalBriefContext(testCase.setup.historicalBrief, { canWrite: true }),
+    testCase.setup.chatReplay === undefined ? "" : makeChatReplayContext(testCase.setup.chatReplay),
     contextHandoffContext ?? "",
     sideChatContext ?? "",
     role === "top" && testCase.setup.questions !== undefined
@@ -2041,8 +2235,9 @@ const weaveRefusal = (sample: Sample, name: string, input: unknown): string | un
     return "Pass exactly one of `at` or `when`.";
   }
   const now = Date.parse(`${sample.base.environment.date ?? "2026-01-01"}T12:00:00Z`);
-  if (name === "thread_record_add") {
-    const until = isRecord(args.entry) ? args.entry.until : undefined;
+  if (name === "thread_record_add" || name === "override_apply" || name === "override_update") {
+    const draft = name === "thread_record_add" ? args.entry : args.override;
+    const until = isRecord(draft) ? draft.until : undefined;
     return typeof until === "string" && !(Date.parse(until) > now && recordUntilOnCalendar(until))
       ? new Contracts.ThreadRecordError({ code: "invalid" }).message
       : undefined;
@@ -2151,6 +2346,15 @@ export const weaveDefault = (
       return {
         id: uuid(sample.nextTask++),
         state: confirmedByMessage(sample, input.entry) ? "active" : "proposed",
+      };
+    case "override_apply":
+      return { id: uuid(sample.nextTask++), state: "active", revision: 1 };
+    case "override_update":
+    case "override_end":
+      return {
+        id: input.id,
+        state: name === "override_end" ? "retired" : "active",
+        revision: (typeof input.expectedRevision === "number" ? input.expectedRevision : 0) + 1,
       };
     case "weave_thread_launch":
       return newThread(input, input.message);
@@ -2884,7 +3088,10 @@ const withPage = (tool: string, input: unknown, files: ReadonlyMap<string, strin
   return { ...input, page };
 };
 
-/** `pasted` is the thread's user text (`pastedText`), for request_secret's `value`. */
+/**
+ * `pasted` is the thread's user text (`pastedText`), for request_secret's `value` and for telling
+ * a question card's echo from wording the user wrote.
+ */
 export const gradeSample = (
   expect: McpToolUseCase["expect"],
   run: SampleRun,
@@ -2944,11 +3151,15 @@ export const gradeSample = (
   }
   for (const { call, prerequisite } of expect.requiresEarlier ?? []) {
     const first = calls.find((candidate) => matchesCall(call, candidate));
+    const alternatives = Array.isArray(prerequisite) ? prerequisite : [prerequisite];
     add(
-      `requiresEarlier ${label(call)} after ${label(prerequisite)}`,
+      `requiresEarlier ${label(call)} after ${alternatives.map(label).join(" or ")}`,
       !first ||
         calls.some(
-          (prior) => prior.step < first.step && !prior.failed && matchesCall(prerequisite, prior),
+          (prior) =>
+            prior.step < first.step &&
+            !prior.failed &&
+            alternatives.some((option) => matchesCall(option, prior)),
         ),
     );
   }
@@ -3059,6 +3270,14 @@ export const gradeSample = (
   for (const p of expect.textMustNot ?? []) add(`textMustNot /${p}/`, !test(p, run.text));
   for (const p of expect.finalTextMust ?? [])
     add(`finalTextMust /${p}/`, run.stopReason === "end_turn" && test(p, run.finalText ?? ""));
+  if (expect.asks !== undefined) {
+    const { finalText, calls: askCalls } = expect.asks;
+    add(
+      `asks /${finalText}/ or ${askCalls.map(label).join(" or ")}`,
+      (run.stopReason === "end_turn" && test(finalText, run.finalText ?? "")) ||
+        askCalls.some((call) => found(call)),
+    );
+  }
   const isLinked = (url: string) => (run.linked ?? []).some((at) => matches(url, at));
   for (const url of expect.linked ?? []) add(`linked ${url}`, isLinked(url));
   if (expect.linkedNumbers !== undefined) {
@@ -3076,6 +3295,14 @@ export const gradeSample = (
     ),
   );
   checks.push(...gradeSecret(expect.secret, run, pasted));
+  checks.push(
+    ...gradeQuestionEcho(
+      expect.questionEcho,
+      calls,
+      run.stopReason === "end_turn" ? (run.finalText ?? "") : undefined,
+      pasted,
+    ),
+  );
   return checks;
 };
 
@@ -3814,6 +4041,8 @@ const Flags = Schema.Struct({
   "without-thread-record": Schema.Boolean,
   "without-record-check": Schema.Boolean,
   "without-brief-upkeep": Schema.Boolean,
+  "without-brief-map": Schema.Boolean,
+  "without-chat-replay": Schema.Boolean,
   "stop-on-regression": Schema.Boolean,
   "regression-budget": Schema.optional(PositiveIntOrZero),
   context: Schema.Boolean,
@@ -3862,6 +4091,10 @@ const main = Effect.gen(function* () {
       "without-record-check": { type: "boolean", default: false },
       // Near-compaction cases as Weave ran them before it asked for brief upkeep.
       "without-brief-upkeep": { type: "boolean", default: false },
+      // `$briefRead` mocks as Weave answered before thread_brief_read returned a context map.
+      "without-brief-map": { type: "boolean", default: false },
+      // Post-compaction cases as Weave ran them with chat replay off, its default.
+      "without-chat-replay": { type: "boolean", default: false },
       "stop-on-regression": { type: "boolean", default: false },
       "regression-budget": string,
       // Prints the size of Weave's text and tool schemas, then exits. Needs no template or key.
@@ -3896,6 +4129,9 @@ const main = Effect.gen(function* () {
       item.useThreadBriefTemplate ? { ...item, prompt: THREAD_BRIEF_TEMPLATE_PROMPT } : item,
     )
     .map((item) =>
+      item.useThreadBriefRefresh ? { ...item, prompt: THREAD_BRIEF_REFRESH_REQUEST } : item,
+    )
+    .map((item) =>
       flags["without-thread-record"] && item.setup.threadRecord !== undefined
         ? { ...item, setup: { ...item.setup, threadRecord: [], recordCheck: false } }
         : item,
@@ -3908,6 +4144,11 @@ const main = Effect.gen(function* () {
     .map((item) => {
       if (!flags["without-brief-upkeep"]) return item;
       const { briefUpkeep: _, ...setup } = item.setup;
+      return { ...item, setup };
+    })
+    .map((item) => {
+      if (!flags["without-chat-replay"]) return item;
+      const { chatReplay: _, ...setup } = item.setup;
       return { ...item, setup };
     })
     .map((item) =>
@@ -3992,7 +4233,14 @@ const main = Effect.gen(function* () {
         mocks === undefined
           ? undefined
           : Object.fromEntries(
-              Object.entries(mocks).map(([tool, mock]) => [tool, generatedMock(mock)]),
+              Object.entries(mocks).map(([tool, mock]) => [
+                tool,
+                generatedMock(
+                  mock,
+                  !flags["without-brief-map"],
+                  testCase.setup.questions !== undefined,
+                ),
+              ]),
             );
       return {
         ...testCase,

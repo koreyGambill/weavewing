@@ -16,6 +16,8 @@ import {
   workspaceQuestionRows,
   toggleQuestionOption,
   type QuestionDraft,
+  QUESTION_SNOOZE_CHOICES,
+  snoozeChoiceWake,
 } from "./questionCard.logic";
 
 const options = [
@@ -474,5 +476,19 @@ describe("createQuestionDraftSavers", () => {
     void savers.draft("Q2").edit(base, { notes: "again" }, 600);
     // Q1 once, Q2 twice: the finished, unheld Q2 saver was dropped and made again.
     expect(created()).toBe(3);
+  });
+});
+
+describe("snoozeChoiceWake", () => {
+  it("wakes each Snooze choice as the desktop's matching entry does", () => {
+    const now = new Date(2026, 11, 10, 22, 30);
+    expect(QUESTION_SNOOZE_CHOICES.map((choice) => snoozeChoiceWake(choice.id, now))).toEqual([
+      { until: "reopened" },
+      { until: "turns", turns: 5 },
+      { until: "time", at: new Date(2026, 11, 10, 23, 30).toISOString() },
+      { until: "time", at: new Date(2026, 11, 11, 2, 30).toISOString() },
+      { until: "time", at: new Date(2026, 11, 11, 9, 0).toISOString() },
+    ]);
+    expect(snoozeChoiceWake("forever", now)).toBeNull();
   });
 });

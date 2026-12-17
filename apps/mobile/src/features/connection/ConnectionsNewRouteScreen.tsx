@@ -89,6 +89,7 @@ function PairingForm({
       !environments.some((environment) => environment.environmentId === target.environmentId),
   );
   const [codeInput, setCodeInput] = useState(initialPairing.code);
+  const [tailcatAddress, setTailcatAddress] = useState(initialPairing.tailcatAddress);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   // The user's own edit or submit dismisses the dev auto-connect report.
@@ -171,9 +172,10 @@ function PairingForm({
         return;
       }
       setInvite(null);
-      const { host, code } = parsePairingUrl(pairingUrl);
-      setHostInput(host);
-      setCodeInput(code);
+      const parsed = parsePairingUrl(pairingUrl);
+      setHostInput(parsed.host);
+      setCodeInput(parsed.code);
+      setTailcatAddress(parsed.tailcatAddress);
       onChangeConnectionPairingUrl(pairingUrl);
       setScanComplete(true);
       setScannerLocked(false);
@@ -218,7 +220,7 @@ function PairingForm({
       setInviteErrors(failures);
       ok = failures.size === 0;
     } else {
-      const pairingUrl = buildPairingUrl(hostInput, codeInput);
+      const pairingUrl = buildPairingUrl(hostInput, codeInput, tailcatAddress);
       onChangeConnectionPairingUrl(pairingUrl);
       const outcome = await onConnectPress(pairingUrl, routeFor);
       ok = outcome.ok;

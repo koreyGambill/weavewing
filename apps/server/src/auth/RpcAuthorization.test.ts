@@ -49,6 +49,7 @@ describe("RPC authorization scopes", () => {
       WS_METHODS.threadWorkspaceGet,
       WS_METHODS.threadRecordRead,
       WS_METHODS.threadRecordPreview,
+      WS_METHODS.threadRecordActivity,
       WS_METHODS.decisionsList,
       WS_METHODS.decisionsOverview,
       WS_METHODS.decisionsHistory,
@@ -62,6 +63,7 @@ describe("RPC authorization scopes", () => {
       WS_METHODS.groupsTicketStates,
       WS_METHODS.threadArtifactRead,
       WS_METHODS.threadArtifactList,
+      WS_METHODS.threadFlagSource,
       WS_METHODS.messageFollowUpsList,
       WS_METHODS.linksSearch,
       WS_METHODS.linksOccurrences,
@@ -85,6 +87,7 @@ describe("RPC authorization scopes", () => {
       WS_METHODS.threadQuestionUpdate,
       WS_METHODS.threadTrackMessage,
       WS_METHODS.threadUpdateAsk,
+      WS_METHODS.threadUpdateFlag,
       WS_METHODS.threadQuestionDraft,
       WS_METHODS.messageFollowUpsUpdate,
       ORCHESTRATION_V2_WS_METHODS.setThreadToolOverrides,
@@ -842,6 +845,12 @@ describe("settings mutation authorization", () => {
           patch: { tailnetConnect: { enabled: true } },
         }).pipe(Effect.flip),
       ).toMatchObject({ requiredPermission: AuthAccessWriteScope });
+      // Tailcat makes the server reachable from any network, and its key decides who can reach it.
+      for (const patch of [{ tailcatEnabled: true }, { tailcatKeyGeneration: 1 }]) {
+        expect(
+          yield* client[WS_METHODS.serverUpdateSettings]({ patch }).pipe(Effect.flip),
+        ).toMatchObject({ requiredPermission: AuthAccessWriteScope });
+      }
       expect(handled).toBe(false);
     }),
   );

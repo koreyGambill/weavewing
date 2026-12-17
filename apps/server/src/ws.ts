@@ -6,8 +6,10 @@ import * as ThreadInsights from "./threadInsights/ThreadInsights.ts";
 import * as DefaultContext from "./threadInsights/DefaultContext.ts";
 import * as AgentContext from "./agentContext/AgentContext.ts";
 import * as ThreadTimeline from "./threadInsights/ThreadTimeline.ts";
+import * as ChatReplay from "./orchestration-v2/ChatReplay.ts";
 import * as ThreadNotes from "./threadNotes/ThreadNotes.ts";
 import * as ThreadRecord from "./threadRecord/ThreadRecord.ts";
+import * as OverrideSteering from "./threadRecord/overrideSteering.ts";
 import * as Decisions from "./decisions/Decisions.ts";
 import * as ThreadWorkspace from "./threadWorkspace/ThreadWorkspace.ts";
 import { OrchestrationDispatchCommandError } from "@weave/contracts";
@@ -45,6 +47,7 @@ import {
   authScopeResponse,
   AuthAccessStreamError,
   type AuthAccessStreamEvent,
+  AuthAccessWriteScope,
   AuthFilesystemReadScope,
   AuthFilesystemWriteScope,
   AuthOrchestrationOperateScope,
@@ -60,6 +63,7 @@ import {
   type DiscoveredLocalServerList,
   type EditorId,
   type FileManagerRevealKind,
+  type ServerTailcatStatus,
   type OrchestrationV2Command,
   type GitActionProgressEvent,
   type GitManagerServiceError,
@@ -262,6 +266,7 @@ import * as RepositoryIdentityResolver from "./project/RepositoryIdentityResolve
 import * as WorktreeSetupTracker from "./project/WorktreeSetupTracker.ts";
 import * as ServerEnvironment from "./environment/ServerEnvironment.ts";
 import * as DirectEndpoints from "./environment/DirectEndpoints.ts";
+import * as Tailcat from "./tailcat/Tailcat.ts";
 import * as RemoteOpenTargets from "./environment/RemoteOpenTargets.ts";
 import * as DefectReporter from "./observability/DefectReporter.ts";
 import * as EventLoopMonitor from "./observability/EventLoopMonitor.ts";
@@ -305,6 +310,7 @@ import * as VcsDriverRegistry from "./vcs/VcsDriverRegistry.ts";
 import * as VcsProjectConfig from "./vcs/VcsProjectConfig.ts";
 import * as PairingGrantStore from "./auth/PairingGrantStore.ts";
 import * as SessionStore from "./auth/SessionStore.ts";
+import { closeIdleSocket } from "./idleSocket.ts";
 import {
   failEnvironmentAuthInvalid,
   failEnvironmentInternal,
@@ -367,12 +373,23 @@ const resolveEditorConfig = Effect.fn("ws.resolveEditorConfig")(function* <E, R>
   };
 });
 
+/** The address lets its holder reach the server, so only a session that may share access sees it. */
+const tailcatForSession = (
+  status: Option.Option<ServerTailcatStatus>,
+  canShareAccess: boolean,
+): ServerTailcatStatus | undefined => {
+  if (Option.isNone(status)) return undefined;
+  const { address: _address, ...withoutAddress } = status.value;
+  return canShareAccess ? status.value : withoutAddress;
+};
+
 export const withLateConfigDiscovery = <E, R>(
   config: ClientServerConfig,
   liveUpdates: Stream.Stream<ServerConfigStreamEvent, E, R>,
   launcher: EditorDiscovery,
   remoteOpenTargets: RemoteOpenTargets.RemoteOpenTargets["Service"],
   directEndpoints: Pick<DirectEndpoints.DirectEndpoints["Service"], "resolve">,
+  tailcatChanges: Stream.Stream<ClientServerConfig["tailcat"]> = Stream.empty,
 ) => {
   const lateEditorConfig = Stream.fromEffect(launcher.resolveAvailableEditors()).pipe(
     Stream.filter(
@@ -405,9 +422,16 @@ export const withLateConfigDiscovery = <E, R>(
     Stream.map((endpoints) => ({ type: "directEndpointsResolved" as const, endpoints })),
   );
 
+  const tailcatUpdates = tailcatChanges.pipe(
+    Stream.map((tailcat) => ({ type: "tailcatChanged" as const, tailcat })),
+  );
+
   return Stream.merge(
     liveUpdates,
-    Stream.merge(lateEditorConfig, Stream.merge(lateRemoteOpenTargets, lateDirectEndpoints)),
+    Stream.merge(
+      lateEditorConfig,
+      Stream.merge(lateRemoteOpenTargets, Stream.merge(lateDirectEndpoints, tailcatUpdates)),
+    ),
   ).pipe(
     Stream.mapAccum(
       (): ClientServerConfig => config,
@@ -432,6 +456,14 @@ export const withLateConfigDiscovery = <E, R>(
               return [current, []];
             }
             const next = { ...current, directEndpoints: event.endpoints };
+            return [next, [{ version: 1, type: "snapshot", config: next }]];
+          }
+          case "tailcatChanged": {
+            if (JSON.stringify(current.tailcat) === JSON.stringify(event.tailcat)) {
+              return [current, []];
+            }
+            const { tailcat: _previous, ...rest } = current;
+            const next = event.tailcat === undefined ? rest : { ...rest, tailcat: event.tailcat };
             return [next, [{ version: 1, type: "snapshot", config: next }]];
           }
           case "keybindingsUpdated":
@@ -763,7 +795,14 @@ const ServerWsRpcGroup = WsRpcGroup.middleware(RpcInstrumentation);
 // crosses TypeScript's instantiation limit and the layer's requirements degrade to
 // `any`, so the handlers are registered as two disjoint, smaller groups.
 type ServerWsRpc = RpcGroup.Rpcs<typeof ServerWsRpcGroup>;
-const SPLIT_WS_RPC_PREFIXES = ["server", "pullRequests", "provider", "orchestration"] as const;
+const SPLIT_WS_RPC_PREFIXES = [
+  "server",
+  "pullRequests",
+  "provider",
+  "orchestration",
+  "threadWorkspace",
+  "threadRecord",
+] as const;
 type SplitWsRpc = Extract<
   ServerWsRpc,
   { readonly _tag: `${(typeof SPLIT_WS_RPC_PREFIXES)[number]}.${string}` }
@@ -1573,6 +1612,7 @@ export const layerWsRpc = (
       const defaultContext = yield* DefaultContext.DefaultContext;
       const agentContext = yield* AgentContext.AgentContext;
       const threadTimeline = yield* ThreadTimeline.ThreadTimeline;
+      const chatReplay = yield* ChatReplay.ChatReplay;
       const threadNotes = yield* ThreadNotes.ThreadNotes;
       const comments = yield* CommentService.CommentService;
       const threadRecord = yield* ThreadRecord.ThreadRecord;
@@ -1584,6 +1624,7 @@ export const layerWsRpc = (
       const externalLauncher = yield* ExternalLauncher.ExternalLauncher;
       const remoteOpenTargets = yield* RemoteOpenTargets.RemoteOpenTargets;
       const directEndpoints = yield* DirectEndpoints.DirectEndpoints;
+      const tailcat = yield* Tailcat.Tailcat;
       const gitWorkflow = yield* GitWorkflowService.GitWorkflowService;
       const review = yield* ReviewService.ReviewService;
       const vcsProvisioning = yield* VcsProvisioningService.VcsProvisioningService;
@@ -1913,6 +1954,10 @@ export const layerWsRpc = (
           ? (yield* HostProcess.HomeDirectory).trim()
           : "";
         const lastEventLoopStall = yield* eventLoopMonitor.latestNoticeableStall;
+        const tailcatStatus = tailcatForSession(
+          yield* tailcat.status,
+          currentSession.scopes.includes(AuthAccessWriteScope),
+        );
         const discovery = yield* resolveOpenDiscoveryForConfig({
           deferEditors: options.deferNetworkDiscovery,
           editors: externalLauncher.resolveAvailableEditors(),
@@ -1935,6 +1980,7 @@ export const layerWsRpc = (
           issues: keybindingsConfig.issues,
           providers,
           ...discovery,
+          ...(tailcatStatus === undefined ? {} : { tailcat: tailcatStatus }),
           observability: {
             logsDirectoryPath: config.logsDir,
             localTracingEnabled: true,
@@ -3297,14 +3343,23 @@ export const layerWsRpc = (
         [WS_METHODS.agentContextSave]: (input) => agentContext.save(input),
         [WS_METHODS.threadTimelineGet]: (input) => threadTimeline.get(input),
         [WS_METHODS.threadUserTurnsGet]: (input) => threadTimeline.userTurns(input),
+        [WS_METHODS.threadChatReplayGet]: (input) => chatReplay.preview(input),
         [WS_METHODS.threadNotesGet]: (input) => threadNotes.get(input),
         [WS_METHODS.threadRecordRead]: (input) => threadRecord.read(input),
-        [WS_METHODS.threadRecordAdd]: (input) => threadRecord.add(input, "user"),
+        [WS_METHODS.threadRecordAdd]: (input) =>
+          OverrideSteering.addFromUser(input).pipe(
+            Effect.provideService(ThreadRecord.ThreadRecord, threadRecord),
+            Effect.provideService(
+              ThreadManagementService.ThreadManagementService,
+              threadManagement,
+            ),
+          ),
         [WS_METHODS.threadRecordRevise]: (input) => threadRecord.revise(input, "user"),
         [WS_METHODS.threadRecordRetire]: (input) => threadRecord.retire(input, "user"),
         [WS_METHODS.threadRecordPreview]: ({ threadId }) => threadRecord.preview(threadId),
         [WS_METHODS.threadRecordRestore]: (input) => threadRecord.restore(input, "user"),
         [WS_METHODS.threadRecordRescope]: (input) => threadRecord.rescope(input, "user"),
+        [WS_METHODS.threadRecordActivity]: (input) => threadRecord.activity(input),
         [WS_METHODS.decisionsList]: (input) => decisions.list(input),
         [WS_METHODS.decisionsConfirm]: (input) => decisions.confirm(input),
         [WS_METHODS.decisionsCorrect]: (input) => decisions.correct(input),
@@ -3323,6 +3378,8 @@ export const layerWsRpc = (
         [WS_METHODS.threadWorkspaceGet]: (input) => threadWorkspace.get(input),
         [WS_METHODS.threadTrackMessage]: (input) => threadWorkspace.trackMessage(input),
         [WS_METHODS.threadUpdateAsk]: (input) => threadWorkspace.updateAsk(input),
+        [WS_METHODS.threadUpdateFlag]: (input) => threadWorkspace.updateFlag(input),
+        [WS_METHODS.threadFlagSource]: (input) => threadWorkspace.flagSource(input),
         [WS_METHODS.threadAsksRead]: (input) => threadWorkspace.asksRead(input),
         [WS_METHODS.threadUserTurnAges]: (input) => threadWorkspace.userTurnAges(input),
         [WS_METHODS.threadListRead]: (input) => threadWorkspace.listRead(input),
@@ -3825,6 +3882,11 @@ export const layerWsRpc = (
                   resolveTargets: () => Fiber.join(remoteTargets),
                 },
                 { resolve: () => Fiber.join(directResult) },
+                tailcat.changes.pipe(
+                  Stream.map((status) =>
+                    tailcatForSession(status, currentSession.scopes.includes(AuthAccessWriteScope)),
+                  ),
+                ),
               );
               return Stream.concat(
                 rpcInitialItems([
@@ -3919,6 +3981,9 @@ export const layerWsRpc = (
     }),
   );
 
+// Long enough for a client to close a tab or two; a refusal is never permanent.
+const CONNECTION_LIMIT_RETRY_AFTER_SECONDS = 5;
+
 // Default socket-level Defect frames end every pending client request.
 export const WS_RPC_SERVER_OPTIONS = {
   disableTracing: true,
@@ -3989,7 +4054,8 @@ export const layer = Layer.unwrap(
         );
         yield* analytics.recordOwners(readClientOwners(request), "client");
         const reportProfiles = yield* serverBrowser.profileReporter;
-        const rpcWebSocketHttpEffect = yield* Effect.gen(function* () {
+        // Built only once the connection is admitted, so a refused one costs no RPC server.
+        const makeRpcWebSocketHttpEffect = Effect.gen(function* () {
           const { protocol, httpEffect } = yield* RpcServer.makeProtocolWithHttpEffectWebsocket;
           yield* RpcServer.make(ServerWsRpcGroup, WS_RPC_SERVER_OPTIONS).pipe(
             Effect.provideService(
@@ -4088,22 +4154,29 @@ export const layer = Layer.unwrap(
           });
         // The RPC server upgrades the request itself, so the socket is observed and its frames
         // split through the request it reads.
-        const framedRpcWebSocketHttpEffect = rpcWebSocketHttpEffect.pipe(
-          Effect.provideService(
-            HttpServerRequest.HttpServerRequest,
-            Object.create(request, {
-              upgrade: {
-                value: request.upgrade.pipe(
-                  // A request without an upgrade fails here as a parse error, which answers 400.
-                  Effect.tapError((error) =>
-                    recordSocket("upgrade_failed", 400, error.reason._tag),
-                  ),
-                  Effect.map(observeHandshake),
-                  Effect.map((socket) => (splitFrames ? splitLargeSocketFrames(socket) : socket)),
-                ),
-              },
-            }),
-          ),
+        const framedRpcWebSocketHttpEffect = Effect.flatMap(
+          makeRpcWebSocketHttpEffect,
+          (rpcWebSocketHttpEffect) =>
+            rpcWebSocketHttpEffect.pipe(
+              Effect.provideService(
+                HttpServerRequest.HttpServerRequest,
+                Object.create(request, {
+                  upgrade: {
+                    value: request.upgrade.pipe(
+                      // A request without an upgrade fails here as a parse error, which answers 400.
+                      Effect.tapError((error) =>
+                        recordSocket("upgrade_failed", 400, error.reason._tag),
+                      ),
+                      Effect.map(closeIdleSocket),
+                      Effect.map(observeHandshake),
+                      Effect.map((socket) =>
+                        splitFrames ? splitLargeSocketFrames(socket) : socket,
+                      ),
+                    ),
+                  },
+                }),
+              ),
+            ),
         );
         return yield* Effect.acquireUseRelease(
           sessions.markConnected(session.sessionId),
@@ -4119,6 +4192,21 @@ export const layer = Layer.unwrap(
               ),
             ),
           () => sessions.markDisconnected(session.sessionId),
+        ).pipe(
+          Effect.catchTags({
+            // Clients treat a refused upgrade as a dropped connection and retry with backoff.
+            SessionConnectionLimitError: Effect.fnUntraced(function* (error) {
+              const status = error.limit === "session" ? 429 : 503;
+              yield* recordSocket("too_many_connections", status, error.limit);
+              return HttpServerResponse.jsonUnsafe(
+                { code: "too_many_connections", message: error.message },
+                {
+                  status,
+                  headers: { "retry-after": String(CONNECTION_LIMIT_RETRY_AFTER_SECONDS) },
+                },
+              );
+            }),
+          }),
         );
       }).pipe(
         Effect.catchTags({

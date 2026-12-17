@@ -1,6 +1,7 @@
 // @effect-diagnostics nodeBuiltinImport:off - Tests use Node's glob matcher to verify electron-builder exclusions.
 import * as NodeCrypto from "node:crypto";
 import * as NodePath from "node:path";
+import { vi } from "vite-plus/test";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { createPackageWithOptions, extractFile } from "@electron/asar";
@@ -50,6 +51,7 @@ import {
   LinuxPackagedAppMissingError,
   MacPackagedAppMissingError,
   stageBrowserSecret,
+  stageTailcat,
   validateLinuxPackagedPayload,
   validateMacPackagedPayload,
   validateWindowsPackagedPayload,
@@ -72,6 +74,8 @@ import {
   releasePackageFiles,
 } from "./update-release-package-versions.ts";
 import { localDesktopBuildEnvironment } from "./update-local-desktop.ts";
+import * as Tailcat from "./lib/tailcat.ts";
+import { TAILCAT_VERSION } from "./lib/tailcat.ts";
 import * as HostProcess from "@weave/shared/HostProcess";
 import { symlinksSupported } from "@weave/shared/testing/symlinks";
 
@@ -173,6 +177,8 @@ const makeWindowsPayloadFixture = Effect.fn("test.makeWindowsPayloadFixture")(fu
     path.join(resourcesDir, "resource-monitor/weave-resource-monitor.exe"),
     "monitor",
   );
+  yield* fs.makeDirectory(path.join(resourcesDir, "tailcat"), { recursive: true });
+  yield* fs.writeFileString(path.join(resourcesDir, "tailcat/tailcat.exe"), "tailcat");
   const appExecutableName = "weave.exe";
   yield* fs.writeFileString(path.join(packagedAppDir, appExecutableName), "electron");
   yield* fs.writeFileString(path.join(packagedAppDir, "chrome_crashpad_handler.exe"), "crashpad");
@@ -588,6 +594,36 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
     ),
   );
 
+  it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+    "stages an owner-writable Mac licence without changing the Go cache",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fs.makeTempDirectoryScoped({ prefix: "weave-tailcat-license-" });
+        const licensePath = path.join(root, "LICENSE");
+        yield* fs.writeFileString(licensePath, "Example licence");
+        yield* fs.chmod(licensePath, 0o444);
+        using _build = vi.spyOn(Tailcat, "buildTailcat").mockImplementation(({ outputPath }) =>
+          Effect.gen(function* () {
+            yield* fs.makeDirectory(path.dirname(outputPath), { recursive: true });
+            yield* fs.writeFileString(outputPath, "executable");
+            return { licensePath, noticesText: "Notices" };
+          }).pipe(Effect.orDie),
+        );
+        yield* stageTailcat({
+          stageResourcesDir: root,
+          platform: "mac",
+          arch: "arm64",
+          verbose: false,
+        });
+        const staged = path.join(root, "tailcat", "LICENSE");
+        assert.equal(yield* fs.readFileString(staged), "Example licence");
+        assert.equal((yield* fs.stat(staged)).mode & 0o777, 0o644);
+        assert.equal((yield* fs.stat(licensePath)).mode & 0o777, 0o444);
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
   it.effect("stages the repo-root LICENSE into every platform's resources", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
@@ -803,7 +839,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
       assert.isNotEmpty(prompts);
       for (const [key, prompt] of prompts) {
         assert.include(prompt, "Weavewing", key);
-        assert.notInclude(prompt, "Weavewing", key);
+        assert.notInclude(prompt, "T3 Code", key);
       }
     }),
   );
@@ -1359,7 +1395,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
       ChildProcessSpawner.ChildProcessSpawner,
       ChildProcessSpawner.make((command) => {
         commands.push(command as unknown as (typeof commands)[number]);
-        return Effect.succeed(mockProcess(0));
+        return Effect.succeed(mockProcess(0, `tailcat ${TAILCAT_VERSION}\n`));
       }),
     );
 
@@ -1409,6 +1445,50 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
       ),
     );
   });
+
+  it.effect(
+    "runs the packaged Windows tailcat and refuses one that reports another version",
+    () => {
+      const commands: Array<{ readonly command: string; readonly args: ReadonlyArray<string> }> =
+        [];
+      const spawnerLayer = Layer.succeed(
+        ChildProcessSpawner.ChildProcessSpawner,
+        ChildProcessSpawner.make((command) => {
+          commands.push(command as unknown as (typeof commands)[number]);
+          return Effect.succeed(mockProcess(0, "tailcat v0.0.1\n"));
+        }),
+      );
+
+      return Effect.scoped(
+        Effect.gen(function* () {
+          const fixture = yield* makeWindowsPayloadFixture({ copyUnpackedNatives: true });
+          const error = yield* validateWindowsPackagedPayload({
+            stageDistDir: fixture.stageDistDir,
+            appExecutableName: fixture.appExecutableName,
+            targetArch: "x64",
+            appVersion: WINDOWS_PAYLOAD_FIXTURE_VERSION,
+          }).pipe(Effect.flip);
+
+          assert.instanceOf(error, WindowsPackagedPayloadValidationError);
+          assert.equal(error.reason, "tailcat-invalid");
+          const run = commands.find((command) => command.command.endsWith("tailcat.exe"));
+          assert.equal(
+            run?.command,
+            NodePath.join(fixture.packagedAppDir, "resources", "tailcat", "tailcat.exe"),
+          );
+          assert.deepStrictEqual(run?.args, ["version"]);
+        }),
+      ).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            spawnerLayer,
+            Layer.succeed(HostProcess.Platform, "win32"),
+            Layer.succeed(HostProcess.Architecture, "x64"),
+          ),
+        ),
+      );
+    },
+  );
 
   it.effect("refuses a Linux build on a host that cannot build the browser secret helper", () => {
     const commands: Array<{ readonly command: string }> = [];
@@ -1586,6 +1666,18 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         assert.deepStrictEqual(resourceMonitorError.missingFiles, [
           "resource-monitor/weave-resource-monitor.exe",
         ]);
+
+        yield* fs.remove(resourceMonitorPath, { recursive: true });
+        yield* fs.writeFileString(resourceMonitorPath, "monitor");
+        yield* fs.remove(path.join(fixture.packagedAppDir, "resources/tailcat/tailcat.exe"));
+        const tailcatError = yield* validateWindowsPackagedPayload({
+          stageDistDir: fixture.stageDistDir,
+          appExecutableName: fixture.appExecutableName,
+          targetArch: "x64",
+          appVersion: WINDOWS_PAYLOAD_FIXTURE_VERSION,
+        }).pipe(Effect.flip);
+        assert.instanceOf(tailcatError, WindowsPackagedPayloadValidationError);
+        assert.equal(tailcatError.reason, "tailcat-missing");
       }),
     ),
   );
@@ -1935,7 +2027,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
   it("parses Windows bsdtar member listings with CRLF line endings", () => {
     assert.deepStrictEqual(
       parseWslRuntimeArchiveMembers(
-        "./weave-1.2.3-linux-x64/weave\r\nt3-1.2.3-linux-x64/client/\r\n",
+        "./weave-1.2.3-linux-x64/weave\r\nweave-1.2.3-linux-x64/client/\r\n",
       ),
       ["weave-1.2.3-linux-x64/weave", "weave-1.2.3-linux-x64/client"],
     );

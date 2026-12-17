@@ -14,6 +14,8 @@ import {
   type OrchestrationV2Subagent,
   type ScopedThreadRef,
   type ThreadQuestion,
+  AuthOrchestrationOperateScope,
+  AuthStandardClientScopes,
   type ThreadWorkspace,
   type VcsStatusResult,
   ORCHESTRATION_V2_WS_METHODS,
@@ -27,18 +29,21 @@ import {
   ThreadWorkspaceError,
 } from "@weave/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@weave/contracts/settings";
+import { executeAtomQuery } from "@weave/client-runtime/state/runtime";
 import { threadQuestionAnswerRecord } from "@weave/client-runtime/state/thread-questions";
 import { waitingItemDiscussRecord } from "@weave/client-runtime/state/waiting-item-references";
 import { unavailableComposerContextReferences } from "@weave/shared/composerContextReferences";
+import { compileResolvedKeybindingsConfig } from "@weave/shared/keybindings";
 import type * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import * as DateTime from "effect/DateTime";
-import type { ReviewDiffPreviewInput } from "@weave/contracts";
+import type { AuthEnvironmentScope, ReviewDiffPreviewInput } from "@weave/contracts";
 import { expect, it, vi } from "vite-plus/test";
 import { cdp, page, userEvent } from "vite-plus/test/browser";
 
 import { AppRoot } from "~/AppRoot";
+import appCss from "~/index.css?inline";
 // The route loads ChatView lazily, and its first transform (React Compiler over ~4k lines)
 // takes 6-11s; importing it here keeps that out of the test's timeout.
 import "~/components/ChatView";
@@ -58,6 +63,7 @@ import { getRouter } from "~/router";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { composerRowPickerBranchAtom } from "~/components/chat/composerRowPickerBranch";
 import { serverEnvironment } from "~/state/server";
+import { environmentSession } from "~/state/session";
 import { environmentThreadDetails } from "~/state/threads";
 import {
   ENVIRONMENT_ID,
@@ -152,6 +158,8 @@ vi.mock(import("~/rpc/requestLatencyState"), async (original) => ({
 }));
 
 it("shows the archived suffix inline and the full history when opened on its own", async () => {
+  // A restored panel can cover the archive button at the default viewport width.
+  useToolSidebarStore.setState(useToolSidebarStore.getInitialState());
   const source = threadWithHistory("rewind-main", 2);
   const archive = {
     ...threadWithHistory("rewind-archive", 1),
@@ -171,10 +179,13 @@ it("shows the archived suffix inline and the full history when opened on its own
     createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${source.id}`] }),
   );
   await router.load();
-  await using _app = await render(<AppRoot router={router} />, {
-    // AppRoot brings its own router.
-    router: false,
-  });
+  await using _app = await render(
+    <>
+      <style>{appCss}</style>
+      <AppRoot router={router} />
+    </>,
+    { router: false },
+  );
 
   const prefix = "Answer 0 for rewind-main.";
   const suffix = "Answer 1 for rewind-main.";
@@ -188,6 +199,14 @@ it("shows the archived suffix inline and the full history when opened on its own
     .element(pane.getByText("Answer 0 for rewind-archive.", { exact: false }))
     .toBeVisible();
   await expect.element(pane.getByText(prefix, { exact: false })).not.toBeInTheDocument();
+  const canvas = document.querySelector<HTMLElement>(
+    `${paneSelector} [data-inline-side-chat-canvas]`,
+  )!;
+  await vi.waitFor(() => expect(canvas.clientHeight).toBeGreaterThan(0));
+  // Expanded quick looks can rise above the inline chat into the parent conversation.
+  const column = canvas.closest<HTMLElement>("[data-chat-column]")!;
+  expect(getComputedStyle(column).overflowY).toBe("visible");
+  expect(getComputedStyle(column.parentElement!).overflowY).toBe("visible");
   await userEvent.click(pane.getByRole("button", { name: "Open full chat" }));
   await vi.waitFor(() => expect(document.querySelector(paneSelector)).toBeNull());
   await expect.element(page.getByText(prefix, { exact: false })).toBeVisible();
@@ -1992,6 +2011,11 @@ it("selecting a side-chat tab focuses that side chat's composer", async () => {
   await expect.element(mainEditor).toHaveTextContent("main draft");
 });
 
+// On macOS the default shortcut toggles the sidebar strip instead of the thread panel.
+const contextShortcut = compileResolvedKeybindingsConfig([
+  { key: "mod+shift+b", command: "threadPanel.toggle" },
+]);
+
 it("shows no card left open in a saved thread's chat, and opens its Context on the first shortcut", async () => {
   await import("~/index.css");
   await using viewport = new AsyncDisposableStack();
@@ -1999,7 +2023,7 @@ it("shows no card left open in a saved thread's chat, and opens its Context on t
   viewport.defer(() => page.viewport(initial.width, initial.height));
   await page.viewport(1560, 860);
   const thread = threadWithHistory("legacy-inline-details", 3);
-  using _environment = installFakeEnvironment([thread]);
+  using _environment = installFakeEnvironment([thread], { keybindings: contextShortcut });
   const threadRef = scopeThreadRef(ENVIRONMENT_ID, thread.id);
   useRightPanelStore.getState().setThreadPanelOpen(threadRef, "inline", true);
   __setClientSettingsForTests({
@@ -2021,9 +2045,13 @@ it("shows no card left open in a saved thread's chat, and opens its Context on t
   await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
   const tile = document.querySelector<HTMLElement>("[data-chat-canvas]")!;
   expect(tile.querySelector("[data-thread-details-panel]")).toBeNull();
-  await userEvent.click(page.getByRole("button", { name: "Open Context" }));
+  // The context meter opens its quick look even with no usage yet, and that opens the panel.
+  await userEvent.click(page.getByRole("button", { name: /^Context:/ }));
+  const inspector = page.getByRole("region", { name: "Context inspector" });
+  await userEvent.click(inspector.getByRole("button", { name: "Open in panel" }));
   const sidePanel = page.getByRole("complementary", { name: "Side panel" });
   await expect.element(sidePanel.getByRole("region", { name: "Context" })).toBeVisible();
+  await expect.element(inspector).toBeVisible();
   expect(tile.querySelector("[data-thread-details-panel]")).toBeNull();
   await userEvent.keyboard("{ControlOrMeta>}{Shift>}b{/Shift}{/ControlOrMeta}");
   await vi.waitFor(() => expect(useToolSidebarStore.getState().open).toBe(false));
@@ -2046,7 +2074,7 @@ it("shows agent counts in the row under the composer and agents in Thread Detail
     ...threadWithHistory("workspace-side-chat", 1),
     sideChatOf: thread.id,
   };
-  using _environment = installFakeEnvironment([thread, child]);
+  using _environment = installFakeEnvironment([thread, child], { keybindings: contextShortcut });
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
@@ -2094,7 +2122,7 @@ it("shows agent counts in the row under the composer and agents in Thread Detail
   // The dot carries the status, so the row shows only the number.
   await vi.waitFor(() => expect(lineageControl.element().textContent).toBe("1"));
   await lineageControl.click();
-  const lineage = page.getByRole("dialog", { name: "Agents" });
+  const lineage = page.getByRole("region", { name: "Agents in this thread" });
   const agent = lineage.getByRole("button", { name: /Fixture running agent/ });
   await agent.click();
   await expect.element(lineage.getByText("Check the composer.")).toBeVisible();
@@ -2108,30 +2136,21 @@ it("shows agent counts in the row under the composer and agents in Thread Detail
     .toBeVisible();
   await userEvent.keyboard("{Escape}");
 
-  // The details shortcut opens this thread's Context in the side panel, not a card in the chat.
   await using _panel = {
     [Symbol.asyncDispose]: () =>
       act(() => useToolSidebarStore.getState().dispatch({ type: "close" })),
   };
-  await userEvent.keyboard("{ControlOrMeta>}{Shift>}b{/Shift}{/ControlOrMeta}");
+  await lineageControl.click();
+  await lineage.getByRole("button", { name: "Open in panel" }).click();
   const sidePanel = page.getByRole("complementary", { name: "Side panel" });
-  await expect.element(sidePanel.getByRole("region", { name: "Context" })).toBeVisible();
-  await expect.element(card).not.toBeInTheDocument();
+  const panelAgent = sidePanel.getByRole("button", { name: /Fixture running agent/ });
+  await expect.element(panelAgent).toBeVisible();
   await expect
-    .element(page.getByRole("button", { name: "Close Context" }))
-    .toHaveAttribute("aria-pressed", "true");
-  await expect
-    .element(page.getByRole("button", { name: "Toggle thread details panel" }))
-    .not.toBeInTheDocument();
-  // The thread's agents are with its related threads on Work's Activity tab.
-  await act(() =>
-    useToolSidebarStore
-      .getState()
-      .dispatch({ type: "show", view: "work-map", section: "work-map:activity" }),
-  );
-  await expect
-    .element(sidePanel.getByRole("button", { name: /Fixture running agent/ }))
+    .element(lineage.getByRole("button", { name: /Fixture running agent/ }))
     .toBeVisible();
+  // The next click elsewhere, here in the panel, closes the unpinned quick look.
+  await panelAgent.click();
+  await expect.element(lineage).not.toBeInTheDocument();
   await expect.element(card).not.toBeInTheDocument();
 });
 
@@ -2240,7 +2259,7 @@ it("opens the agents list and the thread menu's entries by keyboard, returning f
   (await agents.element()).focus();
   await expect.element(agents).toHaveFocus();
   await userEvent.keyboard("{Enter}");
-  const agentsList = page.getByRole("dialog", { name: "Agents" });
+  const agentsList = page.getByRole("region", { name: "Agents in this thread" });
   await expect.element(agentsList.getByRole("button", { name: /Row reviewer/ })).toBeVisible();
   await userEvent.keyboard("{Escape}");
   await expect.element(agentsList).not.toBeInTheDocument();
@@ -2291,6 +2310,10 @@ async function renderRowAtWidth(
     readonly refName: string;
     readonly pr: VcsStatusResult["pr"];
   } = { refName: "feature/row-under-the-composer-sweep", pr: null },
+  environment: {
+    readonly threadHandoff?: boolean;
+    readonly scopes?: ReadonlyArray<AuthEnvironmentScope>;
+  } = {},
 ) {
   await import("~/index.css");
   const stack = new AsyncDisposableStack();
@@ -2305,6 +2328,7 @@ async function renderRowAtWidth(
   };
   stack.use(
     installFakeEnvironment([thread], {
+      ...environment,
       vcsStatus: {
         _tag: "snapshot",
         local: {
@@ -2403,7 +2427,7 @@ it("returns the chips and the branch from the thread menu when the row widens ag
     .toBeVisible();
   await vi.waitFor(() => expect(["branch", "pull-request", "automation"].every(inRow)).toBe(true));
 
-  await page.viewport(320, 860);
+  await page.viewport(260, 860);
   await vi.waitFor(() => expect(["branch", "pull-request", "automation"].every(inMenu)).toBe(true));
   // Each chip's thread menu row shows the chip's own value.
   await page.getByRole("button", { name: "Thread menu" }).click();
@@ -2492,8 +2516,10 @@ it("offers Automations with a count of the active ones, hidden at zero", async (
   );
   await vi.waitFor(() => expect(automations.element().textContent).toBe("2"));
   await automations.click();
-  await expect.element(page.getByRole("menuitem", { name: /Paused sweep/ })).toBeVisible();
-  await expect.element(page.getByRole("menuitem", { name: "Open Automations" })).toBeVisible();
+  // Its quick look lists every automation here and opens the full tool.
+  const quickLook = page.getByRole("region", { name: /Automations/ });
+  await expect.element(quickLook.getByText(/Paused sweep/)).toBeVisible();
+  await expect.element(quickLook.getByRole("button", { name: "Open in panel" })).toBeVisible();
 });
 
 it("gathers Hand off, Fork and Side chat under one composer menu that never sends", async () => {
@@ -2519,7 +2545,7 @@ it("gathers Hand off, Fork and Side chat under one composer menu that never send
     router: false,
   });
   await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
-  const menu = page.getByRole("button", { name: "Hand off, fork, or side chat" });
+  const menu = page.getByRole("button", { name: "Hand off, fork, side chat, or location" });
   await expect.element(menu).toBeVisible();
   for (const name of ["Hand off", "Fork conversation", "Open a side chat"]) {
     await expect.element(page.getByRole("button", { name, exact: true })).not.toBeInTheDocument();
@@ -2593,7 +2619,7 @@ it("opens Hand off idle and requests a summary only when Generate summary is cli
     router: false,
   });
   await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
-  const menu = page.getByRole("button", { name: "Hand off, fork, or side chat" });
+  const menu = page.getByRole("button", { name: "Hand off, fork, side chat, or location" });
   const dialog = page.getByRole("dialog", { name: "Hand off summary" });
   const openHandoff = async () => {
     await menu.click();
@@ -2608,8 +2634,18 @@ it("opens Hand off idle and requests a summary only when Generate summary is cli
     .element(dialog.getByText("A different model summarizes saved messages."))
     .toBeVisible();
   expect(calls).toHaveLength(0);
-  await expect.element(dialog.getByText(/uses tokens/)).toBeVisible();
+  await expect
+    .element(
+      dialog.getByText(
+        /to the selected model and uses its tokens\. The source model is not called\./,
+      ),
+    )
+    .toBeVisible();
   await expect.element(dialog.getByRole("button", { name: "Generate summary" })).toBeEnabled();
+  // This server does not advertise saved-context handoffs, so the no-model choice is not offered.
+  await expect
+    .element(dialog.getByRole("button", { name: "Build without a model" }))
+    .not.toBeInTheDocument();
 
   await dialog.getByRole("button", { name: "Cancel" }).click();
   await expect.element(dialog).not.toBeInTheDocument();
@@ -2656,6 +2692,76 @@ it("opens Hand off idle and requests a summary only when Generate summary is cli
   expect(useComposerDraftStore.getState().getComposerDraft(threadRef)?.prompt).toBe(
     "Keep this draft",
   );
+});
+
+it("builds a handoff without a model only when asked, and never falls back to one", async () => {
+  await import("~/index.css");
+  await using viewport = new AsyncDisposableStack();
+  const initial = { width: window.innerWidth, height: window.innerHeight };
+  viewport.defer(() => page.viewport(initial.width, initial.height));
+  await page.viewport(1400, 860);
+  const thread = threadWithHistory("row-handoff-saved", 1);
+  using _environment = installFakeEnvironment([thread], {
+    acceptCommands: true,
+    summaryHandoff: true,
+    summaryHandoffOptions: true,
+    summaryHandoffSavedContext: true,
+  });
+  const calls: unknown[] = [];
+  using _prepare = answerRpc(
+    ORCHESTRATION_V2_WS_METHODS.prepareSummaryHandoff,
+    (input: unknown) => {
+      calls.push(input);
+      return calls.length === 1
+        ? Effect.fail(new OrchestrationV2PrepareSummaryHandoffError({ cause: "Unavailable" }))
+        : Effect.succeed({
+            kind: "saved_context",
+            text: "## Limits\n- Older messages have not been imported.",
+            truncated: true,
+          });
+    },
+  );
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, { router: false });
+  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
+  await page.getByRole("button", { name: "Hand off, fork, side chat, or location" }).click();
+  await page.getByRole("menuitem", { name: "Hand off", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Hand off summary" });
+  await expect
+    .element(dialog.getByText(/It sends nothing to a provider and uses no tokens\./))
+    .toBeVisible();
+  // A smaller writer is chosen for Generate summary; the no-model choice must not carry it.
+  await dialog.getByRole("button", { name: "Summary model" }).click();
+  await page.getByRole("option", { name: /GPT-5\.5/ }).click();
+  expect(calls).toHaveLength(0);
+
+  await dialog.getByRole("button", { name: "Build without a model" }).click();
+  const retry = dialog.getByRole("button", { name: "Retry without a model" });
+  await expect.element(retry).toBeEnabled();
+  await expect
+    .element(dialog.getByRole("button", { name: "Generate summary" }))
+    .not.toBeInTheDocument();
+  await retry.click();
+  await expect
+    .element(dialog.getByRole("textbox", { name: "Handoff text" }))
+    .toHaveValue("## Limits\n- Older messages have not been imported.");
+  await expect
+    .element(dialog.getByText(/Built from saved records without a model\./))
+    .toBeVisible();
+  await expect.element(dialog.getByText(/Only the most recent text fit/)).not.toBeInTheDocument();
+  await expect.element(dialog.getByText("You changed the summary model.")).not.toBeInTheDocument();
+  expect(calls).toEqual([
+    { threadId: thread.id, strategy: "saved_context" },
+    { threadId: thread.id, strategy: "saved_context" },
+  ]);
+  expect(dispatchedCommands().some((command) => command.type === "message.dispatch")).toBe(false);
 });
 
 it("hides the branch's pull request while the branch picker shows another ref", async () => {
@@ -2720,6 +2826,166 @@ it("hands a thread off to a new worktree from the location menu", async () => {
       runSetupScript: true,
     }),
   ]);
+});
+
+it("names the project and worktree in one location picker that shows the full path", async () => {
+  await using _row = await renderRowAtWidth("row-location-worktree", "/w/render-retry", 1280);
+  const location = page.getByRole("button", { name: /^Location:/ });
+  await expect.element(location).toBeVisible();
+  // The project and the worktree's own folder, not the whole path.
+  await expect.element(location).toHaveTextContent("renderrender-retry");
+  // The read-only worktree chip folds into the location rather than repeating it.
+  expect(
+    document.querySelectorAll(
+      '[data-composer-row-item="location"] [data-composer-context-control]',
+    ),
+  ).toHaveLength(1);
+  await openLocationMenuByKeyboard(location);
+  await expect.element(page.getByText("/w/render-retry", { exact: true })).toBeVisible();
+  await expect.element(page.getByRole("menuitem", { name: /Change folder/ })).toHaveFocus();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(location).toHaveFocus();
+});
+
+it("continues on another machine from the location picker and the send menu", async () => {
+  await using _row = await renderRowAtWidth(
+    "row-continue-elsewhere",
+    null,
+    1280,
+    undefined,
+    undefined,
+    { threadHandoff: true },
+  );
+  const location = page.getByRole("button", { name: /^Location:/ });
+  await openLocationMenuByKeyboard(location);
+  await page.getByRole("menuitem", { name: "Continue on another machine…" }).click();
+  const dialog = page.getByRole("dialog", { name: "Continue on another machine" });
+  await expect.element(dialog).toBeVisible();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(dialog).not.toBeInTheDocument();
+
+  await page.getByRole("button", { name: "Hand off, fork, side chat, or location" }).click();
+  // The summary Hand off stays beside the location's ways out.
+  await expect.element(page.getByRole("menuitem", { name: "Location", exact: true })).toBeVisible();
+  await page.getByRole("menuitem", { name: "Continue on another machine…" }).click();
+  await expect.element(dialog).toBeVisible();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(dialog).not.toBeInTheDocument();
+});
+
+it("explains why a running thread cannot continue on another machine", async () => {
+  await using _row = await renderRowAtWidth(
+    "row-continue-running",
+    null,
+    1280,
+    { status: "running", activeRunId: RunId.make("run-continue-running") },
+    undefined,
+    { threadHandoff: true },
+  );
+  await page.getByRole("button", { name: "Hand off, fork, side chat, or location" }).click();
+  const item = page.getByRole("menuitem", { name: /Continue on another machine/ });
+  await expect.element(item).toHaveAttribute("aria-disabled", "true");
+  await expect.element(item.getByText("Stop the turn or let it finish first.")).toBeVisible();
+  await userEvent.keyboard("{Escape}");
+  await openLocationMenuByKeyboard(page.getByRole("button", { name: /^Location:/ }));
+  await expect
+    .element(page.getByRole("menuitem", { name: /Continue on another machine/ }))
+    .toHaveAttribute("aria-disabled", "true");
+  await userEvent.keyboard("{Escape}");
+});
+
+it("offers the location picker's actions in the send menu's Location submenu", async () => {
+  await using _row = await renderRowAtWidth("row-location-from-send", "/w/send-location", 1280);
+  const send = page.getByRole("button", { name: "Hand off, fork, side chat, or location" });
+  await send.click();
+  await page.getByRole("menuitem", { name: "Location", exact: true }).click();
+  // The submenu shows the same full path and actions as the picker, not a jump to it.
+  await expect.element(page.getByText("/w/send-location", { exact: true })).toBeVisible();
+  const changeFolder = page.getByRole("menuitem", { name: /Change folder/ });
+  await expect.element(changeFolder).toBeVisible();
+  expect(document.querySelectorAll("[data-composer-location-path]")).toHaveLength(1);
+  await changeFolder.click();
+  const dialog = page.getByRole("dialog", { name: /Change folder/ });
+  await expect.element(dialog).toBeVisible();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(dialog).not.toBeInTheDocument();
+  // The picker itself stayed closed and keeps the keyboard when opened next.
+  const location = page.getByRole("button", { name: /^Location:/ });
+  expect(document.querySelector('[role="menu"]')).toBeNull();
+  await openLocationMenuByKeyboard(location);
+  await userEvent.keyboard("{Escape}");
+  await expect.element(location).toHaveFocus();
+});
+
+it("names a worktree folder called like its project once", async () => {
+  await using _row = await renderRowAtWidth("row-location-same-name", "/w/render", 1280);
+  const location = page.getByRole("button", { name: /^Location:/ });
+  await vi.waitFor(async () => expect((await location.element()).textContent).toBe("render"));
+  // The worktree icon still says the thread works in a worktree.
+  expect((await location.element()).querySelector("[data-composer-location-place] svg")).not.toBe(
+    null,
+  );
+  await openLocationMenuByKeyboard(location);
+  await expect.element(page.getByText("/w/render", { exact: true })).toBeVisible();
+  await userEvent.keyboard("{Escape}");
+});
+
+it("disables Change folder for a client that cannot change it", async () => {
+  const scopes: AuthEnvironmentScope[] = AuthStandardClientScopes.filter(
+    (scope) => scope !== AuthOrchestrationOperateScope,
+  );
+  await using _row = await renderRowAtWidth(
+    "row-location-read-only",
+    null,
+    1280,
+    undefined,
+    undefined,
+    { scopes },
+  );
+  // The session outlives each test, so it is read again for this one's grants and the next's.
+  const session = environmentSession.sessionStateAtom(ENVIRONMENT_ID);
+  await using restore = new AsyncDisposableStack();
+  restore.defer(async () => {
+    scopes.splice(0, scopes.length, ...AuthStandardClientScopes);
+    await executeAtomQuery(appAtomRegistry, session, { refresh: true });
+  });
+  await act(() => appAtomRegistry.refresh(session));
+  await openLocationMenuByKeyboard(page.getByRole("button", { name: /^Location:/ }));
+  const changeFolder = page.getByRole("menuitem", { name: /Change folder/ });
+  await expect.element(changeFolder).toHaveAttribute("aria-disabled", "true");
+  await expect
+    .element(changeFolder.getByText("You don’t have permission to change the folder."))
+    .toBeVisible();
+  await userEvent.keyboard("{Escape}");
+});
+
+it("leaves a thread's location picker closed after switching threads while it was open", async () => {
+  await import("~/index.css");
+  const first = { ...threadWithHistory("location-switch-first", 1), olderSettled: true as const };
+  const second = { ...threadWithHistory("location-switch-second", 1), olderSettled: true as const };
+  using _environment = installFakeEnvironment([first, second]);
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${first.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, { router: false });
+  await expect.element(page.getByText(`Answer 0 for ${first.id}.`)).toBeVisible();
+  await openLocationMenuByKeyboard(page.getByRole("button", { name: /^Location:/ }));
+
+  await router.navigate({ to: `/${ENVIRONMENT_ID}/${second.id}` });
+  await expect.element(page.getByText(`Answer 0 for ${second.id}.`)).toBeVisible();
+  await vi.waitFor(() =>
+    expect(document.querySelector("[data-composer-location-path]")).toBeNull(),
+  );
+
+  await router.navigate({ to: `/${ENVIRONMENT_ID}/${first.id}` });
+  await expect.element(page.getByText(`Answer 0 for ${first.id}.`)).toBeVisible();
+  await expect.element(page.getByRole("button", { name: /^Location:/ })).toBeVisible();
+  expect(document.querySelector("[data-composer-location-path]")).toBeNull();
 });
 
 // The thread moves focus to its composer as it opens, which can land after the location takes

@@ -2394,9 +2394,12 @@ function OpenCommandPaletteDialog(props: {
     actionItems.push({
       kind: "action",
       value: "action:decisions",
-      title: "Open this thread's instructions",
+      title: "Open this thread's overrides",
       searchTerms: [
         "context",
+        "overrides",
+        "exceptions",
+        "temporary",
         "instructions",
         "decisions",
         "standing instructions",

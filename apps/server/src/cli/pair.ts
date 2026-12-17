@@ -35,6 +35,7 @@ import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as ServerConfig from "../config.ts";
 import * as ManagedLimits from "../policy/managedLimits.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
+import { readRunningTailcatAddress } from "../tailcat/Tailcat.ts";
 import { resolveBaseDir } from "../os-jank.ts";
 import {
   type PersistedServerRuntimeState,
@@ -262,14 +263,14 @@ const probeEnvironmentDescriptor: (
   Effect.catch((outcome) => Effect.succeed(outcome)),
 );
 
-interface DiscoveredPairTarget {
+export interface DiscoveredPairTarget {
   readonly baseDir: string;
   readonly variant: PairStateVariant;
   readonly state: PersistedServerRuntimeState;
   readonly descriptor: ExecutionEnvironmentDescriptor;
 }
 
-const discoverPairTarget = Effect.fn("pair.discoverPairTarget")(function* (
+export const discoverPairTarget = Effect.fn("pair.discoverPairTarget")(function* (
   explicitBaseDir: string | undefined,
 ) {
   const bases: Array<string> = [];
@@ -331,7 +332,7 @@ const discoverPairTarget = Effect.fn("pair.discoverPairTarget")(function* (
 });
 
 /** Use the discovered state directory, independent of ambient config variables. */
-const makePairServerConfig = Effect.fn(function* (input: {
+export const makePairServerConfig = Effect.fn("pair.makePairServerConfig")(function* (input: {
   readonly target: DiscoveredPairTarget;
   readonly logLevel: ServerConfig.ServerConfig["Service"]["logLevel"];
 }) {
@@ -540,79 +541,99 @@ export const pairCommand = Command.make("pair", {
   ),
   Command.withHandler((flags) =>
     Effect.gen(function* () {
-      const cliLogLevel = yield* GlobalFlag.LogLevel;
-      const logLevel = Option.getOrElse(cliLogLevel, () => "Warn" as const);
-
       const explicitBaseDir = Option.getOrUndefined(flags.baseDir);
       const target = yield* discoverPairTarget(explicitBaseDir);
-      // Each protocol keeps auth in its own database, so a token minted here
-      // for another protocol's server would never be accepted by it. Refuse
-      // before any local layer opens (and migrates) that database.
-      const serverProtocolVersion = target.descriptor.orchestrationProtocolVersion ?? 1;
-      if (serverProtocolVersion !== ORCHESTRATION_PROTOCOL_VERSION) {
-        const platform = yield* HostProcess.Platform;
-        const baseDirArgs =
-          explicitBaseDir !== undefined && explicitBaseDir.trim().length > 0
-            ? ` --base-dir ${hostShellWord(platform, explicitBaseDir)}`
-            : "";
-        return yield* new IncompatibleServerProtocolError({
-          serverVersion: target.descriptor.serverVersion,
-          serverProtocolVersion,
-          pairCommand: `${CLI_COMMAND_NAME} pair${baseDirArgs}`,
-        });
-      }
-
-      const notes: Array<string> = [];
-      let pairingBaseUrl: string;
-      if (flags.tailscale) {
-        // Serve stays on after this command exits, so refuse before turning it on.
-        const policy = yield* ManagedPolicy.ManagedPolicy.pipe(Effect.provide(ManagedPolicy.layer));
-        if (!ManagedLimits.allowsTailscaleServe(policy)) {
-          return yield* ManagedLimits.refuseTailscaleServe(policy);
-        }
-        const resolved = yield* resolveTailscalePairingBase({
-          target,
-          servePort: flags.tailscaleServePort,
-        });
-        pairingBaseUrl = resolved.baseUrl;
-        notes.push(...resolved.notes);
-      } else {
-        pairingBaseUrl = resolveDirectPairingBaseUrl(target.state, yield* HostProcess.Platform);
-        if (isLoopbackHost(new URL(pairingBaseUrl).hostname)) {
-          notes.push(
-            "This URL is only reachable from this machine. To reach it from your other devices, run `weavewing up`, or re-run with --tailscale.",
-          );
-        } else if (target.state.privateNetworkOnly) {
-          notes.push(
-            "This URL works only from this machine's local network. From elsewhere, re-run with --tailscale.",
-          );
-        }
-        if (target.variant === "dev" && target.state.devUrl === undefined) {
-          notes.push(
-            "This dev server did not record its web URL; restart it so pairing can go through the web origin.",
-          );
-        }
-      }
-
-      const config = yield* makePairServerConfig({ target, logLevel });
-      const issued = yield* mintPairingLink({
-        config,
-        scopes: flags.scopes,
-        ttl: flags.ttl,
-        label: flags.label,
-      });
-      const pairingUrl = buildPairingUrl(pairingBaseUrl, issued.credential);
-
-      yield* Console.log(
-        formatPairOutput({
-          serverLabel: target.descriptor.label,
-          origin: target.state.origin,
-          pairingUrl,
-          token: issued.credential,
-          expiresAt: issued.expiresAt,
-          notes,
-        }),
-      );
+      return yield* printPairing({ ...flags, target });
     }).pipe(Effect.provide(FetchHttpClient.layer)),
   ),
 );
+
+/** Mints a pairing link for a running server and prints it with its QR code. */
+export const printPairing = Effect.fn("pair.printPairing")(function* (flags: {
+  readonly baseDir: Option.Option<string>;
+  readonly target: DiscoveredPairTarget;
+  readonly scopes: ReadonlyArray<AuthEnvironmentScope>;
+  readonly ttl: Option.Option<Duration.Duration>;
+  readonly label: Option.Option<string>;
+  readonly tailscale: boolean;
+  readonly tailscaleServePort: number;
+}) {
+  const cliLogLevel = yield* GlobalFlag.LogLevel;
+  const logLevel = Option.getOrElse(cliLogLevel, () => "Warn" as const);
+  const explicitBaseDir = Option.getOrUndefined(flags.baseDir);
+  const target = flags.target;
+  // Each protocol keeps auth in its own database, so a token minted here
+  // for another protocol's server would never be accepted by it. Refuse
+  // before any local layer opens (and migrates) that database.
+  const serverProtocolVersion = target.descriptor.orchestrationProtocolVersion ?? 1;
+  if (serverProtocolVersion !== ORCHESTRATION_PROTOCOL_VERSION) {
+    const platform = yield* HostProcess.Platform;
+    const baseDirArgs =
+      explicitBaseDir !== undefined && explicitBaseDir.trim().length > 0
+        ? ` --base-dir ${hostShellWord(platform, explicitBaseDir)}`
+        : "";
+    return yield* new IncompatibleServerProtocolError({
+      serverVersion: target.descriptor.serverVersion,
+      serverProtocolVersion,
+      pairCommand: `${CLI_COMMAND_NAME} pair${baseDirArgs}`,
+    });
+  }
+
+  const notes: Array<string> = [];
+  const config = yield* makePairServerConfig({ target, logLevel });
+  const tailcatAddress = Option.getOrUndefined(yield* readRunningTailcatAddress(config.stateDir));
+  let pairingBaseUrl: string;
+  if (flags.tailscale) {
+    // Serve stays on after this command exits, so refuse before turning it on.
+    const policy = yield* ManagedPolicy.ManagedPolicy.pipe(Effect.provide(ManagedPolicy.layer));
+    if (!ManagedLimits.allowsTailscaleServe(policy)) {
+      return yield* ManagedLimits.refuseTailscaleServe(policy);
+    }
+    const resolved = yield* resolveTailscalePairingBase({
+      target,
+      servePort: flags.tailscaleServePort,
+    });
+    pairingBaseUrl = resolved.baseUrl;
+    notes.push(...resolved.notes);
+  } else {
+    pairingBaseUrl = resolveDirectPairingBaseUrl(target.state, yield* HostProcess.Platform);
+    if (isLoopbackHost(new URL(pairingBaseUrl).hostname) && tailcatAddress === undefined) {
+      notes.push(
+        "This URL is only reachable from this machine. To reach it from your other devices, run `weavewing up`, re-run with --tailscale, or run `weavewing connect`.",
+      );
+    } else if (target.state.privateNetworkOnly) {
+      notes.push(
+        "This URL works only from this machine's local network. From elsewhere, re-run with --tailscale.",
+      );
+    }
+    if (target.variant === "dev" && target.state.devUrl === undefined) {
+      notes.push(
+        "This dev server did not record its web URL; restart it so pairing can go through the web origin.",
+      );
+    }
+  }
+
+  if (tailcatAddress !== undefined) {
+    notes.push(
+      "The link also carries this server's tailcat address, so the desktop and iOS apps can reach it from any network. Share it only with devices you trust: the address lets its holder reach the server's port.",
+    );
+  }
+  const issued = yield* mintPairingLink({
+    config,
+    scopes: flags.scopes,
+    ttl: flags.ttl,
+    label: flags.label,
+  });
+  const pairingUrl = buildPairingUrl(pairingBaseUrl, issued.credential, tailcatAddress);
+
+  yield* Console.log(
+    formatPairOutput({
+      serverLabel: target.descriptor.label,
+      origin: target.state.origin,
+      pairingUrl,
+      token: issued.credential,
+      expiresAt: issued.expiresAt,
+      notes,
+    }),
+  );
+}, Effect.provide(FetchHttpClient.layer));

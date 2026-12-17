@@ -20,10 +20,12 @@ const useDecisionFocusStore = create<{
   readonly requests: Readonly<Record<string, DecisionFocusRequest>>;
   /** Thread record entries asked for, by scoped thread key: an entry UUID per thread. */
   readonly entries: Readonly<Record<string, string>>;
-}>(() => ({ requests: {}, entries: {} }));
+  /** Scoped thread keys whose Overrides was asked to open on History. */
+  readonly history: ReadonlySet<string>;
+}>(() => ({ requests: {}, entries: {}, history: new Set() }));
 
 /**
- * Opens Context's Instructions on `ref`, so its review and editing act on that thread. Pass
+ * Opens Context's Overrides on `ref`, so its review and editing act on that thread. Pass
  * `arriving` when also navigating to `ref`, so the side area settles on arrival instead of closing
  * with the route change.
  */
@@ -45,29 +47,31 @@ function showDecisionsPanel(threadRef: ScopedThreadRef) {
 }
 
 /**
- * Opens Context's Instructions on the thread, on one decision. The panel takes the request once its
+ * Opens Context's Overrides on the thread, on one decision. The panel takes the request once its
  * list has loaded, so it lands on the decision however the panel was closed before.
  */
 export function openDecisionInPanel(threadRef: ScopedThreadRef, id: DecisionId) {
   clearRecordEntryFocusRequest(threadRef);
+  clearOverrideHistoryRequest(threadRef);
   focusDecision(threadRef, id);
   showDecisionsPanel(threadRef);
 }
 
 /**
- * Opens Context's Instructions on the thread, on one thread record entry, by its UUID, in the Thread record
+ * Opens Context's Overrides on the thread, on one thread record entry, by its UUID, in the Thread record
  * tab among the entries in force.
  */
 export function openRecordEntryInPanel(threadRef: ScopedThreadRef, entryId: string) {
   const key = scopedThreadKey(threadRef);
   clearDecisionFocusRequest(threadRef);
+  clearOverrideHistoryRequest(threadRef);
   useDecisionFocusStore.setState(({ entries }) => ({ entries: { ...entries, [key]: entryId } }));
   showDecisionsPanel(threadRef);
 }
 
 /**
  * The thread record entry the thread's Decisions panel was asked to show, until it clears it. Only
- * an `active` view, the side panel's visible Instructions, sees it.
+ * an `active` view, the side panel's visible Overrides, sees it.
  */
 export function useRecordEntryFocusRequest(
   threadRef: ScopedThreadRef,
@@ -89,9 +93,38 @@ function clearEntryRequest(key: string) {
   });
 }
 
+/**
+ * Opens Context's Overrides on the thread's History, where agents' override changes are listed. It
+ * replaces any decision or entry the panel was asked to show and has not shown yet.
+ */
+export function openOverrideHistory(threadRef: ScopedThreadRef) {
+  const key = scopedThreadKey(threadRef);
+  clearDecisionFocusRequest(threadRef);
+  clearRecordEntryFocusRequest(threadRef);
+  useDecisionFocusStore.setState(({ history }) => ({ history: new Set([...history, key]) }));
+  openThreadInstructions(threadRef);
+}
+
+/** Whether the thread's visible Overrides was asked to open on History, until it clears it. */
+export function useOverrideHistoryRequest(threadRef: ScopedThreadRef, active: boolean): boolean {
+  const key = scopedThreadKey(threadRef);
+  return useDecisionFocusStore((state) => active && state.history.has(key));
+}
+
+export function clearOverrideHistoryRequest(threadRef: ScopedThreadRef) {
+  const key = scopedThreadKey(threadRef);
+  useDecisionFocusStore.setState(({ history }) => {
+    if (!history.has(key)) return { history };
+    const next = new Set(history);
+    next.delete(key);
+    return { history: next };
+  });
+}
+
 /** Opens Instructions on what awaits the user, even when the panel is already showing History. */
 export function openPendingDecisions(thread: ScopedThreadRef, arriving = false) {
   clearRecordEntryFocusRequest(thread);
+  clearOverrideHistoryRequest(thread);
   focusDecision(thread, null);
   openThreadInstructions(thread, arriving);
 }
@@ -106,7 +139,7 @@ const mountedPanels = new Map<string, number>();
 
 /**
  * The decision the thread's Decisions panel was asked to show, until the panel clears it. Only an
- * `active` view, the side panel's visible Instructions, sees or releases it: a tile or a hidden tab
+ * `active` view, the side panel's visible Overrides, sees or releases it: a tile or a hidden tab
  * on the same thread leaves it to that view.
  */
 export function useDecisionFocusRequest(

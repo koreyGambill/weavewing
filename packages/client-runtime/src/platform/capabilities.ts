@@ -7,6 +7,7 @@ import {
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import type * as Option from "effect/Option";
+import type * as Scope from "effect/Scope";
 
 import type { ConnectionAttemptError } from "../connection/model.ts";
 
@@ -44,6 +45,22 @@ export class PrimaryEnvironmentAuth extends Context.Service<
     readonly bearerToken: Effect.Effect<Option.Option<string>, ConnectionAttemptError>;
   }
 >()("@weave/client-runtime/platform/capabilities/PrimaryEnvironmentAuth") {}
+
+/**
+ * Opens a loopback forward to an environment's tailcat address. The desktop and iOS apps can; other
+ * clients fail with an "unsupported" error, and the connection driver moves past the route.
+ */
+export class TailcatForwarder extends Context.Service<
+  TailcatForwarder,
+  {
+    /** Whether this client can run tailcat; one that cannot learns no tailcat routes. */
+    readonly available: boolean;
+    /** A loopback base URL that reaches the environment until the scope closes. */
+    readonly forward: (
+      address: string,
+    ) => Effect.Effect<{ readonly httpBaseUrl: string }, ConnectionAttemptError, Scope.Scope>;
+  }
+>()("@weave/client-runtime/platform/capabilities/TailcatForwarder") {}
 
 export class SshEnvironmentGateway extends Context.Service<
   SshEnvironmentGateway,

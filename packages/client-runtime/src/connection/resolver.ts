@@ -7,6 +7,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import type * as Scope from "effect/Scope";
 import * as HttpClient from "effect/http/HttpClient";
 
 import {
@@ -21,6 +22,7 @@ import {
   BearerConnectionProfile,
   type ConnectionCatalogEntry,
   SshConnectionProfile,
+  TailcatConnectionProfile,
 } from "./catalog.ts";
 import * as ConnectionCredentialStore from "./credentialStore.ts";
 import {
@@ -39,6 +41,7 @@ import type {
   PreparedConnection,
   PrimaryConnectionTarget,
   SshConnectionTarget,
+  TailcatConnectionTarget,
 } from "./model.ts";
 import { ConnectionBlockedError, type ConnectionAttemptError } from "./model.ts";
 import * as ConnectionProfileStore from "./profileStore.ts";
@@ -48,13 +51,15 @@ import {
 } from "./compatibility.ts";
 import { credentialConnectionId } from "./routes.ts";
 import { fetchRemoteEnvironmentDescriptor } from "../environment/descriptor.ts";
+import { deriveWsBaseUrl } from "../environment/endpoint.ts";
 
 export class ConnectionResolver extends Context.Service<
   ConnectionResolver,
   {
+    /** A tailcat route's forward stays open until the scope closes. */
     readonly prepare: (
       entry: ConnectionCatalogEntry,
-    ) => Effect.Effect<PreparedConnection, ConnectionAttemptError>;
+    ) => Effect.Effect<PreparedConnection, ConnectionAttemptError, Scope.Scope>;
     /**
      * Authorizes a socket without the orchestration protocol gate, for hosts
      * too old to connect normally. Only update RPCs may run over it.
@@ -64,13 +69,15 @@ export class ConnectionResolver extends Context.Service<
         readonly prepared: PreparedConnection;
         readonly descriptor: ExecutionEnvironmentDescriptor;
       },
-      ConnectionAttemptError
+      ConnectionAttemptError,
+      Scope.Scope
     >;
   }
 >()("@weave/client-runtime/connection/resolver/ConnectionResolver") {}
 
 const isBearerProfile = Schema.is(BearerConnectionProfile);
 const isSshProfile = Schema.is(SshConnectionProfile);
+const isTailcatProfile = Schema.is(TailcatConnectionProfile);
 const isBearerCredential = Schema.is(BearerConnectionCredential);
 
 function primarySocketUrl(
@@ -236,11 +243,64 @@ const makeSshBroker = Effect.fn("clientRuntime.connection.broker.makeSsh")(funct
   });
 });
 
+const makeTailcatBroker = Effect.fn("clientRuntime.connection.broker.makeTailcat")(function* () {
+  const credentials = yield* ConnectionCredentialStore.ConnectionCredentialStore;
+  const forwarder = yield* ClientCapabilities.TailcatForwarder;
+  const remote = yield* RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization;
+
+  return Effect.fn("clientRuntime.connection.broker.tailcat")(function* (
+    entry: ConnectionCatalogEntry & { readonly target: TailcatConnectionTarget },
+  ) {
+    const target = entry.target;
+    const profile = yield* Effect.fromOption(entry.profile, () =>
+      profileMissingError(target.connectionId),
+    );
+    if (!isTailcatProfile(profile)) {
+      return yield* new ConnectionBlockedError({
+        reason: "configuration",
+        detail: `Connection profile ${target.connectionId} is not a tailcat connection.`,
+      });
+    }
+    if (profile.environmentId !== target.environmentId) {
+      return yield* environmentMismatchError({
+        expected: target.environmentId,
+        actual: profile.environmentId,
+      });
+    }
+    const credential = yield* credentials.get(credentialConnectionId(target.connectionId)).pipe(
+      Effect.flatMap(
+        Option.match({
+          onNone: () => Effect.fail(credentialMissingError(target.connectionId)),
+          onSome: Effect.succeed,
+        }),
+      ),
+    );
+    if (!isBearerCredential(credential)) {
+      return yield* credentialMissingError(target.connectionId);
+    }
+    const forwarded = yield* forwarder.forward(profile.address);
+    // Authorizing reads the descriptor through the forward before the token goes out.
+    // "unknown" because servers keep connection methods they know, and a relay is not nearby.
+    const authorized = yield* remote.authorizeBearer({
+      expectedEnvironmentId: target.environmentId,
+      httpBaseUrl: forwarded.httpBaseUrl,
+      wsBaseUrl: deriveWsBaseUrl(forwarded.httpBaseUrl),
+      bearerToken: credential.token,
+      connectionMethod: "unknown",
+    });
+    return {
+      ...authorized,
+      target,
+    } satisfies PreparedConnection;
+  });
+});
+
 /** @public */
 export const make = Effect.gen(function* () {
   const primary = yield* makePrimaryBroker();
   const bearer = yield* makeBearerBroker();
   const ssh = yield* makeSshBroker();
+  const tailcat = yield* makeTailcatBroker();
   const httpClient = yield* HttpClient.HttpClient;
 
   const authorize = Effect.fn("clientRuntime.connection.broker.authorize")(function* (
@@ -261,6 +321,8 @@ export const make = Effect.gen(function* () {
           return bearer({ ...entry, target });
         case "SshConnectionTarget":
           return ssh({ ...entry, target });
+        case "TailcatConnectionTarget":
+          return tailcat({ ...entry, target });
       }
     })();
     const { descriptor: authorizedDescriptor, ...prepared } = authorized;

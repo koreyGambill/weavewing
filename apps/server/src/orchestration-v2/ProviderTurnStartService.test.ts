@@ -85,7 +85,7 @@ import * as McpProviderSessions from "@weave/provider-core/server/McpProviderSes
 import type { McpProviderSessionConfig } from "@weave/provider-core/server/mcpSession";
 import * as ContextHandoffService from "./ContextHandoffService.ts";
 import { withInlineContext } from "./ContextHandoffDelivery.ts";
-import { briefUpkeepNote } from "./briefUpkeep.ts";
+import { BRIEF_WRITEBACK_GUIDANCE, briefUpkeepNote } from "./briefUpkeep.ts";
 import * as EventSink from "./EventSink.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
@@ -135,11 +135,12 @@ const normalize = (target: string) => {
 const layerWorktreeLocation = (
   worktreesDir = managedWorktreesDir,
   worktreeProvider: "weave" | "xwing" | "off" = "weave",
+  settings: Parameters<typeof ServerSettings.layerTest>[0] = {},
 ) =>
   Layer.mergeAll(
     Path.layer,
     Layer.mock(ServerConfig.ServerConfig)({ worktreesDir } as ServerConfig.ServerConfig["Service"]),
-    ServerSettings.layerTest({ worktreeProvider }),
+    ServerSettings.layerTest({ ...settings, worktreeProvider }),
   );
 
 function startWithMissingWorktree(
@@ -613,6 +614,7 @@ function makeLocalCommandHarness(input: {
   /** When the user last wrote before this run's 12:00 message. */
   readonly previousUserMessageAt?: string;
   readonly logoutFailure?: string;
+  readonly briefRefreshThresholdPercent?: number | null;
   readonly openFailure?: unknown;
   readonly ensureThreadFailure?: unknown;
   readonly historyReadFailureAfterFallback?: unknown;
@@ -1619,7 +1621,13 @@ function makeLocalCommandHarness(input: {
         }),
         IdAllocator.layer,
         Layer.mock(TurnItemPositionStore.TurnItemPositionStoreV2)({}),
-        layerWorktreeLocation(input.worktreesDir),
+        layerWorktreeLocation(
+          input.worktreesDir,
+          undefined,
+          input.briefRefreshThresholdPercent === undefined
+            ? {}
+            : { briefRefreshThresholdPercent: input.briefRefreshThresholdPercent },
+        ),
         input.fileSystem === undefined
           ? FileSystem.layerNoop({ exists: () => Effect.succeed(true) })
           : Layer.succeed(FileSystem.FileSystem, input.fileSystem),
@@ -2889,10 +2897,15 @@ const upkeepProjection = (
 
 const upkeepHarness = (
   runtimePolicy?: Record<string, unknown>,
-  options: { readonly driver?: string; readonly noMcpTools?: boolean } = {},
+  options: {
+    readonly driver?: string;
+    readonly noMcpTools?: boolean;
+    readonly brief?: ThreadBrief;
+  } = {},
 ) =>
   makeLocalCommandHarness({
     text: "Continue the release.",
+    ...(options.brief === undefined ? {} : { brief: options.brief }),
     goalContext: { checkpoint: "", changes: "" },
     threadRecord: "",
     recordBefore: { covered: 0, latest: 0, fingerprint: "" },
@@ -2928,6 +2941,36 @@ effectIt.effect.each([
       expect(prompt).toBe(withUpkeep(80));
     } else {
       expect(prompt).not.toContain("<weave_brief_upkeep>");
+    }
+  }),
+);
+
+effectIt.effect.each([
+  { name: "at a lower configured threshold", usedTokens: 130_000, percent: 60, expected: 65 },
+  { name: "below the default threshold", usedTokens: 130_000, expected: null },
+  { name: "when turned off", usedTokens: 190_000, percent: null, expected: null },
+] as const)("asks for brief upkeep only past the configured threshold: $name", (input) =>
+  Effect.gen(function* () {
+    const harness = makeLocalCommandHarness({
+      text: "Continue the release.",
+      goalContext: { checkpoint: "", changes: "" },
+      threadRecord: "",
+      recordBefore: { covered: 0, latest: 0, fingerprint: "" },
+      ...("percent" in input ? { briefRefreshThresholdPercent: input.percent } : {}),
+    });
+    harness.setProjection(
+      upkeepProjection(
+        harness.projection(),
+        [{ ordinal: 1, at: "2026-12-01T11:00:00Z", usedTokens: input.usedTokens }],
+        1,
+      ),
+    );
+    yield* harness.start;
+    const prompt = harness.startTurn.mock.calls[0]?.[0].message.text ?? "";
+    if (input.expected === null) {
+      expect(prompt).not.toContain("<weave_brief_upkeep>");
+    } else {
+      expect(prompt).toBe(withUpkeep(input.expected));
     }
   }),
 );
@@ -3039,6 +3082,95 @@ effectIt.effect(
   },
 );
 
+effectIt.effect(
+  "asks again near compaction when a completed request left the brief unsaved",
+  () => {
+    const harness = upkeepHarness();
+    const initial = harness.projection();
+    const run = initial.runs[0]!;
+    return Effect.gen(function* () {
+      const service = yield* ProviderTurnStart.ProviderTurnStartServiceV2;
+      const turns: Array<UpkeepTurn> = [
+        { ordinal: 1, at: "2026-12-01T11:00:00Z", usedTokens: 160_000 },
+      ];
+      const turn = Effect.fn(function* (attempt: number) {
+        harness.setProjection(upkeepProjection(initial, turns, attempt));
+        harness.startTurn.mockClear();
+        yield* service.start({ threadId: run.threadId, runId: run.id });
+        return harness.startTurn.mock.calls[0]?.[0].message.text ?? "";
+      });
+      const ended = (attempt: number, usedTokens: number) =>
+        turns.push({
+          ordinal: turns.length + 1,
+          at: `2026-12-01T${11 + turns.length}:00:00Z`,
+          usedTokens,
+          attempt,
+          status: "completed",
+        });
+
+      expect(yield* turn(1)).toBe(withUpkeep(80));
+      ended(1, 172_000);
+      expect(yield* turn(2)).toBe("Continue the release.");
+      ended(2, 182_000);
+      expect(yield* turn(3)).toBe(withUpkeep(91));
+      ended(3, 184_000);
+      expect(yield* turn(4)).toBe("Continue the release.");
+    }).pipe(Effect.provide(harness.layer));
+  },
+);
+
+effectIt.effect("asks once after a compaction to reconcile a brief saved before it", () => {
+  const harness = upkeepHarness(undefined, {
+    brief: { ...historicalBriefFixture, updatedAt: "2026-12-01T11:30:00.000Z" },
+  });
+  const initial = harness.projection();
+  const run = initial.runs[0]!;
+  return Effect.gen(function* () {
+    const service = yield* ProviderTurnStart.ProviderTurnStartServiceV2;
+    const compactedAt = "2026-12-01T12:30:00Z";
+    const turns: Array<UpkeepTurn> = [
+      { ordinal: 1, at: "2026-12-01T11:00:00Z", usedTokens: 160_000 },
+      { ordinal: 2, at: "2026-12-01T12:00:00Z", usedTokens: 170_000 },
+      { ordinal: 3, at: "2026-12-01T13:00:00Z", usedTokens: 30_000 },
+    ];
+    const turn = Effect.fn(function* (attempt: number) {
+      harness.setProjection(upkeepProjection(initial, turns, attempt, compactedAt));
+      harness.startTurn.mockClear();
+      yield* service.start({ threadId: run.threadId, runId: run.id });
+      return harness.startTurn.mock.calls[0]?.[0].message.text ?? "";
+    });
+    const reconcile = "before the conversation was last compacted";
+
+    const first = yield* turn(4);
+    expect(first).toContain(reconcile);
+    expect(first).toContain("If nothing it says has changed, leave it as it is.");
+    turns.push({
+      ordinal: 4,
+      at: "2026-12-01T14:00:00Z",
+      usedTokens: 40_000,
+      attempt: 4,
+      status: "interrupted",
+    });
+    expect(yield* turn(5)).toContain(reconcile);
+    turns.push({
+      ordinal: 5,
+      at: "2026-12-01T15:00:00Z",
+      usedTokens: 45_000,
+      attempt: 5,
+      status: "completed",
+    });
+    expect(yield* turn(6)).not.toContain("<weave_brief_upkeep>");
+    turns.push({
+      ordinal: 6,
+      at: "2026-12-01T16:00:00Z",
+      usedTokens: 50_000,
+      attempt: 6,
+      usage: claudeSession("2026-12-01T15:30:00Z"),
+    });
+    expect(yield* turn(7)).not.toContain("<weave_brief_upkeep>");
+  }).pipe(Effect.provide(harness.layer));
+});
+
 const measuredContext = (fields: {
   readonly autoCompactEnabled: boolean;
   readonly autoCompactThreshold?: number;
@@ -3060,6 +3192,111 @@ const measuredContext = (fields: {
   deferredTokens: 0,
   mcpServers: [],
 });
+
+const RESTORED_CUE = "before the conversation was last compacted";
+const claudeSession = (sessionStartedAt: string) => ({
+  claudeCompactionConfig: { sessionStartedAt, launchWindow: null },
+});
+
+effectIt.effect.each<{
+  readonly name: string;
+  readonly turns: ReadonlyArray<UpkeepTurn>;
+  readonly compactedAt?: string;
+  readonly asks: boolean;
+}>([
+  {
+    name: "asks after a compaction though usage never fell",
+    turns: [
+      { ordinal: 1, at: "2026-12-01T11:00:00Z", usedTokens: 60_000 },
+      { ordinal: 2, at: "2026-12-01T13:00:00Z", usedTokens: 60_000 },
+    ],
+    compactedAt: "2026-12-01T12:30:00Z",
+    asks: true,
+  },
+  {
+    name: "asks after a compaction from before a provider restart on the same conversation",
+    turns: [
+      {
+        ordinal: 1,
+        at: "2026-12-01T11:00:00Z",
+        usedTokens: 170_000,
+        usage: claudeSession("2026-12-01T10:00:00Z"),
+      },
+      {
+        ordinal: 2,
+        at: "2026-12-01T13:00:00Z",
+        usedTokens: 30_000,
+        usage: claudeSession("2026-12-01T12:45:00Z"),
+      },
+    ],
+    compactedAt: "2026-12-01T12:30:00Z",
+    asks: true,
+  },
+  {
+    name: "asks again when the turn that carried it was interrupted",
+    turns: [
+      { ordinal: 1, at: "2026-12-01T11:00:00Z", usedTokens: 170_000 },
+      { ordinal: 2, at: "2026-12-01T13:00:00Z", usedTokens: 30_000 },
+      {
+        ordinal: 3,
+        at: "2026-12-01T14:00:00Z",
+        usedTokens: 35_000,
+        attempt: 3,
+        status: "interrupted",
+      },
+    ],
+    compactedAt: "2026-12-01T12:30:00Z",
+    asks: true,
+  },
+  {
+    name: "stays quiet after a compaction the user ran with automatic compaction off",
+    turns: [
+      {
+        ordinal: 1,
+        at: "2026-12-01T11:00:00Z",
+        usedTokens: 170_000,
+        contextBreakdown: measuredContext({ autoCompactEnabled: false }),
+      },
+      { ordinal: 2, at: "2026-12-01T13:00:00Z", usedTokens: 30_000 },
+    ],
+    compactedAt: "2026-12-01T12:30:00Z",
+    asks: false,
+  },
+  {
+    name: "stays quiet without a compaction though usage fell",
+    turns: [
+      { ordinal: 1, at: "2026-12-01T11:00:00Z", usedTokens: 120_000 },
+      { ordinal: 2, at: "2026-12-01T13:00:00Z", usedTokens: 30_000 },
+    ],
+    asks: false,
+  },
+  {
+    name: "stays quiet after an earlier native conversation's compaction",
+    turns: [
+      { ordinal: 1, at: "2026-12-01T12:00:00Z", usedTokens: 170_000, native: "earlier-native" },
+      { ordinal: 2, at: "2026-12-01T13:00:00Z", usedTokens: 30_000 },
+      { ordinal: 3, at: "2026-12-01T14:00:00Z", usedTokens: 40_000 },
+    ],
+    compactedAt: "2026-12-01T12:30:00Z",
+    asks: false,
+  },
+])("reconciles a brief restored by a compaction: $name", (input) =>
+  Effect.gen(function* () {
+    const harness = upkeepHarness(undefined, {
+      brief: { ...historicalBriefFixture, updatedAt: "2026-12-01T11:30:00.000Z" },
+    });
+    harness.setProjection(
+      upkeepProjection(harness.projection(), input.turns, 4, input.compactedAt),
+    );
+    yield* harness.start;
+    const prompt = harness.startTurn.mock.calls[0]?.[0].message.text ?? "";
+    if (input.asks) {
+      expect(prompt).toContain(RESTORED_CUE);
+    } else {
+      expect(prompt).not.toContain("<weave_brief_upkeep>");
+    }
+  }),
+);
 
 effectIt.effect.each<{
   readonly name: string;
@@ -3846,6 +4083,28 @@ effectIt.effect.each([
       }
       expect(harness.notePromptDelivery).not.toHaveBeenCalled();
     }),
+);
+
+effectIt.effect.each([
+  { name: "a session with the brief tools", writable: true },
+  { name: "a provider without MCP tools", noMcpTools: true, writable: false },
+  { name: "a plan turn", runtimePolicy: { interactionMode: "plan" as const }, writable: false },
+])("asks a resumed agent to record finished owed work only in $name", ({ writable, ...input }) =>
+  Effect.gen(function* () {
+    const harness = makeLocalCommandHarness({
+      text: "Continue.",
+      threadRecord: "",
+      recordDriver: "claudeAgent",
+      recordBefore: { covered: null, latest: 0, fingerprint: "" },
+      brief: historicalBriefFixture,
+      ...input,
+    });
+    yield* harness.start;
+    const prompt = harness.startTurn.mock.calls[0]?.[0].message.text;
+    expect(prompt).toContain("Earlier plan: Friday.");
+    if (writable) expect(prompt).toContain(BRIEF_WRITEBACK_GUIDANCE);
+    else expect(prompt).not.toContain(BRIEF_WRITEBACK_GUIDANCE);
+  }),
 );
 
 effectIt.effect.each(["goal", "resume"] as const)(

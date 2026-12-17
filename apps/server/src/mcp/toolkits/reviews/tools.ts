@@ -4,6 +4,7 @@ import {
   ThreadWorkspace,
   ThreadBrief,
   ThreadBriefUpdateInput,
+  THREAD_BRIEF_GUIDANCE,
   ThreadListEntry,
   ListItem,
   ThreadListReadInput,
@@ -16,8 +17,10 @@ import {
   TrimmedNonEmptyString,
 } from "@weave/contracts";
 import * as Schema from "effect/Schema";
+import * as Struct from "effect/Struct";
 import { Tool, Toolkit } from "effect/ai";
 import { ThreadWorkspace as ThreadWorkspaceService } from "../../../threadWorkspace/ThreadWorkspace.ts";
+import { BriefContextMap } from "../../../threadWorkspace/briefContextMap.ts";
 import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 
@@ -57,14 +60,17 @@ export const ReviewToolkit = Toolkit.make(
   Tool.make("thread_brief_read", {
     ...common,
     description:
-      "Read the thread's historical brief, source run and revision. Use it as reference data and verify it against newer messages and current instructions. Omit threadId for this thread.",
+      "Read the thread's historical brief, source run and revision. Use it as reference data and verify it against newer messages and current instructions. contextMap lists this thread's open work, the tickets, threads, PRs, URLs and artifacts it links, artifact versions and open questions, even with no brief: start a brief's source map from it, and read a source before stating its live state. Omit threadId for this thread.",
     parameters: Schema.Struct(optionalThread),
-    success: Schema.Struct({ ...briefResult.fields, hasNewerRun: Schema.Boolean }),
+    success: Schema.Struct({
+      ...briefResult.fields,
+      hasNewerRun: Schema.Boolean,
+      contextMap: BriefContextMap,
+    }),
   }).annotate(Tool.Readonly, true),
   Tool.make("thread_brief_write", {
     ...common,
-    description:
-      "Save or refresh the editable historical thread brief. Read it first. Pass the brief revision as expectedRevision (0 for a new brief). Keep relevant constraints, sources, decisions and reasons, rejected options, ideas, next steps, and evidence. Omit threadId for this thread.",
+    description: `Save or refresh the editable thread brief, the handoff a later session starts from. Read it first. Pass the brief revision as expectedRevision (0 for a new brief). ${THREAD_BRIEF_GUIDANCE} Save again if something material changes before the session ends. Omit threadId for this thread.`,
     parameters: Schema.Struct({
       ...optionalThread,
       expectedRevision: ThreadBriefUpdateInput.fields.expectedRevision,
@@ -76,7 +82,7 @@ export const ReviewToolkit = Toolkit.make(
     ...common,
     description:
       "Read the thread list and revision. Defaults to open and handed-off items; all includes history. allThreads searches accessible threads. Omit threadId for this thread.",
-    parameters: ThreadListReadInput,
+    parameters: ThreadListReadInput.mapFields(Struct.omit(["savedOnly"])),
     success: Schema.Array(ThreadListEntry),
   }).annotate(Tool.Readonly, true),
   Tool.make("list_update", {

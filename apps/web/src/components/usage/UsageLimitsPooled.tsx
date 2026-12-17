@@ -6,6 +6,7 @@ import {
   collectLimitPools,
   cursorUsageWindowDetails,
   displayLimitWindows,
+  formatDuration,
   formatResetsIn,
   type LimitAccount,
   type LimitPool,
@@ -13,8 +14,11 @@ import {
   type LimitPoolWindow,
   paceRemainingPercent,
   remainingPercent,
+  type LimitRunOut,
+  runOutExpiresAt,
   type ResetCreditChoice,
   resetCreditChoices,
+  runOutOf,
 } from "@weave/shared/usageLimits";
 import type { Popover as PopoverPrimitive } from "@base-ui/react/popover";
 import { normalizeProviderAccentColor } from "@weave/client-runtime/state/provider-instance-display";
@@ -30,6 +34,10 @@ import {
   useState,
 } from "react";
 
+import { minuteTickMs } from "@weave/client-runtime/clock";
+
+import { useDeadlinePassed } from "../../hooks/useDeadline";
+import { useNowMinute } from "../../hooks/useNowMinute";
 import { ensureLocalApi } from "../../localApi";
 import { usePrimarySettings } from "../../hooks/useSettings";
 import { cn } from "../../lib/utils";
@@ -41,6 +49,9 @@ import { Button } from "../ui/button";
 import { OpenAI } from "../Icons";
 import { Alert, AlertTitle } from "../ui/alert";
 import { Popover, PopoverCreateHandle, PopoverPopup, PopoverTrigger } from "../ui/popover";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { limitPercent, paceMarkPercent } from "./sidebarUsageLimits.logic";
+import { useLimitMeasure } from "./sidebarUsagePins";
 import { accountInitials } from "./usageProviders";
 import { PaceIcon, ResetCreditDialog, barColor, usePaceMark, useResetCredit } from "./UsageLimits";
 
@@ -117,10 +128,73 @@ function AccountName({
 
 function Row({ label, children }: { readonly label: string; readonly children: ReactNode }) {
   return (
-    <div className="grid grid-cols-[4.5rem_minmax(0,1fr)] gap-x-3">
+    <div className="grid grid-cols-[6rem_minmax(0,1fr)] gap-x-3">
       <span className="text-muted-foreground">{label}</span>
       <span className="min-w-0 text-foreground tabular-nums">{children}</span>
     </div>
+  );
+}
+
+/**
+ * The run-out to show and a live clock to count down to it. The panel's own clock only moves on
+ * refresh, so a claim drops out once its time or the first reset passes rather than going stale.
+ */
+function useLiveRunOut(runOut: LimitRunOut | null) {
+  const now = minuteTickMs(useNowMinute());
+  const passed = useDeadlinePassed(runOut ? runOutExpiresAt(runOut) : null);
+  return { runOut: passed ? null : runOut, now };
+}
+
+function runOutIn(at: number, now: number): string {
+  return at - now < 60_000 ? "under a minute" : formatDuration(at - now);
+}
+
+/** The account popover's run-out row: when it lands, or why there is none. */
+function RunOutRow({ runOut: projected }: { readonly runOut: LimitRunOut | null }) {
+  const timestampFormat = usePrimarySettings((settings) => settings.timestampFormat);
+  const { runOut, now } = useLiveRunOut(projected);
+  if (!runOut) return null;
+  return (
+    <Row label="Runs out">
+      {runOut.kind === "out"
+        ? "Already out"
+        : runOut.kind === "lasts"
+          ? "Lasts until it resets"
+          : `${formatUpcomingTimestamp(new Date(runOut.at).toISOString(), timestampFormat, now)} · in ${runOutIn(runOut.at, now)}`}
+    </Row>
+  );
+}
+
+/** The card's run-out line, with the exact time behind the relative one. */
+function RunOutLine({ runOut: projected }: { readonly runOut: LimitRunOut | null }) {
+  const timestampFormat = usePrimarySettings((settings) => settings.timestampFormat);
+  const { runOut, now } = useLiveRunOut(projected);
+  if (!runOut) return null;
+  if (runOut.kind !== "at") {
+    return (
+      <span data-limit-run-out={runOut.kind} className="text-xs text-muted-foreground">
+        {runOut.kind === "out" ? "Out until it resets" : "Lasts until it resets at this pace"}
+      </span>
+    );
+  }
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <span
+            data-limit-run-out="at"
+            tabIndex={0}
+            className="w-fit text-xs font-medium text-warning-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          />
+        }
+      >
+        Runs out in {runOutIn(runOut.at, now)} at this pace
+      </TooltipTrigger>
+      <TooltipPopup side="top">
+        {formatUpcomingTimestamp(new Date(runOut.at).toISOString(), timestampFormat, now)}, if
+        spending keeps its average rate since the window opened.
+      </TooltipPopup>
+    </Tooltip>
   );
 }
 
@@ -140,9 +214,11 @@ function SegmentPopover({
   readonly onRedeem: (choice: ResetCreditChoice) => void;
 }) {
   const timestampFormat = usePrimarySettings((settings) => settings.timestampFormat);
-  const remaining = remainingPercent(window);
+  const measure = useLimitMeasure();
+  const shown = limitPercent(window.usedPercent, measure);
   const timeLeft = paceRemainingPercent(window, now);
   const resetsIn = formatResetsIn(window, now);
+  const runOut = runOutOf(window, now, account.limits.checkedAt);
   const where =
     account.environments.length > 0
       ? account.environments.map((environment) => environment.label).join(", ")
@@ -177,14 +253,19 @@ function SegmentPopover({
         ) : null}
       </div>
       <div className="flex flex-col gap-1 border-t border-border/60 pt-2.5">
-        <Row label="Left">{remaining}%</Row>
+        <Row label={measure === "left" ? "Left" : "Used"}>{shown}%</Row>
         {window.resetsAt ? (
           <Row label="Resets">
             {formatUpcomingTimestamp(window.resetsAt, timestampFormat, now)}
             {resetsIn ? ` · ${resetsIn.replace("resets in ", "in ")}` : ""}
           </Row>
         ) : null}
-        {timeLeft !== null ? <Row label="Even pace">{timeLeft}% left by now</Row> : null}
+        {timeLeft !== null ? (
+          <Row label={measure === "left" ? "Window left" : "Window elapsed"}>
+            {paceMarkPercent(timeLeft, measure)}%
+          </Row>
+        ) : null}
+        <RunOutRow runOut={runOut} />
         {reset && reset.restoresPercent > 0 ? (
           <Row label="Restores">+{reset.restoresPercent}% of pool</Row>
         ) : null}
@@ -341,9 +422,16 @@ function SegmentTriggers({
 }) {
   const popover = use(SegmentPopoverContext) ?? undefined;
   const payload: SegmentPayload = { account, window, reset, redeem };
+  const measure = useLimitMeasure();
   const remaining = remainingPercent(window);
+  const shown = limitPercent(window.usedPercent, measure);
   const timeLeft = paceRemainingPercent(window, now);
-  const [segmentRef, paceMark] = usePaceMark(timeLeft);
+  const [segmentRef, paceMark] = usePaceMark(
+    timeLeft === null ? null : paceMarkPercent(timeLeft, measure),
+  );
+  // The share a reset gives back, hatched over the empty track. Shown as used, that share is the
+  // fill itself, so the hatch would only muddy it.
+  const refill = measure === "left" ? Math.min(100 - remaining, refillPercent) : 0;
   const resetsIn = formatResetsIn(window, now);
   const credits = account.limits.resetCredits?.availableCount ?? 0;
   return (
@@ -357,7 +445,7 @@ function SegmentTriggers({
             ref={segmentRef}
             type="button"
             style={{ gridColumn: index, gridRow: 1, ...paceMark?.gappedTrack }}
-            aria-label={`${account.displayName ?? (account.email ? accountInitials(account.email) : account.driver)}: ${remaining}% left${resetsIn ? `, ${resetsIn}` : ""}${timeLeft === null ? "" : `, ${timeLeft}% of the window left`}${credits ? `, ${credits} reset ${credits === 1 ? "credit" : "credits"} banked` : ""}`}
+            aria-label={`${account.displayName ?? (account.email ? accountInitials(account.email) : account.driver)}: ${shown}% ${measure}${resetsIn ? `, ${resetsIn}` : ""}${timeLeft === null ? "" : `, ${timeLeft}% of the window left`}${credits ? `, ${credits} reset ${credits === 1 ? "credit" : "credits"} banked` : ""}`}
             className="relative h-5 min-w-0 cursor-pointer rounded-md bg-muted text-start outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background data-[popup-open]:ring-1 data-[popup-open]:ring-inset data-[popup-open]:ring-border @2xl/pool:h-8"
           />
         }
@@ -368,14 +456,14 @@ function SegmentTriggers({
             <div
               aria-hidden
               className="absolute inset-y-0 left-0 rounded-md opacity-35"
-              style={{ width: `${remaining}%`, backgroundColor: color }}
+              style={{ width: `${shown}%`, backgroundColor: color }}
             />
-            {remaining < 100 && reset && refillPercent > 0 ? (
+            {reset && refill > 0 ? (
               <div
                 aria-hidden
                 className="absolute inset-y-0 right-0 opacity-20"
                 style={{
-                  width: `${Math.min(100 - remaining, refillPercent)}%`,
+                  width: `${refill}%`,
                   backgroundImage: `repeating-linear-gradient(135deg, ${color} 0 1px, transparent 1px 5px)`,
                 }}
               />
@@ -404,9 +492,7 @@ function SegmentTriggers({
           ) : null}
           {/* A single-account bar repeats the headline percentage. */}
           {showAccountName ? (
-            <span className="shrink-0 font-semibold text-foreground tabular-nums">
-              {remaining}%
-            </span>
+            <span className="shrink-0 font-semibold text-foreground tabular-nums">{shown}%</span>
           ) : null}
           {resetsIn || credits ? (
             <span className="ms-auto flex min-w-0 items-center gap-1.5 overflow-hidden rounded-sm bg-background/85 px-1.5 py-0.5 text-2xs whitespace-nowrap text-foreground tabular-nums">
@@ -446,7 +532,7 @@ function LegendRow({
 }) {
   const popover = use(SegmentPopoverContext) ?? undefined;
   const { account, window } = payload;
-  const remaining = remainingPercent(window);
+  const shown = limitPercent(window.usedPercent, useLimitMeasure());
   const resetsIn = formatResetsIn(window, now);
   const credits = account.limits.resetCredits?.availableCount ?? 0;
   return (
@@ -467,7 +553,7 @@ function LegendRow({
         <span className="relative">{index}</span>
       </span>
       <AccountName account={account} className="min-w-0 truncate font-medium text-foreground" />
-      <span className="shrink-0 font-semibold text-foreground tabular-nums">{remaining}%</span>
+      <span className="shrink-0 font-semibold text-foreground tabular-nums">{shown}%</span>
       <span className="ms-auto flex shrink-0 items-center gap-1.5 text-2xs text-muted-foreground tabular-nums">
         {resetsIn?.replace("resets in ", "↻ ") ?? ""}
         {credits ? (
@@ -552,6 +638,7 @@ function PoolWindowCard({
   readonly description?: string | undefined;
 }) {
   const nextRefill = pool.resets.find((reset) => reset.restoresPercent > 0);
+  const measure = useLimitMeasure();
   return (
     // The card sizes to its panel, which can be narrow in a wide window.
     <div className="@container/limit-card rounded-lg border border-border/60">
@@ -562,10 +649,10 @@ function PoolWindowCard({
           ) : null}
           <span className="flex items-baseline gap-2">
             <span className="text-3xl font-semibold text-foreground tabular-nums">
-              {pool.remainingPercent}%
+              {measure === "left" ? pool.remainingPercent : pool.usedPercent}%
             </span>
             <span className="inline-flex items-center gap-2 text-sm text-muted-foreground">
-              <span>left</span>
+              <span>{measure}</span>
               {pool.pace ? <PaceIcon pace={pool.pace} /> : null}
             </span>
           </span>
@@ -574,6 +661,7 @@ function PoolWindowCard({
               ↻ +{nextRefill.restoresPercent}%
             </span>
           ) : null}
+          <RunOutLine runOut={pool.runOut} />
         </div>
         <PoolBar pool={pool} color={color} now={now} />
         {description ? (

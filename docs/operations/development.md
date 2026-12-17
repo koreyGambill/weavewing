@@ -296,7 +296,10 @@ of available memory. On a large machine a run takes about as long as its slowest
 knip's exports pass at about 10 s. Pass `--concurrency <n>` or set `CHECK_CHANGED_CONCURRENCY` to
 change the limit (`1` runs the steps one by one). A step that runs past `--timeout <seconds>` or
 `CHECK_CHANGED_TIMEOUT` (default 900) is killed with every process it started and reported as
-`TIMEOUT`, not as a failing check. When the files are exactly those of the last passing run, it prints that
+`TIMEOUT` with the last 65,536 characters of the output it printed before the kill. In a test step, the last
+file reported is only a clue to what stalled, because Vitest reports files as they finish and
+several workers or projects can run at once. A test that stopped reporting may hang, which a
+longer timeout only delays. When the files are exactly those of the last passing run, it prints that
 run's summary instead of running again. Any change to a file, the install, or a generated file runs
 the checks again.
 
@@ -393,6 +396,9 @@ C/C++ build tools, libsecret development headers, pkg-config, and ImageMagick.
 Bytecode preparation also runs packaged Electron and requires GTK, NSS, ALSA, and GBM runtime libraries.
 Install Rust 1.95 or newer through [rustup](https://rust-lang.org/install), using the stable
 toolchain as release CI does.
+Desktop and CLI artifact builds, and the iOS app's prebuild, also need [Go](https://go.dev/dl/)
+to build the bundled tailcat; any recent Go works, since the build fetches the toolchain tailcat
+requires.
 The packaged ELF compatibility check uses binutils’ `readelf`, included by the C/C++ toolchain.
 
 Ubuntu 24.04 and Debian 13:

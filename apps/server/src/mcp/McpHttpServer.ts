@@ -30,6 +30,7 @@ import {
 import packageJson from "../../package.json" with { type: "json" };
 import type { AuthAttemptBackoffError } from "../auth/AuthAttemptBackoff.ts";
 import { parseBearerToken } from "../auth/EnvironmentAuth.ts";
+import { withAuthenticatedBodyLimit } from "../auth/http.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as DeviceService from "../device/DeviceService.ts";
@@ -112,6 +113,8 @@ import * as GuideHandlers from "./toolkits/guide/handlers.ts";
 import { GuideToolkit } from "./toolkits/guide/tools.ts";
 import * as Guide from "../guide/Guide.ts";
 import * as AnswerHandlers from "./toolkits/answers/handlers.ts";
+import * as FlagHandlers from "./toolkits/flags/handlers.ts";
+import { FlagToolkit } from "./toolkits/flags/tools.ts";
 import { AnswerToolkit } from "./toolkits/answers/tools.ts";
 import * as CommentHandlers from "./toolkits/comments/handlers.ts";
 import {
@@ -335,6 +338,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
     const admitted = yield* authenticateRequest(request);
     if (HttpServerResponse.isHttpServerResponse(admitted)) return admitted;
     return yield* httpEffect.pipe(
+      withAuthenticatedBodyLimit,
       Effect.provideService(McpInvocationContext.McpInvocationContext, admitted),
       Effect.map(normalizeMcpHttpResponse),
     );
@@ -1441,8 +1445,11 @@ const layerAnswerToolkit = toolkitRegistration(AnswerToolkit, AnswerHandlers.lay
   Layer.provide(questionToolsVisible.layer),
 );
 
-// Comment tools follow the calling thread's lineage: a check sees its verdict tool, a rebuild its
-// completion tool, both can read comments, and only a main thread can post.
+export const layerFlagToolkit = toolkitRegistration(FlagToolkit, FlagHandlers.layer).pipe(
+  Layer.provide(questionToolsVisible.layer),
+);
+
+// Check forks see answer and read tools. Main threads can post comments.
 const commentToolsVisible = (shows: (lineage: OrchestrationV2AppThread["lineage"]) => boolean) =>
   McpServer.visibility(
     Effect.gen(function* () {
@@ -1620,6 +1627,7 @@ export const layerTools = Layer.mergeAll(
   layerThreadRecordToolkit,
   layerDecisionToolkit,
   layerAnswerToolkit,
+  layerFlagToolkit,
   layerCommentToolkit,
   layerGuideToolkit,
   layerContextRewindToolkit,

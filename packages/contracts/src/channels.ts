@@ -126,6 +126,7 @@ export const Channel = Schema.Struct({
   kind: Schema.Literals(["feed", "alerts"]),
   settings: ChannelSettings,
   unreadHasIssues: Schema.Boolean,
+  pendingOverrideCount: Schema.optionalKey(NonNegativeInt),
   unacknowledgedAlerts: Schema.optionalKey(
     Schema.Struct({ urgent: NonNegativeInt, important: NonNegativeInt }),
   ),
@@ -173,6 +174,7 @@ export const ChannelPost = Schema.Struct({
       dismissedAt: Schema.NullOr(Timestamp),
       snoozedUntil: Schema.NullOr(Timestamp),
       repeatCount: NonNegativeInt,
+      requiresAcknowledgment: Schema.optionalKey(Schema.Literal(true)),
     }),
   ),
   /**

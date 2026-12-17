@@ -10,17 +10,33 @@ import {
   type DecisionScopeOption,
   type ScopedThreadRef,
   ThreadRecordError,
+  type ThreadRecordEntry,
   withoutInvisibleCharacters,
 } from "@weave/contracts";
-import { decisionScopeKey } from "@weave/client-runtime/decisions";
+import { decisionExpiryFromChoice, decisionScopeKey } from "@weave/client-runtime/decisions";
+import { scopeThreadRef } from "@weave/client-runtime/environment";
+import {
+  SEND_IMMEDIATELY_HELP,
+  SEND_IMMEDIATELY_LABEL,
+  USER_OVERRIDE_LIMITS,
+  type UserOverrideAddReport,
+  userOverrideAddFailure,
+  userOverrideAddReport,
+  userOverrideAddRequest,
+} from "@weave/client-runtime/user-override";
 import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
 import { useId, useState } from "react";
 
+import { randomUUID } from "~/lib/utils";
+import { useThreadShell } from "../../state/entities";
 import { formatEnvironmentQueryError } from "../../state/query";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { CardReasonForm } from "../questions/ThreadCardShell";
+import { threadRecordAdd } from "../threadRecord/threadRecordState";
 import { Button } from "../ui/button";
+import { Checkbox } from "../ui/checkbox";
+import { Input } from "../ui/input";
 import { Label } from "../ui/label";
 import { Textarea } from "../ui/textarea";
 import {
@@ -30,7 +46,7 @@ import {
   DecisionWidenPrompt,
   useDecisionScopeChoice,
 } from "./DecisionScopeChoice";
-import { decisionsAuthor, decisionsCorrect, decisionsRescope } from "./decisionState";
+import { decisionsCorrect, decisionsRescope } from "./decisionState";
 import { ExpiryPicker } from "./ExpiryPicker";
 
 const threads = (count: number) => `${count} ${count === 1 ? "thread" : "threads"}`;
@@ -62,103 +78,229 @@ function Refusal({ message }: { readonly message: string | null }) {
   );
 }
 
-/** The user's own decision, in force once added; a scope beyond this thread asks first. */
-export function AddDecisionForm({
+/**
+ * The user's own override: a temporary exception with a scope and an end, written to the thread
+ * record and in force once added. It always ends, so it never becomes permanent guidance; a scope
+ * beyond this thread asks first, and it can also go at once into the running turns it reaches.
+ */
+export function AddOverrideForm({
   threadRef,
   scopes,
   onAdded,
   onReachChanged,
-  onCancel,
+  onClose,
 }: {
   readonly threadRef: ScopedThreadRef;
   readonly scopes: ReadonlyArray<DecisionScopeOption>;
-  readonly onAdded: (decision: Decision) => void;
+  /** `reported` when the form stays open to show what adding it did beyond saving it. */
+  readonly onAdded: (entry: ThreadRecordEntry, reported: boolean) => void;
   /** The server refused a reach as out of date, so the scopes' counts need reading again. */
   readonly onReachChanged: () => void;
-  readonly onCancel: () => void;
+  readonly onClose: () => void;
 }) {
   const { environmentId, threadId } = threadRef;
-  const canAuthor = useAtomValue(decisionsAuthor.permissionAtom(environmentId));
-  const author = useAtomCommand(decisionsAuthor);
+  const canAdd = useAtomValue(threadRecordAdd.permissionAtom(environmentId));
+  const add = useAtomCommand(threadRecordAdd);
   const scopeChoice = useDecisionScopeChoice(scopes, { kind: "thread" });
+  // Every attempt at this override uses one id, so a retry after a lost reply never adds a second.
+  const [entryId] = useState(randomUUID);
   const [text, setText] = useState("");
-  const [conditionDraft, setConditionDraft] = useState("");
-  const [expiry, setExpiry] = useState<DecisionExpiry | null>({ kind: "replaced" });
+  const [labelDraft, setLabelDraft] = useState("");
+  const [coversDraft, setCoversDraft] = useState("");
+  const [expiry, setExpiry] = useState<DecisionExpiry | null>(() =>
+    decisionExpiryFromChoice("week", Date.now()),
+  );
+  const [sendNow, setSendNow] = useState(false);
   const [busy, setBusy] = useState(false);
   const [refusal, setRefusal] = useState<string | null>(null);
-  const conditionId = useId();
+  const [report, setReport] = useState<UserOverrideAddReport | null>(null);
+  const labelId = useId();
+  const coversId = useId();
+  const sendId = useId();
   // The contract refuses invisible characters, which pastes often carry.
   const wording = withoutInvisibleCharacters(text).trim();
-  const condition = withoutInvisibleCharacters(conditionDraft).trim();
+  const label = withoutInvisibleCharacters(labelDraft).trim();
+  const covers = withoutInvisibleCharacters(coversDraft).trim();
 
-  async function add() {
-    if (busy || !canAuthor || expiry === null) return;
+  async function submit() {
+    if (busy || !canAdd || expiry?.kind !== "date" || wording === "" || covers === "") return;
     setBusy(true);
-    const result = await author({
-      environmentId,
-      input: {
-        threadId,
-        text: wording,
-        ...(condition === "" ? {} : { condition }),
-        scope: scopeChoice.chosen.scope,
-        expiry,
-        ...widening({ kind: "thread" }, scopeChoice),
-      },
+    const input = userOverrideAddRequest(threadId, entryId, {
+      label,
+      text: wording,
+      appliesTo: covers,
+      until: expiry.at,
+      scope: scopeChoice.chosen.scope,
+      wideningCount: scopeChoice.wideningCount,
+      sendImmediately: sendNow,
     });
+    const result = await add({ environmentId, input });
     setBusy(false);
-    if (result._tag === "Success") return onAdded(result.value);
+    if (result._tag === "Success") {
+      const outcome = userOverrideAddReport(input, result.value);
+      onAdded(result.value, outcome !== null);
+      if (outcome === null) return onClose();
+      return setReport(outcome);
+    }
     if (reachChanged(result.cause)) {
       scopeChoice.reconfirm();
       onReachChanged();
     }
-    setRefusal(formatEnvironmentQueryError(result.cause));
+    const failure = userOverrideAddFailure(Cause.squash(result.cause));
+    setRefusal(failure.message ?? formatEnvironmentQueryError(result.cause));
   }
 
+  if (report !== null)
+    return <OverrideAddedReport threadRef={threadRef} report={report} onClose={onClose} />;
+
   return (
-    <section aria-label="Add decision" className="flex flex-col gap-2 border-b p-2.5 text-xs">
+    <section aria-label="Add override" className="flex flex-col gap-2 border-b p-2.5 text-xs">
       <CardReasonForm
-        label="Decision"
+        label="Override"
         showLabel
         value={text}
-        maxLength={1_000}
+        maxLength={USER_OVERRIDE_LIMITS.text}
         disabled={
-          !canAuthor ||
+          !canAdd ||
           busy ||
           scopeChoice.pending !== undefined ||
           wording === "" ||
+          covers === "" ||
           expiry === null
         }
-        placeholder="What agents should do, in your words"
-        submitLabel="Add decision"
+        placeholder="What agents should do differently, and why, in your words"
+        submitLabel="Add override"
         onChange={setText}
-        onCancel={onCancel}
-        onSave={() => void add()}
+        onCancel={onClose}
+        onSave={() => void submit()}
       >
-        <div className="flex flex-col gap-1">
-          <Label htmlFor={conditionId}>Condition</Label>
-          <Textarea
-            id={conditionId}
-            size="sm"
-            placeholder="If any"
-            value={conditionDraft}
-            maxLength={1_000}
-            onChange={(event) => setConditionDraft(event.target.value)}
-          />
-        </div>
         <dl className="grid grid-cols-[5.5rem_minmax(0,1fr)] items-center gap-x-2 gap-y-1.5 [&>dd]:min-w-0 [&>dt]:text-muted-foreground">
+          <dt>
+            <Label htmlFor={coversId}>Covers</Label>
+          </dt>
+          <dd>
+            <Input
+              id={coversId}
+              size="sm"
+              placeholder="What it is about, such as test runs"
+              value={coversDraft}
+              maxLength={USER_OVERRIDE_LIMITS.appliesTo}
+              disabled={!canAdd || busy}
+              onChange={(event) => setCoversDraft(event.target.value)}
+            />
+          </dd>
+          <dt>
+            <Label htmlFor={labelId}>Title</Label>
+          </dt>
+          <dd>
+            <Input
+              id={labelId}
+              size="sm"
+              placeholder="Optional; its first line when blank"
+              value={labelDraft}
+              maxLength={USER_OVERRIDE_LIMITS.label}
+              disabled={!canAdd || busy}
+              onChange={(event) => setLabelDraft(event.target.value)}
+            />
+          </dd>
           <dt>Applies to</dt>
           <dd>
-            <DecisionScopeSelect choice={scopeChoice} disabled={!canAuthor || busy} />
+            <DecisionScopeSelect choice={scopeChoice} disabled={!canAdd || busy} />
           </dd>
-          <dt>Until</dt>
+          <dt>Ends</dt>
           <dd>
-            <ExpiryPicker original={undefined} disabled={!canAuthor || busy} onChange={setExpiry} />
+            <ExpiryPicker
+              original={undefined}
+              requiresEnd
+              disabled={!canAdd || busy}
+              onChange={setExpiry}
+            />
           </dd>
         </dl>
         <DecisionWidenPrompt choice={scopeChoice} />
+        <div className="flex items-start gap-2">
+          <Checkbox
+            id={sendId}
+            className="mt-0.5"
+            checked={sendNow}
+            disabled={!canAdd || busy}
+            onCheckedChange={(checked) => setSendNow(checked === true)}
+            aria-describedby={`${sendId}-help`}
+          />
+          <div className="flex min-w-0 flex-col gap-0.5">
+            <Label htmlFor={sendId}>{SEND_IMMEDIATELY_LABEL}</Label>
+            <p id={`${sendId}-help`} className="text-muted-foreground wrap-anywhere">
+              {SEND_IMMEDIATELY_HELP}
+            </p>
+          </div>
+        </div>
         <Refusal message={refusal} />
       </CardReasonForm>
     </section>
+  );
+}
+
+/** What adding an override did beyond saving it, kept until the user closes it. */
+function OverrideAddedReport({
+  threadRef,
+  report,
+  onClose,
+}: {
+  readonly threadRef: ScopedThreadRef;
+  readonly report: UserOverrideAddReport;
+  readonly onClose: () => void;
+}) {
+  return (
+    <section
+      aria-label="Override added"
+      aria-live="polite"
+      className="flex flex-col gap-1.5 border-b p-2.5 text-xs"
+    >
+      <p className="font-medium">Override added</p>
+      {report.notes.map((note) =>
+        report.attention ? (
+          <DecisionWarning key={note}>
+            <p>{note}</p>
+          </DecisionWarning>
+        ) : (
+          <p key={note} className="text-muted-foreground wrap-anywhere">
+            {note}
+          </p>
+        ),
+      )}
+      {report.threads.length === 0 ? null : (
+        <ul aria-label="Immediate send by thread" className="flex flex-col gap-1">
+          {report.threads.map(({ threadId, outcome, detail }) => (
+            <li key={threadId} className="flex min-w-0 flex-col">
+              <OutcomeThreadName threadRef={scopeThreadRef(threadRef.environmentId, threadId)} />
+              <span
+                className={
+                  outcome === "steered"
+                    ? "text-muted-foreground wrap-anywhere"
+                    : "text-warning-foreground wrap-anywhere"
+                }
+              >
+                {detail}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+      <div>
+        <Button size="xs" variant="outline" onClick={onClose}>
+          Done
+        </Button>
+      </div>
+    </section>
+  );
+}
+
+function OutcomeThreadName({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
+  const title = useThreadShell(threadRef)?.title;
+  return (
+    <span className="font-medium wrap-anywhere">
+      {title === undefined ? "A thread you can’t see here" : withoutInvisibleCharacters(title)}
+    </span>
   );
 }
 

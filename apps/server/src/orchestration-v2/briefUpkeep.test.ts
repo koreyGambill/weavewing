@@ -9,10 +9,19 @@ import {
   ProviderTurnId,
   RunAttemptId,
   RunId,
+  ThreadId,
 } from "@weave/contracts";
 import * as DateTime from "effect/DateTime";
 
-import { briefUpkeepDue, compactionPoint, conversationTurns } from "./briefUpkeep.ts";
+import {
+  BRIEF_WRITEBACK_GUIDANCE,
+  briefUpkeepDue,
+  briefUpkeepNote,
+  briefUpkeepWatched,
+  compactionPoint,
+  conversationTurns,
+  historicalBriefContext,
+} from "./briefUpkeep.ts";
 
 const at = (hour: number) => DateTime.makeUnsafe(Date.UTC(2026, 11, 1, hour));
 const turn = (
@@ -35,18 +44,30 @@ const turn = (
         tokenUsage: { usedTokens, maxTokens: 200_000, updatedAt: DateTime.formatIso(at(ordinal)) },
       }),
 });
-const sentOn = (ordinal: number, windowStart = -Infinity) => ({
+const sentOn = (
+  ordinal: number,
+  windowStart = -Infinity,
+  stage: "restored" | "crossing" | "late" = "crossing",
+) => ({
   attemptId: RunAttemptId.make(`attempt-${ordinal}`),
   windowStart,
+  stage,
 });
 const briefAt = (hour: number) => ({ updatedAt: DateTime.formatIso(at(hour)) });
+const COMPACTED = DateTime.toEpochMillis(at(2));
 
 describe("briefUpkeepDue", () => {
   it.each([
     {
       name: "asks for a missing brief once usage crosses the threshold",
       turns: [turn(1, 60_000), turn(2, 160_000)],
-      expected: { percent: 80, missing: true, windowStart: -Infinity },
+      expected: {
+        percent: 80,
+        missing: true,
+        windowStart: -Infinity,
+        stage: "crossing",
+        reconcile: false,
+      },
     },
     {
       name: "stays quiet below the threshold",
@@ -57,7 +78,13 @@ describe("briefUpkeepDue", () => {
       name: "asks when a brief predates the crossing turn",
       turns: [turn(2, 100_000), turn(3, 170_000)],
       brief: briefAt(1),
-      expected: { percent: 85, missing: false, windowStart: -Infinity },
+      expected: {
+        percent: 85,
+        missing: false,
+        windowStart: -Infinity,
+        stage: "crossing",
+        reconcile: false,
+      },
     },
     {
       name: "stays quiet when the brief was saved since the crossing",
@@ -75,30 +102,60 @@ describe("briefUpkeepDue", () => {
       name: "asks again when the turn that carried it was interrupted",
       turns: [turn(2, 160_000), turn(3, 175_000, "interrupted")],
       sent: sentOn(3),
-      expected: { percent: 88, missing: true, windowStart: -Infinity },
+      expected: {
+        percent: 88,
+        missing: true,
+        windowStart: -Infinity,
+        stage: "crossing",
+        reconcile: false,
+      },
     },
     {
       name: "asks again when the turn that carried it failed",
       turns: [turn(2, 160_000), turn(3, 175_000, "failed")],
       sent: sentOn(3),
-      expected: { percent: 88, missing: true, windowStart: -Infinity },
+      expected: {
+        percent: 88,
+        missing: true,
+        windowStart: -Infinity,
+        stage: "crossing",
+        reconcile: false,
+      },
     },
     {
       name: "still asks when completed turns since the crossing never carried it",
       turns: [turn(2, 160_000), turn(3, 175_000)],
-      expected: { percent: 88, missing: true, windowStart: -Infinity },
+      expected: {
+        percent: 88,
+        missing: true,
+        windowStart: -Infinity,
+        stage: "crossing",
+        reconcile: false,
+      },
     },
     {
       name: "asks again in a new window though an earlier window's request completed",
       turns: [turn(1, 170_000), turn(3, 30_000), turn(4, 165_000)],
       compactedAt: [DateTime.toEpochMillis(at(2))],
       sent: sentOn(1),
-      expected: { percent: 83, missing: true, windowStart: DateTime.toEpochMillis(at(2)) },
+      expected: {
+        percent: 83,
+        missing: true,
+        windowStart: DateTime.toEpochMillis(at(2)),
+        stage: "crossing",
+        reconcile: false,
+      },
     },
     {
       name: "counts a jump past the threshold that an earlier turn missed",
       turns: [turn(1, 40_000), turn(2, 190_000)],
-      expected: { percent: 95, missing: true, windowStart: -Infinity },
+      expected: {
+        percent: 95,
+        missing: true,
+        windowStart: -Infinity,
+        stage: "late",
+        reconcile: false,
+      },
     },
     {
       name: "starts a new window after a compaction",
@@ -119,22 +176,314 @@ describe("briefUpkeepDue", () => {
           },
         },
       ],
-      expected: { percent: 84, missing: true, windowStart: -Infinity },
+      expected: {
+        percent: 84,
+        missing: true,
+        windowStart: -Infinity,
+        stage: "crossing",
+        reconcile: false,
+      },
     },
     {
       name: "ignores turns without usage",
       turns: [turn(1, null), turn(2, null)],
       expected: null,
     },
-  ])("$name", ({ turns, brief, sent, compactedAt, expected }) => {
+    {
+      name: "asks at a lower configured threshold",
+      turns: [turn(1, 120_000)],
+      share: 0.5,
+      expected: {
+        percent: 60,
+        missing: true,
+        windowStart: -Infinity,
+        stage: "crossing",
+        reconcile: false,
+      },
+    },
+    {
+      name: "stays quiet below a higher configured threshold",
+      turns: [turn(1, 160_000)],
+      share: 0.9,
+      expected: null,
+    },
+    {
+      name: "stays quiet after a raised threshold when the request already completed",
+      turns: [turn(2, 160_000), turn(3, 185_000)],
+      sent: sentOn(3),
+      share: 0.9,
+      expected: null,
+    },
+    {
+      name: "stays quiet after a lowered threshold when the brief was saved since its crossing",
+      turns: [turn(2, 110_000), turn(3, 160_000)],
+      brief: briefAt(3),
+      share: 0.5,
+      expected: null,
+    },
+    {
+      name: "asks after a lowered threshold when the brief was saved before its crossing",
+      turns: [turn(2, 70_000), turn(3, 110_000), turn(4, 160_000)],
+      brief: briefAt(2),
+      share: 0.5,
+      expected: {
+        percent: 80,
+        missing: false,
+        windowStart: -Infinity,
+        stage: "crossing",
+        reconcile: false,
+      },
+    },
+    {
+      name: "asks again near compaction when a completed request left the brief unsaved",
+      turns: [turn(2, 160_000), turn(3, 175_000), turn(4, 182_000)],
+      sent: sentOn(3),
+      expected: {
+        percent: 91,
+        missing: true,
+        windowStart: -Infinity,
+        stage: "late",
+        reconcile: false,
+      },
+    },
+    {
+      name: "asks near compaction to reconcile turns that followed a save after the crossing",
+      turns: [turn(2, 160_000), turn(3, 170_000), turn(4, 175_000), turn(5, 182_000)],
+      brief: briefAt(3),
+      sent: sentOn(2),
+      expected: {
+        percent: 91,
+        missing: false,
+        windowStart: -Infinity,
+        stage: "late",
+        reconcile: true,
+      },
+    },
+    {
+      name: "stays quiet near compaction when no turn followed the save",
+      turns: [turn(2, 160_000), turn(3, 182_000)],
+      brief: briefAt(3),
+      sent: sentOn(2),
+      expected: null,
+    },
+    {
+      name: "stays quiet once the request near compaction completed",
+      turns: [turn(2, 160_000), turn(3, 170_000), turn(4, 175_000), turn(5, 182_000)],
+      brief: briefAt(3),
+      sent: sentOn(5, -Infinity, "late"),
+      expected: null,
+    },
+    {
+      name: "asks after a compaction to reconcile a brief saved before it once a turn ran",
+      turns: [turn(1, 170_000), turn(3, 30_000), turn(4, 40_000)],
+      compactedAt: [COMPACTED],
+      brief: briefAt(1),
+      expected: {
+        percent: 20,
+        missing: false,
+        windowStart: COMPACTED,
+        stage: "restored",
+        reconcile: true,
+      },
+    },
+    {
+      name: "asks after a compaction though usage never fell, as after a restart",
+      turns: [turn(3, 60_000), turn(4, 62_000)],
+      compactedAt: [COMPACTED],
+      brief: briefAt(1),
+      expected: {
+        percent: 31,
+        missing: false,
+        windowStart: COMPACTED,
+        stage: "restored",
+        reconcile: true,
+      },
+    },
+    {
+      name: "asks again after a compaction when the turn that carried it was interrupted",
+      turns: [turn(1, 170_000), turn(3, 30_000), turn(4, 40_000, "interrupted")],
+      compactedAt: [COMPACTED],
+      brief: briefAt(1),
+      sent: sentOn(4, COMPACTED, "restored"),
+      expected: {
+        percent: 20,
+        missing: false,
+        windowStart: COMPACTED,
+        stage: "restored",
+        reconcile: true,
+      },
+    },
+    {
+      name: "stays quiet after a compaction when no usage was reported",
+      turns: [turn(1, null), turn(3, null), turn(4, null)],
+      compactedAt: [COMPACTED],
+      brief: briefAt(1),
+      expected: null,
+    },
+    {
+      name: "stays quiet after a compaction when the brief was saved since",
+      turns: [turn(1, 170_000), turn(3, 30_000), turn(4, 40_000)],
+      compactedAt: [COMPACTED],
+      brief: briefAt(3),
+      expected: null,
+    },
+    {
+      name: "stays quiet after a compaction without a brief until the crossing",
+      turns: [turn(1, 170_000), turn(3, 30_000), turn(4, 40_000)],
+      compactedAt: [COMPACTED],
+      expected: null,
+    },
+    {
+      name: "stays quiet after a compaction once its reconcile request completed",
+      turns: [turn(1, 170_000), turn(3, 30_000), turn(4, 40_000), turn(5, 50_000)],
+      compactedAt: [COMPACTED],
+      brief: briefAt(1),
+      sent: sentOn(4, COMPACTED, "restored"),
+      expected: null,
+    },
+    {
+      name: "still asks at the crossing after a compaction's reconcile request completed",
+      turns: [turn(1, 170_000), turn(3, 30_000), turn(4, 40_000), turn(5, 160_000)],
+      compactedAt: [COMPACTED],
+      brief: briefAt(1),
+      sent: sentOn(4, COMPACTED, "restored"),
+      expected: {
+        percent: 80,
+        missing: false,
+        windowStart: COMPACTED,
+        stage: "crossing",
+        reconcile: false,
+      },
+    },
+  ])("$name", ({ turns, brief, sent, compactedAt, share, expected }) => {
     expect(
       briefUpkeepDue({
         turns,
         compactedAt: compactedAt ?? [],
         brief: brief ?? null,
         sent,
+        share: share ?? 0.75,
       }),
     ).toEqual(expected);
+  });
+});
+
+describe("briefUpkeepWatched", () => {
+  const autoCompactOff = (ordinal: number, usedTokens: number) => ({
+    ...turn(ordinal, usedTokens),
+    tokenUsage: { ...turn(ordinal, usedTokens).tokenUsage!, autoCompactThreshold: 160_000 },
+    contextBreakdown: {
+      measuredAt: DateTime.formatIso(at(ordinal)),
+      totalTokens: usedTokens,
+      windowTokens: 200_000,
+      autoCompactEnabled: false,
+      categories: {
+        systemPrompt: 0,
+        tools: 0,
+        mcp: 0,
+        instructions: 0,
+        skills: 0,
+        agents: 0,
+        conversation: usedTokens,
+        other: 0,
+      },
+      deferredTokens: 0,
+      mcpServers: [],
+    },
+  });
+  it.each([
+    { name: "watches once usage reaches the share", turns: [turn(1, 160_000)], expected: true },
+    { name: "ignores low usage without a brief", turns: [turn(1, 40_000)], expected: false },
+    {
+      name: "watches a conversation with a brief whether or not usage fell",
+      turns: [turn(3, 30_000), turn(4, 40_000)],
+      brief: briefAt(1),
+      expected: true,
+    },
+    {
+      name: "ignores a conversation whose provider reports automatic compaction off",
+      turns: [autoCompactOff(3, 30_000), autoCompactOff(4, 190_000)],
+      brief: briefAt(1),
+      expected: false,
+    },
+    {
+      name: "ignores a conversation that reported no usage",
+      turns: [turn(3, null)],
+      brief: briefAt(1),
+      expected: false,
+    },
+  ])("$name", ({ turns, brief, expected }) => {
+    expect(briefUpkeepWatched({ turns, brief: brief ?? null, share: 0.75 })).toBe(expected);
+  });
+
+  it("leaves a compaction the user ran with automatic compaction off alone", () => {
+    expect(
+      briefUpkeepDue({
+        turns: [autoCompactOff(1, 170_000), autoCompactOff(3, 30_000), autoCompactOff(4, 40_000)],
+        compactedAt: [COMPACTED],
+        brief: briefAt(1),
+        sent: undefined,
+        share: 0.75,
+      }),
+    ).toBeNull();
+  });
+});
+
+describe("briefUpkeepNote", () => {
+  it("asks for a full refresh at the crossing and a conditional reconcile afterwards", () => {
+    const refresh = briefUpkeepNote({ percent: 80, missing: false });
+    const late = briefUpkeepNote({ percent: 91, missing: false, stage: "late", reconcile: true });
+    const restored = briefUpkeepNote({
+      percent: 20,
+      missing: false,
+      stage: "restored",
+      reconcile: true,
+    });
+    expect(refresh).toContain("refresh it");
+    expect(late).toContain("91% of the way");
+    expect(restored).toContain("before the conversation was last compacted");
+    for (const note of [late, restored]) {
+      expect(note).toContain("If nothing it says has changed, leave it as it is.");
+      expect(note).toContain("if they rule out editing the brief, skip this request");
+    }
+  });
+});
+
+describe("historicalBriefContext", () => {
+  const brief = {
+    text: "Owed: once run 902 passes, finish <notes/release.md>.\u200b",
+    revision: 3,
+    author: "agent" as const,
+    updatedAt: "2026-12-01T09:05:00.000Z",
+    sourceThreadId: ThreadId.make("thread"),
+    sourceRunId: null,
+    sourceRunAt: null,
+  };
+
+  it("asks for a write-back of finished owed work only where the agent can save the brief", () => {
+    const writable = historicalBriefContext(brief, { canWrite: true });
+    const readOnly = historicalBriefContext(brief, { canWrite: false });
+    expect(readOnly).toMatch(/^<weave_thread_brief>\n[\s\S]*\n<\/weave_thread_brief>$/);
+    expect(readOnly).not.toContain(BRIEF_WRITEBACK_GUIDANCE);
+    expect(writable).toBe(
+      `${readOnly}\n<weave_brief_writeback>\n${BRIEF_WRITEBACK_GUIDANCE}\n</weave_brief_writeback>`,
+    );
+    for (const context of [writable, readOnly]) {
+      expect(context).toContain("\\u003cnotes/release.md\\u003e");
+      expect(context).not.toContain("\u200b");
+    }
+  });
+
+  it("routes a correction to the brief, goals and editable tickets, and not on a read-only turn", () => {
+    expect(BRIEF_WRITEBACK_GUIDANCE).toContain("did the user correct or decide something");
+    expect(BRIEF_WRITEBACK_GUIDANCE).toContain("set_status when its status no longer fits");
+    expect(BRIEF_WRITEBACK_GUIDANCE).toContain("Ticket, only one you may edit");
+    expect(BRIEF_WRITEBACK_GUIDANCE).toContain("when the user said not to make changes");
+  });
+
+  it("delivers nothing when the brief is missing or blank", () => {
+    expect(historicalBriefContext(null, { canWrite: true })).toBe("");
+    expect(historicalBriefContext({ ...brief, text: " \u200b " }, { canWrite: true })).toBe("");
   });
 });
 

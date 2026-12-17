@@ -191,12 +191,7 @@ export function GuideTour({
                     #{commentNumber(id)}
                   </span>
                 ) : (
-                  <Button
-                    key={id}
-                    size="micro"
-                    variant="link"
-                    onClick={() => openInCode(view)}
-                  >
+                  <Button key={id} size="micro" variant="link" onClick={() => openInCode(view)}>
                     #{commentNumber(id)}
                   </Button>
                 );

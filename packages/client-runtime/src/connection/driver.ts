@@ -1,3 +1,4 @@
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -46,14 +47,19 @@ export type RouteCheck = "answered" | "silent" | "unchecked";
 /** "unprepared" means the route answered its check but could not be prepared. */
 export type RoutePreflight = "ready" | "unprepared" | "silent" | "unchecked";
 
-const isSameOnEveryRoute = (reason: string) =>
-  reason === "unsupported" || reason === "client-out-of-date";
+// A client that cannot run tailcat (web, Android) reports that route unsupported; the others still work.
+const isSameOnEveryRoute = (route: ConnectionRoute, reason: string) =>
+  (reason === "unsupported" && route.target._tag !== "TailcatConnectionTarget") ||
+  reason === "client-out-of-date";
 
 const ROUTE_CHECK_TIMEOUT_MS = 2_500;
 // Preferred direct routes share one head start, so a relay connection does not
 // wait the full probe timeout for a LAN the device has already left. A route
 // that misses it connects over relay, then upgrades with a second reconnect.
 const ROUTE_CHECK_HEAD_START_MS = 500;
+// A relay failure says nothing about the direct path, so after one the silent
+// direct routes still get tries, in order, within one shared budget.
+const SILENT_ROUTES_BUDGET_MS = 5_000;
 
 export class ConnectionDriver extends Context.Service<
   ConnectionDriver,
@@ -86,18 +92,36 @@ export const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")
   const headStart = yield* Effect.forkChild(Effect.sleep(ROUTE_CHECK_HEAD_START_MS));
   const attemptScope = yield* Scope.Scope;
   let transient: ConnectionAttemptError | undefined;
+  let directRetries = false;
   let blocked: ConnectionAttemptError | undefined;
   // Each route gets its own scope so a half-open session closes before the next try.
-  const attempt = Effect.fnUntraced(function* (route: ConnectionRoute) {
+  const attempt = Effect.fnUntraced(function* (route: ConnectionRoute, boundMs?: number) {
     const routeScope = yield* Scope.fork(attemptScope);
-    const result = yield* connectRoute(route).pipe(
-      Scope.provide(routeScope),
+    const connecting = connectRoute(route).pipe(Scope.provide(routeScope));
+    const result = yield* (
+      boundMs === undefined
+        ? connecting
+        : connecting.pipe(
+            Effect.timeoutOrElse({
+              duration: boundMs,
+              orElse: () =>
+                Effect.fail(
+                  new ConnectionTransientError({
+                    reason: "endpoint-unavailable",
+                    detail: `${entry.target.label} did not answer on a silent route.`,
+                  }),
+                ),
+            }),
+          )
+    ).pipe(
       Effect.onExit((exit) => (Exit.isSuccess(exit) ? Effect.void : Scope.close(routeScope, exit))),
       Effect.result,
     );
     if (result._tag === "Failure") {
-      if (result.failure._tag === "ConnectionTransientError") transient ??= result.failure;
-      else blocked ??= result.failure;
+      if (result.failure._tag === "ConnectionTransientError") {
+        transient ??= result.failure;
+        if (route.target._tag !== "TailcatConnectionTarget") directRetries = true;
+      } else blocked ??= result.failure;
     }
     return result;
   });
@@ -117,21 +141,31 @@ export const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")
     const result = yield* attempt(route);
     if (result._tag === "Success") return result.success;
     // An incompatible server or client is the same on every route.
-    if (isSameOnEveryRoute(result.failure.reason)) return yield* result.failure;
+    if (isSameOnEveryRoute(route, result.failure.reason)) return yield* result.failure;
   }
   const late = yield* Effect.forEach(silent, ({ index }) => Fiber.join(checks[index]!), {
     concurrency: "unbounded",
   });
   const answeredLate = silent.filter((_, position) => late[position] !== "silent");
   const stillSilent = silent.filter((_, position) => late[position] === "silent");
+  let silentBudgetEnds: number | undefined;
   for (const { route } of [...answeredLate, ...stillSilent]) {
     // A route still silent after its whole check can hold the attempt open far
-    // longer than the check did. Once another route failed in a way that
+    // longer than the check did. Once a direct route failed in a way that
     // retries, the retry reaches it sooner than waiting here would.
-    if (transient !== undefined && stillSilent.some((entry) => entry.route === route)) break;
-    const result = yield* attempt(route);
+    const isSilent = stillSilent.some((entry) => entry.route === route);
+    let boundMs: number | undefined;
+    if (isSilent && transient !== undefined) {
+      if (silentBudgetEnds === undefined) {
+        if (directRetries) break;
+        silentBudgetEnds = (yield* Clock.currentTimeMillis) + SILENT_ROUTES_BUDGET_MS;
+      }
+      boundMs = silentBudgetEnds - (yield* Clock.currentTimeMillis);
+      if (boundMs <= 0) break;
+    }
+    const result = yield* attempt(route, boundMs);
     if (result._tag === "Success") return result.success;
-    if (isSameOnEveryRoute(result.failure.reason)) return yield* result.failure;
+    if (isSameOnEveryRoute(route, result.failure.reason)) return yield* result.failure;
   }
   return yield* (
     transient ??
@@ -228,9 +262,11 @@ export const make = Effect.gen(function* () {
       Effect.filterOrElse(
         (check): check is Exclude<RouteCheck, "answered"> => check !== "answered",
         () =>
+          // A tailcat forward opened for the check closes with it.
           resolver.prepare(routeEntry(entry, route)).pipe(
             Effect.as<RoutePreflight>("ready"),
             Effect.orElseSucceed((): RoutePreflight => "unprepared"),
+            Effect.scoped,
           ),
       ),
       Effect.withSpan("ConnectionDriver.preflight"),

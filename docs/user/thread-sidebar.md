@@ -51,18 +51,26 @@ off **Settings → General → Use last project** to choose a project every time
 When you pick a project that is on more than one machine, the thread starts on
 a connected one if any is connected.
 
-The line under the composer shows where the thread runs: the machine, the project and
-folder, and the branch. To change it before the first message, click the folder, press
-`mod+shift+o`, or choose **Change project or folder…** in the command palette. After
-the first message, the same click or key opens **Change folder**. Search
-by project name or path. The same picker opens from **New thread in…** in the command
-palette. Before you type, it lists projects you have run threads in on the current machine,
-pinned first and then by recency; type to find any other project. Enter accepts the
-highlighted first row.
+After the first message, select the project name below the composer to open **Location**.
+Outside a project, select the folder name instead. The paper-airplane menu has the same
+**Location** submenu. Both show the full path and offer **Change folder**, worktree and
+Xwing actions, and **Add to another machine** when available.
 
-Choose the machine with the machine button beside the folder under the composer. In the
-picker, **All machines** searches every connected machine, and choosing a project on another
-machine moves the draft to it. **Open folder** and **Clone repo** add a project on the
+To move the conversation to a linked machine, wait for the turn to finish, then choose
+[Continue on another machine](remote-access.md#continue-a-thread-on-another-machine)
+directly from the paper-airplane menu or from the picker below the composer.
+**Hand off** prepares a summary.
+
+Before the first message, click the folder, press `mod+shift+o`, or choose
+**Change project or folder…** in the command palette. After the first message,
+the shortcut opens **Change folder** directly. Search by project name or path.
+The same picker opens from **New thread in…** in the command palette. It lists
+recent projects on the current machine with pinned projects first. Type to find
+other projects and press Enter to accept the highlighted row.
+
+For a new draft, choose the machine with the machine button beside the folder.
+In the picker, **All machines** searches every connected machine. Choosing a project
+on another machine moves the draft to it. **Open folder** and **Clone repo** add a project on the
 selected machine. Adding needs permission to add projects there, and cloning also needs
 source-control write access. With All machines on, they consider every connected machine
 that allows the action and ask which one when more than one does. When none does, the button is unavailable and its tooltip says why.
@@ -113,22 +121,44 @@ folder with the conversation carried over. Finish or stop any work before moving
 The thread's views open in the side panel on the right:
 
 - **Marks**: your bookmark to-dos, the agent's checklist, and tracked answers.
-- **Collaboration**: questions, answers to read and tasks waiting on you in
-  every thread, so you can answer from one list. A snoozed thread's items leave the badge
+- **Collaboration**: questions, answers, tasks and passages agents flagged for you
+  across threads. A snoozed thread's items leave the badge
   and the every-thread lists until it wakes; turn on **Show snoozed threads** in
   the filter to list them. You can then pick a snoozed thread in that filter.
 - **Library** has two tabs. **Links** collects files, web links, tickets, pull
   requests and related threads. **Artifacts** holds documents agents publish
   and the questions attached to them.
-- **Context** has four tabs. **Thread** holds the checklist summary, history and
+- **Context** has five tabs. **Thread** holds the checklist summary, history and
   handoff controls, usage and the context window. **Brief** edits the thread brief;
-  an unsaved edit stays while you switch tabs. **Instructions** lists the standing
-  instructions and decisions in force for the thread, temporary ones included,
-  where you add, edit, withdraw or restore them; it also holds their history, the
-  thread record and what a new thread receives. What an agent proposes waits
-  quietly under **Proposed** there until you confirm it, without a count in
-  Collaboration, the thread list or above the composer. **Usage** shows context
-  and token use with file reads.
+  an unsaved edit stays while you switch tabs. **Overrides** lists the rare,
+  temporary exceptions that apply to the thread, each with its scope and end
+  date. **Add override** makes one with an end; **End now** stops one early.
+  Choose what it covers, where it applies and when it ends. For a project or
+  the whole environment, confirm the number of threads it reaches. Each agent
+  receives the override on its next turn. Select **Send to affected threads
+  immediately** to also notify agents during their current turn without
+  interrupting them. The form reports the outcome for each running thread.
+  An older server may save the override for this thread only and skip immediate
+  delivery. The form tells you if that happens.
+  An agent can apply, change or end a temporary override without asking you
+  first, in its own thread or another thread it can manage. To reach a whole
+  project or all projects in the environment, the agent needs permission to
+  change environment settings. That requires a running thread in Full access
+  and default interaction mode. Work sent through a link paired below Full
+  access cannot make those broader changes.
+  Only the thread whose agent made the change shows the **Overrides** block
+  above the composer. Choose **Acknowledge** there or in **Feed → Alerts** to
+  clear the pending notice everywhere. The change stays in **History**, where
+  you can still undo it if the revision and end time allow it.
+  Most threads have none. Below them, **Permanent guidance** keeps any standing
+  instructions and decisions recorded before overrides, with Edit and Withdraw,
+  so you can move what still matters to its real home, such as project
+  instructions or a ticket, and then withdraw it. The tab also holds their
+  history, the thread record and what a new thread receives. What an agent
+  proposes waits quietly under **Proposed** there until you confirm it, without
+  a count in Collaboration, the thread list or above the composer. **Usage**
+  shows context and token use with file reads. **Tools** holds the thread's
+  built-in tools, MCP servers and skills, as in the composer's Tools quick look.
 
 The thread's workspace, branch, changes, servers and Xwing environments are in Work's
 **Environments** tab, and its related threads in Work's **Activity** tab. Both show the
@@ -144,7 +174,7 @@ collapsed on this device. A part loads when you scroll to it. Open the
 panel by clicking a view on the right edge of the window. Click that icon again to
 close the panel, or click another icon to switch views. The strip takes a small
 amount of space beside the tiles. **Toggle side panel** in the title bar or command
-palette hides the strip and closes any open view. Press `Cmd+Alt+Shift+B` on macOS
+palette hides the strip and closes any open view. Press `Cmd+Shift+B` on macOS
 or `Ctrl+Alt+Shift+B` on Windows and Linux to do the same. Toggle it again to show
 the strip. On narrow screens the toggle opens the panel directly, with a view
 picker in its header.
@@ -152,8 +182,8 @@ picker in its header.
 `Cmd+Alt+I` on macOS or `Ctrl+Alt+I` on Windows and Linux opens the last thread
 view you used, or closes the panel when a thread view is showing. The panel
 floats over the chat above the composer and shows the
-selected thread. Turn on **Take real room** in its header to narrow the chat
-beside the panel instead, so it covers nothing; the panel remembers the choice. It closes when you press Escape, click outside it or switch
+selected thread. Choose **Dock panel** in its header to give the panel its own space.
+Choose **Overlay panel** to float it over the chat again. The panel remembers your choice. It closes when you press Escape, click outside it or switch
 threads. **Pin** keeps it open while you move between threads, and its views
 follow the thread you select. **Lock to thread** keeps showing one thread while
 you select others; the panel names the locked thread, and unlocking returns it to
@@ -680,7 +710,16 @@ the snooze. Enable **Snooze until limits reset** in thread behavior settings to
 snooze limit stops by default. Providers without a reset time offer manual
 retry and the normal snooze choices.
 
-On web and desktop, use **Agents** to follow work delegated to subagents.
+On web and desktop, use **Agents** to follow work delegated to subagents. Its quick look
+shows **Running** agents and a searchable **History**. Filter history by outcome to find
+failed, stopped or completed agents. The search and filter stay set for that thread until
+you reload the app. Hover over an agent or focus its row to see its status and any
+reported progress. Select a local or remote agent to open its thread beside the chat.
+Connect to a remote machine before opening its agents. If an agent has no separate
+thread, select it to expand its notes.
+
+**Related** lists the parent, forks and side chats. Each opens in a
+tile beside the chat. Only agents count toward the badge.
 A subagent started with a role, such as `review` or `implementation`, shows it as
 a small label in its parent's rows, in **Links**, and in its own header.
 On mobile, open a subagent from its conversation card or tap **Agents** beside the composer. On iOS
@@ -710,10 +749,31 @@ scripts, manage Git, or work with thread automations. Open **Changes** from the
 thread title menu, or select the line counts beside the branch when there are
 changes.
 
-**Open Context** under the composer, or `Cmd+Shift+B` on macOS and
-`Ctrl+Shift+B` on Windows and Linux, shows the thread's **Context** in the side panel.
-**Tools** and **Automations** sit in the same row; Automations counts the active
-automations that reach the thread. When the row is too narrow, wakes, the pull request
+The context meter opens a quick look above the draft even before the thread reports usage.
+On Windows and Linux, `Ctrl+Shift+B` also opens **Context** in the side panel. On macOS,
+`Cmd+Shift+B` toggles the right sidebar.
+
+**Agents**, **Collaboration**, **Goals**, **Tools** and **Automations** open quick looks
+in the same place, one at a time. **Tools** opens Context on its Tools tab. You can search
+built-in tools, MCP servers and skills separately. **Open in panel** opens them in Context's
+**Tools** tab beside the chat, keeping the open kind, the search and any unapplied switches. Switches take effect when you select
+**Restart agent session**. Restarting keeps the chat, but the next message may cost more
+if the provider cannot reuse cached input. Open **How tools load** for details.
+
+In **Automations**, **On this thread** shows triggers, the latest result and the next run
+when available. **Browse** lets you switch matching event rules on or off for this thread.
+A globally paused rule stays paused.
+
+Switching tabs keeps the quick look at a steady height. Drag the top edge or focus it
+and use the arrow keys to resize. Expand it over the draft for more room. Escape restores
+the draft, then closes the quick look.
+
+**Open in panel** opens the matching tool and leaves the quick look on its current tab.
+Clicking or typing in the composer keeps it open. Clicking in the conversation or the
+panel closes it unless you pin it. A pinned quick look also stays open when you return
+to the thread.
+
+When the row is too narrow, wakes, the pull request
 and branch move into the thread menu (**⋯**) first, then Automations, then Tools; the
 computer stays in the row and shortens its name instead. **⋯** appears only when something
 has moved into it. Before a new thread's first message, the shortcut shows its details as a card

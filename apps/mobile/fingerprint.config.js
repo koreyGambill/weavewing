@@ -12,7 +12,26 @@ if (!majorVersion) {
   throw new Error("fingerprint.config.js could not read the app version from app.config.ts");
 }
 
+// Prebuild builds the weave-tailcat module's Vendor directory from the pinned tailcat, so the pin
+// stands in for it: an unbuilt checkout and a built one get the same fingerprint.
+const tailcatLib = fs.readFileSync(path.join(__dirname, "../../scripts/lib/tailcat.ts"), "utf8");
+const tailcatPin = [
+  "TAILCAT_VERSION",
+  "TAILCAT_MODULE_SUM",
+  "TAILCAT_GO_TOOLCHAIN",
+  "TAILCAT_IOS_PACKAGING",
+].map((name) => tailcatLib.match(new RegExp(`^(?:export )?const ${name} = "([^"]+)";$`, "m"))?.[1]);
+if (tailcatPin.some((value) => value === undefined)) {
+  throw new Error(
+    "fingerprint.config.js could not read the tailcat pin from scripts/lib/tailcat.ts",
+  );
+}
+
 module.exports = {
   nativeModuleSourceType: "files",
-  extraSources: [{ type: "contents", id: "appMajorVersion", contents: majorVersion }],
+  ignorePaths: ["modules/weave-tailcat/Vendor/**/*"],
+  extraSources: [
+    { type: "contents", id: "appMajorVersion", contents: majorVersion },
+    { type: "contents", id: "tailcatPin", contents: tailcatPin.join(" ") },
+  ],
 };

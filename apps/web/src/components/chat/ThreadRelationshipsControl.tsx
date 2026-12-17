@@ -74,7 +74,11 @@ import {
   useHiddenThreadKeys,
   useAnyEnvironmentHiding,
 } from "../../state/entities";
-import { useEnvironment, useEnvironmentProviders } from "../../state/environments";
+import {
+  environmentConnected,
+  useEnvironment,
+  useEnvironmentProviders,
+} from "../../state/environments";
 import { serverEnvironment } from "../../state/server";
 import {
   applyProviderInstanceSettings,
@@ -276,6 +280,11 @@ function currentSubagent<Agent extends RuntimeSubagent>(
   };
 }
 
+export function useRemoteAgentConnected(environmentId: EnvironmentId | null): boolean {
+  const environment = useEnvironment(environmentId);
+  return environmentConnected(environment);
+}
+
 /**
  * A task delegated to a linked environment. It has no thread here, so it opens
  * the thread there, when this client is connected to that environment.
@@ -286,7 +295,7 @@ function RemoteSubagentRow(props: {
   readonly anyInstanceBadge: boolean;
   readonly workspaceThreadRef: ScopedThreadRef;
 }) {
-  const environment = useEnvironment(props.agent.remoteChild.environmentId);
+  const connected = useRemoteAgentConnected(props.agent.remoteChild.environmentId);
   const { remoteChild } = props.agent;
   const status = props.agent.status;
   const failed = status === "failed";
@@ -304,9 +313,9 @@ function RemoteSubagentRow(props: {
               size="sm"
               variant="ghost"
               part="row"
-              aria-disabled={environment === null || undefined}
+              aria-disabled={!connected || undefined}
               onClick={() => {
-                if (environment === null) return;
+                if (!connected) return;
                 const target = scopeThreadRef(remoteChild.environmentId, remoteChild.threadId);
                 openThreadInWorkspace(props.workspaceThreadRef, target, readThreadShell(target), {
                   relation: "subagent",
@@ -340,7 +349,7 @@ function RemoteSubagentRow(props: {
           <LineageTooltipContent
             title={title}
             hint={
-              environment === null
+              !connected
                 ? `Runs on ${remoteChild.label}. Connect to it to open the thread there.`
                 : `Open on ${remoteChild.label}`
             }
@@ -351,38 +360,61 @@ function RemoteSubagentRow(props: {
   );
 }
 
-function NativeSubagentRow({ agent }: { readonly agent: OrchestrationV2Subagent }) {
+/** A task with no thread to open; its row expands its details instead. */
+export function NativeSubagentRow({
+  agent,
+  children,
+  tooltip,
+}: {
+  readonly agent: OrchestrationV2Subagent;
+  readonly children?: ReactNode;
+  /** Shown on hover and keyboard focus of the whole row. */
+  readonly tooltip?: ReactNode;
+}) {
   const [expanded, setExpanded] = useState(false);
   const title = relationshipThreadTitle({ title: agent.title ?? "Subagent", isSubagent: true });
   const notes = agent.result || agent.progress || agent.prompt;
   return (
     <li>
-      <ThreadDetailsControl
-        size="sm"
-        variant="ghost"
-        part="row"
-        aria-expanded={expanded}
-        onClick={() => setExpanded(!expanded)}
-      >
-        <ThreadRelationshipIcon
-          driver={agent.driver}
-          anyInstanceBadge={false}
-          fallbackIcon={BotIcon}
-          status={agent.status}
-        />
-        <span className="min-w-0 flex-1 truncate text-left">{title}</span>
-        <span
-          className={cn(
-            "shrink-0 text-xs",
-            agent.status === "failed" ? "text-error-foreground" : "text-muted-foreground",
-          )}
+      <Tooltip disabled={tooltip === undefined}>
+        <TooltipTrigger
+          delay={200}
+          render={
+            <ThreadDetailsControl
+              size="sm"
+              variant="ghost"
+              part="row"
+              multiline={children !== undefined}
+              aria-expanded={expanded}
+              onClick={() => setExpanded(!expanded)}
+            />
+          }
         >
-          {threadRelationshipStatusLabel(agent.status)}
-        </span>
-        <ChevronDownIcon
-          className={cn(THREAD_DETAILS_PANEL_CHEVRON_CLASS, !expanded && "-rotate-90")}
-        />
-      </ThreadDetailsControl>
+          {children ?? (
+            <>
+              <ThreadRelationshipIcon
+                driver={agent.driver}
+                anyInstanceBadge={false}
+                fallbackIcon={BotIcon}
+                status={agent.status}
+              />
+              <span className="min-w-0 flex-1 truncate text-left">{title}</span>
+              <span
+                className={cn(
+                  "shrink-0 text-xs",
+                  agent.status === "failed" ? "text-error-foreground" : "text-muted-foreground",
+                )}
+              >
+                {threadRelationshipStatusLabel(agent.status)}
+              </span>
+            </>
+          )}
+          <ChevronDownIcon
+            className={cn(THREAD_DETAILS_PANEL_CHEVRON_CLASS, !expanded && "-rotate-90")}
+          />
+        </TooltipTrigger>
+        {tooltip === undefined ? null : <TooltipPopup side="left">{tooltip}</TooltipPopup>}
+      </Tooltip>
       {expanded ? (
         <p className="px-3 py-2 text-xs whitespace-pre-wrap wrap-anywhere text-muted-foreground">
           {notes || "No agent details yet."}
@@ -405,6 +437,7 @@ function DelegatedFromRow(props: {
   const router = useRouter();
   const { delegatedFrom } = props;
   const environment = useEnvironment(delegatedFrom.environmentId);
+  const connected = environmentConnected(environment);
   const parentRef = scopeThreadRef(delegatedFrom.environmentId, delegatedFrom.threadId);
   // The title it had at delegation, until this client sees the parent itself.
   const parent = useQuietThreadShell(parentRef);
@@ -447,9 +480,9 @@ function DelegatedFromRow(props: {
               size="sm"
               variant="ghost"
               part="row"
-              aria-disabled={environment === null || undefined}
+              aria-disabled={!connected || undefined}
               onClick={() => {
-                if (environment === null) return;
+                if (!connected) return;
                 void openParent();
               }}
             />
@@ -475,9 +508,9 @@ function DelegatedFromRow(props: {
           <LineageTooltipContent
             title={title}
             hint={
-              environment === null
+              !connected
                 ? `Delegated from ${label ?? "a linked environment"}. Connect to it to open the parent thread.`
-                : `Open parent agent on ${environment.label}`
+                : `Open parent agent on ${label}`
             }
           />
         </TooltipPopup>
@@ -492,6 +525,13 @@ export function ThreadRelationshipsPanel(props: {
   readonly empty?: ReactNode;
   readonly showLineage: boolean;
   readonly showSideChats: boolean;
+  /** False leaves delegated agents to a view that lists them, keeping parents and forks. */
+  readonly showAgents?: boolean;
+  /**
+   * Names each row's relationship beside its status in place of the section headings, for a
+   * view whose own tab already says what the list is.
+   */
+  readonly labelRows?: boolean;
 }) {
   const headingId = useId();
   const ref = scopeThreadRef(props.environmentId, props.threadId);
@@ -668,6 +708,7 @@ export function ThreadRelationshipsPanel(props: {
   );
   const canDetach = projection ? canDetachThreadProviderSession(projection) : false;
 
+  const showAgents = props.showAgents ?? true;
   const {
     related = [],
     active = [],
@@ -678,16 +719,18 @@ export function ThreadRelationshipsPanel(props: {
     if (!isParent && graph.nodes.get(threadId)?.thread?.lineage.sideChat === true)
       return "sideChats";
     if (edge.kind !== "subagent" || isParent) return "related";
+    if (!showAgents) return "agents";
     return isFinishedAgentStatus(edge.status) ? "previous" : "active";
   });
+  const subagents = showAgents ? (projection?.subagents ?? []) : [];
   const { remoteActive = [], remotePrevious = [] } = groupBy(
-    (projection?.subagents ?? [])
+    subagents
       .filter((agent): agent is RemoteSubagent => agent.remoteChild !== undefined)
       .map((remote) => ({ remote })),
     ({ remote }) => (isFinishedAgentStatus(remote.status) ? "remotePrevious" : "remoteActive"),
   );
   const { nativeActive = [], nativePrevious = [] } = groupBy(
-    (projection?.subagents ?? [])
+    subagents
       .filter((agent) => agent.childThreadId === null && agent.remoteChild === undefined)
       .map((native) => ({ native })),
     ({ native }) => (isFinishedAgentStatus(native.status) ? "nativePrevious" : "nativeActive"),
@@ -713,9 +756,8 @@ export function ThreadRelationshipsPanel(props: {
     },
   ];
   const runningCount =
-    (projection?.subagents.filter(
-      (agent) => agent.childThreadId === null && agent.status === "running",
-    ).length ?? 0) + active.filter(({ edge }) => edge.status === "running").length;
+    subagents.filter((agent) => agent.childThreadId === null && agent.status === "running").length +
+    active.filter(({ edge }) => edge.status === "running").length;
 
   // A linked environment's agent may have delegated this thread from there.
   const delegatedFrom = currentThread?.delegatedFrom;
@@ -951,6 +993,11 @@ export function ThreadRelationshipsPanel(props: {
             {threadTitle}
           </span>
         </span>
+        {props.labelRows ? (
+          <span className="max-w-1/2 shrink-0 truncate text-2xs text-muted-foreground">
+            {relationship}
+          </span>
+        ) : null}
         {isSubagent && !isParent ? (
           <DelegateRoleChip role={node?.thread?.delegateRole ?? projectedAgent?.delegateRole} />
         ) : null}
@@ -1123,13 +1170,14 @@ export function ThreadRelationshipsPanel(props: {
           title={runningCount > 0 ? `Lineage · ${runningCount} running` : "Lineage"}
           // A lone "Previous agents" row names itself; the heading returns for status or actions.
           showHeading={
-            runningCount > 0 ||
-            canDetach ||
-            related.length > 0 ||
-            active.length > 0 ||
-            remoteActive.length > 0 ||
-            nativeActive.length > 0 ||
-            delegatedFrom !== undefined
+            !props.labelRows &&
+            (runningCount > 0 ||
+              canDetach ||
+              related.length > 0 ||
+              active.length > 0 ||
+              remoteActive.length > 0 ||
+              nativeActive.length > 0 ||
+              delegatedFrom !== undefined)
           }
           data-thread-relationships-panel
           actions={
@@ -1255,6 +1303,7 @@ export function ThreadRelationshipsPanel(props: {
         <ThreadDetailsSection
           headingId={`${headingId}-side-chats`}
           title={runningSideChats > 0 ? `Side chats · ${runningSideChats} running` : "Side chats"}
+          showHeading={!props.labelRows}
           data-thread-side-chats-panel
         >
           <ThreadLineageGroup

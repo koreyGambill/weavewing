@@ -973,6 +973,27 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: ["comment rebuild digest absorb ledger review guide revise"],
   },
   {
+    id: "brief-refresh-threshold",
+    title: "Brief refresh request",
+    to: "/settings/threads",
+    scope: "environment-defaults",
+    searchTerms: ["thread brief handoff compaction context percent threshold refresh upkeep"],
+  },
+  {
+    id: "chat-replay",
+    title: "Chat replay after compaction",
+    to: "/settings/threads",
+    scope: "environment-defaults",
+    searchTerms: ["handoff compaction recent chat replay history tokens budget context"],
+  },
+  {
+    id: "chat-replay-priority",
+    title: "Chat replay priority",
+    to: "/settings/threads",
+    scope: "environment-defaults",
+    searchTerms: ["handoff compaction replay chronological user messages first experiment"],
+  },
+  {
     id: "thread-title-instructions",
     title: "Thread title instructions",
     to: "/settings/threads",
@@ -1414,6 +1435,12 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: ["serve magicdns endpoint remote secure network"],
     desktopOnly: true,
     localBackendManagementOnly: true,
+  },
+  {
+    id: "tailcat",
+    title: "Tailcat",
+    to: "/settings/privacy",
+    searchTerms: ["relay derp any network anywhere without tailnet connect"],
   },
   {
     id: "tailnet-pairing",

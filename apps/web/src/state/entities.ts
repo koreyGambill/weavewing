@@ -650,10 +650,15 @@ const relationshipShellsAtomFamily = Atom.family((key: string) => {
   }).pipe(Atom.withLabel(`web-thread-relationship-shells:${key}`));
 });
 
+const NO_RELATIONSHIP_SHELLS_ATOM = Atom.make<ReadonlyArray<OrchestrationV2ThreadShell>>([]);
+
+/** The thread's related shells, itself among them; none for a null ref. */
 export function useThreadRelationshipShells(
-  ref: ScopedThreadRef,
+  ref: ScopedThreadRef | null,
 ): ReadonlyArray<OrchestrationV2ThreadShell> {
-  return useAtomValue(relationshipShellsAtomFamily(threadKey(ref)));
+  return useAtomValue(
+    ref === null ? NO_RELATIONSHIP_SHELLS_ATOM : relationshipShellsAtomFamily(threadKey(ref)),
+  );
 }
 
 interface SubagentChild {

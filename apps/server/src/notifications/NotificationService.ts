@@ -13,6 +13,7 @@ import {
   type ChannelList,
   type ChannelPostsPage,
   Notification,
+  OVERRIDE_NOTIFICATION_PREFIX,
   NotificationError,
   NotificationRateLimitedError,
   NotificationSource,
@@ -111,7 +112,9 @@ export class NotificationService extends Context.Service<
       ReadonlyArray<{ readonly slug: string; readonly guidance: string }>,
       ChannelError
     >;
-    readonly listChannels: () => Effect.Effect<ChannelList, ChannelError>;
+    readonly listChannels: (
+      includeOverrideAlerts?: boolean,
+    ) => Effect.Effect<ChannelList, ChannelError>;
     readonly subscribeChannels: () => Stream.Stream<ChannelList, ChannelError>;
     readonly pageChannel: (
       input: ChannelPostsInput,
@@ -163,6 +166,10 @@ export class NotificationService extends Context.Service<
       readonly body: string;
     }) => Effect.Effect<void, NotificationError>;
     readonly subscribe: () => Stream.Stream<NotificationStreamEvent, NotificationError>;
+    readonly commitOverrideWrite: <A, E, R>(
+      write: Effect.Effect<A, E, R>,
+      notificationId: (result: A) => string | undefined,
+    ) => Effect.Effect<A, E, R>;
   }
 >()("weave/notifications/NotificationService") {}
 
@@ -371,8 +378,18 @@ const make = Effect.gen(function* () {
       WHEN 'report' THEN channel_id = ${ALERTS_ID}
       ELSE json_extract(source_json, '$.kind') IN ('agent', 'automation', 'review', 'bookmark')
     END ELSE 0 END`;
-  const recentWindow = sql`SELECT * FROM notifications WHERE ${delivered} AND ${notifies} AND ${legacy}
-      ORDER BY updated_at DESC, rowid DESC LIMIT ${SNAPSHOT_LIMIT}`;
+  const isOverrideAlert = (column = sql`id`) =>
+    sql`${column} GLOB ${OVERRIDE_NOTIFICATION_PREFIX + "*"}`;
+  const overrideAlert = isOverrideAlert();
+  const recentWindow = sql`SELECT * FROM notifications WHERE ${delivered}
+      AND (id IN (
+        SELECT id FROM notifications WHERE ${delivered} AND ${overrideAlert} AND read_at IS NULL
+        ORDER BY updated_at DESC, rowid DESC LIMIT ${SNAPSHOT_LIMIT}
+      ) OR id IN (
+        SELECT id FROM notifications WHERE ${delivered} AND ${notifies} AND ${legacy}
+          AND NOT (${overrideAlert})
+        ORDER BY updated_at DESC, rowid DESC LIMIT ${SNAPSHOT_LIMIT}
+      )) ORDER BY updated_at DESC, rowid DESC`;
 
   const counts = Effect.fn("NotificationService.counts")(function* () {
     const now = DateTime.formatIso(yield* DateTime.now);
@@ -380,7 +397,7 @@ const make = Effect.gen(function* () {
       severity: NotificationSeverity;
       count: number;
     }>`SELECT severity, count(*) AS count FROM notifications
-      WHERE ${unread(now)} AND ${ringing} AND ${retained(now)} AND ${legacy}
+      WHERE ${unread(now)} AND (${ringing} OR ${overrideAlert}) AND ${retained(now)} AND ${legacy}
       AND (channel_id = ${ALERTS_ID} OR channel_sequence > (
         SELECT read_through FROM channels WHERE channels.id = notifications.channel_id
       )) GROUP BY severity`;
@@ -430,7 +447,7 @@ const make = Effect.gen(function* () {
         ? []
         : yield* sql<Pick<Row, "id">>`
       SELECT id FROM notifications WHERE id IN ${sql.in(eligible.map((item) => item.id))}
-        AND ${notifies} AND ${legacy}`;
+        AND (${notifies} OR ${overrideAlert}) AND ${legacy}`;
     const visible = eligible.filter((item) => visibleIds.some((row) => row.id === item.id));
     if (visible.length > 0 || countsChanged)
       yield* PubSub.publish(changes, { type: "upsert", ...(yield* counts()), items: visible });
@@ -442,6 +459,7 @@ const make = Effect.gen(function* () {
     const [row] =
       yield* sql`SELECT 1 FROM notifications INDEXED BY idx_notifications_channel_unacknowledged
       WHERE channel_id = ${id} AND read_at IS NULL AND dismissed_at IS NULL
+        AND NOT (${overrideAlert})
         AND EXISTS (SELECT 1 FROM channels WHERE id = ${id} AND (must_acknowledge = 1 OR slug = 'alerts'))
       LIMIT 1 OFFSET ${MAX_UNACKNOWLEDGED - 1}`;
     return row !== undefined;
@@ -459,7 +477,7 @@ const make = Effect.gen(function* () {
     if (id !== ALERTS_ID) return null;
     const [victim] = yield* sql<Pick<Row, "id">>`SELECT id FROM notifications
       WHERE channel_id = ${id} AND read_at IS NULL AND dismissed_at IS NULL
-        AND ${severityRank} <= ${SEVERITY_RANK[severity]}
+        AND NOT (${overrideAlert}) AND ${severityRank} <= ${SEVERITY_RANK[severity]}
       ORDER BY ${severityRank}, created_at, rowid LIMIT 1`;
     return victim?.id ?? null;
   });
@@ -695,9 +713,12 @@ const make = Effect.gen(function* () {
     function* (input: NotificationUpdateInput) {
       const now = DateTime.formatIso(yield* DateTime.now);
       const ids = sql.in(input.ids);
-      const targets = sql`id IN ${ids} AND ${delivered} AND ${legacy}`;
       const action = input.action;
+      const targets = sql`id IN ${ids} AND ${delivered} AND ${legacy} AND ${
+        action.type === "acknowledge" ? overrideAlert : sql`NOT (${overrideAlert})`
+      }`;
       switch (action.type) {
+        case "acknowledge":
         case "read":
           yield* sql`UPDATE notifications SET read_at = coalesce(read_at, ${now}) WHERE ${targets}`;
           break;
@@ -725,27 +746,33 @@ const make = Effect.gen(function* () {
       yield* scheduleWake;
       return { items };
     },
-    (effect) => serialized(effect).pipe(Effect.mapError(failed("update"))),
+    (effect) => serialized(Effect.uninterruptible(effect)).pipe(Effect.mapError(failed("update"))),
   );
 
   const markAllRead = Effect.fn("NotificationService.markAllRead")(
     function* () {
       const now = DateTime.formatIso(yield* DateTime.now);
-      const touched = yield* sql<{
-        id: string;
-      }>`UPDATE notifications SET read_at = ${now}
-        WHERE ${unread(now)} AND ${ringing} AND ${legacy} RETURNING id`;
-      if (touched.length > 0) {
-        yield* sql`UPDATE channels SET read_through = last_sequence WHERE id = ${ALERTS_ID}`;
-        const readItems =
-          yield* sql<Row>`SELECT * FROM (${recentWindow}) WHERE read_at = ${now}`.pipe(
-            Effect.flatMap(toNotifications),
-          );
+      const targets = sql`${unread(now)} AND ${ringing} AND ${legacy} AND NOT (${overrideAlert})`;
+      const { count, preview } = yield* sql.withTransaction(
+        Effect.gen(function* () {
+          const preview = yield* sql<Row>`SELECT * FROM (${recentWindow}) WHERE ${targets}`;
+          yield* sql`UPDATE notifications SET read_at = ${now} WHERE ${targets}`;
+          const [row] = yield* sql<{ count: number }>`SELECT changes() AS count`;
+          const count = row?.count ?? 0;
+          if (count > 0) {
+            yield* sql`UPDATE channels SET read_through = last_sequence WHERE id = ${ALERTS_ID}`;
+          }
+          return { count, preview };
+        }),
+      );
+      if (count > 0) {
+        const readItems = yield* toNotifications(preview.map((row) => ({ ...row, read_at: now })));
         yield* publish(readItems, true);
       }
-      return { count: touched.length };
+      return { count };
     },
-    (effect) => serialized(effect).pipe(Effect.mapError(failed("mark all read"))),
+    (effect) =>
+      serialized(Effect.uninterruptible(effect)).pipe(Effect.mapError(failed("mark all read"))),
   );
 
   const reviseFinding = Effect.fn("NotificationService.reviseFinding")(
@@ -818,6 +845,9 @@ const make = Effect.gen(function* () {
               dismissedAt: row.dismissed_at,
               snoozedUntil: row.snoozed_until,
               repeatCount: row.repeat_count,
+              ...(row.id.startsWith(OVERRIDE_NOTIFICATION_PREFIX)
+                ? { requiresAcknowledgment: true }
+                : {}),
             },
           }
         : {}),
@@ -845,7 +875,7 @@ const make = Effect.gen(function* () {
   );
 
   const listChannels = Effect.fn("NotificationService.listChannels")(
-    function* () {
+    function* (includeOverrideAlerts = true) {
       const now = DateTime.formatIso(yield* DateTime.now);
       const rows = yield* sql`SELECT c.id, c.slug, c.name,
       CASE WHEN c.slug = 'alerts' THEN 'alerts' ELSE 'feed' END AS kind,
@@ -853,6 +883,7 @@ const make = Effect.gen(function* () {
       c.subscriptions_json,
       nullif(c.read_through, 0) AS readThroughPostId, c.posts_revision AS postsRevision,
       max(n.updated_at) AS latestPostAt,
+      count(CASE WHEN n.read_at IS NULL AND ${isOverrideAlert(sql`n.id`)} THEN n.id END) AS pendingOverrideCount,
       count(CASE
         WHEN n.channel_notify_suppressed = 0 AND c.slug = 'alerts' AND n.read_at IS NULL AND n.dismissed_at IS NULL AND ${awake(now, sql`n.snoozed_until`)} THEN n.id
         WHEN n.channel_notify_suppressed = 0 AND c.slug <> 'alerts' AND n.channel_sequence > c.read_through THEN n.id
@@ -867,7 +898,8 @@ const make = Effect.gen(function* () {
         AND ${awake(now, sql`n.snoozed_until`)} AND n.severity = 'critical' THEN n.id END) AS urgent,
       count(CASE WHEN n.channel_notify_suppressed = 0 AND n.read_at IS NULL AND n.dismissed_at IS NULL
         AND ${awake(now, sql`n.snoozed_until`)} AND n.severity <> 'critical' THEN n.id END) AS important
-      FROM channels c LEFT JOIN (SELECT * FROM notifications WHERE ${delivered} AND ${retained(now)}) n
+      FROM channels c LEFT JOIN (SELECT * FROM notifications WHERE ${delivered} AND ${retained(now)}
+        AND (${includeOverrideAlerts} OR NOT (${overrideAlert}))) n
         ON n.channel_id = c.id
       GROUP BY c.id ORDER BY c.slug <> 'alerts', c.name COLLATE NOCASE, c.slug`;
       return yield* Effect.forEach(rows, (row) =>
@@ -876,6 +908,7 @@ const make = Effect.gen(function* () {
             typeof row.subscriptions_json === "string"
               ? yield* decodeSubscriptions(row.subscriptions_json)
               : undefined;
+          const pendingOverrideCount = Number(row.pendingOverrideCount);
           return yield* decodeChannel({
             ...row,
             settings: {
@@ -890,7 +923,10 @@ const make = Effect.gen(function* () {
             },
             unreadHasIssues: Number(row.unreadIssues) > 0,
             ...(row.kind === "alerts"
-              ? { unacknowledgedAlerts: { urgent: row.urgent, important: row.important } }
+              ? {
+                  ...(pendingOverrideCount > 0 ? { pendingOverrideCount } : {}),
+                  unacknowledgedAlerts: { urgent: row.urgent, important: row.important },
+                }
               : {}),
           });
         }),
@@ -900,7 +936,7 @@ const make = Effect.gen(function* () {
   );
 
   const pageChannel = Effect.fn("NotificationService.pageChannel")(
-    function* (input: ChannelPostsInput) {
+    function* (input: ChannelPostsInput, includeOverrideAlerts = true) {
       const limit = input.limit ?? 50;
       const before = input.before ?? null;
       const postId = input.postId ?? null;
@@ -910,6 +946,7 @@ const make = Effect.gen(function* () {
       const now = DateTime.formatIso(yield* DateTime.now);
       const rows = yield* sql<Row>`SELECT * FROM notifications
       WHERE channel_id = ${input.channelId} AND ${delivered}
+        AND (${includeOverrideAlerts} OR NOT (${overrideAlert}))
         AND ${notificationMatch}
         AND (${before} IS NULL OR channel_sequence < ${before})
         AND (${postId} IS NULL OR channel_sequence = ${postId})
@@ -957,7 +994,7 @@ const make = Effect.gen(function* () {
   ) {
     const channel = yield* findChannelByName(name).pipe(Effect.catch(failChannelStorage("lookup")));
     if (!channel) return yield* new ChannelError({ reason: "channel-not-found" });
-    return yield* pageChannel({ ...input, channelId: channel.id });
+    return yield* pageChannel({ ...input, channelId: channel.id }, false);
   });
 
   const requireChannelCapacity = Effect.fn("NotificationService.requireChannelCapacity")(
@@ -1257,6 +1294,8 @@ const make = Effect.gen(function* () {
           if (row === undefined) return yield* new ChannelError({ reason: "post-not-found" });
           const now = DateTime.formatIso(yield* DateTime.now);
           const action = input.action;
+          if (row.id.startsWith(OVERRIDE_NOTIFICATION_PREFIX) && action.type !== "acknowledge")
+            return yield* new ChannelError({ reason: "invalid-input" });
           switch (action.type) {
             case "acknowledge": {
               const encodedAuthor = yield* encodeChannelAuthor(author).pipe(
@@ -1294,7 +1333,7 @@ const make = Effect.gen(function* () {
             return;
           }
           const rows =
-            yield* sql<Row>`SELECT * FROM notifications WHERE id = ${row.id} AND ${notifies}`;
+            yield* sql<Row>`SELECT * FROM notifications WHERE id = ${row.id} AND (${notifies} OR ${overrideAlert})`;
           yield* publish(yield* toNotifications(rows), true, action.type === "delete");
           yield* scheduleWake;
           return;
@@ -1307,7 +1346,9 @@ const make = Effect.gen(function* () {
       }
     },
     (effect) =>
-      serialized(effect).pipe(Effect.catchTags({ SqlError: failChannelStorage("dispatch") })),
+      serialized(Effect.uninterruptible(effect)).pipe(
+        Effect.catchTags({ SqlError: failChannelStorage("dispatch") }),
+      ),
   );
 
   const subscribes = (subscription: ChannelSubscription, event: ChannelEventInput) =>
@@ -1449,9 +1490,7 @@ const make = Effect.gen(function* () {
           Effect.gen(function* () {
             const subscription = yield* PubSub.subscribe(channelChanges);
             const initial = yield* listChannels();
-            return Stream.succeed(initial).pipe(
-              Stream.concat(Stream.fromSubscription(subscription)),
-            );
+            return Stream.concat(Stream.succeed(initial), Stream.fromSubscription(subscription));
           }),
         ),
       ),
@@ -1464,15 +1503,42 @@ const make = Effect.gen(function* () {
     update,
     markAllRead,
     reviseFinding,
+    commitOverrideWrite: Effect.fn("NotificationService.commitOverrideWrite")(
+      <A, E, R>(write: Effect.Effect<A, E, R>, notificationId: (result: A) => string | undefined) =>
+        serialized(
+          write.pipe(
+            Effect.tap(
+              Effect.fnUntraced(function* (result) {
+                const id = notificationId(result);
+                if (id === undefined) return;
+                yield* Effect.gen(function* () {
+                  const rows = yield* sql<Row>`SELECT * FROM notifications WHERE id = ${id}`;
+                  yield* publish(yield* toNotifications(rows), true);
+                }).pipe(
+                  Effect.catch((cause) =>
+                    Effect.logWarning("Could not publish committed override alert", {
+                      errorTag: cause._tag,
+                    }),
+                  ),
+                );
+              }),
+            ),
+            Effect.uninterruptible,
+          ),
+        ),
+    ),
     subscribe: () =>
       Stream.unwrap(
-        Effect.gen(function* () {
-          const subscription = yield* PubSub.subscribe(changes);
-          const first = yield* snapshot().pipe(Effect.mapError(failed("read")));
-          return Stream.succeed<NotificationStreamEvent>(first).pipe(
-            Stream.concat(Stream.fromSubscription(subscription)),
-          );
-        }),
+        serialized(
+          Effect.gen(function* () {
+            const subscription = yield* PubSub.subscribe(changes);
+            const first = yield* snapshot().pipe(Effect.mapError(failed("read")));
+            return Stream.concat(
+              Stream.succeed<NotificationStreamEvent>(first),
+              Stream.fromSubscription(subscription),
+            );
+          }),
+        ),
       ),
   });
 });

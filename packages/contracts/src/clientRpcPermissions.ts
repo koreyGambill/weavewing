@@ -47,6 +47,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.threadQuestionUpdate]: AuthOrchestrationOperateScope,
   [WS_METHODS.threadTrackMessage]: AuthOrchestrationOperateScope,
   [WS_METHODS.threadUpdateAsk]: AuthOrchestrationOperateScope,
+  [WS_METHODS.threadUpdateFlag]: AuthOrchestrationOperateScope,
   [WS_METHODS.threadQuestionDraft]: AuthOrchestrationOperateScope,
 
   [WS_METHODS.threadNotesSave]: AuthOrchestrationOperateScope,
@@ -197,7 +198,9 @@ const COMMENT_COMMAND_TYPES: ReadonlySet<string> = new Set([
   "comment.check.retry",
   "comment.pop-out",
   "comment-base.rebuild.retry",
-] satisfies ReadonlyArray<Extract<OrchestrationV2Command["type"], `comment.${string}` | `comment-base.${string}`>>);
+] satisfies ReadonlyArray<
+  Extract<OrchestrationV2Command["type"], `comment.${string}` | `comment-base.${string}`>
+>);
 
 export function clientRpcRequiredScopes(
   method: string,

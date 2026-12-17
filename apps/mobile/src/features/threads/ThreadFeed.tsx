@@ -32,6 +32,7 @@ import { collectUnrenderedPlacedSideChats, hasVisibleMessageContent } from "./in
 import type { EnvironmentThreadShell } from "@weave/client-runtime/state/shell";
 import { DecisionCard } from "./decisions/DecisionCard";
 import { ThreadQuestionChatRows } from "./questions/ThreadQuestionChatRows";
+import { useThreadQuestionsWorkspace } from "../../state/thread-questions";
 import { LinkRequestCard } from "./LinkRequestCard";
 import { SecretRequestCard } from "./SecretRequestCard";
 import { AssistantRewindWithSummaryButton } from "./AssistantRewindWithSummaryButton";
@@ -354,8 +355,8 @@ export interface ThreadFeedProps {
   readonly listRef: RefObject<LegendListRef | null>;
   readonly freeze: SharedValue<boolean>;
   readonly anchorMessageId: MessageId | null;
-  /** A message to scroll to once it is in the feed; see `onJumpedToMessage`. */
-  readonly jumpToMessageId?: MessageId | null;
+  /** A message or sent message to scroll to once it is in the feed; see `onJumpedToMessage`. */
+  readonly jumpToEntryId?: string | null;
   readonly onJumpedToMessage?: () => void;
   readonly contentInsetEndAdjustment: SharedValue<number>;
   readonly keyboardOffset: number;
@@ -2999,9 +3000,15 @@ function useThreadFeedPresentation(
   props: ThreadFeedProps,
   expandedTurnIds: ReadonlySet<RunId>,
   expandedWorkGroups: Record<string, boolean>,
-  revealedMessageId: MessageId | null,
+  revealedMessageId: string | null,
 ) {
   const [feedCache] = useState(createThreadFeedCache);
+  const { workspace } = useThreadQuestionsWorkspace(props.detailRef);
+  const questions = workspace?.questions;
+  const questionCardIds = useMemo(
+    () => new Set(questions?.map((question) => question.id)),
+    [questions],
+  );
   return appendPendingThreadMessages(
     deriveThreadFeedPresentation(
       props.feed,
@@ -3015,7 +3022,11 @@ function useThreadFeedPresentation(
       props.activeWorkStartedAt,
       props.runlessWorkActive ?? false,
       feedCache,
-      { toolCallVisibility: props.toolCallVisibility ?? "showAll", revealedMessageId },
+      {
+        toolCallVisibility: props.toolCallVisibility ?? "showAll",
+        revealedMessageId,
+        questionCardIds,
+      },
     ),
     props.feed,
     props.queuedMessages,
@@ -3165,7 +3176,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     readonly expandedWorkRows: Record<string, boolean>;
     readonly expandedTurnIds: ReadonlySet<RunId>;
     readonly expandedSideChatIds: ReadonlySet<ThreadId>;
-    readonly revealedMessageId: MessageId | null;
+    readonly revealedMessageId: string | null;
   }>({
     copiedRowId: null,
     expandedWorkGroups: {},
@@ -3675,10 +3686,10 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   // Opening at a message: once the filled list has loaded, the render that sees
   // the jump unfolds a run hiding the message and stops following the end, so
   // the committed list holds the target row with end maintenance off.
-  const { jumpToMessageId } = props;
-  const jumpReady = !!jumpToMessageId && loadedListKey === feedThreadKey;
-  if (jumpReady && revealedMessageId !== jumpToMessageId) {
-    setInteractionState((current) => ({ ...current, revealedMessageId: jumpToMessageId }));
+  const { jumpToEntryId } = props;
+  const jumpReady = !!jumpToEntryId && loadedListKey === feedThreadKey;
+  if (jumpReady && revealedMessageId !== jumpToEntryId) {
+    setInteractionState((current) => ({ ...current, revealedMessageId: jumpToEntryId }));
   }
   const presentedFeed = useThreadFeedPresentation(
     props,
@@ -3687,9 +3698,8 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     revealedMessageId,
   );
   const jumpRunId =
-    jumpReady &&
-    !presentedFeed.some((entry) => entry.type === "message" && entry.id === jumpToMessageId)
-      ? messageFoldRunId(props.feed, jumpToMessageId, presentedFeed)
+    jumpReady && !presentedFeed.some((entry) => entry.id === jumpToEntryId)
+      ? messageFoldRunId(props.feed, jumpToEntryId, presentedFeed)
       : null;
   if (jumpRunId && !expandedTurnIds.has(jumpRunId)) {
     setInteractionState((current) => ({
@@ -3760,7 +3770,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     if (list && bottom > 0) list.reportContentInset({ bottom });
   };
   const jumpIndex = jumpReady
-    ? presentedFeed.findIndex((entry) => entry.type === "message" && entry.id === jumpToMessageId)
+    ? presentedFeed.findIndex((entry) => entry.id === jumpToEntryId)
     : null;
   const landJump = useEffectEvent((index: number) => {
     const list = listRef.current;
@@ -3782,7 +3792,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     });
     return () => landing.abort();
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- Jumping to a different message whose row index is unchanged must still land the jump.
-  }, [jumpToMessageId, jumpIndex]);
+  }, [jumpToEntryId, jumpIndex]);
 
   const handleViewportLayout = (event: LayoutChangeEvent) => {
     const nextWidth = Math.round(event.nativeEvent.layout.width);

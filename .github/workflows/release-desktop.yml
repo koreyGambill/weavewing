@@ -230,6 +230,13 @@ jobs:
           toolchain: stable
           targets: ${{ inputs.rust_target }}
 
+      # The bundled tailcat is built from pinned source; its go.mod names the toolchain it needs.
+      - name: Setup Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.27.4"
+          cache: false
+
       - name: Align package versions to release version
         run: node scripts/update-release-package-versions.ts "${{ inputs.version }}"
 

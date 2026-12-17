@@ -30,6 +30,7 @@ import {
 } from "./inbox.logic";
 
 const ACTION_ICON: Record<NotificationAction["type"], AppSymbolName> = {
+  acknowledge: "checkmark",
   read: "checkmark",
   unread: "envelope.badge",
   snooze: "clock",

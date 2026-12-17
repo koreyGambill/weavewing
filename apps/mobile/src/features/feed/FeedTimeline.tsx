@@ -10,6 +10,7 @@ import {
   type ChannelPostsPage,
   type EnvironmentId,
 } from "@weave/contracts";
+import { scopeThreadRef } from "@weave/client-runtime/environment";
 import { parseFeedDestination } from "@weave/shared/feedLinkDestination";
 import { pickSnoozePreset, resolveSnoozePresets } from "@weave/client-runtime/state/thread-settled";
 import { AsyncResult, Atom } from "effect/reactivity";
@@ -22,6 +23,7 @@ import { Button } from "../../components/ui/Button";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
 import { useNowAfter, useNowMinuteMs } from "../../lib/clock";
+import { useThreadShell } from "../../state/entities";
 import { feedPosts } from "../../state/feed";
 import { INBOX_SNOOZE_PRESETS, type InboxThreadTarget } from "../inbox/inbox.logic";
 import { FeedPostBody } from "./FeedPostBody";
@@ -334,30 +336,12 @@ function TimelineList({
                 <Text className="border-b border-primary text-center text-primary-text">New</Text>
               ) : null}
               <View className="gap-2 rounded-xl bg-secondary p-3">
-                <Text className="text-sm text-foreground-secondary">
-                  {[
-                    feedPostSender(post),
-                    new Date(post.createdAt).toLocaleTimeString([], {
-                      hour: "numeric",
-                      minute: "2-digit",
-                    }),
-                    { none: null, ok: "Passed", warn: "Warning", fail: "Failed" }[post.outcome],
-                    feedPostRepeatLabel(post),
-                    post.alert?.importance === "urgent" ? "P0" : post.alert ? "P1" : null,
-                    post.flagged ? "Flagged" : null,
-                    post.acknowledgedAt
-                      ? "Acknowledged"
-                      : channel.kind === "alerts" || channel.settings.mustAcknowledge
-                        ? "Needs acknowledgment"
-                        : null,
-                    post.alert?.dismissedAt ? "Dismissed" : null,
-                    post.alert?.snoozedUntil && Date.parse(post.alert.snoozedUntil) > now
-                      ? "Snoozed"
-                      : null,
-                  ]
-                    .filter(Boolean)
-                    .join(" · ")}
-                </Text>
+                <PostMetadata
+                  post={post}
+                  channel={channel}
+                  environmentId={environmentId}
+                  now={now}
+                />
                 <Text selectable className="font-weave-medium">
                   {post.title}
                 </Text>
@@ -434,6 +418,48 @@ function useFeedNow(posts: readonly ChannelPost[]) {
   return now;
 }
 
+function PostMetadata({
+  post,
+  channel,
+  environmentId,
+  now,
+}: {
+  readonly post: ChannelPost;
+  readonly channel: Channel;
+  readonly environmentId: EnvironmentId;
+  readonly now: number;
+}) {
+  const override = post.alert?.requiresAcknowledgment === true;
+  const threadId = override ? post.alert?.threadId : null;
+  const shell = useThreadShell(
+    threadId ? scopeThreadRef(environmentId, ThreadId.make(threadId)) : null,
+  );
+  return (
+    <Text className="text-sm text-foreground-secondary">
+      {[
+        override ? shell?.title.trim() || "Agent" : feedPostSender(post),
+        new Date(post.createdAt).toLocaleTimeString([], {
+          hour: "numeric",
+          minute: "2-digit",
+        }),
+        { none: null, ok: "Passed", warn: "Warning", fail: "Failed" }[post.outcome],
+        feedPostRepeatLabel(post),
+        post.alert?.importance === "urgent" ? "P0" : post.alert ? "P1" : null,
+        post.flagged ? "Flagged" : null,
+        post.acknowledgedAt
+          ? "Acknowledged"
+          : channel.kind === "alerts" || channel.settings.mustAcknowledge
+            ? "Needs acknowledgment"
+            : null,
+        post.alert?.dismissedAt ? "Dismissed" : null,
+        post.alert?.snoozedUntil && Date.parse(post.alert.snoozedUntil) > now ? "Snoozed" : null,
+      ]
+        .filter(Boolean)
+        .join(" · ")}
+    </Text>
+  );
+}
+
 function PostActions({
   post,
   now,
@@ -479,6 +505,11 @@ function PostActions({
         ]),
     },
   ];
+  if (post.alert?.requiresAcknowledgment) {
+    return post.acknowledgedAt ? null : (
+      <Button label="Acknowledge" size="compact" onPress={() => action({ type: "acknowledge" })} />
+    );
+  }
   if (choosingSnooze) {
     const presets = resolveSnoozePresets(new Date(now), { presets: INBOX_SNOOZE_PRESETS });
     return (

@@ -21,6 +21,7 @@ import {
   resolveFollowUpBehavior,
 } from "@weave/client-runtime/state/composer-dispatch";
 import {
+  CHAT_REPLAY_TOKEN_CHOICES,
   DEFAULT_UNIFIED_SETTINGS,
   type DiffLayout,
   type FollowUpBehavior,
@@ -607,6 +608,16 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...(settings.commentRebuildAfter !== DEFAULT_UNIFIED_SETTINGS.commentRebuildAfter
       ? ["Comment rebuilds"]
       : []),
+    ...(settings.briefRefreshThresholdPercent !==
+    DEFAULT_UNIFIED_SETTINGS.briefRefreshThresholdPercent
+      ? ["Brief refresh request"]
+      : []),
+    ...(settings.chatReplayTokens !== DEFAULT_UNIFIED_SETTINGS.chatReplayTokens
+      ? ["Chat replay after compaction"]
+      : []),
+    ...(settings.chatReplayPriority !== DEFAULT_UNIFIED_SETTINGS.chatReplayPriority
+      ? ["Chat replay priority"]
+      : []),
     ...(settings.confirmThreadUnpin !== DEFAULT_UNIFIED_SETTINGS.confirmThreadUnpin
       ? ["Unpin confirmation"]
       : []),
@@ -730,6 +741,9 @@ export function useSettingsRestore(onRestored?: () => void) {
       commentChecks: DEFAULT_UNIFIED_SETTINGS.commentChecks,
       commentAnswerPoolSize: DEFAULT_UNIFIED_SETTINGS.commentAnswerPoolSize,
       commentRebuildAfter: DEFAULT_UNIFIED_SETTINGS.commentRebuildAfter,
+      briefRefreshThresholdPercent: DEFAULT_UNIFIED_SETTINGS.briefRefreshThresholdPercent,
+      chatReplayTokens: DEFAULT_UNIFIED_SETTINGS.chatReplayTokens,
+      chatReplayPriority: DEFAULT_UNIFIED_SETTINGS.chatReplayPriority,
       confirmThreadArchive: DEFAULT_UNIFIED_SETTINGS.confirmThreadArchive,
       confirmThreadDelete: DEFAULT_UNIFIED_SETTINGS.confirmThreadDelete,
       confirmThreadUnpin: DEFAULT_UNIFIED_SETTINGS.confirmThreadUnpin,
@@ -767,6 +781,7 @@ export function useSettingsRestore(onRestored?: () => void) {
   };
 }
 
+const BRIEF_REFRESH_THRESHOLD_CHOICES = [50, 60, 70, 75, 80, 85, 90];
 const AUTO_SETTLE_DEFAULT_DAYS = DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleAfterDays ?? 7;
 
 function AutoSettleDaysInput({
@@ -2344,6 +2359,159 @@ export function ThreadsSettingsPanel() {
                     Every {count} comments
                   </SelectItem>
                 ))}
+              </SelectPopup>
+            </Select>
+          }
+        />
+        <SettingsRow
+          serverScoped
+          settingKeys={["briefRefreshThresholdPercent"]}
+          {...searchableSetting("brief-refresh-threshold")}
+          description="When context passes this share of the point the provider compacts at, the next turn asks the agent to refresh a stale thread brief. Turn it off to leave the brief to an automation."
+          resetAction={
+            settings.briefRefreshThresholdPercent !==
+            DEFAULT_UNIFIED_SETTINGS.briefRefreshThresholdPercent ? (
+              <SettingResetButton
+                label="brief refresh request"
+                onClick={() =>
+                  updateSettings({
+                    briefRefreshThresholdPercent:
+                      DEFAULT_UNIFIED_SETTINGS.briefRefreshThresholdPercent,
+                  })
+                }
+              />
+            ) : null
+          }
+          control={
+            <Select
+              value={
+                settings.briefRefreshThresholdPercent === null
+                  ? "off"
+                  : String(settings.briefRefreshThresholdPercent)
+              }
+              onValueChange={(value) => {
+                if (value === "off") {
+                  updateSettings({ briefRefreshThresholdPercent: null });
+                  return;
+                }
+                const percent = Number(value);
+                if (BRIEF_REFRESH_THRESHOLD_CHOICES.includes(percent)) {
+                  updateSettings({ briefRefreshThresholdPercent: percent });
+                }
+              }}
+            >
+              <SelectTrigger
+                size="sm"
+                className="w-full sm:w-56"
+                aria-label="Brief refresh request"
+              >
+                <SelectValue>
+                  {(value: string) => (value === "off" ? "Off" : `At ${value}%`)}
+                </SelectValue>
+              </SelectTrigger>
+              <SelectPopup align="end" alignItemWithTrigger={false}>
+                <SelectItem hideIndicator value="off">
+                  Off
+                </SelectItem>
+                {BRIEF_REFRESH_THRESHOLD_CHOICES.map((percent) => (
+                  <SelectItem key={percent} hideIndicator value={String(percent)}>
+                    {`At ${percent}%`}
+                  </SelectItem>
+                ))}
+              </SelectPopup>
+            </Select>
+          }
+        />
+        <SettingsRow
+          serverScoped
+          settingKeys={["chatReplayTokens"]}
+          {...searchableSetting("chat-replay")}
+          description="Choose how much recent chat the next turn you start can include after compaction. Steering an active turn leaves replay for the next turn. See estimated turn counts in Context > Handoff."
+          resetAction={
+            settings.chatReplayTokens !== DEFAULT_UNIFIED_SETTINGS.chatReplayTokens ? (
+              <SettingResetButton
+                label="chat replay"
+                onClick={() =>
+                  updateSettings({ chatReplayTokens: DEFAULT_UNIFIED_SETTINGS.chatReplayTokens })
+                }
+              />
+            ) : null
+          }
+          control={
+            <Select
+              value={settings.chatReplayTokens === null ? "off" : String(settings.chatReplayTokens)}
+              onValueChange={(value) => {
+                if (value === "off") {
+                  updateSettings({ chatReplayTokens: null });
+                  return;
+                }
+                const tokens = CHAT_REPLAY_TOKEN_CHOICES.find((choice) => String(choice) === value);
+                if (tokens !== undefined) updateSettings({ chatReplayTokens: tokens });
+              }}
+            >
+              <SelectTrigger
+                size="sm"
+                className="w-full sm:w-56"
+                aria-label="Chat replay after compaction"
+              >
+                <SelectValue>
+                  {(value: string) =>
+                    value === "off" ? "Off" : `${Number(value) / 1_000}k tokens`
+                  }
+                </SelectValue>
+              </SelectTrigger>
+              <SelectPopup align="end" alignItemWithTrigger={false}>
+                <SelectItem hideIndicator value="off">
+                  Off
+                </SelectItem>
+                {CHAT_REPLAY_TOKEN_CHOICES.map((tokens) => (
+                  <SelectItem key={tokens} hideIndicator value={String(tokens)}>
+                    {`${tokens / 1_000}k tokens`}
+                  </SelectItem>
+                ))}
+              </SelectPopup>
+            </Select>
+          }
+        />
+        <SettingsRow
+          serverScoped
+          settingKeys={["chatReplayPriority"]}
+          {...searchableSetting("chat-replay-priority")}
+          description="What a chat replay keeps when it cannot keep everything: the newest stretch of chat, or your messages and answered questions before the agent's replies."
+          resetAction={
+            settings.chatReplayPriority !== DEFAULT_UNIFIED_SETTINGS.chatReplayPriority ? (
+              <SettingResetButton
+                label="chat replay priority"
+                onClick={() =>
+                  updateSettings({
+                    chatReplayPriority: DEFAULT_UNIFIED_SETTINGS.chatReplayPriority,
+                  })
+                }
+              />
+            ) : null
+          }
+          control={
+            <Select
+              value={settings.chatReplayPriority}
+              onValueChange={(value) => {
+                if (value === "chronological" || value === "user_first")
+                  updateSettings({ chatReplayPriority: value });
+              }}
+            >
+              <SelectTrigger size="sm" className="w-full sm:w-56" aria-label="Chat replay priority">
+                <SelectValue>
+                  {(value: string) =>
+                    value === "user_first" ? "Your messages first (experiment)" : "Chronological"
+                  }
+                </SelectValue>
+              </SelectTrigger>
+              <SelectPopup align="end" alignItemWithTrigger={false}>
+                <SelectItem hideIndicator value="chronological">
+                  Chronological
+                </SelectItem>
+                <SelectItem hideIndicator value="user_first">
+                  Your messages first (experiment)
+                </SelectItem>
               </SelectPopup>
             </Select>
           }

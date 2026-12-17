@@ -65,6 +65,55 @@ function withoutRetiredConnectRoutes(raw: Record<string, unknown>): Record<strin
   };
 }
 
+// Builds that predate tailcat reject a document whose targets or profiles hold a kind they do not
+// know, and replace it with an empty one. Tailcat routes therefore live under their own key, which
+// those builds ignore, so a downgrade keeps every other saved connection.
+const TAILCAT_ROUTES_KEY = "tailcatRoutes";
+const TAILCAT_TAGS = new Set(["TailcatConnectionTarget", "TailcatConnectionProfile"]);
+const isTailcatRecord = (value: unknown) => isRecord(value) && TAILCAT_TAGS.has(String(value._tag));
+
+/** Moves tailcat targets, with their place in the route order, and profiles under their own key. */
+function separateTailcatRoutes(document: Record<string, unknown>): Record<string, unknown> {
+  const targets = Array.isArray(document.targets) ? document.targets : [];
+  const profiles = Array.isArray(document.profiles) ? document.profiles : [];
+  const tailcatTargets = targets.flatMap((target, index) =>
+    isTailcatRecord(target) ? [{ index, target }] : [],
+  );
+  const tailcatProfiles = profiles.filter(isTailcatRecord);
+  if (tailcatTargets.length === 0 && tailcatProfiles.length === 0) return document;
+  return {
+    ...document,
+    targets: targets.filter((target) => !isTailcatRecord(target)),
+    profiles: profiles.filter((profile) => !isTailcatRecord(profile)),
+    [TAILCAT_ROUTES_KEY]: { targets: tailcatTargets, profiles: tailcatProfiles },
+  };
+}
+
+function restoreTailcatRoutes(raw: Record<string, unknown>): Record<string, unknown> {
+  const { [TAILCAT_ROUTES_KEY]: stored, ...rest } = raw;
+  if (!isRecord(stored)) return rest;
+  const targets = Array.isArray(rest.targets) ? [...rest.targets] : [];
+  const placed = (Array.isArray(stored.targets) ? stored.targets : [])
+    .filter(isRecord)
+    .sort((a, b) => Number(a.index) - Number(b.index));
+  for (const { index, target } of placed) {
+    const at = Number(index);
+    targets.splice(
+      Number.isInteger(at) && at >= 0 ? Math.min(at, targets.length) : targets.length,
+      0,
+      target,
+    );
+  }
+  return {
+    ...rest,
+    targets,
+    profiles: [
+      ...(Array.isArray(rest.profiles) ? rest.profiles : []),
+      ...(Array.isArray(stored.profiles) ? stored.profiles : []),
+    ],
+  };
+}
+
 export const ConnectionCatalogDocument = Schema.Record(Schema.String, Schema.Unknown).pipe(
   Schema.decodeTo(
     ConnectionCatalogDocumentFields,
@@ -73,8 +122,10 @@ export const ConnectionCatalogDocument = Schema.Record(Schema.String, Schema.Unk
       Record<string, unknown>
     >({
       decode: (raw) =>
-        withoutRetiredConnectRoutes(raw) as typeof ConnectionCatalogDocumentFields.Encoded,
-      encode: (document) => document,
+        withoutRetiredConnectRoutes(
+          restoreTailcatRoutes(raw),
+        ) as typeof ConnectionCatalogDocumentFields.Encoded,
+      encode: (document) => separateTailcatRoutes(document),
     }),
   ),
 );
@@ -111,6 +162,7 @@ function connectionIdOf(target: ConnectionTarget): string | null {
       return null;
     case "BearerConnectionTarget":
     case "SshConnectionTarget":
+    case "TailcatConnectionTarget":
       return target.connectionId;
   }
 }

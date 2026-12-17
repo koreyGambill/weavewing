@@ -13,7 +13,6 @@ import {
   type DetailsHostKind,
   type LibraryTab,
 } from "../components/ToolSidebar.logic";
-import { cn } from "../lib/utils";
 import { serverEnvironment } from "../state/server";
 import { useToolSidebarStore } from "../toolSidebarStore";
 import { VIEW_TAB_CLASS, VIEW_TAB_LIST_CLASS } from "./viewTabs";
@@ -52,7 +51,7 @@ export function LibraryView({
       className="flex min-h-0 min-w-0 flex-1 flex-col"
     >
       <div className="shrink-0 px-2.5 pt-2 pb-1.5">
-        <Tabs.List aria-label="Library tabs" className={cn(VIEW_TAB_LIST_CLASS, "w-full *:flex-1")}>
+        <Tabs.List aria-label="Library tabs" className={VIEW_TAB_LIST_CLASS}>
           <Tabs.Tab value="links:links" data-view-tab="links:links" className={VIEW_TAB_CLASS}>
             <LinkIcon aria-hidden />
             Links

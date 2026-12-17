@@ -113,6 +113,10 @@ export interface LegacyV1ThreadImporterShape {
   readonly ensureTranscript: (
     threadId: ThreadId,
   ) => Effect.Effect<LegacyV1ImportSummary, LegacyV1ThreadImportError>;
+  /** Whether the thread still has v1 messages waiting to be imported, read without importing. */
+  readonly transcriptPending: (
+    threadId: ThreadId,
+  ) => Effect.Effect<boolean, LegacyV1ThreadImportError>;
   readonly importPendingTranscripts: Effect.Effect<LegacyV1ImportSummary, never>;
 }
 
@@ -772,6 +776,23 @@ const make = Effect.gen(function* () {
           ),
         );
 
+  const transcriptPending = (threadId: ThreadId) =>
+    confirmedTranscriptThreadIds.has(threadId)
+      ? Effect.succeed(false)
+      : sql<LegacyImportRow>`
+          SELECT thread_id, transcript_imported_at
+          FROM orchestration_v2_legacy_imports
+          WHERE thread_id = ${threadId}
+          LIMIT 1
+        `.pipe(
+          NodeSqliteClient.readOnly,
+          Effect.map((rows) => rows[0] !== undefined && rows[0].transcript_imported_at === null),
+          Effect.mapError(
+            (cause) =>
+              new LegacyV1ThreadImportError({ operation: "inspect pending", threadId, cause }),
+          ),
+        );
+
   const importPendingTranscripts = Effect.gen(function* () {
     const rows = yield* sql<LegacyImportRow>`
       SELECT thread_id, transcript_imported_at
@@ -825,6 +846,7 @@ const make = Effect.gen(function* () {
     pendingThreadCount,
     reconcileShells,
     ensureTranscript,
+    transcriptPending,
     importPendingTranscripts,
   });
 });

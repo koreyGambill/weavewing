@@ -1,6 +1,7 @@
 import { OrchestratorMcpFailure, type ThreadWorkspaceError } from "@weave/contracts";
 import * as Effect from "effect/Effect";
 import { ThreadWorkspace, type ListWrite } from "../../../threadWorkspace/ThreadWorkspace.ts";
+import { briefContextMap } from "../../../threadWorkspace/briefContextMap.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { readCaller, readThread } from "../../threadAccess.ts";
@@ -41,14 +42,18 @@ const listResult = (write: ListWrite) => {
 export const layer = McpToolAccess.toLayer(ReviewToolkit, {
   thread_brief_read: McpToolAccess.reads((input) =>
     Effect.gen(function* () {
-      const { projection } = yield* readThread(input.threadId);
+      const { projection, scope } = yield* readThread(input.threadId);
       const workspace = yield* ThreadWorkspace;
       const saved = yield* workspace
-        .get({ threadId: projection.thread.id })
+        .get({ threadId: projection.thread.id, briefOnly: true })
         .pipe(Effect.mapError(failure));
       return {
         brief: saved.brief ?? null,
         hasNewerRun: saved.briefHasNewerRun ?? false,
+        contextMap: briefContextMap(saved, {
+          includeQuestions:
+            scope.capabilities.has("questions") && scope.thread?.threadId === projection.thread.id,
+        }),
       };
     }),
   ),

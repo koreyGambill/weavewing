@@ -13,7 +13,11 @@ import { ContextView } from "./ContextView";
 import { ThreadViewBody } from "./ThreadViewBody";
 
 const mounts = vi.hoisted(() => ({ thread: 0, usage: 0 }));
-const state = vi.hoisted(() => ({ workspace: null as ThreadWorkspace | null }));
+const state = vi.hoisted(() => ({
+  workspace: null as ThreadWorkspace | null,
+  toolsAvailable: true as boolean | undefined,
+}));
+const measured = vi.hoisted(() => ({ totalTokens: 4321 }));
 
 vi.mock(import("../components/ThreadToolViews"), async () => {
   const { useEffect } = await import("react");
@@ -33,11 +37,51 @@ vi.mock(import("../components/ThreadToolViews"), async () => {
     }) as never,
   };
 });
-// Instructions' own behavior has its tests; here it only says which thread it was given.
+// Overrides' own behavior has its tests; here it only says which thread it was given.
 vi.mock(import("../components/decisions/DecisionsView"), () => ({
   DecisionsView: ({ threadRef }: { threadRef: { threadId: string } }) => (
-    <p>Instructions of {threadRef.threadId}</p>
+    <p>Overrides of {threadRef.threadId}</p>
   ),
+}));
+// The Tools panel's own behavior has its tests; here it says which thread and measurement it got.
+vi.mock(import("../components/chat/ComposerToolsControl"), () => ({
+  useThreadToolsSource: ((ref: { threadId: string }) =>
+    state.toolsAvailable === undefined
+      ? undefined
+      : state.toolsAvailable
+        ? { thread: { id: ref.threadId } }
+        : null) as never,
+  ThreadToolsPanel: (({
+    source,
+    measured: reading,
+  }: {
+    source: { thread: { id: string } };
+    measured: { totalTokens: number } | null;
+  }) => (
+    <p>
+      Tools of {source.thread.id}, {reading ? `measured ${reading.totalTokens}` : "unmeasured"}
+    </p>
+  )) as never,
+}));
+vi.mock(import("../state/entities"), async (original) => ({
+  ...(await original()),
+  useQuietThreadProjection: ((ref: unknown) =>
+    ref === null
+      ? null
+      : {
+          projection: {
+            thread: { activeProviderThreadId: "provider-thread" },
+            providerThreads: [{ id: "provider-thread" }],
+            providerTurns: [
+              {
+                providerThreadId: "provider-thread",
+                ordinal: 1,
+                status: "completed",
+                contextBreakdown: measured,
+              },
+            ],
+          },
+        }) as never,
 }));
 vi.mock(import("../state/query"), async (original) => ({
   ...(await original()),
@@ -90,6 +134,7 @@ function setup() {
     updatedAt: brief.updatedAt,
     brief,
   };
+  state.toolsAvailable = true;
   useToolSidebarStore.setState(useToolSidebarStore.getInitialState());
   useThreadContextSidebarStore.setState(useThreadContextSidebarStore.getInitialState());
 }
@@ -129,14 +174,14 @@ it("holds the thread's instructions in a tab, where a link to its decisions land
   setup();
   await using screen = await render(<ContextView threadRef={threadRef} host="panel" />);
   await expect
-    .element(screen.getByRole("tab", { name: "Instructions" }))
+    .element(screen.getByRole("tab", { name: "Overrides" }))
     .toHaveAttribute("aria-selected", "false");
-  expect(screen.getByText("Instructions of context-tabs").query()).toBeNull();
+  expect(screen.getByText("Overrides of context-tabs").query()).toBeNull();
   await act(() => openPendingDecisions(threadRef));
   await expect
-    .element(screen.getByRole("tab", { name: "Instructions" }))
+    .element(screen.getByRole("tab", { name: "Overrides" }))
     .toHaveAttribute("aria-selected", "true");
-  await expect.element(screen.getByText("Instructions of context-tabs")).toBeVisible();
+  await expect.element(screen.getByText("Overrides of context-tabs")).toBeVisible();
   expect(useToolSidebarStore.getState()).toMatchObject({ open: true, view: "details" });
   await vi.waitFor(() => expect(useToolSidebarStore.getState().revealSection).toBeNull());
 });
@@ -155,6 +200,47 @@ it("reveals a requested tab over the remembered one and releases the request", a
     .toHaveAttribute("aria-selected", "true");
   await expect.element(screen.getByRole("textbox", { name: "Thread brief" })).toBeVisible();
   await vi.waitFor(() => expect(useToolSidebarStore.getState().revealSection).toBeNull());
+});
+
+it("lands a Tools reveal on the thread's tools with the provider's latest measurement", async () => {
+  setup();
+  await using screen = await render(<ContextView threadRef={threadRef} host="panel" />);
+  expect(screen.getByText(/Tools of/).query()).toBeNull();
+  await act(() =>
+    useThreadContextSidebarStore.getState().show("details", { section: "details:tools" }),
+  );
+  await expect
+    .element(screen.getByRole("tab", { name: "Tools" }))
+    .toHaveAttribute("aria-selected", "true");
+  await expect.element(screen.getByText("Tools of context-tabs, measured 4321")).toBeVisible();
+  await vi.waitFor(() => expect(useToolSidebarStore.getState().revealSection).toBeNull());
+
+  await userEvent.click(screen.getByRole("tab", { name: "Thread" }));
+  expect(screen.getByText(/Tools of/).query()).toBeNull();
+  await screen.rerender(<ContextView threadRef={otherRef} host="panel" />);
+  await userEvent.click(screen.getByRole("tab", { name: "Tools" }));
+  await expect
+    .element(screen.getByText("Tools of context-tabs-other, measured 4321"))
+    .toBeVisible();
+});
+
+it("waits for thread data before reporting whether tools are available", async () => {
+  setup();
+  state.toolsAvailable = undefined;
+  await using screen = await render(<ContextView threadRef={threadRef} host="panel" />);
+  await userEvent.click(screen.getByRole("tab", { name: "Tools" }));
+  await expect.element(screen.getByText("Loading tools…")).toBeVisible();
+  expect(screen.getByText(/This thread has no tools/).query()).toBeNull();
+  expect(screen.getByText(/Tools of/).query()).toBeNull();
+});
+
+it("says so when the thread has no tools to change", async () => {
+  setup();
+  state.toolsAvailable = false;
+  await using screen = await render(<ContextView threadRef={threadRef} host="panel" />);
+  await userEvent.click(screen.getByRole("tab", { name: "Tools" }));
+  await expect.element(screen.getByText(/This thread has no tools to change here/)).toBeVisible();
+  expect(screen.getByText(/Tools of/).query()).toBeNull();
 });
 
 it("keeps a tile's tab its own and leaves panel reveals to the panel", async () => {
@@ -201,6 +287,27 @@ it("shows a draft's usage without tabs and releases a usage reveal", async () =>
   await vi.waitFor(() => expect(useToolSidebarStore.getState().revealSection).toBeNull());
 });
 
+it.each([280, 420])("sizes Context tabs to their labels at %i px", async (width) => {
+  setup();
+  await using screen = await render(
+    <div style={{ width }}>
+      <ContextView threadRef={threadRef} host="panel" />
+    </div>,
+  );
+  const list = screen.getByRole("tablist", { name: "Context tabs" }).element();
+  const tabs = [...list.querySelectorAll<HTMLElement>('[role="tab"]')];
+  for (const tab of tabs) {
+    const content = document.createRange();
+    content.selectNodeContents(tab);
+    expect(tab.getBoundingClientRect().width).toBeLessThan(
+      content.getBoundingClientRect().width + 24,
+    );
+  }
+  expect(list.getBoundingClientRect().right).toBeLessThanOrEqual(
+    list.parentElement!.getBoundingClientRect().right,
+  );
+});
+
 it.each([280, 300, 420])(
   "keeps labels and icons within their Context tabs at %i px",
   async (width) => {
@@ -210,9 +317,11 @@ it.each([280, 300, 420])(
         <ContextView threadRef={threadRef} host="panel" />
       </div>,
     );
-    for (const name of ["Thread", "Brief", "Instructions", "Usage"]) {
+    const first = screen.getByRole("tab", { name: "Thread" }).element().getBoundingClientRect();
+    for (const name of ["Thread", "Brief", "Overrides", "Usage", "Tools"]) {
       const tab = screen.getByRole("tab", { name }).element();
       const bounds = tab.getBoundingClientRect();
+      if (width === 300) expect(bounds.top).toBe(first.top);
       const content = document.createRange();
       content.selectNodeContents(tab);
       const label = content.getBoundingClientRect();

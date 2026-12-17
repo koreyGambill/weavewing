@@ -484,6 +484,7 @@ export interface LimitPoolWindow {
   readonly remainingPercent: number;
   readonly usedPercent: number;
   readonly pace: LimitPace | null;
+  readonly runOut: LimitRunOut | null;
   readonly resets: ReadonlyArray<{
     readonly member: LimitPoolMember;
     readonly at: number;
@@ -685,6 +686,14 @@ function poolWindows(accounts: readonly LimitAccount[], now: number): readonly L
         : [{ used: m.window.usedPercent, elapsed: share, weight: weightOf.get(m)! }];
     });
     const timedWeight = timed.reduce((sum, t) => sum + t.weight, 0);
+    const runOut = projectRunOut(
+      members.map((m) => ({
+        window: m.window,
+        weight: weightOf.get(m)!,
+        observedAt: observedMillis(m.window, m.account.limits.checkedAt, now),
+      })),
+      now,
+    );
     const timedUsed = timed.reduce((sum, t) => sum + t.used * t.weight, 0) / timedWeight;
     const meanElapsed =
       timed.length > 0
@@ -717,6 +726,7 @@ function poolWindows(accounts: readonly LimitAccount[], now: number): readonly L
       usedPercent: Math.round(usedPercent),
       remainingPercent: Math.round(100 - usedPercent),
       pace: meanElapsed === null ? null : paceOfShares(timedUsed, meanElapsed),
+      runOut,
       resets,
     };
   });
@@ -838,6 +848,99 @@ export function paceRemainingPercent(
 }
 
 export type LimitPace = "ahead" | "on" | "under";
+
+/**
+ * When a limit runs out if spending keeps its average rate since the window opened: `out` when
+ * already spent, `lasts` when the window resets first, otherwise the projected time.
+ */
+export type LimitRunOut =
+  | { readonly kind: "out"; readonly until: number }
+  | { readonly kind: "lasts"; readonly until: number }
+  | { readonly kind: "at"; readonly at: number };
+
+/** When a run-out stops being true of its reading: the projected time, or the first reset. */
+export function runOutExpiresAt(runOut: LimitRunOut): number {
+  return runOut.kind === "at" ? runOut.at : runOut.until;
+}
+
+// A rate from the first minutes of a window swings too far to project from.
+const MIN_PROJECTION_ELAPSED_MS = 15 * MINUTE;
+
+interface RunOutMember {
+  readonly window: ServerProviderUsageWindow;
+  readonly weight: number;
+  /** When the window's reading was taken, which can be newer than the caller's clock. */
+  readonly observedAt: number;
+}
+
+function observedMillis(
+  window: ServerProviderUsageWindow,
+  checkedAt: string | undefined,
+  now: number,
+) {
+  const at = Date.parse(window.observedAt ?? checkedAt ?? "");
+  return Number.isFinite(at) ? at : now;
+}
+
+/**
+ * Pooled accounts are spent one after another, so the pool runs out when their combined headroom
+ * does at their combined rate, measured from each reading. The first reset that gives quota back
+ * adds headroom, so a run-out past it lasts; past a reset whose refill is unknown there is no
+ * telling. There is nothing to project without a rate for every account that has headroom,
+ * without a reset clock for a spent one, from a reading older than its reset, or when the
+ * projected time has already passed and the reading can no longer say.
+ */
+function projectRunOut(members: ReadonlyArray<RunOutMember>, now: number): LimitRunOut | null {
+  if (members.length === 0) return null;
+  const resets = members.map((m) => resetMillis(m.window));
+  if (resets.some((at) => at !== null && at <= now)) return null;
+  const clamp = (used: number) => Math.max(0, Math.min(100, used));
+  const headroom = members.reduce(
+    (sum, m) => sum + (100 - clamp(m.window.usedPercent)) * m.weight,
+    0,
+  );
+  const known = resets.filter((at) => at !== null);
+  // Any reset changes the pool, so every claim holds only until the first one.
+  const until = Math.min(...known);
+  if (headroom <= 0) {
+    return known.length === resets.length ? { kind: "out", until } : null;
+  }
+  let rate = 0;
+  let from = 0;
+  for (const [index, m] of members.entries()) {
+    const resetsAt = resets[index];
+    const duration = m.window.windowDurationMins;
+    if (resetsAt === null || resetsAt === undefined || duration === undefined) {
+      if (m.window.usedPercent < 100 || resetsAt === null) return null;
+      continue;
+    }
+    const elapsedMs = m.observedAt - (resetsAt - duration * MINUTE);
+    if (elapsedMs < MIN_PROJECTION_ELAPSED_MS) return null;
+    rate += (clamp(m.window.usedPercent) / elapsedMs) * m.weight;
+    from = Math.max(from, m.observedAt);
+  }
+  if (rate <= 0) return { kind: "lasts", until };
+  const at = from + headroom / rate;
+  if (at <= now) return null;
+  if (at < until) return { kind: "at", at };
+  // The first reset the projection crosses gives back what its account had spent. One that had
+  // spent nothing at the reading gives back whatever the pool spends from it first, which the
+  // reading cannot say.
+  const refills = members.some((m, index) => resets[index] === until && m.window.usedPercent > 0);
+  return refills ? { kind: "lasts", until } : null;
+}
+
+/** The run-out for one window; `checkedAt` dates a reading whose window carries no time of its own. */
+export function runOutOf(
+  window: ServerProviderUsageWindow,
+  now: number,
+  checkedAt?: string,
+): LimitRunOut | null {
+  return projectRunOut(
+    [{ window, weight: 1, observedAt: observedMillis(window, checkedAt, now) }],
+    now,
+  );
+}
 
 export function paceOf(window: ServerProviderUsageWindow, now: number): LimitPace | null {
   const elapsed = elapsedShare(window, now);

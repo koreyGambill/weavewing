@@ -18,6 +18,7 @@ import * as ManagedLimits from "../policy/managedLimits.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import { projectLocationFlags, resolveCliAuthConfig } from "./config.ts";
 import { resolveHostCliCommand } from "./invocation.ts";
+import { readRunningTailcatAddress, readSavedTailcatSetting } from "../tailcat/Tailcat.ts";
 import * as CliService from "./service.ts";
 
 /** How other devices reach this machine now. */
@@ -27,10 +28,12 @@ interface Setup {
   /** An installed service with no WEAVE_LAN or WEAVE_HOST keeps the old default: on. */
   readonly lanFromOldDefault: boolean;
   readonly host: string | undefined;
+  /** The saved setting, and whether this home's server is running tailcat now. */
+  readonly tailcat: { readonly enabled: boolean; readonly running: boolean };
 }
 
 const readSetup = Effect.fn("cli.up.read_setup")(function* () {
-  const { baseDir } = yield* ServerConfig.ServerConfig;
+  const { baseDir, settingsPath, stateDir } = yield* ServerConfig.ServerConfig;
   const service = yield* (yield* BootService.BootService).status;
   const { entries } = yield* CliService.readServiceEnv(baseDir);
   // Parsed as the server parses it.
@@ -44,6 +47,10 @@ const readSetup = Effect.fn("cli.up.read_setup")(function* () {
     lan: Option.getOrElse(lan, () => servesThisHome),
     lanFromOldDefault: Option.isNone(lan) && servesThisHome && entries.WEAVE_HOST === undefined,
     host: entries.WEAVE_HOST,
+    tailcat: {
+      enabled: yield* readSavedTailcatSetting(settingsPath),
+      running: Option.isSome(yield* readRunningTailcatAddress(stateDir)),
+    },
   } satisfies Setup;
 });
 
@@ -92,6 +99,14 @@ const formatSetup = (setup: Setup) => {
           : setup.lan
             ? "on · pairing code only"
             : "off",
+    ],
+    [
+      "Tailcat",
+      !setup.tailcat.enabled
+        ? "off"
+        : setup.tailcat.running
+          ? "on · from any network, pairing code only"
+          : "on · not running",
     ],
   ];
   return rows.map(([label, value]) => `  ${label.padEnd(15)}${value}`).join("\n");
@@ -359,6 +374,7 @@ const setupJson = (setup: Setup) =>
         inheritedDefault: setup.lanFromOldDefault,
         hostOverride: setup.host ?? null,
       },
+      tailcat: { enabled: setup.tailcat.enabled, running: setup.tailcat.running },
     },
     null,
     2,

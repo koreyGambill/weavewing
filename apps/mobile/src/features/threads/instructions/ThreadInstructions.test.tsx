@@ -25,8 +25,16 @@ const harness = vi.hoisted(() => ({
 }));
 
 vi.mock("react-native", () => ({
-  Pressable: ({ children, onPress }: { children: ReactNode; onPress: () => void }) => (
-    <button type="button" onClick={onPress}>
+  Pressable: ({
+    children,
+    onPress,
+    accessibilityLabel,
+  }: {
+    children: ReactNode;
+    onPress: () => void;
+    accessibilityLabel?: string;
+  }) => (
+    <button type="button" aria-label={accessibilityLabel} onClick={onPress}>
       {children}
     </button>
   ),
@@ -64,6 +72,7 @@ vi.mock("../../../state/decisions", () => ({
   decisionsOverview: () => "overview",
 }));
 vi.mock("../../../state/thread-record", () => ({
+  threadRecordAdd: { permissionAtom: () => null, name: "add" },
   threadRecordRead: ({ input }: { input: { view: string; after?: number } }) =>
     `history:${input.view}${!input.after ? "" : ":" + input.after}`,
   threadRecordRevise: { permissionAtom: () => null, name: "revise" },
@@ -108,6 +117,17 @@ vi.mock("../decisions/DecisionCard", () => ({
       {props.inheritedFrom === undefined ? "" : ` from ${props.inheritedFrom}`}
     </p>
   ),
+}));
+
+vi.mock("./AddOverrideCard", () => ({
+  AddOverrideCard: ({ onClose }: { onClose: () => void }) => (
+    <button type="button" onClick={onClose}>
+      Close add form
+    </button>
+  ),
+}));
+vi.mock("./OverrideReceipts", () => ({
+  OverrideActivityHistory: () => <p>Agent override changes</p>,
 }));
 
 import { ThreadInstructions } from "./ThreadInstructions";
@@ -197,7 +217,7 @@ it("lists what applies in force and proposals apart, with past decisions only in
   const { container, unmount } = await render(1, 1);
   try {
     const text = container.textContent!;
-    expect(text.indexOf("In force")).toBeLessThan(text.indexOf("Row D-2 confirmed"));
+    expect(text.indexOf("Permanent guidance")).toBeLessThan(text.indexOf("Row D-2 confirmed"));
     expect(text).toContain("Entry 2 Text 2");
     expect(text.indexOf("Proposed")).toBeLessThan(text.indexOf("Card D-1"));
     expect(shownLabels(container)).toEqual(["Entry 1"]);
@@ -224,7 +244,7 @@ describe("rules from other threads", () => {
       expect(text).toContain("Row D-7 confirmed from Planning");
       expect(text).toContain("Entry 4 Text 4");
       expect(text).toContain("Applies to this project · From Planning");
-      expect(text).not.toContain("No standing instructions or decisions apply");
+      expect(text).toContain("No overrides apply to this thread.");
     } finally {
       await unmount();
     }
@@ -243,6 +263,46 @@ describe("rules from other threads", () => {
       await unmount();
     }
   });
+});
+
+it("lists dated guidance under Overrides with End now, above undated Permanent guidance", async () => {
+  const ending = { ...entry(6, "active"), until: "2030-01-01T00:00:00.000Z" } as ThreadRecordEntry;
+  const dated = {
+    ...decision("D-9", "confirmed"),
+    expiry: { kind: "date", at: "2030-01-01T00:00:00.000Z" },
+  } as Decision;
+  harness.overview = overviewWith([decision("D-2", "confirmed"), dated], {
+    inForce: [entry(5, "active"), ending],
+  });
+  harness.decisions = { decisions: [] };
+  const { container, unmount } = await render();
+  try {
+    const text = container.textContent!;
+    const permanentAt = text.indexOf("Permanent guidance");
+    expect(text.indexOf("Overrides")).toBeLessThan(text.indexOf("Row D-9 confirmed"));
+    expect(text.indexOf("Row D-9 confirmed")).toBeLessThan(permanentAt);
+    expect(text.indexOf("Entry 6 Text 6")).toBeLessThan(permanentAt);
+    expect(container.querySelector('button[aria-label^="Override: Entry 6."]')).not.toBeNull();
+    expect(text).toContain("Override · ");
+    expect(permanentAt).toBeLessThan(text.indexOf("Row D-2 confirmed"));
+    expect(permanentAt).toBeLessThan(text.indexOf("Entry 5 Text 5"));
+    expect(text).not.toContain("No overrides apply");
+    expect(container.querySelector('button[aria-label="End now Entry 6"]')).not.toBeNull();
+    expect(container.querySelector('button[aria-label="Withdraw Entry 6"]')).toBeNull();
+    expect(container.querySelector('button[aria-label="Withdraw Entry 5"]')).not.toBeNull();
+    await act(async () =>
+      container.querySelector<HTMLButtonElement>('button[aria-label="End now Entry 6"]')?.click(),
+    );
+    expect(harness.confirm).toHaveBeenCalledWith(
+      expect.objectContaining({ title: "End “Entry 6” now?", confirmText: "End now" }),
+    );
+    expect(harness.retire).toHaveBeenCalledWith({
+      environmentId: threadRef.environmentId,
+      input: { threadId: threadRef.threadId, id: ending.id, expectedRevision: 3 },
+    });
+  } finally {
+    await unmount();
+  }
 });
 
 it("withdraws an instruction in force only after the user confirms, at the revision shown", async () => {
@@ -306,14 +366,14 @@ it("rereads open history when another client retires an instruction in force", a
   }
 });
 
-it("says nothing applies and shows no Proposed section for a thread without instructions", async () => {
+it("says no overrides apply, without Permanent guidance or Proposed, for a thread with none", async () => {
   harness.overview = overviewWith([], {});
   harness.decisions = { decisions: [] };
   const { container, unmount } = await render();
   try {
-    expect(container.textContent).toContain(
-      "No standing instructions or decisions apply to this thread.",
-    );
+    expect(container.textContent).toContain("No overrides apply to this thread.");
+    expect(container.textContent).toContain("rare, temporary exception");
+    expect(container.textContent).not.toContain("Permanent guidance");
     expect(container.textContent).not.toContain("Proposed");
     expect(harness.reads).not.toContain("history:current");
   } finally {
@@ -329,6 +389,7 @@ it("keeps current records reachable when an older overview omits them", async ()
   const { container, unmount } = await render(1);
   try {
     expect(container.textContent).toContain("Entry 1 Text 1");
+    expect(container.textContent).not.toContain("No overrides apply");
     await act(async () => button(container, "Next instructions")?.click());
     expect(shownLabels(container)).toEqual(["Entry 2"]);
     expect(button(container, "Next instructions")).toBeUndefined();
@@ -344,7 +405,7 @@ it("reads nothing and says so on a connection without the read scope", async () 
   const { container, unmount } = await render(2, 1);
   try {
     expect(harness.reads).toEqual([]);
-    expect(container.textContent).toBe("This connection cannot read this thread's instructions.");
+    expect(container.textContent).toBe("This connection cannot read this thread's overrides.");
   } finally {
     await unmount();
   }
@@ -384,7 +445,7 @@ describe("live updates", () => {
     harness.decisions = { decisions: [] };
     const { container, unmount } = await render();
     try {
-      expect(container.textContent).toContain("In force");
+      expect(container.textContent).toContain("Overrides");
       expect(container.textContent).toContain("Loading…");
     } finally {
       await unmount();
@@ -407,4 +468,16 @@ describe("live updates", () => {
       await unmount();
     }
   });
+});
+
+it("opens the Add override form from Overrides and closes it again", async () => {
+  harness.overview = overviewWith([], {});
+  harness.decisions = { decisions: [] };
+  const { container, unmount } = await render();
+  await act(async () => button(container, "Add override")!.click());
+  expect(button(container, "Add override")!.disabled).toBe(true);
+  await act(async () => button(container, "Close add form")!.click());
+  expect(button(container, "Close add form")).toBeUndefined();
+  expect(button(container, "Add override")!.disabled).toBe(false);
+  await unmount();
 });

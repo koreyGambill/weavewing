@@ -49,6 +49,7 @@ import { loadRepoEnv } from "./lib/public-config.ts";
 import { selectDesktopRuntimeExternalDependencies } from "./lib/desktop-external-packages.ts";
 import { resolveCatalogDependencies } from "./lib/resolve-catalog.ts";
 import { resolveTaggedSourceVersion } from "./lib/tagged-source-version.ts";
+import { buildTailcat, TAILCAT_VERSION, tailcatExecutableName } from "./lib/tailcat.ts";
 
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -740,6 +741,8 @@ const WindowsPackagedPayloadValidationReason = Schema.Literals([
   "sidecar-invalid",
   "unpacked-native-missing",
   "resource-monitor-missing",
+  "tailcat-missing",
+  "tailcat-invalid",
   "wsl-runtime-missing",
   "wsl-runtime-invalid",
   "file-limit-exceeded",
@@ -765,6 +768,12 @@ export class WindowsPackagedPayloadValidationError extends Schema.TaggedError<Wi
     }
     if (this.reason === "resource-monitor-missing") {
       return "Windows packaged payload is missing the resource monitor executable.";
+    }
+    if (this.reason === "tailcat-missing") {
+      return "Windows packaged payload is missing the bundled tailcat executable.";
+    }
+    if (this.reason === "tailcat-invalid") {
+      return `Windows packaged tailcat did not report ${TAILCAT_VERSION} when run.`;
     }
     if (this.reason === "wsl-runtime-missing") {
       return "Windows packaged payload is missing the WSL runtime archive or SHA-256 sidecar.";
@@ -1096,6 +1105,10 @@ export const DESKTOP_EXTRA_RESOURCES = [
   {
     from: "apps/desktop/prod-resources/resource-monitor",
     to: "resource-monitor",
+  },
+  {
+    from: "apps/desktop/prod-resources/tailcat",
+    to: "tailcat",
   },
 ] as const;
 export const LINUX_CAPTURE_EXTRA_RESOURCES = [
@@ -1590,6 +1603,7 @@ const runCommand = Effect.fn("runCommand")(function* (
       ...(stderr.trim() ? { stderrTail: stderr } : {}),
     });
   }
+  return stdout;
 });
 
 export class DesktopBuildAlreadyRunningError extends Schema.TaggedError<DesktopBuildAlreadyRunningError>()(
@@ -2239,6 +2253,56 @@ export const stageResourceMonitor = Effect.fn("stageResourceMonitor")(function* 
   }
 });
 
+/** Builds the pinned tailcat outside the ASAR, where the backend and the app's forwards run it. */
+export const stageTailcat = Effect.fn("stageTailcat")(function* (input: {
+  readonly stageResourcesDir: string;
+  readonly platform: typeof BuildPlatform.Type;
+  readonly arch: typeof BuildArch.Type;
+  readonly verbose: boolean;
+}) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const goos = input.platform === "mac" ? "darwin" : input.platform === "win" ? "windows" : "linux";
+  const goarchs: ReadonlyArray<"arm64" | "amd64"> =
+    input.arch === "universal" ? ["arm64", "amd64"] : [input.arch === "x64" ? "amd64" : "arm64"];
+  const executableName = tailcatExecutableName({ goos, goarch: goarchs[0]! });
+  const destinationDirectory = path.join(input.stageResourcesDir, "tailcat");
+  const destinationPath = path.join(destinationDirectory, executableName);
+  yield* fs.remove(destinationDirectory, { recursive: true, force: true }).pipe(Effect.ignore);
+  const workDir = yield* fs.makeTempDirectoryScoped({ prefix: "weave-tailcat-" });
+  const built: Array<string> = [];
+  let licensePath = "";
+  let noticesText = "";
+  for (const goarch of goarchs) {
+    const outputPath =
+      goarchs.length === 1 ? destinationPath : path.join(workDir, `tailcat-${goarch}`);
+    yield* Effect.log(
+      `[desktop-artifact] Building tailcat ${TAILCAT_VERSION} (${goos}/${goarch}).`,
+    );
+    ({ licensePath, noticesText } = yield* buildTailcat({
+      target: { goos, goarch },
+      outputPath,
+      workDir,
+    }));
+    built.push(outputPath);
+  }
+  if (built.length > 1) {
+    yield* fs.makeDirectory(destinationDirectory, { recursive: true });
+    yield* runCommand(
+      ChildProcess.make("lipo", ["-create", ...built, "-output", destinationPath]),
+      { label: "lipo tailcat universal binary", verbose: input.verbose },
+    );
+  }
+  const stagedLicense = path.join(destinationDirectory, "LICENSE");
+  yield* fs.copyFile(licensePath, stagedLicense);
+  // Go caches the licence read-only. The Mac updater needs write access to clear quarantine.
+  if (input.platform === "mac") yield* fs.chmod(stagedLicense, 0o644);
+  yield* fs.writeFileString(path.join(destinationDirectory, "THIRD_PARTY_NOTICES"), noticesText);
+  if (input.platform !== "win") {
+    yield* fs.chmod(destinationPath, 0o755);
+  }
+}, Effect.scoped);
+
 export const stageBrowserSecret = Effect.fn("stageBrowserSecret")(function* (input: {
   readonly repoRoot: string;
   readonly stageResourcesDir: string;
@@ -2782,8 +2846,9 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
     const winConfig: Record<string, unknown> = {
       target: [target],
       icon: "icon.ico",
-      // Smart App Control validates unpacked native libraries independently; sign them too.
-      signExts: [".node", ".dll"],
+      // Smart App Control validates unpacked native libraries and helper executables, such as
+      // tailcat.exe, independently; sign them too.
+      signExts: [".node", ".dll", ".exe"],
       // Resource editing sets product icons even when code signing is disabled.
       signAndEditExecutable: true,
     };
@@ -3115,9 +3180,41 @@ export const verifyWindowsPrimaryFffNativeLoad = Effect.fn(
   );
 });
 
+/** Runs the packaged tailcat.exe, which needs a Windows host of the target's architecture. */
+const verifyWindowsBundledTailcat = Effect.fn("desktopArtifact.verifyWindowsBundledTailcat")(
+  function* (input: {
+    readonly packagedAppDir: string;
+    readonly targetArch: typeof BuildArch.Type;
+    readonly verbose: boolean;
+  }) {
+    const hostPlatform = yield* HostProcess.Platform;
+    const hostArchitecture = yield* HostProcess.Architecture;
+    if (hostPlatform !== "win32" || hostArchitecture !== input.targetArch) return;
+    const path = yield* Path.Path;
+    const invalid = (cause: unknown) =>
+      new WindowsPackagedPayloadValidationError({
+        reason: "tailcat-invalid",
+        packagedAppDir: input.packagedAppDir,
+        cause,
+      });
+    const output = yield* runCommand(
+      ChildProcess.make(
+        path.join(input.packagedAppDir, "resources", "tailcat", "tailcat.exe"),
+        ["version"],
+        { cwd: input.packagedAppDir, stdout: "pipe", stderr: "pipe" },
+      ),
+      { label: "Windows packaged tailcat version", verbose: input.verbose },
+    ).pipe(Effect.timeout(WINDOWS_PRIMARY_NATIVE_PROBE_TIMEOUT), Effect.mapError(invalid));
+    if (!output.includes(TAILCAT_VERSION)) {
+      return yield* invalid(new Error(`It reported: ${output.trim()}`));
+    }
+    yield* Effect.log(`[desktop-artifact] Bundled tailcat runs: ${output.trim()}.`);
+  },
+);
+
 /**
- * The fff probe needs a host of the target's platform and architecture; the
- * bundle self-check needs a Windows host. A cross build defers both to
+ * The fff probe and the tailcat run need a host of the target's platform and
+ * architecture; the bundle self-check needs a Windows host. A cross build defers them to
  * scripts/verify-windows-desktop-artifact.ts.
  */
 export const verifyWindowsPackagedRuntime = Effect.fn(
@@ -3131,6 +3228,7 @@ export const verifyWindowsPackagedRuntime = Effect.fn(
   const path = yield* Path.Path;
   const asarPath = path.join(input.packagedAppDir, "resources", WINDOWS_SERVER_ASAR_RESOURCE);
   yield* verifyWindowsPrimaryFffNativeLoad({ ...input, asarPath });
+  yield* verifyWindowsBundledTailcat(input);
   const hostPlatform = yield* HostProcess.Platform;
   if (hostPlatform !== "win32") {
     yield* Effect.log(
@@ -3240,6 +3338,13 @@ export const validateWindowsPackagedPayload = Effect.fn(
       reason: "resource-monitor-missing",
       packagedAppDir,
       missingFiles: ["resource-monitor/weave-resource-monitor.exe"],
+    });
+  }
+  if (!(yield* isFile(path.join(resourcesDir, "tailcat", "tailcat.exe")))) {
+    return yield* new WindowsPackagedPayloadValidationError({
+      reason: "tailcat-missing",
+      packagedAppDir,
+      missingFiles: ["tailcat/tailcat.exe"],
     });
   }
 
@@ -3628,6 +3733,12 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
   }
   yield* stageResourceMonitor({
     repoRoot,
+    stageResourcesDir,
+    platform: options.platform,
+    arch: options.arch,
+    verbose: options.verbose,
+  });
+  yield* stageTailcat({
     stageResourcesDir,
     platform: options.platform,
     arch: options.arch,

@@ -1,6 +1,9 @@
+import * as EffectNodeCrypto from "@effect/platform-node/NodeCrypto";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- UUIDs identify record entries across revisions.
 import * as NodeCrypto from "node:crypto";
 import {
+  overrideNotificationId,
+  OVERRIDE_NOTIFICATION_PREFIX,
   THREAD_RECORD_MAX_ENTRIES,
   THREAD_RECORD_MAX_PROPOSALS,
   THREAD_RECORD_MAX_TOKENS,
@@ -20,7 +23,16 @@ import {
   type ThreadRecordReviseInput,
   type ThreadRecordRescopeInput,
   type ThreadRecordRestoreInput,
+  type ThreadRecordActivityInput,
+  type ThreadRecordActivityPage,
+  type ThreadRecordOverrideApplyInput,
+  type ThreadRecordOverrideDraft,
+  type ThreadRecordOverrideEndInput,
+  type ThreadRecordOverrideUpdateInput,
   type DecisionRecordOverview,
+  type DecisionScope,
+  type DecisionWidening,
+  type ProjectId,
   type ProviderThreadId,
 } from "@weave/contracts";
 import * as Context from "effect/Context";
@@ -32,6 +44,9 @@ import * as PubSub from "effect/PubSub";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as SqlError from "effect/sql/SqlError";
+
+import * as Notifications from "../notifications/NotificationService.ts";
 
 import {
   currentUserMessage,
@@ -82,9 +97,17 @@ export class ThreadRecord extends Context.Service<
     readonly read: (
       input: ThreadRecordReadInput,
     ) => Effect.Effect<ThreadRecordPage, ThreadRecordError>;
+    /**
+     * `placement` lets the user give a dated entry a wider scope as it is written, checked as
+     * `rescope` checks a widening; a retry must ask for the same scope.
+     */
     readonly add: (
       input: ThreadRecordAddInput,
       author: Author,
+      placement?: {
+        readonly scope: DecisionScope;
+        readonly widening?: DecisionWidening | undefined;
+      },
     ) => Effect.Effect<ThreadRecordEntry, ThreadRecordError>;
     readonly revise: (
       input: ThreadRecordReviseInput,
@@ -104,6 +127,49 @@ export class ThreadRecord extends Context.Service<
       input: ThreadRecordRescopeInput,
       author: Author,
     ) => Effect.Effect<ThreadRecordEntry, ThreadRecordError>;
+    /**
+     * The agent of `actor` puts a temporary override in force at once, for `input.threadId`, its
+     * project or everywhere. Retrying with the same `id` and override returns the entry it made.
+     * `beyondThread` is the caller's access to reach every thread in a project or everywhere; a
+     * project or everywhere scope requires it to succeed.
+     */
+    readonly applyOverride: <E>(
+      input: ThreadRecordOverrideApplyInput,
+      actor: ThreadId,
+      beyondThread: Effect.Effect<void, E>,
+    ) => Effect.Effect<ThreadRecordEntry, ThreadRecordError | E>;
+    /**
+     * The agent of `actor` changes an override in force in `input.threadId`; its scope stays. An
+     * entry stored with a project or everywhere scope requires `beyondThread` to succeed.
+     */
+    readonly updateOverride: <E>(
+      input: ThreadRecordOverrideUpdateInput,
+      actor: ThreadId,
+      beyondThread: Effect.Effect<void, E>,
+    ) => Effect.Effect<ThreadRecordEntry, ThreadRecordError | E>;
+    /**
+     * The agent of `actor` ends an override in force in `input.threadId`; the user can restore it.
+     * An entry stored with a project or everywhere scope requires `beyondThread` to succeed.
+     */
+    readonly endOverride: <E>(
+      input: ThreadRecordOverrideEndInput,
+      actor: ThreadId,
+      beyondThread: Effect.Effect<void, E>,
+    ) => Effect.Effect<ThreadRecordEntry, ThreadRecordError | E>;
+    /** Override changes agents made that concern a thread, newest first, for receipts and Undo. */
+    readonly activity: (
+      input: ThreadRecordActivityInput,
+    ) => Effect.Effect<ThreadRecordActivityPage, ThreadRecordError>;
+    /**
+     * The live, unarchived threads with a running turn that an entry's committed scope reaches:
+     * its own thread, its project's threads or every thread.
+     */
+    readonly runningThreadsReached: (
+      entry: Pick<ThreadRecordEntry, "threadId" | "scope">,
+    ) => Effect.Effect<
+      ReadonlyArray<{ readonly threadId: ThreadId; readonly projectId: ProjectId }>,
+      ThreadRecordError
+    >;
     /** The entries in force for a thread, from it or scoped to reach it, and its proposals. */
     readonly overview: (
       threadId: ThreadId,
@@ -195,6 +261,7 @@ export class ThreadRecord extends Context.Service<
 >()("weave/threadRecord/ThreadRecord") {}
 
 const pageSize = 24;
+const activityPageSize = 24;
 const encode = Schema.encodeEffect(Schema.fromJsonString(ThreadRecordEntry));
 const decode = Schema.decodeEffect(Schema.fromJsonString(ThreadRecordEntry));
 const sameDraft = Schema.toEquivalence(ThreadRecordDraft);
@@ -210,6 +277,19 @@ const draftFields = (draft: ThreadRecordDraft): ThreadRecordDraft => ({
   appliesTo: draft.appliesTo,
   ...(draft.until === undefined ? {} : { until: draft.until }),
   ...(draft.source === undefined ? {} : { source: draft.source }),
+});
+
+/** An override as stored: its end date, and the kind and source the entry already had. */
+const overrideFields = (
+  override: ThreadRecordOverrideDraft,
+  { kind, source }: Pick<ThreadRecordDraft, "kind" | "source">,
+): ThreadRecordDraft => ({
+  kind,
+  label: override.label,
+  text: override.text,
+  appliesTo: override.appliesTo,
+  until: override.until,
+  ...(source === undefined ? {} : { source }),
 });
 
 /**
@@ -286,9 +366,17 @@ const stateAt = (entry: ThreadRecordEntry, nowMs: number): ThreadRecordEntry => 
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const written = yield* PubSub.unbounded<ThreadId>();
-  const announce = <A extends { readonly threadId: ThreadId }, E, R>(
+  const notifications = yield* Notifications.NotificationService;
+  const announce = <A extends Pick<ThreadRecordEntry, "threadId">, E, R>(
     effect: Effect.Effect<A, E, R>,
   ) => effect.pipe(Effect.tap((entry) => PubSub.publish(written, entry.threadId)));
+
+  const publishOverride = <E, R>(effect: Effect.Effect<ThreadRecordEntry, E, R>) =>
+    notifications
+      .commitOverrideWrite(effect, (entry) =>
+        overrideNotificationId(entry.threadId, entry.id, entry.revision),
+      )
+      .pipe(announce);
 
   const insertRevision = Effect.fn("ThreadRecord.insertRevision")(function* (
     entry: ThreadRecordEntry,
@@ -354,6 +442,16 @@ const make = Effect.gen(function* () {
       `.pipe(Effect.mapError(storage));
     }
     yield* insertRevision(entry, nowMs);
+    if (entry.overrideChange !== undefined) {
+      const issuer = entry.overrideChange.actorThreadId ?? entry.threadId;
+      const id = overrideNotificationId(entry.threadId, entry.id, entry.revision);
+      yield* sql`INSERT INTO notifications
+        (id, created_at, updated_at, severity, title, source_json, thread_id, dedupe_key)
+        VALUES (${id}, ${entry.writtenAt}, ${entry.writtenAt}, 'warning',
+          'Agent changed an override', json_object('kind', 'agent', 'threadId', ${issuer}), ${issuer}, ${id})`.pipe(
+        Effect.mapError(storage),
+      );
+    }
     return stateAt(entry, nowMs);
   });
 
@@ -362,14 +460,15 @@ const make = Effect.gen(function* () {
    * retirement status, and returns the revision to save or a refusal.
    */
   const mutate = Effect.fn("ThreadRecord.mutate")(
-    function* (
+    function* <E = never>(
       input: ThreadRecordRetireInput,
       author: Author,
       next: (
-        current: Omit<ThreadRecordEntry, "retiredAs">,
+        current: Omit<ThreadRecordEntry, "retiredAs" | "overrideChange">,
         retiredAs: ThreadRecordEntry["retiredAs"],
         nowMs: number,
-      ) => Effect.Effect<ThreadRecordEntry, ThreadRecordError>,
+      ) => Effect.Effect<ThreadRecordEntry, ThreadRecordError | E>,
+      _publish: typeof publishOverride = announce,
     ) {
       yield* requireThread(input.threadId);
       const [row] = yield* sql<{ payload_json: string }>`
@@ -377,14 +476,13 @@ const make = Effect.gen(function* () {
         WHERE thread_id = ${input.threadId} AND entry_id = ${input.id} AND is_current = 1
       `.pipe(Effect.mapError(storage));
       if (row === undefined) return yield* new ThreadRecordError({ code: "not_found" });
-      const { retiredAs, ...current } = yield* decode(row.payload_json).pipe(
-        Effect.mapError(storage),
-      );
+      const {
+        retiredAs,
+        overrideChange: _change,
+        ...current
+      } = yield* decode(row.payload_json).pipe(Effect.mapError(storage));
       if (current.revision !== input.expectedRevision) {
         return yield* new ThreadRecordError({ code: "conflict" });
-      }
-      if (author === "agent" && current.state !== "proposed") {
-        return yield* new ThreadRecordError({ code: "permission" });
       }
       const now = yield* DateTime.now;
       const nowMs = DateTime.toEpochMillis(now);
@@ -394,11 +492,15 @@ const make = Effect.gen(function* () {
         nowMs,
       );
     },
-    (effect) => sql.withTransaction(effect).pipe(Effect.catchTags({ SqlError: storage }), announce),
+    (effect, _input, _author, _next, publish = announce) =>
+      sql.withTransaction(effect).pipe(
+        Effect.mapError((error) => (SqlError.isSqlError(error) ? storage(error) : error)),
+        publish,
+      ),
   );
 
-  /** The entry's identity and the scope only the user changes, which every revision keeps. */
-  const kept = (current: Omit<ThreadRecordEntry, "retiredAs">) => ({
+  /** The entry's identity and its scope, which only the user changes once set. */
+  const kept = (current: Omit<ThreadRecordEntry, "retiredAs" | "overrideChange">) => ({
     id: current.id,
     threadId: current.threadId,
     position: current.position,
@@ -425,12 +527,20 @@ const make = Effect.gen(function* () {
   const requireUser = (author: Author) =>
     author === "user" ? Effect.void : Effect.fail(new ThreadRecordError({ code: "permission" }));
 
+  /** Agents edit and retire only proposals through the record's own tools. */
+  const requireProposalForAgent = (author: Author, current: Pick<ThreadRecordEntry, "state">) =>
+    author === "user" || current.state === "proposed"
+      ? Effect.void
+      : Effect.fail(new ThreadRecordError({ code: "permission" }));
+
   /**
    * Whether an unedited fork copy gives way: its parent, or an unedited copy it was taken from,
    * is scoped now, so that rule reaches the thread itself or was withdrawn everywhere it reached.
    * Builds before scopes copied scoped entries into forks, and named the root as the parent.
    */
-  const givesWay = Effect.fn("ThreadRecord.givesWay")(function* (entry: ThreadRecordEntry) {
+  const givesWay = Effect.fn("ThreadRecord.givesWay")(function* (
+    entry: Pick<ThreadRecordEntry, "inheritedFrom" | "revision">,
+  ) {
     let link = entry;
     for (let hop = 0; hop < 16; hop++) {
       if (link.inheritedFrom === undefined || link.revision !== 1) return false;
@@ -446,6 +556,27 @@ const make = Effect.gen(function* () {
     }
     return false;
   }, Effect.mapError(storage));
+
+  /**
+   * An override an agent may change: an entry in force now that ends on its own date, and never a
+   * fork copy that gives way, which a new revision would bring back.
+   */
+  const requireOverrideInForce = Effect.fn("ThreadRecord.requireOverrideInForce")(function* <E>(
+    current: Omit<ThreadRecordEntry, "retiredAs" | "overrideChange">,
+    nowMs: number,
+    beyondThread: Effect.Effect<void, E>,
+  ) {
+    if (
+      current.until === undefined ||
+      stateAt(current, nowMs).state !== "active" ||
+      (yield* givesWay(current))
+    ) {
+      return yield* new ThreadRecordError({ code: "permission" });
+    }
+    // The revision `expectedRevision` named, read in the write's transaction, so a scope the
+    // user widened meanwhile is a conflict rather than an unchecked reach.
+    if (current.scope !== undefined && current.scope.kind !== "thread") yield* beyondThread;
+  });
 
   /** A thread's own confirmed entries in force, without the copies that give way. */
   const ownInForce = Effect.fn("ThreadRecord.ownInForce")(function* (
@@ -521,6 +652,26 @@ const make = Effect.gen(function* () {
     Effect.mapError(storage),
   );
 
+  /**
+   * A retry's answer: the entry as its first call committed it, with that call's scope and
+   * revision, so later edits are never reported or sent as the retry's. A withdrawn or discarded
+   * entry is never shown as still in force or waiting, nor a lapsed one as current.
+   */
+  const replayed = Effect.fn("ThreadRecord.replayed")(function* (
+    original: ThreadRecordEntry,
+    revisions: ReadonlyArray<{ readonly payload_json: string; readonly is_current: number }>,
+  ) {
+    const latest = revisions.find((revision) => revision.is_current === 1);
+    const current =
+      latest === undefined
+        ? original
+        : yield* decode(latest.payload_json).pipe(Effect.mapError(storage));
+    return stateAt(
+      current.state === "retired" ? current : original,
+      DateTime.toEpochMillis(yield* DateTime.now),
+    );
+  });
+
   const overview = Effect.fn("ThreadRecord.overview")(function* (threadId: ThreadId) {
     const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
     const inForce = yield* reaching(threadId, nowMs);
@@ -577,9 +728,15 @@ const make = Effect.gen(function* () {
               Effect.mapError(storage),
             );
       if (given === undefined) continue;
-      // Withdrawing ends every revision, so it is named as the conversation was given it.
+      // Withdrawing ends every revision, so it is named as the conversation was given it, with
+      // the change that withdrew it saying whether an agent ended it.
       if (isWithdrawn) {
-        withdrawn.push(given);
+        const { overrideChange: _given, ...named } = given;
+        withdrawn.push(
+          entry.overrideChange === undefined
+            ? named
+            : { ...named, overrideChange: entry.overrideChange },
+        );
         continue;
       }
       // The delivered rule lapsing, through any scope changes since; new wording or dates are a
@@ -703,7 +860,8 @@ const make = Effect.gen(function* () {
       const confirmed = (yield* ownInForce(sourceThreadId, forkAt)).filter(
         (entry) => (entry.scope ?? { kind: "thread" }).kind === "thread",
       );
-      for (const [index, entry] of confirmed.entries()) {
+      // A copy is no agent's change, so it never shows as one to undo.
+      for (const [index, { overrideChange: _change, ...entry }] of confirmed.entries()) {
         yield* insertRevision(
           {
             ...entry,
@@ -771,8 +929,12 @@ const make = Effect.gen(function* () {
       };
     }),
     add: Effect.fn("ThreadRecord.add")(
-      function* ({ threadId, id, entry }, author) {
+      function* ({ threadId, id, entry }, author, placement) {
         yield* requireThread(threadId);
+        const requested = placement?.scope ?? { kind: "thread" as const };
+        if (requested.kind !== "thread" && (author !== "user" || entry.until === undefined))
+          return yield* new ThreadRecordError({ code: "scope" });
+        // A retry answers with what the first call committed, whatever its scope reaches now.
         if (id !== undefined) {
           const revisions = yield* sql<{ payload_json: string; is_current: number }>`
             SELECT payload_json, is_current FROM thread_record_revisions
@@ -784,22 +946,25 @@ const make = Effect.gen(function* () {
             if (
               original.inheritedFrom === undefined &&
               original.author === author &&
+              sameScope(original.scope ?? { kind: "thread" }, requested) &&
               (sameDraft(draftFields(original), draftFields(entry)) ||
                 (original.state !== "proposed" &&
                   confirmable(entry) &&
                   sameRequest(original, confirmedDraft(entry))))
             ) {
-              // The same answer as the first call, but never a lapsed proposal as still waiting,
-              // nor a withdrawn or discarded entry as still in force or waiting.
-              const latest = revisions.find((revision) => revision.is_current === 1) ?? existing;
-              const current = yield* decode(latest.payload_json).pipe(Effect.mapError(storage));
-              return stateAt(
-                current.state === "retired" ? current : original,
-                DateTime.toEpochMillis(yield* DateTime.now),
-              );
+              return yield* replayed(original, revisions);
             }
             return yield* new ThreadRecordError({ code: "conflict" });
           }
+        }
+        let scope: DecisionScope | undefined;
+        if (requested.kind !== "thread") {
+          const thread = yield* readScopeThread(sql, threadId).pipe(Effect.mapError(storage));
+          if (thread === undefined) return yield* new ThreadRecordError({ code: "not_found" });
+          const options = yield* scopeOptionsQuery(sql, thread).pipe(Effect.mapError(storage));
+          const chosen = chooseScope(options, { kind: "thread" }, requested, placement?.widening);
+          if (typeof chosen === "string") return yield* new ThreadRecordError({ code: chosen });
+          scope = chosen;
         }
         let confirmed: ThreadRecordDraft | undefined;
         if (author === "agent") {
@@ -838,6 +1003,7 @@ const make = Effect.gen(function* () {
             author,
             writtenAt: DateTime.formatIso(now),
             state: author === "user" || confirmed !== undefined ? "active" : "proposed",
+            ...(scope === undefined ? {} : { scope }),
           },
           DateTime.toEpochMillis(now),
         );
@@ -847,26 +1013,30 @@ const make = Effect.gen(function* () {
     ),
     revise: Effect.fn("ThreadRecord.revise")((input, author) =>
       mutate(input, author, (current) =>
-        Effect.succeed({
-          ...draftFields(input.entry),
-          ...kept(current),
-          state: author === "user" ? "active" : "proposed",
-        }),
+        requireProposalForAgent(author, current).pipe(
+          Effect.as({
+            ...draftFields(input.entry),
+            ...kept(current),
+            state: author === "user" ? ("active" as const) : ("proposed" as const),
+          }),
+        ),
       ),
     ),
     retire: Effect.fn("ThreadRecord.retire")((input, author) =>
       mutate(input, author, (current, retiredAs) =>
-        Effect.succeed({
-          ...current,
-          state: "retired",
-          // Retiring again keeps how it first left the record.
-          retiredAs:
-            current.state === "retired"
-              ? (retiredAs ?? "withdrawn")
-              : current.state === "proposed"
-                ? "discarded"
-                : "withdrawn",
-        }),
+        requireProposalForAgent(author, current).pipe(
+          Effect.as({
+            ...current,
+            state: "retired" as const,
+            // Retiring again keeps how it first left the record.
+            retiredAs:
+              current.state === "retired"
+                ? (retiredAs ?? "withdrawn")
+                : current.state === "proposed"
+                  ? ("discarded" as const)
+                  : ("withdrawn" as const),
+          }),
+        ),
       ),
     ),
     restore: Effect.fn("ThreadRecord.restore")((input, author) =>
@@ -906,6 +1076,215 @@ const make = Effect.gen(function* () {
         }),
       ),
     ),
+    applyOverride: Effect.fn("ThreadRecord.applyOverride")(
+      function* <E>(
+        { threadId, id, override, scope: reach, reason }: ThreadRecordOverrideApplyInput,
+        actor: ThreadId,
+        beyondThread: Effect.Effect<void, E>,
+      ) {
+        const thread = yield* readScopeThread(sql, threadId).pipe(Effect.mapError(storage));
+        if (thread === undefined) return yield* new ThreadRecordError({ code: "not_found" });
+        const draft = overrideFields(override, { kind: "decision" });
+        let scope: DecisionScope | undefined;
+        if (reach === "project" || reach === "everywhere") {
+          yield* beyondThread;
+          const options = yield* scopeOptionsQuery(sql, thread).pipe(Effect.mapError(storage));
+          scope = options.find((option) => option.scope.kind === reach)?.scope;
+          if (scope === undefined) return yield* new ThreadRecordError({ code: "scope" });
+        }
+        const sameOverride = (entry: ThreadRecordEntry) =>
+          sameDraft(draftFields(entry), draft) &&
+          sameScope(entry.scope ?? { kind: "thread" }, scope ?? { kind: "thread" });
+        const now = yield* DateTime.now;
+        const nowMs = DateTime.toEpochMillis(now);
+        if (id !== undefined) {
+          const revisions = yield* sql<{ payload_json: string; is_current: number }>`
+            SELECT payload_json, is_current FROM thread_record_revisions
+            WHERE thread_id = ${threadId} AND entry_id = ${id} ORDER BY sequence
+          `.pipe(Effect.mapError(storage));
+          if (revisions[0] !== undefined) {
+            const first = yield* decode(revisions[0].payload_json).pipe(Effect.mapError(storage));
+            if (first.overrideChange?.action !== "applied" || !sameOverride(first)) {
+              return yield* new ThreadRecordError({ code: "conflict" });
+            }
+            return yield* replayed(first, revisions);
+          }
+        }
+        // The same override already in force here is the answer to a retry without its id.
+        const same = (yield* ownInForce(threadId, nowMs)).find(sameOverride);
+        if (same !== undefined) return same;
+        const [last] = yield* sql<{ position: number }>`
+          SELECT position FROM thread_record_revisions WHERE thread_id = ${threadId} AND is_current = 1
+          ORDER BY position DESC LIMIT 1
+        `.pipe(Effect.mapError(storage));
+        return yield* save(
+          {
+            ...draft,
+            id: id ?? NodeCrypto.randomUUID(),
+            threadId,
+            revision: 1,
+            position: (last?.position ?? 0) + 1,
+            author: "agent",
+            writtenAt: DateTime.formatIso(now),
+            state: "active",
+            ...(scope === undefined ? {} : { scope }),
+            overrideChange: { action: "applied", reason, actorThreadId: actor },
+          },
+          nowMs,
+        );
+      },
+      (effect) =>
+        sql.withTransaction(effect).pipe(
+          Effect.mapError((error) => (SqlError.isSqlError(error) ? storage(error) : error)),
+          publishOverride,
+        ),
+    ),
+    updateOverride: Effect.fn("ThreadRecord.updateOverride")(
+      <E>(
+        { override, reason, ...input }: ThreadRecordOverrideUpdateInput,
+        actor: ThreadId,
+        beyondThread: Effect.Effect<void, E>,
+      ) =>
+        mutate(
+          input,
+          "agent",
+          (current, _retiredAs, nowMs) =>
+            requireOverrideInForce(current, nowMs, beyondThread).pipe(
+              Effect.as({
+                ...overrideFields(override, current),
+                ...kept(current),
+                state: "active" as const,
+                overrideChange: { action: "updated" as const, reason, actorThreadId: actor },
+              }),
+            ),
+          publishOverride,
+        ),
+    ),
+    endOverride: Effect.fn("ThreadRecord.endOverride")(
+      <E>(
+        { reason, ...input }: ThreadRecordOverrideEndInput,
+        actor: ThreadId,
+        beyondThread: Effect.Effect<void, E>,
+      ) =>
+        mutate(
+          input,
+          "agent",
+          (current, _retiredAs, nowMs) =>
+            requireOverrideInForce(current, nowMs, beyondThread).pipe(
+              Effect.as({
+                ...current,
+                state: "retired" as const,
+                retiredAs: "withdrawn" as const,
+                overrideChange: { action: "ended" as const, reason, actorThreadId: actor },
+              }),
+            ),
+          publishOverride,
+        ),
+    ),
+    runningThreadsReached: Effect.fn("ThreadRecord.runningThreadsReached")(function* ({
+      threadId,
+      scope = { kind: "thread" },
+    }) {
+      return yield* sql<{ readonly threadId: ThreadId; readonly projectId: ProjectId }>`
+        SELECT thread.thread_id AS "threadId", thread.project_id AS "projectId"
+        FROM orchestration_v2_projection_threads AS thread
+        WHERE thread.deleted_at IS NULL AND thread.archived_at IS NULL
+          AND EXISTS (
+            SELECT 1 FROM orchestration_v2_projection_runs AS run
+            WHERE run.thread_id = thread.thread_id AND run.status = 'running')
+          AND ${
+            scope.kind === "thread"
+              ? sql`thread.thread_id = ${threadId}`
+              : scope.kind === "project"
+                ? sql`thread.project_id = ${scope.projectId}`
+                : sql`1 = 1`
+          }
+        ORDER BY thread.thread_id
+      `.pipe(Effect.mapError(storage));
+    }),
+    activity: Effect.fn("ThreadRecord.activity")(function* ({ threadId, before, pendingOnly }) {
+      const thread = yield* readScopeThread(sql, threadId).pipe(Effect.mapError(storage));
+      if (thread === undefined) return yield* new ThreadRecordError({ code: "not_found" });
+      const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
+      const reaches = (revision: "changed" | "latest" | "previous") => {
+        const payload = sql.literal(`${revision}.payload_json`);
+        return sql`(json_extract(${payload}, '$.scope.kind') = 'everywhere'
+          OR (json_extract(${payload}, '$.scope.kind') = 'project'
+            AND json_extract(${payload}, '$.scope.projectId') = ${thread.project_id}))`;
+      };
+      // This thread holds the entry or its agent made the change; otherwise both the change and the
+      // entry now must reach it, so a rule kept to another thread, then or since, never shows.
+      const concernsHere = sql`(changed.thread_id = ${threadId}
+        OR json_extract(changed.payload_json, '$.overrideChange.actorThreadId') = ${threadId})`;
+      const activityFilter =
+        pendingOnly === true
+          ? sql`coalesce(changed.payload_json -> 'overrideChange' ->> 'actorThreadId',
+            changed.thread_id) = ${threadId}
+          AND EXISTS (
+            SELECT 1 FROM notifications AS alert
+            WHERE alert.id = ${OVERRIDE_NOTIFICATION_PREFIX} || json_array(
+              changed.thread_id, changed.entry_id, changed.payload_json ->> 'revision')
+              AND alert.read_at IS NULL
+          )`
+          : sql`(${concernsHere} OR (${reaches("changed")} AND ${reaches("latest")}))`;
+      // The overrideChange.action filter must match thread_record_override_activity_idx exactly, or
+      // a page scans every revision.
+      const rows = yield* sql<{
+        sequence: number;
+        entry_json: string;
+        before_json: string | null;
+        current_json: string;
+        thread_title: string;
+        actor_title: string | null;
+      }>`
+        SELECT changed.sequence, changed.payload_json AS entry_json,
+          previous.payload_json AS before_json, latest.payload_json AS current_json,
+          holder.title AS thread_title, actor.title AS actor_title
+        FROM thread_record_revisions AS changed
+        JOIN orchestration_v2_projection_threads AS holder
+          ON holder.thread_id = changed.thread_id AND holder.deleted_at IS NULL
+        JOIN thread_record_revisions AS latest
+          ON latest.thread_id = changed.thread_id AND latest.entry_id = changed.entry_id
+          AND latest.is_current = 1
+        LEFT JOIN thread_record_revisions AS previous
+          ON previous.thread_id = changed.thread_id AND previous.entry_id = changed.entry_id
+          AND previous.sequence = (
+            SELECT MAX(sequence) FROM thread_record_revisions
+            WHERE thread_id = changed.thread_id AND entry_id = changed.entry_id
+              AND sequence < changed.sequence)
+          AND (${concernsHere} OR ${reaches("previous")})
+        LEFT JOIN orchestration_v2_projection_threads AS actor
+          ON actor.thread_id = json_extract(changed.payload_json, '$.overrideChange.actorThreadId')
+          AND actor.deleted_at IS NULL
+        WHERE changed.sequence < ${before ?? Number.MAX_SAFE_INTEGER}
+          AND json_extract(changed.payload_json, '$.overrideChange.action') IS NOT NULL
+          AND ${activityFilter}
+        ORDER BY changed.sequence DESC LIMIT ${activityPageSize + 1}
+      `.pipe(Effect.mapError(storage));
+      const decodeAt = (json: string) =>
+        decode(json).pipe(
+          Effect.map((found) => stateAt(found, nowMs)),
+          Effect.mapError(storage),
+        );
+      const items = yield* Effect.forEach(rows.slice(0, activityPageSize), (row) =>
+        Effect.gen(function* () {
+          const previous = row.before_json === null ? undefined : yield* decodeAt(row.before_json);
+          return {
+            sequence: row.sequence,
+            entry: yield* decodeAt(row.entry_json),
+            ...(previous === undefined ? {} : { before: previous }),
+            current: yield* decodeAt(row.current_json),
+            threadTitle: row.thread_title,
+            ...(row.actor_title === null ? {} : { actorThreadTitle: row.actor_title }),
+          };
+        }),
+      );
+      return {
+        items,
+        next: rows.length > activityPageSize ? rows[activityPageSize - 1]!.sequence : null,
+        ...(pendingOnly === true ? { pendingOnly: true } : {}),
+      };
+    }),
     overview,
     preview: Effect.fn("ThreadRecord.preview")(function* (threadId) {
       const delivered = renderThreadRecord((yield* overview(threadId)).inForce);
@@ -945,4 +1324,6 @@ const make = Effect.gen(function* () {
   });
 });
 
-export const layer = Layer.effect(ThreadRecord, make);
+export const layer = Layer.effect(ThreadRecord, make).pipe(
+  Layer.provide(Notifications.layer.pipe(Layer.provide(EffectNodeCrypto.layer))),
+);

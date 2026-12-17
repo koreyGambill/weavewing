@@ -50,8 +50,25 @@ vi.mock("../../../components/ui/Button", () => ({
   ),
 }));
 vi.mock("../../../components/ui/Sheet", () => ({
-  Sheet: ({ title, children }: { title: string; children: ReactNode }) => (
-    <section aria-label={title}>{children}</section>
+  Sheet: ({
+    title,
+    children,
+    backLabel,
+    onBack,
+  }: {
+    title: string;
+    children: ReactNode;
+    backLabel?: string;
+    onBack?: () => void;
+  }) => (
+    <section aria-label={title}>
+      {backLabel && (
+        <button type="button" onClick={onBack}>
+          {backLabel}
+        </button>
+      )}
+      {children}
+    </section>
   ),
 }));
 vi.mock("../../../state/thread-questions", () => ({
@@ -66,10 +83,8 @@ vi.mock("../../../state/session", () => ({
   useEnvironmentScopeDenied: () => harness.readDenied,
 }));
 vi.mock("./ThreadQuestionCard", () => ({
-  ThreadQuestionCard: (props: { questionId: string; onAddedToComposer: () => void }) => (
-    <button type="button" data-card={props.questionId} onClick={props.onAddedToComposer}>
-      Card {props.questionId}
-    </button>
+  ThreadQuestionCard: (props: { questionId: string }) => (
+    <p data-card={props.questionId}>Card {props.questionId}</p>
   ),
 }));
 
@@ -152,21 +167,8 @@ it("lists waiting, deferred and closed questions in that order, newest closed fi
     );
     expect(order).toEqual(["Q3", "Q2", "Q4", "Q1"]);
     expect(container.textContent).toMatch(/Waiting.*Deferred.*Closed/);
-  } finally {
-    await unmount();
-  }
-});
-
-it("closes once a card in the full list puts its answer or reference in the composer", async () => {
-  harness.enabled = true;
-  harness.error = null;
-  harness.workspace = { questions: [{ id: "Q1", state: "open", closedAt: null }] };
-  const onClose = vi.fn();
-  const { container, unmount } = await renderSheet(onClose);
-  try {
-    await pressButton(container, "Show others");
-    await act(async () => container.querySelector<HTMLElement>("[data-card]")?.click());
-    expect(onClose).toHaveBeenCalledOnce();
+    await pressButton(container, "Back to open questions");
+    expect(container.querySelector("[data-queue]")).not.toBeNull();
   } finally {
     await unmount();
   }

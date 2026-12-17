@@ -1,5 +1,6 @@
 import {
   CommandId,
+  isCompactionCommandMessage,
   OrchestrationV2PrepareSummaryHandoffError,
   type OrchestrationV2RpcSchemas,
   type MessageId,
@@ -19,10 +20,18 @@ import { settingsForThread } from "@weave/shared/serverSettings";
 import * as ServerSettings from "../serverSettings.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import { HANDOFF_SUMMARY_INPUT_LIMIT } from "@weave/provider-core/server/textGenerationPrompts";
+import * as ThreadRecord from "../threadRecord/ThreadRecord.ts";
+import * as ThreadWorkspace from "../threadWorkspace/ThreadWorkspace.ts";
 import * as ContextHandoffService from "./ContextHandoffService.ts";
+import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import { incomingCardSummarySource, messageSummarySourceHash } from "./incomingCardSummary.ts";
+import {
+  renderSavedContextHandoff,
+  type SavedContextInput,
+  type SavedContextMessage,
+} from "./savedContextHandoff.ts";
 
 /** Attempts per UTC day, failures included; past it cards keep their first line until tomorrow. */
 const DAILY_SUMMARY_LIMIT = 100;
@@ -49,6 +58,9 @@ const make = Effect.fn("MessageSummaryService.make")(function* (dailyLimit: numb
   const textGeneration = yield* TextGeneration.TextGeneration;
   const sql = yield* SqlClient.SqlClient;
   const projects = yield* ProjectStore.ProjectStoreV2;
+  const orchestrator = yield* Orchestrator.OrchestratorV2;
+  const workspaces = yield* ThreadWorkspace.ThreadWorkspace;
+  const threadRecord = yield* ThreadRecord.ThreadRecord;
 
   // Reserved before the call and never released, so a restart or replay cannot pay twice.
   const reserveAttempt = Effect.fn("MessageSummaryService.reserveAttempt")(function* (input: {
@@ -107,66 +119,79 @@ const make = Effect.fn("MessageSummaryService.make")(function* (dailyLimit: numb
     ),
   );
 
+  /**
+   * The thread, its runs, the completed run a handoff stops at, and the saved messages up to that
+   * run's reply, newest last, read through `reader`.
+   */
+  const readHandoffMessages = Effect.fn("MessageSummaryService.readHandoffMessages")(function* (
+    input: typeof OrchestrationV2RpcSchemas.prepareSummaryHandoff.input.Type,
+    reader: Pick<
+      ThreadManagementService.ThreadManagementServiceShape,
+      "getThreadRecords" | "getTimelinePage"
+    >,
+  ) {
+    const { threadId } = input;
+    const { thread, runs } = yield* reader
+      .getThreadRecords(threadId, ["runs"])
+      .pipe(Effect.mapError((cause) => new OrchestrationV2PrepareSummaryHandoffError({ cause })));
+    if (thread.deletedAt !== null) {
+      return yield* new OrchestrationV2PrepareSummaryHandoffError({
+        cause: "Thread was deleted.",
+      });
+    }
+    const boundary =
+      input.throughRunId === undefined
+        ? undefined
+        : runs.find((run) => run.id === input.throughRunId && run.status === "completed");
+    if (input.throughRunId !== undefined && boundary === undefined) {
+      return yield* new OrchestrationV2PrepareSummaryHandoffError({
+        cause: "Choose a completed reply.",
+      });
+    }
+    let beforePosition = Number.POSITIVE_INFINITY;
+    if (boundary) {
+      const { turnItems } = yield* reader
+        .getThreadRecords(threadId, ["turnItems"], { turnItemRunIds: [boundary.id] })
+        .pipe(Effect.mapError((cause) => new OrchestrationV2PrepareSummaryHandoffError({ cause })));
+      const reply = turnItems.findLast(
+        (item) =>
+          item.type === "assistant_message" &&
+          item.status === "completed" &&
+          item.phase !== "commentary" &&
+          item.phase !== "partial_answer",
+      );
+      if (!reply)
+        return yield* new OrchestrationV2PrepareSummaryHandoffError({
+          cause: "The completed reply is unavailable.",
+        });
+      const located = yield* reader
+        .getTimelinePage(threadId, { view: "messages", itemId: reply.id, limit: 1 })
+        .pipe(Effect.mapError((cause) => new OrchestrationV2PrepareSummaryHandoffError({ cause })));
+      const position = located.items.find((row) => row.sourceItemId === reply.id)?.position;
+      if (position === undefined)
+        return yield* new OrchestrationV2PrepareSummaryHandoffError({
+          cause: "The completed reply is unavailable.",
+        });
+      beforePosition = position + 1;
+    }
+    const page = yield* reader
+      .getTimelinePage(threadId, { view: "messages", beforePosition, limit: 100 })
+      .pipe(Effect.mapError((cause) => new OrchestrationV2PrepareSummaryHandoffError({ cause })));
+    const items = page.items.flatMap(({ item }) =>
+      boundary &&
+      item.runId !== null &&
+      !runs.some((run) => run.id === item.runId && run.ordinal <= boundary.ordinal)
+        ? []
+        : [item],
+    );
+    return { thread, runs, boundary, items, hasEarlier: page.hasEarlier };
+  });
+
   const preparePortableHandoff = Effect.fn("MessageSummaryService.preparePortableHandoff")(
     function* (input: typeof OrchestrationV2RpcSchemas.prepareSummaryHandoff.input.Type) {
-      const { threadId } = input;
-      const { thread, runs } = yield* threads
-        .getThreadRecords(threadId, ["runs"])
-        .pipe(Effect.mapError((cause) => new OrchestrationV2PrepareSummaryHandoffError({ cause })));
-      if (thread.deletedAt !== null) {
-        return yield* new OrchestrationV2PrepareSummaryHandoffError({
-          cause: "Thread was deleted.",
-        });
-      }
-      const boundary =
-        input.throughRunId === undefined
-          ? undefined
-          : runs.find((run) => run.id === input.throughRunId && run.status === "completed");
-      if (input.throughRunId !== undefined && boundary === undefined) {
-        return yield* new OrchestrationV2PrepareSummaryHandoffError({
-          cause: "Choose a completed reply.",
-        });
-      }
-      let beforePosition = Number.POSITIVE_INFINITY;
-      if (boundary) {
-        const { turnItems } = yield* threads
-          .getThreadRecords(threadId, ["turnItems"], { turnItemRunIds: [boundary.id] })
-          .pipe(
-            Effect.mapError((cause) => new OrchestrationV2PrepareSummaryHandoffError({ cause })),
-          );
-        const reply = turnItems.findLast(
-          (item) =>
-            item.type === "assistant_message" &&
-            item.status === "completed" &&
-            item.phase !== "commentary" &&
-            item.phase !== "partial_answer",
-        );
-        if (!reply)
-          return yield* new OrchestrationV2PrepareSummaryHandoffError({
-            cause: "The completed reply is unavailable.",
-          });
-        const located = yield* threads
-          .getTimelinePage(threadId, { view: "messages", itemId: reply.id, limit: 1 })
-          .pipe(
-            Effect.mapError((cause) => new OrchestrationV2PrepareSummaryHandoffError({ cause })),
-          );
-        const position = located.items.find((row) => row.sourceItemId === reply.id)?.position;
-        if (position === undefined)
-          return yield* new OrchestrationV2PrepareSummaryHandoffError({
-            cause: "The completed reply is unavailable.",
-          });
-        beforePosition = position + 1;
-      }
-      const page = yield* threads
-        .getTimelinePage(threadId, { view: "messages", beforePosition, limit: 100 })
-        .pipe(Effect.mapError((cause) => new OrchestrationV2PrepareSummaryHandoffError({ cause })));
-      const history = page.items.flatMap(({ item }) => {
-        if (
-          boundary &&
-          item.runId !== null &&
-          !runs.some((run) => run.id === item.runId && run.ordinal <= boundary.ordinal)
-        )
-          return [];
+      const read = yield* readHandoffMessages(input, threads);
+      const { thread } = read;
+      const history = read.items.flatMap((item) => {
         if (item.type === "user_message" && !item.workflowScript && item.text.trim()) {
           return [{ label: "User", text: item.text.trim() }];
         }
@@ -181,11 +206,11 @@ const make = Effect.fn("MessageSummaryService.make")(function* (dailyLimit: numb
         return [];
       });
       if (history.length === 0)
-        return { kind: "empty", text: "", truncated: page.hasEarlier } as const;
+        return { kind: "empty", text: "", truncated: read.hasEarlier } as const;
 
       const excerpt: string[] = [];
       let remaining = HANDOFF_SUMMARY_INPUT_LIMIT;
-      let truncated = page.hasEarlier;
+      let truncated = read.hasEarlier;
       for (const { label, text } of history.toReversed()) {
         const entry = `${label}: ${text}`;
         if (entry.length + 2 > remaining) {
@@ -215,6 +240,85 @@ const make = Effect.fn("MessageSummaryService.make")(function* (dailyLimit: numb
       return generated?.summary.trim()
         ? ({ kind: "summary", text: generated.summary, truncated } as const)
         : ({ kind: "excerpt", text: transcript, truncated } as const);
+    },
+  );
+
+  // Reads saved records only: no provider request, and nothing is written. Reading through the
+  // projection rather than thread management leaves a pending v1 transcript unimported.
+  const prepareSavedContextHandoff = Effect.fn("MessageSummaryService.prepareSavedContextHandoff")(
+    function* (input: typeof OrchestrationV2RpcSchemas.prepareSummaryHandoff.input.Type) {
+      // Checked first, so an import finishing during the read cannot hide missing messages.
+      const legacyHistory = yield* threads.legacyTranscriptPending(input.threadId).pipe(
+        Effect.map((pending): SavedContextInput["legacyHistory"] =>
+          pending ? "pending" : "complete",
+        ),
+        Effect.orElseSucceed((): SavedContextInput["legacyHistory"] => "unknown"),
+      );
+      const read = yield* readHandoffMessages(input, orchestrator);
+      const { thread, boundary } = read;
+      const unreadable: string[] = [];
+      const orNull = <A, E>(effect: Effect.Effect<A, E>, ...what: string[]) =>
+        effect.pipe(Effect.catch(() => Effect.sync(() => (unreadable.push(...what), null))));
+      const saved = yield* orNull(workspaces.readSaved(thread.id), "brief", "questions");
+      const record = yield* orNull(threadRecord.overview(thread.id), "standing instructions");
+      const messages: SavedContextMessage[] = [];
+      let leftOutMessages = 0;
+      for (const item of read.items) {
+        if (item.type !== "user_message" && item.type !== "assistant_message") continue;
+        // Commentary and partial answers are progress; the run's final reply follows them.
+        if (
+          item.type === "assistant_message" &&
+          (item.status !== "completed" ||
+            item.streaming ||
+            item.phase === "commentary" ||
+            item.phase === "partial_answer")
+        )
+          continue;
+        const attachments = item.attachments?.length ?? 0;
+        const chat =
+          item.type === "assistant_message" ||
+          (item.createdBy === "user" &&
+            (item.origin === undefined || item.origin.kind === "user") &&
+            // Messages forwarded from another thread before origins existed carry only a sender.
+            item.senderThreadId === undefined &&
+            item.linkedSender === undefined &&
+            item.scheduledTaskId === undefined &&
+            item.delegatedCompletion === undefined &&
+            !item.workflowScript &&
+            !isCompactionCommandMessage({ role: "user", ...item }));
+        if (!chat || item.status === "failed" || item.status === "cancelled") {
+          leftOutMessages += 1;
+          continue;
+        }
+        const text = item.text.trim();
+        if (item.textOmitted || (text === "" && attachments === 0)) continue;
+        messages.push({
+          label: item.type === "user_message" ? "User" : "Assistant",
+          text: text === "" ? "(attachments only)" : text,
+          at: DateTime.formatIso(item.completedAt ?? item.startedAt ?? item.updatedAt),
+          attachments,
+        });
+      }
+      const rendered = renderSavedContextHandoff({
+        thread: { id: thread.id, title: thread.title },
+        throughRunId: boundary?.id ?? null,
+        cutoffMs:
+          boundary === undefined
+            ? null
+            : boundary.completedAt === null
+              ? Number.NEGATIVE_INFINITY
+              : DateTime.toEpochMillis(boundary.completedAt),
+        messages,
+        earlierMessages: read.hasEarlier,
+        leftOutMessages,
+        brief: saved?.brief ?? null,
+        questions: saved?.questions ?? [],
+        olderQuestions: saved?.more ?? 0,
+        record: record?.inForce ?? [],
+        unreadable,
+        legacyHistory,
+      });
+      return { kind: "saved_context", ...rendered } as const;
     },
   );
 
@@ -281,9 +385,11 @@ const make = Effect.fn("MessageSummaryService.make")(function* (dailyLimit: numb
   });
 
   const prepareHandoff: MessageSummaryService["Service"]["prepareHandoff"] = (input) =>
-    input.strategy === "portable" || input.modelSelection !== undefined
-      ? preparePortableHandoff(input)
-      : prepareNativeHandoff(input);
+    input.strategy === "saved_context"
+      ? prepareSavedContextHandoff(input)
+      : input.strategy === "portable" || input.modelSelection !== undefined
+        ? preparePortableHandoff(input)
+        : prepareNativeHandoff(input);
   return MessageSummaryService.of({ execute, prepareHandoff });
 });
 

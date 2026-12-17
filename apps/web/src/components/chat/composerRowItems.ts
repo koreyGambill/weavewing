@@ -1,4 +1,8 @@
-import { isOrchestrationV2WorkActive, type OrchestrationV2Subagent } from "@weave/contracts";
+import {
+  isOrchestrationV2WorkActive,
+  type OrchestrationV2Subagent,
+  type OrchestrationV2ThreadShell,
+} from "@weave/contracts";
 import type { ReactNode } from "react";
 
 import type { PopoverPopup } from "../ui/popover";
@@ -66,6 +70,11 @@ export interface ComposerRowMenuRow {
    * pass `open` for an item whose popup belongs to its own control, such as a select.
    */
   readonly openPopover: (open?: () => void) => void;
+  /**
+   * Closes ⋯ without taking focus back, for a row that opens a quick look, which takes the
+   * keyboard itself. Returns the ⋯ button, for focus to return to when the quick look closes.
+   */
+  readonly openQuickLook: () => HTMLElement | null;
   /**
    * Put on the element that shows the item's value. While the row is open, the item's
    * control can render its own live value there through `useComposerRowItemPlacement()`,
@@ -248,4 +257,103 @@ export function summarizeComposerRowAgents(
     count,
     description: `Agents: ${parts.join(", ")}`,
   };
+}
+
+type RelatedChatShell = Pick<
+  OrchestrationV2ThreadShell,
+  "id" | "forkedFrom" | "lineage" | "delegatedFrom"
+>;
+
+const parentOf = (thread: RelatedChatShell) =>
+  thread.forkedFrom?.type === "run" ? thread.forkedFrom.threadId : thread.lineage.parentThreadId;
+
+/**
+ * Whether the thread has a parent, a fork or a side chat, which its Agents quick look lists apart
+ * from its delegated agents. `shells` are the thread's relationship shells, itself among them.
+ */
+export function hasRelatedChats(
+  threadId: OrchestrationV2ThreadShell["id"],
+  shells: ReadonlyArray<RelatedChatShell>,
+): boolean {
+  return shells.some((thread) =>
+    thread.id === threadId
+      ? parentOf(thread) !== null || thread.delegatedFrom != null
+      : parentOf(thread) === threadId &&
+        thread.lineage.relationshipToParent !== "subagent" &&
+        thread.lineage.commentAnswerer !== true &&
+        thread.lineage.comment === undefined,
+  );
+}
+
+export type ComposerAgentSessionGroup = "running" | "history";
+
+/** How an ended agent finished; an idle agent has no outcome and shows under All alone. */
+export type ComposerAgentOutcome = "completed" | "failed" | "stopped";
+
+export type ComposerAgentHistoryFilter = "all" | ComposerAgentOutcome;
+
+function composerAgentOutcome(
+  status: OrchestrationV2Subagent["status"],
+): ComposerAgentOutcome | null {
+  switch (status) {
+    case "completed":
+      return "completed";
+    case "failed":
+      return "failed";
+    case "cancelled":
+    case "interrupted":
+      return "stopped";
+    default:
+      return null;
+  }
+}
+
+/** History's rows for an outcome filter and a search of the agents' names. */
+export function filterComposerAgentHistory<Agent extends Pick<OrchestrationV2Subagent, "status">>(
+  history: ReadonlyArray<ComposerAgentSession<Agent>>,
+  filter: { readonly outcome: ComposerAgentHistoryFilter; readonly query: string },
+): ReadonlyArray<ComposerAgentSession<Agent>> {
+  const needle = filter.query.trim().toLowerCase();
+  return history.filter(
+    ({ agent, name }) =>
+      (filter.outcome === "all" || composerAgentOutcome(agent.status) === filter.outcome) &&
+      (needle === "" || name.toLowerCase().includes(needle)),
+  );
+}
+
+export interface ComposerAgentSession<Agent> {
+  readonly agent: Agent;
+  /** The agent's title, or its prompt's first line when it has none. */
+  readonly name: string;
+}
+
+/** The longest a name taken from a prompt gets; a title shows whole. */
+const PROMPT_NAME_MAX = 160;
+
+/**
+ * A thread's delegated agents for its Agents quick look: working ones, then every ended one,
+ * failed included, in the thread's order and named readably.
+ */
+export function composerAgentSessions<
+  Agent extends Pick<OrchestrationV2Subagent, "status" | "title" | "prompt">,
+>(
+  agents: ReadonlyArray<Agent> | undefined,
+): Readonly<Record<ComposerAgentSessionGroup, ReadonlyArray<ComposerAgentSession<Agent>>>> {
+  const groups: Record<ComposerAgentSessionGroup, Array<ComposerAgentSession<Agent>>> = {
+    running: [],
+    history: [],
+  };
+  for (const agent of agents ?? []) {
+    const group = isOrchestrationV2WorkActive(agent.status) ? "running" : "history";
+    groups[group].push({ agent, name: composerAgentName(agent) });
+  }
+  return groups;
+}
+
+export function composerAgentName(agent: Pick<OrchestrationV2Subagent, "title" | "prompt">) {
+  const title = agent.title?.trim();
+  if (title) return title;
+  const line = agent.prompt.trim().split("\n", 1)[0]?.trim() ?? "";
+  if (line === "") return "Agent";
+  return line.length > PROMPT_NAME_MAX ? `${line.slice(0, PROMPT_NAME_MAX - 1)}…` : line;
 }

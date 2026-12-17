@@ -1,6 +1,9 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import {
   EnvironmentId,
   MessageId,
+  type NotificationId,
+  overrideNotificationId,
   ProviderInstanceId,
   ProviderThreadId,
   ThreadId,
@@ -8,6 +11,7 @@ import {
   THREAD_RECORD_MAX_ENTRIES,
   THREAD_RECORD_MAX_PROPOSALS,
   ThreadRecordEntry,
+  type NotificationStreamEvent,
   type ThreadRecordDraft,
   type ThreadRecordPage,
 } from "@weave/contracts";
@@ -15,11 +19,14 @@ import { expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Queue from "effect/Queue";
+import * as Stream from "effect/Stream";
 import * as Schema from "effect/Schema";
 import { McpSchema, McpServer } from "effect/ai";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 
+import * as Notifications from "../notifications/NotificationService.ts";
 import * as Sqlite from "../persistence/Sqlite.ts";
 import * as McpHttpServer from "../mcp/McpHttpServer.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
@@ -28,7 +35,10 @@ import { storeUserMessage } from "../orchestration-v2/currentUserMessage.testkit
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as ThreadRecord from "./ThreadRecord.ts";
 
-const layer = ThreadRecord.layer.pipe(Layer.provideMerge(Sqlite.layerMemory));
+const layer = ThreadRecord.layer.pipe(
+  Layer.provideMerge(Notifications.layer),
+  Layer.provideMerge(Layer.merge(Sqlite.layerMemory, NodeCrypto.layer)),
+);
 const decodeEntry = Schema.decodeUnknownEffect(ThreadRecordEntry);
 
 it.effect("serves filtered record pages and the exact preview rows used by the client", () =>
@@ -105,7 +115,7 @@ it.effect("delimits record data without changing the stored wording", () =>
 );
 
 it.effect(
-  "asks after compaction for missing instructions only when the thread can propose them",
+  "tells the agent after compaction to follow kept instructions without proposing them",
   () =>
     Effect.gen(function* () {
       const threadId = ThreadId.make("record-compaction-check");
@@ -114,11 +124,9 @@ it.effect(
 
       const empty = (yield* record.compactionRestore(threadId, { check: true })).text;
       expect(empty).toMatch(/^<weave_record_check>\n[\s\S]+\n<\/weave_record_check>$/);
-      expect(empty).toContain("thread_record_add");
-      expect(empty).toContain("reports the record's limit, retire, revise and shorten nothing");
-      expect(empty).toContain("`search`");
-      expect(empty).not.toContain("following `next`");
-      expect(empty).not.toContain("unconfirmed proposals");
+      expect(empty).toContain("propose none of them to the record");
+      expect(empty).toContain("thread brief");
+      expect(empty).not.toContain("thread_record_add");
       expect((yield* record.compactionRestore(threadId, { check: false })).text).toBe("");
 
       yield* record.add({ threadId, entry: draft }, "user");
@@ -134,7 +142,7 @@ it.effect(
     }).pipe(Effect.provide(layer)),
 );
 
-it.effect("tells the agent after compaction not to propose into a full proposal queue", () =>
+it.effect("keeps a full proposal queue's wording out of the compaction restore", () =>
   Effect.gen(function* () {
     const threadId = ThreadId.make("record-compaction-full-queue");
     const record = yield* ThreadRecord.ThreadRecord;
@@ -143,12 +151,7 @@ it.effect("tells the agent after compaction not to propose into a full proposal 
       yield* record.add({ threadId, entry: { ...draft, label: `Proposal ${index}` } }, "agent");
     }
     const restored = (yield* record.compactionRestore(threadId, { check: true })).text;
-    expect(restored).toContain(
-      `already holds its limit of ${THREAD_RECORD_MAX_PROPOSALS} unconfirmed proposals, so do not call \`thread_record_add\``,
-    );
-    // A full queue never asks for an addition.
-    expect(restored).not.toMatch(/Propose it with|reports the record's limit/);
-    // Only the count reaches the model; unconfirmed wording stays out of the restore.
+    expect(restored).toContain("propose none of them to the record");
     expect(restored).not.toMatch(/Proposal \d/);
     expect(restored).not.toContain("Keep the exact wording.");
   }).pipe(Effect.provide(layer)),
@@ -190,6 +193,52 @@ it("asks for missing instructions only during a user's turn in a thread they wor
   expect(asks({ lineage }, { origin: { kind: "wake", detail: "Timer" } })).toBe(false);
 });
 
+/** Calls the record's MCP tools as an agent in `threadId`. */
+const mcpCaller = Effect.fn("ThreadRecord.test.mcpCaller")(function* (threadId: ThreadId) {
+  const server = yield* McpServer.McpServer;
+  const clientInfo = { name: "record-test", version: "1" };
+  const client = McpSchema.McpServerClient.of({
+    clientId: 1,
+    protocolVersion: "2025-06-18",
+    clientCapabilities: {},
+    clientInfo,
+    initializePayload: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo },
+    getClient: Effect.die("unused"),
+  });
+  return (name: string, args: Record<string, unknown>) =>
+    server.callTool({ name, arguments: args }).pipe(
+      Effect.provideService(McpInvocationContext.McpInvocationContext, {
+        environmentId: EnvironmentId.make("test"),
+        requestNamespace: "record-test",
+        issuedAt: 0,
+        capabilities: new Set(["orchestration" as const]),
+        client: undefined,
+        thread: {
+          threadId,
+          providerSessionId: "record-test",
+          providerInstanceId: ProviderInstanceId.make("codex"),
+        },
+      }),
+      Effect.provideService(McpSchema.McpServerClient, client),
+    );
+});
+
+const mcpLayer = McpHttpServer.layerThreadRecordToolkit.pipe(
+  Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+  Layer.provideMerge(layer),
+  Layer.provide(
+    Layer.mock(ThreadManagement.ThreadManagementService)({
+      getThreadShell: (threadId) =>
+        Effect.succeed(
+          liveThreadShell(
+            threadId,
+            threadId.startsWith("limited-") ? { runtimeMode: "approval-required" } : {},
+          ),
+        ),
+    }),
+  ),
+);
+
 const createThread = Effect.fn("ThreadRecord.test.createThread")(function* (
   threadId: ThreadId,
   source?: ThreadId,
@@ -219,32 +268,7 @@ it.effect("binds an MCP proposal to its caller and previews the confirmed entry 
     yield* createThread(threadId);
     yield* createThread(otherId);
     const record = yield* ThreadRecord.ThreadRecord;
-    const server = yield* McpServer.McpServer;
-    const clientInfo = { name: "record-test", version: "1" };
-    const client = McpSchema.McpServerClient.of({
-      clientId: 1,
-      protocolVersion: "2025-06-18",
-      clientCapabilities: {},
-      clientInfo,
-      initializePayload: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo },
-      getClient: Effect.die("unused"),
-    });
-    const call = (name: string, args: Record<string, unknown>) =>
-      server.callTool({ name, arguments: args }).pipe(
-        Effect.provideService(McpInvocationContext.McpInvocationContext, {
-          environmentId: EnvironmentId.make("test"),
-          requestNamespace: "record-test",
-          issuedAt: 0,
-          capabilities: new Set(["orchestration" as const]),
-          client: undefined,
-          thread: {
-            threadId,
-            providerSessionId: "record-test",
-            providerInstanceId: ProviderInstanceId.make("codex"),
-          },
-        }),
-        Effect.provideService(McpSchema.McpServerClient, client),
-      );
+    const call = yield* mcpCaller(threadId);
     const wrongTarget = yield* Effect.flip(
       call("thread_record_add", { threadId: otherId, entry: draft }),
     );
@@ -278,19 +302,164 @@ it.effect("binds an MCP proposal to its caller and previews the confirmed entry 
       entries: ReadonlyArray<{ id: string; state: string }>;
     };
     expect(page.entries.map(({ id, state }) => [id, state])).toEqual([[discarded.id, "retired"]]);
-  }).pipe(
-    Effect.provide(
-      McpHttpServer.layerThreadRecordToolkit.pipe(
-        Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
-        Layer.provideMerge(layer),
-        Layer.provide(
-          Layer.mock(ThreadManagement.ThreadManagementService)({
-            getThreadShell: (threadId) => Effect.succeed(liveThreadShell(threadId)),
-          }),
-        ),
-      ),
-    ),
-  ),
+  }).pipe(Effect.provide(mcpLayer)),
+);
+
+it.effect(
+  "applies, updates and ends overrides through MCP in the caller's thread or one it names",
+  () =>
+    Effect.gen(function* () {
+      const threadId = ThreadId.make("override-caller");
+      const otherId = ThreadId.make("override-other");
+      const limitedId = ThreadId.make("limited-override-caller");
+      yield* createThread(threadId);
+      yield* createThread(otherId);
+      yield* createThread(limitedId);
+      const record = yield* ThreadRecord.ThreadRecord;
+      const call = yield* mcpCaller(threadId);
+      const until = DateTime.formatIso(DateTime.add(yield* DateTime.now, { days: 2 }));
+      const override = {
+        label: "Docs skip e2e",
+        appliesTo: "Merges",
+        text: "Docs-only changes merge without the e2e suite.",
+        until,
+      };
+
+      const notifications = yield* Notifications.NotificationService;
+      const events = yield* Queue.unbounded<NotificationStreamEvent>();
+      yield* Stream.runForEach(notifications.subscribe(), (event) =>
+        Queue.offer(events, event),
+      ).pipe(Effect.forkScoped);
+      expect(yield* Queue.take(events)).toMatchObject({ type: "snapshot", unreadCount: 0 });
+      const own = yield* decodeEntry(
+        (yield* call("override_apply", { override, reason: "Runner down" })).structuredContent,
+      );
+      expect(yield* Queue.take(events)).toMatchObject({
+        type: "upsert",
+        unreadCount: 1,
+        items: [{ id: overrideNotificationId(own.threadId, own.id, own.revision), readAt: null }],
+      });
+      expect(own).toMatchObject({
+        threadId,
+        overrideChange: { action: "applied", actorThreadId: threadId },
+      });
+      const applied = yield* decodeEntry(
+        (yield* call("override_apply", {
+          threadId: otherId,
+          override: { ...override, label: "Worker skips e2e" },
+          reason: "Worker blocked",
+        })).structuredContent,
+      );
+      expect(applied).toMatchObject({
+        threadId: otherId,
+        state: "active",
+        author: "agent",
+        overrideChange: { action: "applied", actorThreadId: threadId },
+      });
+      const updated = yield* decodeEntry(
+        (yield* call("override_update", {
+          threadId: otherId,
+          id: applied.id,
+          expectedRevision: 1,
+          override: { ...override, label: "Worker skips e2e", text: "Docs-only changes skip e2e." },
+          reason: "Narrower",
+        })).structuredContent,
+      );
+      expect(updated.overrideChange).toEqual({
+        action: "updated",
+        reason: "Narrower",
+        actorThreadId: threadId,
+      });
+      // Without threadId the caller's own thread is meant, which does not hold it.
+      const ownThreadOnly = yield* call("override_end", {
+        id: applied.id,
+        expectedRevision: 2,
+        reason: "Runner back",
+      });
+      expect(ownThreadOnly.isError).toBe(true);
+      const ended = yield* decodeEntry(
+        (yield* call("override_end", {
+          threadId: otherId,
+          id: applied.id,
+          expectedRevision: 2,
+          reason: "Runner back",
+        })).structuredContent,
+      );
+      expect(ended).toMatchObject({ state: "retired", revision: 3, threadId: otherId });
+      expect((yield* record.read({ threadId: otherId })).entries.map(({ id }) => id)).toEqual([
+        applied.id,
+      ]);
+      expect((yield* record.activity({ threadId })).items).toHaveLength(4);
+      expect((yield* record.activity({ threadId: otherId })).items).toHaveLength(3);
+      const sql = yield* SqlClient.SqlClient;
+      const queued = yield* sql<{ id: string; thread_id: string; body: string | null }>`
+        SELECT id, thread_id, body FROM notifications ORDER BY channel_sequence
+      `;
+      expect(queued).toEqual(
+        [own, applied, updated, ended].map((entry) => ({
+          id: overrideNotificationId(entry.threadId, entry.id, entry.revision),
+          thread_id: threadId,
+          body: null,
+        })),
+      );
+
+      expect(yield* record.activity({ threadId: otherId, pendingOnly: true })).toEqual({
+        items: [],
+        next: null,
+        pendingOnly: true,
+      });
+      expect((yield* record.activity({ threadId, pendingOnly: true })).items).toHaveLength(4);
+      yield* sql`UPDATE notifications SET read_at = created_at WHERE id = ${queued[0]!.id}`;
+      expect((yield* record.activity({ threadId, pendingOnly: true })).items).toHaveLength(3);
+      expect((yield* record.activity({ threadId })).items).toHaveLength(4);
+
+      let latest = own;
+      const acknowledged: NotificationId[] = [];
+      for (let index = 0; index < 76; index++) {
+        latest = yield* record.updateOverride(
+          {
+            threadId,
+            id: latest.id,
+            expectedRevision: latest.revision,
+            override,
+            reason: "Updated",
+          },
+          index < 51 ? threadId : otherId,
+          Effect.void,
+        );
+        if (index >= 26 && index < 51) {
+          acknowledged.push(overrideNotificationId(latest.threadId, latest.id, latest.revision));
+        }
+      }
+      yield* notifications.update({ ids: acknowledged, action: { type: "acknowledge" } });
+      const history = yield* record.activity({ threadId });
+      expect(
+        history.items.every(({ entry }) => entry.overrideChange?.actorThreadId === otherId),
+      ).toBe(true);
+      const firstPending = yield* record.activity({ threadId, pendingOnly: true });
+      expect(firstPending.items).toHaveLength(24);
+      expect(firstPending.next).not.toBeNull();
+      const olderPending = yield* record.activity({
+        threadId,
+        pendingOnly: true,
+        before: firstPending.next!,
+      });
+      expect(olderPending.items.map(({ entry }) => entry.revision)).toEqual([3, 2, 3, 2, 1]);
+      expect(olderPending.next).toBeNull();
+
+      // A caller below the target's modes may not change it, as with any other write there.
+      const limited = yield* mcpCaller(limitedId);
+      const refused = yield* limited("override_apply", {
+        threadId: otherId,
+        override,
+        reason: "Why",
+      });
+      expect(refused.isError).toBe(true);
+      expect(JSON.stringify(refused.content)).toContain("above this caller's");
+      expect((yield* limited("override_apply", { override, reason: "Why" })).isError).not.toBe(
+        true,
+      );
+    }).pipe(Effect.provide(mcpLayer)),
 );
 
 it.effect(

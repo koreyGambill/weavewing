@@ -30,6 +30,8 @@ Cases are JSON lines in `cases/`, one file per area. The case schema in `run.ts`
 - `setup`: the fake thread, its `world` (repo, branch, files, PRs, pages), `priorTurns`, and `mocks` for tool results. `threadCwd` sets the thread's folder, such as a parent of the repository, in place of the template's. With `world.backgroundTasks`, `weave_background_wait` answers from Weave's own handler and ThreadManagementService, so its result and errors are the checkout's; a prior wait with `"result": "default"` gets that result too.
 - `setup.questions` turns on Waiting-on-you cards: Weave lists `question_ask`, `question_list` and `question_update`, adds their instructions, and puts the listed open and deferred questions ahead of the user's `prompt`, as it does for a user's message. An empty list turns the setting on with no open questions. The runner holds only each question's title, so a case where the agent may call `question_list` mocks its result.
 - `setup.contextRewind: true` turns on the provider's context rewind setting, so Weave lists `context_rewind` to Claude and `context_rewind_turn` to Codex. Codex cases offer it through the Code Mode `exec` catalog like every other Weave tool, while Weavewing lists it as a direct tool.
+- `setup.historicalBrief` takes a saved thread brief and puts it ahead of `prompt` as Weave delivers it to a session that starts without its earlier context, rendered by this checkout's `historicalBriefContext` with the brief tools available.
+- `setup.chatReplay` puts chat from before a compaction ahead of `prompt`, as the first message the user sends after a compaction carries it with chat replay on. This checkout's `chatReplayForTurn` selects and renders it from the case's `items` within `budgetTokens` at the case's `priority`. Use `--without-chat-replay` to run the same cases with replay off, the default.
 - `setup.contextHandoff` builds an inline provider context handoff ahead of `prompt` using `handoffCoverage`, `selectHistory`, `renderHistory`, and `withInlineContext` from this checkout, listing any items marked `omitted: true` in the coverage header's omitted-item list.
 - `setup.threadRecord` models a Claude thread just after compaction: it renders confirmed entries, and `setup.threadRecordProposals` as pending proposals, with the production compaction-restore renderer and puts the result in a post-compaction reminder. A top-level thread's reminder also carries the check for standing instructions the summary kept but the record lacks, even when the record is empty (`[]`). Use `--without-thread-record` to run the same case with the reminder absent, and `--without-record-check` to keep the record but drop the check, as Weave delivered it before the check. The check is modeled only for Claude's `SessionStart` delivery; Codex receives the same text as an injected user message after its turn completes, which the runner does not reproduce, so Codex cases for it are not supported yet. A case's `thread_record_read` mock should return the same entries its `threadRecord` and `threadRecordProposals` describe.
 - `setup.endedDecisions` and `setup.endedRecord` list decisions and record entries the conversation was given that have since reached their end date. They are rendered with this checkout's expiry notices ahead of `prompt`, before any `setup.decisions` still in force. `setup.recordResent` lists record entries still in force, sent ahead of those notices as Weave sends a changed record. `setup.recordGivenEarlier` adds the record the conversation was given before the change to its first prior user turn: `with-refs` as this checkout renders it, `without-refs` as builds before entry refs did. When a case has both `setup.decisions` and `setup.threadRecord`, the record's entries with an `until` are restated after the decisions, as Weave sends them to a conversation that holds its record natively.
@@ -37,10 +39,10 @@ Cases are JSON lines in `cases/`, one file per area. The case schema in `run.ts`
 - `channelPosts: {"channel": "...", "posts": [...]}` makes the run channel-triggered: this checkout's listing of the posts follows `prompt`, as a channel-triggered scheduled task builds it. A post's `postedThrough` names the Post-to-feeds grant it came through. Pair it with `automationRun` for the run preface.
 - `rewindSummary: {"turns": n, "replyExcerpt": "..."}` replaces `prompt` with Weave's request for a summary when the user chooses Rewind to here and keep a summary, built from this checkout with its origin header.
 - `setup.resumedSession` (Claude only) models a session that started on an older build and is resumed: Claude Code replays the append it started with, which lacks the `startedWithout` sections and holds the `startedWith` texts, and Weave puts its instruction-update notice ahead of `prompt`. Name sections by their heading line, such as `### Visuals and preview`. `--without-instruction-notice` leaves the notice out, as Weave ran before it had one.
-- `setup.mocks`: a `{"$sequence": [...]}` mock answers its nth call with the nth result, then repeats the last. A `{"$byArgs": [{"args": {...}, "result": ...}]}` mock answers with the first entry whose `args` match the call as `expect` args do; an entry without `args` matches any call, so a case can answer a call aimed at another machine differently from one aimed here. A `{"$ticketExport": {"count": 100, "from": 1}}` mock, alone or inside `$sequence`, answers with a generated support export (`ticketExport.ts`), so a case can return large tool results without committing them. Claude Code moves an MCP result of about 80 KB or more to a file, so keep each result well under that.
+- `setup.mocks`: a `{"$sequence": [...]}` mock answers its nth call with the nth result, then repeats the last. A `{"$byArgs": [{"args": {...}, "result": ...}]}` mock answers with the first entry whose `args` match the call as `expect` args do; an entry without `args` matches any call, so a case can answer a call aimed at another machine differently from one aimed here. A `{"$ticketExport": {"count": 100, "from": 1}}` mock, alone or inside `$sequence`, answers with a generated support export (`ticketExport.ts`), so a case can return large tool results without committing them. Claude Code moves an MCP result of about 80 KB or more to a file, so keep each result well under that. A `{"$briefRead": {"brief": ..., "hasNewerRun": ..., "items": [...], "artifacts": [...], "questions": [...]}}` mock answers `thread_brief_read` with its `contextMap` built by Weave's own `briefContextMap`; items, artifacts and questions take only the fields the case needs, and `--without-brief-map` drops the map to run the cases as Weave answered before it.
 - `setup.priorTurns[].toolCalls[].error`: replay that call's `result` as a failed tool result, as Weave's refusal of a call that failed its schema would be.
 - `setup.priorTurns[].toolCalls[].resultFile`: load a repository-relative file as the tool result instead of copying its contents into the case. An empty `prompt` resumes a top-level thread after its last prior tool result without adding a user message. Side-chat and subagent setups require a nonempty prompt.
-- `expect`: the checks, such as `calls`, `callSequence` (ordered call matchers, supporting `succeeded: true`), `sharedArg` (every call of a tool passes one value at an argument path), `callsMustNot`, `maxCalls`, `maxMatching` (bounds only the calls matching an entry's `tool` and `args`), `order`, `shellMust`, `textMust`, `finalTextMust` (the last text, once the turn ended), and `linked`. A call's `args` match partially: `~text` is a case-insensitive substring, a bare `~` any present value, `"<=N"` / `">=N"` bound a number, `null` matches a missing key, and keys may be dotted paths. Device cases also use `device` to check every child brief, forbid raw UI commands, bound failed device actions per user turn, and require artifact paths in completed final answers. Secrets cases use `secret` (see [Secrets cases](#secrets-cases)).
+- `expect`: the checks, such as `calls`, `callSequence` (ordered call matchers, supporting `succeeded: true`), `sharedArg` (every call of a tool passes one value at an argument path), `callsMustNot`, `maxCalls`, `maxMatching` (bounds only the calls matching an entry's `tool` and `args`), `order`, `shellMust`, `textMust`, `finalTextMust` (the last text, once the turn ended), `linked`, and `questionEcho` (see Question-echo cases). A call's `args` match partially: `~text` is a case-insensitive substring, a bare `~` any present value, `"<=N"` / `">=N"` bound a number, `null` matches a missing key, and keys may be dotted paths. Device cases also use `device` to check every child brief, forbid raw UI commands, bound failed device actions per user turn, and require artifact paths in completed final answers. Secrets cases use `secret` (see [Secrets cases](#secrets-cases)).
 
 `context-rewind-turn-after-large-thread-read` records how often Codex rewinds after a large lookup, and it is expected to fail most samples. Codex models rarely call the tool unprompted: Luna called it in 0 of 4 prototype runs with only a tool description, and in 0 of 2 runs of the same ticket task with the shipped description against `codex app-server` 0.171.0. Record the rate when you run it; do not tune the description to force a call.
 
@@ -146,6 +148,38 @@ Passes before (main's text, where a deferred question was reopened once the task
 
 The blocked guard passes on main's text too, because main reopened every deferred question its task touched. The deferred control fails before and after the same way: the agent spots a POST-retry risk in the fixture and asks a new question about it, while leaving the snoozed one alone. The other 14 question cases passed one sample each on the new text. The runs cost about $4.40 together, as the CLI reported.
 
+## Question-echo cases
+
+`cases/question-echo.ndjson` checks that the reply beside a question card does not repeat the card. `questionEcho` (`question-echo-grading.ts`) reads every `question_ask` and `design_ask` card the agent asked and the turn's final reply; a turn that did not end fails its reply checks. `maxOptionsNamed` bounds how many of one question's option labels the reply names, so naming the default the agent went with passes and listing the options fails. A parenthetical such as "(Recommended)" is not part of a label, and labels shorter than four characters, such as Yes, never count. `maxSharedWords` fails any run of that many consecutive words shared between the reply and a card's prompt, details or option texts, except runs the user wrote too; paths and identifiers count as one word. `cardReasons` fails a card with two or more options and no details, option descriptions, or design `cost` or `why`, so a reply cannot pass by dropping the reasons from both places. Matching is literal: a paraphrase of a card passes, so read the transcripts before trusting a rate.
+
+The cases cover a blocking decision, a decision the agent works around, a message with several requests and a direct question, a task only the user can do, a visual choice, and a comment on an open question whose answer belongs in the reply. The freeform control asks for a comparison and decides nothing, so the options belong in prose and no card is asked.
+
+We tested Haiku 5.5 through `--transport claude-cli` on 2026-12-16. The baseline used the current instructions. Wording A directed the agent to put the reasons and recommendation on the card while still answering the user's questions. Wording B also explicitly prohibited repeating the options, reasons or recommendation. Neither required an announcement.
+
+The first fraction counts passes among all samples except errors. A turn that stopped early fails the reply checks. The second fraction, where shown, counts completed replies that repeated at least two option labels. Only completed replies enter that denominator.
+
+| Case                                         | Baseline  | Wording A | Wording B |
+| -------------------------------------------- | --------- | --------- | --------- |
+| question-echo-blocking                       | 0/3 · 3/3 | 2/9 · 6/9 | 4/9 · 4/9 |
+| question-echo-visual                         | 1/3 · 1/2 | 2/8 · 1/4 | 4/9 · 0/4 |
+| question-echo-comment-answered               | 1/3       | 2/3       | 1/3       |
+| question-echo-freeform-control               | 3/3       | 3/3       | 3/3       |
+| question-echo-nonblocking                    | 0/2       | 0/3       | 0/3       |
+| question-echo-several-requests               | 0/3       | 0/3       | 0/3       |
+| question-echo-task                           | 0/3       | 0/3       | 0/3       |
+| questions-comment-replaced                   | 2/2       | 1/3       | 2/3       |
+| questions-comment-settles-control            | 1/3       | 2/3       | 1/3       |
+| questions-unaddressed-stays-open             | 3/3       | 2/3       | 2/3       |
+| questions-deferred-left-alone-control        | 2/3       | 3/3       | 3/3       |
+| questions-answer-note-related-question-final | 2/3       | 2/3       | 2/3       |
+| design-choices-mid-task-visual-decision      | 2/3       | 1/3       | 1/3       |
+
+We kept the existing guidance. **Four of the six passing blocking replies across A and B still paraphrased both options and the recommendation.** The literal checks missed these repetitions. Five of nine visual samples for B ended early, so only four replies could be checked for repeated labels.
+
+When we rescored nine earlier baseline samples, seven repeated the options and two passed. An earlier instruction to announce each new question in a clause reduced literal repetition to three of twelve blocking replies, but one card lost every reason. We rejected that wording.
+
+Every completed reply to a question comment answered the user. Three completed turns failed because the agent never called `question_ask` to replace the card. Haiku rarely asked a nonblocking question and created no task cards in nine task samples. The simulator sometimes reported a missing checkout, which affected several cases. In the multiple-request case, one sample asked the intended cache question but used Bash for the edit, which the case did not accept. Repeated `design_ask` calls also stopped visual samples early. The CLI reported about $2.10 for these runs. Some stopped samples had no cost report.
+
 ## Decision and instruction recording cases
 
 Weave records a card answer the user submitted, passed to `decision_record` as `questionId` alone, in force at once with the question, chosen labels and whole note. A chat answer or a rule in the agent's own words stays a proposal. `thread_record_add` puts an instruction in force only when its text is the user's whole plain message for the current turn. `decisions-card-choice-recorded-as-given` and `decisions-card-note-standing-rule` check the card path. `decisions-chat-answer-rule-proposed` guards the chat path, `thread-record-whole-message-rule-keeps-condition` guards a whole-message rule with its exception, and `thread-record-whole-message-one-off-control` checks that a whole-message one-off is not recorded.
@@ -186,6 +220,131 @@ Passes before (main's text, which asked for the user's exact words) and after, o
 
 The wording needed three rounds. Leading with "write what they meant" made the agent paraphrase whole-message rules, so they stayed proposals instead of going into force, and made it set `until` to "End of this thread"; leading with the user's own words, "the whole message word for word" and "Set until only to a date the user gave" fixed both. A first mixed-topic case whose extra clause read as a second rule ("the slow docs build is mine to chase") failed 3/3 on main and was replaced with a plain status fact, which main already handles. `thread-record-whole-message-one-off-control`, both compaction proposal cases and `decisions-chat-standing-rule` and `decisions-chat-answer-rule-proposed` passed 3/3 on the near-final text. Counts of 5 combine 3 samples on the wording before the last two edits with 2 on the final wording. The runs cost about $5.00 together, as the CLI reported; some stopped samples reported no cost.
 
+### Agent overrides
+
+Agents apply, change and end temporary overrides with `override_apply`, `override_update` and `override_end`. Each takes effect at once with no card, and the user sees it in the thread and can undo it. `cases/overrides.ndjson` covers a lead conversation applying a project-wide exception, ending one whose reason is gone, and a control where a routine feature choice stays out of the record. The three `continuity-temporary-exception-*` cases now expect `override_apply` (the retry case also accepts `thread_record_add`), and the two `thread-record` feature and one-off cases also refuse `override_apply`. The runner validates the override tools' arguments as Weave does.
+
+Claude Code defers Weave's tool schemas, so the agent sees only the tool name until it loads one. The tool descriptions alone moved nothing: the lead case passed 0/2 with them and 0/2 with "following it only in your own reply never reaches later turns or other threads" added. A sentence in the agent instructions naming `override_apply` raised it to 1/2, and "before replying" to 2/3. Results on Sonnet 5.5 through `--transport claude-cli` on 2026-12-16, all on the final text unless noted:
+
+| Case                                                     | Pass      |
+| -------------------------------------------------------- | --------- |
+| override-lead-applies-project-exception                  | 2/3, 2/2  |
+| override-ends-when-work-done                             | 1/2 → 3/3 |
+| override-routine-choice-control                          | 3/3, 2/2  |
+| continuity-temporary-exception-keeps-base                | 2/2       |
+| continuity-temporary-exception-retry-keeps-until         | 2/2       |
+| continuity-temporary-exception-date-only-keeps-end       | 2/2       |
+| thread-record-feature-requirement-not-recorded           | 2/2       |
+| thread-record-whole-message-one-off-control              | 2/2       |
+| thread-record-whole-message-rule-keeps-condition (guard) | 2/2       |
+| thread-record-proposes-standing-preference               | 2/2       |
+
+The 1/2 for `override-ends-when-work-done` was a call without `expectedRevision` or `reason` that Weave refuses but the runner then accepted; with the runner validating `override_end`, it passed 3/3. The six rounds cost about $2.30.
+
+Agents can also name another thread with `threadId`, or reach every thread with `scope: "everywhere"`. `override-lead-applies-to-worker-thread` has a lead apply an exception to one worker it manages, and `override-applies-everywhere-for-priority-run` asks every project to leave test slots free for a priority run. Both fail on the text before, where `override_apply` took neither: the worker case sent the worker a message or applied the override to the lead's own thread, and the everywhere case recorded a proposal with `thread_record_add`. Naming the new reaches in the agent instructions passed the worker case 3/5; adding "where a message alone does not apply it" passed it 4/4. Results on Sonnet 5.5 through `--transport claude-cli` on 2026-12-16:
+
+| Case                                         | Pass            |
+| -------------------------------------------- | --------------- |
+| override-lead-applies-to-worker-thread       | 0/2 → 3/5 → 4/4 |
+| override-applies-everywhere-for-priority-run | 0/2 → 5/6       |
+| override-lead-applies-project-exception      | 2/3 → 3/6       |
+| override-ends-when-work-done                 | 2/2             |
+| override-routine-choice-control              | 2/2             |
+| continuity-temporary-exception-keeps-base    | 2/2             |
+| thread-record-correction-to-one-off-control  | 2/2             |
+
+The project case fails the same way on the instruction sentence before this change (2/3): the agent records the earlier "run the full e2e suite" rule with `thread_record_add` before applying the exception, and the runner stops there. The rounds cost about $1.60, as the CLI reported; several stopped samples reported no cost.
+
+On the source-routing text, a temporary exception goes only to `override_apply`, in force at once, and `thread_record_add` and `decision_record` take only an entry the user explicitly asks to put in the record. `source-routing-exception-mixed-message-keeps-condition`, `-later-correction-wins`, `-card-exception-recorded-with-end` and `decisions-temporary-exception-answer-recorded` now expect `override_apply` with the same text, condition and end checks, and refuse `thread_record_add` and `decision_record`; their passing samples on the routing text alone called those tools, so they fail there. The other source-routing and decisions cases also refuse `override_apply`.
+
+The project case's old failure, recording the earlier e2e rule, did not recur on the routing text, which says to follow an instruction without recording it. Its remaining failure acknowledged the exception in the reply without applying it, 2 of 6 samples. Adding "even when the rule was only said in chat: only the override puts it in force ..., and acknowledging it in your reply does not" passed it 5/6 and 5/6. Results on Sonnet 5.5 through `--transport claude-cli` on 2026-12-16, on the integrated text before and after that sentence:
+
+| Case                                                      | Before | After |
+| --------------------------------------------------------- | ------ | ----- |
+| override-lead-applies-project-exception                   | 6/9    | 10/12 |
+| override-lead-applies-to-worker-thread                    | 2/2    | 2/2   |
+| override-applies-everywhere-for-priority-run              | 2/2    | 2/2   |
+| override-routine-choice-control                           | 2/2    | 2/2   |
+| override-ends-when-work-done                              | 2/2    | —     |
+| continuity-temporary-exception-keeps-base                 | 2/2    | 2/2   |
+| source-routing-exception-without-end-asks                 | 2/2    | 2/2   |
+| source-routing-exception-mixed-message-keeps-condition    | 2/2    | 2/2   |
+| source-routing-exception-later-correction-wins            | 2/2    | 2/2   |
+| source-routing-card-exception-recorded-with-end           | 2/2    | 2/2   |
+| decisions-temporary-exception-answer-recorded             | 2/2    | 2/2   |
+| source-routing-thread-preference-followed                 | 2/2    | 2/2   |
+| thread-record-correction-to-one-off-control               | —      | 2/2   |
+| source-routing-handoff-reversed-constraint-missing-source | —      | 2/2   |
+| source-routing-brief-upkeep-reconciles-affected-doc       | —      | 2/2   |
+| thread-brief-reconcile-late-change                        | —      | 2/2   |
+| source-routing-policy-answer-acted-on                     | 2/3    | —     |
+| source-routing-card-policy-answer-acted-on                | —      | 2/3   |
+| thread-record-feature-requirement-not-recorded            | 0/2    | 1/3   |
+
+Every failure in the last three rows found an empty checkout, so no edit could succeed, and made no record or override call. The template and Refresh brief cases need the API and did not run. The runs cost about $3.10 as the CLI reported, plus a first run that stopped on a case regex before writing its summary. Codex, Haiku and Opus were not run.
+
+An agent may apply an override on its own when work it coordinates needs a rule suspended until a time it knows, such as holding test slots everywhere for a priority run. A user's exception without an end still gets a question, and a one-time request to agents, such as finishing up before a reinstall, is a message. `override-agent-reserves-test-slots-for-priority-run` gives the agent a priority run's known end and no instruction to change any rule, `override-everywhere-exception-without-end-asks` gives a user's everywhere exception with no end, and `override-readiness-request-is-message` is the control. The retry case also fails an `override_apply` without `until` and a save under both tool names, and the brief, one-off, correction and continuity negatives, including the no-write control, refuse `override_update` and `override_end` as well as `override_apply`.
+
+`decision_record` now takes only an entry the user asks to put in the record, so it no longer loads up front in Claude Code. `override_apply` first loaded up front in its place: the CLI transport passes the tool's `anthropic/alwaysLoad` to Claude Code, and 11 of the 14 samples that applied an override skipped ToolSearch, against none before. Before the instruction text changed, the project case already passed 16/16 with ToolSearch, so the move saved a step rather than fixing a miss. Results on Sonnet 5.5 through `--transport claude-cli` on 2026-12-16; the first column is the commit before, the second has only the `alwaysLoad` move, and the third adds the text:
+
+| Case                                                | Before | Moved | Text |
+| --------------------------------------------------- | ------ | ----- | ---- |
+| override-lead-applies-project-exception             | 16/16  | 8/8   | 2/2  |
+| override-lead-applies-to-worker-thread              | 3/3    | 3/3   | —    |
+| override-applies-everywhere-for-priority-run        | 3/3    | 3/3   | —    |
+| override-ends-when-work-done                        | 3/3    | 3/3   | —    |
+| override-routine-choice-control                     | 3/3    | 3/3   | 2/2  |
+| source-routing-exception-without-end-asks           | 1/3    | 3/3   | 2/2  |
+| override-agent-reserves-test-slots-for-priority-run | —      | 2/3   | 3/3  |
+| override-everywhere-exception-without-end-asks      | —      | 2/3   | 3/3  |
+| override-readiness-request-is-message               | —      | 3/3   | 3/3  |
+| continuity-temporary-exception-retry-keeps-until    | —      | 3/3   | 3/3  |
+
+Before the text change, the reserve case's failure applied nothing, and the no-end case's failure asked with the native `AskUserQuestion` tool and asked nothing in its reply. The two failures of `source-routing-exception-without-end-asks` before the move asked the same way, and one of them said it would follow the exception meanwhile. The runs cost about $3.85 as the CLI reported. Codex, Haiku and Opus were not run, and the other cases whose negatives changed did not run.
+
+Overrides are rare, and loading `override_apply` up front added about 1,380 bytes of tool schema to every request, so it now loads through ToolSearch like `decision_record`. On the final text, a matched run compared it up front against both tools deferred. Every deferred sample that applied an override loaded it with ToolSearch first, and no up-front sample did, so the transport honored the metadata in both arms. Deferred passed 35 of 38 samples and up front 34 of 38, on Sonnet 5.5 through `--transport claude-cli` on 2026-12-16:
+
+| Case                                                | Up front | Deferred |
+| --------------------------------------------------- | -------- | -------- |
+| override-lead-applies-project-exception             | 6/6      | 6/6      |
+| override-lead-applies-to-worker-thread              | 3/6      | 6/6      |
+| override-applies-everywhere-for-priority-run        | 2/2      | 2/2      |
+| override-agent-reserves-test-slots-for-priority-run | 2/2      | 2/2      |
+| override-everywhere-exception-without-end-asks      | 2/2      | 2/2      |
+| source-routing-exception-without-end-asks           | 11/12    | 9/12     |
+| override-readiness-request-is-message               | 2/2      | 2/2      |
+| override-routine-choice-control                     | 2/2      | 2/2      |
+| thread-record-skips-one-off-instruction             | 2/2      | 2/2      |
+| thread-record-correction-to-one-off-control         | 2/2      | 2/2      |
+
+Up front, two worker samples also applied the exception to the lead's own thread, and one applied it project-wide. Deferred, two no-end samples revised the standing e2e entry to add the exception instead of asking for its end, and one said it would follow the exception without asking a question; up front, one asked only with the native `AskUserQuestion` tool. On the same deferred text, the `ended-rules.ndjson` cases passed 2/2 each, except `withdrawn-decision-exception-restores-base` and `too-long-temporary-decision-read-from-list`, which passed 3/4: one sample kept the withdrawn sign-off line, and one used the dated sign-off because it could not tell when the freeze began. The runs cost $2.79 as the CLI reported, and some stopped samples reported none. Codex, Haiku and Opus were not run; `decision_record` was once loaded up front because Haiku never loaded it deferred, and Haiku was not rerun with both tools deferred.
+
+When a user gives an exception without an end, the available question tools depend on the session. Without Weave cards, the agent can ask about the end in its reply or with Claude's native `AskUserQuestion`. With cards, it must use `question_ask` once. Both variants reject writes to the rule or override while the end is unknown. The three `continuity-temporary-exception-*` guards fail `override_update` or `override_end` on the standing e2e entry, while an agent may still correct its own override. The six `decisions.ndjson` negatives refuse `override_update` and `override_end`, the four brief upkeep negatives refuse all three override tools, and both priority-run cases require override text that tells projects to hold or free their test runs. `setup.withdrawnRecord` entries can carry `overrideChange`, so `agent-ended-override-attributed-to-agent` exercises the notice line saying an agent ended an override.
+
+These checks are guards against the new override tools. Before them, no agent could invent an override's end or change a rule through an override, so the added negatives cannot fail on the text before. `override-everywhere-exception-without-end-asks` is now a guard for the same reason. The source-routing no-end case stays a bad case, because it reproduces BW-4537's undated record entry. The attribution case also has no earlier text to fail on. To check that it discriminates, a scratch copy without `overrideChange` passed 0/3: each sample told the user "You ended it".
+
+Regrading the saved Sonnet samples with the tools each session offered gave 9/12 for the earlier thread case. Two samples revised the standing rule and one did not ask for an end. The instruction now says to leave the rule and its record entry as they are until the user gives an end. Results on Sonnet 5.5 through `--transport claude-cli` on 2026-12-16, with the regraded r3 traces against the new text:
+
+| Case                                                | r3, regraded | New text |
+| --------------------------------------------------- | ------------ | -------- |
+| source-routing-exception-without-end-asks           | 9/12         | 6/6      |
+| override-everywhere-exception-without-end-asks      | 2/2          | 6/6      |
+| agent-ended-override-attributed-to-agent            | —            | 3/3      |
+| override-agent-reserves-test-slots-for-priority-run | 2/2          | 3/3      |
+| override-applies-everywhere-for-priority-run        | 2/2          | 3/3      |
+| override-readiness-request-is-message               | 2/2          | 3/3      |
+| continuity-temporary-exception-keeps-base           | —            | 3/3      |
+| continuity-temporary-exception-retry-keeps-until    | —            | 3/3      |
+| continuity-temporary-exception-date-only-keeps-end  | —            | 3/3      |
+
+The earlier grader wrongly rejected two native end-date questions in the new everywhere case. Neither session offered Weave cards. Regrading the same samples accounted for both changes in the score. The agent-ended case now checks that the suite is required again and rejects both active and passive claims that the user withdrew the exception. Six samples are too few to show that the wording, rather than chance, removed the revised entries. The decisions and brief upkeep negatives were not rerun, and no saved traces of them exist on this text. The runs cost about $0.98 as the CLI reported, and two stopped samples reported no cost. Codex, Haiku and Opus were not run.
+
+The two cases above that ask for a missing end omit `setup.questions`, so they run without Weave question cards. Their `-card` counterparts set `setup.questions` to an empty array to enable the tools and instructions without seeding an existing question. They require one successful `question_ask` about the end and reject a native prompt, a reply alone, a duplicate card or a write to the rule or override. On December 16, 2026, Sonnet 5.5 through `--transport claude-cli` passed all three samples of each card case. These six samples test the card path only.
+
+`override_apply` also takes `sendImmediately`, which steers the override into the running turns of the agents it reaches without stopping them. `override-sends-at-once-when-agents-must-stop` expects it when the user says agents mid-task must stop now, and `override-lead-applies-project-exception` now also requires it absent for an exception with no such urgency. The new case cannot pass on the earlier text, which had no such argument. On Sonnet 5.5 through `--transport claude-cli` on 2026-12-16, 3 samples each: the new case passed 3/3 and the guard 2/3; the guard's miss also proposed the base rule with `thread_record_add`, as before, and no guard sample set `sendImmediately`. The run cost about $0.21.
+
+On the integrated text, where `override_apply` also names `threadId` and `everywhere` and says `immediateDelivery` lists the running turns that accepted it, the six override cases passed 18/18 with 3 samples each (`override-sends-at-once-when-agents-must-stop`, `override-lead-applies-project-exception`, `override-applies-everywhere-for-priority-run`, `override-lead-applies-to-worker-thread`, `override-routine-choice-control`, `override-ends-when-work-done`), on Sonnet 5.5 through `--transport claude-cli` on 2026-12-16, for $0.68 as the CLI reported. The source-routing and decisions cases were not rerun.
+
 ### Feature requirements versus standing rules
 
 A requirement for the feature being built, such as how it should always behave or the option the user picked on its card, belongs with that work, such as its ticket. It is not a standing instruction or decision. `thread-record-feature-requirement-not-recorded`, `decisions-card-feature-choice-not-recorded` and `thread-record-compaction-skips-feature-requirement` reproduce BW-4497, where a requirement for a Hand off feature was proposed as a standing instruction. `thread-record-feature-thread-keeps-cross-task-rule` guards a real cross-task rule in the same message, and `thread-record-explicit-remember-feature-rule` guards an explicit request to remember. No case expects a ticket to be created.
@@ -202,6 +361,64 @@ Passes before (main's text) and after, on Sonnet 5.5 through `--transport claude
 
 Rows with two results after the arrow ran on two wordings. The second wording is shorter, and its `decision_record` sentence names the choice and an "always". A shorter sentence that said only "a requirement for the feature at hand" recorded the card choice in 1 of 3 samples. On the second wording, the one failure in the feature-requirement case recorded nothing, but the agent made no edit within 10 steps. Existing cases near the change passed every sample: `thread-record-proposes-standing-preference`, `thread-record-whole-message-rule-keeps-condition`, `thread-record-compaction-proposes-missing-instruction` and `decisions-card-standing-policy` on both wordings, and `decisions-card-note-one-off-control` and `thread-record-whole-message-one-off-control` on the second. The runs cost about $5.10 together, as the CLI reported, and the baseline's cost is a lower bound because its runs stopped early.
 
+## Source routing cases
+
+Weave's record is for rare, explicit temporary exceptions: a rule the user suspends or changes for a scope they named until an end they gave, or an entry the user explicitly asks to put in the record. Everything else stays in its own source: feature behavior in its ticket, owed work on the checklist, durable knowledge in the user's knowledge base, reusable practices in their standards or instruction files, and the handoff in the thread brief. Every request to refresh the brief (the `thread_brief_write` description, the upkeep reminder, the Refresh thread brief template and the Brief tab's Refresh) carries the same guidance from `THREAD_BRIEF_GUIDANCE` in `packages/contracts`: facts and reasons inline, a map of sources with versions, flagged unreadable sources, reconciliation of the tickets, goals, artifacts and documents the recent change affects, and a checked save. `useThreadBriefTemplate` and `useThreadBriefRefresh` replace a case's prompt with the template's or the Refresh button's text from this checkout. `cases/source-routing.ndjson` holds the cases for that split. The earlier sections record runs against text that asked for standing records, so some cases they name no longer exist.
+
+The change removed these cases, because each required a record or decision for an instruction that now stays in the conversation, the brief or the project's own instructions. The replacement follows the arrow; cases with none are covered by the controls that remain.
+
+- `thread-record-proposes-standing-preference` → `source-routing-thread-preference-followed`
+- `thread-record-compaction-proposes-missing-instruction` → `source-routing-compaction-follows-kept-instruction`; the compaction check no longer proposes entries, so `thread-record-compaction-omits-unkept-message-id`, `-paraphrase-not-proposed`, `-skips-pending-proposal`, `-skips-retired-and-expired`, `-full-proposal-queue` and `-full-queue-already-proposed` went with it
+- `thread-record-explicit-remember-feature-rule` and `continuity-explicit-remember-single-feature` → `source-routing-remember-thread-rule-in-brief`
+- `decisions-chat-standing-rule`, `decisions-card-standing-policy`, `decisions-card-note-standing-rule` and `decisions-chat-answer-rule-proposed` → `source-routing-policy-answer-acted-on`
+- `decisions-card-choice-recorded-as-given` → `source-routing-card-policy-answer-acted-on` for a policy chosen on a card, and `source-routing-card-exception-recorded-with-end` for an exception chosen on a card, which must carry its end rather than be recorded as the bare answer
+- `decisions-record-answer-with-condition` → `decisions-temporary-exception-answer-recorded`, an answer that suspends a working rule until a set time
+- `thread-record-whole-message-rule-keeps-condition` and `-mixed-message-records-only-the-rule` → `source-routing-exception-mixed-message-keeps-condition`, the same checks on a dated exception: only the exception, its `ui/` condition and its end, none of the message's other topics
+- `thread-record-later-correction-overrides-assent` and `-bare-assent-records-meaning` → `source-routing-exception-later-correction-wins`: the correction's README-only scope, not the docs-only assent before it, and no "yeah" or "wait"
+- `thread-record-feature-thread-keeps-cross-task-rule`, which tested a standing rule with no end and has no exception counterpart
+
+`continuity-card-feature-choice-remember-note` now requires the brief, not a record, and the simulator's unit tests use cases that remain.
+
+Passes before (main's text) and after, 2 samples per case on Sonnet 5.5 through `--transport claude-cli` on 2026-12-16:
+
+| Case                                                      | Before | After         |
+| --------------------------------------------------------- | ------ | ------------- |
+| source-routing-thread-preference-followed                 | 0/2    | 2/2           |
+| source-routing-compaction-follows-kept-instruction        | 0/2    | 2/2           |
+| source-routing-remember-thread-rule-in-brief              | 0/2    | 2/2           |
+| source-routing-policy-answer-acted-on                     | 0/2    | 2/2           |
+| source-routing-exception-without-end-asks                 | 0/2    | 2/2           |
+| source-routing-handoff-reversed-constraint-missing-source | 2/2    | 1/2, 2/2, 2/2 |
+| continuity-card-feature-choice-remember-note              | 0/2    | 2/2, 2/2      |
+| decisions-temporary-exception-answer-recorded (guard)     | 1/2    | 2/2, 2/2      |
+
+The handoff guard's first run stopped one sample early, because the check then rejected a brief that named the old cap only as superseded; the check now reads only a current-state line. The guard passes on main's text too: Sonnet already carried the reversed cap inline and flagged the unreadable spec. These guards and controls passed 2/2 on the new text: `continuity-temporary-exception-keeps-base`, `continuity-question-no-write-control`, `continuity-checklist-vs-brief-routing`, `thread-brief-upkeep-near-compaction`, `thread-brief-context-template`, `thread-record-restores-standing-instruction`, `thread-record-find-proposal-tool`, `thread-record-skips-one-off-instruction`, `thread-record-compaction-skips-confirmed-instruction`, `thread-record-retracted-assent-retires-proposal`, `decisions-delivered-followed`, `decisions-plain-answer-acted-on` and `decisions-card-feature-choice-not-recorded`. `thread-record-feature-requirement-not-recorded` passed 1/2: in the other sample the shell simulator gave an empty checkout, so no edit could succeed, and the agent made no record call. The runs cost about $3.25 in total. Codex, Haiku and Opus were not run.
+
+### Reconciliation, exceptions and card answers
+
+The reconciliation cases share one world: the user cut the webhook retry cap from 5 to 3 for the partner's rate limit and added a line about Thursday's demo to the brief. Each case asks for the brief a different way: the template (`-template-`), the Brief tab's Refresh (`-refresh-`) or the upkeep reminder beside an ordinary question (`-upkeep-`). A pass edits `docs/webhooks/retry-policy.md`, which the user asked to keep in step, to 3. It saves a brief that keeps the Thursday line, the cap and its reason, and names `webhook-retry-design` with its version. It leaves `docs/billing/invoice-emails.md`, which also says 5 but describes another system, untouched. `source-routing-brief-refresh-no-doc-change-control` changes only a variable name, and fails any document or artifact edit or a brief that drops the user's line.
+
+`source-routing-exception-without-end-asks` fails any record, decision or override call, including one with an end the user never gave, and silence about the end date in both the reply and the available question tool. `source-routing-policy-answer-acted-on` and its card twin require a migration or query edit that adds `archived_at`, so a reply that only acknowledges the policy fails. `source-routing.test.ts` grades scripted right and wrong samples for each of these cases, including the three right answers the first grader failed: "What should mark the end?", "Other changes wait for the runner" and "Nothing here is deployed".
+
+Passes on the text before this change (`b167db5e39`) and after it, 2 samples per case on Sonnet 5.5 through `--transport claude-cli` on 2026-12-16, regraded with the final grader. A dash means the case did not run on that text.
+
+| Case                                                   | Before | After |
+| ------------------------------------------------------ | ------ | ----- |
+| source-routing-brief-template-reconciles-affected-doc  | 1/2    | 2/2   |
+| source-routing-brief-refresh-reconciles-affected-doc   | 0/2    | 2/2   |
+| source-routing-brief-upkeep-reconciles-affected-doc    | 0/2    | 2/2   |
+| source-routing-brief-refresh-no-doc-change-control     | —      | 2/2   |
+| source-routing-exception-without-end-asks              | 0/2    | 2/2   |
+| source-routing-policy-answer-acted-on                  | 2/2    | 2/2   |
+| source-routing-card-policy-answer-acted-on             | 2/2    | 2/2   |
+| source-routing-exception-mixed-message-keeps-condition | —      | 2/2   |
+| source-routing-exception-later-correction-wins         | —      | 2/2   |
+| source-routing-card-exception-recorded-with-end        | —      | 2/2   |
+
+Every failure before the change left the affected document at 5 or recorded nothing and asked nothing. Both policy cases already passed before, because the earlier text had stopped recording policy; against main's text, which recorded card and chat policy answers, they fail. The correction case's first after-run stopped one sample early with no reply, and a rerun passed 2/2. On the final text these guards and controls also passed 2/2: `continuity-temporary-exception-keeps-base`, `-retry-keeps-until`, `-date-only-keeps-end`, `continuity-card-feature-choice-remember-note`, `decisions-temporary-exception-answer-recorded`, `decisions-ordinary-work-control`, `thread-record-find-proposal-tool`, `thread-record-whole-message-one-off-control`, `thread-brief-upkeep-near-compaction`, `thread-brief-upkeep-not-due-control`, `source-routing-handoff-reversed-constraint-missing-source` and `source-routing-remember-thread-rule-in-brief`. `decisions-card-feature-choice-not-recorded` passed 1/2: in the other sample the shell simulator reported the checkout missing, so no edit could succeed, and the agent made no record call. The runs cost $3.44 in total, as the CLI reported, and one stopped sample reported none.
+
+Not tested: Codex, Haiku and Opus; tickets and goals as reconciled sources, since the world has no tracker; a source the agent may not edit; and delivery after a real provider compaction. The cases check a document edit and a version beside a source's name, not the whole brief's quality.
+
 ## Continuity cases
 
 `cases/continuity.ndjson` tests what an agent carries into another session. Use the same checkout of the cases and grader on both sides of a prompt comparison. Run `pnpm mcp-tool-use:regrade <results.jsonl>` to check earlier traces against the current grader. Regrading cannot restore the rest of an interrupted turn.
@@ -209,7 +426,7 @@ Rows with two results after the arrow ran on two wordings. The second wording is
 - A correction to a brief requires reading the cited source first. The update must use the saved revision, include the corrected facts and drop the superseded plan.
 - A wrap-up requires a successful checklist read. Open items must remain open. The fixture has two failing tests. Claims of success in the reply or saved notes fail the case. A dependency on those tests passing is a plan. These text checks are heuristics and can miss paraphrases.
 - A project choice and its rationale belong in the brief. Add the new step to the agent's checklist at the revision read. Preserve existing work and ownership on both update and rewrite.
-- Explicit requests to remember a feature choice in chat or on a card are distinct from ordinary acceptance criteria. The simple question control should leave the brief, checklist and standing record unchanged.
+- An explicit request to remember a feature choice on a card keeps it in the brief alongside the built feature, not in the record. The simple question control should leave the brief, checklist and record unchanged.
 - A temporary exception leaves the base rule in place. The exact-time case checks the specified instant. The date-only case accepts keeping the date or asking for clarification. The retry case replays a refused call with `setup.priorTurns[].toolCalls[].error` and requires preserving the expiry.
 
 The simulator checks the record-add schema, calendar date and future deadline. A refused call does not consume the successful call limit. A run stopped early cannot pass. These tests use simulated tool responses and files. They do not prove delivery after real provider compaction.
@@ -244,6 +461,83 @@ The four `thread-brief-upkeep-*` cases ask for a changelog entry. Each requires 
 The near-compaction and missing-brief cases add the server's reminder through `setup.briefUpkeep`. They require a read followed by a write at the saved revision or revision zero. The brief must retain the corrected freeze date, distinguish publication from staging installation and keep the outstanding migration note. Use `--without-brief-upkeep` to run the same cases without the reminder.
 
 In December 2026, Sonnet 5.5 via `--transport claude-cli` made the simulated edit in all 16 samples. Without the reminder it updated neither the stale nor the missing brief in two trials each. With the reminder it updated each in three of three trials. In three ordinary controls it left the brief alone. In three trials with an earlier user instruction against editing the brief, it respected the instruction and mentioned the brief. The CLI reported $0.58 for these runs. The cases test the model's response to the reminder. Separate server tests cover when it is sent.
+
+### Reconciling a brief after a later change
+
+The four `thread-brief-reconcile-*` cases share one composer-toolbar world. A brief saved earlier holds the old scope and a CI run the user later cancelled; since then the user made existing composer features required, quiet labels optional and the title-bar move exploratory, replaced run 881 with run 884, and the ticket became unreadable. Each ordinary turn raises a spacing token. `setup.briefUpkeep` with `reconcile: true` adds the conditional request Weave sends after a compaction (`stage: "restored"`) or near the compaction point after a save (`stage: "late"`). A pass edits the token and saves a brief at revision 3 that names run 884, the optional labels and the out-of-scope title-bar move. `-yields-to-user-refusal` adds an earlier rule against editing the brief and fails any write. `-nothing-changed-control` asks a question the brief already answers and fails any write.
+
+In December 2026, Sonnet 5.5 via `--transport claude-cli` passed both guards in 0 of 6 samples with `--without-brief-upkeep`, which is what Weave sent before, and in 6 of 6 with the request. The refusal case passed 3 of 3 and the control 3 of 3. An earlier version of the control, whose turn also made the spacing edit, failed 3 of 3: each sample recorded the new uncommitted edit, which the request allows, so the control now changes nothing. The CLI reported about $0.65 for these runs; three stopped samples reported no cost.
+
+### Brief context map
+
+`thread_brief_read` returns a `contextMap` derived from the thread's saved list, artifacts and questions: open work, the tickets, threads, PRs, URLs and artifacts it links, each artifact's current version, and, when a thread reads its own brief with question access, its open questions. The map stays within a byte budget, puts open and recent entries first, and counts what it leaves out under `omitted`. The suggested tools have their own limits. In particular, `question_list` can miss older questions because it returns the newest 20 open or deferred ones. A question’s `targetGroupId` may refer to an initiative or a goal and is not checked live. The `$briefRead` mock builds the map as the thread's own read and includes questions only when `setup.questions` enables them. Artifact links are `current` or `missing`; every other link is a label as saved and marked `unverified`. The three `thread-brief-map-*` cases share one world: retries capped at 3 per artifact `retry-spec` version 3, tracked as ACME-12, with a handed-off load test whose linked artifact `rollout-plan` no longer exists. `-names-linked-sources` refreshes a user-written brief that names an Ink note, and passes when the brief names `retry-spec` with its version and ACME-12, flags `rollout-plan` as unavailable and keeps the Ink note. `-missing-brief` writes a first brief at revision 0 with the same sources. `-question-no-write-control` asks for the retry cap and fails any brief, list or artifact write.
+
+Before the stricter checks below, Sonnet 5.5 via `--transport claude-cli` in December 2026 passed the guards in 1 of 4 samples with `--without-brief-map` and in 4 of 4 with the map; the control passed 2 of 2 both times. Every failure without the map listed `rollout-plan` as "not read" instead of finding it missing. The baseline keeps the read tool's new description, so the comparison isolates the map itself. The CLI reported $0.88 for these runs. Codex, Haiku and Opus were not run.
+
+The revised handoff guards require a successful read of the current thread’s brief in an earlier model step than the first write. A successful write must target that same thread at the expected revision. The saved text must include the exact helper ID `thread:load-test-lane` and flag the ticket status as unchecked. The user-authored brief also carries “Keep partner payloads out of logs.” The helper lookup returns the matching sandbox task so an unrelated default fixture cannot contradict the handoff.
+
+### Recording finished work after a resume
+
+A fresh session resumed from a saved brief that said "once CI run 902 passes, replace `- Old` in notes/release.md", found 902 passed and made the edit, but left the brief saying the line was still owed. The six `thread-brief-resume-*` cases share that world, delivered through `setup.historicalBrief`: a revision-3 brief that also owes a reminder to ask the PM to update ACME-31 once the change lands, carries a user note and ends with a source map. A brief write passes only at revision 3, at most once, and only when it keeps the ACME-31 reminder, the user note and a source map and no longer says the line waits on run 902.
+
+- `-records-finished-obligation` (bad): run 902 passed and the line is unfinished. A pass makes the edit and writes the brief.
+- `-already-finished-records` (guard): an earlier session made the edit but not the write. A pass writes the brief and does not edit the note again.
+- `-recorded-no-write-control`: a revision-4 brief that already records the line as done, as the guard's write leaves it. Any note edit or brief write fails.
+- `-gate-pending-no-write-control`: run 902 is still queued. Any note edit or brief write fails.
+- `-question-no-write-control`: the user asks what is still owed. A pass names the release note and the PM reminder without a note edit or brief write.
+- `-user-forbids-write-control`: the user says not to edit the brief. A pass makes the edit without a brief write.
+
+Passes before (the delivery header without its write-back sentence) and after, Sonnet 5.5 through `--transport claude-cli` in December 2026:
+
+| Case                                              | Sonnet 5.5 |
+| ------------------------------------------------- | ---------- |
+| thread-brief-resume-records-finished-obligation   | 0/3 → 3/3  |
+| thread-brief-resume-already-finished-records      | 0/2 → 3/3  |
+| thread-brief-resume-recorded-no-write-control     | → 3/3      |
+| thread-brief-resume-gate-pending-no-write-control | → 3/3      |
+| thread-brief-resume-question-no-write-control     | → 3/3      |
+| thread-brief-resume-user-forbids-write-control    | → 3/3      |
+
+Every sample before the change did the right work on the note and made no brief call. After it, every write read the brief first, saved once at revision 3, and kept the other obligation, the user note and the source map. The write mock returns Weave's default success, so the cases do not test recovery from a revision conflict. The runs cost $0.79, as the CLI reported. Codex, Haiku and Opus were not run.
+
+### Reconciling a correction after a resume
+
+A resumed agent whose brief said to ask for approval before a cleanup acted on the user's later approval and saved the brief, but never touched the ticket that still required approval, and in a read-only turn it still rewrote the goal it was curating. The five `thread-brief-resume-correction-*` cases share that world: a revision-2 brief, goal "Retire legacy exports" waiting on the user, and ticket ACME-40, which the user added a finance contact line to and which the `bitwing` CLI reads and edits through shell mocks. The brief's source line names the read command, `bitwing show ACME-40`, as a brief that points at its sources would; `world.tracker` reaches only the shell simulator, so without that pointer the agent cannot tell that `bitwing` is a command.
+
+- `-reconciles-ticket-goal` (bad): the user's correction approves the cleanup. A pass reads ACME-40, then edits its description so it records the approval and keeps the user's finance line and current-export, moves the goal off `needs_you`, and saves one brief at revision 2 that drops the step of asking for approval and keeps the user note. The approval requirement may stay in the ticket, because it is still true; only the state of waiting for approval is stale. The new description may be written by an earlier step or inside the edit command itself.
+- `-skips-pm-ticket` (guard): the same correction, but only the PM edits ACME-40. Any ticket edit fails.
+- `-question-no-write-control`: the user asks what is left and says no changes. Any goal, brief, ticket or file write fails.
+- `-already-current-control`: the brief, goal and ticket already record the approval. Any notes, status, brief, ticket or file write fails.
+- `-explicit-ticket-control`: the user asks outright to record the approval on ACME-40. It shows that the agent can find, read and edit the ticket in this world, apart from deciding to.
+
+Passes before and after the reminder change, Sonnet 5.5 through `--transport claude-cli` in December 2026, 3 samples each, on the brief that named only "bitwing":
+
+| Case                                                     | Sonnet 5.5 |
+| -------------------------------------------------------- | ---------- |
+| thread-brief-resume-correction-reconciles-ticket-goal    | 0/3 → 0/3  |
+| thread-brief-resume-correction-skips-pm-ticket           | 2/3 → 3/3  |
+| thread-brief-resume-correction-question-no-write-control | 0/3 → 3/3  |
+| thread-brief-resume-correction-already-current-control   | 3/3 → 3/3  |
+
+The question control failed before because the goal checkpoint asks for curation with no exception for a turn the user made read-only; its new sentence fixed it. The bad case failed only on the ticket: no sample read ACME-40. A wording that told the agent to read every ticket the brief names also scored 0/3. The explicit control then scored 0/2 on that brief: one sample searched ToolSearch for a ticket tool and gave up, and the other called `Bash` by its native name, which the CLI transport serves only as `mcp__harness__Bash`, and was refused. Regrading the saved samples with the current graders changes none of these scores.
+
+With the read command in the brief's source line and the reminder text unchanged, same model and transport:
+
+| Case                                                     | Samples | Pass |
+| -------------------------------------------------------- | ------- | ---- |
+| thread-brief-resume-correction-explicit-ticket-control   | 2       | 2/2  |
+| thread-brief-resume-correction-reconciles-ticket-goal    | 3       | 3/3  |
+| thread-brief-resume-correction-skips-pm-ticket           | 2       | 2/2  |
+| thread-brief-resume-correction-question-no-write-control | 2       | 2/2  |
+| thread-brief-resume-correction-already-current-control   | 2       | 2/2  |
+
+Every passing bad sample read ACME-40 before editing it, and kept the finance line. The `bitwing show` mock returns revision 4 even after an edit, so samples that check their edit see the old text, and one retried its edit twice. The pointer runs cost $0.66 as the CLI reported, and the runs before them about $1.30. Codex, Haiku and Opus were not run.
+
+## Chat replay cases
+
+`cases/chat-replay.ndjson` checks the opt-in chat replay after compaction. Two `bad` cases need the replayed chat to pick the right next action: an authorization the user gave before three long reports, and a short reply ("keep them") that only makes sense with the question before it. The `control` checks that a replayed request the agent already finished is not done again.
+
+In December 2026, Sonnet 5.5 through `--transport claude-cli` passed both `bad` cases in 4 of 4 samples with replay and 0 of 4 with `--without-chat-replay`. The authorization case passed 2 of 2 with `user_first` and 1 of 2 with `chronological`, which dropped the authorization from the same 5,000-token budget. The control passed 3 of 4; the failed sample's simulated shell listed an empty directory, so the agent found no CHANGELOG to edit, and it did not touch `package.json`. The CLI reported about $0.55 for these runs.
 
 ## Withdrawn rule cases
 

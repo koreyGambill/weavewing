@@ -18,6 +18,12 @@ export const threadInsightsGet = createEnvironmentRpcQueryAtomFamily(connectionA
   idleTtlMs: 0,
 });
 
+export const threadChatReplayGet = createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime, {
+  label: "threadInsights:chat-replay",
+  tag: WS_METHODS.threadChatReplayGet,
+  staleTimeMs: 10_000,
+  idleTtlMs: 0,
+});
 export const threadContextGet = createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime, {
   label: "threadInsights:context",
   tag: WS_METHODS.threadContextGet,

@@ -58,12 +58,83 @@ headless machines. It listens on every IPv4 interface and closes each
 connection unless both addresses of the direct peer are loopback, private, or
 tailnet IPv4. That keeps a VPS's public address closed, including a cloud VM
 whose public address is NATed to a private interface. It is not a firewall:
-Tailscale Serve reaches the server over loopback by design, and a
+Tailscale Serve and tailcat reach the server over loopback by design, and a
 proxy that rewrites the source address looks private. One listener per address would
 miss a DHCP change, and the wildcard keeps the reported addresses current.
 
 Pull request routing trust covers the whole route list. Adding or changing a route
 revokes it; reordering does not, because the same addresses remain trusted.
+
+## Tailcat is a remote route that arrives over loopback
+
+[`Tailcat`](../../apps/server/src/tailcat/Tailcat.ts) runs `tailcat serve`
+while the `tailcatEnabled` server setting is on, and follows a change to it
+without a restart; `weavewing connect` writes that setting through the
+settings file the server watches. tailcat accepts WireGuard peers that hold the
+server's tailcat address and dials the server on loopback, so a loopback-only
+server works and the bind address never widens. A managed policy that
+disallows remote clients keeps it off and reports it as disallowed. Releases
+build a pinned tailcat from source and bundle it; only a development run falls
+back to `tailcat` on PATH.
+
+The address is a bearer secret. It reaches clients only through config sent to
+sessions with `access:write` and the fragment of a pairing link, and it is never
+logged; tailcat's own output repeats it, so the server never reads tailcat's
+stderr. The key lives in the server's state directory with a region fixed at
+creation, so the address, and every saved route to it, survives restarts until
+`weavewing connect --rotate` deletes the key. tailcat serves port 80, so a route
+does not depend on the server's port.
+
+A loopback peer without a forwarded header is this machine, and auth exempts it
+from per-address sign-in backoff and keeps it through a policy that removes
+remote clients. tailcat traffic must not get that, so tailcat dials its own
+loopback listener,
+[`TailcatListener`](../../apps/server/src/tailcat/TailcatListener.ts), which
+marks every socket remote (`markRemotePeerSocket`) before handing it to the main
+HTTP server. Its failures count toward backoff in one shared bucket, since
+tailcat gives no per-peer address, and sessions paired over it record no
+address, which the policy treats as remote. The listener caps concurrent
+connections and closes one that sends no request head in time, so tailcat
+traffic cannot use up the main listener this machine's own clients need.
+
+A client reaches a tailcat route through `TailcatForwarder`. The desktop main
+process runs its bundled `tailcat forward` for the renderer and reads the
+loopback listener it prints, and the connection then makes the usual descriptor
+check and bearer authorization against that listener. The forward is held by
+the connection's scope, and main also closes every forward when the window
+reloads or closes, whose finalizers never run, and when the app quits. Pairing
+over a link whose host is loopback goes only through tailcat, because that
+loopback address names the host's machine and would reach this one. Clients
+that cannot run tailcat, the web app and for now the Android app, report the
+route as unsupported; unlike other unsupported failures, that one does not end
+the route walk, and those clients learn no tailcat routes.
+
+The iOS app links tailcat's Go library instead, through its TailcatKit Swift
+wrapper, in the [`weave-tailcat`](../../apps/mobile/modules/weave-tailcat)
+module. The module listens on `127.0.0.1` with an ephemeral port and carries
+each accepted connection over a tailcat dial to port 80, so the app's HTTP and
+WebSocket clients work unchanged. Each forward has its own tailcat client. The
+loopback bind keeps other devices out, but iOS does not isolate loopback TCP
+between apps, so while a forward is open this device's running apps can reach
+it too. They gain only what holding the address gives: pairing and bearer
+tokens still apply, and the host treats the traffic as remote. The module
+closes every forward when the JavaScript bundle reloads and when the app
+terminates. Once the app's background grace runs out it closes them too, and
+opens no new ones until the app returns to the foreground: a suspended app can
+carry no traffic and can lose its listening socket. A quick app switch keeps
+them. `WeaveBackgroundGraceSubscriber` owns that grace as the app's one
+background task and announces its end. The module then stops every open
+forward's listener before the task ends; a forward still starting stops its
+own as soon as it finishes starting. The tailcat clients finish closing
+afterwards, which can be after iOS suspends the app. Lifecycle events
+change admission synchronously and in order, and both `willEnterForeground`
+and `didBecomeActive` reopen it, because the grace can run out between them.
+After suspension, the connection runtime's wake-up probe finds the old
+loopback origin dead and reconnects through a new forward. Expo's iOS prebuild
+builds `CTailcat.xcframework` from the same pinned source as the desktop's
+tailcat with tailcat's own `make xcframework`, caches it per user under
+`~/Library/Caches/weave/tailcat-ios`, and copies it into the module's ignored
+`Vendor` directory; the build needs Go.
 
 ## Peer links
 

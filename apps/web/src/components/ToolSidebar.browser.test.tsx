@@ -11,6 +11,7 @@ import {
   MAX_CHANNEL_BODY_BYTES,
   MessageId,
   ThreadId,
+  ThreadWorkspaceError,
   WS_METHODS,
   type AuthEnvironmentScope,
   type Channel,
@@ -78,7 +79,7 @@ import {
 } from "../../test/fakeEnvironment";
 import { act, fakeTimers, render } from "../../test/render";
 import { useComposerDraftStore } from "../composerDraftStore";
-import { showContextInstructions } from "../../test/contextInstructions";
+import { showContextOverrides } from "../../test/contextOverrides";
 import { isMacPlatform } from "@weave/shared/keybindings";
 import { scopeThreadRef } from "@weave/client-runtime/environment";
 import { executeAtomQuery } from "@weave/client-runtime/state/runtime";
@@ -759,9 +760,9 @@ it("loads Marks only for the last of ten quick switches, showing the view at onc
   const interrupted: string[] = [];
   const inFlight = new Map<ThreadId, number>();
   let maxThreadsInFlight = 0;
-  const hold = (method: string) => (input: { readonly threadId: ThreadId }) =>
+  const hold = (method: string) => (input: { readonly threadId: ThreadId; savedOnly?: boolean }) =>
     Effect.suspend(() => {
-      started.push(`${method} ${input.threadId}`);
+      started.push(`${method}${input.savedOnly ? " saved" : ""} ${input.threadId}`);
       inFlight.set(input.threadId, (inFlight.get(input.threadId) ?? 0) + 1);
       maxThreadsInFlight = Math.max(maxThreadsInFlight, inFlight.size);
       return Effect.never;
@@ -786,6 +787,7 @@ it("loads Marks only for the last of ten quick switches, showing the view at onc
   await vi.waitFor(() =>
     expect(started.toSorted()).toEqual([
       `artifactList ${threads[0]!.id}`,
+      `listRead saved ${threads[0]!.id}`,
       `listRead ${threads[0]!.id}`,
     ]),
   );
@@ -810,11 +812,19 @@ it("loads Marks only for the last of ten quick switches, showing the view at onc
   vi.advanceTimersByTime(SIDE_AREA_SETTLE_MS);
   expect(appAtomRegistry.getNodes().get(lastList)?.listeners.size ?? 0).toBeGreaterThan(0);
   await vi.waitFor(() =>
-    expect(started.toSorted()).toEqual([`artifactList ${last}`, `listRead ${last}`]),
+    expect(started.toSorted()).toEqual([
+      `artifactList ${last}`,
+      `listRead saved ${last}`,
+      `listRead ${last}`,
+    ]),
   );
   await act(async () => {});
   // The final thread's pair is sent once and kept, not sent, interrupted and sent again.
-  expect(started.toSorted()).toEqual([`artifactList ${last}`, `listRead ${last}`]);
+  expect(started.toSorted()).toEqual([
+    `artifactList ${last}`,
+    `listRead saved ${last}`,
+    `listRead ${last}`,
+  ]);
   expect(interrupted).toEqual([]);
   expect(maxThreadsInFlight).toBe(1);
   expect(useToolSidebarStore.getState().open).toBe(true);
@@ -1300,7 +1310,7 @@ it("searches and sorts a thread's artifacts in Library, naming a way out of an e
   );
   await expect.element(panel.getByText("3 artifacts")).toBeVisible();
 
-  // A side panel this narrow tucks the search field behind its button.
+  // The magnifier opens the search field, or focuses it where the strip has room for it.
   await userEvent.click(panel.getByRole("button", { name: "Search artifacts" }));
   const search = panel.getByRole("searchbox", { name: "Search artifacts" });
   await userEvent.fill(search, "roll");
@@ -1400,9 +1410,25 @@ it("lists bookmark to-dos in Marks All and leaves plain bookmarks out", async ()
   await using _app = stack;
   await act(() => useThreadContextSidebarStore.getState().show("checklist"));
   const checklist = screen.getByRole("region", { name: "Marks", exact: true });
-  const scope = checklist.getByRole("group", { name: "Checklist scope" });
-  await userEvent.click(scope.getByRole("button", { name: "All", exact: true }));
-  await expect.element(checklist.getByRole("group", { name: /Filter bookmark/ })).toBeVisible();
+  const scope = checklist.getByRole("tablist", { name: "Checklist scope" });
+  await userEvent.click(scope.getByRole("tab", { name: "All", exact: true }));
+  await expect
+    .element(scope.getByRole("tab", { name: "All", exact: true }))
+    .toHaveAttribute("aria-selected", "true");
+  const filter = checklist.getByRole("tablist", { name: /Filter bookmark/ });
+  await expect.element(filter).toBeVisible();
+  // Both are as wide as their labels, not stretched across the view.
+  const viewWidth = checklist.element().getBoundingClientRect().width;
+  expect(scope.element().getBoundingClientRect().width).toBeLessThan(viewWidth / 2);
+  const filterTabs = filter.getByRole("tab").elements();
+  expect(
+    filterTabs.at(-1)!.getBoundingClientRect().right - filterTabs[0]!.getBoundingClientRect().left,
+  ).toBeLessThan(viewWidth / 2);
+  await userEvent.click(filter.getByRole("tab", { name: "Done", exact: true }));
+  await expect.element(checklist.getByText("No done bookmark to-dos.")).toBeVisible();
+  await expect.element(filter.getByRole("tab", { name: "Done", exact: true })).toHaveFocus();
+  await userEvent.keyboard("{ArrowRight}{Enter}");
+  await expect.element(filter.getByRole("tab", { name: "All", exact: true })).toHaveFocus();
   await expect
     .element(checklist.getByRole("checkbox", { name: "Mark done: Follow up" }))
     .toBeVisible();
@@ -1415,6 +1441,214 @@ it("lists bookmark to-dos in Marks All and leaves plain bookmarks out", async ()
         .getByText("1"),
     )
     .toBeVisible();
+});
+
+const linkedChecklist = (
+  thread: { readonly id: ThreadId; readonly title: string },
+  linkStates?: ThreadWorkspace["items"][number]["linkStates"],
+) => ({
+  threadId: thread.id,
+  threadTitle: thread.title,
+  revision: 2,
+  summaryNotes: "",
+  childPreamble: "",
+  items: [
+    {
+      id: "ticket",
+      text: "Implement sample",
+      state: "open" as const,
+      owner: "agent" as const,
+      createdAt: "2026-01-01T00:00:00.000Z",
+      doneAt: null,
+      details: "",
+      parentId: null,
+      links: [{ type: "ticket" as const, target: "BW-1" }],
+      ...(linkStates ? { linkStates } : {}),
+    },
+  ],
+});
+
+it("shows saved todos and personal marks while linked tickets are still being checked", async () => {
+  const thread = threadWithHistory("checklist-links-pending", 1);
+  const release = Deferred.makeUnsafe<void>();
+  using _bookmarks = answerRpc(WS_METHODS.messageFollowUpsList, () =>
+    Effect.succeed([
+      {
+        threadId: thread.id,
+        threadTitle: thread.title,
+        messageId: MessageId.make("todo"),
+        role: "assistant" as const,
+        flaggedAt: "2026-01-01T00:00:00.000Z",
+        doneAt: null,
+        todo: true,
+        excerpt: "Follow up",
+      },
+    ]),
+  );
+  using _list = answerRpc(WS_METHODS.threadListRead, (input: { readonly savedOnly?: boolean }) =>
+    input.savedOnly
+      ? Effect.succeed([linkedChecklist(thread)])
+      : Deferred.await(release).pipe(
+          Effect.as([
+            linkedChecklist(thread, [
+              { type: "ticket", target: "BW-1", state: "closed", label: "Done" },
+            ]),
+          ]),
+        ),
+  );
+  const { stack, screen } = await mountApp([thread], 1280);
+  await using _app = stack;
+  await act(() => useThreadContextSidebarStore.getState().show("checklist"));
+  const checklist = screen.getByRole("region", { name: "Marks", exact: true });
+  await expect.element(checklist.getByText("Follow up")).toBeVisible();
+  const complete = checklist.getByRole("checkbox", { name: "Complete Implement sample" });
+  await expect.element(complete).toBeDisabled();
+  await expect.element(checklist.getByText("BW-1 · Checking…")).toBeVisible();
+  Deferred.doneUnsafe(release, Effect.void);
+  await expect.element(checklist.getByText("BW-1 · Done")).toBeVisible();
+  await expect.element(complete).toBeEnabled();
+  expect(checklist.getByText("BW-1 · Checking…").query()).toBeNull();
+});
+
+it("says linked tickets could not be checked when only the saved todos load", async () => {
+  const thread = threadWithHistory("checklist-links-failed", 1);
+  using _list = answerRpc(WS_METHODS.threadListRead, (input: { readonly savedOnly?: boolean }) =>
+    input.savedOnly
+      ? Effect.succeed([linkedChecklist(thread)])
+      : Effect.fail(new ThreadWorkspaceError({ code: "storage", message: "Tracker offline." })),
+  );
+  const { stack, screen } = await mountApp([thread], 1280);
+  await using _app = stack;
+  await act(() => useThreadContextSidebarStore.getState().show("checklist"));
+  const checklist = screen.getByRole("region", { name: "Marks", exact: true });
+  await expect
+    .element(checklist.getByText("Could not check linked work: Tracker offline."))
+    .toBeVisible();
+  await expect.element(checklist.getByText("BW-1 · Checking…")).toBeVisible();
+  await expect
+    .element(checklist.getByRole("checkbox", { name: "Complete Implement sample" }))
+    .toBeDisabled();
+});
+
+const plainChecklist = (
+  thread: { readonly id: ThreadId; readonly title: string },
+  revision: number,
+  text: string,
+  state: "open" | "done" = "open",
+) => ({
+  ...linkedChecklist(thread),
+  revision,
+  items: [{ ...linkedChecklist(thread).items[0]!, id: text, text, state, links: [] }],
+});
+
+it("shows no saved todos once the live read finds no thread", async () => {
+  const thread = threadWithHistory("checklist-live-missing", 1);
+  using _list = answerRpc(WS_METHODS.threadListRead, (input: { readonly savedOnly?: boolean }) =>
+    Effect.succeed(input.savedOnly ? [plainChecklist(thread, 2, "Stale task")] : []),
+  );
+  const { stack, screen } = await mountApp([thread], 1280);
+  await using _app = stack;
+  await act(() => useThreadContextSidebarStore.getState().show("checklist"));
+  const checklist = screen.getByRole("region", { name: "Marks", exact: true });
+  await expect
+    .element(checklist.getByText("This thread is no longer on its server."))
+    .toBeVisible();
+  expect(checklist.getByText("Stale task").query()).toBeNull();
+});
+
+it("keeps loading when the saved read fails while the live read is pending", async () => {
+  const thread = threadWithHistory("checklist-saved-failed", 1);
+  const release = Deferred.makeUnsafe<void>();
+  using _list = answerRpc(WS_METHODS.threadListRead, (input: { readonly savedOnly?: boolean }) =>
+    input.savedOnly
+      ? Effect.fail(new ThreadWorkspaceError({ code: "storage", message: "Disk busy." }))
+      : Deferred.await(release).pipe(Effect.as([plainChecklist(thread, 2, "Live task")])),
+  );
+  const { stack, screen } = await mountApp([thread], 1280);
+  await using _app = stack;
+  await act(() => useThreadContextSidebarStore.getState().show("checklist"));
+  const checklist = screen.getByRole("region", { name: "Marks", exact: true });
+  await expect.element(checklist.getByText("Loading todos…")).toBeVisible();
+  expect(checklist.getByText("Disk busy.", { exact: false }).query()).toBeNull();
+  Deferred.doneUnsafe(release, Effect.void);
+  await expect.element(checklist.getByText("Live task")).toBeVisible();
+});
+
+it("says the todos could not be refreshed when only saved todos without links load", async () => {
+  const thread = threadWithHistory("checklist-live-failed-plain", 1);
+  using _list = answerRpc(WS_METHODS.threadListRead, (input: { readonly savedOnly?: boolean }) =>
+    input.savedOnly
+      ? Effect.succeed([plainChecklist(thread, 2, "Saved task")])
+      : Effect.fail(new ThreadWorkspaceError({ code: "storage", message: "Tracker offline." })),
+  );
+  const { stack, screen } = await mountApp([thread], 1280);
+  await using _app = stack;
+  await act(() => useThreadContextSidebarStore.getState().show("checklist"));
+  const checklist = screen.getByRole("region", { name: "Marks", exact: true });
+  await expect.element(checklist.getByText("Saved task")).toBeVisible();
+  await expect
+    .element(checklist.getByText("Could not refresh todos: Tracker offline."))
+    .toBeVisible();
+});
+
+it("rereads the saved todos after a refused write while the live read is pending", async () => {
+  const thread = threadWithHistory("checklist-conflict", 1);
+  let savedRevision = 2;
+  using _list = answerRpc(WS_METHODS.threadListRead, (input: { readonly savedOnly?: boolean }) =>
+    input.savedOnly
+      ? Effect.succeed([
+          savedRevision === 2
+            ? plainChecklist(thread, 2, "Old task")
+            : plainChecklist(thread, 3, "New task"),
+        ])
+      : Effect.never,
+  );
+  using _update = answerRpc(WS_METHODS.threadListUpdate, () => {
+    savedRevision = 3;
+    return Effect.fail(
+      new ThreadWorkspaceError({ code: "conflict", message: "The list changed." }),
+    );
+  });
+  const { stack, screen } = await mountApp([thread], 1280);
+  await using _app = stack;
+  await act(() => useThreadContextSidebarStore.getState().show("checklist"));
+  const checklist = screen.getByRole("region", { name: "Marks", exact: true });
+  await userEvent.click(checklist.getByRole("checkbox", { name: "Complete Old task" }));
+  await expect.element(checklist.getByText("New task")).toBeVisible();
+});
+
+it("keeps one thread's written todos out of the next thread in a pinned Marks panel", async () => {
+  const alpha = threadWithHistory("checklist-alpha", 1);
+  const beta = threadWithHistory("checklist-beta", 1);
+  using _list = answerRpc(WS_METHODS.threadListRead, (input: { readonly threadId: ThreadId }) =>
+    Effect.succeed([
+      input.threadId === alpha.id
+        ? plainChecklist(alpha, 5, "Alpha task")
+        : plainChecklist(beta, 1, "Beta task"),
+    ]),
+  );
+  using _update = answerRpc(WS_METHODS.threadListUpdate, () =>
+    Effect.succeed({
+      ...plainChecklist(alpha, 6, "Alpha task", "done"),
+      artifacts: [],
+      questions: [],
+      updatedAt: null,
+    }),
+  );
+  const { stack, screen, router } = await mountApp([alpha, beta], 1280);
+  await using _app = stack;
+  await act(() => {
+    useToolSidebarStore.getState().dispatch({ type: "show", view: "checklist" });
+    useToolSidebarStore.getState().dispatch({ type: "pin" });
+  });
+  const panel = screen.getByRole("complementary", { name: "Side panel" });
+  await userEvent.click(panel.getByRole("checkbox", { name: "Complete Alpha task" }));
+  await expect
+    .element(panel.getByRole("checkbox", { name: "Complete Alpha task" }))
+    .not.toBeInTheDocument();
+  await act(() => router.navigate({ to: `/${ENVIRONMENT_ID}/${beta.id}` }));
+  await expect.element(panel.getByText("Beta task")).toBeVisible();
+  expect(panel.getByText("Alpha task").query()).toBeNull();
 });
 
 it("files Collaboration under Everywhere in the view picker, not This thread", async () => {
@@ -2215,7 +2449,7 @@ it("stops polling a Throughput tile while a maximized side panel covers the work
   await vi.waitFor(() => expect(requests).toBeGreaterThan(coveredCount));
 });
 
-it("keeps a thread record draft off Collaboration, confirms it in Instructions and previews its delivery", async () => {
+it("keeps a thread record draft off Collaboration, confirms it in Overrides and previews its delivery", async () => {
   const thread = threadWithHistory("record-thread", 1);
   const proposing: FakeThread = { ...thread, shell: { recordDraftCount: 1 } };
   const draft: ThreadRecordEntry = {
@@ -2291,12 +2525,14 @@ it("keeps a thread record draft off Collaboration, confirms it in Instructions a
   );
   const app = await mountApp([proposing], 1280);
   stack.use(app.stack);
-  const collaboration = app.screen.getByRole("button", { name: "Collaboration", exact: true });
+  const collaboration = app.screen
+    .getByRole("toolbar", { name: "Side panel views" })
+    .getByRole("button", { name: "Collaboration", exact: true });
   await expect.element(collaboration).toBeVisible();
   await expect.element(collaboration).toHaveTextContent("");
   await app.screen.getByRole("button", { name: "Context", exact: true }).click();
   const panel = app.screen.getByRole("complementary", { name: "Side panel" });
-  await showContextInstructions(panel);
+  await showContextOverrides(panel);
   await expect.element(panel.getByText("1 proposed thread record entry")).toBeVisible();
   await panel.getByRole("button", { name: "Review", exact: true }).click();
   const delivery = panel.getByRole("button", { name: /^What the agent receives/ });
@@ -2348,19 +2584,22 @@ it("names each kind the Collaboration badge counts, on hover and to screen reade
   await vi.waitFor(() => expect(tooltip()).toContain(breakdown));
 });
 
-it("opens Context's Instructions from the command palette when searching for the thread record", async () => {
+it("opens Context's Overrides from the command palette by its name or the thread record", async () => {
   const { stack, screen } = await mountApp([threadWithHistory("palette-record", 1)], 1280);
   await using _app = stack;
   await act(() => openCommandPalette());
-  await userEvent.fill(page.getByPlaceholder("Search commands..."), ">thread record");
-  const command = page.getByRole("option", { name: /Open this thread's instructions/ });
+  const search = page.getByPlaceholder("Search commands...");
+  const command = page.getByRole("option", { name: /Open this thread's overrides/ });
+  await userEvent.fill(search, ">overrides");
+  await expect.element(command).toBeVisible();
+  await userEvent.fill(search, ">thread record");
   await expect.element(command).toBeVisible();
   await command.click();
   const panel = screen.getByRole("complementary", { name: "Side panel" });
   await expect
-    .element(panel.getByRole("tab", { name: "Instructions" }))
+    .element(panel.getByRole("tab", { name: "Overrides" }))
     .toHaveAttribute("aria-selected", "true");
-  await expect.element(panel.getByRole("group", { name: "Instructions controls" })).toBeVisible();
+  await expect.element(panel.getByRole("group", { name: "Overrides controls" })).toBeVisible();
 });
 
 const channelTimestamp = "2026-01-01T08:00:00.000Z";
@@ -3274,7 +3513,6 @@ it("queries retained history for flagged and unacknowledged posts and shows an e
   await expect.element(older).not.toBeInTheDocument();
   await search.clear();
   await expect.element(older).toBeInTheDocument();
-  await userEvent.keyboard("{Escape}");
   await filter("Unacknowledged");
   await expect.element(screen.getByText("Loading posts…")).toBeVisible();
   expect(older.query()).toBeNull();

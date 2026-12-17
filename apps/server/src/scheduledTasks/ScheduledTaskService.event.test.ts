@@ -6,7 +6,9 @@ import {
   ProviderInstanceId,
   RunId,
   ScheduledTaskUpsertInput,
+  THREAD_BRIEF_TEMPLATE_PROMPT,
   ThreadId,
+  type ThreadBrief,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2StoredEvent,
   type OrchestrationV2Run,
@@ -33,6 +35,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
+import { ThreadWorkspace } from "../threadWorkspace/ThreadWorkspace.ts";
 import * as ScheduledTaskService from "./ScheduledTaskService.ts";
 
 const decode = Schema.decodeUnknownEffect(ScheduledTaskUpsertInput);
@@ -55,6 +58,8 @@ interface FixtureOptions {
   ) => Effect.Effect<void, SqlError>;
   /** The first this many launches fail. */
   readonly failLaunches?: number;
+  /** The brief every thread reads. */
+  readonly brief?: ThreadBrief;
 }
 
 const makeFixture = (options: FixtureOptions = {}) =>
@@ -133,6 +138,7 @@ const makeFixture = (options: FixtureOptions = {}) =>
             isScratchProject: () => Effect.succeed(false),
           }),
           Layer.mock(SecretRequests.SecretRequests)({}),
+          Layer.mock(ThreadWorkspace)({ readBrief: () => Effect.succeed(options.brief ?? null) }),
           Layer.mock(MonitoringRunner.MonitoringRunner)({
             validateModel: () => Effect.void,
             runTask: ({ threadId }) =>
@@ -1367,6 +1373,171 @@ it.effect("a context usage task's own message in the triggering thread does not 
         yield* endRunWithUsage(f, "thread:a", 4, { used: 96, max: 100 });
         yield* settleTurns(2);
         expect(yield* Ref.get(f.sends)).toHaveLength(1);
+      }),
+    );
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+const EARLIER_BRIEF_TEMPLATE =
+  "Context crossed 80%. Refresh the historical thread brief before compaction. Use thread_brief_read, then save with thread_brief_write using the saved brief revision as expectedRevision (0 if absent). Include relevant constraints and sources, decisions and reasons, rejected options, ideas, next steps, and evidence. Preserve newer information. If the revision changed, read again and reconcile the edits before saving.";
+const briefSavedAt = (updatedAt: string): ThreadBrief => ({
+  text: "Goal: ship the release.",
+  revision: 2,
+  author: "agent",
+  updatedAt,
+  sourceThreadId: ThreadId.make("thread:a"),
+  sourceRunId: null,
+  sourceRunAt: null,
+});
+
+it.effect.each([
+  {
+    name: "skips the unedited template when the brief was saved during the latest turn",
+    prompt: THREAD_BRIEF_TEMPLATE_PROMPT,
+    savedAt: "1970-01-01T00:00:03.000Z",
+    sends: 0,
+  },
+  {
+    name: "skips the earlier release's unedited template too",
+    prompt: EARLIER_BRIEF_TEMPLATE,
+    savedAt: "1970-01-01T00:00:03.000Z",
+    sends: 0,
+  },
+  {
+    name: "runs the template when the latest turn began after the save",
+    prompt: THREAD_BRIEF_TEMPLATE_PROMPT,
+    savedAt: "1970-01-01T00:00:01.000Z",
+    sends: 1,
+  },
+  {
+    name: "runs the template when the thread has no brief",
+    prompt: THREAD_BRIEF_TEMPLATE_PROMPT,
+    savedAt: null,
+    sends: 1,
+  },
+  {
+    name: "runs an edited template though the brief is current",
+    prompt: `${THREAD_BRIEF_TEMPLATE_PROMPT} Then update the checklist.`,
+    savedAt: "1970-01-01T00:00:03.000Z",
+    sends: 1,
+  },
+])("a brief refresh automation $name", ({ prompt, savedAt, sends }) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const f = yield* makeFixture(savedAt === null ? {} : { brief: briefSavedAt(savedAt) });
+    yield* insertThread("thread:a");
+    yield* withService(f, (service, queued) =>
+      Effect.gen(function* () {
+        yield* service.upsert(
+          yield* decode({
+            ...input,
+            prompt,
+            threadMode: "triggering_thread",
+            schedule: {
+              type: "event",
+              event: "run_ended",
+              threadIds: ["thread:a"],
+              contextPercent: 80,
+              cooldownSeconds: 0,
+            },
+          }),
+        );
+        yield* endRunWithUsage(f, "thread:a", 1, { used: 50, max: 100 });
+        yield* endRunWithUsage(f, "thread:a", 2, { used: 85, max: 100 });
+        yield* sql`UPDATE orchestration_v2_projection_runs
+          SET payload_json = json_object('startedAt', '1970-01-01T00:00:02.000Z')
+          WHERE run_id = 'run:thread:a:2'`;
+        yield* queued("thread:a", "run:run:thread:a:2");
+        yield* f.tick;
+        expect(yield* Ref.get(f.sends)).toHaveLength(sends);
+        const [task] = (yield* service.list()).tasks;
+        expect(task?.lastRunStatus).toBe(sends === 0 ? "skipped" : "succeeded");
+        // The skip consumes the crossing, so the task waits for the next one.
+        expect(task?.nextRunAt).toBeNull();
+      }),
+    );
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+const briefRefreshTask = (threadIds: ReadonlyArray<string>, maxRunsPerHour?: number) =>
+  decode({
+    ...input,
+    prompt: THREAD_BRIEF_TEMPLATE_PROMPT,
+    threadMode: "triggering_thread",
+    schedule: {
+      type: "event",
+      event: "run_ended",
+      threadIds,
+      contextPercent: 80,
+      cooldownSeconds: 0,
+    },
+    ...(maxRunsPerHour === undefined ? {} : { grant: { maxRunsPerHour } }),
+  });
+
+/** Ends a run past the share in `threadId` that began at `startedAt`, and waits for its event. */
+const crossedAt = (
+  f: Fixture,
+  queued: (
+    subject: string,
+    keyPrefix: string,
+  ) => Effect.Effect<void, SqlError, SqlClient.SqlClient>,
+  threadId: string,
+  startedAt: string,
+) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* endRunWithUsage(f, threadId, 1, { used: 50, max: 100 });
+    yield* endRunWithUsage(f, threadId, 2, { used: 85, max: 100 });
+    yield* sql`UPDATE orchestration_v2_projection_runs
+      SET payload_json = json_object('startedAt', ${startedAt})
+      WHERE run_id = ${`run:${threadId}:2`}`;
+    yield* queued(threadId, `run:run:${threadId}:2`);
+  });
+
+it.effect("a skipped brief refresh leaves its hourly slot to another thread's refresh", () =>
+  Effect.gen(function* () {
+    const f = yield* makeFixture({ brief: briefSavedAt("1970-01-01T00:00:03.000Z") });
+    yield* insertThread("thread:a");
+    yield* insertThread("thread:b");
+    yield* withService(f, (service, queued) =>
+      Effect.gen(function* () {
+        const { task } = yield* service.upsert(
+          yield* briefRefreshTask(["thread:a", "thread:b"], 1),
+        );
+        // The brief is current for thread:a's latest turn but older than thread:b's.
+        yield* crossedAt(f, queued, "thread:a", "1970-01-01T00:00:02.000Z");
+        yield* crossedAt(f, queued, "thread:b", "1970-01-01T00:00:05.000Z");
+        yield* f.tick;
+        yield* f.tick;
+        expect((yield* Ref.get(f.sends)).map((send) => send.threadId)).toEqual(["thread:b"]);
+        const { runs } = yield* service.listRuns({ id: task.id });
+        expect(runs.map((run) => [run.status, run.trigger.summary])).toEqual([
+          ["running", expect.stringContaining("thread:b")],
+          ["skipped", expect.stringContaining("thread:a")],
+        ]);
+      }),
+    );
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect("skipped brief refreshes in different threads keep separate run history rows", () =>
+  Effect.gen(function* () {
+    const f = yield* makeFixture({ brief: briefSavedAt("1970-01-01T00:00:03.000Z") });
+    yield* insertThread("thread:a");
+    yield* insertThread("thread:b");
+    yield* withService(f, (service, queued) =>
+      Effect.gen(function* () {
+        const { task } = yield* service.upsert(yield* briefRefreshTask(["thread:a", "thread:b"]));
+        yield* crossedAt(f, queued, "thread:a", "1970-01-01T00:00:02.000Z");
+        yield* crossedAt(f, queued, "thread:b", "1970-01-01T00:00:02.000Z");
+        yield* f.tick;
+        yield* f.tick;
+        expect(yield* Ref.get(f.sends)).toHaveLength(0);
+        const { runs } = yield* service.listRuns({ id: task.id });
+        expect(runs.map((run) => [run.status, run.skipCount, run.trigger.summary])).toEqual([
+          ["skipped", 1, expect.stringContaining("thread:b")],
+          ["skipped", 1, expect.stringContaining("thread:a")],
+        ]);
       }),
     );
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),

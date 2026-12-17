@@ -114,6 +114,9 @@ vi.mock("react-native", () => ({
 }));
 vi.mock("../components/PierreEntryIcon", () => ({ PierreEntryIcon: () => null }));
 vi.mock("../features/threads/ThreadFollowUps", () => ({ MessageFollowUpButton: () => null }));
+vi.mock("../state/thread-questions", () => ({
+  useThreadQuestionsWorkspace: () => ({ workspace: null }),
+}));
 vi.mock("../features/threads/questions/ThreadQuestionChatRows", () => ({
   ThreadQuestionChatRows: () => null,
 }));

@@ -66,6 +66,7 @@ import {
   environmentSessionGenerationAtom,
   scheduleAtomCommandEffect,
   executeAtomQuery,
+  queryUpdatedAt,
   runAtomCommand,
   type QueryAnswerHandler,
 } from "./runtime.ts";
@@ -113,7 +114,9 @@ const makeEnvironmentQueryHarness = Effect.fn("TestEnvironmentQuery.makeHarness"
   execute: Effect.Effect<A, E>,
   {
     refreshTrigger,
+    refreshTriggerWindowMs,
     idleTtlMs,
+    staleTimeMs,
     persistence,
     initialState,
     rpcSession,
@@ -121,9 +124,11 @@ const makeEnvironmentQueryHarness = Effect.fn("TestEnvironmentQuery.makeHarness"
     onAnswer,
   }: {
     readonly refreshTrigger?: Atom.Atom<unknown>;
+    readonly refreshTriggerWindowMs?: number;
     readonly onAnswer?: QueryAnswerHandler<undefined, A>;
     readonly isFinal?: (value: A) => boolean;
     readonly idleTtlMs?: number;
+    readonly staleTimeMs?: number;
     readonly persistence?: QueryPersistence<A>;
     readonly initialState?: SupervisorConnectionState;
     readonly rpcSession?: RpcSession.RpcSession;
@@ -164,10 +169,13 @@ const makeEnvironmentQueryHarness = Effect.fn("TestEnvironmentQuery.makeHarness"
   );
   const family = createEnvironmentQueryAtomFamily(runtime, {
     label: "test.environment-query",
-    staleTimeMs: 60_000,
+    staleTimeMs: staleTimeMs ?? 60_000,
     ...(persistence === undefined ? {} : { persistence }),
     execute: () => execute,
     ...(refreshTrigger === undefined ? {} : { refreshTrigger: () => refreshTrigger }),
+    ...(refreshTriggerWindowMs === undefined
+      ? {}
+      : { refreshTriggerWindowMs: () => refreshTriggerWindowMs }),
     ...(idleTtlMs === undefined ? {} : { idleTtlMs }),
     ...(isFinal === undefined ? {} : { isFinal }),
     ...(onAnswer === undefined ? {} : { onAnswer }),
@@ -1898,6 +1906,217 @@ describe("persisted environment queries", () => {
       const registry = yield* mountEnvironmentQuery(harness.atom);
       yield* Effect.result(readEnvironmentQuery(registry, harness.atom));
       expect(AsyncResult.getOrElse(registry.get(harness.atom), () => null)).toBe("cached");
+    }),
+  );
+});
+
+describe("queryUpdatedAt", () => {
+  it("dates data by its success, through a pending refresh and a failed one", () => {
+    const success = AsyncResult.success("page", { timestamp: 1_000 });
+    expect(queryUpdatedAt(success)).toBe(1_000);
+    expect(queryUpdatedAt(AsyncResult.waiting(success))).toBe(1_000);
+    expect(
+      queryUpdatedAt(
+        AsyncResult.failure(Cause.fail("offline"), { previousSuccess: Option.some(success) }),
+      ),
+    ).toBe(1_000);
+  });
+
+  it("is zero before any data arrives", () => {
+    expect(queryUpdatedAt(AsyncResult.initial(true))).toBe(0);
+    expect(queryUpdatedAt(AsyncResult.failure(Cause.fail("offline")))).toBe(0);
+  });
+});
+
+describe("refresh trigger windows", () => {
+  const WINDOW_MS = 2_000;
+
+  /** A mounted query on a fake clock that counts its reads and how many ran at once. */
+  const windowedQuery = Effect.fn("TestEnvironmentQuery.windowed")(function* (
+    options: {
+      readonly holdReads?: boolean;
+      readonly idleTtlMs?: number;
+      readonly staleTimeMs?: number;
+    } = {},
+  ) {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const stats = { reads: 0, running: 0, mostAtOnce: 0 };
+    const held: Array<() => void> = [];
+    const trigger = Atom.make(0).pipe(Atom.keepAlive);
+    const execute = Effect.promise(
+      () =>
+        new Promise<number>((resolve) => {
+          stats.reads += 1;
+          stats.running += 1;
+          stats.mostAtOnce = Math.max(stats.mostAtOnce, stats.running);
+          const settle = () => {
+            stats.running -= 1;
+            resolve(stats.reads);
+          };
+          if (options.holdReads === true && stats.reads > 1) held.push(settle);
+          else settle();
+        }),
+    ).pipe(Effect.onInterrupt(() => Effect.sync(() => (stats.running -= 1))));
+    const harness = yield* makeEnvironmentQueryHarness(execute, {
+      refreshTrigger: trigger,
+      refreshTriggerWindowMs: WINDOW_MS,
+      idleTtlMs: options.idleTtlMs ?? 0,
+      ...(options.staleTimeMs === undefined ? {} : { staleTimeMs: options.staleTimeMs }),
+    });
+    const registry = AtomRegistry.make();
+    const unmount = registry.mount(harness.atom);
+    yield* Effect.addFinalizer(() =>
+      Effect.sync(() => {
+        unmount();
+        registry.dispose();
+        vi.useRealTimers();
+      }),
+    );
+    const advance = (ms: number) => Effect.promise(() => vi.advanceTimersByTimeAsync(ms));
+    yield* advance(0);
+    let signal = 0;
+    return {
+      stats,
+      registry,
+      atom: harness.atom,
+      unmount,
+      remount: () => registry.mount(harness.atom),
+      advance,
+      change: () => registry.set(trigger, ++signal),
+      release: () => held.splice(0).forEach((settle) => settle()),
+    };
+  });
+
+  it.effect(
+    "reads once for a burst of trigger changes, when the window opened by the first closes",
+    () =>
+      Effect.gen(function* () {
+        const query = yield* windowedQuery();
+        expect(query.stats.reads).toBe(1);
+        for (let index = 0; index < 10; index += 1) {
+          query.change();
+          yield* query.advance(100);
+        }
+        expect(query.stats.reads).toBe(1);
+        yield* query.advance(WINDOW_MS - 1_000);
+        expect(query.stats.reads).toBe(2);
+        yield* query.advance(10_000);
+        expect(query.stats.reads).toBe(2);
+      }),
+  );
+
+  it.effect("still reads once a window while the trigger never settles", () =>
+    Effect.gen(function* () {
+      const query = yield* windowedQuery();
+      for (let elapsed = 0; elapsed < 10_000; elapsed += 300) {
+        query.change();
+        yield* query.advance(300);
+      }
+      yield* query.advance(WINDOW_MS);
+      expect(query.stats.reads).toBe(1 + 5);
+    }),
+  );
+
+  it.effect("lets a direct refresh inside the window cover it, immediately", () =>
+    Effect.gen(function* () {
+      const query = yield* windowedQuery();
+      query.change();
+      yield* query.advance(500);
+      query.registry.refresh(query.atom);
+      yield* query.advance(0);
+      expect(query.stats.reads).toBe(2);
+      yield* query.advance(WINDOW_MS * 2);
+      expect(query.stats.reads).toBe(2);
+    }),
+  );
+
+  it.effect(
+    "reads once more after a read that was running when the window closed, never alongside it",
+    () =>
+      Effect.gen(function* () {
+        const query = yield* windowedQuery({ holdReads: true });
+        query.registry.refresh(query.atom);
+        yield* query.advance(0);
+        query.change();
+        yield* query.advance(WINDOW_MS * 2);
+        expect(query.stats.reads).toBe(2);
+        query.release();
+        yield* query.advance(0);
+        expect(query.stats.reads).toBe(3);
+        query.release();
+        yield* query.advance(WINDOW_MS * 2);
+        expect(query.stats.reads).toBe(3);
+        expect(query.stats.mostAtOnce).toBe(1);
+      }),
+  );
+
+  it.effect("reads nothing on its own while the trigger holds still", () =>
+    Effect.gen(function* () {
+      const query = yield* windowedQuery();
+      yield* query.advance(60_000);
+      expect(query.stats.reads).toBe(1);
+    }),
+  );
+
+  it.effect("shows the follow-up read a finished read starts as waiting, then its answer", () =>
+    Effect.gen(function* () {
+      const query = yield* windowedQuery({ holdReads: true });
+      query.registry.refresh(query.atom);
+      yield* query.advance(0);
+      query.change();
+      yield* query.advance(WINDOW_MS);
+      query.release();
+      yield* query.advance(0);
+      expect(query.stats.reads).toBe(3);
+      expect(query.registry.get(query.atom).waiting).toBe(true);
+      query.release();
+      yield* query.advance(0);
+      const settled = query.registry.get(query.atom);
+      expect(settled.waiting).toBe(false);
+      expect(AsyncResult.getOrElse(settled, () => 0)).toBe(3);
+    }),
+  );
+
+  it.effect("reads once on a remount after the trigger changed while nothing read", () =>
+    Effect.gen(function* () {
+      const query = yield* windowedQuery({ staleTimeMs: 0 });
+      query.unmount();
+      yield* query.advance(0);
+      query.change();
+      query.remount();
+      yield* query.advance(0);
+      expect(query.stats.reads).toBe(2);
+      yield* query.advance(WINDOW_MS * 3);
+      expect(query.stats.reads).toBe(2);
+    }),
+  );
+
+  it.effect("stops reading when its last reader leaves, while the cache keeps its data", () =>
+    Effect.gen(function* () {
+      const query = yield* windowedQuery({ idleTtlMs: 60_000 });
+      query.change();
+      query.unmount();
+      yield* query.advance(WINDOW_MS * 2);
+      for (let index = 0; index < 5; index += 1) {
+        query.change();
+        yield* query.advance(WINDOW_MS);
+      }
+      expect(query.stats.reads).toBe(1);
+      query.remount();
+      yield* query.advance(0);
+      expect(query.stats.reads).toBe(2);
+      yield* query.advance(WINDOW_MS * 3);
+      expect(query.stats.reads).toBe(2);
+    }),
+  );
+
+  it.effect("drops an open window when its last reader leaves", () =>
+    Effect.gen(function* () {
+      const query = yield* windowedQuery();
+      query.change();
+      query.unmount();
+      yield* query.advance(WINDOW_MS * 2);
+      expect(query.stats.reads).toBe(1);
     }),
   );
 });

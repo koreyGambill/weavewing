@@ -1,4 +1,10 @@
-import { Channel, EnvironmentId, type ChannelPost, type ChannelPostsPage } from "@weave/contracts";
+import {
+  Channel,
+  EnvironmentId,
+  ThreadId,
+  type ChannelPost,
+  type ChannelPostsPage,
+} from "@weave/contracts";
 import { EMPTY_NOTIFICATION_INBOX } from "@weave/client-runtime/state/notifications";
 import { Schema } from "effect";
 import { AsyncResult, AtomRegistry } from "effect/reactivity";
@@ -391,6 +397,66 @@ it("keeps each Feed page in one scrollable beneath the sheet header, with the ti
   await click("Header back");
   expect(page()?.textContent).toContain("New channel");
   await act(async () => root.unmount());
+});
+
+vi.mock("../../state/entities", () => ({
+  useThreadShell: (ref: { environmentId: EnvironmentId; threadId: ThreadId } | null) =>
+    ref?.environmentId === "environment-with-title" && ref.threadId === "mcp:override-issuer"
+      ? { title: "Release coordination" }
+      : null,
+}));
+
+it.each([
+  ["environment-with-title", "Release coordination"],
+  ["environment-without-title", "Agent"],
+])("labels override alerts using the issuer shell in %s", async (environment, label) => {
+  const environmentId = EnvironmentId.make(environment);
+  const threadId = ThreadId.make("mcp:override-issuer");
+  const authorId = `agent:${threadId}`;
+  server.set(undefined, {
+    posts: [
+      {
+        ...alertPost,
+        author: { kind: "agent", id: authorId },
+        alert: { ...alertPost.alert!, threadId, requiresAcknowledgment: true },
+      },
+    ],
+    nextCursor: null,
+  });
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  const onThread = vi.fn();
+  const registry = AtomRegistry.make();
+  try {
+    await act(async () =>
+      root.render(
+        <RegistryContext.Provider value={registry}>
+          <FeedTimeline
+            channel={{ ...alertChannel, readThroughPostId: alertPost.id }}
+            environmentId={environmentId}
+            canManage
+            onThread={onThread}
+          />
+        </RegistryContext.Provider>,
+      ),
+    );
+    const button = (label: string) =>
+      [...container.querySelectorAll("button")].find((item) => item.textContent === label);
+    expect(container.textContent).toContain(`${label} ·`);
+    expect(container.textContent).not.toContain(authorId);
+    await act(async () => button("Open thread")?.click());
+    expect(onThread).toHaveBeenCalledWith({ environmentId, threadId });
+    await act(async () => button("Acknowledge")?.click());
+    expect(updateFeed).toHaveBeenCalledWith(environmentId, {
+      type: "channel.post-action",
+      channelId: alertChannel.id,
+      postId: alertPost.id,
+      action: { type: "acknowledge" },
+    });
+  } finally {
+    await act(async () => root.unmount());
+    registry.dispose();
+  }
 });
 
 it("offers the existing snooze durations before dispatching the selected one", async () => {
