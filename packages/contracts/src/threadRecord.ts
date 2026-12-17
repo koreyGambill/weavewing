@@ -261,10 +261,14 @@ export type ThreadRecordOverrideActivity = typeof ThreadRecordOverrideActivity.T
  */
 export const ThreadRecordActivityInput = Schema.Struct({
   ...ThreadRecordTarget.fields,
+  /** Only unacknowledged changes this thread issued, even when another thread holds the entry. */
+  pendingOnly: Schema.optionalKey(Schema.Boolean),
   before: Schema.optionalKey(PositiveInteger),
 });
 export type ThreadRecordActivityInput = typeof ThreadRecordActivityInput.Type;
 export const ThreadRecordActivityPage = Schema.Struct({
+  /** Older servers omit this, so clients can distinguish unfiltered history from pending changes. */
+  pendingOnly: Schema.optionalKey(Schema.Boolean),
   items: Schema.Array(ThreadRecordOverrideActivity),
   next: Schema.NullOr(PositiveInteger),
 });
