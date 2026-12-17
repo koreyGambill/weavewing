@@ -191,8 +191,10 @@ in `apps/server/src/auth/AuthAttemptBackoff.ts`.
 
 - A wrong or spent pairing code, a revoked, forged or wrong-origin session, a rejected ticket or
   DPoP proof, a wrong MCP approval code and a failed MCP code exchange count. A request with no
-  credential, an authentic session that has expired, a refused scope and the signed-out session
-  probe at `GET /api/auth/session` do not.
+  credential, an authentic session that has expired and a refused scope do not. A credential the
+  session probe at `GET /api/auth/session` rejects counts only toward the remote ceiling below,
+  because a stale cookie probes on every page load and must not hold off the address it re-pairs
+  from.
 - The pairing and token exchanges (`POST /api/auth/browser-session`, `POST /oauth/token`), the MCP
   approval code (`POST /oauth/mcp/decision`) and code exchange (`POST /oauth/mcp/token`) are refused
   before the credential is checked, so a refused pairing code is not spent. An exchange still in

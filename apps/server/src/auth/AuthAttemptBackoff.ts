@@ -76,6 +76,13 @@ export class AuthAttemptBackoff extends Context.Service<
     readonly recordFailure: (
       request: HttpServerRequest.HttpServerRequest,
     ) => Effect.Effect<void, AuthAttemptBackoffError>;
+    /**
+     * `recordFailure` for the shared ceiling alone, for a rejection that must never hold off its
+     * address, such as a stale cookie on the signed-in probe that loads before re-pairing.
+     */
+    readonly recordRemoteFailure: (
+      request: HttpServerRequest.HttpServerRequest,
+    ) => Effect.Effect<void, AuthAttemptBackoffError>;
     readonly recordSuccess: (request: HttpServerRequest.HttpServerRequest) => Effect.Effect<void>;
   }
 >()("weave/auth/AuthAttemptBackoff") {}
@@ -230,15 +237,21 @@ export const make = Effect.gen(function* () {
     return Math.ceil(((remoteFailures[0] ?? now) + FAILURE_WINDOW_MS - now) / 1_000);
   };
 
+  const recordRemoteFailure: AuthAttemptBackoff["Service"]["recordRemoteFailure"] = Effect.fn(
+    "AuthAttemptBackoff.recordRemoteFailure",
+  )(function* (request) {
+    if (addressOf(request) === undefined) return;
+    const retryAfterSeconds = countRemoteFailure(yield* Clock.currentTimeMillis);
+    if (retryAfterSeconds !== undefined) return yield* refuse(request, retryAfterSeconds);
+  });
+
   const recordFailure: AuthAttemptBackoff["Service"]["recordFailure"] = Effect.fn(
     "AuthAttemptBackoff.recordFailure",
   )(function* (request) {
     const address = addressOf(request);
     if (address === undefined) return;
-    const now = yield* Clock.currentTimeMillis;
-    countAddressFailure(address, now);
-    const retryAfterSeconds = countRemoteFailure(now);
-    if (retryAfterSeconds !== undefined) return yield* refuse(request, retryAfterSeconds);
+    countAddressFailure(address, yield* Clock.currentTimeMillis);
+    return yield* recordRemoteFailure(request);
   });
 
   const recordSuccess: AuthAttemptBackoff["Service"]["recordSuccess"] = (request) =>
@@ -251,7 +264,13 @@ export const make = Effect.gen(function* () {
       else states.delete(address);
     });
 
-  return AuthAttemptBackoff.of({ check, reserve, recordFailure, recordSuccess });
+  return AuthAttemptBackoff.of({
+    check,
+    reserve,
+    recordFailure,
+    recordRemoteFailure,
+    recordSuccess,
+  });
 });
 
 export const layer = Layer.effect(AuthAttemptBackoff, make).pipe(

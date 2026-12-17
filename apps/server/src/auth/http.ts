@@ -445,6 +445,7 @@ export const layer = HttpApiBuilder.group(
             }
             return result;
           },
+          Effect.catchTags({ AuthAttemptBackoffError: failEnvironmentTooManyAttempts }),
           Effect.catchIf(EnvironmentAuth.isServerAuthInternalError, (error) =>
             failEnvironmentInternal("internal_error", error),
           ),

@@ -35,6 +35,7 @@ import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
+import * as AuthAttemptBackoff from "./AuthAttemptBackoff.ts";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerConfig from "../config.ts";
@@ -704,4 +705,82 @@ it.live("caps a body until its request signs in, answering 413 before the creden
       (yield* attempts.listRecent({})).attempts.map(({ route, outcome }) => [route, outcome]),
     ).toEqual([]);
   }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
+
+it.effect(
+  "answers rejected session probes past the remote ceiling with 429, never a valid one",
+  () =>
+    Effect.gen(function* () {
+      const random = yield* SecureRandom.SecureRandom;
+      const unusedSecretStore = ServerSecretStore.ServerSecretStore.of({
+        get: () => Effect.succeedNone,
+        set: () => Effect.void,
+        create: () => Effect.void,
+        getOrCreateRandom: () => Effect.die("Not used by these routes."),
+        remove: () => Effect.void,
+      });
+      // The routes read the test's frozen clock, so the ceiling's window cannot lapse mid-test.
+      const requestContext = Context.make(SecureRandom.SecureRandom, random).pipe(
+        Context.add(ServerSecretStore.ServerSecretStore, unusedSecretStore),
+        Context.add(Clock.Clock, yield* Clock.Clock),
+      );
+      const auth = yield* Layer.build(
+        EnvironmentAuth.layer.pipe(
+          Layer.provide(ManagedPolicy.layerTest()),
+          Layer.provideMerge(SqlitePersistence.layerMemory),
+          Layer.provide(ServerSecretStore.layer),
+          Layer.provide(ServerEnvironment.layerIdentity),
+          Layer.provide(layerConfig),
+        ),
+      );
+      const serverAuth = Context.get(auth, EnvironmentAuth.EnvironmentAuth);
+      const reader = yield* serverAuth.issueSession({ scopes: ["orchestration:read"] });
+      const pairing = yield* serverAuth.issuePairingCredential({ scopes: ["orchestration:read"] });
+      const routes = HttpApiBuilder.layer(AuthTestApi).pipe(
+        Layer.provide(AuthHttp.layer),
+        Layer.provide(AuthHttp.layerAuthenticatedAuth),
+        Layer.provide(Layer.succeedContext(auth)),
+        Layer.provideMerge(
+          HttpPlatform.layer.pipe(
+            Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+            Layer.provideMerge(Etag.layerWeak),
+          ),
+        ),
+      );
+      const environment = yield* Effect.acquireRelease(
+        Effect.sync(() => HttpRouter.toWebHandler(routes, { disableLogger: true })),
+        (handler) => Effect.promise(() => handler.dispose()),
+      );
+      const probe = (headers: Record<string, string> = {}) =>
+        Effect.promise(() =>
+          environment.handler(
+            new Request("http://127.0.0.1/api/auth/session", { headers }),
+            requestContext,
+          ),
+        );
+      const forged = { authorization: "Bearer not-a-session" };
+
+      const signedOut: Array<number> = [];
+      for (let i = 0; i < AuthAttemptBackoff.REMOTE_FAILURES_BEFORE_CEILING; i++) {
+        signedOut.push((yield* probe(forged)).status);
+      }
+      expect(new Set(signedOut)).toEqual(new Set([200]));
+      const refused = yield* probe(forged);
+      expect(refused.status).toBe(429);
+      expect(refused.headers.get("retry-after")).toBe("60");
+
+      const anonymous = yield* probe();
+      expect(anonymous.status).toBe(200);
+      expect(yield* Effect.promise(() => anonymous.json())).toMatchObject({ authenticated: false });
+      const signedIn = yield* probe({ authorization: `Bearer ${reader.token}` });
+      expect(yield* Effect.promise(() => signedIn.json())).toMatchObject({ authenticated: true });
+      // The probes counted toward the shared ceiling only, so this address may still pair.
+      const paired = yield* Effect.promise(() =>
+        environment.handler(
+          postJson("/api/auth/browser-session", { credential: pairing.credential }),
+          requestContext,
+        ),
+      );
+      expect(paired.status).toBe(200);
+    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );

@@ -421,9 +421,13 @@ export class EnvironmentAuth extends Context.Service<
   EnvironmentAuth,
   {
     readonly getDescriptor: () => Effect.Effect<ServerAuthDescriptor>;
+    /** Fails only once remote peers have passed the shared ceiling on rejected credentials. */
     readonly getSessionState: (
       request: HttpServerRequest.HttpServerRequest,
-    ) => Effect.Effect<AuthSessionState, ServerAuthInternalError>;
+    ) => Effect.Effect<
+      AuthSessionState,
+      ServerAuthInternalError | AuthAttemptBackoff.AuthAttemptBackoffError
+    >;
     readonly createBrowserSession: (
       credential: string,
       requestMetadata: AuthClientMetadata,
@@ -910,10 +914,18 @@ export const make = Effect.gen(function* () {
           }) satisfies AuthSessionState,
       ),
       Effect.catchIf(isServerAuthCredentialError, (error) =>
-        // A visitor with no credential is the normal signed-out probe, not a failed attempt.
+        // A visitor with no credential is the normal signed-out probe, not a failed attempt. A
+        // rejected one counts only toward the shared ceiling: a stale cookie probes on every page
+        // load, and must not hold off the address its owner is about to pair from.
         (error._tag === "ServerAuthMissingCredentialError"
           ? Effect.void
-          : recordRejection(request)(error)
+          : recordRejection(request)(error).pipe(
+              Effect.andThen(
+                isServerAuthInvalidCredentialError(error) && error.credentialExpired !== true
+                  ? backoff.recordRemoteFailure(request)
+                  : Effect.void,
+              ),
+            )
         ).pipe(
           Effect.as({
             authenticated: false,
