@@ -397,12 +397,18 @@ it("keeps its tabs in a label-width card down to the narrowest side area, then a
   // The card hugs its tabs instead of stretching across the row.
   expect(tabs.element().getBoundingClientRect().width).toBeLessThan(host().width - 40);
 
-  for (const width of [300, 280]) {
+  const filter = screen.getByRole("button", { name: /^Show threads:/ });
+  for (const width of [680, 480, 300, 280]) {
     await screen.rerender(<Host width={width} />);
     await expect.element(tabs).toBeVisible();
     expect(picker.query()).toBeNull();
+    const card = tabs.element().getBoundingClientRect();
+    const control = filter.element().getBoundingClientRect();
+    expect(control.left).toBeGreaterThanOrEqual(card.right);
+    expect(control.top + control.height / 2).toBeCloseTo(card.top + card.height / 2, 0);
+    expect(control.right).toBeLessThanOrEqual(host().right);
     for (const tab of tabs.getByRole("tab").elements())
-      expect(tab.getBoundingClientRect().right).toBeLessThanOrEqual(host().right);
+      expect(tab.getBoundingClientRect().right).toBeLessThanOrEqual(card.right);
   }
 
   await screen.rerender(<Host width={260} />);
@@ -468,10 +474,13 @@ it("opens the chosen thread when Refresh questions writes to its composer", asyn
   setup();
   setPanelThreadScope("questions", { kind: "thread", thread: elsewhere });
   await using screen = await render(
-    <WaitingTool threadRef={here} active={false} onClose={() => {}} />,
+    <div style={{ width: 280 }}>
+      <WaitingTool threadRef={here} active={false} onClose={() => {}} />
+    </div>,
     { router: "/env-1/thread-a" },
   );
-  await screen.getByRole("button", { name: "Refresh questions" }).click();
+  await screen.getByRole("button", { name: "Collaboration actions" }).click();
+  await page.getByRole("menuitem", { name: "Refresh questions" }).click();
   expect(useComposerDraftStore.getState().getComposerDraft(elsewhere)?.prompt).toBeTruthy();
   await vi.waitFor(() => expect(screen.router?.state.location.pathname).toBe("/env-1/thread-b"));
 });

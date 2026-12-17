@@ -90,7 +90,7 @@ export function SideToolStrip({
         className={cn(
           "hidden shrink-0 items-center gap-1",
           wideActions ? "@min-[640px]/side-tool:flex" : "@min-[400px]/side-tool:flex",
-          !search && "ml-auto",
+          !search && !filter && "ml-auto",
         )}
       >
         {actions}
@@ -100,7 +100,7 @@ export function SideToolStrip({
           className={cn(
             "shrink-0",
             wideActions ? "@min-[640px]/side-tool:hidden" : "@min-[400px]/side-tool:hidden",
-            wideActions && !search && "ml-auto",
+            wideActions && !search && !filter && "ml-auto",
           )}
         >
           <Menu>
@@ -131,10 +131,7 @@ export function SideToolTabs({
   tabs: ReadonlyArray<{ value: string; label: string; count?: number }>;
   value: string;
   onChange: (value: string) => void;
-  /**
-   * Draws the tabs as a view's primary tab card, for a row of their own above the strip. The card
-   * wraps rather than collapsing, so the selector takes over only below the narrowest side area.
-   */
+  /** Primary tabs wrap and stay visible down to the minimum side panel width. */
   primary?: boolean;
 }) {
   const selected = tabs.find((tab) => tab.value === value);
@@ -144,7 +141,7 @@ export function SideToolTabs({
         aria-label={label}
         className={
           primary
-            ? cn(VIEW_TAB_LIST_CLASS, "hidden @min-[280px]/side-tool:flex")
+            ? cn(VIEW_TAB_LIST_CLASS, "hidden min-w-0 @min-[280px]/side-tool:flex")
             : cn(NESTED_TAB_LIST_CLASS, "hidden shrink-0 @min-[500px]/side-tool:flex")
         }
       >

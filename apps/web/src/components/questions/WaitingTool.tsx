@@ -288,17 +288,18 @@ export function WaitingTool({
         onValueChange={selectWaitingTab}
         className="@container/side-tool flex min-h-0 min-w-0 flex-1 flex-col"
       >
-        <div className="shrink-0 px-2.5 pt-2 pb-1.5">
-          <SideToolTabs
-            primary
-            label="Collaboration tabs"
-            tabs={tabs}
-            value={tab}
-            onChange={(value) => selectWaitingTab(value as WaitingTab)}
-          />
-        </div>
         <SideToolStrip
           name="Collaboration"
+          wideActions
+          views={
+            <SideToolTabs
+              primary
+              label="Collaboration tabs"
+              tabs={tabs}
+              value={tab}
+              onChange={(value) => selectWaitingTab(value as WaitingTab)}
+            />
+          }
           search={null}
           filter={
             <Menu>
@@ -308,19 +309,19 @@ export function WaitingTool({
                     variant={threadKey === null ? "ghost" : "secondary"}
                     size="xs"
                     aria-label={`Show threads: ${threadKey === null ? "All threads" : chosenTitle}`}
-                    className="ml-auto min-w-0 max-w-48 shrink"
+                    className="ml-auto max-w-36 shrink-0"
                   />
                 }
               >
                 {/* Narrow hosts keep only the icon, so the tab selector keeps its room. */}
-                <ListFilterIcon className="@min-[400px]/side-tool:hidden" />
+                <ListFilterIcon className="@min-[560px]/side-tool:hidden" />
                 <ThreadTitle
                   thread={scopedRef}
-                  className="hidden @min-[400px]/side-tool:inline-flex"
+                  className="hidden @min-[560px]/side-tool:inline-flex"
                 >
                   {threadKey === null ? "All threads" : chosenTitle}
                 </ThreadTitle>
-                <ChevronDownIcon className="hidden @min-[400px]/side-tool:block" />
+                <ChevronDownIcon className="hidden @min-[560px]/side-tool:block" />
               </MenuTrigger>
               <MenuPopup align="end" className="max-w-80">
                 <MenuRadioGroup
