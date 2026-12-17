@@ -129,12 +129,16 @@ describe("tailcat notices", () => {
 });
 
 describe("publishTailcatIosBuild", () => {
-  const writeBuild = Effect.fn("writeBuild")(function* (dir: string, marker: string) {
+  const writeBuild = Effect.fn("writeBuild")(function* (
+    dir: string,
+    marker: string,
+    stamp = "stamp",
+  ) {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     yield* fs.makeDirectory(dir, { recursive: true });
     yield* fs.writeFileString(path.join(dir, "marker"), marker);
-    yield* fs.writeFileString(path.join(dir, "VERSION"), "stamp\n");
+    yield* fs.writeFileString(path.join(dir, "VERSION"), `${stamp}\n`);
   });
 
   it.effect("moves a build into a free cache entry", () =>
@@ -145,8 +149,24 @@ describe("publishTailcatIosBuild", () => {
       const staging = path.join(root, "entry.partial-1");
       const entry = path.join(root, "cache", "entry");
       yield* writeBuild(staging, "mine");
-      yield* publishTailcatIosBuild(staging, entry);
+      yield* publishTailcatIosBuild(staging, entry, "stamp");
       expect(yield* fs.readFileString(path.join(entry, "marker"))).toBe("mine");
+      expect(yield* fs.exists(staging)).toBe(false);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("replaces an entry stamped for another build", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.makeTempDirectoryScoped();
+      const entry = path.join(root, "entry");
+      const staging = path.join(root, "entry.partial-3");
+      yield* writeBuild(entry, "stale", "other-stamp");
+      yield* writeBuild(staging, "fresh");
+      yield* publishTailcatIosBuild(staging, entry, "stamp");
+      expect(yield* fs.readFileString(path.join(entry, "marker"))).toBe("fresh");
+      expect((yield* fs.readFileString(path.join(entry, "VERSION"))).trim()).toBe("stamp");
       expect(yield* fs.exists(staging)).toBe(false);
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
@@ -160,7 +180,7 @@ describe("publishTailcatIosBuild", () => {
       const staging = path.join(root, "entry.partial-2");
       yield* writeBuild(entry, "first");
       yield* writeBuild(staging, "second");
-      yield* publishTailcatIosBuild(staging, entry);
+      yield* publishTailcatIosBuild(staging, entry, "stamp");
       expect(yield* fs.readFileString(path.join(entry, "marker"))).toBe("first");
       expect(yield* fs.exists(staging)).toBe(false);
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),

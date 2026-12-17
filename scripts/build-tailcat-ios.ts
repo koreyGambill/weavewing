@@ -72,7 +72,7 @@ const buildTailcatIos = Effect.fn("buildTailcatIos")(function* () {
     const staging = yield* stagingFor(cached);
     const workDir = yield* fs.makeTempDirectoryScoped({ prefix: "weave-tailcat-ios-" });
     yield* buildTailcatXcframework({ outputDir: staging, workDir });
-    yield* publishTailcatIosBuild(staging, cached);
+    yield* publishTailcatIosBuild(staging, cached, TAILCAT_IOS_BUILD_STAMP);
   }
   const staging = yield* stagingFor(vendor);
   yield* fs.copy(cached, staging);
