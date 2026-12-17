@@ -281,6 +281,25 @@ it("keeps link controls and rows within the host and groups references from mess
       expect(strip.element().scrollWidth).toBeLessThanOrEqual(Math.ceil(bounds.width));
       expect(table.element().scrollWidth).toBeLessThanOrEqual(Math.ceil(bounds.width));
     });
+    // Even the narrowest panel leaves Links room for the field, capped at 240px.
+    // The field fills free room up to 240px, or the magnifier stands in for it.
+    await vi.waitFor(() => {
+      const lens = strip.getByRole("button", { name: "Filter links" }).element();
+      const field = strip.getByRole("searchbox", { name: "Filter links" }).query();
+      if (!field) {
+        expect(lens).toHaveAttribute("aria-expanded", "false");
+        expect(lens.parentElement!.getBoundingClientRect().width).toBeLessThan(120);
+        return;
+      }
+      const bounds = document
+        .getElementById(lens.getAttribute("aria-controls")!)!
+        .getBoundingClientRect();
+      expect(field.getBoundingClientRect().right).toBeLessThanOrEqual(bounds.right);
+      expect(bounds.width).toBeGreaterThanOrEqual(120);
+      expect(bounds.width).toBeLessThanOrEqual(240);
+      expect(lens).toHaveAttribute("tabindex", "-1");
+      expect(lens.getBoundingClientRect().right).toBeGreaterThan(bounds.right - 2);
+    });
     if (width === 560) {
       const title = table.getByRole("columnheader", { name: "Title" }).element();
       const linkHeading = table.getByRole("columnheader", { name: "Link", exact: true }).element();
@@ -344,25 +363,23 @@ it("keeps link controls and rows within the host and groups references from mess
     expect(clipboard).toHaveBeenCalledWith("/repo/worktree/src/components/LongFileName.tsx"),
   );
 
-  await strip.getByRole("button", { name: "Filter links" }).click();
+  const lens = strip.getByRole("button", { name: "Filter links" }).element();
+  const kinds = strip.getByRole("button", { name: "Link types: Files 1" }).element();
+  const layout = () =>
+    [lens, kinds, strip.element()].map((node) => node.getBoundingClientRect().toJSON());
+  const closed = layout();
+  await userEvent.click(lens);
   const search = strip.getByRole("searchbox", { name: "Filter links" });
   await expect.element(search).toHaveFocus();
-  await expect
-    .element(strip.getByRole("button", { name: "Link types: Files 1" }))
-    .not.toBeInTheDocument();
-  expect(search.element().getBoundingClientRect().bottom).toBeLessThanOrEqual(
-    table.element().getBoundingClientRect().top,
-  );
   await search.fill("missing");
   await expect.element(panel.getByText("No links match.")).toBeVisible();
-  expect(strip.getByRole("button", { name: "Close search" }).elements()).toHaveLength(0);
+  expect(layout()).toEqual(closed);
   const clear = strip.getByRole("button", { name: "Clear search" });
   expect(clear.elements()).toHaveLength(1);
   await clear.click();
   await expect.element(search).toHaveValue("");
   await expect.element(search).toHaveFocus();
-  await userEvent.keyboard("{Escape}");
-  await expect.element(strip.getByRole("button", { name: "Link types: Files 1" })).toBeVisible();
+  expect(layout()).toEqual(closed);
 
   const before = marks.mock.calls.length;
   await strip.getByRole("button", { name: "Links actions" }).click();
@@ -480,6 +497,64 @@ it("finds a delegated role and the model used in each run after the thread switc
   await expect.element(panel.getByRole("button", { name: "Activity actions" })).toBeVisible();
   await expect.element(panel.getByRole("button", { name: "Search runs" })).toBeVisible();
   const strip = panel.getByRole("group", { name: "Activity controls" });
+  // At the narrowest width the summary leaves no room for a field, so the magnifier opens one over it.
+  await act(() => useToolSidebarStore.getState().dispatch({ type: "resize", width: 280 }));
+  await vi.waitFor(() => expect(search.query()).toBeNull());
+  const lens = strip.getByRole("button", { name: "Search runs" }).element();
+  const summary = strip.getByText(/^Wall/).element();
+  const layout = () =>
+    [lens, summary, strip.element()]
+      .map((node) => node.getBoundingClientRect().toJSON())
+      .concat(chart.element().getBoundingClientRect().top);
+  let settled = "";
+  await vi.waitFor(() => {
+    const now = JSON.stringify(layout());
+    const same = now === settled;
+    settled = now;
+    expect(same).toBe(true);
+  });
+  const closed = layout();
+  await userEvent.click(lens);
+  await expect.element(search).toHaveFocus();
+  expect(lens).toHaveAttribute("aria-expanded", "true");
+  await expect.element(lens).toHaveAccessibleName("Close search");
+  expect(layout()).toEqual(closed);
+  const overlay = document.getElementById(lens.getAttribute("aria-controls")!)!;
+  const bounds = overlay.getBoundingClientRect();
+  const lensBounds = lens.getBoundingClientRect();
+  const stripStart = strip.element().getBoundingClientRect().left + 8;
+  expect(bounds.right).toBeCloseTo(lensBounds.right, 0);
+  expect(bounds.left).toBeCloseTo(Math.max(stripStart, lensBounds.right - 240), 0);
+  expect(bounds.left).toBeLessThan(summary.getBoundingClientRect().right);
+  expect(bounds.bottom).toBeLessThanOrEqual(chart.element().getBoundingClientRect().top);
+
+  // Escape and a press elsewhere close the overlay but keep the query, which the magnifier shows.
+  await userEvent.keyboard("second");
+  await expect.element(first).not.toBeInTheDocument();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(search).not.toBeInTheDocument();
+  await expect.element(lens).toHaveFocus();
+  await expect.element(lens).toHaveAccessibleName("Search runs: “second”");
+  expect(lens).toHaveAttribute("aria-expanded", "false");
+  expect(useToolSidebarStore.getState().open).toBe(true);
+  await expect.element(first).not.toBeInTheDocument();
+  expect(layout()).toEqual(closed);
+  await userEvent.keyboard("{Enter}");
+  await expect.element(search).toHaveValue("second");
+  await expect.element(search).toHaveFocus();
+  const chartBounds = chart.element().getBoundingClientRect();
+  await userEvent.click(chart, { position: { x: 16, y: chartBounds.height - 2 } });
+  await expect.element(search).not.toBeInTheDocument();
+  await expect.element(lens).toHaveAccessibleName("Search runs: “second”");
+  await userEvent.click(lens);
+  await strip.getByRole("button", { name: "Clear search" }).click();
+  await expect.element(search).toHaveFocus();
+  await expect.element(first).toBeVisible();
+  await userEvent.click(lens);
+  await expect.element(lens).toHaveAccessibleName("Search runs");
+  await expect.element(lens).toHaveFocus();
+  expect(layout()).toEqual(closed);
+
   expect(chart.element().scrollWidth).toBeLessThanOrEqual(strip.element().clientWidth);
   const run = chart.getByRole("link", { name: child.title }).first().element();
   expect(getComputedStyle(run).whiteSpace).toBe("nowrap");

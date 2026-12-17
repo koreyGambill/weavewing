@@ -1310,7 +1310,7 @@ it("searches and sorts a thread's artifacts in Library, naming a way out of an e
   );
   await expect.element(panel.getByText("3 artifacts")).toBeVisible();
 
-  // A side panel this narrow tucks the search field behind its button.
+  // The magnifier opens the search field, or focuses it where the strip has room for it.
   await userEvent.click(panel.getByRole("button", { name: "Search artifacts" }));
   const search = panel.getByRole("searchbox", { name: "Search artifacts" });
   await userEvent.fill(search, "roll");
@@ -3374,7 +3374,6 @@ it("queries retained history for flagged and unacknowledged posts and shows an e
   await expect.element(older).not.toBeInTheDocument();
   await search.clear();
   await expect.element(older).toBeInTheDocument();
-  await userEvent.keyboard("{Escape}");
   await filter("Unacknowledged");
   await expect.element(screen.getByText("Loading posts…")).toBeVisible();
   expect(older.query()).toBeNull();
