@@ -178,7 +178,7 @@ export function usePairingEndpoints(server: ReachServer): ReadonlyArray<Advertis
   const networkEndpoints =
     network.data?.serverExposureState.mode === "network-accessible"
       ? endpoints.filter((endpoint) => !isTailscaleHttpsEndpoint(endpoint))
-      : [];
+      : endpoints.filter((endpoint) => endpoint.reachability === "loopback");
   return tailscaleHttps ? [...networkEndpoints, tailscaleHttps] : networkEndpoints;
 }
 
@@ -215,7 +215,9 @@ function WaitingLinks({ server }: { readonly server: ReachServer }) {
   return (
     <div className="-mx-3 rounded-lg border border-border/60 sm:-mx-4">
       <PairingClientsList
-        tailcatAddress={server.environment.serverConfig?.tailcat?.address}
+        environmentId={server.input.environmentId}
+        tailcatEnabled={server.environment.serverConfig?.settings.tailcatEnabled === true}
+        tailcat={server.environment.serverConfig?.tailcat}
         servedByEnvironment={server.environment.entry.target._tag === "PrimaryConnectionTarget"}
         endpointUrl={null}
         endpoints={endpoints}

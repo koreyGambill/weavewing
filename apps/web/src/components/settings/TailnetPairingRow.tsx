@@ -9,7 +9,6 @@ import { useManagedPolicy } from "~/state/managedPolicy";
 import { isManagedSettingPath } from "@weave/contracts";
 import { SettingsRow } from "./settingsLayout";
 import { searchableSetting } from "./settingsSearch";
-import { APP_BASE_NAME } from "~/branding";
 
 const parseLogins = (value: string) => [
   ...new Set(
@@ -50,8 +49,8 @@ export function TailnetPairingRow({
       {...searchableSetting("tailnet-pairing")}
       description={
         <>
-          Open <code>/tailnet</code> at {environmentLabel}'s Tailscale address on a phone or laptop
-          to pair with all your {APP_BASE_NAME} servers, without copying a code.
+          Open <code>/tailnet</code> at {environmentLabel}'s Tailscale address. Devices with an
+          allowed Tailscale login can pair without copying a code.
         </>
       }
       managed={

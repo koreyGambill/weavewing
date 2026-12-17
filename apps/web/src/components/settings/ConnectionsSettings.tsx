@@ -474,7 +474,7 @@ function ConnectionsSettingsContent({
   const renderNetworkAccessRow = () => (
     <SettingsRow
       {...searchableSetting("network-access")}
-      description="Lets phones and computers on your network or tailnet reach this computer once you pair them. Off: only this computer can connect."
+      description="Lets devices on your local network reach this server over HTTP. Pair them to grant access."
       status={remoteClientsDenial ? <ManagedNotice>{remoteClientsDenial}</ManagedNotice> : null}
       control={renderNetworkAccessToggle()}
       managed={isLocalBackendNetworkAccessible ? undefined : remoteClientsDenial}
@@ -492,7 +492,7 @@ function ConnectionsSettingsContent({
             onToggleExpanded={() => setIsAdvertisedEndpointListExpanded((expanded) => !expanded)}
             fallback={networkAccessWithoutEndpointDescription(desktopServerExposureState)}
           />
-          <p>Over plain HTTP. Use Tailscale or a VPN away from home.</p>
+          <p>Use a trusted network or a VPN for this address.</p>
         </div>
       ) : null}
     </SettingsRow>
@@ -537,7 +537,7 @@ function ConnectionsSettingsContent({
       {accessEnvironmentPicker}
       <SettingsSection
         {...searchableSetting("connections-environment")}
-        title="Remote devices"
+        title="Remote access"
         icon={
           <EnvironmentMachineIcon
             aria-hidden
@@ -594,7 +594,7 @@ function ConnectionsSettingsContent({
         {canReadAccess && canWriteAccess ? (
           <SettingsRow
             title="Sign out everyone else"
-            description="Ends every other device, app and link on this server. Each needs new access to come back."
+            description="Revokes other signed-in sessions on this server. Revoke unused pairing links separately in Connections."
             control={
               <Button
                 size="sm"
@@ -608,14 +608,7 @@ function ConnectionsSettingsContent({
           />
         ) : null}
       </SettingsSection>
-      <PrivacySettings
-        environmentId={accessEnvironmentId}
-        networkAccessible={
-          isLocalBackendNetworkAccessible ||
-          tailscaleHttpsEndpoint?.status === "available" ||
-          accessServerConfig?.tailcat?.state === "running"
-        }
-      />
+      <PrivacySettings environmentId={accessEnvironmentId} />
       <AlertDialog
         open={pendingDesktopServerExposureMode !== null && canManageLocalBackend}
         onOpenChange={(open) => {

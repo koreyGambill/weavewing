@@ -79,6 +79,11 @@ const HOW_CHOICES: Record<Kind, ReadonlyArray<{ value: How; title: string; detai
   computer: [
     { value: "address", title: "Link or address", detail: "Type its address and a code from it." },
     { value: "ssh", title: "SSH", detail: "You can already ssh in. No code needed." },
+    {
+      value: "link",
+      title: "Share access",
+      detail: "Create a pairing link for the other computer.",
+    },
   ],
 };
 
@@ -233,7 +238,7 @@ export function ConnectWizard({
                   </div>
                 ) : null}
               </div>
-            ) : kind === "device" ? (
+            ) : kind === "device" || how === "link" ? (
               <PairDeviceForm servers={servers} model={model} qr={how === "qr"} />
             ) : (
               <ConnectComputerForm
@@ -545,11 +550,16 @@ function PairDeviceFields({
   const servedHere =
     server.environment.entry.target._tag === "PrimaryConnectionTarget" &&
     !isLoopbackHostname(window.location.hostname);
-  const noShareableAddress = !servedHere && !endpoints.some(isQrShareableEndpoint);
+  const tailcat = server.environment.serverConfig?.tailcat;
+  const tailcatEnabled = server.environment.serverConfig?.settings.tailcatEnabled === true;
+  const noShareableAddress =
+    !servedHere &&
+    !endpoints.some(isQrShareableEndpoint) &&
+    !(tailcatEnabled && tailcat?.state === "running" && tailcat.address !== undefined);
   const noAddressNote = noShareableAddress ? (
     <p className="text-xs text-warning-foreground">
-      {server.input.label} has no address another device can reach, so there is no QR code or link
-      to open. The device types the code instead, at an address it can reach.
+      {server.input.label} has no address to share with another device right now. You can enter the
+      pairing code at a reachable address.
     </p>
   ) : null;
   const defaultEndpointKey = useUiStateStore((state) => state.defaultAdvertisedEndpointKey);
@@ -728,7 +738,9 @@ function PairDeviceFields({
         {noAddressNote}
         <div className="-mx-6 border-y border-border/60">
           <PairingClientsList
-            tailcatAddress={server.environment.serverConfig?.tailcat?.address}
+            environmentId={environmentId}
+            tailcatEnabled={tailcatEnabled}
+            tailcat={tailcat}
             servedByEnvironment={server.environment.entry.target._tag === "PrimaryConnectionTarget"}
             endpointUrl={null}
             endpoints={endpoints}
@@ -744,7 +756,7 @@ function PairDeviceFields({
               },
             ]}
             createdPairingCredentials={new Map([[created.id, created.credential]])}
-            sharedPairingLinkId={qr ? created.id : null}
+            sharedPairingLinkId={created.id}
             revokingPairingLinkId={revoking ? created.id : null}
             onRevokePairingLink={(id) => {
               setRevoking(true);

@@ -816,7 +816,7 @@ export const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "auto-load-remote-media",
-    title: "Load remote images automatically",
+    title: "Load remote media automatically",
     to: "/settings/privacy",
     environmentOnly: true,
     searchTerms: ["privacy chat content external images video audio media click consent"],
@@ -1410,7 +1410,7 @@ export const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "what-weavewing-sends",
-    title: "What Weavewing sends",
+    title: "Network requests",
     to: "/settings/privacy",
     searchTerms: ["data providers git github update checks analytics crash reports"],
   },

@@ -142,7 +142,7 @@ export interface ResolvedRemotePairingTarget {
   readonly credential: string;
   readonly httpBaseUrl: string;
   readonly wsBaseUrl: string;
-  /** A fallback route through `tailcat`, when the link offers one. */
+  /** A Tailcat route carried by the link. A loopback host makes it the only route for pairing. */
   readonly tailcatAddress?: string;
 }
 
@@ -162,7 +162,11 @@ export const getPairingTokenFromUrl = (url: URL): string | null => {
   return searchToken.length > 0 ? searchToken : null;
 };
 
-/** The tailcat address a pairing link offers as a fallback route, if any. */
+/** The loopback host tells desktop and iOS onboarding to pair only through Tailcat. */
+export function buildTailcatPairingUrl(credential: string, address: string): string {
+  return setPairingTokenOnUrl(new URL("http://127.0.0.1/pair"), credential, address).toString();
+}
+
 const getPairingTailcatAddressFromUrl = (url: URL): string | null => {
   const address = readHashParams(url).get(PAIRING_TAILCAT_PARAM)?.trim() ?? "";
   return TAILCAT_ADDRESS_PATTERN.test(address) ? address : null;

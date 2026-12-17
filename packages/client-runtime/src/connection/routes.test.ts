@@ -13,6 +13,7 @@ import {
   connectionRouteId,
   connectionRouteKind,
   connectionRouteLabel,
+  tailcatFallbackDescription,
   credentialConnectionId,
   insertRoute,
   entryWithRoutes,
@@ -181,6 +182,8 @@ describe("learned routes", () => {
     })!;
     expect(ids(learnedTailcat)).toEqual(["lan", "ssh", tailcatId]);
     expect(connectionRouteKind(learnedTailcat[2]!)).toBe("tailcat");
+    expect(connectionRouteLabel(learnedTailcat[2]!)).toBe("Tailcat fallback");
+    expect(tailcatFallbackDescription(learnedTailcat[2]!)).toContain("weavewing connect --off");
     expect(credentialConnectionId(tailcatId)).toBe("lan");
     const withTailcat = entryWithRoutes(lanOnly, learnedTailcat);
 

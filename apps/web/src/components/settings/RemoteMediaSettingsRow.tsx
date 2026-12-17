@@ -20,7 +20,7 @@ export function RemoteMediaSettingsRow() {
       className="wrap-anywhere @max-[20rem]/settings-row:[&>div>div>div:first-child]:flex-wrap @max-[20rem]/settings-row:[&_h3]:w-full"
       serverScoped
       settingKeys={["autoLoadRemoteMedia"]}
-      description="Images, video and audio that agents link from other sites load without a click, and those sites see your address and the full link. Off: each one waits for a click."
+      description="When you load an image, video or audio file from another site, that site receives the request and sees your IP address. Turn this on to load media automatically."
       status={policy ? <ManagedNotice>Managed by {policy.organization}.</ManagedNotice> : undefined}
       control={
         <ScopedSwitch

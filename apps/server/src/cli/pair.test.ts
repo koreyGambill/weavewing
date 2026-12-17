@@ -322,17 +322,18 @@ describe("weave pair", () => {
         assert.equal(credentials[0]?.label, "weavewing pair");
         assert.deepEqual(credentials[0]?.scopes, AuthStandardClientScopes);
 
-        // While the server runs tailcat, the link carries its address beside the token.
         const addressPath = NodePath.join(baseDir, "userdata", "tailcat", "address");
         NodeFS.mkdirSync(NodePath.dirname(addressPath), { recursive: true });
         NodeFS.writeFileSync(addressPath, "tcRunningAddress\n");
-        const withTailcat = yield* captureStdout(runCli(["pair", "--base-dir", baseDir]));
+        const withTailcatRunning = yield* captureStdout(runCli(["pair", "--base-dir", baseDir]));
+        assert.include(withTailcatRunning, `Pairing URL: ${origin}/pair#token=`);
+        assert.notInclude(withTailcatRunning, "tcRunningAddress");
+        assert.include(withTailcatRunning, "only reachable from this machine");
+        const explicitTailcat = yield* captureStdout(runCli(["connect", "--base-dir", baseDir]));
         assert.match(
-          withTailcat,
-          /Pairing URL: \S+\/pair#token=[A-Z2-9]+&tailcat=tcRunningAddress\n/,
+          explicitTailcat,
+          /Pairing URL: http:\/\/127\.0\.0\.1\/pair#token=[A-Z2-9]+&tailcat=tcRunningAddress\n/,
         );
-        assert.include(withTailcat, "tailcat address");
-        assert.notInclude(withTailcat, "only reachable from this machine");
       }),
     ).pipe(
       Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),

@@ -199,12 +199,15 @@ The choice is saved, so the server starts tailcat again after a restart, and a
 running server picks it up without one. `weavewing status` shows whether
 tailcat is on and running, and `weavewing connect --off` turns it off. In the
 desktop or web app, use **Tailcat** in **Settings → Privacy**; the row shows
-whether tailcat is running. The host does not need **Allow remote devices**.
+whether tailcat is running. When you create a pairing link or QR code, choose
+**Tailcat (any network)** under **Reach this machine via**. Only that choice and
+`weavewing connect` share the tailcat address. You can keep **Allow remote
+devices** off on the host.
 
-A desktop or iPhone app that pairs with a tailcat link connects through
-tailcat when it cannot reach the link's address. One already paired over
-another route learns the tailcat route the next time it connects, and uses it
-when the other routes fail. The address stays the same across restarts. On an
+The desktop and iOS apps pair through tailcat when you give them a Tailcat
+link. An app already paired over another route learns the tailcat route
+the next time it connects and can use it when other routes fail. Connection
+details show it as **Tailcat fallback**. The address stays the same across restarts. On an
 iPhone, a tailcat connection survives a quick switch to another app; once iOS
 suspends Weavewing, it closes, and the app reconnects when you return to it.
 

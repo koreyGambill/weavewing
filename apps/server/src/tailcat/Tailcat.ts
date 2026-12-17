@@ -86,7 +86,7 @@ const isMissingBinary = (cause: unknown) =>
 export interface TailcatPaths {
   /** The server's saved tailcat key, so its address stays the same across restarts. */
   readonly keyPath: string;
-  /** The running address, readable by `weavewing pair`, present only while tailcat runs. */
+  /** The running address, readable by `weavewing connect`, present only while tailcat runs. */
   readonly addressPath: string;
   /** The key generation whose key the server last made, so a CLI can see a rotation finish. */
   readonly rotationPath: string;
@@ -129,7 +129,7 @@ const applyKeyGeneration = Effect.fn("Tailcat.applyKeyGeneration")(function* (
   yield* fs.writeFileString(paths.rotationPath, `${generation}\n`);
 });
 
-/** The address `weavewing pair` puts in a pairing link, while this home's server runs tailcat. */
+/** The address `weavewing connect` puts in a pairing link, while this home's server runs tailcat. */
 export const readRunningTailcatAddress = Effect.fn("Tailcat.readRunningTailcatAddress")(function* (
   stateDir: string,
 ) {

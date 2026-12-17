@@ -24,6 +24,7 @@ import {
   connectionRoutes,
   isLearned,
   pendingRouteOrder,
+  tailcatFallbackDescription,
 } from "@weave/client-runtime/connection";
 import { GripVerticalIcon, PlusIcon, XIcon } from "lucide-react";
 import { useState } from "react";
@@ -140,6 +141,7 @@ function SortableRouteRow({
 }) {
   const id = connectionRouteId(route.target);
   const label = connectionRouteLabel(route);
+  const fallbackDescription = tailcatFallbackDescription(route);
   const address = connectionRouteAddress(route);
   const {
     attributes,
@@ -169,6 +171,9 @@ function SortableRouteRow({
             </span>
           ) : null}
         </p>
+        {fallbackDescription ? (
+          <p className="text-2xs text-muted-foreground">{fallbackDescription}</p>
+        ) : null}
         {address !== null ? (
           <p className="truncate text-2xs text-muted-foreground">
             {address}

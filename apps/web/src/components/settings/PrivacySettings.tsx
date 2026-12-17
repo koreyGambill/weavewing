@@ -1,7 +1,5 @@
 import { Link } from "@tanstack/react-router";
 import { AuthSettingsWriteScope, isManagedSettingPath, type EnvironmentId } from "@weave/contracts";
-import { InfoIcon } from "lucide-react";
-import type { ReactNode } from "react";
 
 import { useEnvironment } from "~/state/environments";
 import { useUpdateEnvironmentSettings } from "~/hooks/useSettings";
@@ -18,28 +16,10 @@ import { searchableSetting } from "./settingsSearch";
 export function PrivacyDeviceRows() {
   return (
     <>
-      <SettingsRow title="Before you pair the Weavewing app">
-        <div className="mb-3 flex gap-2 text-xs leading-relaxed text-muted-foreground">
-          <InfoIcon aria-hidden className="mt-0.5 size-3.5 shrink-0" />
-          <ul className="min-w-0 list-disc space-y-2 pl-4">
-            <li>
-              The app is made by Weave, not Weavewing, and sends crash reports to Weave by default.
-              Turn them off in the app before you pair: Settings → About → Diagnostics.
-            </li>
-            <li>
-              It loads images in threads automatically, so a link an agent writes is fetched by your
-              phone.
-            </li>
-            <li>
-              Weavewing serves plain HTTP, so connect over Tailscale or a VPN, not an open network.
-            </li>
-          </ul>
-        </div>
-      </SettingsRow>
       <MobileAppSettingsRow />
       <SettingsRow
         title="Pair a device"
-        description="Create a one-time pairing link or QR code."
+        description="Create a one-time link or QR code to grant a device access."
         control={
           <Button
             variant="outline"
@@ -54,15 +34,7 @@ export function PrivacyDeviceRows() {
   );
 }
 
-export function PrivacySettings({
-  environmentId,
-  networkAccessible,
-  children,
-}: {
-  environmentId: EnvironmentId;
-  networkAccessible: boolean;
-  children?: ReactNode;
-}) {
+export function PrivacySettings({ environmentId }: { environmentId: EnvironmentId }) {
   const environment = useEnvironment(environmentId);
   const policy = useManagedPolicy(environmentId);
   const updateSettings = useUpdateEnvironmentSettings(environmentId);
@@ -71,19 +43,24 @@ export function PrivacySettings({
   const managedUpdates = isManagedSettingPath(policy, "enableProviderUpdateChecks")
     ? `Managed by ${policy?.organization}.`
     : undefined;
-  const remote =
-    networkAccessible || environment?.serverConfig?.settings.tailnetConnect.enabled === true;
-  const remoteMedia = environment?.serverConfig?.settings.autoLoadRemoteMedia === true;
   return (
     <>
-      {children}
       <SettingsSection id="chat-content" title="Chat content">
+        <SettingsRow
+          title="Your providers"
+          description="The provider you select for a thread can receive its prompts, attachments and tool results."
+          control={
+            <Button variant="outline" size="sm" render={<Link to="/settings/providers" />}>
+              Providers
+            </Button>
+          }
+        />
         <RemoteMediaSettingsRow />
       </SettingsSection>
-      <SettingsSection title="Updates">
+      <SettingsSection {...searchableSetting("what-weavewing-sends")}>
         <SettingsRow
           {...searchableSetting("provider-update-checks")}
-          description="Checks GitHub, npm and provider sites with your IP and versions. Off: use Providers → Refresh provider status or desktop About → Check for Updates. Channel: desktop About → Update track."
+          description="The server checks providers for new versions and fetches model catalogs. The desktop app checks its release feed. You can also check manually from Providers or desktop About."
           managed={managedUpdates}
           status={managedUpdates ? <ManagedNotice>{managedUpdates}</ManagedNotice> : null}
           control={
@@ -97,20 +74,9 @@ export function PrivacySettings({
             />
           }
         />
-      </SettingsSection>
-      <SettingsSection {...searchableSetting("what-weavewing-sends")}>
-        <SettingsRow
-          title="Your providers"
-          description="Your thread’s provider receives prompts, files and tool output. Provider CLIs can report limits automatically. Usage access controls local history and extra sign-in checks."
-          control={
-            <Button variant="outline" size="sm" render={<Link to="/settings/providers" />}>
-              Providers
-            </Button>
-          }
-        />
         <SettingsRow
           title="Git and GitHub"
-          description="Git fetches each open project's remote every 30 seconds, and gh looks up pull requests once you sign it in."
+          description="Git contacts configured remotes for fetches and pushes. Pull request lookups use the GitHub CLI."
           control={
             <Button variant="outline" size="sm" render={<Link to="/settings/source-control" />}>
               Source control
@@ -118,40 +84,23 @@ export function PrivacySettings({
           }
         />
         <SettingsRow
-          title="Update checks"
-          description={`Automatic update checks: ${automaticUpdates ? "On" : "Off"}. Version and model catalog checks contact GitHub, npm or vendor sites with your IP address and version numbers. Manual checks contact them when you ask.`}
+          title="Diagnostics exports"
+          description="If you configure OpenTelemetry export, diagnostics go to the endpoints you set."
           control={
-            <div className="flex flex-wrap gap-2">
-              <Button
-                variant="outline"
-                size="sm"
-                render={
-                  <Link
-                    to="/settings/privacy"
-                    search={{ machine: environmentId }}
-                    hash="provider-update-checks"
-                  />
-                }
-              >
-                Update checks
-              </Button>
-              <Button variant="outline" size="sm" render={<Link to="/settings/about" />}>
-                About
-              </Button>
-            </div>
+            <Button
+              variant="outline"
+              size="sm"
+              render={
+                <Link
+                  to="/settings/diagnostics"
+                  search={{ machine: environmentId }}
+                  hash="telemetry-export"
+                />
+              }
+            >
+              Diagnostics
+            </Button>
           }
-        />
-        <SettingsRow
-          title="Only when you act"
-          description="Opening a link, signing in, installing a provider, theme search, dictation models and the browser panel contact those sites when you use them. So do your agents' own web tools."
-        />
-        <SettingsRow
-          title="Never"
-          description="No analytics, no crash reports, no favicon lookups."
-        />
-        <SettingsRow
-          title="Off unless you turn it on"
-          description={`Remote devices: ${remote ? "On" : "Off"}. Remote images: ${remoteMedia ? "On" : "Off"}.`}
         />
       </SettingsSection>
     </>

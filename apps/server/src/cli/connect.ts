@@ -114,7 +114,7 @@ const explainNotRunning = Effect.fn("connect.explainNotRunning")(function* () {
   const found = binary !== "tailcat" || (yield* resolveCommandPath(binary)) !== null;
   yield* Console.log(
     found
-      ? "Tailcat is on, but the server has not reported its address yet. Run `weavewing pair` in a moment, or `weavewing status` to check."
+      ? "Tailcat is on, but the server has not reported its address yet. Run `weavewing connect` in a moment, or `weavewing status` to check."
       : `Tailcat is on, but this build has no tailcat and none is on PATH. ${TAILCAT_INSTALL_HINT}`,
   );
 });
@@ -202,6 +202,7 @@ export const connectCommand = Command.make("connect", {
         scopes: AuthStandardClientScopes,
         ttl: Option.none(),
         label: Option.none(),
+        tailcatAddress: address.value,
         tailscale: false,
         tailscaleServePort: DEFAULT_TAILSCALE_SERVE_PORT,
       });

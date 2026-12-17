@@ -1,15 +1,10 @@
 import { buildHostedPairingUrl } from "../../hostedPairing";
 import { setPairingTokenOnUrl } from "@weave/shared/remote";
 
-/** With a tailcat address, a desktop or iOS app that cannot reach `endpointUrl` pairs through tailcat. */
-export function resolveDesktopPairingUrl(
-  endpointUrl: string,
-  credential: string,
-  tailcatAddress?: string,
-): string {
+export function resolveDesktopPairingUrl(endpointUrl: string, credential: string): string {
   const url = new URL(endpointUrl);
   url.pathname = "/pair";
-  return setPairingTokenOnUrl(url, credential, tailcatAddress).toString();
+  return setPairingTokenOnUrl(url, credential).toString();
 }
 
 export function resolveHostedPairingUrl(endpointUrl: string, credential: string): string | null {

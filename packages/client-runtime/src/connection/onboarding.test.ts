@@ -1,3 +1,4 @@
+import { buildTailcatPairingUrl } from "@weave/shared/remote";
 import {
   AuthStandardClientScopes,
   EnvironmentId,
@@ -255,7 +256,7 @@ describe("connection onboarding", () => {
       const calls: Array<{ readonly url: string; readonly init: RequestInit }> = [];
       const forwards: Array<string> = [];
       const registration = yield* preparePairingRegistration({
-        pairingUrl: "http://127.0.0.1:3773/pair#token=pairing-token&tailcat=tcHostAddress",
+        pairingUrl: buildTailcatPairingUrl("pairing-token", "tcHostAddress"),
       }).pipe(Effect.provide(layerPairingOnboarding(undefined, calls, forwards)));
 
       expect(registration).toMatchObject({

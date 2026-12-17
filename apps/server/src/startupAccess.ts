@@ -164,14 +164,10 @@ const resolveListeningPort = (address: unknown, fallbackPort: number): number =>
   return fallbackPort;
 };
 
-export const buildPairingUrl = (
-  connectionString: string,
-  token: string,
-  tailcatAddress?: string,
-): string => {
+export const buildPairingUrl = (connectionString: string, token: string): string => {
   const url = new URL(connectionString);
   url.pathname = "/pair";
-  return setPairingTokenOnUrl(url, token, tailcatAddress).toString();
+  return setPairingTokenOnUrl(url, token).toString();
 };
 
 export const renderTerminalQrCode = (value: string, margin = 2): string => {

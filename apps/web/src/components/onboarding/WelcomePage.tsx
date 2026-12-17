@@ -44,7 +44,6 @@ import { useEnvironmentQuery } from "../../state/query";
 import { applyWslEnableSelection } from "../settings/ConnectionsSettings.logic";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { usePersistEnvironmentProviderInstanceMutation } from "../../hooks/useSettings";
-import { PRIVACY_POLICY_URL } from "../../legalLinks";
 import { workspaceAreaProps } from "../../lib/workspaceFocus";
 import { completeOnboarding } from "../../onboarding/firstRun";
 import {
@@ -485,15 +484,14 @@ function TelemetryNotice({ environmentId }: { readonly environmentId: Environmen
   const telemetryOff = managedTelemetryOffMessage(useManagedPolicy(environmentId));
   return (
     <p className="mt-auto pt-12 text-2xs leading-relaxed text-muted-foreground/70">
-      {telemetryOff ?? "Weavewing sends no usage data."} See the{" "}
-      <a
+      {telemetryOff ?? "Weavewing sends no product analytics."} See{" "}
+      <Link
         className="underline decoration-current/40 underline-offset-2 hover:text-muted-foreground"
-        href={PRIVACY_POLICY_URL}
-        target="_blank"
-        rel="noreferrer noopener"
+        to="/settings/privacy"
+        search={{ machine: environmentId }}
       >
-        privacy policy
-      </a>
+        Privacy settings
+      </Link>
       .
     </p>
   );
@@ -1170,16 +1168,11 @@ function PhoneStep({ step, children }: { readonly step: number; readonly childre
   );
 }
 
-// Weavewing: explain the phone's privacy choices before pairing.
 function PhoneConnectLink({ environmentId }: { readonly environmentId: EnvironmentId }) {
   return (
     <>
       <p className="text-sm text-foreground">
         Open Settings → Privacy to choose how your phone connects, then pair it.
-      </p>
-      <p className="text-xs text-muted-foreground">
-        The Weavewing app sends crash reports to Weave by default. Turn them off before pairing:
-        Settings → About → Diagnostics.
       </p>
       <Button
         variant="outline"

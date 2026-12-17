@@ -1,16 +1,18 @@
+import { Link } from "@tanstack/react-router";
 import { QrCodeIcon } from "lucide-react";
 import { type ReactNode, memo, useId, useState } from "react";
 import {
   managedCapabilityDenial,
   type AuthEnvironmentScope,
   type AdvertisedEndpoint,
+  type EnvironmentId,
+  type ServerTailcatStatus,
 } from "@weave/contracts";
 
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { cn } from "../../lib/utils";
 import { formatExpiresInLabel } from "../../timestampFormat";
 import { resolveDesktopPairingUrl, resolveHostedPairingUrl } from "./pairingUrls";
-import { isQrShareablePairingEndpoint, selectQrEndpointOption } from "./ConnectionsSettings.logic";
 import { useNowSecond } from "../../hooks/useNowSecond";
 import {
   Dialog,
@@ -41,7 +43,8 @@ import {
   resolveAdvertisedEndpointPairingUrl,
   resolveCurrentOriginPairingUrl,
   isHostedAppPairingUrl,
-  endpointShareHint,
+  pairingEndpointOptions,
+  selectQrEndpointOption,
 } from "./ConnectionsSettings.logic";
 
 function AccessScopeSummary({
@@ -107,8 +110,9 @@ type PairingLinkListRowProps = {
   revokingPairingLinkId: string | null;
   onRevoke: (id: string) => void;
   canRevoke: boolean;
-  /** The environment's running tailcat address, which its desktop pairing links carry. */
-  tailcatAddress: string | undefined;
+  environmentId: EnvironmentId;
+  tailcatEnabled: boolean;
+  tailcat: ServerTailcatStatus | undefined;
 };
 
 /** A pairing grant's remaining lifetime, with its exact expiry on hover. */
@@ -138,7 +142,9 @@ const PairingLinkListRow = memo(function PairingLinkListRow({
   revokingPairingLinkId,
   onRevoke,
   canRevoke,
-  tailcatAddress,
+  environmentId,
+  tailcatEnabled,
+  tailcat,
 }: PairingLinkListRowProps) {
   const nowMs = useNowSecond();
   const expiresAtMs = new Date(pairingLink.expiresAt).getTime();
@@ -155,39 +161,17 @@ const PairingLinkListRow = memo(function PairingLinkListRow({
   const endpointPairingUrl = (() => {
     const endpoint = selectPairingEndpoint(endpoints, defaultEndpointKey);
     return endpoint && credential
-      ? resolveAdvertisedEndpointPairingUrl(endpoint, credential, tailcatAddress)
+      ? resolveAdvertisedEndpointPairingUrl(endpoint, credential)
       : null;
   })();
-  const endpointCopyOptions = (() => {
-    const options: Array<{
-      readonly id: string;
-      readonly preferenceKey: string;
-      readonly label: string;
-      readonly url: string;
-      readonly detail: string;
-      readonly qrShareable: boolean;
-    }> = [];
-    if (!credential) return options;
-    for (const endpoint of endpoints) {
-      if (endpoint.status === "unavailable") {
-        continue;
-      }
-      const url = resolveAdvertisedEndpointPairingUrl(endpoint, credential, tailcatAddress);
-      options.push({
-        id: endpoint.id,
-        preferenceKey: endpointDefaultPreferenceKey(endpoint),
-        label: endpoint.label,
-        url,
-        detail: endpointShareHint(endpoint, url),
-        qrShareable: isQrShareablePairingEndpoint(endpoint, tailcatAddress),
-      });
-    }
-    return options;
-  })();
+  const pairingOptions = credential
+    ? pairingEndpointOptions(endpoints, credential, tailcatEnabled, tailcat)
+    : null;
+  const endpointCopyOptions = pairingOptions?.direct ?? [];
   const shareablePairingUrl =
     endpointPairingUrl ??
     (credential && endpointUrl != null && endpointUrl !== ""
-      ? (hostedPairingUrl ?? resolveDesktopPairingUrl(endpointUrl, credential, tailcatAddress))
+      ? (hostedPairingUrl ?? resolveDesktopPairingUrl(endpointUrl, credential))
       : !servedByEnvironment || isLoopbackHostname(window.location.hostname)
         ? null
         : currentOriginPairingUrl);
@@ -239,11 +223,10 @@ const PairingLinkListRow = memo(function PairingLinkListRow({
   };
 
   const primaryLabel = pairingLink.label ?? "Pairing link";
-  const selectedQrOption = selectQrEndpointOption(
-    endpointCopyOptions,
-    qrEndpointId,
-    defaultEndpointKey,
-  );
+  const selectedQrOption =
+    qrEndpointId === pairingOptions?.relay.id && pairingOptions.relay.url !== null
+      ? pairingOptions.relay
+      : selectQrEndpointOption(endpointCopyOptions, qrEndpointId, defaultEndpointKey);
   const qrPairingUrl = selectedQrOption?.url ?? shareablePairingUrl;
   const canRenderQrForSelection = selectedQrOption?.qrShareable ?? true;
   if (expiresAtMs <= nowMs) {
@@ -270,14 +253,16 @@ const PairingLinkListRow = memo(function PairingLinkListRow({
             <p className="text-2xs text-muted-foreground/70">
               Create a new link to share from this client.
             </p>
-          ) : shareablePairingUrl === null ? (
+          ) : shareablePairingUrl === null &&
+            pairingOptions?.relay.url == null &&
+            !isQrPanelOpen ? (
             <p className="text-2xs text-muted-foreground/70">
               Copy the token and pair from another client using this backend&apos;s reachable host.
             </p>
           ) : null}
         </div>
         <div className="flex w-full shrink-0 items-center gap-2 sm:w-auto sm:justify-end">
-          {shareablePairingUrl && canCopyToClipboard ? (
+          {credential ? (
             <Button
               size="xs"
               variant="outline"
@@ -296,7 +281,7 @@ const PairingLinkListRow = memo(function PairingLinkListRow({
               if (!open) setFailedCopyValue(null);
             }}
           >
-            {!credential ? null : canCopyToClipboard ? (
+            {!credential || isQrPanelOpen ? null : canCopyToClipboard ? (
               shareablePairingUrl ? null : (
                 <Button size="xs" variant="outline" onClick={handleCopyCode}>
                   Copy code
@@ -366,76 +351,105 @@ const PairingLinkListRow = memo(function PairingLinkListRow({
           </Button>
         </div>
       </div>
-      {isQrPanelOpen && qrPairingUrl !== null ? (
+      {isQrPanelOpen && pairingOptions !== null ? (
         <div
           id={qrPanelId}
           className="mt-3 flex flex-col gap-4 border-t border-border/50 pt-3 sm:flex-row sm:items-start sm:justify-between"
         >
           <div className="min-w-0 flex-1 space-y-3">
-            {endpointCopyOptions.length > 1 ? (
-              <div
-                className="space-y-1.5"
-                role="radiogroup"
-                aria-label="Endpoint the pairing QR code and URL use"
-              >
-                <p className="text-2xs text-muted-foreground/70">Reach this machine via</p>
-                {endpointCopyOptions.map((option) => {
-                  const isSelected = option.id === selectedQrOption?.id;
-                  return (
-                    <button
-                      key={option.id}
-                      type="button"
-                      role="radio"
-                      aria-checked={isSelected}
+            <div className="space-y-1.5" role="radiogroup" aria-label="Reach this machine via">
+              <p className="text-2xs text-muted-foreground/70">Reach this machine via</p>
+              {[...endpointCopyOptions, pairingOptions.relay].map((option) => {
+                const isSelected = option.id === selectedQrOption?.id;
+                return (
+                  <button
+                    key={option.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={isSelected}
+                    disabled={option.url === null}
+                    className={cn(
+                      "flex w-full flex-wrap items-baseline gap-x-2 rounded-lg border px-2.5 py-1.5 text-left outline-none disabled:opacity-60 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                      isSelected
+                        ? "border-foreground/60 bg-muted/30"
+                        : "border-border/50 enabled:hover:bg-muted/20",
+                    )}
+                    onClick={() => setQrEndpointId(option.id)}
+                  >
+                    <span
                       className={cn(
-                        "flex w-full items-baseline gap-2 rounded-lg border px-2.5 py-1.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-                        isSelected
-                          ? "border-foreground/60 bg-muted/30"
-                          : "border-border/50 hover:bg-muted/20",
+                        "text-xs font-medium",
+                        isSelected ? "text-foreground" : "text-muted-foreground",
                       )}
-                      onClick={() => setQrEndpointId(option.id)}
                     >
-                      <span
-                        className={cn(
-                          "text-xs font-medium",
-                          isSelected ? "text-foreground" : "text-muted-foreground",
-                        )}
-                      >
-                        {option.label}
-                      </span>
-                      <span className="min-w-0 truncate text-2xs text-muted-foreground/70">
-                        {option.detail}
-                      </span>
-                    </button>
-                  );
-                })}
+                      {option.label}
+                    </span>
+                    <span className="min-w-0 text-2xs text-muted-foreground/70">
+                      {option.detail}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+            {!tailcatEnabled ? (
+              <p className="text-xs text-muted-foreground">
+                Manage Tailcat in{" "}
+                <Link
+                  to="/settings/privacy"
+                  search={{ machine: environmentId }}
+                  hash="tailcat"
+                  className="underline underline-offset-2"
+                >
+                  Settings → Privacy → Tailcat
+                </Link>
+                .
+              </p>
+            ) : null}
+            {qrPairingUrl !== null ? (
+              <div className="flex items-center gap-2 rounded-lg border border-border/60 bg-muted/30 px-2.5 py-1.5">
+                <Tooltip>
+                  <TooltipTrigger
+                    render={
+                      <code className="min-w-0 flex-1 truncate font-mono text-2xs text-muted-foreground">
+                        {qrPairingUrl}
+                      </code>
+                    }
+                  />
+                  <TooltipPopup side="top">{qrPairingUrl}</TooltipPopup>
+                </Tooltip>
+                <Button
+                  size="xs"
+                  variant="ghost"
+                  className="shrink-0"
+                  onClick={() => {
+                    if (canCopyToClipboard) {
+                      copyPairingValue(qrPairingUrl, copyKindForUrl(qrPairingUrl));
+                    } else {
+                      setFailedCopyValue(qrPairingUrl);
+                      setIsRevealDialogOpen(true);
+                    }
+                  }}
+                >
+                  {canCopyToClipboard ? "Copy link" : "Show link"}
+                </Button>
               </div>
             ) : null}
-            <div className="flex items-center gap-2 rounded-lg border border-border/60 bg-muted/30 px-2.5 py-1.5">
-              <Tooltip>
-                <TooltipTrigger
-                  render={
-                    <code className="min-w-0 flex-1 truncate font-mono text-2xs text-muted-foreground">
-                      {qrPairingUrl}
-                    </code>
-                  }
-                />
-                <TooltipPopup side="top">{qrPairingUrl}</TooltipPopup>
-              </Tooltip>
-              <Button
-                size="xs"
-                variant="ghost"
-                className="shrink-0"
-                onClick={() => copyPairingValue(qrPairingUrl, copyKindForUrl(qrPairingUrl))}
-              >
-                Copy link
-              </Button>
-            </div>
-            <Button size="xs" variant="ghost" onClick={handleCopyCode}>
-              Copy code only
+            <Button
+              size="xs"
+              variant="ghost"
+              onClick={() => {
+                if (canCopyToClipboard) {
+                  handleCopyCode();
+                } else {
+                  setFailedCopyValue(credential ?? null);
+                  setIsRevealDialogOpen(true);
+                }
+              }}
+            >
+              {canCopyToClipboard ? "Copy code only" : "Show code only"}
             </Button>
           </div>
-          {canRenderQrForSelection ? (
+          {qrPairingUrl === null ? null : canRenderQrForSelection ? (
             <div className="w-fit shrink-0 self-center rounded-xl bg-white p-3 sm:self-start">
               <QRCodeSvg
                 value={qrPairingUrl}
@@ -448,8 +462,7 @@ const PairingLinkListRow = memo(function PairingLinkListRow({
           ) : (
             <div className="flex size-[192px] shrink-0 items-center justify-center self-center rounded-xl border border-border/50 p-4 sm:self-start">
               <p className="text-center text-2xs text-muted-foreground/70">
-                No QR for this endpoint. Another device scanning a loopback link would dial itself;
-                copy the URL for use on this machine instead.
+                Copy this link to pair on this machine.
               </p>
             </div>
           )}
@@ -470,7 +483,9 @@ type PairingClientsListProps = {
   revokingPairingLinkId: string | null;
   onRevokePairingLink: (id: string) => void;
   canRevoke: boolean;
-  tailcatAddress?: string | undefined;
+  environmentId: EnvironmentId;
+  tailcatEnabled: boolean;
+  tailcat: ServerTailcatStatus | undefined;
 };
 
 /** Pairing links handed out and not used yet, each with its QR code and copy actions. */
@@ -485,7 +500,9 @@ export const PairingClientsList = memo(function PairingClientsList({
   revokingPairingLinkId,
   onRevokePairingLink,
   canRevoke,
-  tailcatAddress,
+  environmentId,
+  tailcatEnabled,
+  tailcat,
 }: PairingClientsListProps) {
   return (
     <>
@@ -502,7 +519,9 @@ export const PairingClientsList = memo(function PairingClientsList({
           revokingPairingLinkId={revokingPairingLinkId}
           onRevoke={onRevokePairingLink}
           canRevoke={canRevoke}
-          tailcatAddress={tailcatAddress}
+          environmentId={environmentId}
+          tailcatEnabled={tailcatEnabled}
+          tailcat={tailcat}
         />
       ))}
     </>

@@ -78,9 +78,9 @@ build a pinned tailcat from source and bundle it; only a development run falls
 back to `tailcat` on PATH.
 
 The address is a bearer secret. It reaches clients only through config sent to
-sessions with `access:write` and the fragment of a pairing link, and it is never
-logged; tailcat's own output repeats it, so the server never reads tailcat's
-stderr. The key lives in the server's state directory with a region fixed at
+sessions with `access:write` and fragments of links created with **Tailcat
+(any network)** or `weavewing connect`. The server skips tailcat’s stderr
+because it repeats the address. The key lives in the server's state directory with a region fixed at
 creation, so the address, and every saved route to it, survives restarts until
 `weavewing connect --rotate` deletes the key. tailcat serves port 80, so a route
 does not depend on the server's port.
@@ -103,8 +103,9 @@ loopback listener it prints, and the connection then makes the usual descriptor
 check and bearer authorization against that listener. The forward is held by
 the connection's scope, and main also closes every forward when the window
 reloads or closes, whose finalizers never run, and when the app quits. Pairing
-over a link whose host is loopback goes only through tailcat, because that
-loopback address names the host's machine and would reach this one. Clients
+links use a loopback URL with the tailcat address in the fragment. The loopback
+host tells onboarding to open the Tailcat forward first, since dialing
+loopback directly would reach the receiving device. Clients
 that cannot run tailcat, the web app and for now the Android app, report the
 route as unsupported; unlike other unsupported failures, that one does not end
 the route walk, and those clients learn no tailcat routes.

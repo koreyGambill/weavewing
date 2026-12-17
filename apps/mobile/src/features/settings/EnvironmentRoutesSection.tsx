@@ -8,6 +8,7 @@ import {
   connectionRouteId,
   connectionRouteKind,
   connectionRouteLabel,
+  tailcatFallbackDescription,
   connectionRoutes,
   isLearned,
   pendingRouteOrder,
@@ -240,6 +241,7 @@ function RouteRow(props: {
 }) {
   const { route, lifted, offset } = props;
   const label = connectionRouteLabel(route);
+  const fallbackDescription = tailcatFallbackDescription(route);
   const address = connectionRouteAddress(route);
   const style = useAnimatedStyle(() => ({
     transform: [
@@ -280,7 +282,7 @@ function RouteRow(props: {
         accessibilityLabel={[
           label,
           address,
-          isLearned(route) ? "Found automatically" : null,
+          fallbackDescription ?? (isLearned(route) ? "Found automatically" : null),
           props.inUse ? "In use" : null,
           `Route ${props.position} of ${props.count}`,
         ]
@@ -308,6 +310,9 @@ function RouteRow(props: {
               <StatusPill {...connectionTone("connected")} label="In use" size="compact" />
             ) : null}
           </View>
+          {fallbackDescription ? (
+            <Text className="text-sm text-foreground-muted">{fallbackDescription}</Text>
+          ) : null}
           {address !== null ? (
             <Text numberOfLines={1} className="text-sm text-foreground-muted">
               {isLearned(route) ? `${address} · found automatically` : address}

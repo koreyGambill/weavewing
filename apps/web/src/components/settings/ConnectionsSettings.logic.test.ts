@@ -1,4 +1,5 @@
 import { type DesktopWslState, EnvironmentId } from "@weave/contracts";
+import { createAdvertisedEndpoint } from "@weave/shared/advertisedEndpoint";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { presentClientLabel } from "~/connection/clientMetadata";
 import {
@@ -8,6 +9,7 @@ import {
   isServerNetworkAccessible,
   networkAccessWithoutEndpointDescription,
   parseManualDesktopSshTarget,
+  pairingEndpointOptions,
   resolveAccessEnvironmentId,
   resolveTailscaleServeBaseUrl,
   selectQrEndpointOption,
@@ -56,13 +58,59 @@ it.each([
     expect(resolveAdvertisedEndpointPairingUrl(selected!, "test-token")).toBe(
       "http://100.84.12.7:3774/pair#token=test-token",
     );
-    expect(resolveAdvertisedEndpointPairingUrl(selected!, "test-token", "tcAddress")).toBe(
-      "http://100.84.12.7:3774/pair#token=test-token&tailcat=tcAddress",
-    );
     expect(selected?.compatibility.hostedHttpsApp).toBe("mixed-content-blocked");
   }
   expect(serverPairingEndpoints([], desktopLocal)).toEqual([]);
 });
+
+it("shares a Tailcat address only when the explicit Tailcat choice is used", () => {
+  const directEndpoints = serverPairingEndpoints(
+    [
+      { kind: "lan", httpBaseUrl: "http://192.168.1.42:3774/" },
+      { kind: "tailnet", httpBaseUrl: "http://100.84.12.7:3774/" },
+    ],
+    false,
+  );
+  const local = createAdvertisedEndpoint({
+    ...directEndpoints[0]!,
+    id: "desktop-core:loopback:http",
+    label: "This machine",
+    httpBaseUrl: "http://127.0.0.1:3774/",
+    reachability: "loopback",
+  });
+  const { direct, relay } = pairingEndpointOptions(
+    [local, ...directEndpoints],
+    "test-token",
+    true,
+    { state: "running", address: "tcAddress" },
+  );
+  expect(direct.map(({ url }) => url)).toEqual([
+    "http://127.0.0.1:3774/pair#token=test-token",
+    "http://192.168.1.42:3774/pair#token=test-token",
+    "http://100.84.12.7:3774/pair#token=test-token",
+  ]);
+  expect(direct[0]?.qrShareable).toBe(false);
+  expect(relay).toMatchObject({
+    url: "http://127.0.0.1/pair#token=test-token&tailcat=tcAddress",
+    qrShareable: true,
+  });
+});
+
+it.each([
+  { enabled: false, status: { state: "running", address: "tcStale" }, detail: /off/ },
+  { enabled: true, status: { state: "not-installed" }, detail: /missing/ },
+  { enabled: true, status: { state: "failed" }, detail: /retrying/ },
+  { enabled: true, status: { state: "disallowed" }, detail: /organization/ },
+  { enabled: true, status: { state: "starting" }, detail: /Waiting/ },
+] as const)(
+  "disables Tailcat sharing when $status.state and enabled is $enabled",
+  ({ enabled, status, detail }) => {
+    const { relay } = pairingEndpointOptions([], "test-token", enabled, status);
+    expect(relay.url).toBeNull();
+    expect(relay.qrShareable).toBe(false);
+    expect(relay.detail).toMatch(detail);
+  },
+);
 
 it.each([
   {
@@ -342,7 +390,11 @@ it.each([
   { enabled: true, status: undefined, expected: "Starting tailcat…" },
   { enabled: true, status: { state: "not-installed" }, expected: /brew install tailcat/ },
   { enabled: true, status: { state: "failed" }, expected: /Retrying/ },
-  { enabled: true, status: { state: "running", address: "tcA" }, expected: /pairing links/ },
+  {
+    enabled: true,
+    status: { state: "running", address: "tcA" },
+    expected: /Tailcat \(any network\)/,
+  },
 ] as const)("describes tailcat as $expected", ({ enabled, status, expected }) => {
   const described = describeTailcatStatus(enabled, status);
   if (expected === null || typeof expected === "string") expect(described).toBe(expected);

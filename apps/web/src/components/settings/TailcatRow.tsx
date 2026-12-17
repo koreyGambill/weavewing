@@ -36,7 +36,7 @@ export function TailcatRow({
   return (
     <SettingsRow
       {...searchableSetting("tailcat")}
-      description="Lets desktops and iPhones you pair reach this computer from any network through Tailscale's relays, with no tailnet."
+      description="Lets paired desktops, iPhones and iPads reach this computer from any network through Tailscale’s relays. Devices you already paired can use it as a fallback."
       status={managed ? <ManagedNotice>{managed}</ManagedNotice> : null}
       managed={
         !canWrite ? "This connection cannot change access settings." : enabled ? undefined : managed
@@ -44,6 +44,7 @@ export function TailcatRow({
       control={
         <Switch
           checked={enabled}
+          disabled={!canWrite || (!enabled && managed !== undefined)}
           onCheckedChange={(checked) => void change(Boolean(checked))}
           aria-label="Enable tailcat"
         />

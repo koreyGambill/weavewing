@@ -10,7 +10,7 @@ import * as HostProcess from "@weave/shared/HostProcess";
 import { CLI_COMMAND_NAME, CLI_INSTALL_GUIDE_URL } from "@weave/shared/releaseIdentity";
 import { formatHostForUrl, isWildcardHost } from "@weave/shared/hostClassification";
 import { DEFAULT_SIGNAL_EXPORT } from "@weave/shared/observability";
-import { buildPairingAppLink } from "@weave/shared/remote";
+import { buildPairingAppLink, buildTailcatPairingUrl } from "@weave/shared/remote";
 import * as OtelEnvironment from "@weave/shared/otelEnvironment";
 import {
   buildTailscaleHttpsBaseUrl,
@@ -35,7 +35,6 @@ import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as ServerConfig from "../config.ts";
 import * as ManagedLimits from "../policy/managedLimits.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
-import { readRunningTailcatAddress } from "../tailcat/Tailcat.ts";
 import { resolveBaseDir } from "../os-jank.ts";
 import {
   type PersistedServerRuntimeState,
@@ -557,6 +556,7 @@ export const printPairing = Effect.fn("pair.printPairing")(function* (flags: {
   readonly label: Option.Option<string>;
   readonly tailscale: boolean;
   readonly tailscaleServePort: number;
+  readonly tailcatAddress?: string;
 }) {
   const cliLogLevel = yield* GlobalFlag.LogLevel;
   const logLevel = Option.getOrElse(cliLogLevel, () => "Warn" as const);
@@ -581,9 +581,13 @@ export const printPairing = Effect.fn("pair.printPairing")(function* (flags: {
 
   const notes: Array<string> = [];
   const config = yield* makePairServerConfig({ target, logLevel });
-  const tailcatAddress = Option.getOrUndefined(yield* readRunningTailcatAddress(config.stateDir));
   let pairingBaseUrl: string;
-  if (flags.tailscale) {
+  if (flags.tailcatAddress !== undefined) {
+    pairingBaseUrl = "http://127.0.0.1";
+    notes.push(
+      "Desktop and iOS apps pair through Tailcat. Share this link only with devices you trust: its Tailcat address lets the holder reach the server’s port.",
+    );
+  } else if (flags.tailscale) {
     // Serve stays on after this command exits, so refuse before turning it on.
     const policy = yield* ManagedPolicy.ManagedPolicy.pipe(Effect.provide(ManagedPolicy.layer));
     if (!ManagedLimits.allowsTailscaleServe(policy)) {
@@ -597,7 +601,7 @@ export const printPairing = Effect.fn("pair.printPairing")(function* (flags: {
     notes.push(...resolved.notes);
   } else {
     pairingBaseUrl = resolveDirectPairingBaseUrl(target.state, yield* HostProcess.Platform);
-    if (isLoopbackHost(new URL(pairingBaseUrl).hostname) && tailcatAddress === undefined) {
+    if (isLoopbackHost(new URL(pairingBaseUrl).hostname)) {
       notes.push(
         "This URL is only reachable from this machine. To reach it from your other devices, run `weavewing up`, re-run with --tailscale, or run `weavewing connect`.",
       );
@@ -613,18 +617,16 @@ export const printPairing = Effect.fn("pair.printPairing")(function* (flags: {
     }
   }
 
-  if (tailcatAddress !== undefined) {
-    notes.push(
-      "The link also carries this server's tailcat address, so the desktop and iOS apps can reach it from any network. Share it only with devices you trust: the address lets its holder reach the server's port.",
-    );
-  }
   const issued = yield* mintPairingLink({
     config,
     scopes: flags.scopes,
     ttl: flags.ttl,
     label: flags.label,
   });
-  const pairingUrl = buildPairingUrl(pairingBaseUrl, issued.credential, tailcatAddress);
+  const pairingUrl =
+    flags.tailcatAddress === undefined
+      ? buildPairingUrl(pairingBaseUrl, issued.credential)
+      : buildTailcatPairingUrl(issued.credential, flags.tailcatAddress);
 
   yield* Console.log(
     formatPairOutput({

@@ -1,7 +1,11 @@
 import * as DateTime from "effect/DateTime";
 
 import { resolveDesktopPairingUrl, resolveHostedPairingUrl } from "./pairingUrls";
-import { getPairingTokenFromUrl, setPairingTokenOnUrl } from "@weave/shared/remote";
+import {
+  buildTailcatPairingUrl,
+  getPairingTokenFromUrl,
+  setPairingTokenOnUrl,
+} from "@weave/shared/remote";
 import { createAdvertisedEndpoint } from "@weave/shared/advertisedEndpoint";
 import { readHostedPairingRequest } from "../../hostedPairing";
 import {
@@ -116,7 +120,7 @@ export function describeTailcatStatus(
     case "starting":
       return "Starting tailcat…";
     case "running":
-      return "Running. New pairing links include this computer's tailcat address.";
+      return "Running. Choose Tailcat (any network) when you create a pairing link.";
     case "not-installed":
       return "This build has no tailcat and none is on PATH. Install tailcat: brew install tailcat";
     case "failed":
@@ -440,29 +444,56 @@ export function endpointDefaultPreferenceKey(endpoint: AdvertisedEndpoint): stri
 export function resolveAdvertisedEndpointPairingUrl(
   endpoint: AdvertisedEndpoint,
   credential: string,
-  tailcatAddress?: string,
 ): string {
   if (endpoint.compatibility.hostedHttpsApp === "compatible") {
     return (
       resolveHostedPairingUrl(endpoint.httpBaseUrl, credential) ??
-      resolveDesktopPairingUrl(endpoint.httpBaseUrl, credential, tailcatAddress)
+      resolveDesktopPairingUrl(endpoint.httpBaseUrl, credential)
     );
   }
-  return resolveDesktopPairingUrl(endpoint.httpBaseUrl, credential, tailcatAddress);
+  return resolveDesktopPairingUrl(endpoint.httpBaseUrl, credential);
 }
 
-/**
- * Another device scanning a loopback link would dial itself, unless the link carries a tailcat
- * address: the desktop or iOS app then pairs only through tailcat.
- */
-export function isQrShareablePairingEndpoint(
-  endpoint: AdvertisedEndpoint,
-  tailcatAddress: string | undefined,
-): boolean {
-  return (
-    isQrShareableEndpoint(endpoint) ||
-    (tailcatAddress !== undefined && endpoint.status !== "unavailable")
-  );
+/** Builds direct pairing choices and a separate, opt-in Tailcat choice. */
+export function pairingEndpointOptions(
+  endpoints: ReadonlyArray<AdvertisedEndpoint>,
+  credential: string,
+  tailcatEnabled: boolean,
+  tailcat: ServerTailcatStatus | undefined,
+) {
+  const direct = endpoints
+    .filter((endpoint) => endpoint.status !== "unavailable")
+    .map((endpoint) => {
+      const url = resolveAdvertisedEndpointPairingUrl(endpoint, credential);
+      return {
+        id: endpoint.id,
+        preferenceKey: endpointDefaultPreferenceKey(endpoint),
+        label: endpoint.label,
+        url,
+        detail: endpointShareHint(endpoint, url),
+        qrShareable: isQrShareableEndpoint(endpoint),
+      };
+    });
+  const address = tailcatEnabled && tailcat?.state === "running" ? tailcat.address : undefined;
+  const relay = {
+    id: "tailcat",
+    preferenceKey: "tailcat",
+    label: "Tailcat (any network)",
+    url: address === undefined ? null : buildTailcatPairingUrl(credential, address),
+    detail: !tailcatEnabled
+      ? "Tailcat is off."
+      : tailcat?.state === "not-installed"
+        ? "Tailcat is missing on the host."
+        : tailcat?.state === "failed"
+          ? "Tailcat stopped. The host is retrying."
+          : tailcat?.state === "disallowed"
+            ? "Disabled by your organization."
+            : address === undefined
+              ? "Waiting for Tailcat on the host."
+              : "Desktop and iOS apps via Tailscale relays",
+    qrShareable: address !== undefined,
+  };
+  return { direct, relay };
 }
 
 export function resolveCurrentOriginPairingUrl(credential: string): string {
