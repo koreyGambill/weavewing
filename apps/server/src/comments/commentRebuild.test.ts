@@ -24,7 +24,11 @@ import {
   nextRebuildBaseId,
   rebuildCandidates,
 } from "./commentDecisions.ts";
-import { assembleCommentLedger, renderRebuildPrompt } from "./commentPrompts.ts";
+import {
+  assembleCommentLedger,
+  renderQuickAnswerPrompt,
+  renderRebuildPrompt,
+} from "./commentPrompts.ts";
 
 const threadId = ThreadId.make("thread-owner");
 const now = "2026-12-16T00:00:00.000Z";
@@ -254,6 +258,24 @@ describe("comment rebuilds", () => {
       depth: "short",
     });
     expectNothingLost(state);
+    const ledger = assembleCommentLedger({
+      comments: state.comments,
+      entries: state.entries,
+      newest: asked.id,
+    });
+    const quickPrompt = renderQuickAnswerPrompt({
+      conversation: null,
+      earlier: [],
+      comment: state.comments[0]!,
+      entries: state.entries,
+      asked: state.entries.findLast((entry) => entry.kind === "reply")!,
+      passage: "",
+    });
+    for (const prompt of [ledger, quickPrompt]) {
+      expect(prompt).toContain("question on line 1.");
+      expect(prompt).toContain("A later reply on the same comment.");
+      expect(prompt).not.toContain(note.text);
+    }
   });
 
   it("refuse completion from a stale attempt", () => {

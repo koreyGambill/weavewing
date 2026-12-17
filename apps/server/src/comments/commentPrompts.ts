@@ -128,6 +128,12 @@ export function unabsorbedEntries(
   return entries.filter((entry) => entry.ordinal > through);
 }
 
+// A reply needs the original question and answer. The digest carries any absorbed notes.
+function replyContextEntries(comment: Comment, entries: ReadonlyArray<CommentEntry>) {
+  const through = comment.absorbed?.through ?? -1;
+  return entries.filter((entry) => entry.kind !== "note" || entry.ordinal > through);
+}
+
 function renderLedgerComment(
   comment: Comment,
   entries: ReadonlyArray<CommentEntry>,
@@ -193,12 +199,13 @@ export function assembleCommentLedger(input: {
     (left, right) => commentNumber(left.id) - commentNumber(right.id),
   );
   const allEntriesOf = (id: CommentId) => input.entries.filter((entry) => entry.commentId === id);
-  // The newest comment is read whole; the others only for what no rebuild absorbed.
   const entriesOf = (id: CommentId) => {
     const comment = ordered.find((candidate) => candidate.id === id);
-    return comment === undefined || id === input.newest
-      ? allEntriesOf(id)
-      : unabsorbedEntries(comment, allEntriesOf(id));
+    const entries = allEntriesOf(id);
+    if (comment === undefined) return entries;
+    return id === input.newest
+      ? replyContextEntries(comment, entries)
+      : unabsorbedEntries(comment, entries);
   };
   const since = input.since;
   const others = ordered.filter(
@@ -369,7 +376,7 @@ export function renderQuickAnswerPrompt(input: {
 }): string {
   const number = commentNumber(input.comment.id);
   const anchor = input.comment.anchor;
-  const thread = input.entries
+  const thread = replyContextEntries(input.comment, input.entries)
     .filter(
       (entry) =>
         entry.ordinal < input.asked.ordinal &&
