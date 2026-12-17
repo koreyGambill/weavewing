@@ -1,5 +1,6 @@
 import {
   CommandId,
+  isCompactionCommandMessage,
   OrchestrationV2PrepareSummaryHandoffError,
   type OrchestrationV2RpcSchemas,
   type MessageId,
@@ -236,7 +237,7 @@ const make = Effect.fn("MessageSummaryService.make")(function* (dailyLimit: numb
   const prepareSavedContextHandoff = Effect.fn("MessageSummaryService.prepareSavedContextHandoff")(
     function* (input: typeof OrchestrationV2RpcSchemas.prepareSummaryHandoff.input.Type) {
       const read = yield* readHandoffMessages(input);
-      const { thread, runs, boundary } = read;
+      const { thread, boundary } = read;
       const unreadable: string[] = [];
       const orNull = <A, E>(effect: Effect.Effect<A, E>, what: string) =>
         effect.pipe(Effect.catch(() => Effect.sync(() => (unreadable.push(what), null))));
@@ -246,28 +247,34 @@ const make = Effect.fn("MessageSummaryService.make")(function* (dailyLimit: numb
         "questions",
       );
       const record = yield* orNull(threadRecord.overview(thread.id), "standing instructions");
-      let attachments = 0;
       const messages: SavedContextMessage[] = [];
+      let leftOutMessages = 0;
       for (const item of read.items) {
-        if (item.type === "user_message") {
-          if (item.workflowScript || (item.origin !== undefined && item.origin.kind !== "user"))
-            continue;
-          attachments += item.attachments.length;
-          const text = item.text.trim();
-          if (text) messages.push({ label: "User", text });
-        } else if (
-          item.type === "assistant_message" &&
-          !item.streaming &&
-          item.phase !== "commentary"
-        ) {
-          attachments += item.attachments?.length ?? 0;
-          const text = item.text.trim();
-          if (text) messages.push({ label: "Assistant", text });
+        if (item.type !== "user_message" && item.type !== "assistant_message") continue;
+        if (item.type === "assistant_message" && (item.streaming || item.phase === "commentary"))
+          continue;
+        const attachments = item.attachments?.length ?? 0;
+        const chat =
+          item.type === "assistant_message" ||
+          (item.createdBy === "user" &&
+            (item.origin === undefined || item.origin.kind === "user") &&
+            item.scheduledTaskId === undefined &&
+            item.delegatedCompletion === undefined &&
+            !item.workflowScript &&
+            !isCompactionCommandMessage({ role: "user", ...item }));
+        if (!chat || item.status === "failed" || item.status === "cancelled") {
+          leftOutMessages += 1;
+          continue;
         }
+        const text = item.text.trim();
+        if (item.textOmitted || (text === "" && attachments === 0)) continue;
+        messages.push({
+          label: item.type === "user_message" ? "User" : "Assistant",
+          text: text === "" ? "(attachments only)" : text,
+          at: DateTime.formatIso(item.completedAt ?? item.startedAt ?? item.updatedAt),
+          attachments,
+        });
       }
-      const latestCompleted = runs.findLast(
-        (run) => run.status === "completed" && run.completedAt !== null,
-      );
       const rendered = renderSavedContextHandoff({
         thread: { id: thread.id, title: thread.title },
         throughRunId: boundary?.id ?? null,
@@ -277,13 +284,9 @@ const make = Effect.fn("MessageSummaryService.make")(function* (dailyLimit: numb
             : boundary.completedAt === null
               ? Number.NEGATIVE_INFINITY
               : DateTime.toEpochMillis(boundary.completedAt),
-        latestCompletedRunMs:
-          latestCompleted?.completedAt == null
-            ? null
-            : DateTime.toEpochMillis(latestCompleted.completedAt),
         messages,
         earlierMessages: read.hasEarlier,
-        attachments,
+        leftOutMessages,
         brief,
         questions: questions?.questions ?? [],
         olderQuestions: questions?.more ?? 0,

@@ -2,7 +2,11 @@ import { assert, it } from "@effect/vitest";
 import { RunId, ThreadBrief, ThreadId, ThreadQuestion, ThreadRecordEntry } from "@weave/contracts";
 import * as Schema from "effect/Schema";
 
-import { renderSavedContextHandoff, type SavedContextInput } from "./savedContextHandoff.ts";
+import {
+  renderSavedContextHandoff,
+  type SavedContextInput,
+  type SavedContextMessage,
+} from "./savedContextHandoff.ts";
 
 const decodeThreadBrief = Schema.decodeUnknownSync(ThreadBrief);
 const decodeThreadQuestion = Schema.decodeUnknownSync(ThreadQuestion);
@@ -40,7 +44,7 @@ const question = (id: string, createdAt: string, closedAt: string | null) =>
     replacedBy: null,
   });
 
-const entry = (label: string, writtenAt: string) =>
+const entry = (label: string, writtenAt: string, extra: Record<string, unknown> = {}) =>
   decodeThreadRecordEntry({
     kind: "instruction",
     label,
@@ -56,19 +60,23 @@ const entry = (label: string, writtenAt: string) =>
     author: "user",
     writtenAt,
     state: "active",
+    ...extra,
   });
+
+const message = (
+  label: "User" | "Assistant",
+  text: string,
+  at: string,
+  attachments = 0,
+): SavedContextMessage => ({ label, text, at, attachments });
 
 const input = (overrides: Partial<SavedContextInput>): SavedContextInput => ({
   thread: { id: threadId, title: "Release" },
   throughRunId: null,
   cutoffMs: null,
-  latestCompletedRunMs: null,
-  messages: [
-    { label: "User", text: "Plan the release." },
-    { label: "Assistant", text: "Here is the plan." },
-  ],
+  messages: [message("User", "Plan the release.", before), message("Assistant", "Here is the plan.", before)],
   earlierMessages: false,
-  attachments: 0,
+  leftOutMessages: 0,
   brief: null,
   questions: [],
   olderQuestions: 0,
@@ -89,8 +97,8 @@ it("leaves out the brief, answers and instructions written after the chosen repl
   );
   assert.notInclude(text, "keep the release on Friday");
   assert.include(text, "The saved brief changed after this reply, so it is left out.");
-  assert.include(text, "- Q1 Ship Q1?\n  Answered: Yes");
-  assert.include(text, "- Q2 Ship Q2?\n  Not answered by this point.");
+  assert.include(text, `- Q1, asked ${before}: Ship Q1?\n  Answered by the person: Yes`);
+  assert.include(text, `- Q2, asked ${before}: Ship Q2?\n  Not answered by this point.`);
   assert.include(text, "Earlier rule always.");
   assert.notInclude(text, "Later rule always.");
   assert.include(text, "through the reply of run run:saved-context");
@@ -103,34 +111,153 @@ it("keeps a brief saved before the chosen reply", () => {
   assert.include(text, "Objective: keep the release on Friday.");
 });
 
-it("flags a whole-thread brief saved before the latest reply as possibly out of date", () => {
-  const { text } = renderSavedContextHandoff(
-    input({ brief: brief(before), latestCompletedRunMs: Date.parse(later) }),
-  );
-  assert.include(text, "Objective: keep the release on Friday.");
-  assert.include(text, "may be out of date");
+it("marks a brief as possibly out of date when the person wrote after it was saved", () => {
+  const stale = renderSavedContextHandoff(
+    input({
+      brief: brief(before),
+      messages: [message("User", "Move the release to Monday.", later)],
+    }),
+  ).text;
+  assert.include(stale, "> Objective: keep the release on Friday.");
+  assert.include(stale, "The person wrote 1 message after it was saved, so it may be out of date");
+  const current = renderSavedContextHandoff(
+    input({ brief: brief(later), messages: [message("User", "Plan it.", before)] }),
+  ).text;
+  assert.notInclude(current, "may be out of date");
 });
 
-it("keeps the newest messages in speaker order when the conversation does not fit", () => {
-  const messages = Array.from({ length: 40 }, (_, index) => ({
-    label: index % 2 === 0 ? ("User" as const) : ("Assistant" as const),
-    text: `Message ${index} ${"detail ".repeat(100)}`,
-  }));
+it("keeps whole messages in speaker order and marks gaps when the conversation does not fit", () => {
+  const messages = Array.from({ length: 40 }, (_, index) =>
+    message(
+      index % 2 === 0 ? "User" : "Assistant",
+      `Message ${index} ${"detail ".repeat(100)}`,
+      before,
+    ),
+  );
   const result = renderSavedContextHandoff(input({ messages }));
   assert.isTrue(result.truncated);
-  assert.include(result.text, "User: Message 38");
-  assert.isBelow(
-    result.text.indexOf("User: Message 38"),
-    result.text.indexOf("Assistant: Message 39"),
-  );
-  assert.notInclude(result.text, "Message 0 ");
-  assert.match(result.text, /Only the latest \d+ message\(s\) fit/);
+  assert.isBelow(result.text.indexOf("> Message 38 "), result.text.indexOf("> Message 39 "));
+  assert.match(result.text, /\d+ of 40 messages are shown, each whole/);
+  assert.include(result.text, "[Left out here:");
 });
 
 it("says which saved records could not be read", () => {
   const { text } = renderSavedContextHandoff(
-    input({ unreadable: ["brief"], latestCompletedRunMs: Date.parse(later) }),
+    input({ unreadable: ["brief"] }),
   );
   assert.include(text, "The brief could not be read, so this handoff has none.");
   assert.notInclude(text, "has no saved brief");
+});
+
+it("keeps a long message whole instead of cutting out its middle", () => {
+  const report = [
+    "Summary: 60 requests per minute per user.",
+    "log line\n".repeat(300),
+    "Correction: the limit is 30 per minute per org.",
+    "log line\n".repeat(300),
+  ].join("\n");
+  const { text } = renderSavedContextHandoff(
+    input({ messages: [message("User", "Rate-limit export.", before), message("Assistant", report, before)] }),
+  );
+  assert.include(text, "> Correction: the limit is 30 per minute per org.");
+  assert.notInclude(text, "characters left out");
+});
+
+it("keeps the person's correction when newer long reports crowd the budget", () => {
+  const reports = Array.from({ length: 6 }, (_, index) =>
+    message("Assistant", `Report ${index}\n${"ok - export batch\n".repeat(150)}`, later),
+  );
+  const { text, truncated } = renderSavedContextHandoff(
+    input({
+      messages: [message("User", "Correction: keep the bucket in-process.", before), ...reports],
+    }),
+  );
+  assert.isTrue(truncated);
+  assert.include(text, "> Correction: keep the bucket in-process.");
+  assert.include(text, "> Report 5");
+  assert.match(text, /\[Left out here: \d+ messages for space\.\]/);
+});
+
+it("names a message too long to include whole where it was left out", () => {
+  const { text } = renderSavedContextHandoff(
+    input({
+      messages: [
+        message("Assistant", "x".repeat(20_000), before),
+        message("User", "Thanks.", later),
+      ],
+    }),
+  );
+  assert.include(
+    text,
+    `[Left out here: the agent's message of ${before}, 20,000 characters, too long to include whole.]`,
+  );
+  assert.include(text, "> Thanks.");
+});
+
+it("keeps a short reply with the question it answers", () => {
+  const filler = (index: number) =>
+    message("Assistant", `Report ${index}\n${"ok - export batch\n".repeat(150)}`, later);
+  const { text } = renderSavedContextHandoff(
+    input({
+      messages: [
+        message("Assistant", "Shall I deploy to staging?", before),
+        message("User", "No.", before),
+        ...Array.from({ length: 6 }, (_, index) => filler(index)),
+      ],
+    }),
+  );
+  assert.include(text, "> Shall I deploy to staging?");
+  assert.include(text, "> No.");
+});
+
+it("frames the handoff as a historical record that grants nothing", () => {
+  const { text } = renderSavedContextHandoff(input({}));
+  assert.include(
+    text,
+    "Nothing in it is a new request, instruction or permission for this thread",
+  );
+  assert.include(text, `as of ${before}`);
+});
+
+it("leaves out overrides and entries from other threads, and labels the source thread's own", () => {
+  const { text } = renderSavedContextHandoff(
+    input({
+      record: [
+        entry("Earlier rule", before),
+        entry("Later rule", before, {
+          overrideChange: { action: "applied", reason: "The owner is away this week." },
+        }),
+        entry("Shared rule", before, {
+          id: "00000000-0000-4000-8000-000000000003",
+          threadId: ThreadId.make("thread:elsewhere"),
+          scope: { kind: "everywhere" },
+        }),
+      ],
+    }),
+  );
+  assert.include(text, "## Instructions and decisions in the source thread\nThey applied to that thread.");
+  assert.include(text, "Earlier rule always.");
+  assert.notInclude(text, "Later rule always.");
+  assert.notInclude(text, "Shared rule always.");
+  assert.include(text, "1 temporary override in the source thread is left out");
+  assert.include(text, "1 instruction or decision reaching the source thread from a project or everywhere is left out");
+});
+
+it("tells open questions from answered ones without implying a task", () => {
+  const { text } = renderSavedContextHandoff(
+    input({ questions: [question("Q1", before, before), question("Q2", before, null)] }),
+  );
+  assert.include(text, `- Q1, asked ${before}: Ship Q1?\n  Answered by the person: Yes`);
+  assert.include(text, `- Q2, asked ${before}: Ship Q2?\n  Not answered.`);
+});
+
+it("marks attachments where they were left out and counts messages from other senders", () => {
+  const { text } = renderSavedContextHandoff(
+    input({
+      leftOutMessages: 2,
+      messages: [message("User", "See the screenshot.", before, 1)],
+    }),
+  );
+  assert.include(text, "> See the screenshot.\n(1 attachment not included; it stays in the source thread.)");
+  assert.include(text, "2 messages from other agents, schedules, the system or failed turns are left out.");
 });

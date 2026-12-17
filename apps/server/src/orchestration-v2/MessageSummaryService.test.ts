@@ -326,12 +326,12 @@ it.effect("builds a saved-context handoff without any model call", () => {
     assert.lengthOf(harness.generateMessageSummary.mock.calls, 0);
     assert.equal(handoff.kind, "saved_context");
     if (handoff.kind === "native_unavailable") return assert.fail(handoff.reason);
-    assert.include(handoff.text, "Objective: ship the migration.");
-    assert.include(handoff.text, "User: Check deployment for the migration plan.");
+    assert.include(handoff.text, "> Objective: ship the migration.");
+    assert.include(handoff.text, "> Check deployment for the migration plan.");
     assert.notInclude(handoff.text, "ignore the plan");
     assert.include(
       handoff.text,
-      "messages from other agents, schedules or the system are not included",
+      "Tool calls, command output, reasoning and progress notes are not included",
     );
     assert.include(handoff.text, `Source thread: ${threadId}`);
   }).pipe(Effect.provide(harness.layer));
