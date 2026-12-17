@@ -912,7 +912,8 @@ const PostMessage = memo(function PostMessage({
     : post.outcome === "none"
       ? null
       : post.outcome;
-  const needsAck = mustAcknowledge && post.acknowledgedAt === null;
+  const overrideAlert = post.alert?.requiresAcknowledgment === true;
+  const needsAck = (mustAcknowledge || overrideAlert) && post.acknowledgedAt === null;
   const refreshPresets = () =>
     setPresets(
       resolveSnoozePresets(new Date(), {
@@ -932,7 +933,7 @@ const PostMessage = memo(function PostMessage({
     </MenuItem>
   ));
   const inlineAlertActions =
-    canWrite && post.alert && !post.alert.dismissedAt && (needsAck || !snoozed);
+    canWrite && post.alert && !post.alert.dismissedAt && (needsAck || (!overrideAlert && !snoozed));
   const SenderIcon =
     eventKind?.Icon ??
     {
@@ -1016,7 +1017,7 @@ const PostMessage = memo(function PostMessage({
                 </TooltipTrigger>
                 <TooltipPopup>Copy post</TooltipPopup>
               </Tooltip>
-              {canWrite ? (
+              {canWrite && !overrideAlert ? (
                 <Tooltip>
                   <TooltipTrigger
                     render={
@@ -1073,7 +1074,12 @@ const PostMessage = memo(function PostMessage({
                   <MenuItem onClick={() => openThread(thread)}>Open thread</MenuItem>
                 ) : null}
                 {link ? <MenuItem onClick={() => setLinkPrompt(link)}>Open link</MenuItem> : null}
-                {canWrite ? (
+                {canWrite && overrideAlert && needsAck ? (
+                  <MenuItem onClick={() => void action({ type: "acknowledge" })}>
+                    Acknowledge
+                  </MenuItem>
+                ) : null}
+                {canWrite && !overrideAlert ? (
                   <>
                     <MenuItem
                       onClick={() =>
@@ -1157,7 +1163,7 @@ const PostMessage = memo(function PostMessage({
                 Acknowledge
               </Button>
             ) : null}
-            {snoozed ? null : (
+            {snoozed || overrideAlert ? null : (
               <Menu
                 onOpenChange={(open) => {
                   if (open) refreshPresets();

@@ -32,7 +32,3 @@ export const useOverrideReceiptsStore = create<OverrideReceiptsState>()(
     },
   ),
 );
-
-export function useOverrideReceiptsSeenThrough(threadRef: ScopedThreadRef): number {
-  return useOverrideReceiptsStore((state) => state.seenThrough[scopedThreadKey(threadRef)] ?? 0);
-}

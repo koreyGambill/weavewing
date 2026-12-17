@@ -1,8 +1,7 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@weave/client-runtime/environment";
 import {
-  dismissedThrough,
-  moreInHistoryLabel,
+  pendingOverrideReceipts,
   overrideReceipts,
   type OverrideReceipt,
   type OverrideReceiptThread,
@@ -10,11 +9,13 @@ import {
 } from "@weave/client-runtime/override-activity";
 import type { AtomCommandResult } from "@weave/client-runtime/state/runtime";
 import { AuthOrchestrationReadScope, type ScopedThreadRef } from "@weave/contracts";
+import { AsyncResult } from "effect/reactivity";
 import { SlidersHorizontalIcon } from "lucide-react";
 import { useContext, useState } from "react";
 
 import { formatEnvironmentQueryError, useEnvironmentQuery } from "../../state/query";
 import { useThreadShell } from "../../state/entities";
+import { serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { ComposerBanner } from "../chat/ComposerBanner";
@@ -23,16 +24,12 @@ import { SideToolEmpty, SideToolTime, useSideToolPreferences } from "../SideTool
 import { ThreadOpenLink } from "../ThreadOpenLink";
 import { Button } from "../ui/button";
 import { stackedThreadToast, toastManager } from "../ui/toast";
-import { useOverrideReceiptsSeenThrough, useOverrideReceiptsStore } from "./overrideReceiptsStore";
 import {
   threadRecordActivity,
   threadRecordRestore,
   threadRecordRetire,
   threadRecordRevise,
 } from "./threadRecordState";
-
-/** How many changes the block above the composer lists before pointing at History. */
-const COMPOSER_LIMIT = 3;
 
 const UNDONE_TITLE = {
   applied: "Override removed",
@@ -129,10 +126,12 @@ function OverrideReceiptRow({
   receipt,
   threadRef,
   undo,
+  onAcknowledge,
 }: {
   readonly receipt: OverrideReceipt;
   readonly threadRef: ScopedThreadRef;
   readonly undo: ReceiptUndo;
+  readonly onAcknowledge?: (() => void) | undefined;
 }) {
   const utc = useSideToolPreferences((state) => state.utc);
   const plan = receipt.undo;
@@ -224,32 +223,39 @@ function OverrideReceiptRow({
           <span className="text-muted-foreground">This connection can’t change overrides.</span>
         )}
       </div>
+      {onAcknowledge ? (
+        <div>
+          <Button size="xs" variant="outline" onClick={onAcknowledge}>
+            Acknowledge
+          </Button>
+        </div>
+      ) : null}
     </li>
   );
 }
 
-/**
- * Agent override changes that reach this thread and the user has not dismissed, above the
- * composer. It asks for nothing and counts toward nothing waiting; with no such change it renders
- * nothing. Dismissing hides what it lists on this device; History in Context's Overrides keeps all.
- */
 export function ComposerOverrideReceipts({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
   const { environmentId, threadId } = threadRef;
   const canRead = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
   const query = useEnvironmentQuery(
     canRead ? threadRecordActivity({ environmentId, input: { threadId } }) : null,
   );
-  const seenThrough = useOverrideReceiptsSeenThrough(threadRef);
-  const dismiss = useOverrideReceiptsStore((state) => state.dismiss);
-  // A successful undo refreshes activity itself; a failed one may have met a newer revision.
+  const inbox = useAtomValue(serverEnvironment.notificationsLive({ environmentId, input: {} }));
+  const canAcknowledge = useAtomValue(
+    serverEnvironment.updateNotifications.permissionAtom(environmentId),
+  );
+  const acknowledge = useAtomCommand(serverEnvironment.updateNotifications);
   const undo = useReceiptUndo(threadRef, (succeeded) => {
     if (!succeeded) query.refresh();
   });
-  if (query.data === null) return null;
-  const receipts = overrideReceipts(query.data.items, threadId, query.dataUpdatedAt, seenThrough);
+  if (!canRead || query.data === null || !AsyncResult.isSuccess(inbox)) return null;
+  const receipts = pendingOverrideReceipts(
+    query.data.items,
+    inbox.value.items,
+    threadId,
+    query.dataUpdatedAt,
+  );
   if (receipts.length === 0) return null;
-  const shown = receipts.slice(0, COMPOSER_LIMIT);
-  const more = moreInHistoryLabel(receipts.length, COMPOSER_LIMIT, query.data.next, seenThrough);
   return (
     <ComposerBanner.Root
       role="region"
@@ -275,35 +281,35 @@ export function ComposerOverrideReceipts({ threadRef }: { readonly threadRef: Sc
           <Button size="xs" variant="outline" onClick={() => openOverrideHistory(threadRef)}>
             History
           </Button>
-          <ComposerBanner.Dismiss
-            aria-label="Dismiss override changes"
-            onClick={() => dismiss(threadRef, dismissedThrough(receipts, seenThrough))}
-          />
         </ComposerBanner.Actions>
       </ComposerBanner.Row>
       <ComposerBanner.Children>
         <ul className="max-h-64 divide-y overflow-y-auto">
-          {shown.map((receipt) => (
+          {receipts.map((receipt) => (
             <OverrideReceiptRow
               key={receipt.key}
               receipt={receipt}
               threadRef={threadRef}
               undo={undo}
+              onAcknowledge={
+                canAcknowledge
+                  ? () =>
+                      void acknowledge({
+                        environmentId,
+                        input: { ids: [receipt.notificationId], action: { type: "acknowledge" } },
+                      })
+                  : undefined
+              }
             />
           ))}
         </ul>
-        {more === null ? null : (
-          <Button size="xs" variant="ghost" onClick={() => openOverrideHistory(threadRef)}>
-            {more}
-          </Button>
-        )}
       </ComposerBanner.Children>
     </ComposerBanner.Root>
   );
 }
 
 /**
- * Every override change agents made that reaches the thread, newest first, dismissed or not, with
+ * Every override change agents made that reaches the thread, newest first, with
  * the same Undo as the block above the composer.
  */
 export function OverrideActivityHistory({

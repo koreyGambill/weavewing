@@ -2535,13 +2535,15 @@ export const layerWsRpc = (
               Effect.as(commandOutputHub.subscribe(input)),
             ),
           ),
-        [WS_METHODS.channelsSubscribe]: () => notifications.subscribeChannels(),
+        [WS_METHODS.channelsSubscribe]: () =>
+          notifications.subscribeChannels(threadRecord.subscribeOverrideWrites),
         [WS_METHODS.channelsPosts]: (input) => notifications.pageChannel(input),
         [WS_METHODS.channelsPost]: (input) =>
           notifications.postChannel(input, { kind: "user", id: "local-user" }),
         [WS_METHODS.channelsDispatch]: (input) =>
           notifications.dispatchChannel(input, { kind: "user", id: "local-user" }),
-        [WS_METHODS.notificationsSubscribe]: () => notifications.subscribe(),
+        [WS_METHODS.notificationsSubscribe]: () =>
+          notifications.subscribe(threadRecord.subscribeOverrideWrites),
         [WS_METHODS.notificationsUpdate]: (input) => notifications.update(input),
         [WS_METHODS.notificationsMarkAllRead]: () => notifications.markAllRead(),
         [WS_METHODS.messageFollowUpsList]: (input) => followUps.list(input),

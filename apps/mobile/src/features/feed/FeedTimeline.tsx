@@ -479,6 +479,11 @@ function PostActions({
         ]),
     },
   ];
+  if (post.alert?.requiresAcknowledgment) {
+    return post.acknowledgedAt ? null : (
+      <Button label="Acknowledge" size="compact" onPress={() => action({ type: "acknowledge" })} />
+    );
+  }
   if (choosingSnooze) {
     const presets = resolveSnoozePresets(new Date(now), { presets: INBOX_SNOOZE_PRESETS });
     return (

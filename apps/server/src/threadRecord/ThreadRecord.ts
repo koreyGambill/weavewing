@@ -1,6 +1,7 @@
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- UUIDs identify record entries across revisions.
 import * as NodeCrypto from "node:crypto";
 import {
+  overrideNotificationId,
   THREAD_RECORD_MAX_ENTRIES,
   THREAD_RECORD_MAX_PROPOSALS,
   THREAD_RECORD_MAX_TOKENS,
@@ -39,6 +40,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
 import * as Schema from "effect/Schema";
+import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as SqlError from "effect/sql/SqlError";
@@ -213,6 +215,7 @@ export class ThreadRecord extends Context.Service<
     >;
     /** Threads whose entries an add, revision or retirement changed, after it commits. */
     readonly changes: Stream.Stream<ThreadId>;
+    readonly subscribeOverrideWrites: Effect.Effect<Stream.Stream<void>, never, Scope.Scope>;
     /** Threads holding live proposals, or whose thread row still counts some. */
     readonly draftThreads: Effect.Effect<ReadonlyArray<ThreadId>, ThreadRecordError>;
     /**
@@ -361,9 +364,19 @@ const stateAt = (entry: ThreadRecordEntry, nowMs: number): ThreadRecordEntry => 
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const written = yield* PubSub.unbounded<ThreadId>();
-  const announce = <A extends { readonly threadId: ThreadId }, E, R>(
+  const overridesWritten = yield* PubSub.sliding<void>(1);
+  const announce = <A extends Pick<ThreadRecordEntry, "threadId" | "overrideChange">, E, R>(
     effect: Effect.Effect<A, E, R>,
-  ) => effect.pipe(Effect.tap((entry) => PubSub.publish(written, entry.threadId)));
+  ) =>
+    effect.pipe(
+      Effect.tap((entry) =>
+        Effect.gen(function* () {
+          yield* PubSub.publish(written, entry.threadId);
+          if (entry.overrideChange !== undefined)
+            yield* PubSub.publish(overridesWritten, undefined);
+        }),
+      ),
+    );
 
   const insertRevision = Effect.fn("ThreadRecord.insertRevision")(function* (
     entry: ThreadRecordEntry,
@@ -429,6 +442,16 @@ const make = Effect.gen(function* () {
       `.pipe(Effect.mapError(storage));
     }
     yield* insertRevision(entry, nowMs);
+    if (entry.overrideChange !== undefined) {
+      const issuer = entry.overrideChange.actorThreadId ?? entry.threadId;
+      const id = overrideNotificationId(entry.threadId, entry.id, entry.revision);
+      yield* sql`INSERT INTO notifications
+        (id, created_at, updated_at, severity, title, source_json, thread_id, dedupe_key)
+        VALUES (${id}, ${entry.writtenAt}, ${entry.writtenAt}, 'warning',
+          'Agent changed an override', json_object('kind', 'agent', 'threadId', ${issuer}), ${issuer}, ${id})`.pipe(
+        Effect.mapError(storage),
+      );
+    }
     return stateAt(entry, nowMs);
   });
 
@@ -740,6 +763,9 @@ const make = Effect.gen(function* () {
   return ThreadRecord.of({
     promptRecord,
     changes: Stream.fromPubSub(written),
+    subscribeOverrideWrites: Effect.map(PubSub.subscribe(overridesWritten), (subscription) =>
+      Stream.fromSubscription(subscription),
+    ),
     draftThreads: sql<{ thread_id: ThreadId }>`
       SELECT DISTINCT thread_id FROM thread_record_revisions
       WHERE is_current = 1 AND retired = 0 AND json_extract(payload_json, '$.state') = 'proposed'

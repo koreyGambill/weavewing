@@ -1,5 +1,8 @@
 import {
   decisionScopeLabel,
+  overrideNotificationId,
+  OVERRIDE_NOTIFICATION_PREFIX,
+  type Notification,
   type EnvironmentId,
   type ThreadId,
   type ThreadRecordDraft,
@@ -189,6 +192,41 @@ export function overrideReceipt(
     changes: fieldChanges(change.action, entry, item.before),
     undo: undoFor(item, change.action, nowMs),
   };
+}
+
+export function pendingOverrideSignal(
+  notifications: ReadonlyArray<Notification>,
+  issuer: ThreadId,
+): string {
+  return JSON.stringify(
+    notifications
+      .filter(
+        (item) =>
+          item.threadId === issuer &&
+          item.readAt === null &&
+          item.id.startsWith(OVERRIDE_NOTIFICATION_PREFIX),
+      )
+      .map((item) => item.id)
+      .sort(),
+  );
+}
+
+export function pendingOverrideReceipts(
+  items: ReadonlyArray<ThreadRecordOverrideActivity>,
+  notifications: ReadonlyArray<Notification>,
+  threadId: ThreadId,
+  nowMs: number,
+) {
+  const pending = new Set(
+    notifications.filter((item) => item.readAt === null).map((item) => item.id),
+  );
+  return items.flatMap((item) => {
+    const receipt = overrideReceipt(item, threadId, nowMs);
+    if (receipt === null || receipt.actor !== undefined) return [];
+    const { threadId: holder, id, revision } = item.entry;
+    const notificationId = overrideNotificationId(holder, id, revision);
+    return pending.has(notificationId) ? [{ ...receipt, notificationId }] : [];
+  });
 }
 
 /** Receipts for `items`, newest first, keeping only changes newer than `seenThrough`. */

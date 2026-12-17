@@ -14,6 +14,14 @@ import { ProviderInstanceId } from "./providerInstance.ts";
 export const NotificationId = TrimmedNonEmptyString.pipe(Schema.brand("NotificationId"));
 export type NotificationId = typeof NotificationId.Type;
 
+export const OVERRIDE_NOTIFICATION_PREFIX = "override-change:";
+
+export function overrideNotificationId(threadId: ThreadId, entryId: string, revision: number) {
+  return NotificationId.make(
+    OVERRIDE_NOTIFICATION_PREFIX + JSON.stringify([threadId, entryId, revision]),
+  );
+}
+
 export const NotificationImportance = Schema.Literals(["urgent", "important"]);
 
 export const NotificationSeverity = Schema.Literals(["info", "warning", "critical"]);
@@ -103,7 +111,9 @@ export const NotificationStreamEvent = Schema.Union([
 export type NotificationStreamEvent = typeof NotificationStreamEvent.Type;
 
 export const NotificationAction = Schema.Union([
-  Schema.Struct({ type: Schema.Literals(["read", "unread", "dismiss", "restore", "unsnooze"]) }),
+  Schema.Struct({
+    type: Schema.Literals(["read", "unread", "dismiss", "restore", "unsnooze", "acknowledge"]),
+  }),
   Schema.Struct({ type: Schema.Literal("snooze"), until: IsoDateTime }),
 ]);
 export type NotificationAction = typeof NotificationAction.Type;

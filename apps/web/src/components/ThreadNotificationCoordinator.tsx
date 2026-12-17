@@ -28,6 +28,7 @@ import {
 import { getClientSettings, subscribeClientSettings } from "../hooks/useSettings";
 import { isWindowsPlatform } from "../lib/utils";
 import { environmentSummaries } from "../state/presentation";
+import { OVERRIDE_NOTIFICATION_PREFIX } from "@weave/contracts";
 import { serverEnvironment } from "../state/server";
 import { environmentShell } from "../state/shell";
 import { environmentThreadShells } from "../state/threads";
@@ -486,7 +487,11 @@ export function startThreadNotifications(
               const inbox = AsyncResult.getOrElse(result, () => null);
               if (!inbox) return;
               for (const item of gate.observe(
-                inbox.items.filter((item) => item.source.kind !== "report"),
+                inbox.items.filter(
+                  (item) =>
+                    item.source.kind !== "report" &&
+                    !item.id.startsWith(OVERRIDE_NOTIFICATION_PREFIX),
+                ),
                 Date.now(),
               )) {
                 presentChannelNotification({

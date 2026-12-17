@@ -299,7 +299,9 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
             message: "Give a channel name to page posts or apply filters.",
           });
         }
-        const channels = yield* notifications.listChannels().pipe(Effect.mapError(channelFailure));
+        const channels = yield* notifications
+          .listChannels(false)
+          .pipe(Effect.mapError(channelFailure));
         const json = yield* encodeChannelList(channels).pipe(Effect.mapError(unavailable));
         return { channels: frameChannelReports(json, yield* random.uuidV4()) };
       }

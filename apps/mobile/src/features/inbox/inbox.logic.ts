@@ -227,6 +227,8 @@ export async function openInboxThread(
 /** Each action's button label, in web's words. */
 export function inboxActionLabel(action: NotificationAction["type"]): string {
   switch (action) {
+    case "acknowledge":
+      return "Acknowledge";
     case "read":
       return "Mark read";
     case "unread":

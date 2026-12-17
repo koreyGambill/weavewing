@@ -1,6 +1,7 @@
 import {
   noteThreadRecordWrite,
   overrideActivityRefreshWindowMs,
+  pendingOverrideSignal,
   threadRecordWrites,
 } from "@weave/client-runtime/override-activity";
 import { WS_METHODS, type EnvironmentId, type ThreadId } from "@weave/contracts";
@@ -9,9 +10,11 @@ import {
   createEnvironmentRpcQueryAtomFamily,
 } from "@weave/client-runtime/state/runtime";
 import * as Effect from "effect/Effect";
-import type { AtomRegistry } from "effect/reactivity";
+import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
 import { connectionAtomRuntime } from "../../connection/runtime";
 import { threadOrEnvironmentRunSignal } from "../../state/threadRunSignal";
+
+import { serverEnvironment } from "../../state/server";
 
 const refreshOptions = { staleTimeMs: 0, idleTtlMs: 0, refreshIntervalMs: 5_000 };
 
@@ -39,7 +42,12 @@ export const threadRecordActivity = createEnvironmentRpcQueryAtomFamily(connecti
   idleTtlMs: 0,
   refreshTrigger: ({ environmentId, input }) =>
     input.before === undefined
-      ? threadOrEnvironmentRunSignal(environmentId, input.threadId)
+      ? Atom.make((get) => {
+          const runSignal = get(threadOrEnvironmentRunSignal(environmentId, input.threadId));
+          const inbox = get(serverEnvironment.notificationsLive({ environmentId, input: {} }));
+          const items = AsyncResult.getOrElse(inbox, () => null)?.items ?? [];
+          return JSON.stringify([runSignal, pendingOverrideSignal(items, input.threadId)]);
+        })
       : threadRecordWrites(environmentId),
   refreshTriggerWindowMs: overrideActivityRefreshWindowMs,
 });
