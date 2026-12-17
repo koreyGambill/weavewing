@@ -50,8 +50,25 @@ vi.mock("../../../components/ui/Button", () => ({
   ),
 }));
 vi.mock("../../../components/ui/Sheet", () => ({
-  Sheet: ({ title, children }: { title: string; children: ReactNode }) => (
-    <section aria-label={title}>{children}</section>
+  Sheet: ({
+    title,
+    children,
+    backLabel,
+    onBack,
+  }: {
+    title: string;
+    children: ReactNode;
+    backLabel?: string;
+    onBack?: () => void;
+  }) => (
+    <section aria-label={title}>
+      {backLabel && (
+        <button type="button" onClick={onBack}>
+          {backLabel}
+        </button>
+      )}
+      {children}
+    </section>
   ),
 }));
 vi.mock("../../../state/thread-questions", () => ({
@@ -150,6 +167,8 @@ it("lists waiting, deferred and closed questions in that order, newest closed fi
     );
     expect(order).toEqual(["Q3", "Q2", "Q4", "Q1"]);
     expect(container.textContent).toMatch(/Waiting.*Deferred.*Closed/);
+    await pressButton(container, "Back to open questions");
+    expect(container.querySelector("[data-queue]")).not.toBeNull();
   } finally {
     await unmount();
   }

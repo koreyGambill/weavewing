@@ -219,7 +219,8 @@ function SnoozeButton(props: {
   readonly disabled: boolean;
   readonly onSnooze: (wake: ThreadQuestionSnoozeWake) => void;
 }) {
-  if (props.disabled) return <Button fullWidth label="Snooze" disabled onPress={() => {}} />;
+  if (props.disabled)
+    return <Button fullWidth size="row" label="Snooze" disabled onPress={() => {}} />;
   return (
     <Menu
       accessible
@@ -231,7 +232,7 @@ function SnoozeButton(props: {
         if (wake !== null) props.onSnooze(wake);
       }}
     >
-      <View className="min-h-12 w-full flex-row items-center justify-center rounded-full bg-secondary px-4">
+      <View className="min-h-12 w-full flex-row items-center justify-center rounded-full bg-secondary px-2">
         <Text className="font-weave-medium text-secondary-foreground">Snooze</Text>
       </View>
     </Menu>
@@ -596,6 +597,7 @@ function QuestionCard(props: {
         {deferred ? (
           <Button
             fullWidth
+            size="row"
             label="Reopen"
             accessibilityLabel={`Reopen ${question.id}`}
             disabled={!usable || agentWithdrew}
@@ -612,6 +614,7 @@ function QuestionCard(props: {
       <View className="flex-1">
         <Button
           fullWidth
+          size="row"
           label="Dismiss"
           accessibilityLabel={`Dismiss ${question.id}`}
           accessibilityHint="Closes it without answering. The agent will see that you dismissed it when you next send a message."
@@ -619,9 +622,10 @@ function QuestionCard(props: {
           onPress={() => void changeState("withdrawn")}
         />
       </View>
-      <View className="flex-[1.5]">
+      <View className="flex-[1.6]">
         <Button
           fullWidth
+          size="row"
           tone={staged || !canAdd ? "secondary" : "primary"}
           label={staged ? "Cancel" : "Add to message"}
           accessibilityLabel={
