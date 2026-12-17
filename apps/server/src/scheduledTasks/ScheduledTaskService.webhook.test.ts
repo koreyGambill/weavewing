@@ -15,6 +15,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Metric from "effect/Metric";
 import * as Queue from "effect/Queue";
 import * as EffectScheduler from "effect/Scheduler";
 import * as Schema from "effect/Schema";
@@ -23,6 +24,7 @@ import * as TestClock from "effect/testing/TestClock";
 import * as Tracer from "effect/Tracer";
 
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
+import * as Metrics from "../observability/Metrics.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
@@ -319,6 +321,17 @@ it.effect("answers not found for a wrong token or unknown hook without logging",
       assert.equal(wrongToken._tag, "not_found");
       const unknown = yield* service.triggerWebhook(requestFor(task, { hookId: "missing" }));
       assert.equal(unknown._tag, "not_found");
+
+      // The route asks this before reading a body, so a bad URL never gets the body budget.
+      const notFound = Metric.value(
+        Metric.withAttributes(Metrics.webhookDeliveriesTotal, { outcome: "not_found" }),
+      );
+      const notFoundBefore = (yield* notFound).count;
+      const { hookId, token } = requestFor(task);
+      assert.equal((yield* service.admitWebhook({ hookId, token: "nope" }))._tag, "not_found");
+      assert.equal((yield* service.admitWebhook({ hookId: "missing", token }))._tag, "not_found");
+      assert.equal((yield* notFound).count - notFoundBefore, 2);
+      assert.equal((yield* service.admitWebhook({ hookId, token }))._tag, "admitted");
       assert.equal(
         (yield* service.listWebhookDeliveries({ id: task.id, acceptAnyOutcome: true })).deliveries
           .length,

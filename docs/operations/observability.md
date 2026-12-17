@@ -230,7 +230,8 @@ in `apps/server/src/auth/AuthAttemptBackoff.ts`.
 
 - Before a request authenticates, the server buffers at most 64 KiB of its body and answers a
   larger one with 413, whether or not it sent `Content-Length`. Authenticated requests have no
-  general limit; speech, webhook and upload routes keep their own.
+  general limit; speech and upload routes keep their own. A webhook gets 1 MiB only once its URL
+  names a live hook and its token; any other webhook URL is answered before its body is read.
 - Node's own `headersTimeout` closes a connection that has not sent a full request head, including
   one that sends nothing, with 408 after 60 seconds, checked every 30.
 - One session may hold 64 live `/ws` sockets, and the server 256 across all sessions. A socket past
