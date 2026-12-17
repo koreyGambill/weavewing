@@ -276,6 +276,11 @@ function currentSubagent<Agent extends RuntimeSubagent>(
   };
 }
 
+export function useRemoteAgentConnected(environmentId: EnvironmentId | null): boolean {
+  const environment = useEnvironment(environmentId);
+  return environment?.entry.enabled === true && environment.connection.phase === "connected";
+}
+
 /**
  * A task delegated to a linked environment. It has no thread here, so it opens
  * the thread there, when this client is connected to that environment.
@@ -286,7 +291,7 @@ function RemoteSubagentRow(props: {
   readonly anyInstanceBadge: boolean;
   readonly workspaceThreadRef: ScopedThreadRef;
 }) {
-  const environment = useEnvironment(props.agent.remoteChild.environmentId);
+  const connected = useRemoteAgentConnected(props.agent.remoteChild.environmentId);
   const { remoteChild } = props.agent;
   const status = props.agent.status;
   const failed = status === "failed";
@@ -304,9 +309,9 @@ function RemoteSubagentRow(props: {
               size="sm"
               variant="ghost"
               part="row"
-              aria-disabled={environment === null || undefined}
+              aria-disabled={!connected || undefined}
               onClick={() => {
-                if (environment === null) return;
+                if (!connected) return;
                 const target = scopeThreadRef(remoteChild.environmentId, remoteChild.threadId);
                 openThreadInWorkspace(props.workspaceThreadRef, target, readThreadShell(target), {
                   relation: "subagent",
@@ -340,7 +345,7 @@ function RemoteSubagentRow(props: {
           <LineageTooltipContent
             title={title}
             hint={
-              environment === null
+              !connected
                 ? `Runs on ${remoteChild.label}. Connect to it to open the thread there.`
                 : `Open on ${remoteChild.label}`
             }

@@ -27,7 +27,6 @@ import { create } from "zustand";
 import { minuteTickMs } from "@weave/client-runtime/clock";
 import { useNowMinute } from "~/hooks/useNowMinute";
 import { cn } from "~/lib/utils";
-import { useEnvironment } from "../../state/environments";
 import { useEnvironmentQuery } from "../../state/query";
 import { scheduledTaskSummariesByEnvironmentAtom } from "../../state/scheduledTasks";
 import { serverEnvironment } from "../../state/server";
@@ -60,7 +59,11 @@ import {
   composerAgentSessions,
   filterComposerAgentHistory,
 } from "./composerRowItems";
-import { NativeSubagentRow, ThreadRelationshipsPanel } from "./ThreadRelationshipsControl";
+import {
+  NativeSubagentRow,
+  ThreadRelationshipsPanel,
+  useRemoteAgentConnected,
+} from "./ThreadRelationshipsControl";
 
 const AGENT_TABS = ["running", "history", "related"] as const;
 type AgentTab = (typeof AGENT_TABS)[number];
@@ -210,8 +213,8 @@ function AgentRow({
   readonly session: ComposerAgentSession<OrchestrationV2Subagent>;
 }) {
   const { remoteChild } = agent;
-  const remoteEnvironment = useEnvironment(remoteChild?.environmentId ?? null);
-  const reachable = remoteChild === undefined || remoteEnvironment !== null;
+  const connected = useRemoteAgentConnected(remoteChild?.environmentId ?? null);
+  const reachable = remoteChild === undefined || connected;
   const status = AGENT_STATUS[agent.status];
   const content = (
     <>
@@ -268,7 +271,7 @@ function AgentRow({
                 aria-disabled
                 className={cn(
                   AGENT_ROW_CLASS,
-                  "cursor-not-allowed focus-visible:outline-2 focus-visible:outline-ring",
+                  "cursor-not-allowed opacity-64 focus-visible:outline-2 focus-visible:outline-ring",
                 )}
               />
             )

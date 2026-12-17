@@ -710,7 +710,8 @@ shows **Running** agents and a searchable **History**. Filter history by outcome
 failed, stopped or completed agents. The search and filter stay set for that thread until
 you reload the app. Hover over an agent or focus its row to see its status and any
 reported progress. Select a local or remote agent to open its thread beside the chat.
-If the agent has no separate thread, select it to expand its notes.
+Connect to a remote machine before opening its agents. If an agent has no separate
+thread, select it to expand its notes.
 
 **Related** lists the parent, forks and side chats. Each opens in a
 tile beside the chat. Only agents count toward the badge.
@@ -749,7 +750,7 @@ On Windows and Linux, `Ctrl+Shift+B` also opens **Context** in the side panel. O
 
 **Agents**, **Collaboration**, **Goals**, **Tools** and **Automations** open quick looks
 in the same place, one at a time. **Tools** opens Context on its Tools tab. You can search
-built-in tools, MCP servers and skills separately. **Open in panel** moves them to Context's
+built-in tools, MCP servers and skills separately. **Open in panel** opens them in Context's
 **Tools** tab beside the chat, keeping the open kind, the search and any unapplied switches. Switches take effect when you select
 **Restart agent session**. Restarting keeps the chat, but the next message may cost more
 if the provider cannot reuse cached input. Open **How tools load** for details.
