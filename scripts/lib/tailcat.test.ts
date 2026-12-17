@@ -1,13 +1,16 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 import { ChildProcessSpawner } from "effect/process";
 
 import {
   buildTailcat,
   classifyLicenseText,
+  publishTailcatIosBuild,
   TailcatBuildError,
   tailcatCustomNotices,
   verifyTailcatCustomNotices,
@@ -122,5 +125,64 @@ describe("tailcat notices", () => {
       assert.include(error.detail, "stale golang.org/x/net@v0.61.0 BSD-3-Clause");
       assert.include(error.message, "vp run licenses:sync-tailcat");
     }),
+  );
+});
+
+describe("publishTailcatIosBuild", () => {
+  const writeBuild = Effect.fn("writeBuild")(function* (
+    dir: string,
+    marker: string,
+    stamp = "stamp",
+  ) {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    yield* fs.makeDirectory(dir, { recursive: true });
+    yield* fs.writeFileString(path.join(dir, "marker"), marker);
+    yield* fs.writeFileString(path.join(dir, "VERSION"), `${stamp}\n`);
+  });
+
+  it.effect("moves a build into a free cache entry", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.makeTempDirectoryScoped();
+      const staging = path.join(root, "entry.partial-1");
+      const entry = path.join(root, "cache", "entry");
+      yield* writeBuild(staging, "mine");
+      yield* publishTailcatIosBuild(staging, entry, "stamp");
+      expect(yield* fs.readFileString(path.join(entry, "marker"))).toBe("mine");
+      expect(yield* fs.exists(staging)).toBe(false);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("fails without touching an entry stamped for another build", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.makeTempDirectoryScoped();
+      const entry = path.join(root, "entry");
+      const staging = path.join(root, "entry.partial-3");
+      yield* writeBuild(entry, "stale", "other-stamp");
+      yield* writeBuild(staging, "fresh");
+      const error = yield* publishTailcatIosBuild(staging, entry, "stamp").pipe(Effect.flip);
+      assert.include(error.message, `Delete ${entry}`);
+      expect(yield* fs.readFileString(path.join(entry, "marker"))).toBe("stale");
+      expect(yield* fs.exists(staging)).toBe(false);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("keeps the entry a concurrent build published first", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.makeTempDirectoryScoped();
+      const entry = path.join(root, "entry");
+      const staging = path.join(root, "entry.partial-2");
+      yield* writeBuild(entry, "first");
+      yield* writeBuild(staging, "second");
+      yield* publishTailcatIosBuild(staging, entry, "stamp");
+      expect(yield* fs.readFileString(path.join(entry, "marker"))).toBe("first");
+      expect(yield* fs.exists(staging)).toBe(false);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 });

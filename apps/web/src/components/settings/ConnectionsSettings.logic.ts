@@ -453,7 +453,7 @@ export function resolveAdvertisedEndpointPairingUrl(
 
 /**
  * Another device scanning a loopback link would dial itself, unless the link carries a tailcat
- * address: the desktop app then pairs only through tailcat.
+ * address: the desktop or iOS app then pairs only through tailcat.
  */
 export function isQrShareablePairingEndpoint(
   endpoint: AdvertisedEndpoint,

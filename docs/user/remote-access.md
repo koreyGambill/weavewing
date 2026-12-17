@@ -182,8 +182,9 @@ If that port is already in use, choose another with
 
 [tailcat](https://github.com/tailscale/tailcat) carries connections over
 Tailscale's relays, upgrading to a direct path when it can, with no tailnet and
-no account. Use it when a desktop app has to reach a machine from any network.
-Weavewing bundles tailcat in the desktop app and the command-line download.
+no account. Use it when the desktop or iPhone app has to reach a machine from
+any network. Weavewing bundles tailcat in the desktop app, the iPhone and iPad
+app, and the command-line download.
 Tailcat is a fallback: a machine's LAN, Tailscale, and SSH routes are still
 tried first.
 
@@ -200,10 +201,12 @@ tailcat is on and running, and `weavewing connect --off` turns it off. In the
 desktop or web app, use **Tailcat** in **Settings → Privacy**; the row shows
 whether tailcat is running. The host does not need **Allow remote devices**.
 
-A desktop app that pairs with a tailcat link connects through tailcat when it
-cannot reach the link's address. A desktop app already paired over another
-route learns the tailcat route the next time it connects, and uses it when the
-other routes fail. The address stays the same across restarts.
+A desktop or iPhone app that pairs with a tailcat link connects through
+tailcat when it cannot reach the link's address. One already paired over
+another route learns the tailcat route the next time it connects, and uses it
+when the other routes fail. The address stays the same across restarts. On an
+iPhone, a tailcat connection survives a quick switch to another app; once iOS
+suspends Weavewing, it closes, and the app reconnects when you return to it.
 
 The tailcat address works like a key to the machine's port: anyone who has it
 can reach the server, although they still need a pairing code or a signed-in
@@ -211,7 +214,7 @@ session. Share links that carry it only with devices you trust. If an address
 leaks, run `weavewing connect --rotate`. The machine gets a new address and the
 old one stops working. A desktop that also reaches the machine another way
 learns the new address on its next connect; one that reached it only through
-tailcat must pair again. The phone and browser apps can't use tailcat routes
+tailcat must pair again. The Android and browser apps can't use tailcat routes
 yet.
 
 ### Pair from your tailnet without copying codes

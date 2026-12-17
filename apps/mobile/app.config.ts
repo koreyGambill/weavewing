@@ -316,7 +316,8 @@ const config: ExpoConfig = {
       NSPhotoLibraryAddUsageDescription: "Allow Weavewing to save images to your photo library.",
       // System picture in picture needs background audio to start and survive outside the app.
       UIBackgroundModes: ["audio"],
-      ITSAppUsesNonExemptEncryption: false,
+      // tailcat routes encrypt traffic with WireGuard and Noise, which no exemption covers.
+      ITSAppUsesNonExemptEncryption: true,
       // Capture builds disable multitasking because iPadOS otherwise ignores orientation requests.
       ...(process.env.WEAVE_SHOWCASE_CAPTURE_BUILD === "1"
         ? {
@@ -473,6 +474,7 @@ const config: ExpoConfig = {
       },
     ],
     "./plugins/withIosCocoaPodsUuidCache.cjs",
+    "./plugins/withIosTailcat.cjs",
     // Compile out the unused pedometer to avoid an iOS motion purpose string.
     ["expo-sensors", { motionPermission: false }],
     // Mods run in reverse order; expo-widgets must create and wipe the target before assets are added.
