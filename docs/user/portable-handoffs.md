@@ -56,7 +56,8 @@ from a project or everywhere, are left out. It sends nothing to a provider, writ
 and never switches to a model if a record cannot be read; its **Limits** section says what
 it left out, such as older messages, tool activity, messages from other agents and
 attachments. From **Hand off from here**, it leaves out anything saved after that reply,
-including a brief changed later. Servers without this choice do not show it.
+including a brief changed later, and marks a question card unknown when its saved record
+cannot show whether it was answered by then. Servers without this choice do not show it.
 
 ## What a portable handoff carries
 

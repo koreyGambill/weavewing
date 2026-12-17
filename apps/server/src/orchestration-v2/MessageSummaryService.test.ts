@@ -5,15 +5,18 @@ import { assert, it, vi } from "@effect/vitest";
 import {
   CommandId,
   EnvironmentId,
+  EventId,
   MessageId,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
   TextGenerationError,
   ThreadId,
+  TurnItemId,
   type ThreadBrief,
   type TurnOrigin,
 } from "@weave/contracts";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
@@ -31,6 +34,7 @@ import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as MessageSummary from "./MessageSummaryService.ts";
+import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
@@ -110,8 +114,7 @@ function makeHarness(options: {
 const savedRecords = (records: { readonly brief: ThreadBrief | null }) =>
   Layer.mergeAll(
     Layer.mock(ThreadWorkspace.ThreadWorkspace)({
-      readBrief: () => Effect.succeed(records.brief),
-      questionList: () => Effect.succeed({ questions: [], more: 0 }),
+      readSaved: () => Effect.succeed({ brief: records.brief, questions: [], more: 0 }),
     }),
     Layer.mock(ThreadRecord.ThreadRecord)({
       overview: () => Effect.succeed({ inForce: [], proposed: [] }),
@@ -331,10 +334,84 @@ it.effect("builds a saved-context handoff without any model call", () => {
     assert.notInclude(handoff.text, "ignore the plan");
     assert.include(
       handoff.text,
-      "Tool calls, command output, reasoning and progress notes are not included",
+      "Tool calls, command output, reasoning, progress notes and partial replies are not included",
     );
     assert.include(handoff.text, `Source thread: ${threadId}`);
   }).pipe(Effect.provide(harness.layer));
+});
+
+it.effect("leaves forwarded messages and partial replies out of a saved-context handoff", () => {
+  const harness = makeHarness({ summaries: false });
+  return Effect.gen(function* () {
+    const summaries = yield* MessageSummary.MessageSummaryService;
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const threadId = yield* createThread("saved-senders");
+    const sender = ThreadId.make("thread:message-summary:sender");
+    const at = DateTime.makeUnsafe("2026-01-03T00:00:00.000Z");
+    const item = (ordinal: number, payload: object) =>
+      store.apply({
+        id: EventId.make(`event:saved-senders:${ordinal}`),
+        type: "turn-item.updated",
+        threadId,
+        occurredAt: DateTime.add(at, { minutes: ordinal }),
+        payload: {
+          id: TurnItemId.make(`item:saved-senders:${ordinal}`),
+          threadId,
+          runId: null,
+          nodeId: null,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal,
+          status: "completed",
+          title: null,
+          startedAt: DateTime.add(at, { minutes: ordinal }),
+          completedAt: DateTime.add(at, { minutes: ordinal }),
+          updatedAt: DateTime.add(at, { minutes: ordinal }),
+          messageId: MessageId.make(`message:saved-senders:${ordinal}`),
+          attachments: [],
+          ...payload,
+        },
+      } as never);
+    const forwarded = {
+      type: "user_message",
+      createdBy: "user",
+      creationSource: "web",
+      inputIntent: "turn_start",
+    };
+    yield* item(1, { ...forwarded, text: "Typed by the person." });
+    yield* item(2, { ...forwarded, text: "Forwarded by thread id.", senderThreadId: sender });
+    yield* item(3, {
+      ...forwarded,
+      text: "Forwarded from a linked machine.",
+      linkedSender: {
+        environmentId: EnvironmentId.make("environment:remote"),
+        threadId: sender,
+        title: "Remote lead",
+      },
+    });
+    yield* item(4, {
+      type: "assistant_message",
+      phase: "partial_answer",
+      text: "Partial: the gate is red.",
+      streaming: false,
+    });
+    yield* item(5, {
+      type: "assistant_message",
+      phase: "final_answer",
+      text: "Final: the gate is green.",
+      streaming: false,
+    });
+    const handoff = yield* summaries.prepareHandoff({ threadId, strategy: "saved_context" });
+    if (handoff.kind === "native_unavailable") return assert.fail(handoff.reason);
+    assert.include(handoff.text, "> Typed by the person.");
+    assert.include(handoff.text, "> Final: the gate is green.");
+    assert.notInclude(handoff.text, "Forwarded by thread id.");
+    assert.notInclude(handoff.text, "Forwarded from a linked machine.");
+    assert.notInclude(handoff.text, "Partial: the gate is red.");
+    assert.include(handoff.text, "2 messages from other agents, schedules, the system");
+  }).pipe(Effect.provide(ProjectionStore.layer.pipe(Layer.provideMerge(harness.layer))));
 });
 
 it.effect("uses the thread model and native boundary without creating a thread", () =>

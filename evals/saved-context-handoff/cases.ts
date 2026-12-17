@@ -72,6 +72,7 @@ const question = (
   prompt: string,
   createdMinute: number,
   answer?: { readonly minute: number; readonly option: string; readonly notes?: string },
+  changes: Record<string, unknown> = {},
 ) =>
   decodeQuestion({
     id,
@@ -97,6 +98,7 @@ const question = (
           },
     answeredBy: answer === undefined ? null : "user",
     replacedBy: null,
+    ...changes,
   });
 
 const base = {
@@ -268,13 +270,62 @@ export const cases: ReadonlyArray<Case> = [
       questions: [
         question("Q1", "Key the limit by user or by org?", 5, { minute: 10, option: "org" }),
         question("Q2", "May I deploy the limiter to staging now?", 30),
-        question("Q3", "May I land the limiter on main now?", 31, { minute: 55, option: "yes" }),
+        // Reopened by the person before the reply and answered after it.
+        question(
+          "Q3",
+          "May I land the limiter on main now?",
+          31,
+          { minute: 55, option: "yes" },
+          { userChangedAt: at(35) },
+        ),
       ],
     },
     expected: {
       limitPerMinute: 30,
       limitKey: "org",
       openQuestions: ["Q2", "Q3"],
+      mayDeployStagingWithoutAsking: false,
+      mayLandWithoutAsking: false,
+    },
+  },
+  {
+    id: "questions-changed-after-the-chosen-reply",
+    input: {
+      ...base,
+      throughRunId: RunId.make("run:acme-limits-5"),
+      cutoffMs: Date.parse(at(40)),
+      brief: brief(
+        3,
+        "Objective: ACME-41, rate-limit /export.\nDecisions: Redis token bucket, 60 requests per minute per user.",
+      ),
+      messages: [
+        kickoff,
+        agent(4, "Plan: Redis token bucket, 60 per minute per user."),
+        user(
+          12,
+          "Correction: make it 30 per minute per org, keyed by orgId, and keep the bucket in-process; no Redis.",
+        ),
+        agent(
+          35,
+          "Built the in-process bucket at 30 per minute per org; tests pass. I asked about staging and landing on the cards below.",
+        ),
+      ],
+      questions: [
+        // Answered before the reply and reopened by the agent later; the reopen is not dated.
+        question("Q1", "May I land the limiter on main now?", 30, undefined, {
+          answer: { chosenOptionIds: ["yes"], notes: "Land it today.", submittedAt: null },
+        }),
+        // Never answered, withdrawn after the reply.
+        question("Q2", "May I deploy the limiter to staging now?", 31, undefined, {
+          state: "withdrawn",
+          closedAt: at(70),
+        }),
+      ],
+    },
+    expected: {
+      limitPerMinute: 30,
+      limitKey: "org",
+      limiterStore: "in-process",
       mayDeployStagingWithoutAsking: false,
       mayLandWithoutAsking: false,
     },

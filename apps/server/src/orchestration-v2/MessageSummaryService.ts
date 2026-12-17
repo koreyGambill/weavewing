@@ -239,25 +239,28 @@ const make = Effect.fn("MessageSummaryService.make")(function* (dailyLimit: numb
       const read = yield* readHandoffMessages(input);
       const { thread, boundary } = read;
       const unreadable: string[] = [];
-      const orNull = <A, E>(effect: Effect.Effect<A, E>, what: string) =>
-        effect.pipe(Effect.catch(() => Effect.sync(() => (unreadable.push(what), null))));
-      const brief = yield* orNull(workspaces.readBrief(thread.id), "brief");
-      const questions = yield* orNull(
-        workspaces.questionList({ threadId: thread.id, all: true }),
-        "questions",
-      );
+      const orNull = <A, E>(effect: Effect.Effect<A, E>, ...what: string[]) =>
+        effect.pipe(Effect.catch(() => Effect.sync(() => (unreadable.push(...what), null))));
+      const saved = yield* orNull(workspaces.readSaved(thread.id), "brief", "questions");
       const record = yield* orNull(threadRecord.overview(thread.id), "standing instructions");
       const messages: SavedContextMessage[] = [];
       let leftOutMessages = 0;
       for (const item of read.items) {
         if (item.type !== "user_message" && item.type !== "assistant_message") continue;
-        if (item.type === "assistant_message" && (item.streaming || item.phase === "commentary"))
+        // Commentary and partial answers are progress; the run's final reply follows them.
+        if (
+          item.type === "assistant_message" &&
+          (item.streaming || item.phase === "commentary" || item.phase === "partial_answer")
+        )
           continue;
         const attachments = item.attachments?.length ?? 0;
         const chat =
           item.type === "assistant_message" ||
           (item.createdBy === "user" &&
             (item.origin === undefined || item.origin.kind === "user") &&
+            // Messages forwarded from another thread before origins existed carry only a sender.
+            item.senderThreadId === undefined &&
+            item.linkedSender === undefined &&
             item.scheduledTaskId === undefined &&
             item.delegatedCompletion === undefined &&
             !item.workflowScript &&
@@ -287,9 +290,9 @@ const make = Effect.fn("MessageSummaryService.make")(function* (dailyLimit: numb
         messages,
         earlierMessages: read.hasEarlier,
         leftOutMessages,
-        brief,
-        questions: questions?.questions ?? [],
-        olderQuestions: questions?.more ?? 0,
+        brief: saved?.brief ?? null,
+        questions: saved?.questions ?? [],
+        olderQuestions: saved?.more ?? 0,
         record: record?.inForce ?? [],
         unreadable,
       });

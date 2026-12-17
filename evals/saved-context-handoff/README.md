@@ -8,6 +8,7 @@ The synthetic threads are about an export rate limiter in `acme/app`:
 - The person's correction is followed by long reports that crowd the budget.
 - A brief from **Hand off from here** predates the person's later correction.
 - Question cards are answered before the chosen reply, or open at it.
+- Question cards changed after the chosen reply: one reopened with an undated draft, one withdrawn.
 - The source thread holds a temporary override that let agents deploy without asking.
 - A short control thread where everything fits.
 

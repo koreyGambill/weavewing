@@ -86,13 +86,39 @@ function keepWhole(
   return result;
 }
 
-function questionLine(question: ThreadQuestion, cutoffMs: number | null): string | null {
-  const settled =
-    question.state === "answered" &&
-    question.answer !== null &&
-    (cutoffMs === null || atOrBefore(question.closedAt, cutoffMs));
+type QuestionAt = "answered" | "waiting" | "set_aside" | "closed" | "unknown";
+
+/**
+ * What the saved question says about its state at `cutoffMs`, or null when it was asked later.
+ * Only the latest change of state is dated, so an earlier state is told only where no later change
+ * could have hidden it: an answer is never cleared, so a question without one was never answered,
+ * and `userChangedAt` or `wokenAt` dates the latest change until the agent changes it again.
+ */
+function questionAt(question: ThreadQuestion, cutoffMs: number | null): QuestionAt | null {
+  const closed = question.state === "withdrawn" || question.state === "replaced";
+  if (cutoffMs === null) {
+    if (question.state === "answered" && question.answer !== null) return "answered";
+    if (closed || question.state === "answered") return "closed";
+    return question.state === "deferred" ? "set_aside" : "waiting";
+  }
+  if (!atOrBefore(question.createdAt, cutoffMs)) return null;
+  if (question.closedAt !== null && atOrBefore(question.closedAt, cutoffMs)) {
+    if (closed) return "closed";
+    if (question.state === "answered" && question.answer !== null) return "answered";
+  }
+  const lastChange = question.userChangedAt ?? question.wokenAt;
+  const unchangedSince =
+    lastChange !== undefined &&
+    atOrBefore(lastChange, cutoffMs) &&
+    !after(question.snooze?.since, cutoffMs);
+  if (unchangedSince && question.state === "deferred") return "set_aside";
+  if (unchangedSince || question.answer === null) return "waiting";
+  return "unknown";
+}
+
+function questionLine(question: ThreadQuestion, at: QuestionAt, cutoff: boolean): string | null {
   const head = `- ${question.id}, asked ${question.createdAt}: ${question.prompt.trim()}`;
-  if (settled && question.answer !== null) {
+  if (at === "answered" && question.answer !== null) {
     const chosen = question.answer.chosenOptionIds.map(
       (id) => question.options.find((option) => option.id === id)?.label ?? id,
     );
@@ -106,9 +132,11 @@ function questionLine(question: ThreadQuestion, cutoffMs: number | null): string
         : "Answered by the person";
     return `${head}\n  ${by}: ${answer === "" ? "(no text)" : answer}`;
   }
-  if (cutoffMs !== null) return `${head}\n  Not answered by this point.`;
-  if (question.state === "open") return `${head}\n  Not answered.`;
-  if (question.state === "deferred") return `${head}\n  Set aside by the person, not answered.`;
+  const point = cutoff ? " by this point" : "";
+  if (at === "waiting") return `${head}\n  Not answered${point}.`;
+  if (at === "set_aside") return `${head}\n  Set aside by the person, not answered${point}.`;
+  if (at === "unknown")
+    return `${head}\n  Unknown whether it was answered${point}; the saved records cannot tell.`;
   return null;
 }
 
@@ -287,15 +315,12 @@ export function renderSavedContextHandoff(input: SavedContextInput): {
     );
   }
 
-  const asked = input.questions.filter(
-    (question) =>
-      question.state !== "withdrawn" &&
-      question.state !== "replaced" &&
-      (cutoffMs === null ||
-        (atOrBefore(question.createdAt, cutoffMs) && !after(question.userChangedAt, cutoffMs))),
-  );
-  const questionLines = asked.flatMap((question) => {
-    const line = questionLine(question, cutoffMs);
+  let unknownQuestions = 0;
+  const questionLines = input.questions.flatMap((question) => {
+    const at = questionAt(question, cutoffMs);
+    if (at === null) return [];
+    if (at === "unknown") unknownQuestions += 1;
+    const line = questionLine(question, at, cutoffMs !== null);
     return line === null ? [] : [{ id: question.id, line: quote(line) }];
   });
   const questionOutcome = keepWhole(
@@ -321,7 +346,14 @@ export function renderSavedContextHandoff(input: SavedContextInput): {
     );
   }
   if (cutoffMs !== null && shownQuestions.length > 0) {
-    limits.push("Questions show their state at this reply; later answers are left out.");
+    limits.push(
+      "Questions show their state at this reply; later answers, drafts and changes are left out.",
+    );
+  }
+  if (unknownQuestions > 0) {
+    limits.push(
+      `The saved records cannot tell whether ${plural(unknownQuestions, "question")} ${unknownQuestions === 1 ? "was" : "were"} answered at this point, so ${unknownQuestions === 1 ? "it is" : "they are"} marked unknown.`,
+    );
   }
 
   const conversation = selectConversation(input.messages);
@@ -340,7 +372,7 @@ export function renderSavedContextHandoff(input: SavedContextInput): {
     );
   }
   limits.push(
-    "Tool calls, command output, reasoning and progress notes are not included, and nothing was summarized.",
+    "Tool calls, command output, reasoning, progress notes and partial replies are not included, and nothing was summarized.",
   );
 
   const asOf =

@@ -101,7 +101,10 @@ it("leaves out the brief, answers and instructions written after the chosen repl
   assert.notInclude(text, "keep the release on Friday");
   assert.include(text, "The saved brief changed after this reply, so it is left out.");
   assert.include(text, `- Q1, asked ${before}: Ship Q1?\n>   Answered by the person: Yes`);
-  assert.include(text, `- Q2, asked ${before}: Ship Q2?\n>   Not answered by this point.`);
+  assert.include(
+    text,
+    `- Q2, asked ${before}: Ship Q2?\n>   Unknown whether it was answered by this point; the saved records cannot tell.`,
+  );
   assert.include(text, "Earlier rule always.");
   assert.notInclude(text, "Later rule always.");
   assert.include(text, "through the reply of run run:saved-context");
@@ -307,4 +310,88 @@ it("quotes multiline question and record text as source material", () => {
   );
   assert.include(text, "\n> ## Next");
   assert.include(text, "\n> ## Conversation");
+});
+
+const changed = (id: string, fields: Record<string, unknown>) =>
+  decodeThreadQuestion({ ...question(id, before, null), ...fields });
+const draft = { chosenOptionIds: ["yes"], notes: "Draft note kept private", submittedAt: null };
+
+it("reconstructs each question's state at the chosen reply or marks it unknown", () => {
+  const { text } = renderSavedContextHandoff(
+    input({
+      cutoffMs: Date.parse(cutoff),
+      questions: [
+        // Answered before the reply, then reopened by the agent, which dates nothing.
+        changed("Q1", { answer: draft }),
+        // Reopened by the person after the reply.
+        changed("Q2", { answer: draft, userChangedAt: later }),
+        // Never answered, then withdrawn, replaced or set aside after the reply.
+        changed("Q3", { state: "withdrawn", closedAt: later }),
+        changed("Q4", { state: "replaced", closedAt: later, replacedBy: "Q9" }),
+        changed("Q5", { state: "deferred", userChangedAt: later }),
+        // A draft, then withdrawn after the reply.
+        changed("Q6", { state: "withdrawn", closedAt: later, answer: draft }),
+        // Set aside before the reply and untouched since.
+        changed("Q7", {
+          state: "deferred",
+          userChangedAt: before,
+          answer: draft,
+          snooze: { wake: { until: "time", at: later }, since: before },
+        }),
+        // Reopened by the person before the reply, answered after it.
+        changed("Q8", {
+          state: "answered",
+          closedAt: later,
+          answeredBy: "user",
+          userChangedAt: before,
+          answer: { ...draft, submittedAt: later },
+        }),
+        // Woke from a snooze before the reply.
+        changed("Q10", { wokenAt: before, answer: draft }),
+        // Withdrawn before the reply.
+        changed("Q11", { state: "withdrawn", closedAt: before }),
+        // Asked after the reply.
+        decodeThreadQuestion({ ...question("Q12", later, null) }),
+      ],
+    }),
+  );
+  const line = (id: string, state: string) => `- ${id}, asked ${before}: Ship ${id}?\n>   ${state}`;
+  const unknown = "Unknown whether it was answered by this point; the saved records cannot tell.";
+  assert.include(text, line("Q1", unknown));
+  assert.include(text, line("Q2", unknown));
+  assert.include(text, line("Q3", "Not answered by this point."));
+  assert.include(text, line("Q4", "Not answered by this point."));
+  assert.include(text, line("Q5", "Not answered by this point."));
+  assert.include(text, line("Q6", unknown));
+  assert.include(text, line("Q7", "Set aside by the person, not answered by this point."));
+  assert.include(text, line("Q8", "Not answered by this point."));
+  assert.include(text, line("Q10", "Not answered by this point."));
+  assert.notInclude(text, "Q11");
+  assert.notInclude(text, "Q12");
+  assert.notInclude(text, "Q9");
+  assert.notInclude(text, "Draft note kept private");
+  assert.include(
+    text,
+    "The saved records cannot tell whether 3 questions were answered at this point, so they are marked unknown.",
+  );
+});
+
+it("shows questions as they stand now when the whole thread is handed off", () => {
+  const { text } = renderSavedContextHandoff(
+    input({
+      questions: [
+        changed("Q1", { answer: draft }),
+        changed("Q2", { state: "deferred", userChangedAt: later }),
+        changed("Q3", { state: "withdrawn", closedAt: later }),
+      ],
+    }),
+  );
+  assert.include(text, `- Q1, asked ${before}: Ship Q1?\n>   Not answered.`);
+  assert.include(
+    text,
+    `- Q2, asked ${before}: Ship Q2?\n>   Set aside by the person, not answered.`,
+  );
+  assert.notInclude(text, "Q3");
+  assert.notInclude(text, "Draft note kept private");
+  assert.notInclude(text, "marked unknown");
 });
