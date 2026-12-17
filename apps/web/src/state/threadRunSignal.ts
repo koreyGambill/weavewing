@@ -1,4 +1,5 @@
 import { scopeThreadRef } from "@weave/client-runtime/environment";
+import { latestRunEnd } from "@weave/client-runtime/override-activity";
 import type { EnvironmentId, ThreadId } from "@weave/contracts";
 import { Atom } from "effect/reactivity";
 
@@ -36,4 +37,25 @@ const runSignal = Atom.family((key: string) =>
  */
 export function threadRunSignal(environmentId: EnvironmentId, threadId: ThreadId) {
   return runSignal(JSON.stringify([environmentId, threadId]));
+}
+
+const environmentRunEnd = Atom.family((environmentId: EnvironmentId) =>
+  Atom.make((get) =>
+    latestRunEnd(get(environmentThreadShells.environmentThreadsAtom(environmentId))),
+  ).pipe(Atom.withLabel(`thread-run:environment-end:${environmentId}`)),
+);
+
+const runOrEnvironmentEndSignal = Atom.family((key: string) => {
+  const [environmentId, threadId] = JSON.parse(key) as [EnvironmentId, ThreadId];
+  return Atom.make((get) =>
+    [get(runSignal(key)), get(environmentRunEnd(environmentId))].join("\n"),
+  ).pipe(Atom.withLabel(`thread-run:signal-or-environment-end:${threadId}`));
+});
+
+/**
+ * `threadRunSignal`, which also changes when any thread in the environment finishes a run. Another
+ * thread's agent writes while its own run is open, so this reaches an idle thread without polling.
+ */
+export function threadOrEnvironmentRunSignal(environmentId: EnvironmentId, threadId: ThreadId) {
+  return runOrEnvironmentEndSignal(JSON.stringify([environmentId, threadId]));
 }

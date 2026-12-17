@@ -55,3 +55,26 @@ describe("environment accents", () => {
     }),
   );
 });
+
+describe("override receipt dismissals", () => {
+  it.effect(
+    "keeps each thread's dismissed sequence across loads and drops a malformed record",
+    () =>
+      Effect.gen(function* () {
+        const seen = { "env-work:lead": 7, "env-home:lead": 2 };
+        const kept = yield* MobilePreferences.MobilePreferencesStore.pipe(
+          Effect.flatMap((store) => store.load),
+          Effect.provide(preferencesLayer({ overrideReceiptsSeenThrough: seen })),
+        );
+        expect(kept.overrideReceiptsSeenThrough).toEqual(seen);
+
+        const dropped = yield* MobilePreferences.MobilePreferencesStore.pipe(
+          Effect.flatMap((store) => store.load),
+          Effect.provide(
+            preferencesLayer({ overrideReceiptsSeenThrough: { "env-work:lead": "7" } }),
+          ),
+        );
+        expect(dropped).not.toHaveProperty("overrideReceiptsSeenThrough");
+      }),
+  );
+});

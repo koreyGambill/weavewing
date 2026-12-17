@@ -12,12 +12,14 @@ const harness = vi.hoisted(() => ({
   page: null as ThreadRecordActivityPage | null,
   canRead: true,
   canWrite: true,
+  preferencesLoaded: true,
   seen: {} as Readonly<Record<string, number>>,
   reads: [] as Array<unknown>,
   writes: [] as Array<{ name: string; input: unknown }>,
 }));
 
 vi.mock("react-native", () => ({
+  ScrollView: ({ children }: { children: ReactNode }) => <div>{children}</div>,
   View: ({
     children,
     accessibilityLabel,
@@ -26,12 +28,29 @@ vi.mock("react-native", () => ({
     accessibilityLabel?: string;
   }) => <div aria-label={accessibilityLabel}>{children}</div>,
 }));
-vi.mock("@effect/atom-react", () => ({
-  useAtomValue: (atom: unknown) => (atom === "seen" ? harness.seen : harness.canWrite),
-  useAtomSet: () => (value: Readonly<Record<string, number>>) => {
-    harness.seen = value;
-  },
-}));
+vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ bottom: 0 }) }));
+vi.mock("@effect/atom-react", async () => {
+  const { AsyncResult } = await import("effect/reactivity");
+  return {
+    useAtomValue: (atom: unknown) =>
+      atom === "preferences"
+        ? harness.preferencesLoaded
+          ? AsyncResult.success({ overrideReceiptsSeenThrough: harness.seen })
+          : AsyncResult.initial()
+        : harness.canWrite,
+    useAtomSet:
+      () =>
+      (update: {
+        transform: (current: { overrideReceiptsSeenThrough?: Record<string, number> }) => {
+          overrideReceiptsSeenThrough?: Readonly<Record<string, number>>;
+        };
+      }) => {
+        harness.seen =
+          update.transform({ overrideReceiptsSeenThrough: { ...harness.seen } })
+            .overrideReceiptsSeenThrough ?? {};
+      },
+  };
+});
 vi.mock("../../../components/ui/AppText", () => ({
   AppText: ({ children }: { children: ReactNode }) => <span>{children}</span>,
 }));
@@ -53,12 +72,25 @@ vi.mock("../../../components/ui/Button", () => ({
   ),
 }));
 vi.mock("../../../components/ui/Dialog", () => ({ alert: vi.fn() }));
+vi.mock("../../../components/ui/Sheet", () => ({
+  Sheet: (props: { title: string; children: ReactNode; onClose: () => void }) => (
+    <section aria-label={props.title}>
+      {props.children}
+      <button type="button" onClick={props.onClose}>
+        Close sheet
+      </button>
+    </section>
+  ),
+}));
 vi.mock("../../../state/entities", () => ({
   useThreadShell: () => ({ title: "Planning" }),
 }));
+vi.mock("../../../state/preferences", () => ({
+  mobilePreferencesAtom: "preferences",
+  updateMobilePreferencesAtom: "update-preferences",
+}));
 vi.mock("../../../state/session", () => ({ useEnvironmentScope: () => harness.canRead }));
 vi.mock("../../../state/thread-record", () => ({
-  overrideReceiptsSeenThroughAtom: "seen",
   threadRecordActivity: (target: unknown) => target,
   threadRecordRetire: { permissionAtom: () => null, name: "retire" },
   threadRecordRevise: { permissionAtom: () => null, name: "revise" },
@@ -126,6 +158,7 @@ afterEach(() => {
   harness.page = null;
   harness.canRead = true;
   harness.canWrite = true;
+  harness.preferencesLoaded = true;
   harness.seen = {};
   harness.reads = [];
   harness.writes = [];
@@ -231,7 +264,7 @@ describe("ThreadOverrideReceipts", () => {
     harness.page = { items: [{ sequence: 7, entry, current: entry }], next: null };
     const view = await render();
     await act(async () => button(view.container, "Dismiss override changes")?.click());
-    expect(Object.values(harness.seen)).toEqual([7]);
+    expect(harness.seen).toEqual({ "env:chat": 7 });
     await view.rerender();
     expect(view.container.textContent).toBe("");
     harness.page = { items: [], next: null };
@@ -246,6 +279,160 @@ describe("ThreadOverrideReceipts", () => {
     const view = await render();
     expect(harness.reads).toEqual([]);
     expect(view.container.textContent).toBe("");
+    await view.unmount();
+  });
+
+  it("keeps a dismissal saved on the device after the app restarts, and History still lists it", async () => {
+    const entry = applied();
+    harness.page = { items: [{ sequence: 7, entry, current: entry }], next: null };
+    harness.seen = { "env:chat": 7, "other-env:chat": 3 };
+    const restarted = await render();
+    expect(restarted.container.textContent).toBe("");
+    await restarted.unmount();
+
+    harness.seen = { "other-env:chat": 9 };
+    const elsewhere = await render();
+    expect(elsewhere.container.textContent).toContain("Agent applied override");
+    await act(async () => button(elsewhere.container, "Dismiss override changes")?.click());
+    expect(harness.seen).toEqual({ "other-env:chat": 9, "env:chat": 7 });
+    await elsewhere.unmount();
+  });
+
+  it("shows nothing until saved dismissals load", async () => {
+    const entry = applied();
+    harness.page = { items: [{ sequence: 7, entry, current: entry }], next: null };
+    harness.preferencesLoaded = false;
+    const view = await render();
+    expect(view.container.textContent).toBe("");
+    await view.unmount();
+  });
+
+  it("opens History from the block, listing a change the user then dismissed", async () => {
+    const entry = applied();
+    harness.page = { items: [{ sequence: 7, entry, current: entry }], next: null };
+    const view = await render();
+    await act(async () => button(view.container, "Override change history")?.click());
+    const sheet = view.container.querySelector('[aria-label="Override changes"]');
+    expect(sheet?.textContent).toContain("Agent applied override");
+    await act(async () => button(view.container, "Dismiss override changes")?.click());
+    await view.rerender();
+    expect(view.container.querySelector('[aria-label="Override changes by agents"]')).toBeNull();
+    expect(view.container.querySelector('[aria-label="Override changes"]')?.textContent).toContain(
+      "Why: Staging is down",
+    );
+    await act(async () => button(view.container, "Close sheet")?.click());
+    expect(view.container.textContent).toBe("");
+    await view.unmount();
+  });
+
+  it("credits the lead's agent in the worker and names the worker in the lead", async () => {
+    const leadChange = applied({
+      threadId: ThreadId.make("worker"),
+      overrideChange: {
+        action: "applied",
+        reason: "Unblock the worker",
+        actorThreadId: ThreadId.make("chat"),
+      },
+    });
+    harness.page = {
+      items: [
+        {
+          sequence: 4,
+          entry: leadChange,
+          current: leadChange,
+          threadTitle: "Fix login",
+          actorThreadTitle: "Release lead",
+        },
+      ],
+      next: null,
+    };
+    const view = await render();
+    const text = view.container.textContent ?? "";
+    expect(text).toContain("By this thread's agent · on Fix login · Only “Fix login”");
+    expect(text).not.toContain("the agent in");
+    await act(async () =>
+      button(view.container, "Undo: Agent applied override Skip the e2e suite")?.click(),
+    );
+    expect(harness.writes).toEqual([
+      {
+        name: "retire",
+        input: { threadId: ThreadId.make("worker"), id: leadChange.id, expectedRevision: 1 },
+      },
+    ]);
+    await view.unmount();
+
+    const fromLead = applied({
+      overrideChange: {
+        action: "applied",
+        reason: "Unblock the worker",
+        actorThreadId: ThreadId.make("lead"),
+      },
+    });
+    harness.page = {
+      items: [
+        {
+          sequence: 4,
+          entry: fromLead,
+          current: fromLead,
+          threadTitle: "Fix login",
+          actorThreadTitle: "Release lead",
+        },
+      ],
+      next: null,
+    };
+    const worker = await render();
+    expect(worker.container.textContent).toContain("By the agent in Release lead · This thread");
+    await worker.unmount();
+  });
+
+  it("names the acting and holding threads in another project after the lead ends it", async () => {
+    const ended = applied({
+      threadId: ThreadId.make("worker"),
+      revision: 2,
+      state: "retired",
+      scope: { kind: "everywhere" },
+      overrideChange: {
+        action: "ended",
+        reason: "Worker is done",
+        actorThreadId: ThreadId.make("lead"),
+      },
+    });
+    harness.page = {
+      items: [
+        {
+          sequence: 6,
+          entry: ended,
+          current: ended,
+          threadTitle: "Fix login",
+          actorThreadTitle: "Release lead",
+        },
+      ],
+      next: null,
+    };
+    const view = await render();
+    expect(view.container.textContent).toContain(
+      "By the agent in Release lead · on Fix login · All projects in this environment",
+    );
+    await act(async () =>
+      button(view.container, "Undo: Agent deleted override Skip the e2e suite")?.click(),
+    );
+    expect(harness.writes).toEqual([
+      {
+        name: "restore",
+        input: { threadId: ThreadId.make("worker"), id: ended.id, expectedRevision: 2 },
+      },
+    ]);
+    await view.unmount();
+  });
+
+  it("refuses Undo once the override's end has passed", async () => {
+    const lapsed = applied({ until: "2026-12-16T11:30:00.000Z" });
+    harness.page = { items: [{ sequence: 3, entry: lapsed, current: lapsed }], next: null };
+    const view = await render();
+    expect(view.container.textContent).toContain("It has already ended.");
+    expect(
+      button(view.container, "Undo: Agent applied override Skip the e2e suite"),
+    ).toBeUndefined();
     await view.unmount();
   });
 });

@@ -4,6 +4,7 @@ import {
   dismissedThrough,
   overrideReceipts,
   type OverrideReceipt,
+  type OverrideReceiptThread,
   type OverrideUndo,
 } from "@weave/client-runtime/override-activity";
 import type { AtomCommandResult } from "@weave/client-runtime/state/runtime";
@@ -85,11 +86,19 @@ function useReceiptUndo(threadRef: ScopedThreadRef, onChanged: () => void) {
 
 type ReceiptUndo = ReturnType<typeof useReceiptUndo>;
 
-function SourceThread({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
-  const title = useThreadShell(threadRef)?.title ?? "another thread";
+/** Another thread a receipt names, by the server's title, else the one this client knows. */
+function ReceiptThread({
+  thread,
+  environmentId,
+}: {
+  readonly thread: OverrideReceiptThread;
+  readonly environmentId: ScopedThreadRef["environmentId"];
+}) {
+  const threadRef = scopeThreadRef(environmentId, thread.threadId);
+  const known = useThreadShell(threadRef)?.title;
   return (
     <ThreadOpenLink thread={threadRef} className="underline underline-offset-2">
-      {title}
+      {thread.title ?? known ?? "another thread"}
     </ThreadOpenLink>
   );
 }
@@ -132,18 +141,24 @@ export function OverrideReceiptRow({
         <dt>Why</dt>
         <dd className="min-w-0 wrap-anywhere text-foreground">{receipt.reason}</dd>
         <dt>By</dt>
-        <dd className="min-w-0">
-          {receipt.sourceThreadId === undefined ? (
+        <dd className="min-w-0 wrap-anywhere">
+          {receipt.actor === undefined ? (
             "This thread's agent"
           ) : (
             <>
               The agent in{" "}
-              <SourceThread
-                threadRef={scopeThreadRef(threadRef.environmentId, receipt.sourceThreadId)}
-              />
+              <ReceiptThread thread={receipt.actor} environmentId={threadRef.environmentId} />
             </>
           )}
         </dd>
+        {receipt.target === undefined ? null : (
+          <>
+            <dt>Thread</dt>
+            <dd className="min-w-0 wrap-anywhere">
+              <ReceiptThread thread={receipt.target} environmentId={threadRef.environmentId} />
+            </dd>
+          </>
+        )}
         <dt>Scope</dt>
         <dd>{receipt.scope}</dd>
         {receipt.until === undefined ? null : (

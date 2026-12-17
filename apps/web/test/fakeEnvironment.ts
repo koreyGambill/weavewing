@@ -245,6 +245,7 @@ export interface FakeThread {
       | "waitingFlags"
       | "tags"
       | "settledOverride"
+      | "latestRunCompletedAt"
     >
   >;
   /** Makes this a side chat of that thread. */

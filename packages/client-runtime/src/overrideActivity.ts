@@ -9,6 +9,8 @@ import {
   type ThreadRecordReviseInput,
 } from "@weave/contracts";
 
+import { latestRunCompletedAt } from "./state/models.ts";
+
 export const OVERRIDE_ACTION_TITLE: Record<ThreadRecordOverrideAction, string> = {
   applied: "Agent applied override",
   updated: "Agent updated override",
@@ -37,6 +39,13 @@ export type OverrideUndo =
   | { readonly kind: "retire" | "restore"; readonly input: ThreadRecordRetireInput }
   | { readonly kind: "revise"; readonly input: ThreadRecordReviseInput };
 
+/** A thread a receipt names other than the one being viewed. */
+export interface OverrideReceiptThread {
+  readonly threadId: ThreadId;
+  /** The server's title for it; absent from older servers and for a deleted thread. */
+  readonly title: string | undefined;
+}
+
 /** An agent's override change as a receipt: what it did, why, where it reaches and how to undo it. */
 export interface OverrideReceipt {
   readonly key: string;
@@ -49,8 +58,10 @@ export interface OverrideReceipt {
   /** When the override ends, or ended, as the agent's revision set it. */
   readonly until: string | undefined;
   readonly writtenAt: string;
-  /** The thread that holds the entry when it is not the one being viewed. */
-  readonly sourceThreadId: ThreadId | undefined;
+  /** The thread whose agent made the change; absent when it was this thread's own agent. */
+  readonly actor: OverrideReceiptThread | undefined;
+  /** The thread that holds the entry, where Undo acts; absent when it is this thread. */
+  readonly target: OverrideReceiptThread | undefined;
   readonly changes: ReadonlyArray<OverrideFieldChange>;
   /** How to undo it now, or why it can no longer be undone from here. */
   readonly undo: OverrideUndo | { readonly blocked: string };
@@ -111,11 +122,12 @@ function undoFor(
   const ended = (until: string | undefined) => until !== undefined && Date.parse(until) <= nowMs;
   switch (action) {
     case "applied":
-      return current.state === "active"
+      return current.state === "active" && !ended(current.until)
         ? { kind: "retire", input: target }
         : { blocked: "It has already ended." };
     case "updated":
-      if (current.state !== "active") return { blocked: "It has already ended." };
+      if (current.state !== "active" || ended(current.until))
+        return { blocked: "It has already ended." };
       if (before === undefined)
         return { blocked: "Its earlier version is not visible from this thread." };
       if (ended(before.until)) return { blocked: "Its earlier end date has passed." };
@@ -127,6 +139,18 @@ function undoFor(
   }
 }
 
+/**
+ * How a receipt names where an override reaches. A thread-only override held by another thread
+ * names that thread, so it never reads as reaching the one being viewed.
+ */
+function scopeLabel(entry: ThreadRecordEntry, target: OverrideReceiptThread | undefined): string {
+  const scope = entry.scope ?? { kind: "thread" };
+  if (scope.kind === "everywhere") return ENVIRONMENT_WIDE_SCOPE;
+  if (scope.kind === "thread" && target !== undefined)
+    return target.title === undefined ? "Only another thread" : `Only “${target.title}”`;
+  return decisionScopeLabel(scope);
+}
+
 /** The receipt for one item of `threadRecord.activity`, read from the thread `threadId`. */
 export function overrideReceipt(
   item: ThreadRecordOverrideActivity,
@@ -136,6 +160,18 @@ export function overrideReceipt(
   const change = item.entry.overrideChange;
   if (change === undefined) return null;
   const { entry } = item;
+  // Changes recorded before agents could act on other threads were made by the holder's own agent.
+  const actorId = change.actorThreadId ?? entry.threadId;
+  const target =
+    entry.threadId === threadId ? undefined : { threadId: entry.threadId, title: item.threadTitle };
+  const actor =
+    actorId === threadId
+      ? undefined
+      : {
+          threadId: actorId,
+          title:
+            item.actorThreadTitle ?? (actorId === entry.threadId ? item.threadTitle : undefined),
+        };
   return {
     key: `${entry.threadId}:${entry.id}:${entry.revision}`,
     sequence: item.sequence,
@@ -143,13 +179,11 @@ export function overrideReceipt(
     title: OVERRIDE_ACTION_TITLE[change.action],
     reason: change.reason,
     label: entry.label,
-    scope:
-      entry.scope?.kind === "everywhere"
-        ? ENVIRONMENT_WIDE_SCOPE
-        : decisionScopeLabel(entry.scope ?? { kind: "thread" }),
+    scope: scopeLabel(entry, target),
     until: entry.until,
     writtenAt: entry.writtenAt,
-    sourceThreadId: entry.threadId === threadId ? undefined : entry.threadId,
+    actor,
+    target,
     changes: fieldChanges(change.action, entry, item.before),
     undo: undoFor(item, change.action, nowMs),
   };
@@ -169,10 +203,46 @@ export function overrideReceipts(
   });
 }
 
+// Enough threads for everyday use; the oldest dismissal drops first, and its receipts return once.
+const DISMISSED_THREADS = 300;
+
+/**
+ * `seenThrough` with `key`, a scoped thread key, dismissed through `sequence`. It never moves a
+ * thread back and keeps the newest dismissals when it holds too many threads.
+ */
+export function rememberDismissal(
+  seenThrough: Readonly<Record<string, number>>,
+  key: string,
+  sequence: number,
+): Readonly<Record<string, number>> {
+  if ((seenThrough[key] ?? 0) >= sequence) return seenThrough;
+  const { [key]: _previous, ...rest } = seenThrough;
+  const kept = Object.entries(rest).slice(-(DISMISSED_THREADS - 1));
+  return { ...Object.fromEntries(kept), [key]: sequence };
+}
+
 /** The sequence to remember once `receipts` are dismissed, never moving back. */
 export function dismissedThrough(
   receipts: ReadonlyArray<Pick<OverrideReceipt, "sequence">>,
   seenThrough = 0,
 ): number {
   return receipts.reduce((highest, { sequence }) => Math.max(highest, sequence), seenThrough);
+}
+
+/**
+ * The newest run that finished among `threads`, as a key that changes only when another run
+ * finishes. Another thread's agent can change an override that reaches an idle thread, and it
+ * writes while its own run is open, so a finished run anywhere is when to read activity again.
+ */
+export function latestRunEnd(
+  threads: ReadonlyArray<Parameters<typeof latestRunCompletedAt>[0]>,
+): string | null {
+  let latest: string | null = null;
+  for (const thread of threads) {
+    const completedAt = latestRunCompletedAt(thread);
+    if (completedAt === null) continue;
+    const key = `${completedAt}|${thread.latestRunId}`;
+    if (latest === null || key > latest) latest = key;
+  }
+  return latest;
 }

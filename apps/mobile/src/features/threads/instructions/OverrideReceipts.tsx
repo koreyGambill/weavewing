@@ -3,7 +3,9 @@ import { scopedThreadKey, scopeThreadRef } from "@weave/client-runtime/environme
 import {
   dismissedThrough,
   overrideReceipts,
+  rememberDismissal,
   type OverrideReceipt,
+  type OverrideReceiptThread,
   type OverrideUndo,
 } from "@weave/client-runtime/override-activity";
 import {
@@ -12,17 +14,20 @@ import {
   type AtomCommandResult,
 } from "@weave/client-runtime/state/runtime";
 import { AuthOrchestrationReadScope, type ScopedThreadRef } from "@weave/contracts";
+import { AsyncResult } from "effect/reactivity";
 import { useState } from "react";
-import { View } from "react-native";
+import { ScrollView, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppText as Text } from "../../../components/ui/AppText";
 import { Button } from "../../../components/ui/Button";
 import * as Dialog from "../../../components/ui/Dialog";
+import { Sheet } from "../../../components/ui/Sheet";
 import { useThreadShell } from "../../../state/entities";
+import { mobilePreferencesAtom, updateMobilePreferencesAtom } from "../../../state/preferences";
 import { useEnvironmentQuery } from "../../../state/query";
 import { useEnvironmentScope } from "../../../state/session";
 import {
-  overrideReceiptsSeenThroughAtom,
   threadRecordActivity,
   threadRecordRestore,
   threadRecordRetire,
@@ -78,9 +83,13 @@ function useReceiptUndo(threadRef: ScopedThreadRef, onChanged: () => void) {
 
 type ReceiptUndo = ReturnType<typeof useReceiptUndo>;
 
-function SourceThread(props: { readonly threadRef: ScopedThreadRef }) {
-  const title = useThreadShell(props.threadRef)?.title ?? "another thread";
-  return <>{title}</>;
+/** Another thread a receipt names, by the server's title, else the one this device knows. */
+function ReceiptThread(props: {
+  readonly thread: OverrideReceiptThread;
+  readonly environmentId: ScopedThreadRef["environmentId"];
+}) {
+  const known = useThreadShell(scopeThreadRef(props.environmentId, props.thread.threadId))?.title;
+  return <>{props.thread.title ?? known ?? "another thread"}</>;
 }
 
 /**
@@ -106,14 +115,18 @@ function OverrideReceiptRow(props: {
       </Text>
       <Text selectable className="font-sans text-xs text-foreground-muted">
         {"By "}
-        {receipt.sourceThreadId === undefined ? (
+        {receipt.actor === undefined ? (
           "this thread's agent"
         ) : (
           <>
             {"the agent in "}
-            <SourceThread
-              threadRef={scopeThreadRef(props.threadRef.environmentId, receipt.sourceThreadId)}
-            />
+            <ReceiptThread thread={receipt.actor} environmentId={props.threadRef.environmentId} />
+          </>
+        )}
+        {receipt.target === undefined ? null : (
+          <>
+            {" · on "}
+            <ReceiptThread thread={receipt.target} environmentId={props.threadRef.environmentId} />
           </>
         )}
         {` · ${receipt.scope}`}
@@ -168,8 +181,8 @@ function OverrideReceiptRow(props: {
 /**
  * Agent override changes that reach this thread and the user has not dismissed, above the
  * composer. It asks for nothing and counts toward nothing waiting; with no such change it renders
- * nothing. Dismissing hides what it lists while the app runs; the thread's Overrides history keeps
- * every change.
+ * nothing. Dismissing hides what it lists on this device, across restarts; History keeps every
+ * change.
  */
 export function ThreadOverrideReceipts(props: { readonly threadRef: ScopedThreadRef }) {
   const { environmentId, threadId } = props.threadRef;
@@ -178,19 +191,66 @@ export function ThreadOverrideReceipts(props: { readonly threadRef: ScopedThread
     canRead ? threadRecordActivity({ environmentId, input: { threadId } }) : null,
   );
   const key = scopedThreadKey(props.threadRef);
-  const seen = useAtomValue(overrideReceiptsSeenThroughAtom);
-  const setSeen = useAtomSet(overrideReceiptsSeenThroughAtom);
+  const preferences = useAtomValue(mobilePreferencesAtom);
+  const updatePreferences = useAtomSet(updateMobilePreferencesAtom);
+  const [showHistory, setShowHistory] = useState(false);
   const undo = useReceiptUndo(props.threadRef, query.refresh);
-  if (query.data === null) return null;
-  const seenThrough = seen[key] ?? 0;
-  const receipts = overrideReceipts(
-    query.data.items,
-    threadId,
-    query.successResult?.timestamp ?? 0,
-    seenThrough,
+  // Until saved dismissals load, show nothing rather than changes the user already dismissed.
+  const seenThrough = AsyncResult.isSuccess(preferences)
+    ? (preferences.value.overrideReceiptsSeenThrough?.[key] ?? 0)
+    : null;
+  const receipts =
+    query.data === null || seenThrough === null
+      ? []
+      : overrideReceipts(
+          query.data.items,
+          threadId,
+          query.successResult?.timestamp ?? 0,
+          seenThrough,
+        );
+  return (
+    <>
+      {receipts.length === 0 || query.data === null ? null : (
+        <ReceiptsBlock
+          receipts={receipts}
+          more={Math.max(0, receipts.length - COMPOSER_LIMIT) + (query.data.next === null ? 0 : 1)}
+          threadRef={props.threadRef}
+          undo={undo}
+          onHistory={() => setShowHistory(true)}
+          onDismiss={() => {
+            const through = dismissedThrough(receipts, seenThrough ?? 0);
+            updatePreferences({
+              transform: (current) => ({
+                overrideReceiptsSeenThrough: rememberDismissal(
+                  current.overrideReceiptsSeenThrough ?? {},
+                  key,
+                  through,
+                ),
+              }),
+            });
+          }}
+        />
+      )}
+      {showHistory ? (
+        <OverrideHistorySheet
+          threadRef={props.threadRef}
+          onChanged={query.refresh}
+          onClose={() => setShowHistory(false)}
+        />
+      ) : null}
+    </>
   );
-  if (receipts.length === 0) return null;
-  const more = Math.max(0, receipts.length - COMPOSER_LIMIT) + (query.data.next === null ? 0 : 1);
+}
+
+function ReceiptsBlock(props: {
+  readonly receipts: ReadonlyArray<OverrideReceipt>;
+  readonly more: number;
+  readonly threadRef: ScopedThreadRef;
+  readonly undo: ReceiptUndo;
+  readonly onHistory: () => void;
+  readonly onDismiss: () => void;
+}) {
+  const { receipts, more } = props;
   return (
     <View
       accessibilityRole="summary"
@@ -202,12 +262,20 @@ export function ThreadOverrideReceipts(props: { readonly threadRef: ScopedThread
           {`Overrides · ${receipts.length === 1 ? "1 change by an agent" : `${receipts.length} changes by agents`}`}
         </Text>
         <Button
+          label="History"
+          size="compact"
+          tone="text"
+          accessibilityLabel="Override change history"
+          accessibilityHint="Lists every agent change to an override that reaches this thread"
+          onPress={props.onHistory}
+        />
+        <Button
           label="Dismiss"
           size="compact"
           tone="text"
           accessibilityLabel="Dismiss override changes"
-          accessibilityHint="Hides these changes here; the thread's Overrides history keeps them"
-          onPress={() => setSeen({ ...seen, [key]: dismissedThrough(receipts, seenThrough) })}
+          accessibilityHint="Hides these changes on this device; History keeps them"
+          onPress={props.onDismiss}
         />
       </View>
       {receipts.slice(0, COMPOSER_LIMIT).map((receipt) => (
@@ -215,15 +283,42 @@ export function ThreadOverrideReceipts(props: { readonly threadRef: ScopedThread
           key={receipt.key}
           receipt={receipt}
           threadRef={props.threadRef}
-          undo={undo}
+          undo={props.undo}
         />
       ))}
       {more > 0 ? (
-        <Text className="font-sans text-xs text-foreground-muted">
-          More in the thread's details, under Overrides history.
-        </Text>
+        <View className="items-start">
+          <Button
+            label={more === 1 ? "1 more in History" : "More in History"}
+            size="compact"
+            tone="text"
+            onPress={props.onHistory}
+          />
+        </View>
       ) : null}
     </View>
+  );
+}
+
+function OverrideHistorySheet(props: {
+  readonly threadRef: ScopedThreadRef;
+  readonly onChanged: () => void;
+  readonly onClose: () => void;
+}) {
+  const insets = useSafeAreaInsets();
+  return (
+    <Sheet title="Override changes" fullHeight onClose={props.onClose}>
+      <ScrollView
+        contentInsetAdjustmentBehavior="automatic"
+        contentContainerStyle={{
+          paddingHorizontal: 16,
+          paddingTop: 12,
+          paddingBottom: Math.max(20, insets.bottom),
+        }}
+      >
+        <OverrideActivityHistory threadRef={props.threadRef} onChanged={props.onChanged} />
+      </ScrollView>
+    </Sheet>
   );
 }
 

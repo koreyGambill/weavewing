@@ -1,12 +1,10 @@
 import { scopedThreadKey } from "@weave/client-runtime/environment";
+import { rememberDismissal } from "@weave/client-runtime/override-activity";
 import type { ScopedThreadRef } from "@weave/contracts";
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 
 import { resolveStorage } from "../../lib/storage";
-
-// Enough threads for everyday use; the oldest dismissal drops first, and its receipts return once.
-const MAX_THREADS = 300;
 
 interface OverrideReceiptsState {
   /** Per scoped thread key, the newest activity sequence the user dismissed above the composer. */
@@ -20,13 +18,9 @@ export const useOverrideReceiptsStore = create<OverrideReceiptsState>()(
     (set) => ({
       seenThrough: {},
       dismiss: (threadRef, sequence) =>
-        set(({ seenThrough }) => {
-          const key = scopedThreadKey(threadRef);
-          if ((seenThrough[key] ?? 0) >= sequence) return { seenThrough };
-          const { [key]: _previous, ...rest } = seenThrough;
-          const kept = Object.entries(rest).slice(-(MAX_THREADS - 1));
-          return { seenThrough: { ...Object.fromEntries(kept), [key]: sequence } };
-        }),
+        set(({ seenThrough }) => ({
+          seenThrough: rememberDismissal(seenThrough, scopedThreadKey(threadRef), sequence),
+        })),
     }),
     {
       name: "weave:override-receipts",

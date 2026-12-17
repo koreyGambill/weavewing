@@ -145,16 +145,22 @@ edit, discard or reject, and **Show history** for ones replaced, withdrawn,
 discarded or expired; an override ended early shows there as withdrawn.
 Neither the composer row nor **Waiting on you** counts them.
 
-When an agent applies, changes or ends an override that reaches the thread, an
-**Overrides** block above the composer says so: **Agent applied override**,
-**Agent updated override** or **Agent deleted override**, with the agent's reason,
-which thread's agent did it, its scope and end (an environment-wide one reads
-**All projects in this environment**), and each changed field before and
-after. **Undo** reverses one change while nothing has changed it since; otherwise
-the block says why it can't. The block asks nothing of you and adds to no count.
-Dismiss it to hide those changes on that device; on mobile a dismissal lasts
-until the app restarts. Every change stays under **History** in
-**Context → Overrides**, or **Show history** in the mobile **Overrides**.
+When an agent applies, changes or ends an override that reaches the thread, or
+one in another thread, an **Overrides** block above the composer says so:
+**Agent applied override**, **Agent updated override** or **Agent deleted
+override**, with the agent's reason, which thread's agent did it, the thread that
+holds the override when it is not this one, its scope and end, and each changed
+field before and after. A lead's change to a worker shows in both: the lead reads
+**This thread's agent** with the worker's title, and the worker names the lead.
+An override kept to one other thread reads **Only** and that thread's title; an
+environment-wide one reads **All projects in this environment**. **Undo** acts
+on the thread that holds the override and reverses one change while nothing has
+changed it since and it has not ended; otherwise the block says why it can't.
+The block asks nothing of you and adds to no count. A thread you are not using
+picks up another thread's change when that thread's turn ends. Dismiss the block
+to hide those changes on that device, including after a restart. Every change
+stays under **History**, on the block or in **Context → Overrides**, or under
+**Show history** in the mobile **Overrides**.
 
 **Marks** lists personal to-dos you flagged in the conversation. Select one to jump
 to its passage, mark it **Done**, or choose **Snooze** to hide it until a time you

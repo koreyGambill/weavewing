@@ -9,6 +9,7 @@ import {
 } from "@weave/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@weave/contracts/settings";
 import type * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
@@ -25,6 +26,7 @@ import { useOverrideReceiptsStore } from "./overrideReceiptsStore";
 import {
   ENVIRONMENT_ID,
   answerRpc,
+  emitThreadShell,
   installFakeEnvironment,
   threadWithHistory,
   type FakeDriver,
@@ -78,7 +80,10 @@ function overrideThread(name: string) {
   return { thread, before, updated };
 }
 
-async function mountThread(thread: ReturnType<typeof threadWithHistory>) {
+async function mountThread(
+  thread: ReturnType<typeof threadWithHistory>,
+  others: ReadonlyArray<ReturnType<typeof threadWithHistory>> = [],
+) {
   await using stack = new AsyncDisposableStack();
   const initialSize = { width: window.innerWidth, height: window.innerHeight };
   stack.defer(() => page.viewport(initialSize.width, initialSize.height));
@@ -91,7 +96,7 @@ async function mountThread(thread: ReturnType<typeof threadWithHistory>) {
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
   });
-  stack.use(installFakeEnvironment([thread]));
+  stack.use(installFakeEnvironment([thread, ...others]));
   const router = getRouter(
     createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
   );
@@ -232,4 +237,163 @@ it("shows nothing above the composer when no agent changed an override", async (
   await expect
     .element(page.getByRole("region", { name: "Override changes by agents" }))
     .not.toBeInTheDocument();
+});
+
+it("credits the lead's own agent and names the worker whose thread-only override it changed", async () => {
+  const { thread: leadThread, before } = overrideThread("override-receipt-lead");
+  const worker = ThreadId.make("override-receipt-worker");
+  const change: ThreadRecordEntry = {
+    ...before,
+    threadId: worker,
+    overrideChange: {
+      action: "applied",
+      reason: "Unblock the worker",
+      actorThreadId: leadThread.id,
+    },
+  };
+  const retires: unknown[] = [];
+  using _activity = answerRpc(WS_METHODS.threadRecordActivity, () =>
+    Effect.succeed({
+      items: [
+        {
+          sequence: 3,
+          entry: change,
+          current: change,
+          threadTitle: "Fix login",
+          actorThreadTitle: leadThread.title,
+        },
+      ],
+      next: null,
+    }),
+  );
+  using _retire = answerRpc(WS_METHODS.threadRecordRetire, (input: unknown) =>
+    Effect.sync(() => {
+      retires.push(input);
+      return { ...change, state: "retired", revision: 2 };
+    }),
+  );
+  await using _app = await mountThread(leadThread);
+  const block = page.getByRole("region", { name: "Override changes by agents" });
+  await expect.element(block.getByText("This thread's agent")).toBeVisible();
+  await expect.element(block.getByText("Fix login", { exact: true })).toBeVisible();
+  await expect.element(block.getByText("Only “Fix login”")).toBeVisible();
+  await expect.element(block.getByText("This thread", { exact: true })).not.toBeInTheDocument();
+  await expect.element(block.getByText(/^The agent in/)).not.toBeInTheDocument();
+  await block.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect.element(block.getByText("You undid this.")).toBeVisible();
+  expect(retires).toEqual([{ threadId: worker, id: change.id, expectedRevision: 1 }]);
+});
+
+it("credits the lead's agent by its title in the worker the override applies to", async () => {
+  const { thread: worker, before } = overrideThread("override-receipt-worker-view");
+  const change: ThreadRecordEntry = {
+    ...before,
+    overrideChange: {
+      action: "ended",
+      reason: "Worker is done",
+      actorThreadId: ThreadId.make("override-receipt-lead-elsewhere"),
+    },
+    revision: 2,
+    state: "retired",
+  };
+  using _activity = answerRpc(WS_METHODS.threadRecordActivity, () =>
+    Effect.succeed({
+      items: [
+        {
+          sequence: 5,
+          entry: change,
+          current: change,
+          threadTitle: worker.title,
+          actorThreadTitle: "Release lead",
+        },
+      ],
+      next: null,
+    }),
+  );
+  await using _app = await mountThread(worker);
+  const block = page.getByRole("region", { name: "Override changes by agents" });
+  await expect.element(block.getByText("Agent deleted override")).toBeVisible();
+  await expect.element(block.getByText("Release lead", { exact: true })).toBeVisible();
+  await expect.element(block.getByText("This thread", { exact: true })).toBeVisible();
+  await expect.element(block.getByText("This thread's agent")).not.toBeInTheDocument();
+  await expect.element(block.getByRole("button", { name: "Undo", exact: true })).toBeVisible();
+});
+
+it("names the acting and holding threads of an environment-wide change in another project", async () => {
+  const { thread, before } = overrideThread("override-receipt-third");
+  const change: ThreadRecordEntry = {
+    ...before,
+    threadId: ThreadId.make("override-receipt-holder"),
+    scope: { kind: "everywhere" },
+    overrideChange: {
+      action: "applied",
+      reason: "Release needs the runners",
+      actorThreadId: ThreadId.make("override-receipt-actor"),
+    },
+  };
+  using _activity = answerRpc(WS_METHODS.threadRecordActivity, () =>
+    Effect.succeed({
+      items: [
+        {
+          sequence: 8,
+          entry: change,
+          current: change,
+          threadTitle: "Fix login",
+          actorThreadTitle: "Release lead",
+        },
+      ],
+      next: null,
+    }),
+  );
+  await using _app = await mountThread(thread);
+  const block = page.getByRole("region", { name: "Override changes by agents" });
+  await expect.element(block.getByText("Release lead", { exact: true })).toBeVisible();
+  await expect.element(block.getByText("Fix login", { exact: true })).toBeVisible();
+  await expect.element(block.getByText("All projects in this environment")).toBeVisible();
+});
+
+it("refuses Undo once the override's end has passed", async () => {
+  const { thread, before } = overrideThread("override-receipt-lapsed");
+  const lapsed = { ...before, until: "2026-01-01T00:00:00.000Z" };
+  using _activity = answerRpc(WS_METHODS.threadRecordActivity, () =>
+    Effect.succeed({ items: [{ sequence: 2, entry: lapsed, current: lapsed }], next: null }),
+  );
+  await using _app = await mountThread(thread);
+  const block = page.getByRole("region", { name: "Override changes by agents" });
+  await expect.element(block.getByText("It has already ended.")).toBeVisible();
+  await expect.element(block.getByRole("button", { name: "Undo" })).not.toBeInTheDocument();
+});
+
+it("reads changes again in an idle thread once another thread's run ends", async () => {
+  const { thread, before } = overrideThread("override-receipt-idle");
+  const lead = threadWithHistory("override-receipt-idle-lead", 1);
+  const change: ThreadRecordEntry = {
+    ...before,
+    overrideChange: { action: "applied", reason: "Lead unblocked you", actorThreadId: lead.id },
+  };
+  let reads = 0;
+  let items: ThreadRecordActivityPage["items"] = [];
+  using _activity = answerRpc(WS_METHODS.threadRecordActivity, () =>
+    Effect.sync((): ThreadRecordActivityPage => {
+      reads++;
+      return { items, next: null };
+    }),
+  );
+  await using _app = await mountThread(thread, [lead]);
+  await vi.waitFor(() => expect(reads).toBeGreaterThan(0));
+  const block = page.getByRole("region", { name: "Override changes by agents" });
+  await expect.element(block).not.toBeInTheDocument();
+
+  items = [{ sequence: 3, entry: change, current: change, actorThreadTitle: lead.title }];
+  const next = threadWithHistory("override-receipt-idle-lead", 2);
+  await act(() =>
+    emitThreadShell({
+      ...lead,
+      runs: next.runs,
+      items: next.items,
+      shell: { latestRunCompletedAt: DateTime.makeUnsafe("2099-01-01T00:00:00.000Z") },
+    }),
+  );
+  await expect.element(block.getByText("Lead unblocked you")).toBeVisible();
+  await expect.element(block.getByText(lead.title, { exact: true })).toBeVisible();
 });
