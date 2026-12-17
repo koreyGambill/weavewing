@@ -16,6 +16,7 @@ import {
   COMPOSER_ROW_PRIORITY,
   type ComposerRowAgentsSummary,
   type ComposerRowItem,
+  type ComposerRowMenuRow,
   hasRelatedChats,
   summarizeComposerRowAgents,
 } from "./composerRowItems";
@@ -153,8 +154,10 @@ function QuickLookMenuRow({
   icon,
   label,
   detail,
+  menu,
 }: {
   threadRef: ScopedThreadRef;
+  menu: ComposerRowMenuRow;
   kind: QuickLookKind;
   icon: ReactNode;
   label: string;
@@ -162,7 +165,7 @@ function QuickLookMenuRow({
 }) {
   const { open, toggle } = useComposerLocalArea(threadRef);
   return (
-    <MenuItem onClick={() => toggle(kind, null)}>
+    <MenuItem onClick={() => toggle(kind, menu.openQuickLook())}>
       {icon}
       {open?.kind === kind ? `Close ${label.toLowerCase()}` : label}
       {detail === undefined ? null : <MenuItemDetail>{detail}</MenuItemDetail>}
@@ -210,8 +213,9 @@ export function useThreadComposerRowItems(input: {
           hasRelated={hasRelated}
         />
       ),
-      renderMenuRow: () => (
+      renderMenuRow: (menu) => (
         <QuickLookMenuRow
+          menu={menu}
           threadRef={threadRef}
           kind="agents"
           icon={<BotIcon />}
@@ -230,8 +234,14 @@ export function useThreadComposerRowItems(input: {
       priority: COMPOSER_ROW_PRIORITY.goals,
       hidden: !hasGoals,
       renderRowItem: () => <GoalsToggle threadRef={threadRef} />,
-      renderMenuRow: () => (
-        <QuickLookMenuRow threadRef={threadRef} kind="goals" icon={<FlagIcon />} label="Goals" />
+      renderMenuRow: (menu) => (
+        <QuickLookMenuRow
+          menu={menu}
+          threadRef={threadRef}
+          kind="goals"
+          icon={<FlagIcon />}
+          label="Goals"
+        />
       ),
     },
     tools,

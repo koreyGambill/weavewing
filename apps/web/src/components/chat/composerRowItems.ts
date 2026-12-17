@@ -71,6 +71,11 @@ export interface ComposerRowMenuRow {
    */
   readonly openPopover: (open?: () => void) => void;
   /**
+   * Closes ⋯ without taking focus back, for a row that opens a quick look, which takes the
+   * keyboard itself. Returns the ⋯ button, for focus to return to when the quick look closes.
+   */
+  readonly openQuickLook: () => HTMLElement | null;
+  /**
    * Put on the element that shows the item's value. While the row is open, the item's
    * control can render its own live value there through `useComposerRowItemPlacement()`,
    * so the ⋯ row and the control cannot disagree.

@@ -2,7 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { scopedThreadKey } from "@weave/client-runtime/environment";
 import { threadQuestionHasDraft } from "@weave/client-runtime/state/thread-questions";
 import type { MessageFollowUp, ScopedThreadRef } from "@weave/contracts";
-import { FlagIcon, HourglassIcon } from "lucide-react";
+import { FlagIcon, HistoryIcon, HourglassIcon } from "lucide-react";
 import { useEffect, useId, useState, type ReactNode } from "react";
 
 import { useQuietThreadShell } from "../../state/entities";
@@ -10,17 +10,20 @@ import { useSaveQuestionDraft, waitingCardsEnvironmentIdsAtom } from "../../stat
 import { useThreadContextSidebarStore } from "../../threadContextSidebarStore";
 import { ThreadFlagList } from "../flags/GoalFlagList";
 import { ThreadGoalsArea, useThreadGoals, type ThreadGoals } from "../initiative/GoalsStrip";
-import { openThreadQuestions, openWaitingTile } from "../questions/openThreadQuestions";
+import { openThreadQuestions } from "../questions/openThreadQuestions";
+import { QuestionSnoozeLabel } from "../questions/QuestionSnoozeLabel";
 import { WAITING_TABS, type WaitingTab } from "../questions/waitingTool.logic";
 import { addDraftedAnswersToComposer, useQuestionsInComposer } from "../questions/questionComposer";
 import { questionDraftWriter } from "../questions/questionDraftWriter";
 import { ComposerMarksList, useActiveMarks } from "../reviews/FollowUps";
 import { Button } from "../ui/button";
+import { Toggle } from "../ui/toggle";
 import type { ThreadWaiting } from "../waiting/useThreadWaiting";
 import { WaitingItemsList } from "../waiting/WaitingItemsList";
 import { WAITING_KIND_ICON, WaitingAnswerIcon } from "../waiting/waitingKindIcon";
 import {
   actionableWaitingGroups,
+  collaborationHistory,
   localControlTabs,
   trackedAnswerCountLabel,
   type LocalControlKind,
@@ -30,8 +33,11 @@ import { ComposerLocalArea } from "./ComposerLocalArea";
 import {
   dropComposerLocalArea,
   revealComposerLocalArea,
+  setComposerQuickLookExpanded,
+  setComposerQuickLookHistory,
   setComposerQuickLookOutlet,
   useComposerLocalArea,
+  useComposerQuickLookHistory,
   type QuickLookKind,
 } from "./composerLocalAreaState";
 
@@ -90,8 +96,8 @@ function LocalControls({
   useEffect(() => {
     if (focusedGoal !== undefined) revealComposerLocalArea(threadRef, focusedGoal);
   }, [threadRef, focusedGoal]);
-  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- the open quick look lives in a store the row below the composer shares, so leaving the thread closes it rather than reopening it on return
-  useEffect(() => () => dropComposerLocalArea(threadRef), [threadRef]);
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- the open quick look lives in a store the row below the composer shares, so leaving the thread closes it rather than reopening it on return, unless the user pinned it
+  useEffect(() => () => dropComposerLocalArea(threadRef, { keepPinned: true }), [threadRef]);
   const tabs = stepAside
     ? []
     : localControlTabs({ summary: waiting?.summary ?? null, marks: marks.length });
@@ -108,16 +114,18 @@ function LocalControls({
   // Four or more buttons in a narrow composer keep only icon and count, so the row stays one line.
   const compact = tabs.length > 3;
   return (
-    // Escape from a button closes the open quick look too, as from inside it; the quick look's own
-    // handler runs first and marks the event handled.
+    // Escape from a button restores or closes the open quick look too, as from inside it; the quick
+    // look's own handler runs first and marks the event handled. No container query here: one
+    // would anchor an expanded quick look to this row instead of the composer.
     <div
       data-composer-local-controls
-      className="@container flex flex-col gap-1.5 has-[>*:not(:empty)]:mb-1.5"
+      className="flex flex-col gap-1.5 has-[>*:not(:empty)]:mb-1.5"
       onKeyDown={(event) => {
         if (event.key !== "Escape" || event.defaultPrevented || open === null) return;
         if (!event.currentTarget.contains(event.target as Node)) return;
         event.preventDefault();
-        close();
+        if (open.expanded) setComposerQuickLookExpanded(threadRef, false);
+        else close();
       }}
     >
       {/* The row below the composer renders its quick looks into this element. */}
@@ -138,7 +146,11 @@ function LocalControls({
         )}
       </div>
       {tabs.length === 0 ? null : (
-        <div role="group" aria-label="This thread's items" className="flex flex-wrap gap-1">
+        <div
+          role="group"
+          aria-label="This thread's items"
+          className="@container flex flex-wrap gap-1"
+        >
           {tabs.map((tab) => (
             <Button
               key={tab.kind}
@@ -179,7 +191,6 @@ function LocalArea({
   readonly goals: ThreadGoals | null;
   readonly marks: ReadonlyArray<MessageFollowUp>;
 }) {
-  const summary = waiting?.summary ?? null;
   switch (kind) {
     case "questions":
       return waiting === null ? null : (
@@ -191,7 +202,7 @@ function LocalArea({
           icon={TAB_ICON.questions}
           note={<DiscussingNote waiting={waiting} kind="question" />}
           actions={<AnswerDraftedButton waiting={waiting} />}
-          onOpenInPanel={summary?.hasQuestions ? () => openWaitingTile(threadRef) : undefined}
+          onOpenInPanel={() => openThreadQuestions(threadRef, false, { tab: "questions" })}
         >
           <QuestionsList waiting={waiting} />
         </ComposerLocalArea>
@@ -205,11 +216,7 @@ function LocalArea({
           regionLabel="Answers in this thread"
           icon={TAB_ICON.answers}
           note={<AnswersNote waiting={waiting} />}
-          onOpenInPanel={
-            (summary?.answersToRead ?? 0) > 0
-              ? () => openWaitingTile(threadRef, "answers")
-              : undefined
-          }
+          onOpenInPanel={() => openThreadQuestions(threadRef, false, { tab: "answers" })}
         >
           <AnswersList waiting={waiting} />
         </ComposerLocalArea>
@@ -223,7 +230,7 @@ function LocalArea({
           regionLabel="Tasks in this thread"
           icon={TAB_ICON.tasks}
           note={<DiscussingNote waiting={waiting} kind="task" />}
-          onOpenInPanel={() => openMarks(threadRef)}
+          onOpenInPanel={() => openThreadQuestions(threadRef, false, { tab: "tasks" })}
         >
           <TasksList waiting={waiting} />
         </ComposerLocalArea>
@@ -264,8 +271,8 @@ const COLLABORATION_TAB_LABEL: Record<WaitingTab, string> = {
 
 /**
  * Collaboration in the quick look: what this thread waits on, by kind, and the passages agents
- * flagged here. Its history, including what is snoozed, owed or done, opens in the Collaboration
- * panel on the same tab.
+ * flagged here. Every tab counts what waits now, zero included; history is opt-in per thread and
+ * never adds to a count. The panel opens on the same tab.
  */
 function CollaborationArea({
   id,
@@ -280,9 +287,10 @@ function CollaborationArea({
 }) {
   const summary = waiting?.summary ?? null;
   const shell = useQuietThreadShell(threadRef);
-  // Flags follow the waiting-cards setting, as in the Collaboration panel.
-  const flagsShown = useAtomValue(waitingCardsEnvironmentIdsAtom).includes(threadRef.environmentId);
-  const flags = flagsShown ? (shell?.waitingFlags ?? []) : [];
+  // Everything here follows the waiting-cards setting, as in the Collaboration panel.
+  const shown = useAtomValue(waitingCardsEnvironmentIdsAtom).includes(threadRef.environmentId);
+  const flags = shown ? (shell?.waitingFlags ?? []) : [];
+  const history = useComposerQuickLookHistory(threadRef);
   const count = (kind: WaitingTab) =>
     kind === "answers"
       ? (summary?.answersToRead ?? 0)
@@ -295,6 +303,10 @@ function CollaborationArea({
     (count("flags") > 0 && WAITING_TABS.every((kind) => kind === "flags" || count(kind) === 0)
       ? "flags"
       : "questions");
+  const earlier =
+    current === "flags" || !shown || !history
+      ? []
+      : collaborationHistory(current, shell?.waiting, shell?.waitingAnswers);
   return (
     <ComposerLocalArea
       threadRef={threadRef}
@@ -310,31 +322,45 @@ function CollaborationArea({
           label: (
             <>
               {COLLABORATION_TAB_LABEL[value]}
-              {count(value) > 0 ? (
-                // Flags hold up no agent, so their count stays quiet.
-                <span
-                  className={cn(
-                    "ms-1 tabular-nums",
-                    value === "flags" ? "text-muted-foreground" : "font-semibold",
-                  )}
-                >
-                  {count(value)}
-                </span>
-              ) : null}
+              {/* Flags hold up no agent, and zero asks nothing, so those counts stay quiet. */}
+              <span
+                className={cn(
+                  "ms-1 tabular-nums",
+                  value === "flags" || count(value) === 0
+                    ? "text-muted-foreground"
+                    : "font-semibold",
+                )}
+              >
+                {count(value)}
+              </span>
             </>
           ),
         })),
       }}
       actions={
-        current === "questions" && waiting !== null ? (
-          <AnswerDraftedButton waiting={waiting} />
-        ) : null
+        <>
+          {current === "questions" && waiting !== null ? (
+            <AnswerDraftedButton waiting={waiting} />
+          ) : null}
+          {/* Flagged keeps its own fold of received and dismissed flags as its history. */}
+          {shown && current !== "flags" ? (
+            <Toggle
+              variant="pill"
+              size="segmented"
+              pressed={history}
+              onPressedChange={(pressed) => setComposerQuickLookHistory(threadRef, pressed)}
+            >
+              <HistoryIcon aria-hidden />
+              History
+            </Toggle>
+          ) : null}
+        </>
       }
       onOpenInPanel={() => openThreadQuestions(threadRef, false, { tab: current })}
     >
       {current === "flags" ? (
         <div className="px-2 py-1.5">
-          {flagsShown ? (
+          {shown ? (
             <ThreadFlagList
               thread={threadRef}
               title={shell?.title ?? ""}
@@ -349,19 +375,66 @@ function CollaborationArea({
             </p>
           )}
         </div>
-      ) : waiting === null || count(current) === 0 ? (
-        <p className="px-2 py-1.5 text-xs text-muted-foreground">
-          Nothing in {COLLABORATION_TAB_LABEL[current].toLowerCase()} waits on you here. Open the
-          panel for its history.
-        </p>
-      ) : current === "questions" ? (
-        <QuestionsList waiting={waiting} />
-      ) : current === "answers" ? (
-        <AnswersList waiting={waiting} />
-      ) : current === "tasks" ? (
-        <TasksList waiting={waiting} />
-      ) : null}
+      ) : (
+        <>
+          {waiting === null || count(current) === 0 ? (
+            <p className="px-2 py-1.5 text-xs text-muted-foreground">
+              Nothing in {COLLABORATION_TAB_LABEL[current].toLowerCase()} waits on you here.
+            </p>
+          ) : current === "questions" ? (
+            <QuestionsList waiting={waiting} />
+          ) : current === "answers" ? (
+            <AnswersList waiting={waiting} />
+          ) : (
+            <TasksList waiting={waiting} />
+          )}
+          {history && shown ? (
+            <CollaborationHistory
+              label={`Earlier ${COLLABORATION_TAB_LABEL[current].toLowerCase()}`}
+              rows={earlier}
+            />
+          ) : null}
+        </>
+      )}
     </ComposerLocalArea>
+  );
+}
+
+/** What no longer waits here, under what does; read-only, since the panel holds each card. */
+function CollaborationHistory({
+  label,
+  rows,
+}: {
+  readonly label: string;
+  readonly rows: ReturnType<typeof collaborationHistory>;
+}) {
+  return (
+    <section aria-label={label} className="px-2 py-1.5">
+      <h3 className="text-xs font-semibold text-muted-foreground">Earlier</h3>
+      {rows.length === 0 ? (
+        <p className="py-1 text-xs text-muted-foreground">Nothing earlier in this thread.</p>
+      ) : (
+        <ul className="flex flex-col">
+          {rows.map((row) => (
+            <li key={row.key} className="flex min-w-0 items-baseline gap-1.5 py-1 text-sm">
+              <span className="shrink-0 font-semibold tabular-nums text-muted-foreground">
+                {row.ref}
+              </span>
+              <span className="min-w-0 flex-1 truncate">{row.title}</span>
+              <span className="shrink-0 text-xs text-muted-foreground">
+                {row.status}
+                {row.snooze === undefined ? null : (
+                  <>
+                    {" · "}
+                    <QuestionSnoozeLabel wake={row.snooze} />
+                  </>
+                )}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
   );
 }
 

@@ -213,6 +213,12 @@ export function ComposerRow({
         if (open) open();
         else setPopoverItemId(item.id);
       },
+      openQuickLook: () => {
+        setFocusHandedOff(true);
+        setShortcutOrigin(null);
+        setMenuOpen(false);
+        return menuButton;
+      },
       setValueElement: valueElementSetterFor(setValueSlots, item.id),
     });
 

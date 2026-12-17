@@ -1,6 +1,8 @@
 import {
   isWaitingItemState,
   waitingTotalWithAnswers,
+  type ThreadQuestionSnoozeWake,
+  type TrackedAnswerWaitingRow,
   type WaitingCounts,
   type WaitingItemKind,
   type WaitingItemSummary,
@@ -211,3 +213,65 @@ export function waitingAttentionLabel(attention: ThreadWaitingAttention): string
  */
 export const waitingRefreshKey = (waiting: ReadonlyArray<WaitingItemSummary> | undefined) =>
   (waiting ?? []).map((item) => `${item.ref}:${item.state}:${item.sent === true}`).join(",");
+
+/** A row of a thread's Collaboration history: something here that no longer waits on the user. */
+export interface CollaborationHistoryRow {
+  readonly key: string;
+  readonly ref: string;
+  readonly title: string;
+  /** Where it stands, such as "Answered", "Snoozed" or "Owed". */
+  readonly status: string;
+  /** A snoozed question's wake, so the row says how it comes back. */
+  readonly snooze?: ThreadQuestionSnoozeWake;
+}
+
+const ITEM_STATUS: Record<WaitingItemKind, Record<WaitingItemSummary["state"], string>> = {
+  question: {
+    open: "Answer sent",
+    deferred: "Snoozed",
+    discussing: "Discussing",
+    settled: "Answered",
+    dismissed: "Dismissed",
+    replaced: "Replaced",
+  },
+  task: {
+    open: "Sent",
+    deferred: "Snoozed",
+    discussing: "Discussing",
+    settled: "Done",
+    dismissed: "Cancelled",
+    replaced: "Replaced",
+  },
+};
+
+/**
+ * A thread's Collaboration history on one tab, from the rows its shell already carries: questions
+ * and tasks that no longer wait on the user, with snoozed ones saying how they come back, and
+ * tracked asks still waiting for an answer. Nothing here is counted on the tab, so showing history
+ * never inflates what waits.
+ */
+export function collaborationHistory(
+  tab: "questions" | "answers" | "tasks",
+  waiting: ReadonlyArray<WaitingItemSummary> | undefined,
+  answers: ReadonlyArray<TrackedAnswerWaitingRow> | undefined,
+): ReadonlyArray<CollaborationHistoryRow> {
+  if (tab === "answers")
+    return (answers ?? [])
+      .filter((answer) => answer.state !== "answered")
+      .map((answer) => ({
+        key: answer.ref,
+        ref: answer.ref,
+        title: answer.title,
+        status: answer.state === "owed" ? "Owed" : "Queued",
+      }));
+  const kind: WaitingItemKind = tab === "questions" ? "question" : "task";
+  return (waiting ?? [])
+    .filter((item) => item.kind === kind && !(item.state === "open" && item.sent !== true))
+    .map((item) => ({
+      key: item.key,
+      ref: item.ref,
+      title: item.title,
+      status: ITEM_STATUS[kind][item.state],
+      ...(item.state === "deferred" && item.snooze !== undefined ? { snooze: item.snooze } : {}),
+    }));
+}

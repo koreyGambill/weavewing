@@ -3,6 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   actionableWaitingGroups,
+  collaborationHistory,
   groupWaitingItems,
   hasLiveQuestions,
   localControlTabs,
@@ -237,6 +238,50 @@ describe("actionableWaitingGroups", () => {
     ]);
     expect(actionableWaitingGroups(groups)).toEqual([
       { kind: "question", items: [item("question", "Q1")] },
+    ]);
+  });
+});
+
+describe("collaborationHistory", () => {
+  const row = (
+    kind: WaitingItemSummary["kind"],
+    ref: string,
+    state: WaitingItemSummary["state"],
+    extra: Partial<WaitingItemSummary> = {},
+  ): WaitingItemSummary => ({ kind, ref, key: ref, title: `Item ${ref}`, state, ...extra });
+
+  it("lists only what no longer waits, saying where each stands", () => {
+    const waiting = [
+      row("question", "Q1", "open"),
+      row("question", "Q2", "settled"),
+      row("question", "Q3", "deferred", { snooze: { kind: "turns", turns: 5 } as never }),
+      row("question", "Q4", "open", { sent: true }),
+      row("task", "T1", "open"),
+      row("task", "T2", "discussing"),
+    ];
+    expect(collaborationHistory("questions", waiting, undefined)).toEqual([
+      { key: "Q2", ref: "Q2", title: "Item Q2", status: "Answered" },
+      {
+        key: "Q3",
+        ref: "Q3",
+        title: "Item Q3",
+        status: "Snoozed",
+        snooze: { kind: "turns", turns: 5 },
+      },
+      { key: "Q4", ref: "Q4", title: "Item Q4", status: "Answer sent" },
+    ]);
+    expect(collaborationHistory("tasks", waiting, undefined).map((entry) => entry.status)).toEqual([
+      "Discussing",
+    ]);
+  });
+
+  it("keeps answers to read out of history and lists asks still owed", () => {
+    const answers = [
+      { ref: "A1", title: "Ready", state: "answered" as const },
+      { ref: "A2", title: "Pending", state: "owed" as const },
+    ];
+    expect(collaborationHistory("answers", undefined, answers as never)).toEqual([
+      { key: "A2", ref: "A2", title: "Pending", status: "Owed" },
     ]);
   });
 });

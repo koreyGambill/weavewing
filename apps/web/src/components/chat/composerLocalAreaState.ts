@@ -17,8 +17,11 @@ interface OpenArea {
   readonly tab: string | null;
   /** The control focus returns to when the area closes, if it is still on screen. */
   readonly opener: HTMLElement | null;
-  /** Whether the area takes the keyboard as it opens, as it does when a control opens it. */
-  readonly focus: boolean;
+  /**
+   * Raised each time a control opens or retargets the area, which then takes the keyboard; 0 when
+   * nothing asked, as for a goal revealed from elsewhere.
+   */
+  readonly focusRequest: number;
   /** A pinned quick look stays open when the user clicks elsewhere in the chat. */
   readonly pinned: boolean;
   /** Covers the composer, which stays mounted with its draft, until restored. */
@@ -37,7 +40,11 @@ const useComposerLocalAreaStore = create<{
   readonly outlets: Readonly<Record<string, HTMLElement>>;
   /** The height the user dragged quick looks to, shared by every thread; null fits content. */
   readonly height: number | null;
-}>(() => ({ open: {}, outlets: {}, height: null }));
+  /** Threads whose Collaboration quick look also lists what no longer waits, by thread key. */
+  readonly history: Readonly<Record<string, true>>;
+}>(() => ({ open: {}, outlets: {}, height: null, history: {} }));
+
+let focusRequests = 0;
 
 const update = (key: string, entry: OpenArea | null) =>
   useComposerLocalAreaStore.setState((state) => {
@@ -57,17 +64,27 @@ export function revealComposerLocalArea(threadRef: ScopedThreadRef, goal: string
     kind: "goals",
     tab: null,
     opener: null,
-    focus: false,
+    focusRequest: 0,
     pinned: false,
     expanded: false,
     revealedGoal: goal,
   });
 }
 
-/** Closes the thread's area without moving focus, as when its content leaves or the row unmounts. */
-export function dropComposerLocalArea(threadRef: ScopedThreadRef) {
+/**
+ * Closes the thread's area without moving focus, as when its content leaves. Leaving the thread
+ * passes `keepPinned`, so a pinned quick look is there again on return.
+ */
+export function dropComposerLocalArea(
+  threadRef: ScopedThreadRef,
+  options?: { readonly keepPinned: boolean },
+) {
   const key = scopedThreadKey(threadRef);
-  if (useComposerLocalAreaStore.getState().open[key] !== undefined) update(key, null);
+  const current = useComposerLocalAreaStore.getState().open[key];
+  if (current === undefined) return;
+  if (options?.keepPinned && current.pinned)
+    update(key, { ...current, opener: null, focusRequest: 0 });
+  else update(key, null);
 }
 
 export function setComposerQuickLookPinned(threadRef: ScopedThreadRef, pinned: boolean) {
@@ -88,6 +105,20 @@ export function setComposerQuickLookHeight(height: number | null) {
 
 export function useComposerQuickLookHeight() {
   return useComposerLocalAreaStore((state) => state.height);
+}
+
+/** Whether the thread's Collaboration quick look lists history beside what waits. */
+export function useComposerQuickLookHistory(threadRef: ScopedThreadRef): boolean {
+  const key = scopedThreadKey(threadRef);
+  return useComposerLocalAreaStore((state) => state.history[key] === true);
+}
+
+export function setComposerQuickLookHistory(threadRef: ScopedThreadRef, shown: boolean) {
+  const key = scopedThreadKey(threadRef);
+  useComposerLocalAreaStore.setState((state) => {
+    const { [key]: _previous, ...rest } = state.history;
+    return { history: shown ? { ...rest, [key]: true } : rest };
+  });
 }
 
 /** Registers the element above the thread's draft that quick looks from the row render into. */
@@ -156,7 +187,7 @@ export function useComposerLocalArea(threadRef: ScopedThreadRef | null) {
             kind,
             tab,
             opener,
-            focus: true,
+            focusRequest: ++focusRequests,
             // Switching kinds in an open quick look keeps how the user arranged it.
             pinned: current?.pinned ?? false,
             expanded: current?.expanded ?? false,
