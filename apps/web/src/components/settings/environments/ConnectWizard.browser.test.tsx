@@ -2,6 +2,7 @@ import { recordServerClock } from "@weave/client-runtime/clock";
 import {
   AuthAccessWriteScope,
   AuthStandardClientScopes,
+  DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
   managedCapabilityDenial,
   type ManagedPolicySummary,
@@ -16,7 +17,7 @@ import "~/index.css";
 
 import { act, fakeTimers, render } from "../../../../test/render";
 import { ConnectWizard, PairDeviceForm } from "./ConnectWizard";
-import { openConnectWizard } from "./connectWizardStore";
+import { CLOSED, openConnectWizard, useWizardStore } from "./connectWizardStore";
 import { buildReachModel } from "./reachModel.logic";
 import { authEnvironment } from "~/state/auth";
 import { useUiStateStore } from "~/uiStateStore";
@@ -133,7 +134,7 @@ function connectedServer(
       environmentId,
       label,
       connection: { phase: "connected" },
-      serverConfig: { directEndpoints },
+      serverConfig: { directEndpoints, settings: DEFAULT_SERVER_SETTINGS },
     },
     input: { ...service.input, environmentId, label, appScopes },
   } as unknown as ReachServer;
@@ -597,6 +598,30 @@ describe("PairDeviceForm", () => {
 });
 
 describe("ConnectWizard", () => {
+  it("resets the wizard when opening Tailcat settings from a pairing link", async () => {
+    setup([]);
+    using _clock = vi.spyOn(Date, "now").mockReturnValue(NOW);
+    state.createPairingCredential.mockResolvedValue(issuedGrant("laptop"));
+    openConnectWizard();
+    await using screen = await render(
+      <ConnectWizard
+        model={buildReachModel({ servers: [] })}
+        servers={[connectedServer(serviceId, "Laptop")]}
+        change={{} as SquareChangeState}
+      />,
+    );
+
+    await userEvent.click(page.getByText("A phone, tablet or browser"));
+    await userEvent.click(page.getByRole("button", { name: "Next" }));
+    await userEvent.click(page.getByText("QR code", { exact: true }));
+    await userEvent.click(page.getByRole("button", { name: "Next" }));
+    await userEvent.click(page.getByRole("button", { name: "Create QR code" }));
+    await userEvent.click(page.getByRole("link", { name: "Settings → Privacy → Tailcat" }));
+
+    expect(screen.router?.state.location.pathname).toBe("/settings/privacy");
+    expect(useWizardStore.getState()).toEqual(CLOSED);
+  });
+
   it("adds a computer from the How step's Next, and never opens Access without one", async () => {
     setup([]);
     state.connectPairing.mockReset();
