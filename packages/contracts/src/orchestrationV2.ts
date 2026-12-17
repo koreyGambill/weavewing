@@ -6156,13 +6156,17 @@ export const OrchestrationV2RpcSchemas = {
   prepareSummaryHandoff: {
     input: Schema.Struct({
       threadId: ThreadId,
-      strategy: Schema.optionalKey(Schema.Literal("portable")),
+      /**
+       * `saved_context` builds the handoff from saved records and sends nothing to a provider. A
+       * server without `summaryHandoffSavedContext` rejects it rather than calling a model.
+       */
+      strategy: Schema.optionalKey(Schema.Literals(["portable", "saved_context"])),
       throughRunId: Schema.optionalKey(RunId),
       modelSelection: Schema.optionalKey(ModelSelection),
     }),
     output: Schema.Union([
       Schema.Struct({
-        kind: Schema.Literals(["native_summary", "summary", "excerpt", "empty"]),
+        kind: Schema.Literals(["native_summary", "summary", "excerpt", "empty", "saved_context"]),
         text: Schema.String,
         truncated: Schema.Boolean,
       }),

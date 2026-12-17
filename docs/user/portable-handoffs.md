@@ -39,6 +39,25 @@ is unavailable, choose **Use saved conversation**. This path uses a bounded port
 saved messages and leaves out provider-only history and attachments. When summary
 generation is unavailable, edit the excerpt or write the handoff yourself.
 
+The summary model applies only to the summary. Picking a smaller one leaves the source
+thread's model and the destination as they are, and the source model is not called.
+
+Choose **Build without a model** when no model should run, for example when the source
+model's quota is spent. Weavewing builds the handoff from saved records alone: the thread
+brief, the thread's own instructions and decisions, question cards with their answers, and
+your messages and the agent's replies, oldest first, with a pointer to the source thread.
+Each message is kept whole or left out, never cut, and your messages are kept before the
+agent's long reports, so a correction is not crowded out; a gap in the conversation says
+what was left out there. The text presents all of this as a record of the source thread,
+not as new instructions, and it marks the brief as possibly out of date when you wrote
+after it was saved.
+Temporary overrides and permissions from the source thread, and instructions that reach it
+from a project or everywhere, are left out. It sends nothing to a provider, writes nothing,
+and never switches to a model if a record cannot be read; its **Limits** section says what
+it left out, such as older messages, tool activity, messages from other agents and
+attachments. From **Hand off from here**, it leaves out anything saved after that reply,
+including a brief changed later. Servers without this choice do not show it.
+
 ## What a portable handoff carries
 
 A handoff carries the whole conversation it covers: your requests, the agents' answers and plans,
