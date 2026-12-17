@@ -64,6 +64,23 @@ function decide(command: CommentCommand, state: ThreadComments) {
   return decideCommentCommand({ command, thread, state, message: null, now });
 }
 
+it("rejects a client-set Git revision on a workspace comment", () => {
+  const result = decide(
+    {
+      type: "comment.create",
+      commandId: commandId(),
+      threadId,
+      anchor: {
+        ...diffAnchor(1),
+        target: { type: "workspace", scope: "workspace", revision: { commitSha: "a".repeat(40) } },
+      },
+      text: "Why?",
+    },
+    { comments: [], entries: [] },
+  );
+  expect(isCommentDecisionError(result) ? result.reason : "").toContain("Only the server");
+});
+
 function accepted(result: ReturnType<typeof decide>): CommentDecision {
   if (isCommentDecisionError(result)) throw new Error(`rejected: ${result.reason}`);
   return result;

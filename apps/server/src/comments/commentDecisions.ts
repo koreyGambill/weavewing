@@ -255,6 +255,14 @@ export function decideCommentCommand(input: {
     }
     if (
       command.anchor.kind === "diff" &&
+      command.anchor.target.type === "workspace" &&
+      command.anchor.target.revision !== undefined
+    )
+      return new CommentDecisionError({
+        reason: "Only the server can set a comment's Git revision.",
+      });
+    if (
+      command.anchor.kind === "diff" &&
       command.anchor.target.type === "pullRequest" &&
       command.anchor.target.projectId !== thread.projectId
     )
@@ -729,7 +737,13 @@ function decideRebuildCommand(input: {
     }
     case "comment-base.rebuild.settle": {
       const base = bases.find((candidate) => candidate.id === command.baseId);
-      if (base?.status !== "rebuilding" || base.attempts !== command.attempt) return NO_CHANGE;
+      if (
+        base === undefined ||
+        base.attempts !== command.attempt ||
+        base.status === "ready" ||
+        (base.status === "failed" && base.reason === command.reason)
+      )
+        return NO_CHANGE;
       return {
         comments: [],
         entries: [],

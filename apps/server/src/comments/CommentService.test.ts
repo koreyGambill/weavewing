@@ -7,6 +7,7 @@ import {
   CommentId,
   MessageId,
   ProjectId,
+  ProviderInstanceId,
   ThreadId,
   type Comment,
   type CommentBase,
@@ -21,6 +22,8 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import { assert, it } from "@effect/vitest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as DateTime from "effect/DateTime";
+import * as Sqlite from "../persistence/Sqlite.ts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -59,6 +62,7 @@ const owner = {
   id: ownerId,
   deletedAt: null,
   projectId: "project-1",
+  modelSelection: { instanceId: ProviderInstanceId.make("claude"), model: "claude-haiku-5-5" },
   worktreePath: "/workspace",
   pullRequests: [{ host: "github.com", repository: "acme/app", number: 412 }],
   lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: ownerId },
@@ -125,6 +129,8 @@ const withService = <A, E>(
     readonly settings?: object;
     /** Check and rebuild turns started today; absent reads as unknown, which counts as over the cap. */
     readonly todayCount?: number;
+    readonly sql?: SqlClient.SqlClient;
+    readonly noToolFreeProvider?: boolean;
   },
   test: (harness: {
     readonly service: Comments.CommentService["Service"];
@@ -204,26 +210,47 @@ const withService = <A, E>(
       Layer.succeed(ServerSettingsService, {
         getSettings: Effect.succeed(input.settings ?? { commentChecks: "on-request" }),
       } as never),
-      Layer.succeed(ProviderInstanceRegistry, { listInstances: Effect.succeed([]) } as never),
-      Layer.succeed(SqlClient.SqlClient, ((strings: TemplateStringsArray) =>
-        strings.join("").includes("DISTINCT thread_id") && input.base !== undefined
-          ? Effect.succeed([{ thread_id: ownerId }])
-          : strings.join("").includes("$.check.forkThreadId")
-            ? Effect.withFiber((fiber) =>
-                Deferred.succeed(recovery, fiber as Fiber.Fiber<unknown>).pipe(
-                  Effect.as(input.recoverFork === true ? [{ fork_thread_id: forkId }] : []),
-                ),
-              )
-            : strings.join("").includes("COUNT(*)") && input.todayCount !== undefined
-              ? Effect.succeed([{ count: input.todayCount }])
-              : Effect.succeed([])) as never),
+      Layer.succeed(ProviderInstanceRegistry, {
+        listInstances: Effect.succeed(
+          input.noToolFreeProvider
+            ? []
+            : [
+                {
+                  instanceId: owner.modelSelection.instanceId,
+                  enabled: true,
+                  driverKind: "claudeAgent",
+                  textGeneration: { generateToolFreeText: () => Effect.never },
+                },
+              ],
+        ),
+      } as never),
+      Layer.succeed(
+        SqlClient.SqlClient,
+        input.sql ??
+          (((strings: TemplateStringsArray) =>
+            strings.join("").includes("DISTINCT thread_id") && input.base !== undefined
+              ? Effect.succeed([{ thread_id: ownerId }])
+              : strings.join("").includes("$.check.forkThreadId")
+                ? Effect.withFiber((fiber) =>
+                    Deferred.succeed(recovery, fiber as Fiber.Fiber<unknown>).pipe(
+                      Effect.as(input.recoverFork === true ? [{ fork_thread_id: forkId }] : []),
+                    ),
+                  )
+                : strings.join("").includes("COUNT(*)") && input.todayCount !== undefined
+                  ? Effect.succeed([{ count: input.todayCount }])
+                  : Effect.succeed([])) as never),
+      ),
       SecureRandom.layerWebCrypto,
-      Layer.succeed(ProjectStoreV2, {} as never),
+      Layer.succeed(ProjectStoreV2, { getShell: () => Effect.succeedNone } as never),
       Layer.succeed(RepositoryIdentityResolver, (input.identities ?? {}) as never),
-      Layer.succeed(PullRequestReviewGuideRepository, {} as never),
+      Layer.succeed(PullRequestReviewGuideRepository, {
+        get: () => Effect.succeedNone,
+      } as never),
       Layer.succeed(GitVcsDriver, (input.git ?? {}) as never),
     );
-    const context = yield* Layer.build(Comments.layer.pipe(Layer.provide(deps)));
+    const context = yield* Layer.build(
+      Comments.layer.pipe(Layer.provide(deps), Layer.provide(NodeServices.layer)),
+    );
     const service = yield* Comments.CommentService.pipe(Effect.provide(context));
     return yield* test({
       service,
@@ -419,7 +446,7 @@ it.live("reads HEAD, a local branch and the latest turn checkpoint from real Git
         git,
         checkpointContext: {
           runs: [{ id: runId, status: "completed", ordinal: 1 }],
-          checkpointScopes: [{ id: scopeId, runId, kind: "root_run", cwd }],
+          checkpointScopes: [{ id: scopeId, runId, kind: "root_run", cwd: cwd + path.sep + "." }],
           checkpoints: [
             {
               scopeId,
@@ -874,6 +901,36 @@ it.effect(
   },
 );
 
+it.effect("requires an exact local branch ref before peeling the commit", () => {
+  const { calls, git } = pullRequestGit("", { failing: "show-ref" });
+  return withService(
+    { runs: [{ userMessageId: claimedTurn, status: "running" }], git },
+    ({ service, dispatched }) =>
+      Effect.gen(function* () {
+        const refused = yield* service
+          .post({
+            callerThreadId: ownerId,
+            target: { type: "branch", name: "review" },
+            path: "src/a.ts",
+            start: 1,
+            end: 1,
+            text: "Review finding.",
+          })
+          .pipe(Effect.flip);
+        assert.include(refused.reason, "local branch does not exist");
+        assert.deepEqual(calls.at(-1), [
+          "show-ref",
+          "--verify",
+          "--hash",
+          "--",
+          "refs/heads/review",
+        ]);
+        assert.isFalse(calls.some((args) => args.includes("rev-parse")));
+        assert.isEmpty(dispatched);
+      }),
+  );
+});
+
 // Five comments whose checks settled, enough for a rebuild at the lowest threshold.
 const settled: ThreadComments = {
   comments: [1, 2, 3, 4, 5].map(
@@ -942,4 +999,129 @@ it.effect("starts no automatic rebuild once the thread reached its daily cap", (
         assert.isFalse(startedRebuild(dispatched));
       }),
   ),
+);
+
+it.effect.each([
+  ["on-request", 0],
+  ["off", 0],
+  ["always", 50],
+] as const)(
+  "honors manual Retry with checks %s and %d starts today",
+  ([commentChecks, todayCount]) =>
+    withService(
+      {
+        runs: [],
+        base: { ...rebuilding, status: "failed" },
+        settings: { commentChecks, commentRebuildAfter: 5 },
+        todayCount,
+      },
+      ({ service, dispatched, base }) =>
+        Effect.gen(function* () {
+          yield* service.rebuild({ threadId: ownerId, requested: true });
+          assert.isTrue(startedRebuild(dispatched));
+          assert.equal(base()?.attempts, 2);
+        }),
+    ),
+);
+
+it.effect("does not claim a rebuild without a capable provider and explains manual Retry", () =>
+  Effect.gen(function* () {
+    yield* withService(
+      {
+        runs: [],
+        state: settled,
+        noToolFreeProvider: true,
+        todayCount: 0,
+        settings: { commentChecks: "always", commentRebuildAfter: 5 },
+      },
+      ({ service, dispatched }) =>
+        Effect.gen(function* () {
+          yield* service.rebuild({ threadId: ownerId, requested: false });
+          assert.isFalse(startedRebuild(dispatched));
+        }),
+    );
+    yield* withService(
+      {
+        runs: [],
+        base: { ...rebuilding, status: "failed" },
+        noToolFreeProvider: true,
+        settings: { commentChecks: "always", commentRebuildAfter: 5 },
+        todayCount: 0,
+      },
+      ({ service, dispatched, base }) =>
+        Effect.gen(function* () {
+          yield* service.rebuild({ threadId: ownerId, requested: true });
+          assert.isFalse(startedRebuild(dispatched));
+          assert.equal(base()?.status, "failed");
+          assert.equal(base()?.attempts, 1);
+          assert.include(base()?.reason ?? "", "Enable a provider");
+        }),
+    );
+  }),
+);
+
+it.effect("creates a rebuild projection without columns or indexes for forks", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const columns = yield* sql<{
+      name: string;
+    }>`PRAGMA table_info(orchestration_v2_projection_comment_bases)`;
+    const indexes = yield* sql<{
+      name: string;
+    }>`PRAGMA index_list(orchestration_v2_projection_comment_bases)`;
+    assert.include(
+      columns.map(({ name }) => name),
+      "base_id",
+    );
+    assert.notInclude(
+      columns.map(({ name }) => name),
+      "fork_thread_id",
+    );
+    assert.notInclude(
+      indexes.map(({ name }) => name),
+      "orchestration_v2_projection_comment_bases_fork_idx",
+    );
+  }).pipe(Effect.provide(Sqlite.layerMemory)),
+);
+
+it.effect("counts accepted rebuild starts from today's owner receipts in real SQLite", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const acceptedAt = DateTime.formatIso(yield* DateTime.now);
+    yield* sql`
+      WITH RECURSIVE attempts(n) AS (
+        SELECT 1 UNION ALL SELECT n + 1 FROM attempts WHERE n < 40
+      )
+      INSERT INTO orchestration_command_receipts
+        (command_id, aggregate_kind, aggregate_id, command_type, accepted_at, result_sequence, status, error)
+      SELECT 'rebuild-' || n, 'thread', ${ownerId}, 'comment-base.rebuild.start', ${acceptedAt}, 1, 'accepted', NULL
+      FROM attempts
+    `;
+    yield* sql`
+      INSERT INTO orchestration_command_receipts
+        (command_id, aggregate_kind, aggregate_id, command_type, accepted_at, result_sequence, status, error)
+      VALUES ('another-owner', 'thread', 'other-thread', 'comment-base.rebuild.start', ${acceptedAt}, 1, 'accepted', NULL),
+        ('another-aggregate', 'project', ${ownerId}, 'comment-base.rebuild.start', ${acceptedAt}, 1, 'accepted', NULL),
+        ('yesterday', 'thread', ${ownerId}, 'comment-base.rebuild.start', '0001-01-01T00:00:00.000Z', 1, 'accepted', NULL),
+        ('rejected', 'thread', ${ownerId}, 'comment-base.rebuild.start', ${acceptedAt}, 1, 'rejected', 'rejected'),
+        ('completed', 'thread', ${ownerId}, 'comment-base.rebuild.complete', ${acceptedAt}, 1, 'accepted', NULL)
+    `;
+    const rebuild = (expected: boolean) =>
+      withService(
+        {
+          runs: [],
+          state: settled,
+          sql,
+          settings: { commentChecks: "always", commentRebuildAfter: 5 },
+        },
+        ({ service, dispatched }) =>
+          Effect.gen(function* () {
+            yield* service.rebuild({ threadId: ownerId, requested: false });
+            assert.equal(startedRebuild(dispatched), expected);
+          }),
+      );
+    yield* rebuild(false);
+    yield* sql`DELETE FROM orchestration_command_receipts WHERE command_id = 'rebuild-40'`;
+    yield* rebuild(true);
+  }).pipe(Effect.provide(Sqlite.layerMemory)),
 );

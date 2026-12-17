@@ -8,7 +8,12 @@ import {
 } from "@weave/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { assembleCommentLedger, diffCommentPassage, renderCheckTurn } from "./commentPrompts.ts";
+import {
+  assembleCommentLedger,
+  diffCommentPassage,
+  renderCheckTurn,
+  renderQuickAnswerPrompt,
+} from "./commentPrompts.ts";
 
 const threadId = ThreadId.make("thread-1");
 const fork = ThreadId.make("fork-1");
@@ -195,4 +200,21 @@ describe("diff comment passages", () => {
     expect(passage).toContain("commit abc123");
     expect(passage).toContain("> 2 | return parts;");
   });
+});
+
+it("labels a check note as a note in the next quick reply", () => {
+  const note = entry(1, 1, "note", "Refreshes share a promise.", {
+    author: { kind: "check", threadId: fork },
+  });
+  const asked = entry(1, 2, "reply", "When is it cleared?");
+  const prompt = renderQuickAnswerPrompt({
+    conversation: null,
+    earlier: [],
+    comment: comment(1),
+    entries: [note, asked],
+    asked,
+    passage: "",
+  });
+  expect(prompt).toContain("Note: Refreshes share a promise.");
+  expect(prompt).not.toContain("Reply: Refreshes share a promise.");
 });

@@ -4,6 +4,7 @@ import * as Schema from "effect/Schema";
 
 import {
   NodeId,
+  DiffCommentTarget,
   onRequestMcpServerNames,
   parseMcpServerNameList,
   RunAttemptId,
@@ -1107,4 +1108,18 @@ describe("provider switch preview sources", () => {
       decodePreview({ ...preview, sources: [{ ...source(0), kind: "command_execution" }] }),
     ).toThrow();
   });
+});
+
+it("accepts Git object IDs as workspace revision metadata", () => {
+  const isTarget = Schema.is(DiffCommentTarget);
+  const target = (commitSha: string) => ({
+    type: "workspace",
+    scope: "workspace",
+    revision: { commitSha },
+  });
+  expect(isTarget(target("a".repeat(40)))).toBe(true);
+  expect(isTarget(target("B".repeat(64)))).toBe(true);
+  expect(isTarget(target("abc123"))).toBe(false);
+  expect(isTarget(target("z".repeat(40)))).toBe(false);
+  expect(isTarget(target("a".repeat(40) + "\n"))).toBe(false);
 });

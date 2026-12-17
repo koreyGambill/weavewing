@@ -51,7 +51,7 @@ export const DiffCommentTarget = Schema.Union([
     /** The immutable Git source of an agent's selection. */
     revision: Schema.optionalKey(
       Schema.Struct({
-        commitSha: TrimmedNonEmptyString,
+        commitSha: Schema.String.check(Schema.isPattern(/^[a-f0-9]{40}(?:[a-f0-9]{24})?$/i)),
         checkpointRunId: Schema.optionalKey(RunId),
       }),
     ),

@@ -27,6 +27,8 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -215,6 +217,8 @@ const make = Effect.gen(function* () {
 
   // Warm-ups outlive the answer that triggers them, so they run in the service's own scope.
   const serviceScope = yield* Effect.scope;
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
   const forkInService = <A, E>(effect: Effect.Effect<A, E>) =>
     forkParked(effect).pipe(Scope.provide(serviceScope));
   const warmAllowed = makeWarmGate(WARM_INTERVAL);
@@ -619,8 +623,9 @@ const make = Effect.gen(function* () {
             AND run.requested_at >= ${day}
         ) + (
           SELECT COUNT(*)
-          FROM orchestration_v2_command_receipts
-          WHERE thread_id = ${ownerThreadId}
+          FROM orchestration_command_receipts
+          WHERE aggregate_kind = 'thread'
+            AND aggregate_id = ${ownerThreadId}
             AND command_type = 'comment-base.rebuild.start'
             AND status = 'accepted'
             AND accepted_at >= ${day}
@@ -1072,8 +1077,10 @@ const make = Effect.gen(function* () {
     readonly retry?: Pick<CommentBase, "id" | "attempts">;
   }) {
     const settings = yield* serverSettings.getSettings;
-    if (settings.commentChecks !== "always") return;
-    if ((yield* checksStartedToday(input.threadId)) >= DAILY_CHECKS_PER_THREAD) return;
+    if (!input.requested) {
+      if (settings.commentChecks !== "always") return;
+      if ((yield* checksStartedToday(input.threadId)) >= DAILY_CHECKS_PER_THREAD) return;
+    }
     const state = yield* commentsOf(input.threadId);
     const bases = state.bases ?? [];
     if (bases.some((base) => base.status === "rebuilding")) return;
@@ -1101,24 +1108,6 @@ const make = Effect.gen(function* () {
       }).length >= COMMENT_LEDGER_BUDGET_CHARS;
     if (candidates.length < minimum && !overBudget) return;
     const { thread: owner } = yield* threads.getThreadRecords(input.threadId, []);
-    const claimed = yield* orchestrator.dispatch({
-      type: "comment-base.rebuild.start",
-      commandId: CommandId.make(yield* newId(`server:comment-rebuild:${owner.id}`)),
-      threadId: owner.id,
-      baseId,
-      minimum,
-      overBudget,
-    });
-    const started = claimed.storedEvents.find(({ event }) => event.type === "comment-base.updated");
-    if (started?.event.type !== "comment-base.updated") return;
-    return { base: started.event.payload, owner, digest: current?.digest ?? "" };
-  });
-
-  const runRebuild = Effect.fn("CommentService.runRebuild")(function* ({
-    base,
-    owner,
-    digest,
-  }: NonNullable<Effect.Success<ReturnType<typeof claimRebuild>>>) {
     const instances = yield* providers.listInstances;
     const owned = instances.find(
       (instance) =>
@@ -1136,10 +1125,41 @@ const make = Effect.gen(function* () {
       );
     const generate = instance?.textGeneration.generateToolFreeText;
     if (instance === undefined || generate === undefined) {
-      return yield* new CommentServiceError({
-        reason: "No provider is available for a tool-free rebuild.",
-      });
+      if (input.requested && pending?.status === "failed")
+        yield* settleRebuild(
+          pending,
+          "Enable a provider that supports tool-free rebuilds, such as Claude, then retry.",
+        );
+      return;
     }
+    const modelSelection =
+      owned === undefined ? answererSelection(instance.instanceId) : owner.modelSelection;
+    const claimed = yield* orchestrator.dispatch({
+      type: "comment-base.rebuild.start",
+      commandId: CommandId.make(yield* newId(`server:comment-rebuild:${owner.id}`)),
+      threadId: owner.id,
+      baseId,
+      minimum,
+      overBudget,
+    });
+    const started = claimed.storedEvents.find(({ event }) => event.type === "comment-base.updated");
+    if (started?.event.type !== "comment-base.updated") return;
+    return {
+      base: started.event.payload,
+      owner,
+      digest: current?.digest ?? "",
+      generate,
+      modelSelection,
+    };
+  });
+
+  const runRebuild = Effect.fn("CommentService.runRebuild")(function* ({
+    base,
+    owner,
+    digest,
+    generate,
+    modelSelection,
+  }: NonNullable<Effect.Success<ReturnType<typeof claimRebuild>>>) {
     const state = yield* projections.getThreadComments(base.threadId);
     const shown = yield* guidesForRebuild(
       owner,
@@ -1153,8 +1173,7 @@ const make = Effect.gen(function* () {
     const output = yield* generate({
       cwd,
       systemPrompt: COMMENT_REBUILD_SYSTEM_PROMPT,
-      modelSelection:
-        owned === undefined ? answererSelection(instance.instanceId) : owner.modelSelection,
+      modelSelection,
       outputSchema: rebuildOutputSchema,
       prompt: renderRebuildPrompt({
         baseId: base.id,
@@ -1468,7 +1487,17 @@ const make = Effect.gen(function* () {
         undefined,
       );
       if (latest?.runId == null) return yield* unavailable;
-      if (rootScopes.get(latest.scopeId) !== cwd)
+      const scopeCwd = rootScopes.get(latest.scopeId);
+      if (scopeCwd === undefined) return yield* unavailable;
+      const canonicalPath = (target: string) =>
+        fileSystem.realPath(target).pipe(
+          Effect.catchIf(
+            (error) => error.reason._tag === "NotFound",
+            () => Effect.succeed(path.resolve(target)),
+          ),
+          Effect.mapError(() => unavailable),
+        );
+      if ((yield* canonicalPath(scopeCwd)) !== (yield* canonicalPath(cwd)))
         return yield* new CommentServiceError({
           reason:
             "The latest checkpoint is from a different checkout. Wait for a checkpoint in this checkout or leave a regular reply.",
@@ -1485,6 +1514,14 @@ const make = Effect.gen(function* () {
           args: ["check-ref-format", ref],
         })
         .pipe(Effect.mapError(gitFailure("Name a valid local branch.")));
+      const branch = yield* git
+        .execute({
+          operation: "CommentService.findLocalBranch",
+          cwd,
+          args: ["show-ref", "--verify", "--hash", "--", ref],
+        })
+        .pipe(Effect.mapError(gitFailure("The selected local branch does not exist.")));
+      ref = branch.stdout.trim();
     }
     const resolved = yield* git
       .execute({

@@ -4316,7 +4316,6 @@ export const OrchestrationV2Command = Schema.Union([
     sideChat: Schema.optional(Schema.Boolean),
     /** Only the server sets this, for the hidden fork that checks a comment. */
     comment: Schema.optionalKey(Schema.Struct({ commentId: CommentId })),
-    /** Only the server sets this, for the hidden fork that rebuilds a thread's comment base. */
     forkHistoryPolicy: Schema.optionalKey(OrchestrationV2ForkHistoryPolicy),
     /**
      * Server only: the summary the agent wrote, in `runId`, of the turns a `rewind_to_reply`

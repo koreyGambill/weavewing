@@ -383,7 +383,7 @@ export function renderQuickAnswerPrompt(input: {
     )
     .map(
       (entry) =>
-        `${entry.kind === "answer" ? "Answer" : entry.kind === "question" ? (entry.author.kind === "agent" ? "Agent comment" : "Question") : "Reply"}: ${entry.text.trim()}`,
+        `${entry.kind === "answer" ? "Answer" : entry.kind === "question" ? (entry.author.kind === "agent" ? "Agent comment" : "Question") : entry.kind === "note" ? "Note" : "Reply"}: ${entry.text.trim()}`,
     );
   return [
     ...(input.conversation === null ? [] : [input.conversation]),
