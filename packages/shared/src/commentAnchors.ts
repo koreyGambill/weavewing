@@ -55,7 +55,7 @@ export function diffCommentText(
   lines: ReadonlyArray<DiffSideLine>,
   start: number,
   end: number,
-): Pick<DiffCommentAnchor, "lines" | "before" | "after"> | null {
+): Pick<DiffCommentAnchor, "lines" | "before" | "after" | "clipped"> | null {
   const byNumber = new Map(lines.map((line) => [line.number, line.text]));
   const selected: Array<string> = [];
   for (let number = start; number <= end; number++) {
@@ -76,11 +76,10 @@ export function diffCommentText(
     after.push(text);
   }
   const joined = selected.join("\n");
+  const clipped = joined.length > DIFF_COMMENT_LINES_MAX_LENGTH;
   return {
-    lines:
-      joined.length <= DIFF_COMMENT_LINES_MAX_LENGTH
-        ? joined
-        : joined.slice(0, DIFF_COMMENT_LINES_MAX_LENGTH),
+    lines: clipped ? joined.slice(0, DIFF_COMMENT_LINES_MAX_LENGTH) : joined,
+    clipped,
     before: clipFromEnd(before, DIFF_COMMENT_CONTEXT_MAX_LENGTH),
     after: clipFromStart(after, DIFF_COMMENT_CONTEXT_MAX_LENGTH),
   };
@@ -104,18 +103,17 @@ export function isDiffCommentFile(
 /**
  * Places a diff comment on a revision: on the copy of its lines whose context matches best, with
  * the saved line only breaking ties, so a duplicate at the saved line cannot take a comment whose
- * block moved. A tie on both is outdated rather than a guess. A selection cut short to fit
- * matches on the part it kept; lines an agent supplied are whole, so they match only in full.
+ * block moved. A tie on both is outdated rather than a guess. A selection stored clipped matches
+ * on the part it kept; any other matches only in full, whatever its length.
  */
 export function resolveDiffCommentAnchor(
-  anchor: Pick<DiffCommentAnchor, "start" | "end" | "lines" | "before" | "after" | "linesFrom">,
+  anchor: Pick<DiffCommentAnchor, "start" | "end" | "lines" | "before" | "after" | "clipped">,
   lines: ReadonlyArray<DiffSideLine>,
 ): DiffCommentPlacement {
   const count = anchor.end - anchor.start + 1;
   const kept = anchor.lines.split("\n");
-  const clipped =
-    anchor.linesFrom !== "agent" &&
-    (kept.length < count || anchor.lines.length >= DIFF_COMMENT_LINES_MAX_LENGTH);
+  const clipped = anchor.clipped === true;
+  if (clipped ? kept.length > count : kept.length !== count) return { status: "outdated" };
   const byNumber = new Map(lines.map((line) => [line.number, line.text]));
   const matchesAt = (start: number) => {
     for (let offset = 0; offset < count; offset++) {

@@ -37,6 +37,7 @@ describe("diffCommentText", () => {
         "    this.inFlight ??= this.fetchToken(this.refreshToken)\n      .finally(() => { this.inFlight = null; });",
       before: "  private accessToken: Token | null = null;\n\n  refreshSession(): Promise<Token> {",
       after: "    return this.inFlight;\n  }\n",
+      clipped: false,
     });
   });
 
@@ -118,6 +119,7 @@ describe("resolveDiffCommentAnchor", () => {
   it("keeps a selection cut short to fit, on its own revision and after it moves", () => {
     const contents = `${"a".repeat(DIFF_COMMENT_LINES_MAX_LENGTH - 1)}\nb\nc\n`;
     const text = diffCommentText(fileSideLines(contents), 1, 3)!;
+    expect(text).toMatchObject({ clipped: true });
     expect(text.lines.length).toBe(DIFF_COMMENT_LINES_MAX_LENGTH);
     expect(
       resolveDiffCommentAnchor({ start: 1, end: 3, ...text }, fileSideLines(contents)),
@@ -134,18 +136,25 @@ describe("resolveDiffCommentAnchor", () => {
     ).toEqual({ status: "placed", start: 2, end: 4 });
   });
 
-  it("places an agent's lines only where every line matches, even at the excerpt limit", () => {
-    const file = fileSideLines(`${"a".repeat(DIFF_COMMENT_LINES_MAX_LENGTH + 1)}\n`);
-    const prefix = { start: 1, end: 1, lines: "a".repeat(DIFF_COMMENT_LINES_MAX_LENGTH) };
-    const context = { before: "", after: "" };
-    expect(resolveDiffCommentAnchor({ ...prefix, ...context }, file)).toEqual({
-      status: "placed",
-      start: 1,
-      end: 1,
-    });
-    expect(resolveDiffCommentAnchor({ ...prefix, ...context, linesFrom: "agent" }, file)).toEqual({
+  it("matches an excerpt at the length limit in full unless it was stored clipped", () => {
+    const limit = "a".repeat(DIFF_COMMENT_LINES_MAX_LENGTH);
+    const stored = diffCommentText(fileSideLines(`${limit}\n`), 1, 1)!;
+    expect(stored.clipped).toBe(false);
+    // A later head lengthened the line, so the complete excerpt is now only its start.
+    const longer = fileSideLines(`${limit}a\n`);
+    expect(resolveDiffCommentAnchor({ start: 1, end: 1, ...stored }, longer)).toEqual({
       status: "outdated",
     });
+    // An anchor stored before clipping was recorded is matched as complete.
+    expect(
+      resolveDiffCommentAnchor({ start: 1, end: 1, lines: limit, before: "", after: "" }, longer),
+    ).toEqual({ status: "outdated" });
+    expect(
+      resolveDiffCommentAnchor(
+        { start: 1, end: 1, lines: limit, before: "", after: "", clipped: true },
+        longer,
+      ),
+    ).toEqual({ status: "placed", start: 1, end: 1 });
   });
 
   it("follows the context to a moved block rather than a nearer copy without it", () => {

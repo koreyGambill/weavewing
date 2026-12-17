@@ -73,6 +73,11 @@ export const DiffCommentAnchor = Schema.Struct({
   before: Schema.String.check(Schema.isMaxLength(DIFF_COMMENT_CONTEXT_MAX_LENGTH)),
   after: Schema.String.check(Schema.isMaxLength(DIFF_COMMENT_CONTEXT_MAX_LENGTH)),
   /**
+   * Whether `lines` was cut short to fit when the anchor was stored; a clipped selection matches
+   * on the part it kept. Anchors stored before this was recorded lack it and match only in full.
+   */
+  clipped: Schema.optional(Schema.Boolean),
+  /**
    * `agent` when an agent supplied `lines` and nothing read them from the file. They are never a
    * clipped excerpt, so they place only where every line matches, and are shown as the agent's
    * quote rather than as the code.
