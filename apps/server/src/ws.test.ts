@@ -120,6 +120,7 @@ import * as WorktreeMcpService from "./mcp/WorktreeMcpService.ts";
 import * as DevelopmentEnvironmentLifecycle from "./developmentEnvironments/DevelopmentEnvironmentLifecycle.ts";
 import * as DocumentText from "./provider/DocumentText.ts";
 import * as DirectEndpoints from "./environment/DirectEndpoints.ts";
+import * as Tailcat from "./tailcat/Tailcat.ts";
 import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
 import * as ConnectionAttemptLog from "./auth/ConnectionAttemptLog.ts";
 import * as EnvironmentTheme from "./environmentTheme.ts";
@@ -1136,6 +1137,7 @@ const serveWsRoute = (session: {
         resolveFileManagerRevealKind: () => Effect.undefined,
       }),
       Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({ resolveTargets: () => Effect.succeed([]) }),
+      Layer.mock(Tailcat.Tailcat)({ status: Effect.succeedNone, changes: Stream.empty }),
       Layer.mock(DirectEndpoints.DirectEndpoints)({
         resolveAvailable: () => Effect.succeed([]),
         resolve: () => Effect.succeed([]),
@@ -1435,6 +1437,7 @@ it.effect.each([
               Effect.as(targets),
             ),
         }),
+        Layer.mock(Tailcat.Tailcat)({ status: Effect.succeedNone, changes: Stream.empty }),
         Layer.mock(DirectEndpoints.DirectEndpoints)({
           resolveAvailable: () => Effect.succeed(discovery === "direct-cached" ? endpoints : bound),
           resolve: () =>
@@ -1676,6 +1679,7 @@ it.effect(
         Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({
           resolveTargets: () => Effect.succeed([]),
         }),
+        Layer.mock(Tailcat.Tailcat)({ status: Effect.succeedNone, changes: Stream.empty }),
         Layer.mock(DirectEndpoints.DirectEndpoints)({
           resolveAvailable: () => Effect.succeed([]),
           resolve: () => Effect.succeed([]),
@@ -1813,6 +1817,7 @@ it.effect("access changes made while the snapshot loads reach the client after i
               Layer.mock(ProviderRegistry.ProviderRegistry)({}),
               Layer.mock(UsageLimitSources.UsageLimitSources)({}),
               Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({}),
+              Layer.mock(Tailcat.Tailcat)({ status: Effect.succeedNone, changes: Stream.empty }),
               Layer.mock(DirectEndpoints.DirectEndpoints)({}),
               Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
                 namedProjectsRoot: "/unused",
@@ -1954,6 +1959,7 @@ it.effect("on-demand clients get provider config without workspace snapshots", (
       Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({
         resolveTargets: () => Effect.succeed([]),
       }),
+      Layer.mock(Tailcat.Tailcat)({ status: Effect.succeedNone, changes: Stream.empty }),
       Layer.mock(DirectEndpoints.DirectEndpoints)({
         resolve: () => Effect.succeed([]),
         resolveAvailable: () => Effect.succeed([]),
@@ -2334,6 +2340,7 @@ it.effect("a missing thread worktree gets its project's skills in the cwd snapsh
       Layer.mock(UsageLimitSources.UsageLimitSources)({ current: Effect.succeed([]) }),
       Layer.mock(ExternalLauncher.ExternalLauncher)({}),
       Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({}),
+      Layer.mock(Tailcat.Tailcat)({ status: Effect.succeedNone, changes: Stream.empty }),
       Layer.mock(DirectEndpoints.DirectEndpoints)({}),
       Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
         scratchRoot: Effect.succeedNone,
@@ -2421,6 +2428,7 @@ it.effect("a git action that fails partway still refreshes the repository status
       Layer.mock(ProviderRegistry.ProviderRegistry)({}),
       Layer.mock(UsageLimitSources.UsageLimitSources)({}),
       Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({}),
+      Layer.mock(Tailcat.Tailcat)({ status: Effect.succeedNone, changes: Stream.empty }),
       Layer.mock(DirectEndpoints.DirectEndpoints)({}),
       Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({ namedProjectsRoot: "/unused" }),
       Layer.mock(ServerEnvironment.ServerEnvironment)({}),
@@ -2499,6 +2507,7 @@ it.effect("a publish whose push fails still refreshes the new remote", () =>
       Layer.mock(ProviderRegistry.ProviderRegistry)({}),
       Layer.mock(UsageLimitSources.UsageLimitSources)({}),
       Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({}),
+      Layer.mock(Tailcat.Tailcat)({ status: Effect.succeedNone, changes: Stream.empty }),
       Layer.mock(DirectEndpoints.DirectEndpoints)({}),
       Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({ namedProjectsRoot: "/unused" }),
       Layer.mock(ServerEnvironment.ServerEnvironment)({}),
@@ -2999,6 +3008,7 @@ it.effect("ACP session RPCs list a thread missing its history and repair it on i
       Layer.mock(ProviderRegistry.ProviderRegistry)({}),
       Layer.mock(UsageLimitSources.UsageLimitSources)({}),
       Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({}),
+      Layer.mock(Tailcat.Tailcat)({ status: Effect.succeedNone, changes: Stream.empty }),
       Layer.mock(DirectEndpoints.DirectEndpoints)({}),
       Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({ namedProjectsRoot: "/unused" }),
       Layer.mock(ServerEnvironment.ServerEnvironment)({}),
@@ -3172,6 +3182,7 @@ describe("provider switch consent over RPC", () => {
         Layer.mock(ProviderRegistry.ProviderRegistry)({}),
         Layer.mock(UsageLimitSources.UsageLimitSources)({}),
         Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({}),
+        Layer.mock(Tailcat.Tailcat)({ status: Effect.succeedNone, changes: Stream.empty }),
         Layer.mock(DirectEndpoints.DirectEndpoints)({}),
         Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({ namedProjectsRoot: "/unused" }),
         Layer.mock(ServerEnvironment.ServerEnvironment)({}),
