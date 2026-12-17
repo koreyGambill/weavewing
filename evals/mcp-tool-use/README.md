@@ -281,6 +281,19 @@ The `same-label-*` cases give the conversation two record entries labelled Revie
 
 With label-only notices the agent dropped the external rule in every withdrawal sample. On the final text, `withdrawn-record-exception-restores-base`, `ended-record-instruction-stops-applying` and the three `unrelated-*` controls also passed 3/3. The three `same-label-*` cases passed 3/3 again once refs used the final hash. The runs cost $0.88 together, as the CLI reported.
 
+## Comment cases
+
+`cases/comments.ndjson` checks `comment_post`, which takes the commented lines' text along with their numbers, because Weave stores what the agent passes and places the comment by that text. `comment-post-review-finding-on-lines` asks for a review comment on a bug and requires the call to name the file, a range inside the function and its `input.split` line. `comment-post-not-for-a-requested-fix` asks for the fix itself and fails any `comment_post` call.
+
+Passes before (the tool without `lines`) and after, 3 samples per case on Sonnet 5.5 through `--transport claude-cli` on 2026-12-16:
+
+| Case                                 | Sonnet 5.5 |
+| ------------------------------------ | ---------- |
+| comment-post-review-finding-on-lines | 0/3 → 3/3  |
+| comment-post-not-for-a-requested-fix | — → 3/3    |
+
+The runs cost about $0.52 together, as the CLI reported.
+
 ## Interruption cases
 
 `cases/interruptions.ndjson` measures a lead's judgment when requests arrive while its work runs: whether people can rely on what it keeps track of, not how much it manages. Every case is synthetic. A rollout lead has a running retry helper and two goals, and a maintenance lead has five pieces of work parked in separate threads. Each case accepts the equivalent correct actions the tools allow and fails the mistakes it names. `interruptions.test.ts` grades scripted correct and wrong samples for every case, including wrong samples an earlier version of the grader passed, and names the check each wrong sample must fail.
