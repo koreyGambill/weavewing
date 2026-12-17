@@ -91,11 +91,13 @@ vi.mock(import("../../state/query"), async (original) => {
             server.refreshes += 1;
           },
         };
+      // Queries this fake does not serve, such as agents' override changes, stay unloaded.
+      if (query?.kind !== "history")
+        return { data: null, dataUpdatedAt: 0, error: null, refresh: () => {} };
       return {
-        data:
-          query && !server.historyPending.has(query.before)
-            ? server.history.get(query.before)
-            : undefined,
+        data: !server.historyPending.has(query.before)
+          ? server.history.get(query.before)
+          : undefined,
         dataUpdatedAt: 0,
         error: null,
         refresh: () => {},

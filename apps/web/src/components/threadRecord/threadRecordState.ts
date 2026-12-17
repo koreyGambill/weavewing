@@ -1,3 +1,7 @@
+import {
+  noteThreadRecordWrite,
+  threadRecordWrites,
+} from "@weave/client-runtime/override-activity";
 import { WS_METHODS, type EnvironmentId, type ThreadId } from "@weave/contracts";
 import {
   createEnvironmentRpcCommand,
@@ -23,10 +27,11 @@ export const threadRecordPreview = createEnvironmentRpcQueryAtomFamily(connectio
 });
 
 /**
- * The override changes agents made that reach a thread, newest first. It reads on mount, when the
- * thread's run starts or ends and while it runs, when any run in the environment ends, since
- * another thread's agent may have changed one, and after an undo here; never on a timer for an
- * idle chat.
+ * The override changes agents made that reach a thread, newest first. The first page reads on
+ * mount, when the thread's run starts or ends and while it runs, when any run in the environment
+ * ends, since another thread's agent may have changed one, and after an undo here; never on a timer
+ * for an idle chat. A new change always lands on the first page, so an older page reads again only
+ * after this client writes the record.
  */
 export const threadRecordActivity = createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime, {
   label: "thread-record:activity",
@@ -34,7 +39,9 @@ export const threadRecordActivity = createEnvironmentRpcQueryAtomFamily(connecti
   staleTimeMs: 0,
   idleTtlMs: 0,
   refreshTrigger: ({ environmentId, input }) =>
-    threadOrEnvironmentRunSignal(environmentId, input.threadId),
+    input.before === undefined
+      ? threadOrEnvironmentRunSignal(environmentId, input.threadId)
+      : threadRecordWrites(environmentId),
 });
 
 function refreshRecord(
@@ -50,6 +57,7 @@ function refreshRecord(
   return Effect.sync(() => {
     registry.refresh(threadRecordPreview({ environmentId, input: { threadId } }));
     registry.refresh(threadRecordActivity({ environmentId, input: { threadId } }));
+    noteThreadRecordWrite(registry, environmentId);
   });
 }
 

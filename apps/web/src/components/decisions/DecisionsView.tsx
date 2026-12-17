@@ -164,6 +164,9 @@ export function DecisionsView({
   const revealRequest = useDecisionFocusRequest(threadRef, takesReveals);
   // History's Review stays in this view, so another view on the thread keeps its own place.
   const [review, setReview] = useState<DecisionFocusRequest | null>(null);
+  const historyRequested = useOverrideHistoryRequest(threadRef, takesReveals);
+  // An ask for History comes after any card Review asked for, so it wins.
+  if (historyRequested && review !== null) setReview(null);
   const focusRequest =
     review !== null && (revealRequest === null || review.at >= revealRequest.at)
       ? review
@@ -191,7 +194,6 @@ export function DecisionsView({
         ? "in-force"
         : "record";
   if (entryTab !== null && tab !== entryTab) setTab(entryTab);
-  const historyRequested = useOverrideHistoryRequest(threadRef, takesReveals);
   if (historyRequested && focusId === null && entryTab === null && tab !== "history")
     setTab("history");
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- the request lives in a store the composer's Overrides block shares, so this view releases it once it shows History
@@ -356,6 +358,17 @@ export function DecisionsView({
   const copyPreview = () => {
     if (previewText !== "") void copy.copy(previewText, "preview");
   };
+  const refreshFailure = query.error ? (
+    <p
+      role="status"
+      className="flex items-center gap-2 border-b px-2.5 py-1 text-xs text-muted-foreground"
+    >
+      <span className="min-w-0 flex-1">Couldn’t refresh: {query.error}</span>
+      <Button size="xs" variant="ghost" onClick={query.refresh}>
+        Retry
+      </Button>
+    </p>
+  ) : null;
 
   return (
     <Tabs.Root value={tab} onValueChange={chooseTab} className="@container/side-tool min-w-0">
@@ -425,10 +438,29 @@ export function DecisionsView({
       {tab === "record" ? (
         // The record has its own store, so it shows even when decisions can't be read.
         <Tabs.Panel value="record">{record.body}</Tabs.Panel>
-      ) : tab === "history" && !overview ? (
-        // Agents' override changes come from the record too, so they show before decisions load.
+      ) : tab === "history" ? (
+        // Agents' override changes come from the record too, so they show before decisions load
+        // and keep their page and focus as decisions arrive.
         <Tabs.Panel value="history">
+          {overview ? refreshFailure : null}
           <OverrideActivityHistory threadRef={threadRef} onChanged={refreshRecord} />
+          {overview ? (
+            <>
+              <History
+                threadRef={threadRef}
+                onRestored={query.refresh}
+                onReview={(decision) => {
+                  setTab("in-force");
+                  setReview({ id: decision.id, at: Date.now() });
+                }}
+              />
+              <RecordHistory
+                threadRef={threadRef}
+                onRestored={recordRestored}
+                onShowAll={() => chooseTab("record")}
+              />
+            </>
+          ) : null}
         </Tabs.Panel>
       ) : !canRead ? (
         <SideToolEmpty>This connection can’t read decisions.</SideToolEmpty>
@@ -445,17 +477,7 @@ export function DecisionsView({
         )
       ) : (
         <>
-          {query.error ? (
-            <p
-              role="status"
-              className="flex items-center gap-2 border-b px-2.5 py-1 text-xs text-muted-foreground"
-            >
-              <span className="min-w-0 flex-1">Couldn’t refresh: {query.error}</span>
-              <Button size="xs" variant="ghost" onClick={query.refresh}>
-                Retry
-              </Button>
-            </p>
-          ) : null}
+          {refreshFailure}
           <Tabs.Panel value="in-force">
             <InForce
               overview={overview}
@@ -544,22 +566,6 @@ export function DecisionsView({
                 setRecordWithdrawn((current) => ({ ...current, [entry.id]: entry }))
               }
               onRecordRestored={recordRestored}
-            />
-          </Tabs.Panel>
-          <Tabs.Panel value="history">
-            <OverrideActivityHistory threadRef={threadRef} onChanged={refreshRecord} />
-            <History
-              threadRef={threadRef}
-              onRestored={query.refresh}
-              onReview={(decision) => {
-                setTab("in-force");
-                setReview({ id: decision.id, at: Date.now() });
-              }}
-            />
-            <RecordHistory
-              threadRef={threadRef}
-              onRestored={recordRestored}
-              onShowAll={() => chooseTab("record")}
             />
           </Tabs.Panel>
           <Tabs.Panel value="new-thread">

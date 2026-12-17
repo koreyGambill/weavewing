@@ -118,6 +118,7 @@ async function openNote(id: string) {
   };
   const query = {
     data: note,
+    dataUpdatedAt: 0,
     successResult: AsyncResult.success(note),
     error: null,
     failure: null,

@@ -3,6 +3,8 @@ import { scopeThreadRef } from "@weave/client-runtime/environment";
 import {
   ThreadId,
   WS_METHODS,
+  type Decision,
+  type ThreadRecordActivityInput,
   type ThreadRecordActivityPage,
   type ThreadRecordEntry,
   type ThreadRecordReviseInput,
@@ -10,6 +12,7 @@ import {
 import { DEFAULT_CLIENT_SETTINGS } from "@weave/contracts/settings";
 import type * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
@@ -21,7 +24,7 @@ import { getRouter } from "../../router";
 import { usePanelThreadScopes } from "../../panelThreadScope";
 import { useToolSidebarStore } from "../../toolSidebarStore";
 import { useWaitingToolStore } from "../questions/waitingToolState";
-import { openOverrideHistory } from "../decisions/decisionReveal";
+import { openDecisionInPanel, openOverrideHistory } from "../decisions/decisionReveal";
 import { useOverrideReceiptsStore } from "./overrideReceiptsStore";
 import {
   ENVIRONMENT_ID,
@@ -397,3 +400,169 @@ it("reads changes again in an idle thread once another thread's run ends", async
   await expect.element(block.getByText("Lead unblocked you")).toBeVisible();
   await expect.element(block.getByText(lead.title, { exact: true })).toBeVisible();
 });
+
+/** An answer the test holds back until it calls `release`. */
+function heldAnswer<A>(value: A) {
+  const gate = Deferred.makeUnsafe<void>();
+  return {
+    answer: () => Deferred.await(gate).pipe(Effect.as(value)),
+    release: () => act(() => Effect.runPromise(Deferred.succeed(gate, undefined))),
+  };
+}
+
+function numberedChanges(before: ThreadRecordEntry, sequences: ReadonlyArray<number>) {
+  return sequences.map((sequence) => {
+    const entry: ThreadRecordEntry = {
+      ...before,
+      id: `5d1f0c55-1f43-4b8e-9b8a-5b7f3c6f2a${String(sequence).padStart(2, "0")}`,
+      label: `Override ${sequence}`,
+    };
+    return { sequence, entry, current: entry };
+  });
+}
+
+async function openHistoryPanel(thread: ReturnType<typeof threadWithHistory>) {
+  await page.getByRole("button", { name: "Context", exact: true }).click();
+  const panel = page.getByRole("complementary", { name: "Side panel" });
+  await expect.element(panel).toBeVisible();
+  await act(() => openOverrideHistory(scopeThreadRef(ENVIRONMENT_ID, thread.id)));
+  return panel.getByRole("region", { name: "Agent override changes" });
+}
+
+it("counts the changes past the first three when the first page holds every one", async () => {
+  const { thread, before } = overrideThread("override-receipt-count");
+  using _activity = answerRpc(WS_METHODS.threadRecordActivity, () =>
+    Effect.succeed({ items: numberedChanges(before, [9, 8, 7, 6, 5]), next: null }),
+  );
+  await using _app = await mountThread(thread);
+  const block = page.getByRole("region", { name: "Override changes by agents" });
+  await expect.element(block.getByRole("button", { name: "2 more in History" })).toBeVisible();
+});
+
+it("points at History for older changes only while one may be unseen", async () => {
+  const { thread, before } = overrideThread("override-receipt-older-seen");
+  // The older page starts below 7.
+  using _activity = answerRpc(WS_METHODS.threadRecordActivity, () =>
+    Effect.succeed({ items: numberedChanges(before, [9, 8, 7]), next: 7 }),
+  );
+  await using _app = await mountThread(thread);
+  const block = page.getByRole("region", { name: "Override changes by agents" });
+  await expect.element(block.getByRole("button", { name: "More in History" })).toBeVisible();
+
+  await act(() =>
+    useOverrideReceiptsStore.getState().dismiss(scopeThreadRef(ENVIRONMENT_ID, thread.id), 6),
+  );
+  await expect.element(block.getByText("3 changes by agents")).toBeVisible();
+  await expect.element(block.getByRole("button", { name: /in History/ })).not.toBeInTheDocument();
+});
+
+it("reads an older History page again after an Undo, but not when another thread's run ends", async () => {
+  const { thread, before } = overrideThread("override-receipt-older-page");
+  const lead = threadWithHistory("override-receipt-older-page-lead", 1);
+  const [newest, older] = numberedChanges(before, [9, 3]);
+  const reads = { first: 0, older: 0 };
+  using _activity = answerRpc(
+    WS_METHODS.threadRecordActivity,
+    (input: ThreadRecordActivityInput) =>
+      Effect.sync((): ThreadRecordActivityPage => {
+        if (input.before === undefined) {
+          reads.first++;
+          return { items: [newest!], next: 9 };
+        }
+        reads.older++;
+        return { items: [older!], next: null };
+      }),
+  );
+  using _retire = answerRpc(WS_METHODS.threadRecordRetire, () =>
+    Effect.sync(() => ({ ...newest!.entry, state: "retired", revision: 2 })),
+  );
+  await using _app = await mountThread(thread, [lead]);
+  const history = await openHistoryPanel(thread);
+  await history.getByRole("button", { name: "Older" }).click();
+  await expect.element(history.getByText("Override 3").first()).toBeVisible();
+  const olderReads = reads.older;
+  const firstReads = reads.first;
+
+  const next = threadWithHistory("override-receipt-older-page-lead", 2);
+  await act(() =>
+    emitThreadShell({
+      ...lead,
+      runs: next.runs,
+      items: next.items,
+      shell: { latestRunCompletedAt: DateTime.makeUnsafe("2099-01-01T00:00:00.000Z") },
+    }),
+  );
+  await vi.waitFor(() => expect(reads.first).toBeGreaterThan(firstReads));
+  expect(reads.older).toBe(olderReads);
+
+  // An Undo above the composer changes the record, which an older page may list too.
+  const block = page.getByRole("region", { name: "Override changes by agents" });
+  await block.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect.element(block.getByText("You undid this.")).toBeVisible();
+  await vi.waitFor(() => expect(reads.older).toBeGreaterThan(olderReads));
+});
+
+it("keeps History's older page while the panel's decisions load", async () => {
+  const { thread, before } = overrideThread("override-receipt-history-page");
+  const [newest, older] = numberedChanges(before, [9, 3]);
+  const overview = heldAnswer(emptyOverview);
+  using _overview = answerRpc(WS_METHODS.decisionsOverview, overview.answer);
+  using _decisionHistory = answerRpc(WS_METHODS.decisionsHistory, () =>
+    Effect.succeed({ decisions: [], next: null }),
+  );
+  using _activity = answerRpc(WS_METHODS.threadRecordActivity, (input: ThreadRecordActivityInput) =>
+    Effect.succeed(
+      input.before === undefined ? { items: [newest!], next: 9 } : { items: [older!], next: null },
+    ),
+  );
+  await using _app = await mountThread(thread);
+  const history = await openHistoryPanel(thread);
+  await history.getByRole("button", { name: "Older" }).click();
+  await expect.element(history.getByText("Override 3").first()).toBeVisible();
+  const newer = history.getByRole("button", { name: "Newer" }).element() as HTMLElement;
+  newer.focus();
+
+  await overview.release();
+  await expect.element(history.getByText("Override 3").first()).toBeVisible();
+  expect(document.activeElement).toBe(newer);
+});
+
+it("opens History when asked after a decision the panel had not shown yet", async () => {
+  const { thread } = overrideThread("override-receipt-history-wins");
+  const ref = scopeThreadRef(ENVIRONMENT_ID, thread.id);
+  const awaiting: Decision = {
+    id: "D-24",
+    text: "Ship behind a dark launch.",
+    scope: { kind: "thread" },
+    expiry: { kind: "replaced" },
+    source: { threadId: thread.id },
+    state: "awaiting",
+    createdAt: "2026-12-09T12:00:00.000Z",
+    updatedAt: "2026-12-09T12:00:00.000Z",
+  };
+  const list = heldAnswer({ decisions: [awaiting], scopes: emptyOverview.scopes, replaced: [] });
+  using _overview = answerRpc(WS_METHODS.decisionsOverview, () =>
+    Effect.succeed({ ...emptyOverview, awaiting: ["D-24"] }),
+  );
+  using _list = answerRpc(WS_METHODS.decisionsList, list.answer);
+  using _decisionHistory = answerRpc(WS_METHODS.decisionsHistory, () =>
+    Effect.succeed({ decisions: [], next: null }),
+  );
+  using _activity = answerRpc(WS_METHODS.threadRecordActivity, () =>
+    Effect.succeed({ items: [], next: null }),
+  );
+  await using _app = await mountThread(thread);
+  await act(() => openDecisionInPanel(ref, "D-24"));
+  const panel = page.getByRole("complementary", { name: "Side panel" });
+  await expect.element(panel).toBeVisible();
+  await act(() => openOverrideHistory(ref));
+  const history = panel.getByRole("region", { name: "Agent override changes" });
+  await expect.element(history).toBeVisible();
+
+  await list.release();
+  await expect.element(history).toBeVisible();
+  await expect
+    .element(panel.getByRole("region", { name: "D-24: decision awaiting your confirmation" }))
+    .not.toBeInTheDocument();
+});
+

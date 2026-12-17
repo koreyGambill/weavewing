@@ -12,6 +12,8 @@ const harness = vi.hoisted(() => ({
   page: null as ThreadRecordActivityPage | null,
   canRead: true,
   canWrite: true,
+  /** A refresh is pending, so the cached page has no settled success behind it. */
+  refreshing: false,
   preferencesLoaded: true,
   seen: {} as Readonly<Record<string, number>>,
   reads: [] as Array<unknown>,
@@ -99,9 +101,11 @@ vi.mock("../../../state/thread-record", () => ({
 vi.mock("../../../state/query", () => ({
   useEnvironmentQuery: (atom: unknown) => {
     if (atom !== null) harness.reads.push(atom);
+    const readAt = Date.parse("2026-12-16T12:00:00Z");
     return {
       data: atom === null ? null : harness.page,
-      successResult: atom === null ? null : { timestamp: Date.parse("2026-12-16T12:00:00Z") },
+      dataUpdatedAt: atom === null ? 0 : readAt,
+      successResult: atom === null || harness.refreshing ? null : { timestamp: readAt },
       error: null,
       isPending: false,
       refresh: () => {},
@@ -158,6 +162,7 @@ afterEach(() => {
   harness.page = null;
   harness.canRead = true;
   harness.canWrite = true;
+  harness.refreshing = false;
   harness.preferencesLoaded = true;
   harness.seen = {};
   harness.reads = [];
@@ -434,5 +439,62 @@ describe("ThreadOverrideReceipts", () => {
       button(view.container, "Undo: Agent applied override Skip the e2e suite"),
     ).toBeUndefined();
     await view.unmount();
+  });
+
+  it("keeps refusing a lapsed Undo above the composer and in History while a refresh is pending", async () => {
+    const lapsed = applied({ until: "2026-12-16T11:30:00.000Z" });
+    harness.page = { items: [{ sequence: 3, entry: lapsed, current: lapsed }], next: null };
+    harness.refreshing = true;
+    const view = await render();
+    await act(async () => button(view.container, "Override change history")?.click());
+    const block = view.container.querySelector('[aria-label="Override changes by agents"]');
+    const sheet = view.container.querySelector('[aria-label="Override changes"]');
+    expect(block?.textContent).toContain("It has already ended.");
+    expect(sheet?.textContent).toContain("It has already ended.");
+    expect(
+      button(view.container, "Undo: Agent applied override Skip the e2e suite"),
+    ).toBeUndefined();
+    await view.unmount();
+  });
+
+  it("hides open History and stops reading once the connection loses read access", async () => {
+    const entry = applied();
+    harness.page = { items: [{ sequence: 7, entry, current: entry }], next: null };
+    const view = await render();
+    await act(async () => button(view.container, "Override change history")?.click());
+    const sheet = () => view.container.querySelector('[aria-label="Override changes"]');
+    expect(sheet()?.textContent).toContain("Why: Staging is down");
+
+    harness.canRead = false;
+    harness.reads = [];
+    await view.rerender();
+    expect(harness.reads).toEqual([]);
+    expect(sheet()?.textContent).toContain("This connection cannot read override changes.");
+    expect(sheet()?.textContent).not.toContain("Why: Staging is down");
+    await view.unmount();
+  });
+
+  it("counts the changes past the first three, and offers none when older ones were dismissed", async () => {
+    const changes = (sequences: ReadonlyArray<number>) =>
+      sequences.map((sequence) => {
+        const entry = applied({ id: `00000000-0000-4000-8000-00000000000${sequence}` });
+        return { sequence, entry, current: entry };
+      });
+    harness.page = { items: changes([9, 8, 7, 6, 5]), next: null };
+    const all = await render();
+    expect(button(all.container, "2 more in History")).toBeDefined();
+    await all.unmount();
+
+    harness.page = { items: changes([9, 8, 7]), next: 7 };
+    harness.seen = { "env:chat": 6 };
+    const dismissedOlder = await render();
+    expect(dismissedOlder.container.textContent).toContain("3 changes by agents");
+    expect(dismissedOlder.container.textContent).not.toContain("in History");
+    await dismissedOlder.unmount();
+
+    harness.seen = { "env:chat": 4 };
+    const olderUnseen = await render();
+    expect(button(olderUnseen.container, "More in History")).toBeDefined();
+    await olderUnseen.unmount();
   });
 });

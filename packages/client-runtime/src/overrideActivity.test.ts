@@ -11,6 +11,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   dismissedThrough,
   latestRunEnd,
+  moreInHistoryLabel,
   overrideReceipt,
   overrideReceipts,
   rememberDismissal,
@@ -331,5 +332,26 @@ describe("overrideReceipts", () => {
     expect(Object.keys(seen)).toHaveLength(300);
     expect(seen).not.toHaveProperty("t0");
     expect(seen).toHaveProperty("t300", 1);
+  });
+});
+
+describe("moreInHistoryLabel", () => {
+  it("counts the changes left out when the first page holds every unseen one", () => {
+    expect(moreInHistoryLabel(4, 3, null)).toBe("1 more in History");
+    expect(moreInHistoryLabel(6, 3, null)).toBe("3 more in History");
+    expect(moreInHistoryLabel(3, 3, null)).toBeNull();
+    expect(moreInHistoryLabel(2, 3, null)).toBeNull();
+  });
+
+  it("counts only what it knows of when every older change was dismissed", () => {
+    // The older page holds sequences below 12, and the user dismissed through 11.
+    expect(moreInHistoryLabel(3, 3, 12, 11)).toBeNull();
+    expect(moreInHistoryLabel(4, 3, 12, 11)).toBe("1 more in History");
+    expect(moreInHistoryLabel(4, 3, 5, 20)).toBe("1 more in History");
+  });
+
+  it("points at History without a count while an older page may hold an unseen change", () => {
+    expect(moreInHistoryLabel(3, 3, 12, 10)).toBe("More in History");
+    expect(moreInHistoryLabel(4, 3, 12)).toBe("More in History");
   });
 });

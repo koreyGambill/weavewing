@@ -66,6 +66,7 @@ import {
   environmentSessionGenerationAtom,
   scheduleAtomCommandEffect,
   executeAtomQuery,
+  queryUpdatedAt,
   runAtomCommand,
   type QueryAnswerHandler,
 } from "./runtime.ts";
@@ -1900,4 +1901,20 @@ describe("persisted environment queries", () => {
       expect(AsyncResult.getOrElse(registry.get(harness.atom), () => null)).toBe("cached");
     }),
   );
+});
+
+describe("queryUpdatedAt", () => {
+  it("dates data by its success, through a pending refresh and a failed one", () => {
+    const success = AsyncResult.success("page", { timestamp: 1_000 });
+    expect(queryUpdatedAt(success)).toBe(1_000);
+    expect(queryUpdatedAt(AsyncResult.waiting(success))).toBe(1_000);
+    expect(
+      queryUpdatedAt(AsyncResult.failure(Cause.fail("offline"), { previousSuccess: Option.some(success) })),
+    ).toBe(1_000);
+  });
+
+  it("is zero before any data arrives", () => {
+    expect(queryUpdatedAt(AsyncResult.initial(true))).toBe(0);
+    expect(queryUpdatedAt(AsyncResult.failure(Cause.fail("offline")))).toBe(0);
+  });
 });
