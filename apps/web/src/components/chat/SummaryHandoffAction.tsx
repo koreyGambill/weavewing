@@ -347,7 +347,9 @@ export function SummaryHandoffAction({
                         : handoff.kind === "excerpt"
                           ? "Summary generation is unavailable. This is an excerpt of saved messages you can edit."
                           : "There are no saved messages to summarize. You can write the handoff yourself."}
-                  {handoff.truncated ? " Only the most recent text fit." : ""}
+                  {handoff.kind !== "saved_context" && handoff.truncated
+                    ? " Only the most recent text fit."
+                    : ""}
                   {handoff.kind !== "native_summary" &&
                     handoff.kind !== "saved_context" &&
                     " Provider-only history and attachments are outside this handoff."}

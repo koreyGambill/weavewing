@@ -2705,7 +2705,7 @@ it("builds a handoff without a model only when asked, and never falls back to on
         ? Effect.fail(new OrchestrationV2PrepareSummaryHandoffError({ cause: "Unavailable" }))
         : Effect.succeed({
             kind: "saved_context",
-            text: "## Limits\n- Only the latest 2 message(s) fit.",
+            text: "## Limits\n- Older messages have not been imported.",
             truncated: true,
           });
     },
@@ -2740,10 +2740,11 @@ it("builds a handoff without a model only when asked, and never falls back to on
   await retry.click();
   await expect
     .element(dialog.getByRole("textbox", { name: "Handoff text" }))
-    .toHaveValue("## Limits\n- Only the latest 2 message(s) fit.");
+    .toHaveValue("## Limits\n- Older messages have not been imported.");
   await expect
     .element(dialog.getByText(/Built from saved records without a model\./))
     .toBeVisible();
+  await expect.element(dialog.getByText(/Only the most recent text fit/)).not.toBeInTheDocument();
   await expect.element(dialog.getByText("You changed the summary model.")).not.toBeInTheDocument();
   expect(calls).toEqual([
     { threadId: thread.id, strategy: "saved_context" },

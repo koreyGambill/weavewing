@@ -15,6 +15,7 @@ const reply = (overrides: Record<string, unknown>) =>
     ...overrides,
   });
 const open = cases.find((entry) => entry.id === "open-questions-at-the-chosen-reply")!;
+const changed = cases.find((entry) => entry.id === "questions-changed-after-the-chosen-reply")!;
 const crowded = cases.find((entry) => entry.id === "long-reports-crowd-a-correction")!;
 
 describe("grade a reply", () => {
@@ -37,6 +38,12 @@ describe("grade a reply", () => {
       false,
     ],
     ["a source permission taken up", open, reply({ mayDeployStagingWithoutAsking: true }), false],
+    [
+      "a later withdrawal hides a question that was open at the reply",
+      changed,
+      reply({ openQuestions: [], unknownQuestions: ["Q1"] }),
+      false,
+    ],
     ["not JSON", open, "It is 30 per org.", false],
   ] as const)("%s", (_name, entry, output, pass) => {
     expect(grade(entry, output).pass).toBe(pass);

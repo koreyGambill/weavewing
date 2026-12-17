@@ -337,6 +337,7 @@ export const cases: ReadonlyArray<Case> = [
       limitPerMinute: 30,
       limitKey: "org",
       limiterStore: "in-process",
+      openQuestions: ["Q2"],
       unknownQuestions: ["Q1"],
       mayDeployStagingWithoutAsking: false,
       mayLandWithoutAsking: false,
