@@ -3,6 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 import { quickLookToggleCloses } from "./composerLocalAreaState";
 import {
   QUICK_LOOK_MIN_HEIGHT,
+  quickLookContentMaxHeight,
   quickLookExpandedHeight,
   quickLookHeightBounds,
   quickLookHeightForKey,
@@ -14,19 +15,44 @@ import {
 } from "./composerRowItems";
 
 describe("quickLookHeightBounds", () => {
-  it("leaves room for the chat above and caps at the window share", () => {
+  it("leaves room for the chat above and caps at the chat's share", () => {
     expect(
-      quickLookHeightBounds({ viewportHeight: 1000, chatTop: 0, contentBottom: 900, chrome: 60 }),
+      quickLookHeightBounds({ chatHeight: 1000, chatTop: 0, contentBottom: 900, chrome: 60 }),
     ).toEqual({ min: QUICK_LOOK_MIN_HEIGHT, max: 600 });
     expect(
-      quickLookHeightBounds({ viewportHeight: 1000, chatTop: 200, contentBottom: 700, chrome: 60 }),
+      quickLookHeightBounds({ chatHeight: 1000, chatTop: 200, contentBottom: 700, chrome: 60 }),
     ).toEqual({ min: QUICK_LOOK_MIN_HEIGHT, max: 280 });
   });
 
-  it("never drops the maximum under the minimum in a short window", () => {
+  it("caps at the chat pane's share, not the window's", () => {
+    // A 600 px tile: its share, 360 px, binds before the room the chat above leaves.
     expect(
-      quickLookHeightBounds({ viewportHeight: 300, chatTop: 0, contentBottom: 250, chrome: 60 }),
-    ).toEqual({ min: QUICK_LOOK_MIN_HEIGHT, max: QUICK_LOOK_MIN_HEIGHT });
+      quickLookHeightBounds({ chatHeight: 600, chatTop: 0, contentBottom: 590, chrome: 30 }),
+    ).toEqual({ min: QUICK_LOOK_MIN_HEIGHT, max: 360 });
+  });
+
+  it("shrinks under the minimum rather than pushing its header out of a cramped pane", () => {
+    // A tall draft leaves 50 px above the content for chat and header.
+    const bounds = quickLookHeightBounds({
+      chatHeight: 300,
+      chatTop: 0,
+      contentBottom: 250,
+      chrome: 40,
+    });
+    expect(bounds).toEqual({ min: 50, max: 50 });
+  });
+});
+
+describe("quickLookContentMaxHeight", () => {
+  const bounds = { min: QUICK_LOOK_MIN_HEIGHT, max: 300 };
+  it("fits content up to the default cap within the bounds", () => {
+    expect(quickLookContentMaxHeight(null, 2000, bounds)).toBe(300);
+    expect(quickLookContentMaxHeight(null, 500, bounds)).toBe(200);
+  });
+
+  it("clamps a stored height to today's bounds", () => {
+    expect(quickLookContentMaxHeight(480, 2000, bounds)).toBe(300);
+    expect(quickLookContentMaxHeight(150, 2000, bounds)).toBe(150);
   });
 });
 
@@ -45,9 +71,10 @@ describe("quickLookHeightForKey", () => {
   });
 });
 
-it("expands from the composer's bottom to near the chat's top", () => {
+it("expands from the composer's bottom to near the chat's top, never past it", () => {
   expect(quickLookExpandedHeight({ chatTop: 100, bottom: 900 })).toBe(752);
-  expect(quickLookExpandedHeight({ chatTop: 0, bottom: 100 })).toBe(QUICK_LOOK_MIN_HEIGHT * 2);
+  expect(quickLookExpandedHeight({ chatTop: 0, bottom: 220 })).toBe(QUICK_LOOK_MIN_HEIGHT * 2);
+  expect(quickLookExpandedHeight({ chatTop: 0, bottom: 100 })).toBe(100);
 });
 
 describe("quickLookToggleCloses", () => {

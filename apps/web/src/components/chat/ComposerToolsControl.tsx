@@ -170,9 +170,13 @@ export function useComposerToolsRowItem(threadRef: ScopedThreadRef | null): Comp
       source !== null && threadRef !== null ? (
         <ComposerToolsControl threadRef={threadRef} source={source} />
       ) : null,
-    renderMenuRow: ({ setValueElement }) =>
+    renderMenuRow: ({ setValueElement, openQuickLook }) =>
       threadRef === null ? null : (
-        <ToolsMenuRow threadRef={threadRef} setValueElement={setValueElement} />
+        <ToolsMenuRow
+          threadRef={threadRef}
+          setValueElement={setValueElement}
+          openQuickLook={openQuickLook}
+        />
       ),
   };
 }
@@ -180,13 +184,15 @@ export function useComposerToolsRowItem(threadRef: ScopedThreadRef | null): Comp
 function ToolsMenuRow({
   threadRef,
   setValueElement,
+  openQuickLook,
 }: {
   threadRef: ScopedThreadRef;
   setValueElement: (element: HTMLElement | null) => void;
+  openQuickLook: () => HTMLElement | null;
 }) {
   const { toggle } = useComposerLocalArea(threadRef);
   return (
-    <MenuItem onClick={() => toggle("context", null, CONTEXT_TOOLS_TAB)}>
+    <MenuItem onClick={() => toggle("context", openQuickLook(), CONTEXT_TOOLS_TAB)}>
       <WrenchIcon />
       Tools
       <MenuItemDetail ref={setValueElement} />

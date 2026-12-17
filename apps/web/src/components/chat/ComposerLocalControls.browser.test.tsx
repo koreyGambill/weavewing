@@ -140,7 +140,8 @@ async function mountApp(threadId = current.id) {
     createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${threadId}`] }),
   );
   await router.load();
-  return render(<AppRoot router={router} />, { router: false });
+  const app = await render(<AppRoot router={router} />, { router: false });
+  return Object.assign(app, { router });
 }
 
 const questions = () => page.getByRole("button", { name: /^Questions:/ });
@@ -922,7 +923,7 @@ it("offers a full flag list's older flags instead of calling Flagged empty", asy
   await vi.waitFor(() => expect(collaboration()?.getAttribute("aria-label")).toBe("Collaboration"));
   await userEvent.click(collaboration()!);
   const collaborationArea = area("Collaboration in this thread");
-  await collaborationArea.getByRole("tab", { name: "Flagged", exact: true }).click();
+  await collaborationArea.getByRole("tab", { name: /^Flagged/ }).click();
   await expect.element(collaborationArea.getByText("Nothing is flagged")).not.toBeInTheDocument();
   await collaborationArea
     .getByRole("button", { name: `Received and dismissed ${THREAD_FLAG_ROWS_LIMIT}` })
@@ -960,4 +961,112 @@ it("keeps a thread's side chats under Agents' Related tab, apart from its agent 
   await agentsArea.getByRole("button", { name: /Side question/ }).click();
   // The side chat opens in a tile beside the chat, showing its own conversation.
   await expect.element(page.getByText(/^Answer 0 for local-side/)).toBeVisible();
+});
+
+it("covers the composer when expanded, keeping its header in the chat and the buttons out of reach", async () => {
+  using _environment = installFakeEnvironment([current, busy]);
+  using _decisions = answerRpc(WS_METHODS.decisionsList, () => Effect.succeed(NO_DECISIONS));
+  await using _app = await mountApp();
+  await questions().click();
+  const questionArea = area("Questions in this thread");
+  await questionArea.getByRole("button", { name: "Expand" }).click();
+  await expect.element(questionArea.getByRole("button", { name: "Restore" })).toBeVisible();
+  const stack = document.querySelector<HTMLElement>('[data-chat-composer-stack="true"]')!;
+  const canvas = document.querySelector<HTMLElement>("[data-chat-canvas]")!;
+  await vi.waitFor(() => {
+    const rect = questionArea.element().getBoundingClientRect();
+    // It reaches the composer's bottom, not the buttons' row above the composer.
+    expect(Math.abs(rect.bottom - stack.getBoundingClientRect().bottom)).toBeLessThanOrEqual(1);
+    expect(rect.top).toBeGreaterThanOrEqual(canvas.getBoundingClientRect().top);
+  });
+  expect(document.querySelector<HTMLElement>(ITEMS_ROW)!.closest("[inert]")).not.toBeNull();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(questionArea.getByRole("button", { name: "Expand" })).toBeVisible();
+  expect(document.querySelector<HTMLElement>(ITEMS_ROW)!.closest("[inert]")).toBeNull();
+});
+
+it.each([
+  ["questions", questions, "Questions in this thread"],
+  ["tasks", tasks, "Tasks in this thread"],
+] as const)("opens %s in the Collaboration panel on its own tab", async (tab, button, name) => {
+  using _environment = installFakeEnvironment([current, busy]);
+  using _decisions = answerRpc(WS_METHODS.decisionsList, () => Effect.succeed(NO_DECISIONS));
+  await using _app = await mountApp();
+  await button().click();
+  await area(name).getByRole("button", { name: "Open in panel" }).click();
+  await vi.waitFor(() =>
+    expect(useToolSidebarStore.getState()).toMatchObject({ open: true, view: "questions" }),
+  );
+  expect(useWaitingToolStore.getState().tab).toBe(tab);
+  // The panel, not a tile beside the chat.
+  expect(useRightPanelStore.getState().byThreadKey).toEqual({});
+});
+
+it("counts every Collaboration tab, zero included, and adds history only on request", async () => {
+  const withHistory: FakeThread = {
+    ...current,
+    shell: {
+      ...current.shell,
+      waiting: [
+        item("question", "Q1"),
+        { ...item("question", "Q2"), state: "settled" },
+        { ...item("question", "Q3"), state: "deferred" },
+        item("task", "T1"),
+      ],
+    },
+  };
+  using _environment = installFakeEnvironment([withHistory, busy]);
+  using _decisions = answerRpc(WS_METHODS.decisionsList, () => Effect.succeed(NO_DECISIONS));
+  await using _app = await mountApp();
+  const collaboration = page.getByRole("button", { name: /^Collaboration \(/ });
+  await collaboration.click();
+  const collaborationArea = area("Collaboration in this thread");
+  for (const name of [/^Questions\s*1$/, /^Answers\s*0$/, /^Tasks\s*1$/, /^Flagged\s*0$/])
+    await expect.element(collaborationArea.getByRole("tab", { name })).toBeVisible();
+  await expect.element(collaborationArea.getByText("Item Q2")).not.toBeInTheDocument();
+
+  const historyToggle = collaborationArea.getByRole("button", { name: "History" });
+  await expect.element(historyToggle).toHaveAttribute("aria-pressed", "false");
+  await historyToggle.click();
+  await expect.element(historyToggle).toHaveAttribute("aria-pressed", "true");
+  const earlier = collaborationArea.getByRole("region", { name: "Earlier questions" });
+  await expect.element(earlier.getByText("Item Q2")).toBeVisible();
+  await expect.element(earlier.getByText(/^Answered/)).toBeVisible();
+  await expect.element(earlier.getByText(/^Snoozed/)).toBeVisible();
+  // History never adds to what waits.
+  await expect
+    .element(collaborationArea.getByRole("tab", { name: /^Questions\s*1$/ }))
+    .toBeVisible();
+
+  // The choice belongs to this thread and outlasts closing the quick look.
+  await collaborationArea.getByRole("button", { name: "Close Collaboration" }).click();
+  await collaboration.click();
+  await expect
+    .element(area("Collaboration in this thread").getByRole("button", { name: "History" }))
+    .toHaveAttribute("aria-pressed", "true");
+  historyToggle.element().focus();
+  await userEvent.keyboard(" ");
+  await expect.element(historyToggle).toHaveAttribute("aria-pressed", "false");
+});
+
+it("keeps a pinned quick look through leaving the thread and coming back", async () => {
+  using _environment = installFakeEnvironment([current, busy]);
+  using _decisions = answerRpc(WS_METHODS.decisionsList, () => Effect.succeed(NO_DECISIONS));
+  await using app = await mountApp();
+  await tasks().click();
+  await area("Tasks in this thread").getByRole("button", { name: "Pin" }).click();
+  await act(() => app.router.history.push(`/${ENVIRONMENT_ID}/${busy.id}`));
+  await expect.element(area("Tasks in this thread")).not.toBeInTheDocument();
+  await act(() => app.router.history.push(`/${ENVIRONMENT_ID}/${current.id}`));
+  await expect.element(area("Tasks in this thread")).toBeVisible();
+  await expect
+    .element(area("Tasks in this thread").getByRole("button", { name: "Unpin" }))
+    .toBeVisible();
+
+  // Unpinned, leaving the thread closes it.
+  await area("Tasks in this thread").getByRole("button", { name: "Unpin" }).click();
+  await act(() => app.router.history.push(`/${ENVIRONMENT_ID}/${busy.id}`));
+  await act(() => app.router.history.push(`/${ENVIRONMENT_ID}/${current.id}`));
+  await expect.element(tasks()).toBeVisible();
+  expect(document.querySelector("[data-composer-local-area]")).toBeNull();
 });

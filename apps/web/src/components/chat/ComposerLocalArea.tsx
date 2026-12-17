@@ -19,6 +19,7 @@ import {
 } from "react";
 
 import { useStableCallback } from "~/hooks/useStableCallback";
+import { observeResize } from "~/lib/observeResize";
 import { cn } from "~/lib/utils";
 import { VIEW_TAB_CLASS, VIEW_TAB_LIST_CLASS } from "../../views/viewTabs";
 import { Button } from "../ui/button";
@@ -36,9 +37,11 @@ import {
 import {
   clampQuickLookHeight,
   QUICK_LOOK_MIN_HEIGHT,
+  quickLookContentMaxHeight,
   quickLookExpandedHeight,
   quickLookHeightBounds,
   quickLookHeightForKey,
+  type QuickLookHeightBounds,
 } from "./composerQuickLook.logic";
 
 // Popups and dialogs portal outside the quick look; using one is not a click outside it.
@@ -92,17 +95,18 @@ export function ComposerLocalArea({
   const areaRef = useRef<HTMLDivElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
   const pointerInside = useRef<Event | null>(null);
-  const [expandedHeight, setExpandedHeight] = useState<number | null>(null);
-  const takesFocus = state?.focus ?? false;
+  const [layout, setLayout] = useState<QuickLookLayout | null>(null);
+  const focusRequest = state?.focusRequest ?? 0;
   const dismiss = useStableCallback(() => select(null));
 
-  // Opening from a control hands the area the keyboard, unless its content already took it.
-  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- moves DOM focus into the quick look once it mounts, which a control outside it cannot do from its handler
+  // Each open or retarget from a control hands the area the keyboard, unless its content already
+  // took it, so switching kinds or tabs from outside never leaves focus on the control.
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- moves DOM focus into the quick look when a control outside it opens or retargets it, which that control cannot do from its handler before the content mounts
   useLayoutEffect(() => {
     const area = areaRef.current;
-    if (takesFocus && area !== null && !area.contains(document.activeElement))
+    if (focusRequest > 0 && area !== null && !area.contains(document.activeElement))
       area.focus({ preventScroll: true });
-  }, [takesFocus]);
+  }, [focusRequest]);
 
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- a click in the chat outside an unpinned quick look closes it; the listener lives on the document, outside React
   useEffect(() => {
@@ -120,42 +124,39 @@ export function ComposerLocalArea({
     return () => document.removeEventListener("pointerdown", onPointerDown);
   }, [pinned, dismiss]);
 
-  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- an expanded quick look covers the draft, so the draft leaves the tab order until it is restored; the draft stays mounted and keeps its text
+  // The chat pane, the draft and the window all move the room the quick look has, so it is measured
+  // whenever any of them resizes: a tile splitter, a terminal, a growing draft or the window.
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- the bounds come from the laid-out chat pane and composer, which only DOM measurement and resize observers report
+  useLayoutEffect(() => {
+    const area = areaRef.current;
+    if (area === null) return;
+    const measure = () => {
+      const next = readLayout(area, bodyRef.current);
+      setLayout((previous) => (previous !== null && sameLayout(previous, next) ? previous : next));
+    };
+    measure();
+    const observed = [chatAreaOf(area), area.closest("[data-chat-composer-stack]")].filter(
+      (element) => element !== null,
+    );
+    const stop = observeResize(observed, measure);
+    window.addEventListener("resize", measure);
+    return () => {
+      stop();
+      window.removeEventListener("resize", measure);
+    };
+  }, []);
+
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- an expanded quick look covers the draft and the controls beside it, so they leave the tab order until it is restored; the draft stays mounted and keeps its text
   useLayoutEffect(() => {
     if (!expanded) return;
     const area = areaRef.current;
-    const stack = area?.closest<HTMLElement>("[data-chat-composer-stack]");
-    const composer = stack?.querySelector<HTMLElement>('[data-slot="composer-shell"]') ?? null;
-    const measure = () => {
-      if (!stack) return;
-      setExpandedHeight(
-        quickLookExpandedHeight({
-          chatTop: area?.closest("[data-chat-column]")?.getBoundingClientRect().top ?? 0,
-          bottom: stack.getBoundingClientRect().bottom,
-        }),
-      );
-    };
-    measure();
-    window.addEventListener("resize", measure);
-    const wasInert = composer?.inert ?? false;
-    if (composer) composer.inert = true;
-    return () => {
-      window.removeEventListener("resize", measure);
-      if (composer) composer.inert = wasInert;
-    };
+    return area === null ? undefined : inertCoveredSiblings(area);
   }, [expanded]);
 
   const bounds = () => {
     const area = areaRef.current;
-    const body = bodyRef.current;
-    if (area === null || body === null) return { min: QUICK_LOOK_MIN_HEIGHT, max: 480 };
-    const bodyRect = body.getBoundingClientRect();
-    return quickLookHeightBounds({
-      viewportHeight: window.innerHeight,
-      chatTop: area.closest("[data-chat-column]")?.getBoundingClientRect().top ?? 0,
-      contentBottom: bodyRect.bottom,
-      chrome: bodyRect.top - area.getBoundingClientRect().top,
-    });
+    if (area === null) return { min: QUICK_LOOK_MIN_HEIGHT, max: 480 };
+    return readLayout(area, bodyRef.current).bounds;
   };
   const currentHeight = () =>
     bodyRef.current?.getBoundingClientRect().height ?? QUICK_LOOK_MIN_HEIGHT;
@@ -196,16 +197,25 @@ export function ComposerLocalArea({
     else close();
   };
 
-  const heightBounded = !expanded && height !== null;
+  // A stored height applies within today's bounds; the stored preference itself is left as it is,
+  // so a taller pane gives the height back.
+  const contentHeight =
+    layout === null ? null : quickLookContentMaxHeight(height, layout.chatHeight, layout.bounds);
   const body = (
     <div
       ref={bodyRef}
       data-composer-quick-look-body
       className={cn(
         "min-h-0 overflow-y-auto overscroll-contain",
-        expanded ? "flex-1" : height === null && "max-h-[min(24rem,40dvh)]",
+        expanded ? "flex-1" : contentHeight === null && "max-h-[min(24rem,40dvh)]",
       )}
-      style={heightBounded ? { height, maxHeight: "60dvh" } : undefined}
+      style={
+        expanded || contentHeight === null
+          ? undefined
+          : height === null
+            ? { maxHeight: contentHeight }
+            : { height: contentHeight }
+      }
     >
       {tabs ? <Tabs.Panel value={tabs.value}>{children}</Tabs.Panel> : children}
     </div>
@@ -227,7 +237,7 @@ export function ComposerLocalArea({
         "flex flex-col outline-none",
         expanded && "absolute inset-x-0 bottom-0 z-30 before:bg-popover",
       )}
-      style={expanded && expandedHeight !== null ? { height: expandedHeight } : undefined}
+      style={expanded && layout !== null ? { height: layout.expandedHeight } : undefined}
       onKeyDown={onKeyDown}
       onPointerDownCapture={(event) => {
         pointerInside.current = event.nativeEvent;
@@ -322,6 +332,71 @@ export function ComposerLocalArea({
   ) : (
     frame
   );
+}
+
+interface QuickLookLayout {
+  readonly bounds: QuickLookHeightBounds;
+  readonly chatHeight: number;
+  /** The whole quick look's height while expanded over the composer. */
+  readonly expandedHeight: number;
+}
+
+const sameLayout = (a: QuickLookLayout, b: QuickLookLayout) =>
+  a.bounds.min === b.bounds.min &&
+  a.bounds.max === b.bounds.max &&
+  a.chatHeight === b.chatHeight &&
+  a.expandedHeight === b.expandedHeight;
+
+/** The chat's own area in its pane, below any header; the chat column where there is none. */
+function chatAreaOf(area: HTMLElement): HTMLElement | null {
+  return area.closest<HTMLElement>("[data-chat-canvas]") ?? area.closest("[data-chat-column]");
+}
+
+function readLayout(area: HTMLElement, body: HTMLElement | null): QuickLookLayout {
+  const chat = chatAreaOf(area)?.getBoundingClientRect() ?? null;
+  const chatTop = chat?.top ?? 0;
+  const chatHeight = chat?.height ?? window.innerHeight;
+  const areaRect = area.getBoundingClientRect();
+  const bodyRect = body?.getBoundingClientRect() ?? null;
+  const stack = area.closest("[data-chat-composer-stack]")?.getBoundingClientRect() ?? null;
+  return {
+    bounds: quickLookHeightBounds({
+      chatHeight,
+      chatTop,
+      contentBottom: bodyRect?.bottom ?? areaRect.bottom,
+      chrome: bodyRect === null ? 0 : bodyRect.top - areaRect.top,
+    }),
+    chatHeight,
+    expandedHeight: quickLookExpandedHeight({
+      chatTop,
+      bottom: stack?.bottom ?? areaRect.bottom,
+    }),
+  };
+}
+
+/**
+ * Takes what an expanded quick look covers out of the tab order: everything beside it, up to the
+ * element it is positioned in, such as the draft, the buttons above it and approvals. Returns the
+ * restore.
+ */
+function inertCoveredSiblings(area: HTMLElement): () => void {
+  const container = area.offsetParent;
+  const changed: Array<{ readonly element: HTMLElement; readonly was: boolean }> = [];
+  for (
+    let node: HTMLElement | null = area;
+    node !== null && node !== container && node.parentElement !== null;
+    node = node.parentElement
+  ) {
+    for (const sibling of node.parentElement.children) {
+      if (sibling === node || !(sibling instanceof HTMLElement)) continue;
+      changed.push({ element: sibling, was: sibling.inert });
+      sibling.inert = true;
+    }
+    if (node.parentElement === container) break;
+  }
+  return () => {
+    for (const { element, was } of changed) element.inert = was;
+  };
 }
 
 function HeaderButton({

@@ -36,7 +36,11 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { ComposerControl } from "./ComposerControl";
 import { useComposerRowItemPlacement } from "./ComposerRow";
 import { composerFloatingLayerProps } from "./composerEventScope";
-import { COMPOSER_ROW_PRIORITY, type ComposerRowItem } from "./composerRowItems";
+import {
+  COMPOSER_ROW_PRIORITY,
+  type ComposerRowItem,
+  type ComposerRowMenuRow,
+} from "./composerRowItems";
 import { composerRowPickerBranchAtom } from "./composerRowPickerBranch";
 import { useComposerLocalArea } from "./composerLocalAreaState";
 import { ComposerQuickLookPortal } from "./ComposerQuickLookPortal";
@@ -162,12 +166,16 @@ function ComposerRowAutomationChip(props: {
 
 function AutomationsMenuRow(props: {
   threadRef: ScopedThreadRef;
+  menu: ComposerRowMenuRow;
   description: string;
   active: number;
 }) {
   const { toggle } = useComposerLocalArea(props.threadRef);
   return (
-    <MenuItem aria-label={props.description} onClick={() => toggle("automations", null)}>
+    <MenuItem
+      aria-label={props.description}
+      onClick={() => toggle("automations", props.menu.openQuickLook())}
+    >
       <ZapIcon />
       Automations
       <MenuItemDetail>{props.active > 0 ? props.active : null}</MenuItemDetail>
@@ -338,8 +346,9 @@ export function useComposerRowChipItems(input: {
       renderRowItem: () => (
         <ComposerRowAutomationChip threadRef={threadRef} automations={automations} />
       ),
-      renderMenuRow: () => (
+      renderMenuRow: (menu) => (
         <AutomationsMenuRow
+          menu={menu}
           threadRef={threadRef}
           description={automationSummary?.description ?? "Automations: none on this thread"}
           active={activeAutomations}

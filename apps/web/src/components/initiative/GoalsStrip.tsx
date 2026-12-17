@@ -10,7 +10,6 @@ import {
 import type { EnvironmentThreadShell } from "@weave/client-runtime/state/models";
 import { useState } from "react";
 import { useThreadShell, useThreadShells } from "../../state/entities";
-import { openInitiativeInWorkmap } from "../../views/workmap/openInWorkmap";
 import { ComposerLocalArea } from "../chat/ComposerLocalArea";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
@@ -82,7 +81,7 @@ export function ThreadGoalsArea({
         label="Goals"
         regionLabel="Initiative goals"
         icon={<FlagIcon />}
-        onOpenInPanel={() => openInitiativeInWorkmap(environmentId, initiative.id)}
+        onOpenInPanel={() => openInitiative(environmentId, initiative.id)}
       >
         <p className="px-2 pb-1 text-xs text-muted-foreground">
           Helping:{" "}
@@ -162,7 +161,7 @@ function LeadGoalsArea({
         </span>
       }
       onOpenInPanel={() =>
-        openInitiativeInWorkmap(
+        openInitiative(
           environmentId,
           ((focused && goalInitiative(projection.groups, focused)) ?? initiatives[0]!).id,
         )

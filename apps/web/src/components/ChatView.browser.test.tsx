@@ -2021,7 +2021,13 @@ it("shows no card left open in a saved thread's chat, and opens its Context on t
   await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
   const tile = document.querySelector<HTMLElement>("[data-chat-canvas]")!;
   expect(tile.querySelector("[data-thread-details-panel]")).toBeNull();
-  await userEvent.click(page.getByRole("button", { name: "Open Context" }));
+  // The context meter opens its quick look even with no usage yet, and that opens the panel.
+  await userEvent.click(page.getByRole("button", { name: /^Context:/ }));
+  await userEvent.click(
+    page
+      .getByRole("region", { name: "Context inspector" })
+      .getByRole("button", { name: "Open in panel" }),
+  );
   const sidePanel = page.getByRole("complementary", { name: "Side panel" });
   await expect.element(sidePanel.getByRole("region", { name: "Context" })).toBeVisible();
   expect(tile.querySelector("[data-thread-details-panel]")).toBeNull();
@@ -2492,8 +2498,10 @@ it("offers Automations with a count of the active ones, hidden at zero", async (
   );
   await vi.waitFor(() => expect(automations.element().textContent).toBe("2"));
   await automations.click();
-  await expect.element(page.getByRole("menuitem", { name: /Paused sweep/ })).toBeVisible();
-  await expect.element(page.getByRole("menuitem", { name: "Open Automations" })).toBeVisible();
+  // Its quick look lists every automation here and opens the full tool.
+  const quickLook = page.getByRole("region", { name: /Automations/ });
+  await expect.element(quickLook.getByText(/Paused sweep/)).toBeVisible();
+  await expect.element(quickLook.getByRole("button", { name: "Open in panel" })).toBeVisible();
 });
 
 it("gathers Hand off, Fork and Side chat under one composer menu that never sends", async () => {
