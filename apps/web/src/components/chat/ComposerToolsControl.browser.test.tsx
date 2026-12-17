@@ -133,7 +133,11 @@ function ToolsHarness(props: {
   };
   const { open, close } = useComposerLocalArea(threadRef);
   return (
-    <div data-chat-composer-stack className="fixed inset-x-0 bottom-0" style={{ width: props.width }}>
+    <div
+      data-chat-composer-stack
+      className="fixed inset-x-0 bottom-0"
+      style={{ width: props.width }}
+    >
       {open?.kind === "context" ? (
         <ComposerLocalArea
           threadRef={threadRef}

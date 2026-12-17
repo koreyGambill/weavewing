@@ -16,29 +16,27 @@ import {
 
 describe("quickLookHeightBounds", () => {
   it("leaves room for the chat above and caps at the chat's share", () => {
-    expect(
-      quickLookHeightBounds({ chatHeight: 1000, chatTop: 0, contentBottom: 900, chrome: 60 }),
-    ).toEqual({ min: QUICK_LOOK_MIN_HEIGHT, max: 600 });
-    expect(
-      quickLookHeightBounds({ chatHeight: 1000, chatTop: 200, contentBottom: 700, chrome: 60 }),
-    ).toEqual({ min: QUICK_LOOK_MIN_HEIGHT, max: 280 });
+    expect(quickLookHeightBounds({ chatHeight: 1000, chrome: 60, below: 100 })).toEqual({
+      min: QUICK_LOOK_MIN_HEIGHT,
+      max: 600,
+    });
+    expect(quickLookHeightBounds({ chatHeight: 1000, chrome: 60, below: 500 })).toEqual({
+      min: QUICK_LOOK_MIN_HEIGHT,
+      max: 280,
+    });
   });
 
   it("caps at the chat pane's share, not the window's", () => {
     // A 600 px tile: its share, 360 px, binds before the room the chat above leaves.
-    expect(
-      quickLookHeightBounds({ chatHeight: 600, chatTop: 0, contentBottom: 590, chrome: 30 }),
-    ).toEqual({ min: QUICK_LOOK_MIN_HEIGHT, max: 360 });
+    expect(quickLookHeightBounds({ chatHeight: 600, chrome: 30, below: 10 })).toEqual({
+      min: QUICK_LOOK_MIN_HEIGHT,
+      max: 360,
+    });
   });
 
   it("shrinks under the minimum rather than pushing its header out of a cramped pane", () => {
     // A tall draft leaves 50 px above the content for chat and header.
-    const bounds = quickLookHeightBounds({
-      chatHeight: 300,
-      chatTop: 0,
-      contentBottom: 250,
-      chrome: 40,
-    });
+    const bounds = quickLookHeightBounds({ chatHeight: 300, chrome: 40, below: 50 });
     expect(bounds).toEqual({ min: 50, max: 50 });
   });
 });

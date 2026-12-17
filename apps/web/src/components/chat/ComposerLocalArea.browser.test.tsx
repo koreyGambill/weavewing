@@ -4,6 +4,7 @@ import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import { render } from "../../../test/render";
+import { cn } from "~/lib/utils";
 import { ComposerLocalArea } from "./ComposerLocalArea";
 import {
   dropComposerLocalArea,
@@ -18,66 +19,107 @@ const threadRef = {
   threadId: ThreadId.make("thread-quick-look"),
 };
 
-/** A chat column with a toggle, the quick look above a draft, and a menu portalled outside. */
+type StackPlacement = "bottom" | "flow" | "inline-side-chat";
+
+/**
+ * A chat column with a toggle, the quick look above a draft, and a menu portalled outside. The
+ * composer sits at the chat's bottom, flows right under the history, or flows under a timeline
+ * that gives up its height as an inline side chat's does.
+ */
 function QuickLookHarness(props: {
   readonly onOpenInPanel: () => void;
   readonly chatHeight: number;
+  readonly placement: StackPlacement;
+  readonly draftHeight: number | undefined;
 }) {
   const { open, toggle, select } = useComposerLocalArea(threadRef);
   const [draft, setDraft] = useState("");
   const tab = open?.tab ?? "first";
+  const stack = (
+    <div data-chat-composer-stack className="relative">
+      {open === null ? null : (
+        <ComposerLocalArea
+          threadRef={threadRef}
+          id="quick-look"
+          label="Peek"
+          regionLabel="Peek in this thread"
+          icon={null}
+          tabs={{
+            label: "Peek views",
+            value: tab,
+            items: [
+              { value: "first", label: "First" },
+              { value: "second", label: "Second" },
+            ],
+          }}
+          onOpenInPanel={props.onOpenInPanel}
+        >
+          <p>{tab === "first" ? "First content" : "Second content"}</p>
+          <div className="h-[900px]" />
+        </ComposerLocalArea>
+      )}
+      <div data-slot="composer-shell">
+        <textarea
+          aria-label="Draft"
+          value={draft}
+          style={{ height: props.draftHeight }}
+          onChange={(e) => setDraft(e.target.value)}
+        />
+      </div>
+      <button type="button" onClick={(event) => toggle("agents", event.currentTarget)}>
+        Toggle peek
+      </button>
+      <button type="button" onClick={(event) => select("agents", event.currentTarget, "second")}>
+        Show second
+      </button>
+    </div>
+  );
+  const menu = (
+    <div role="menu" aria-label="Portalled menu" tabIndex={-1}>
+      Menu item
+    </div>
+  );
+  if (props.placement === "inline-side-chat")
+    return (
+      <div data-chat-canvas className="flex flex-col" style={{ height: props.chatHeight }}>
+        <div className="min-h-0 flex-1 overflow-y-auto">
+          <p>Chat history</p>
+          <div className="h-[600px]" />
+        </div>
+        <div data-chat-composer-overlay className="relative py-1">
+          {stack}
+        </div>
+        {menu}
+      </div>
+    );
   return (
     <div
       data-chat-column
-      className="flex flex-col justify-end"
+      className={cn("flex flex-col", props.placement === "bottom" && "justify-end")}
       style={{ height: props.chatHeight }}
     >
       <p>Chat history</p>
-      <div data-chat-composer-stack className="relative">
-        {open === null ? null : (
-          <ComposerLocalArea
-            threadRef={threadRef}
-            id="quick-look"
-            label="Peek"
-            regionLabel="Peek in this thread"
-            icon={null}
-            tabs={{
-              label: "Peek views",
-              value: tab,
-              items: [
-                { value: "first", label: "First" },
-                { value: "second", label: "Second" },
-              ],
-            }}
-            onOpenInPanel={props.onOpenInPanel}
-          >
-            <p>{tab === "first" ? "First content" : "Second content"}</p>
-            <div className="h-[900px]" />
-          </ComposerLocalArea>
-        )}
-        <div data-slot="composer-shell">
-          <textarea aria-label="Draft" value={draft} onChange={(e) => setDraft(e.target.value)} />
-        </div>
-        <button type="button" onClick={(event) => toggle("agents", event.currentTarget)}>
-          Toggle peek
-        </button>
-        <button type="button" onClick={(event) => select("agents", event.currentTarget, "second")}>
-          Show second
-        </button>
-      </div>
-      <div role="menu" aria-label="Portalled menu" tabIndex={-1}>
-        Menu item
-      </div>
+      {stack}
+      {menu}
     </div>
   );
 }
 
-async function renderHarness(chatHeight = 600) {
+async function renderHarness(
+  chatHeight = 600,
+  placement: StackPlacement = "bottom",
+  draftHeight?: number,
+) {
   dropComposerLocalArea(threadRef);
   setComposerQuickLookHeight(null);
   const onOpenInPanel = vi.fn();
   const screen = await render(
-    <QuickLookHarness onOpenInPanel={onOpenInPanel} chatHeight={chatHeight} />,
+    <QuickLookHarness
+      onOpenInPanel={onOpenInPanel}
+      chatHeight={chatHeight}
+      placement={placement}
+      draftHeight={draftHeight}
+    />,
   );
   return { screen, onOpenInPanel };
 }
@@ -200,4 +242,57 @@ it("keeps its header inside a short pane, whatever height the user stored", asyn
       column.getBoundingClientRect().top,
     ),
   );
+});
+
+const quickLookBody = () => document.querySelector<HTMLElement>("[data-composer-quick-look-body]")!;
+
+/** Records every height the quick look's content is given, from each commit's inline style. */
+function recordBodyHeights() {
+  const heights: string[] = [];
+  const observer = new MutationObserver(() => heights.push(quickLookBody().style.height));
+  observer.observe(quickLookBody(), { attributes: true, attributeFilter: ["style"] });
+  return { heights, stop: () => observer.disconnect() };
+}
+
+it.each([
+  { placement: "bottom", chatHeight: 600 },
+  { placement: "flow", chatHeight: 600 },
+  { placement: "inline-side-chat", chatHeight: 600 },
+  { placement: "inline-side-chat", chatHeight: 420 },
+] as const)(
+  "keeps its fitted height when the composer sits $placement in a $chatHeight px chat",
+  async ({ placement, chatHeight }) => {
+    const { screen } = await renderHarness(chatHeight, placement);
+    await using _screen = screen;
+    await toggleButton().click();
+    const area = quickLook().element().getBoundingClientRect();
+    const body = () => quickLookBody().getBoundingClientRect();
+    const stack = document.querySelector("[data-chat-composer-stack]")!.getBoundingClientRect();
+    const chrome = body().top - area.top;
+    const below = stack.bottom - body().bottom;
+    // The default fit, held under the room that leaves 160 px of chat above it.
+    const expected = Math.max(
+      32,
+      Math.min(Math.round(chatHeight * 0.4), chatHeight - below - chrome - 160),
+    );
+    expect(expected).toBeGreaterThan(96);
+    await vi.waitFor(() => expect(body().height).toBe(expected));
+  },
+);
+
+it("restores beside a tall draft at the height it had, without a taller frame first", async () => {
+  const { screen } = await renderHarness(600, "bottom", 220);
+  await using _screen = screen;
+  setComposerQuickLookHeight(480);
+  await toggleButton().click();
+  await vi.waitFor(() => expect(quickLookBody().style.height).not.toBe(""));
+  const before = quickLookBody().style.height;
+  await quickLook().getByRole("button", { name: "Expand" }).click();
+  await expect.element(quickLook().getByRole("button", { name: "Restore" })).toBeVisible();
+  const recorded = recordBodyHeights();
+  await quickLook().getByRole("button", { name: "Restore" }).click();
+  await expect.element(quickLook().getByRole("button", { name: "Expand" })).toBeVisible();
+  await vi.waitFor(() => expect(quickLookBody().style.height).toBe(before));
+  recorded.stop();
+  expect(recorded.heights.filter((height) => height !== "")).toEqual([before]);
 });

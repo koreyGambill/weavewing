@@ -44,8 +44,6 @@ const useComposerLocalAreaStore = create<{
   readonly history: Readonly<Record<string, true>>;
 }>(() => ({ open: {}, outlets: {}, height: null, history: {} }));
 
-let focusRequests = 0;
-
 const update = (key: string, entry: OpenArea | null) =>
   useComposerLocalAreaStore.setState((state) => {
     const { [key]: _previous, ...rest } = state.open;
@@ -187,7 +185,7 @@ export function useComposerLocalArea(threadRef: ScopedThreadRef | null) {
             kind,
             tab,
             opener,
-            focusRequest: ++focusRequests,
+            focusRequest: (current?.focusRequest ?? 0) + 1,
             // Switching kinds in an open quick look keeps how the user arranged it.
             pinned: current?.pinned ?? false,
             expanded: current?.expanded ?? false,
