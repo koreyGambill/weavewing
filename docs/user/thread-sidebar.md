@@ -125,12 +125,14 @@ The thread's views open in the side panel on the right:
   an unsaved edit stays while you switch tabs. **Overrides** lists the rare,
   temporary exceptions that apply to the thread, each with its scope and end
   date. **Add override** makes one with an end; **End now** stops one early.
-  An agent can also apply, change or end an override without asking, for its
-  own thread, another thread such as a worker it leads, its project or the whole
-  environment; it takes effect at once and always has an end. Each such change
-  shows in an **Overrides** block above the composer of the threads it reaches
-  and of the thread whose agent made it, with **Undo**, and under **History**
-  here.
+  An agent can apply, change or end a temporary override without asking you
+  first, in its own thread or another thread it can manage. To reach a whole
+  project or all projects in the environment, the agent needs permission to
+  change environment settings. That requires a running thread in Full access
+  and default interaction mode. Work sent through a link paired below Full
+  access cannot make those broader changes.
+  The **Overrides** block above the composer shows who changed what and why.
+  You can undo the change there or in **History**.
   Most threads have none. Below them, **Permanent guidance** keeps any standing
   instructions and decisions recorded before overrides, with Edit and Withdraw,
   so you can move what still matters to its real home, such as project
