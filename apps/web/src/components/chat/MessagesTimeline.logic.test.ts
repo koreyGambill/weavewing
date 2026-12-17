@@ -1285,7 +1285,7 @@ describe("deriveMessagesTimelineRows", () => {
     },
   );
 
-  it("folds commentary before a thread-questions card while keeping two trailing replies visible", () => {
+  it("keeps closing replies across question cards while folding earlier work", () => {
     const runId = RunId.make("turn-1");
     const at = (second: number) => `2026-01-01T00:00:${String(second).padStart(2, "0")}Z`;
     const msg = (id: string, role: "user" | "assistant", second: number): TimelineEntry => ({
@@ -1302,34 +1302,67 @@ describe("deriveMessagesTimelineRows", () => {
         streaming: false,
       },
     });
-    const questionsCard: TimelineEntry = {
-      id: "questions-1",
+    const card = (id: string, second: number): TimelineEntry => ({
+      id,
       kind: "thread-questions",
-      createdAt: at(2),
+      createdAt: at(second),
       runId,
-      questionIds: ["q-1"],
+      questionIds: [id],
+    });
+    const reasoning: TimelineEntry = {
+      id: "reasoning",
+      kind: "work",
+      createdAt: at(2),
+      entry: {
+        id: "reasoning",
+        createdAt: at(2),
+        runId,
+        label: "Thought",
+        detail: "Checking the result.",
+        itemType: "reasoning",
+        tone: "thinking",
+        toolLifecycleStatus: "completed",
+      },
     };
 
-    const rows = deriveMessagesTimelineRows({
+    const input = {
       timelineEntries: [
         msg("user", "user", 0),
-        msg("commentary", "assistant", 1),
-        questionsCard,
-        msg("answer-1", "assistant", 3),
-        msg("answer-2", "assistant", 4),
+        msg("progress", "assistant", 1),
+        reasoning,
+        msg("answer", "assistant", 3),
+        card("q-1", 4),
+        msg("follow-up", "assistant", 5),
+        card("q-2", 6),
       ],
-      latestRun: { runId, status: "completed", startedAt: at(0), completedAt: at(5) },
+      latestRun: { runId, status: "completed" as const, startedAt: at(0), completedAt: at(7) },
       isWorking: false,
       turnDiffSummaries: [],
       supportsConversationRollback: false,
-    });
-    expect(rows.map((row) => row.id)).toEqual([
+    };
+    expect(deriveMessagesTimelineRows(input).map((row) => row.id)).toEqual([
       "user",
       "turn-fold:turn-1",
-      "answer-1",
-      "answer-2",
-      "questions-1",
+      "answer",
+      "follow-up",
+      "q-1",
+      "q-2",
     ]);
+    const expanded = deriveMessagesTimelineRows({ ...input, expandedRunIds: new Set([runId]) });
+    expect(expanded.filter((row) => row.kind === "message").map((row) => row.id)).toEqual([
+      "user",
+      "progress",
+      "answer",
+      "follow-up",
+    ]);
+    expect(expanded.filter((row) => row.kind === "thread-questions").map((row) => row.id)).toEqual([
+      "q-1",
+      "q-2",
+    ]);
+    expect([...timelineTurnFoldRunIdsByEntryId(input).keys()]).toEqual(["progress", "reasoning"]);
+    expect(
+      deriveMessagesTimelineRows({ ...input, toolCallVisibility: "zen" }).map((row) => row.id),
+    ).toEqual(["user", "follow-up", "q-1", "q-2"]);
   });
 
   describe("question cards of an ended turn", () => {

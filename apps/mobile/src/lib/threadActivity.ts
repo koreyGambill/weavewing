@@ -1236,14 +1236,13 @@ function finalAnswerIds(feed: ReadonlyArray<ThreadFeedEntry>): ReadonlySet<Messa
 }
 
 /**
- * Assistant text entries at the tail of each run (with no work, tool,
- * reasoning, or steer after them) belong to the run's final answer and stay
- * outside its settled fold. Computed on the unfiltered feed so hiding tool
- * calls does not turn pre-tool commentary into a trailing answer.
+ * Question cards can sit inside the closing reply. Scan unfiltered entries so
+ * hiding tool calls cannot turn earlier commentary into part of that reply.
  */
 function deriveTrailingAssistantEntryIds(
   feed: ReadonlyArray<ThreadFeedEntry>,
   start: number,
+  questionCardIds: ReadonlySet<string>,
 ): ReadonlySet<string> {
   const promptIndexByRunId = new Map<RunId, number>();
   for (let index = start; index < feed.length; index += 1) {
@@ -1283,6 +1282,13 @@ function deriveTrailingAssistantEntryIds(
       }
       runlessKey = entry.message.runId == null ? RunId.make(`runless:${entry.id}`) : null;
       responseKey = entry.message.runId ?? runlessKey;
+      continue;
+    }
+    if (
+      questionCardIds.size > 0 &&
+      entry.type === "activity-group" &&
+      questionIdsOfActivityGroup(entry).some((id) => questionCardIds.has(id))
+    ) {
       continue;
     }
     const ownRunId = feedEntryFoldRunId(entry, runlessKey);
@@ -1650,6 +1656,10 @@ function presentationRestart(
     previous.runlessWorkActive !== runlessWorkActive ||
     previous.display.toolCallVisibility !== display.toolCallVisibility ||
     previous.display.revealedMessageId !== display.revealedMessageId ||
+    !setsEqual(
+      previous.display.questionCardIds ?? NO_QUESTION_CARD_IDS,
+      display.questionCardIds ?? NO_QUESTION_CARD_IDS,
+    ) ||
     !setsEqual(previous.expandedRunIds, expandedRunIds) ||
     !setsEqual(previous.expandedWorkGroupIds, expandedWorkGroupIds)
   ) {
@@ -1798,7 +1808,10 @@ function liveAnswerPreview(feed: ReadonlyArray<ThreadFeedEntry>): string | null 
 export interface ThreadFeedDisplay {
   readonly toolCallVisibility: ToolCallVisibility;
   readonly revealedMessageId: string | null;
+  readonly questionCardIds?: ReadonlySet<string>;
 }
+
+const NO_QUESTION_CARD_IDS: ReadonlySet<string> = new Set();
 
 const DEFAULT_THREAD_FEED_DISPLAY: ThreadFeedDisplay = {
   toolCallVisibility: "showAll",
@@ -1916,7 +1929,11 @@ export function deriveThreadFeedPresentation(
         latestRun,
         isWorking && runlessWorkActive,
         failedRunIds,
-        deriveTrailingAssistantEntryIds(feed, start),
+        deriveTrailingAssistantEntryIds(
+          feed,
+          start,
+          display.questionCardIds ?? NO_QUESTION_CARD_IDS,
+        ),
       );
   const collapsedEntryIds = new Set<string>();
   for (const fold of foldsByAnchorId.values()) {

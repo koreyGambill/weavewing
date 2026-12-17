@@ -32,6 +32,7 @@ import { collectUnrenderedPlacedSideChats, hasVisibleMessageContent } from "./in
 import type { EnvironmentThreadShell } from "@weave/client-runtime/state/shell";
 import { DecisionCard } from "./decisions/DecisionCard";
 import { ThreadQuestionChatRows } from "./questions/ThreadQuestionChatRows";
+import { useThreadQuestionsWorkspace } from "../../state/thread-questions";
 import { LinkRequestCard } from "./LinkRequestCard";
 import { SecretRequestCard } from "./SecretRequestCard";
 import { AssistantRewindWithSummaryButton } from "./AssistantRewindWithSummaryButton";
@@ -3002,6 +3003,12 @@ function useThreadFeedPresentation(
   revealedMessageId: string | null,
 ) {
   const [feedCache] = useState(createThreadFeedCache);
+  const { workspace } = useThreadQuestionsWorkspace(props.detailRef);
+  const questions = workspace?.questions;
+  const questionCardIds = useMemo(
+    () => new Set(questions?.map((question) => question.id)),
+    [questions],
+  );
   return appendPendingThreadMessages(
     deriveThreadFeedPresentation(
       props.feed,
@@ -3015,7 +3022,11 @@ function useThreadFeedPresentation(
       props.activeWorkStartedAt,
       props.runlessWorkActive ?? false,
       feedCache,
-      { toolCallVisibility: props.toolCallVisibility ?? "showAll", revealedMessageId },
+      {
+        toolCallVisibility: props.toolCallVisibility ?? "showAll",
+        revealedMessageId,
+        questionCardIds,
+      },
     ),
     props.feed,
     props.queuedMessages,

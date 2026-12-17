@@ -1132,10 +1132,8 @@ function timelineEntryIsToolBackedCard(entry: TimelineEntry): boolean {
 }
 
 /**
- * Assistant text entries at the tail of each turn (with no work, tool,
- * reasoning, or steer after them) belong to the turn's final answer and stay
- * outside its settled fold. Computed on unfiltered entries so hiding tool calls
- * does not turn pre-tool commentary into a trailing answer.
+ * Question cards can sit inside the closing reply. Scan unfiltered entries so
+ * hiding tool calls cannot turn earlier commentary into part of that reply.
  */
 function deriveTrailingAssistantEntryIds(
   timelineEntries: ReadonlyArray<TimelineEntry>,
@@ -1176,6 +1174,7 @@ function deriveTrailingAssistantEntryIds(
       }
       continue;
     }
+    if (entry.kind === "thread-questions") continue;
     const ownRunId =
       timelineEntryFoldRunId(entry, runlessKey) ??
       (timelineEntryIsToolBackedCard(entry) ? (timelineEntryRunId(entry) ?? runlessKey) : null);

@@ -31,6 +31,7 @@ import {
   threadFeedCompactionLabels,
   createThreadFeedCache,
   deriveThreadFeedPresentation,
+  questionIdsOfActivityGroup,
   jumpTargetEntryId,
   messageFoldRunId,
   type ThreadFeedCache,
@@ -1192,7 +1193,7 @@ describe("buildThreadFeed", () => {
     ]);
   });
 
-  it("keeps consecutive trailing assistant messages visible after work while folding earlier commentary", () => {
+  it("keeps trailing assistant messages visible across question cards while folding earlier work", () => {
     const opening = {
       ...assistantMessage("2026-06-20T00:00:01.500Z"),
       id: TurnItemId.make("item-opening"),
@@ -1205,8 +1206,15 @@ describe("buildThreadFeed", () => {
       messageId: MessageId.make("message-main-answer"),
       text: "Here is the full answer.",
     };
+    const question = (id: string, at: string, ordinal: number): OrchestrationV2TurnItem => ({
+      ...base(id, at, ordinal),
+      type: "dynamic_tool",
+      toolName: "mcp__weave__question_ask",
+      input: { prompt: "Proceed?" },
+      output: { questionIds: [id] },
+    });
     const followUp = {
-      ...assistantMessage("2026-06-20T00:00:03.000Z"),
+      ...assistantMessage("2026-06-20T00:00:04.000Z"),
       id: TurnItemId.make("item-follow-up"),
       messageId: MessageId.make("message-follow-up"),
       text: "Tests also passed.",
@@ -1216,16 +1224,52 @@ describe("buildThreadFeed", () => {
       projected(opening, 1),
       projected(command(), 2),
       projected(mainAnswer, 3),
-      projected(followUp, 4),
+      projected(question("Q1", "2026-06-20T00:00:03.000Z", 4), 4),
+      projected(followUp, 5),
+      projected(question("Q2", "2026-06-20T00:00:05.000Z", 6), 6),
     ]);
 
-    const presented = deriveThreadFeedPresentation(feed, null, new Set());
-    expect(presented.map((entry) => entry.id)).toEqual([
+    const rowIds = (rows: ReadonlyArray<ThreadFeedEntry>) =>
+      rows.flatMap((entry) => {
+        if (entry.type !== "activity-group") return [entry.id];
+        const questionIds = questionIdsOfActivityGroup(entry);
+        return questionIds.length > 0
+          ? questionIds
+          : entry.activities.map((activity) => activity.projectedItem.item.id);
+      });
+    const present = (expandedRunIds: ReadonlySet<RunId>, toolCallVisibility: "showAll" | "zen") =>
+      deriveThreadFeedPresentation(feed, null, expandedRunIds, new Set(), null, false, undefined, {
+        toolCallVisibility,
+        revealedMessageId: null,
+        questionCardIds: new Set(["Q1", "Q2"]),
+      });
+    expect(rowIds(present(new Set(), "showAll"))).toEqual([
       "message-user",
       "run-fold:run-1",
       "message-main-answer",
+      "Q1",
       "message-follow-up",
+      "Q2",
     ]);
+    expect(rowIds(present(new Set([runId]), "showAll"))).toEqual([
+      "message-user",
+      "run-fold:run-1",
+      "message-opening",
+      "item-command",
+      "message-main-answer",
+      "Q1",
+      "message-follow-up",
+      "Q2",
+    ]);
+    expect(rowIds(present(new Set(), "zen"))).toEqual([
+      "message-user",
+      "Q1",
+      "message-follow-up",
+      "Q2",
+    ]);
+    expect(
+      deriveThreadFeedPresentation(feed, null, new Set()).map((entry) => entry.id),
+    ).not.toContain(mainAnswer.messageId);
 
     const commentary1 = {
       ...assistantMessage("2026-06-20T00:00:01.500Z"),
