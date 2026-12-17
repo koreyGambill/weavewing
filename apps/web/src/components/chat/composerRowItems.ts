@@ -287,7 +287,7 @@ export type ComposerAgentOutcome = "completed" | "failed" | "stopped";
 
 export type ComposerAgentHistoryFilter = "all" | ComposerAgentOutcome;
 
-export function composerAgentOutcome(
+function composerAgentOutcome(
   status: OrchestrationV2Subagent["status"],
 ): ComposerAgentOutcome | null {
   switch (status) {

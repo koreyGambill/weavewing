@@ -309,7 +309,7 @@ function openAutomation(threadRef: ScopedThreadRef, taskId: ScheduledTaskId) {
 }
 
 /** Opens Automations listing only the rules that reach this thread. */
-export function openThreadAutomations(threadRef: ScopedThreadRef) {
+function openThreadAutomations(threadRef: ScopedThreadRef) {
   const sidebar = useThreadContextSidebarStore.getState();
   sidebar.selectAutomation(null);
   sidebar.setAutomationTab("rules");

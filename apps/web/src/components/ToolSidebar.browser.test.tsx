@@ -2509,7 +2509,9 @@ it("keeps a thread record draft off Collaboration, confirms it in Overrides and 
   );
   const app = await mountApp([proposing], 1280);
   stack.use(app.stack);
-  const collaboration = app.screen.getByRole("button", { name: "Collaboration", exact: true });
+  const collaboration = app.screen
+    .getByRole("toolbar", { name: "Side panel views" })
+    .getByRole("button", { name: "Collaboration", exact: true });
   await expect.element(collaboration).toBeVisible();
   await expect.element(collaboration).toHaveTextContent("");
   await app.screen.getByRole("button", { name: "Context", exact: true }).click();

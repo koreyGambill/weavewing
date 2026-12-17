@@ -1,7 +1,7 @@
 /** The shortest a quick look's content gets, so a row or two always shows. */
 export const QUICK_LOOK_MIN_HEIGHT = 96;
 /** How far one arrow key moves the quick look's top edge. */
-export const QUICK_LOOK_KEY_STEP = 32;
+const QUICK_LOOK_KEY_STEP = 32;
 /** Chat kept visible above a quick look the user resizes, so the conversation stays readable. */
 const CHAT_RESERVE = 160;
 /** Chat kept visible above a quick look expanded over the composer. */
