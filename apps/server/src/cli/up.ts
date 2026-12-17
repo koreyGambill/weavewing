@@ -1,4 +1,5 @@
 import * as HostProcess from "@weave/shared/HostProcess";
+import { resolveCommandPath } from "@weave/shared/shell";
 import * as Config from "effect/Config";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Console from "effect/Console";
@@ -19,6 +20,7 @@ import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import { projectLocationFlags, resolveCliAuthConfig } from "./config.ts";
 import { resolveHostCliCommand } from "./invocation.ts";
 import * as CliService from "./service.ts";
+import { TAILCAT_INSTALL_HINT } from "../tailcat/Tailcat.ts";
 
 /** How other devices reach this machine now. */
 interface Setup {
@@ -27,6 +29,7 @@ interface Setup {
   /** An installed service with no WEAVE_LAN or WEAVE_HOST keeps the old default: on. */
   readonly lanFromOldDefault: boolean;
   readonly host: string | undefined;
+  readonly tailcat: boolean;
 }
 
 const readSetup = Effect.fn("cli.up.read_setup")(function* () {
@@ -37,6 +40,9 @@ const readSetup = Effect.fn("cli.up.read_setup")(function* () {
   const lan = yield* Config.Boolean("WEAVE_LAN")
     .pipe(Config.option)
     .parse(ConfigProvider.fromEnv({ env: entries }));
+  const tailcat = yield* Config.Boolean("WEAVE_TAILCAT")
+    .pipe(Config.withDefault(false))
+    .parse(ConfigProvider.fromEnv({ env: entries }));
   // Another home's service doesn't read this home's service.env.
   const servesThisHome = service.installed && service.otherBaseDir === undefined;
   return {
@@ -44,6 +50,7 @@ const readSetup = Effect.fn("cli.up.read_setup")(function* () {
     lan: Option.getOrElse(lan, () => servesThisHome),
     lanFromOldDefault: Option.isNone(lan) && servesThisHome && entries.WEAVE_HOST === undefined,
     host: entries.WEAVE_HOST,
+    tailcat,
   } satisfies Setup;
 });
 
@@ -93,6 +100,7 @@ const formatSetup = (setup: Setup) => {
             ? "on · pairing code only"
             : "off",
     ],
+    ["Tailcat", setup.tailcat ? "on · from any network, pairing code only" : "off"],
   ];
   return rows.map(([label, value]) => `  ${label.padEnd(15)}${value}`).join("\n");
 };
@@ -111,8 +119,8 @@ const formatSetupWithNotes = (setup: Setup, hints: Hints) => {
   return [formatSetup(setup), ...(notes.length === 0 ? [] : ["", ...notes])].join("\n");
 };
 
-const formatNextSteps = (lan: boolean, serviceInstalled: boolean, hints: Hints) =>
-  lan
+const formatNextSteps = (remote: boolean, serviceInstalled: boolean, hints: Hints) =>
+  remote
     ? `Run \`${hints.pair}\`. Use the code on your other device.`
     : serviceInstalled
       ? "Remote access is off. Weavewing still runs here in the background."
@@ -123,6 +131,7 @@ const interactiveTerminal = () => Boolean(process.stdin.isTTY && process.stdout.
 const setUp = Effect.fn("cli.up")(function* (flags: {
   readonly baseDir: Option.Option<string>;
   readonly lan: Option.Option<boolean>;
+  readonly tailcat: Option.Option<boolean>;
   readonly yes: boolean;
 }) {
   const { baseDir } = yield* ServerConfig.ServerConfig;
@@ -143,8 +152,10 @@ const setUp = Effect.fn("cli.up")(function* (flags: {
 
   const interactive = !flags.yes && interactiveTerminal();
   let lan = Option.getOrElse(flags.lan, () => before.lan);
-  // With no --lan or --no-lan, ask, starting from the current setting.
-  if (Option.isNone(flags.lan) && interactive) {
+  const tailcat = Option.getOrElse(flags.tailcat, () => before.tailcat);
+  const accessFlagGiven = Option.isSome(flags.lan) || Option.isSome(flags.tailcat);
+  // With no access flag, ask, starting from the current setting.
+  if (!accessFlagGiven && interactive) {
     if (before.service.installed)
       yield* Console.log(`Current setup\n${formatSetupWithNotes(before, hints)}\n`);
     const picked = yield* Prompt.run(
@@ -156,22 +167,33 @@ const setUp = Effect.fn("cli.up")(function* (flags: {
     ).pipe(Effect.catchTags({ QuitError: () => Effect.succeed(null) }));
     if (picked === null) return yield* Console.log("Nothing changed.");
     lan = picked;
-  } else if (Option.isNone(flags.lan) && !flags.yes && !before.service.installed) {
+  } else if (!accessFlagGiven && !flags.yes && !before.service.installed) {
     return yield* new CliError.UserError({
       cause: "routes",
       userMessage:
         "No terminal. Choose access with --lan or --no-lan, or use --yes for the default. See `weavewing up --help`.",
     });
   }
-  if (lan && !before.lan) {
+  if ((lan && !before.lan) || (tailcat && !before.tailcat)) {
     const policy = yield* ManagedPolicy.ManagedPolicy;
     if (!ManagedLimits.allowsRemoteClients(policy)) {
       return yield* ManagedLimits.refuseRemoteClients(policy);
     }
   }
+  if (tailcat && !before.tailcat) {
+    const binary = (yield* CliService.readServiceEnv(baseDir)).entries.WEAVE_TAILCAT_PATH;
+    if ((yield* resolveCommandPath(binary ?? "tailcat")) === null) {
+      yield* Console.warn(
+        `tailcat was not found${binary === undefined ? " on PATH" : ` at ${binary}`}. ${TAILCAT_INSTALL_HINT}. The server reports tailcat as not installed until it finds it.`,
+      );
+    }
+  }
   // Nothing to run in the background, but a route left on still gets turned off.
-  if (!before.service.installed && !lan) {
-    if (before.lan) yield* CliService.writeServiceEnv(baseDir, { WEAVE_LAN: "false" });
+  if (!before.service.installed && !lan && !tailcat) {
+    yield* CliService.writeServiceEnv(baseDir, {
+      ...(before.lan ? { WEAVE_LAN: "false" } : {}),
+      ...(before.tailcat ? { WEAVE_TAILCAT: "false" } : {}),
+    });
     return yield* Console.log(formatNextSteps(false, false, hints));
   }
   const { installedVersion } = before.service;
@@ -187,7 +209,7 @@ const setUp = Effect.fn("cli.up")(function* (flags: {
   const restart =
     before.service.installed &&
     (before.service.current || newer) &&
-    (lan !== before.lan || stopped);
+    (lan !== before.lan || tailcat !== before.tailcat || stopped);
   // An older or broken service is reinstalled, which restarts it too.
   const update = before.service.installed && !before.service.current && !newer && !stopped;
   if ((restart || update) && interactive && !stopped) {
@@ -202,13 +224,19 @@ const setUp = Effect.fn("cli.up")(function* (flags: {
     if (!confirmed) return yield* Console.log("Nothing changed.");
   }
 
-  const previousLan = (yield* CliService.readServiceEnv(baseDir)).entries.WEAVE_LAN;
+  const previous = (yield* CliService.readServiceEnv(baseDir)).entries;
   // Also with no service manager: the file records the choice that `weave status` shows.
-  yield* CliService.writeServiceEnv(baseDir, { WEAVE_LAN: String(lan) });
+  yield* CliService.writeServiceEnv(baseDir, {
+    WEAVE_LAN: String(lan),
+    WEAVE_TAILCAT: tailcat ? "true" : before.tailcat ? "false" : previous.WEAVE_TAILCAT,
+  });
   // When the service step fails, an installed service still runs with the old
   // value, so the file goes back to match it.
   const restoreServiceEnv = before.service.installed
-    ? CliService.writeServiceEnv(baseDir, { WEAVE_LAN: previousLan })
+    ? CliService.writeServiceEnv(baseDir, {
+        WEAVE_LAN: previous.WEAVE_LAN,
+        WEAVE_TAILCAT: previous.WEAVE_TAILCAT,
+      })
     : Effect.void;
   // A failed update or restart may still have started the service with the new
   // settings, so restart it once more on the old ones.
@@ -226,6 +254,7 @@ const setUp = Effect.fn("cli.up")(function* (flags: {
       ...baseDirArgs,
       // Explicit either way, so a WEAVE_LAN in the shell cannot override the choice.
       lan ? "--lan" : "--no-lan",
+      ...(tailcat ? ["--tailcat"] : []),
     ]);
     yield* Console.log(`${reason} Keep this command running:\n  ${command}`);
     // A host wins over --lan and --no-lan, as it does in service.env.
@@ -284,7 +313,7 @@ const setUp = Effect.fn("cli.up")(function* (flags: {
   yield* Console.log(
     // From what took effect: a failed service step can undo a choice.
     `\nThis machine\n${formatSetupWithNotes(after, hints)}\n\n${formatNextSteps(
-      after.lan,
+      after.lan || after.tailcat,
       after.service.installed,
       hints,
     )}`,
@@ -323,6 +352,12 @@ export const upCommand = Command.make("up", {
     ),
     Flag.optional,
   ),
+  tailcat: Flag.Boolean("tailcat").pipe(
+    Flag.withDescription(
+      "Run tailcat so your devices reach this machine from any network through Tailscale's relays, with no tailnet. Anyone holding its address can reach the port; a pairing code is still required. Needs tailcat installed. Turn off with --no-tailcat.",
+    ),
+    Flag.optional,
+  ),
   yes: Flag.Boolean("yes").pipe(
     Flag.withDescription(
       "Ask nothing. Keep the access settings. A restart stops running agent turns.",
@@ -338,6 +373,7 @@ export const upCommand = Command.make("up", {
     { command: "weavewing up", description: "Choose remote access." },
     { command: "weavewing up --lan", description: "Allow LAN access with pairing codes." },
     { command: "weavewing up --no-lan", description: "Stop LAN access." },
+    { command: "weavewing up --tailcat", description: "Allow access from any network." },
     { command: "weavewing up --yes", description: "Take the defaults with no questions." },
     { command: "weave status --json", description: "Read the settings from a script." },
   ]),
@@ -359,6 +395,7 @@ const setupJson = (setup: Setup) =>
         inheritedDefault: setup.lanFromOldDefault,
         hostOverride: setup.host ?? null,
       },
+      tailcat: { enabled: setup.tailcat },
     },
     null,
     2,

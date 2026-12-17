@@ -5,6 +5,8 @@ import * as Option from "effect/Option";
 import { parseUrl } from "./url.ts";
 
 const PAIRING_TOKEN_PARAM = "token";
+// A tailcat address is a secret like the token, so it rides in the fragment too.
+const PAIRING_TAILCAT_PARAM = "tailcat";
 const HOSTED_PAIRING_HOST_PARAM = "host";
 const HOSTED_PAIRING_LABEL_PARAM = "label";
 const PAIRING_APP_LINK_PARAM = "pairingUrl";
@@ -140,6 +142,8 @@ export interface ResolvedRemotePairingTarget {
   readonly credential: string;
   readonly httpBaseUrl: string;
   readonly wsBaseUrl: string;
+  /** A fallback route through `tailcat`, when the link offers one. */
+  readonly tailcatAddress?: string;
 }
 
 export interface HostedPairingRequest {
@@ -158,21 +162,30 @@ export const getPairingTokenFromUrl = (url: URL): string | null => {
   return searchToken.length > 0 ? searchToken : null;
 };
 
+/** The tailcat address a pairing link offers as a fallback route, if any. */
+export const getPairingTailcatAddressFromUrl = (url: URL): string | null => {
+  const address = readHashParams(url).get(PAIRING_TAILCAT_PARAM)?.trim() ?? "";
+  return address.startsWith("tc") ? address : null;
+};
+
 export const stripPairingTokenFromUrl = (url: URL): URL => {
   const next = new URL(url.toString());
   const hashParams = readHashParams(next);
-  if (hashParams.has(PAIRING_TOKEN_PARAM)) {
+  if (hashParams.has(PAIRING_TOKEN_PARAM) || hashParams.has(PAIRING_TAILCAT_PARAM)) {
     hashParams.delete(PAIRING_TOKEN_PARAM);
+    hashParams.delete(PAIRING_TAILCAT_PARAM);
     next.hash = hashParams.toString();
   }
   next.searchParams.delete(PAIRING_TOKEN_PARAM);
   return next;
 };
 
-export const setPairingTokenOnUrl = (url: URL, credential: string): URL => {
+export const setPairingTokenOnUrl = (url: URL, credential: string, tailcatAddress?: string): URL => {
   const next = new URL(url.toString());
   next.searchParams.delete(PAIRING_TOKEN_PARAM);
-  next.hash = new URLSearchParams([[PAIRING_TOKEN_PARAM, credential]]).toString();
+  const hashParams = new URLSearchParams([[PAIRING_TOKEN_PARAM, credential]]);
+  if (tailcatAddress !== undefined) hashParams.set(PAIRING_TAILCAT_PARAM, tailcatAddress);
+  next.hash = hashParams.toString();
   return next;
 };
 
@@ -340,10 +353,12 @@ export const resolveRemotePairingTarget = (input: {
     if (!credential) {
       throw new RemotePairingTokenMissingError({ host: url.host });
     }
+    const tailcatAddress = getPairingTailcatAddressFromUrl(url);
     return {
       credential,
       httpBaseUrl: toHttpBaseUrl(url),
       wsBaseUrl: toWsBaseUrl(url),
+      ...(tailcatAddress === null ? {} : { tailcatAddress }),
     };
   }
 

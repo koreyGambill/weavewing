@@ -25,6 +25,19 @@ describe("remote", () => {
     });
   });
 
+  it("reads a tailcat fallback address from the pairing url fragment", () => {
+    expect(
+      resolveRemotePairingTarget({
+        pairingUrl: "http://127.0.0.1:3773/pair#token=pairing-token&tailcat=tcAbC123",
+      }),
+    ).toEqual({
+      credential: "pairing-token",
+      httpBaseUrl: "http://127.0.0.1:3773/",
+      wsBaseUrl: "ws://127.0.0.1:3773/",
+      tailcatAddress: "tcAbC123",
+    });
+  });
+
   it("accepts pairing urls that still use a query token", () => {
     expect(
       resolveRemotePairingTarget({

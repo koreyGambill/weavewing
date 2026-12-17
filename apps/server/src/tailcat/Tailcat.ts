@@ -253,7 +253,7 @@ const make = Effect.gen(function* () {
       Effect.gen(function* () {
         const address = (yield* HttpServer.HttpServer).address;
         if (typeof address === "string" || !("port" in address)) return;
-        yield* runTailcatServe({
+        return yield* runTailcatServe({
           binary: config.tailcatPath ?? DEFAULT_BINARY,
           paths,
           target: { host: loopbackUrlHostForAddress(address), port: address.port },
