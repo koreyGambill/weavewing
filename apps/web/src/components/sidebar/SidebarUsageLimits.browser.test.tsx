@@ -155,7 +155,7 @@ it("drains one ring per account to what its tightest limit has left, coloured by
     expect(arc.getAttribute("transform")).toBe("rotate(-90 7 7)");
     expect(Number(arc.getAttribute("stroke-width"))).toBeGreaterThanOrEqual(4);
   }
-  // A reading older than an hour is dimmed, not dropped.
+  // A reading older than an hour is underlined, not dropped.
   expect(rings(screen.container).map((ring) => ring.dataset.stale === "true")).toEqual([
     false,
     true,

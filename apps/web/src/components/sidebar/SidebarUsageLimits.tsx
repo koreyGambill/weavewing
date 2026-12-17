@@ -273,7 +273,9 @@ function LimitMeter({
       className={cn(
         "flex shrink-0 items-center gap-0.5",
         !color && "text-success",
-        stale && "opacity-45",
+        // An overlay, so marking a reading stale never shifts the footer.
+        stale &&
+          "relative after:absolute after:inset-x-0 after:-bottom-1 after:h-px after:bg-muted-foreground",
       )}
       style={color ? { color } : undefined}
     >
@@ -330,7 +332,7 @@ function LimitSummaryRow({
           ? [
               reading.window.label,
               resets,
-              stale ? `read ${formatDuration(now - reading.observedAt)} ago` : null,
+              stale ? `stale, read ${formatDuration(now - reading.observedAt)} ago` : null,
             ]
               .filter(Boolean)
               .join(" · ")
