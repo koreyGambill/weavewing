@@ -1,6 +1,10 @@
 import { assert, describe, it } from "@effect/vitest";
 import {
-  type ComposerContextRecord,
+  type ArtifactAnswerContextRecord,
+  ChatAttachmentId,
+  type ComposerContextKind,
+  ComposerContextId,
+  EnvironmentId,
   MessageId,
   type OrchestrationV2TurnItem,
   ProviderThreadId,
@@ -82,14 +86,25 @@ const runsThrough = (last: number) =>
     ordinal: index + 1,
   }));
 
-const reference = (kind: string, contextId: string, label: string) =>
-  formatComposerContextReference({ kind, contextId: contextId as never, label });
+const reference = (kind: ComposerContextKind, contextId: string, label: string) =>
+  formatComposerContextReference({ kind, contextId: ComposerContextId.make(contextId), label });
 
-const recordBase = (contextId: string, label: string) => ({
-  version: 1 as const,
-  contextId,
-  label,
-  createdAt: "2026-12-17T00:00:00.000Z",
+const questionRecord = (input: {
+  readonly contextId: string;
+  readonly artifactId: string;
+  readonly questionId: string;
+  readonly question: string;
+  readonly choice: string;
+  readonly note: string;
+}): ArtifactAnswerContextRecord => ({
+  ...input,
+  version: 1,
+  contextId: ComposerContextId.make(input.contextId),
+  label: input.questionId,
+  kind: "artifact-answer",
+  answerRevision: 0,
+  title: "Questions",
+  artifactVersion: 1,
 });
 
 // The user's card answer to Q1 as the composer sends it: a reference in the text and its record.
@@ -98,18 +113,14 @@ const cardAnswer = (run: number, choice: string, note: string) =>
     context: {
       version: 1,
       records: [
-        {
-          ...recordBase("ctx_q1", "Q1"),
-          kind: "artifact-answer",
+        questionRecord({
+          contextId: "ctx_q1",
           artifactId: THREAD_QUESTIONS_ARTIFACT_ID,
           questionId: "Q1",
-          answerRevision: 0,
-          title: "Questions",
-          artifactVersion: 1,
           question: "Approve the legacy cleanup?",
           choice,
           note,
-        } as ComposerContextRecord,
+        }),
       ],
     },
   });
@@ -159,7 +170,7 @@ describe("selectChatReplay", () => {
           event: "message",
           title: "Other",
           threadId: ThreadId.make("thread:other"),
-          environmentId: "env:local" as never,
+          environmentId: EnvironmentId.make("env:local"),
         },
       }),
       user(2, 1, "SERVER-SENT", { createdBy: "system", creationSource: "server" }),
@@ -167,7 +178,13 @@ describe("selectChatReplay", () => {
       assistant(2, 3, "PARTIAL", { streaming: true }),
       user(3, 0, "ATTACHMENT-ONLY", {
         attachments: [
-          { type: "image", id: "att", name: "a.png", mimeType: "image/png", sizeBytes: 1 } as never,
+          {
+            type: "image",
+            id: ChatAttachmentId.make("att"),
+            name: "a.png",
+            mimeType: "image/png",
+            sizeBytes: 1,
+          },
         ],
         text: `ATTACHMENT-ONLY ${reference("image", "ctx_img", "A")}`,
       }),
@@ -187,25 +204,26 @@ describe("selectChatReplay", () => {
   });
 
   it("carries a card answer's prompt, choice and note, and marks a comment as not an answer", () => {
-    const comment = user(2, 0, `${reference("artifact-answer", "ctx_q2", "Q2")} How would locks work?`, {
-      context: {
-        version: 1,
-        records: [
-          {
-            ...recordBase("ctx_q2", "Q2"),
-            kind: "artifact-answer",
-            artifactId: THREAD_QUESTION_COMMENTS_ARTIFACT_ID,
-            questionId: "Q2",
-            answerRevision: 0,
-            title: "Questions",
-            artifactVersion: 1,
-            question: "Add opt-in locks?",
-            choice: "",
-            note: "Maybe later.",
-          } as ComposerContextRecord,
-        ],
+    const comment = user(
+      2,
+      0,
+      `${reference("artifact-answer", "ctx_q2", "Q2")} How would locks work?`,
+      {
+        context: {
+          version: 1,
+          records: [
+            questionRecord({
+              contextId: "ctx_q2",
+              artifactId: THREAD_QUESTION_COMMENTS_ARTIFACT_ID,
+              questionId: "Q2",
+              question: "Add opt-in locks?",
+              choice: "",
+              note: "Maybe later.",
+            }),
+          ],
+        },
       },
-    });
+    );
 
     const [answer, discussion] = select(
       [cardAnswer(1, "Approve all cleanup", "No need to ask me again."), comment],
