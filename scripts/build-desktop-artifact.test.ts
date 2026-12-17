@@ -803,7 +803,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
       assert.isNotEmpty(prompts);
       for (const [key, prompt] of prompts) {
         assert.include(prompt, "Weavewing", key);
-        assert.notInclude(prompt, "Weavewing", key);
+        assert.notInclude(prompt, "T3 Code", key);
       }
     }),
   );
