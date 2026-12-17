@@ -663,12 +663,16 @@ const buildCliArchive = Effect.fn("buildCliArchive")(function* (input: {
   // The server runs this copy before any tailcat on PATH.
   const tailcatPath = path.join(contentDir, "tailcat", tailcatExecutableName(tailcatTarget));
   yield* Effect.log(`[cli-archive] Building tailcat ${TAILCAT_VERSION}...`);
-  const { licensePath: tailcatLicense } = yield* buildTailcat({
+  const { licensePath: tailcatLicense, noticesText: tailcatNotices } = yield* buildTailcat({
     target: tailcatTarget,
     outputPath: tailcatPath,
     workDir: yield* fs.makeTempDirectoryScoped({ prefix: "weave-tailcat-" }),
   });
   yield* fs.copyFile(tailcatLicense, path.join(path.dirname(tailcatPath), "LICENSE"));
+  yield* fs.writeFileString(
+    path.join(path.dirname(tailcatPath), "THIRD_PARTY_NOTICES"),
+    tailcatNotices,
+  );
   yield* stageRuntimeExternals({
     repoRoot,
     stageDir: contentDir,

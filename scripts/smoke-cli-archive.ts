@@ -113,6 +113,7 @@ const smokeCliArchive = Effect.fn("smokeCliArchive")(function* (input: {
     executable,
     bundledTailcat,
     path.join(path.dirname(bundledTailcat), "LICENSE"),
+    path.join(path.dirname(bundledTailcat), "THIRD_PARTY_NOTICES"),
     path.join(contentDir, "client/index.html"),
     ...(platform === "linux" ? [bundledLibatomic, `${bundledLibatomic}.LICENSE`] : []),
   ]) {

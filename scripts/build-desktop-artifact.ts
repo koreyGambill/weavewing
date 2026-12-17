@@ -2267,14 +2267,18 @@ export const stageTailcat = Effect.fn("stageTailcat")(function* (input: {
   const workDir = yield* fs.makeTempDirectoryScoped({ prefix: "weave-tailcat-" });
   const built: Array<string> = [];
   let licensePath = "";
+  let noticesText = "";
   for (const goarch of goarchs) {
     const outputPath =
       goarchs.length === 1 ? destinationPath : path.join(workDir, `tailcat-${goarch}`);
     yield* Effect.log(
       `[desktop-artifact] Building tailcat ${TAILCAT_VERSION} (${goos}/${goarch}).`,
     );
-    licensePath = (yield* buildTailcat({ target: { goos, goarch }, outputPath, workDir }))
-      .licensePath;
+    ({ licensePath, noticesText } = yield* buildTailcat({
+      target: { goos, goarch },
+      outputPath,
+      workDir,
+    }));
     built.push(outputPath);
   }
   if (built.length > 1) {
@@ -2285,6 +2289,7 @@ export const stageTailcat = Effect.fn("stageTailcat")(function* (input: {
     );
   }
   yield* fs.copyFile(licensePath, path.join(destinationDirectory, "LICENSE"));
+  yield* fs.writeFileString(path.join(destinationDirectory, "THIRD_PARTY_NOTICES"), noticesText);
   if (input.platform !== "win") {
     yield* fs.chmod(destinationPath, 0o755);
   }
