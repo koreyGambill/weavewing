@@ -1,3 +1,4 @@
+import { Tabs } from "@base-ui/react/tabs";
 import { minuteTickMs } from "@weave/client-runtime/clock";
 import { useAtomValue } from "@effect/atom-react";
 import {
@@ -51,7 +52,6 @@ import {
   MenuTrigger,
 } from "../ui/menu";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
-import { ToggleGroup, ToggleGroupItem } from "../ui/toggle-group";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import {
   activeMarks,
@@ -67,6 +67,7 @@ import {
   shownThreadMarks,
   bookmarkToggle,
 } from "./bookmarks.logic";
+import { NESTED_TAB_CLASS, NESTED_TAB_LIST_CLASS } from "../../views/viewTabs";
 import { BookmarkNoteEditor } from "./BookmarkNoteEditor";
 
 /** Servers before bookmarks list only follow-ups, and reject the `bookmarks` mode. */
@@ -447,7 +448,7 @@ function focusAfterRow(row: HTMLElement | null) {
     boxes[at - 1] ??
     row
       ?.closest("[data-todos-view]")
-      ?.querySelector<HTMLElement>('[aria-label="Checklist scope"] [aria-pressed="true"]') ??
+      ?.querySelector<HTMLElement>('[aria-label="Checklist scope"] [aria-selected="true"]') ??
     null
   );
 }
@@ -584,20 +585,24 @@ export function FollowUpSection({
       );
   const filterControl =
     scoped || !bookmarksSupported ? null : (
-      <ToggleGroup
-        aria-label="Filter bookmark to-dos"
-        size="segmented-compact"
-        className="w-full *:flex-1"
-        value={[filter]}
-        onValueChange={(value) => {
-          const next = value[0];
+      <Tabs.Root
+        value={filter}
+        onValueChange={(next) => {
           if (next === "all" || next === "todo" || next === "done") setFilter(next);
         }}
       >
-        <ToggleGroupItem value="all">All</ToggleGroupItem>
-        <ToggleGroupItem value="todo">To-do</ToggleGroupItem>
-        <ToggleGroupItem value="done">Done</ToggleGroupItem>
-      </ToggleGroup>
+        <Tabs.List aria-label="Filter bookmark to-dos" className={NESTED_TAB_LIST_CLASS}>
+          <Tabs.Tab value="all" className={NESTED_TAB_CLASS}>
+            All
+          </Tabs.Tab>
+          <Tabs.Tab value="todo" className={NESTED_TAB_CLASS}>
+            To-do
+          </Tabs.Tab>
+          <Tabs.Tab value="done" className={NESTED_TAB_CLASS}>
+            Done
+          </Tabs.Tab>
+        </Tabs.List>
+      </Tabs.Root>
     );
   if (!items.length)
     return !scoped && query.data ? (

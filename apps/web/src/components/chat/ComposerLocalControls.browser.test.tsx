@@ -1018,10 +1018,9 @@ it.each([
     if (pinned) await quickLook.getByRole("button", { name: "Pin" }).click();
     await quickLook.getByRole("button", { name: "Open in panel" }).click();
     const panel = page.getByRole("complementary", { name: "Side panel" });
-    // The panel is narrow here, so its tabs collapse into a selector.
     await expect
-      .element(panel.getByRole("button", { name: /^Collaboration tabs: Tasks/ }))
-      .toBeVisible();
+      .element(panel.getByRole("tab", { name: /^Tasks/ }))
+      .toHaveAttribute("aria-selected", "true");
     // Both show the task until the next click elsewhere.
     const quickLookTask = quickLook.getByRole("button", { name: "T1: Item T1" });
     await expect.element(quickLookTask).toBeVisible();

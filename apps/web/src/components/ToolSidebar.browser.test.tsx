@@ -1410,9 +1410,23 @@ it("lists bookmark to-dos in Marks All and leaves plain bookmarks out", async ()
   await using _app = stack;
   await act(() => useThreadContextSidebarStore.getState().show("checklist"));
   const checklist = screen.getByRole("region", { name: "Marks", exact: true });
-  const scope = checklist.getByRole("group", { name: "Checklist scope" });
-  await userEvent.click(scope.getByRole("button", { name: "All", exact: true }));
-  await expect.element(checklist.getByRole("group", { name: /Filter bookmark/ })).toBeVisible();
+  const scope = checklist.getByRole("tablist", { name: "Checklist scope" });
+  await userEvent.click(scope.getByRole("tab", { name: "All", exact: true }));
+  await expect
+    .element(scope.getByRole("tab", { name: "All", exact: true }))
+    .toHaveAttribute("aria-selected", "true");
+  const filter = checklist.getByRole("tablist", { name: /Filter bookmark/ });
+  await expect.element(filter).toBeVisible();
+  // Both are as wide as their labels, not stretched across the view.
+  const viewWidth = checklist.element().getBoundingClientRect().width;
+  expect(scope.element().getBoundingClientRect().width).toBeLessThan(viewWidth / 2);
+  const filterTabs = filter.getByRole("tab").elements();
+  expect(
+    filterTabs.at(-1)!.getBoundingClientRect().right - filterTabs[0]!.getBoundingClientRect().left,
+  ).toBeLessThan(viewWidth / 2);
+  await userEvent.click(filter.getByRole("tab", { name: "Done", exact: true }));
+  await expect.element(checklist.getByText("No done bookmark to-dos.")).toBeVisible();
+  await userEvent.click(filter.getByRole("tab", { name: "All", exact: true }));
   await expect
     .element(checklist.getByRole("checkbox", { name: "Mark done: Follow up" }))
     .toBeVisible();

@@ -380,6 +380,36 @@ it("shows each row's turn age in wide and narrow tools", async () => {
   turnAges.ages = new Map();
 });
 
+it("keeps its tabs in a label-width card down to the narrowest side area, then a selector", async () => {
+  setup();
+  setPanelThreadScope("questions", ALL_THREADS_SCOPE);
+  const Host = ({ width }: { width: number }) => (
+    <div data-testid="host" style={{ width, height: 600 }}>
+      <WaitingTool threadRef={here} active={false} onClose={() => {}} />
+    </div>
+  );
+  await using screen = await render(<Host width={480} />, { router: "/env-1/thread-a" });
+  const tabs = screen.getByRole("tablist", { name: "Collaboration tabs" });
+  const picker = screen.getByRole("button", { name: /^Collaboration tabs: / });
+  const host = () => screen.getByTestId("host").element().getBoundingClientRect();
+  await expect.element(tabs).toBeVisible();
+  expect(picker.query()).toBeNull();
+  // The card hugs its tabs instead of stretching across the row.
+  expect(tabs.element().getBoundingClientRect().width).toBeLessThan(host().width - 40);
+
+  for (const width of [300, 280]) {
+    await screen.rerender(<Host width={width} />);
+    await expect.element(tabs).toBeVisible();
+    expect(picker.query()).toBeNull();
+    for (const tab of tabs.getByRole("tab").elements())
+      expect(tab.getBoundingClientRect().right).toBeLessThanOrEqual(host().right);
+  }
+
+  await screen.rerender(<Host width={260} />);
+  await expect.element(picker).toBeVisible();
+  expect(tabs.query()).toBeNull();
+});
+
 it("answers another thread's question into that thread's composer and opens it there", async () => {
   setup();
   setPanelThreadScope("questions", ALL_THREADS_SCOPE);
@@ -630,8 +660,7 @@ it("keeps the thread an opener named through a StrictMode mount", async () => {
   });
   await expect.element(screen.getByRole("button", { name: /^Q3 Back off/ })).toBeVisible();
   expect(document.body.textContent).not.toContain("Keep the retry cap");
-  await screen.getByRole("button", { name: /^Collaboration tabs: / }).click();
-  await page.getByRole("menuitemradio", { name: /^Answers/ }).click();
+  await screen.getByRole("tab", { name: /^Answers/ }).click();
   screen.container.querySelector<HTMLElement>('[aria-label="Collaboration"]')!.focus();
   await userEvent.keyboard("{Escape}");
   expect(onClose).toHaveBeenCalledTimes(1);
@@ -704,13 +733,12 @@ it("offers no Decisions tab, and opens Questions for a Decisions tab an older bu
   useWaitingToolStore.setState({ tab: "decisions" as never });
   await using screen = await render(tool(here), { router: "/env-1/thread-a" });
   await expect
-    .element(screen.getByRole("button", { name: /^Collaboration tabs: Questions/ }))
-    .toBeVisible();
-  await screen.getByRole("button", { name: /^Collaboration tabs: / }).click();
-  await expect.element(page.getByRole("menuitemradio", { name: /^Questions/ })).toBeVisible();
+    .element(screen.getByRole("tab", { name: /^Questions/ }))
+    .toHaveAttribute("aria-selected", "true");
   expect(
-    page
-      .getByRole("menuitemradio")
+    screen
+      .getByRole("tablist", { name: "Collaboration tabs" })
+      .getByRole("tab")
       .elements()
       .map((item) => item.textContent),
   ).not.toContainEqual(expect.stringContaining("Decisions"));
@@ -725,18 +753,18 @@ it("keeps every tab and the chosen one whether or not any environment has waitin
     <RegistryContext.Provider value={appAtomRegistry}>{tool(here)}</RegistryContext.Provider>,
     { router: "/env-1/thread-a" },
   );
-  const picker = screen.getByRole("button", { name: /^Collaboration tabs: / });
+  const answers = screen.getByRole("tab", { name: /^Answers/ });
   const offNote = "Turn on agent questions for an environment";
-  await expect.element(picker).toHaveAccessibleName(/^Collaboration tabs: Answers/);
+  await expect.element(answers).toHaveAttribute("aria-selected", "true");
   expect(document.body.textContent).not.toContain(offNote);
 
   act(() => cards.set([]));
   await expect.element(screen.getByText(offNote, { exact: false })).toBeVisible();
-  await expect.element(picker).toHaveAccessibleName(/^Collaboration tabs: Answers/);
+  await expect.element(answers).toHaveAttribute("aria-selected", "true");
   expect(useWaitingToolStore.getState().tab).toBe("answers");
 
   act(() => cards.set([ENV]));
-  await expect.element(picker).toHaveAccessibleName(/^Collaboration tabs: Answers/);
+  await expect.element(answers).toHaveAttribute("aria-selected", "true");
   expect(document.body.textContent).not.toContain(offNote);
 });
 
@@ -753,9 +781,7 @@ it("leaves snoozed threads out of every thread's lists and counts until Show sno
     .element(screen.getByRole("button", { name: /^Q1 Keep the retry cap/ }))
     .toBeVisible();
   expect(document.body.textContent).not.toContain("Back off exponentially");
-  await screen.getByRole("button", { name: /^Collaboration tabs: / }).click();
-  await expect.element(page.getByRole("menuitemradio", { name: "Questions 3" })).toBeVisible();
-  await page.getByRole("menuitemradio", { name: "Questions 3" }).click();
+  await screen.getByRole("tab", { name: "Questions 3" }).click();
   act(() => useWaitingToolStore.setState({ showSnoozed: true }));
   await expect.element(screen.getByRole("button", { name: /^Q3 Back off/ })).toBeVisible();
   await screen.getByRole("button", { name: "Show threads: All threads" }).click();
@@ -853,7 +879,7 @@ it("reads a full thread's older flags, goal or none, only when asked, without co
   setPanelThreadScope("questions", ALL_THREADS_SCOPE);
   useWaitingToolStore.setState({ tab: "flags" });
   await using screen = await render(registryTool(here), { router: "/env-1/thread-a" });
-  const tabs = screen.getByRole("button", { name: /^Collaboration tabs: / });
+  const tabs = screen.getByRole("tab", { name: /^Flagged/ });
   await expect.element(tabs).toHaveAccessibleName(/Flagged 1/);
   await expect.element(screen.getByText("Older flags in Webhook backoff")).toBeVisible();
   expect(workspaceReads).not.toHaveBeenCalled();

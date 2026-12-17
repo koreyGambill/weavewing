@@ -288,16 +288,17 @@ export function WaitingTool({
         onValueChange={selectWaitingTab}
         className="@container/side-tool flex min-h-0 min-w-0 flex-1 flex-col"
       >
+        <div className="shrink-0 px-2.5 pt-2 pb-1.5">
+          <SideToolTabs
+            primary
+            label="Collaboration tabs"
+            tabs={tabs}
+            value={tab}
+            onChange={(value) => selectWaitingTab(value as WaitingTab)}
+          />
+        </div>
         <SideToolStrip
           name="Collaboration"
-          views={
-            <SideToolTabs
-              label="Collaboration tabs"
-              tabs={tabs}
-              value={tab}
-              onChange={(value) => selectWaitingTab(value as WaitingTab)}
-            />
-          }
           search={null}
           filter={
             <Menu>
