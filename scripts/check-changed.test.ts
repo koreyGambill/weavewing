@@ -8,6 +8,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Option from "effect/Option";
 import { afterAll, assert, describe, it } from "@effect/vitest";
 import * as Clock from "effect/Clock";
+import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Sink from "effect/Sink";
@@ -137,6 +138,35 @@ describe("check:changed", () => {
           ["passes", "pass", "0.0s"],
         ],
       );
+    }),
+  );
+
+  it.effect("prints what a step printed before its timeout killed it", () =>
+    Effect.gen(function* () {
+      const printed: Array<string> = [];
+      const testConsole = {
+        ...globalThis.console,
+        log: (...args: ReadonlyArray<unknown>) => {
+          printed.push(args.join(" "));
+        },
+      } satisfies Console.Console;
+      const fiber = yield* runSteps(
+        [
+          {
+            name: "test (2 files)",
+            run: Effect.never,
+            printed: () => " ✓ src/finished.test.ts (3 tests) 40ms\n",
+          },
+        ],
+        { concurrency: 1, timeoutSeconds: 10 },
+      ).pipe(Effect.provideService(Console.Console, testConsole), Effect.forkChild);
+      yield* TestClock.adjust("10 seconds");
+      yield* Fiber.join(fiber);
+
+      assert.deepStrictEqual(printed, [
+        "\n> vp test (2 files)  TIMEOUT  killed after 10s",
+        " ✓ src/finished.test.ts (3 tests) 40ms",
+      ]);
     }),
   );
 

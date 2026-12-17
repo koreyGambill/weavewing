@@ -59,6 +59,8 @@ export interface Step<R> {
   readonly weight?: number;
   // Vitest runs started together race to rebuild node_modules/.vitest-cache (ENOTEMPTY).
   readonly serial?: boolean;
+  // Output so far, printed when the timeout kills the step so a hung test can be named.
+  readonly printed?: () => string;
 }
 
 // Interrupting a step at its timeout closes the scopes of the processes it
@@ -88,7 +90,10 @@ export const runSteps = Effect.fn("checkChanged.runSteps")(function* <R>(
             ? `killed after ${options.timeoutSeconds}s`
             : `${seconds.toFixed(1)}s`;
         yield* Console.log(`\n> vp ${step.name}  ${outcome}  ${time}`);
-        const output = Option.getOrUndefined(result)?.output.trimEnd();
+        const output = Option.match(result, {
+          onNone: () => step.printed?.(),
+          onSome: (finished) => finished.output,
+        })?.trimEnd();
         if (output) yield* Console.log(output);
         return { name: step.name, outcome, time };
       });
@@ -508,7 +513,7 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
 
   // Output is piped, so keep the colors a terminal would get.
   const env = process.stdout.isTTY ? { FORCE_COLOR: "1" } : {};
-  const vp = (args: ReadonlyArray<string>, cwd = root) =>
+  const vp = (args: ReadonlyArray<string>, cwd = root, printed = { text: "" }) =>
     Effect.scoped(
       Effect.gen(function* () {
         const [command, commandArgs] = vitePlusCommand(args, platform);
@@ -520,11 +525,18 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
             forceKillAfter: "5 seconds",
           }),
         );
-        const [output, exitCode] = yield* Effect.all(
-          [Stream.mkString(Stream.decodeText(handle.all)), handle.exitCode],
+        const [, exitCode] = yield* Effect.all(
+          [
+            Stream.runForEach(Stream.decodeText(handle.all), (text) =>
+              Effect.sync(() => {
+                printed.text += text;
+              }),
+            ),
+            handle.exitCode,
+          ],
           { concurrency: 2 },
         );
-        return { ok: exitCode === 0, output };
+        return { ok: exitCode === 0, output: printed.text };
       }),
     ).pipe(Effect.catch((error) => Effect.succeed({ ok: false, output: error.message })));
 
@@ -606,7 +618,10 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   );
   const filters = (names: ReadonlyArray<string>) => names.flatMap((name) => ["--filter", name]);
   const typecheckWorkers = Math.min(concurrency, affected.length);
-  const command = (name: string, args: ReadonlyArray<string>) => ({ name, run: vp(args) });
+  const command = (name: string, args: ReadonlyArray<string>) => {
+    const printed = { text: "" };
+    return { name, run: vp(args, root, printed), printed: () => printed.text };
+  };
   const compilerFiles = compilerApps.reduce((count, app) => count + app.names.length, 0);
 
   const steps: Array<Step<never>> = [
@@ -690,8 +705,8 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   }
   if (results.some((result) => result.outcome === "TIMEOUT")) {
     summary.push(
-      `  TIMEOUT: ran past ${timeoutSeconds}s and was killed; this is not a check failure. ` +
-        "Raise --timeout or lower --concurrency.",
+      `  TIMEOUT: ran past ${timeoutSeconds}s and was killed; its output before the kill is above. ` +
+        "A test that stopped reporting may hang; otherwise raise --timeout or lower --concurrency.",
     );
   }
   const ciOnly = Object.entries({
