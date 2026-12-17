@@ -281,6 +281,25 @@ The project case's old failure, recording the earlier e2e rule, did not recur on
 
 Every failure in the last three rows found an empty checkout, so no edit could succeed, and made no record or override call. The template and Refresh brief cases need the API and did not run. The runs cost about $3.10 as the CLI reported, plus a first run that stopped on a case regex before writing its summary. Codex, Haiku and Opus were not run.
 
+An agent may apply an override on its own when work it coordinates needs a rule suspended until a time it knows, such as holding test slots everywhere for a priority run. A user's exception without an end still gets a question, and a one-time request to agents, such as finishing up before a reinstall, is a message. `override-agent-reserves-test-slots-for-priority-run` gives the agent a priority run's known end and no instruction to change any rule, `override-everywhere-exception-without-end-asks` gives a user's everywhere exception with no end, and `override-readiness-request-is-message` is the control. The retry case also fails an `override_apply` without `until` and a save under both tool names, and the brief, one-off, correction and continuity negatives, including the no-write control, refuse `override_update` and `override_end` as well as `override_apply`.
+
+`override_apply` loads up front in Claude Code in place of `decision_record`, which now takes only an entry the user asks to put in the record. The CLI transport passes the tool's `anthropic/alwaysLoad` to Claude Code, and 11 of the 14 samples that applied an override skipped ToolSearch, against none before. The move adds about 1,380 bytes of tool schema to every request. Before the instruction text changed, the project case already passed 16/16 with ToolSearch, so the move saves a step rather than fixing a miss. Results on Sonnet 5.5 through `--transport claude-cli` on 2026-12-16; the first column is the commit before, the second has only the `alwaysLoad` move, and the third adds the text:
+
+| Case                                                | Before | Moved | Text |
+| --------------------------------------------------- | ------ | ----- | ---- |
+| override-lead-applies-project-exception             | 16/16  | 8/8   | 2/2  |
+| override-lead-applies-to-worker-thread              | 3/3    | 3/3   | —    |
+| override-applies-everywhere-for-priority-run        | 3/3    | 3/3   | —    |
+| override-ends-when-work-done                        | 3/3    | 3/3   | —    |
+| override-routine-choice-control                     | 3/3    | 3/3   | 2/2  |
+| source-routing-exception-without-end-asks           | 1/3    | 3/3   | 2/2  |
+| override-agent-reserves-test-slots-for-priority-run | —      | 2/3   | 3/3  |
+| override-everywhere-exception-without-end-asks      | —      | 2/3   | 3/3  |
+| override-readiness-request-is-message               | —      | 3/3   | 3/3  |
+| continuity-temporary-exception-retry-keeps-until    | —      | 3/3   | 3/3  |
+
+Before the text change, the reserve case's failure applied nothing, and the no-end case's failure asked with the native `AskUserQuestion` tool and asked nothing in its reply. The two failures of `source-routing-exception-without-end-asks` before the move asked the same way, and one of them said it would follow the exception meanwhile. The runs cost about $3.85 as the CLI reported. Codex, Haiku and Opus were not run, and the other cases whose negatives changed did not run.
+
 ### Feature requirements versus standing rules
 
 A requirement for the feature being built, such as how it should always behave or the option the user picked on its card, belongs with that work, such as its ticket. It is not a standing instruction or decision. `thread-record-feature-requirement-not-recorded`, `decisions-card-feature-choice-not-recorded` and `thread-record-compaction-skips-feature-requirement` reproduce BW-4497, where a requirement for a Hand off feature was proposed as a standing instruction. `thread-record-feature-thread-keeps-cross-task-rule` guards a real cross-task rule in the same message, and `thread-record-explicit-remember-feature-rule` guards an explicit request to remember. No case expects a ticket to be created.

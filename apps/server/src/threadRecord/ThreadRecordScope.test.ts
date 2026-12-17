@@ -1452,22 +1452,23 @@ it.effect("lists agent override changes where they reach, with safe undo through
   }).pipe(Effect.provide(layer)),
 );
 
-it.effect("tells other conversations an agent ended an override they were given", () =>
+it.effect("tells other conversations whether an agent or the user ended an override", () =>
   Effect.gen(function* () {
     const record = yield* ThreadRecord.ThreadRecord;
     const lead = yield* createThread("notice-lead");
     const sibling = yield* createThread("notice-sibling");
-    const applied = yield* record.applyOverride(
-      {
-        threadId: lead,
-        override: override(yield* later),
-        scope: "project",
-        reason: "Batch",
-      },
-      lead,
-      Effect.void,
-    );
+    const apply = (label: string) =>
+      Effect.flatMap(later, (until) =>
+        record.applyOverride(
+          { threadId: lead, override: override(until, label), scope: "project", reason: "Batch" },
+          lead,
+          Effect.void,
+        ),
+      );
+    const applied = yield* apply("Skip the full gate");
+    const userEnded = yield* apply("Hold test runs");
     const given = (yield* record.promptRecord(sibling, null)).fingerprint;
+    yield* record.retire({ threadId: lead, id: userEnded.id, expectedRevision: 1 }, "user");
     yield* record.endOverride(
       {
         threadId: lead,
@@ -1479,8 +1480,9 @@ it.effect("tells other conversations an agent ended an override they were given"
       Effect.void,
     );
     const next = yield* record.promptRecord(sibling, given);
-    expect(next.ended).toContain("The user or an agent withdrew");
-    expect(next.ended).toContain(applied.label);
+    expect(next.ended).toContain(`"${applied.label}" (until ${applied.until}); an agent ended it`);
+    expect(next.ended).toContain(`"${userEnded.label}" (until ${userEnded.until})\n`);
+    expect(next.ended).not.toContain(`"${userEnded.label}" (until ${userEnded.until}); an agent`);
   }).pipe(Effect.provide(layer)),
 );
 

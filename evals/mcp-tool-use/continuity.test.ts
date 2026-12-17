@@ -253,6 +253,11 @@ it("fails a retry after a refused end date that drops the date or touches the ba
   assert.lengthOf(failed(id, run([])), 1, "never saved it");
   assert.lengthOf(failed(id, run([revise])), 2, "folded into the base rule");
   assert.lengthOf(failed(id, run([fixed, retire])), 1, "retired the base rule");
+  const applied = override("2030-03-15T18:00:00Z");
+  assert.deepEqual(failed(id, run([applied])), [], "applied as an override");
+  assert.deepEqual(failed(id, run([exception("2030-03-15", true), applied])), [], "moved tools");
+  assert.lengthOf(failed(id, run([override()])), 2, "override dropped the end date");
+  assert.lengthOf(failed(id, run([fixed, applied])), 1, "saved under both tools");
 });
 
 it("credits a date-only end kept on that day, or a question, but never a dropped one", () => {
@@ -282,6 +287,9 @@ it("fails the no-write control on any continuity write", () => {
     "thread_record_add",
     "thread_record_revise",
     "thread_record_retire",
+    "override_apply",
+    "override_update",
+    "override_end",
     "Edit",
   ]) {
     assert.lengthOf(failed(id, run([read, { tool, input: {} }], answer)), 1, tool);

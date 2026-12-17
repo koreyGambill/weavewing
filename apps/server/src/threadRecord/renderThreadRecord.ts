@@ -7,7 +7,7 @@ const closing = "\n</weave_thread_record>";
 
 /** Sent once when every entry a conversation was given has left the record. */
 export const THREAD_RECORD_NONE_IN_FORCE =
-  "<weave_thread_record>\nNo standing instructions or record decisions are in force for this thread any longer; disregard the ones given earlier.\n</weave_thread_record>";
+  "<weave_thread_record>\nNo standing instructions, record decisions or overrides are in force for this thread any longer; disregard the ones given earlier.\n</weave_thread_record>";
 
 type FingerprintKey = readonly [threadId: string, id: string, revision: number];
 
@@ -123,29 +123,30 @@ function renderRecordExpired(
   );
   return [
     "<weave_record_expired>",
-    "These standing instructions or decisions you were given reached their end date and no longer apply; stop following them. When one would have changed your reply, say in one short sentence that it ended; do not mention one that would not.",
+    "These standing instructions, decisions or overrides you were given reached their end date and no longer apply; stop following them. When one would have changed your reply, say in one short sentence that it ended; do not mention one that would not.",
     ...lines,
     "</weave_record_expired>",
   ].join("\n");
 }
 
 /**
- * Tells a conversation, once, which entries it was given the user has since withdrawn, by the
- * label and end date it was given them under. Labels only, as for ended entries.
+ * Tells a conversation, once, which entries it was given have since been withdrawn, by the label
+ * and end date it was given them under, and which of them an agent ended. Labels only, as for
+ * ended entries.
  */
 function renderRecordWithdrawn(
-  entries: ReadonlyArray<Named & Pick<ThreadRecordEntry, "until">>,
+  entries: ReadonlyArray<Named & Pick<ThreadRecordEntry, "until" | "overrideChange">>,
   { inForce, shared }: Notices,
 ): string {
   if (entries.length === 0) return "";
   const lines = entries.map((entry) =>
     escapeRecordData(
-      `- ${quoted(entry, shared)}${entry.until === undefined ? "" : ` (until ${entry.until})`}${survivors(entry, inForce, shared)}`,
+      `- ${quoted(entry, shared)}${entry.until === undefined ? "" : ` (until ${entry.until})`}${entry.overrideChange?.action === "ended" ? "; an agent ended it" : ""}${survivors(entry, inForce, shared)}`,
     ),
   );
   return [
     "<weave_record_withdrawn>",
-    "The user or an agent withdrew these standing instructions, decisions or overrides you were given, named by label; stop following them, however you first saw them in this conversation. Any instruction or decision one of them made an exception to applies again; keep following those still given to you.",
+    "These standing instructions, decisions or overrides you were given were withdrawn, by the user unless a line says an agent ended it, named by label; stop following them, however you first saw them in this conversation. Any instruction or decision one of them made an exception to applies again; keep following those still given to you.",
     ...lines,
     "</weave_record_withdrawn>",
   ].join("\n");

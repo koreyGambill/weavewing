@@ -664,9 +664,15 @@ const make = Effect.gen(function* () {
               Effect.mapError(storage),
             );
       if (given === undefined) continue;
-      // Withdrawing ends every revision, so it is named as the conversation was given it.
+      // Withdrawing ends every revision, so it is named as the conversation was given it, with
+      // the change that withdrew it saying whether an agent ended it.
       if (isWithdrawn) {
-        withdrawn.push(given);
+        const { overrideChange: _given, ...named } = given;
+        withdrawn.push(
+          entry.overrideChange === undefined
+            ? named
+            : { ...named, overrideChange: entry.overrideChange },
+        );
         continue;
       }
       // The delivered rule lapsing, through any scope changes since; new wording or dates are a
