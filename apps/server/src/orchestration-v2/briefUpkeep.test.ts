@@ -463,10 +463,12 @@ describe("historicalBriefContext", () => {
   it("asks for a write-back of finished owed work only where the agent can save the brief", () => {
     const writable = historicalBriefContext(brief, { canWrite: true });
     const readOnly = historicalBriefContext(brief, { canWrite: false });
-    expect(writable).toContain(BRIEF_WRITEBACK_GUIDANCE);
+    expect(readOnly).toMatch(/^<weave_thread_brief>\n[\s\S]*\n<\/weave_thread_brief>$/);
     expect(readOnly).not.toContain(BRIEF_WRITEBACK_GUIDANCE);
+    expect(writable).toBe(
+      `${readOnly}\n<weave_brief_writeback>\n${BRIEF_WRITEBACK_GUIDANCE}\n</weave_brief_writeback>`,
+    );
     for (const context of [writable, readOnly]) {
-      expect(context).toMatch(/^<weave_thread_brief>\n[\s\S]*\n<\/weave_thread_brief>$/);
       expect(context).toContain("\\u003cnotes/release.md\\u003e");
       expect(context).not.toContain("\u200b");
     }
