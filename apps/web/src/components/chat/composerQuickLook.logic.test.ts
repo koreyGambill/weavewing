@@ -7,7 +7,11 @@ import {
   quickLookHeightBounds,
   quickLookHeightForKey,
 } from "./composerQuickLook.logic";
-import { composerAgentName, composerAgentSessions } from "./composerRowItems";
+import {
+  composerAgentName,
+  composerAgentSessions,
+  filterComposerAgentHistory,
+} from "./composerRowItems";
 
 describe("quickLookHeightBounds", () => {
   it("leaves room for the chat above and caps at the window share", () => {
@@ -60,7 +64,7 @@ describe("composerAgentSessions", () => {
   const agent = (status: string, title: string | null, prompt = "") =>
     ({ status, title, prompt }) as never;
 
-  it("separates working, failed and other ended agents", () => {
+  it("separates working agents from every ended one, failed included", () => {
     const sessions = composerAgentSessions([
       agent("running", "Lint"),
       agent("failed", "Build"),
@@ -69,8 +73,30 @@ describe("composerAgentSessions", () => {
       agent("waiting", "Probe"),
     ]);
     expect(sessions.running.map(({ name }) => name)).toEqual(["Lint", "Probe"]);
-    expect(sessions.failed.map(({ name }) => name)).toEqual(["Build"]);
-    expect(sessions.previous.map(({ name }) => name)).toEqual(["Review", "Docs"]);
+    expect(sessions.history.map(({ name }) => name)).toEqual(["Build", "Review", "Docs"]);
+  });
+
+  it("filters history by outcome and by a search of the names together", () => {
+    const { history } = composerAgentSessions([
+      agent("failed", "Build the app"),
+      agent("completed", "Review the build"),
+      agent("cancelled", "Docs"),
+      agent("interrupted", "Build docs"),
+      agent("idle", "Idle probe"),
+    ]);
+    const names = (outcome: never, query = "") =>
+      filterComposerAgentHistory(history, { outcome, query }).map(({ name }) => name);
+    expect(names("all" as never)).toHaveLength(5);
+    expect(names("failed" as never)).toEqual(["Build the app"]);
+    expect(names("stopped" as never)).toEqual(["Docs", "Build docs"]);
+    expect(names("completed" as never)).toEqual(["Review the build"]);
+    expect(names("all" as never, "  BUILD ")).toEqual([
+      "Build the app",
+      "Review the build",
+      "Build docs",
+    ]);
+    expect(names("stopped" as never, "build")).toEqual(["Build docs"]);
+    expect(names("failed" as never, "docs")).toEqual([]);
   });
 
   it("names an untitled agent by its prompt's first line", () => {

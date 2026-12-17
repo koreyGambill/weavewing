@@ -280,7 +280,41 @@ export function hasRelatedChats(
   );
 }
 
-export type ComposerAgentSessionGroup = "running" | "previous" | "failed";
+export type ComposerAgentSessionGroup = "running" | "history";
+
+/** How an ended agent finished; an idle agent has no outcome and shows under All alone. */
+export type ComposerAgentOutcome = "completed" | "failed" | "stopped";
+
+export type ComposerAgentHistoryFilter = "all" | ComposerAgentOutcome;
+
+export function composerAgentOutcome(
+  status: OrchestrationV2Subagent["status"],
+): ComposerAgentOutcome | null {
+  switch (status) {
+    case "completed":
+      return "completed";
+    case "failed":
+      return "failed";
+    case "cancelled":
+    case "interrupted":
+      return "stopped";
+    default:
+      return null;
+  }
+}
+
+/** History's rows for an outcome filter and a search of the agents' names. */
+export function filterComposerAgentHistory<Agent extends Pick<OrchestrationV2Subagent, "status">>(
+  history: ReadonlyArray<ComposerAgentSession<Agent>>,
+  filter: { readonly outcome: ComposerAgentHistoryFilter; readonly query: string },
+): ReadonlyArray<ComposerAgentSession<Agent>> {
+  const needle = filter.query.trim().toLowerCase();
+  return history.filter(
+    ({ agent, name }) =>
+      (filter.outcome === "all" || composerAgentOutcome(agent.status) === filter.outcome) &&
+      (needle === "" || name.toLowerCase().includes(needle)),
+  );
+}
 
 export interface ComposerAgentSession<Agent> {
   readonly agent: Agent;
@@ -292,8 +326,8 @@ export interface ComposerAgentSession<Agent> {
 const PROMPT_NAME_MAX = 160;
 
 /**
- * A thread's delegated agents for its Agents quick look: working ones, failed ones and every other
- * ended one, in the thread's order and named readably.
+ * A thread's delegated agents for its Agents quick look: working ones, then every ended one,
+ * failed included, in the thread's order and named readably.
  */
 export function composerAgentSessions<
   Agent extends Pick<OrchestrationV2Subagent, "status" | "title" | "prompt">,
@@ -302,15 +336,10 @@ export function composerAgentSessions<
 ): Readonly<Record<ComposerAgentSessionGroup, ReadonlyArray<ComposerAgentSession<Agent>>>> {
   const groups: Record<ComposerAgentSessionGroup, Array<ComposerAgentSession<Agent>>> = {
     running: [],
-    previous: [],
-    failed: [],
+    history: [],
   };
   for (const agent of agents ?? []) {
-    const group = isOrchestrationV2WorkActive(agent.status)
-      ? "running"
-      : agent.status === "failed"
-        ? "failed"
-        : "previous";
+    const group = isOrchestrationV2WorkActive(agent.status) ? "running" : "history";
     groups[group].push({ agent, name: composerAgentName(agent) });
   }
   return groups;

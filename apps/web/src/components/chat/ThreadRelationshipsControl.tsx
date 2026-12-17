@@ -494,6 +494,11 @@ export function ThreadRelationshipsPanel(props: {
   readonly showSideChats: boolean;
   /** False leaves delegated agents to a view that lists them, keeping parents and forks. */
   readonly showAgents?: boolean;
+  /**
+   * Names each row's relationship beside its status in place of the section headings, for a
+   * view whose own tab already says what the list is.
+   */
+  readonly labelRows?: boolean;
 }) {
   const headingId = useId();
   const ref = scopeThreadRef(props.environmentId, props.threadId);
@@ -955,6 +960,11 @@ export function ThreadRelationshipsPanel(props: {
             {threadTitle}
           </span>
         </span>
+        {props.labelRows ? (
+          <span className="max-w-1/2 shrink-0 truncate text-2xs text-muted-foreground">
+            {relationship}
+          </span>
+        ) : null}
         {isSubagent && !isParent ? (
           <DelegateRoleChip role={node?.thread?.delegateRole ?? projectedAgent?.delegateRole} />
         ) : null}
@@ -1127,13 +1137,14 @@ export function ThreadRelationshipsPanel(props: {
           title={runningCount > 0 ? `Lineage · ${runningCount} running` : "Lineage"}
           // A lone "Previous agents" row names itself; the heading returns for status or actions.
           showHeading={
-            runningCount > 0 ||
-            canDetach ||
-            related.length > 0 ||
-            active.length > 0 ||
-            remoteActive.length > 0 ||
-            nativeActive.length > 0 ||
-            delegatedFrom !== undefined
+            !props.labelRows &&
+            (runningCount > 0 ||
+              canDetach ||
+              related.length > 0 ||
+              active.length > 0 ||
+              remoteActive.length > 0 ||
+              nativeActive.length > 0 ||
+              delegatedFrom !== undefined)
           }
           data-thread-relationships-panel
           actions={
@@ -1259,6 +1270,7 @@ export function ThreadRelationshipsPanel(props: {
         <ThreadDetailsSection
           headingId={`${headingId}-side-chats`}
           title={runningSideChats > 0 ? `Side chats · ${runningSideChats} running` : "Side chats"}
+          showHeading={!props.labelRows}
           data-thread-side-chats-panel
         >
           <ThreadLineageGroup

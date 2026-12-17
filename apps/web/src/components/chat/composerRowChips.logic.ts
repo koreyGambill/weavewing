@@ -139,6 +139,46 @@ export function resolveThreadAutomations(input: {
   return [...started, ...targeting, ...events];
 }
 
+export interface BrowsableThreadAutomation {
+  readonly id: ScheduledTaskId;
+  readonly title: string;
+  readonly schedule: ScheduledTaskSchedule;
+  /** `on` runs here; `off-here` is switched off for this thread; `paused` is paused everywhere. */
+  readonly state: "on" | "off-here" | "paused";
+}
+
+/**
+ * The event rules whose filter matches a thread, each with whether it runs there. These are the
+ * rules that can be switched on or off for one thread; a rule that started the thread or sends to
+ * it changes only in Automations. Empty until the environment's list and the thread arrive.
+ */
+export function resolveBrowsableThreadAutomations(input: {
+  readonly tasks: ReadonlyArray<ThreadAutomationSource> | null;
+  readonly thread: AutomationThreadContext | null;
+}): ReadonlyArray<BrowsableThreadAutomation> {
+  const { tasks, thread } = input;
+  if (tasks === null || thread === null) return [];
+  return tasks.flatMap((task) =>
+    task.wake === true ||
+    task.schedule === undefined ||
+    task.threadId === thread.threadId ||
+    automationAppliesTo({ threadId: task.threadId, schedule: task.schedule }, thread) !== "event"
+      ? []
+      : [
+          {
+            id: task.id,
+            title: task.title,
+            schedule: task.schedule,
+            state: !task.enabled
+              ? "paused"
+              : automationOffForThread(task, thread.threadId)
+                ? "off-here"
+                : "on",
+          },
+        ],
+  );
+}
+
 export interface ComposerRowAutomationsSummary {
   readonly count: number;
   /**
