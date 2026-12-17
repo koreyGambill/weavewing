@@ -245,7 +245,14 @@ it.effect("reads and writes a brief and rejects stale, cross-thread, and read-on
     };
     expect(
       (yield* call("thread_brief_read", { threadId }, reader)).structuredContent,
-    ).toMatchObject({ brief: null, hasNewerRun: false });
+    ).toMatchObject({
+      brief: null,
+      hasNewerRun: false,
+      contextMap: {
+        openWork: expect.any(Array),
+        artifacts: [expect.objectContaining({ id: "design" })],
+      },
+    });
     expect(workspaceReads.at(-1)).toEqual({ threadId, briefOnly: true });
     expect((yield* call("thread_brief_write", input)).structuredContent).toMatchObject({
       brief: { text: input.text, revision: 1, author: "agent" },
@@ -259,6 +266,23 @@ it.effect("reads and writes a brief and rejects stale, cross-thread, and read-on
     expect(failureCode(yield* call("thread_brief_write", { ...input, threadId }, reader))).toBe(
       "capability_denied",
     );
+  }),
+);
+it.effect("returns a bounded context map without item details or artifact answers", () =>
+  Effect.gen(function* () {
+    const read = (yield* call("thread_brief_read", {})).structuredContent as {
+      readonly contextMap: {
+        readonly openWork: ReadonlyArray<unknown>;
+        readonly artifacts: ReadonlyArray<unknown>;
+        readonly omitted?: { readonly openWork: number };
+      };
+    };
+    expect(read.contextMap.openWork).toHaveLength(30);
+    expect(read.contextMap.omitted?.openWork).toBe(10);
+    expect(read.contextMap.artifacts).toEqual([
+      expect.objectContaining({ id: "design", version: 1, unansweredQuestions: 0 }),
+    ]);
+    expect(JSON.stringify(read)).not.toContain("Private");
   }),
 );
 it.effect("checks every thread in an all-threads read", () =>

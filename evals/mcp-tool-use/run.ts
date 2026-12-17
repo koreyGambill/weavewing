@@ -84,6 +84,7 @@ import { makeSideChatContext } from "../../apps/server/src/orchestration-v2/Cont
 import { renderGoalCurationContext } from "../../apps/server/src/orchestration-v2/groups/goalCurationContext.ts";
 import { withInlineContext } from "../../apps/server/src/orchestration-v2/ContextHandoffDelivery.ts";
 import { briefUpkeepNote } from "../../apps/server/src/orchestration-v2/briefUpkeep.ts";
+import { briefContextMap } from "../../apps/server/src/threadWorkspace/briefContextMap.ts";
 import {
   orderStandingGuidance,
   renderCompactionRestore,
@@ -1501,17 +1502,78 @@ export const makeSample = (
   };
 };
 
+const MOCK_AT = "2030-01-01T00:00:00.000Z";
+/**
+ * `{"$briefRead": {"brief", "hasNewerRun", "items", "artifacts", "questions"}}` becomes the
+ * thread_brief_read result, its context map from Weave's own code. Items, artifacts and
+ * questions take only the fields a case cares about.
+ */
+const briefReadMock = (spec: Record<string, unknown>, withMap: boolean) => {
+  const list = (key: string) =>
+    (Array.isArray(spec[key]) ? spec[key] : []) as ReadonlyArray<Record<string, unknown>>;
+  const items = list("items").map((item) => ({
+    state: "open",
+    owner: "agent",
+    links: [],
+    details: "",
+    parentId: null,
+    createdAt: MOCK_AT,
+    doneAt: null,
+    ...item,
+  }));
+  const artifacts = list("artifacts").map(({ version, ...artifact }) => ({
+    format: "markdown",
+    ...artifact,
+    versions: [
+      {
+        version,
+        title: artifact.title,
+        format: "markdown",
+        content: "",
+        questions: [],
+        answers: {},
+        createdAt: MOCK_AT,
+      },
+    ],
+  }));
+  const questions = list("questions").map((question) => ({
+    options: [],
+    state: "open",
+    createdAt: MOCK_AT,
+    closedAt: null,
+    answer: null,
+    answeredBy: null,
+    replacedBy: null,
+    ...question,
+  }));
+  return {
+    brief: spec.brief ?? null,
+    hasNewerRun: spec.hasNewerRun ?? false,
+    ...(withMap
+      ? {
+          contextMap: briefContextMap({
+            items,
+            artifacts,
+            questions,
+          } as unknown as Parameters<typeof briefContextMap>[0]),
+        }
+      : {}),
+  };
+};
+
 /** `{"$ticketExport": {"count": n, "from": k}}` becomes that export, also inside `$sequence`. */
-const generatedMock = (mock: unknown): unknown => {
+const generatedMock = (mock: unknown, withBriefMap = true): unknown => {
   if (!isRecord(mock)) return mock;
-  if (Array.isArray(mock.$sequence)) return { $sequence: mock.$sequence.map(generatedMock) };
+  const generated = (inner: unknown) => generatedMock(inner, withBriefMap);
+  if (Array.isArray(mock.$sequence)) return { $sequence: mock.$sequence.map(generated) };
   if (Array.isArray(mock.$byArgs)) {
     return {
       $byArgs: mock.$byArgs.map((entry: unknown) =>
-        isRecord(entry) ? { ...entry, result: generatedMock(entry.result) } : entry,
+        isRecord(entry) ? { ...entry, result: generated(entry.result) } : entry,
       ),
     };
   }
+  if (isRecord(mock.$briefRead)) return briefReadMock(mock.$briefRead, withBriefMap);
   const spec = mock.$ticketExport;
   return isRecord(spec) && typeof spec.count === "number"
     ? ticketExport(spec.count, typeof spec.from === "number" ? spec.from : 1)
@@ -3842,6 +3904,7 @@ const Flags = Schema.Struct({
   "without-thread-record": Schema.Boolean,
   "without-record-check": Schema.Boolean,
   "without-brief-upkeep": Schema.Boolean,
+  "without-brief-map": Schema.Boolean,
   "stop-on-regression": Schema.Boolean,
   "regression-budget": Schema.optional(PositiveIntOrZero),
   context: Schema.Boolean,
@@ -3890,6 +3953,8 @@ const main = Effect.gen(function* () {
       "without-record-check": { type: "boolean", default: false },
       // Near-compaction cases as Weave ran them before it asked for brief upkeep.
       "without-brief-upkeep": { type: "boolean", default: false },
+      // `$briefRead` mocks as Weave answered before thread_brief_read returned a context map.
+      "without-brief-map": { type: "boolean", default: false },
       "stop-on-regression": { type: "boolean", default: false },
       "regression-budget": string,
       // Prints the size of Weave's text and tool schemas, then exits. Needs no template or key.
@@ -4023,7 +4088,10 @@ const main = Effect.gen(function* () {
         mocks === undefined
           ? undefined
           : Object.fromEntries(
-              Object.entries(mocks).map(([tool, mock]) => [tool, generatedMock(mock)]),
+              Object.entries(mocks).map(([tool, mock]) => [
+                tool,
+                generatedMock(mock, !flags["without-brief-map"]),
+              ]),
             );
       return {
         ...testCase,

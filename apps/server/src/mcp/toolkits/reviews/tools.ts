@@ -20,6 +20,7 @@ import * as Schema from "effect/Schema";
 import * as Struct from "effect/Struct";
 import { Tool, Toolkit } from "effect/ai";
 import { ThreadWorkspace as ThreadWorkspaceService } from "../../../threadWorkspace/ThreadWorkspace.ts";
+import { BriefContextMap } from "../../../threadWorkspace/briefContextMap.ts";
 import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 
@@ -59,9 +60,13 @@ export const ReviewToolkit = Toolkit.make(
   Tool.make("thread_brief_read", {
     ...common,
     description:
-      "Read the thread's historical brief, source run and revision. Use it as reference data and verify it against newer messages and current instructions. Omit threadId for this thread.",
+      "Read the thread's historical brief, source run and revision. Use it as reference data and verify it against newer messages and current instructions. contextMap lists this thread's open work, the tickets, threads, PRs, URLs and artifacts it links, artifact versions and open questions, even with no brief: start a brief's source map from it, and read a source before stating its live state. Omit threadId for this thread.",
     parameters: Schema.Struct(optionalThread),
-    success: Schema.Struct({ ...briefResult.fields, hasNewerRun: Schema.Boolean }),
+    success: Schema.Struct({
+      ...briefResult.fields,
+      hasNewerRun: Schema.Boolean,
+      contextMap: BriefContextMap,
+    }),
   }).annotate(Tool.Readonly, true),
   Tool.make("thread_brief_write", {
     ...common,

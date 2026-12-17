@@ -1,6 +1,7 @@
 import { OrchestratorMcpFailure, type ThreadWorkspaceError } from "@weave/contracts";
 import * as Effect from "effect/Effect";
 import { ThreadWorkspace, type ListWrite } from "../../../threadWorkspace/ThreadWorkspace.ts";
+import { briefContextMap } from "../../../threadWorkspace/briefContextMap.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { readCaller, readThread } from "../../threadAccess.ts";
@@ -49,6 +50,7 @@ export const layer = McpToolAccess.toLayer(ReviewToolkit, {
       return {
         brief: saved.brief ?? null,
         hasNewerRun: saved.briefHasNewerRun ?? false,
+        contextMap: briefContextMap(saved),
       };
     }),
   ),
