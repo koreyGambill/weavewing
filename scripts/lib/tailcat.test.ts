@@ -119,7 +119,7 @@ describe("tailcat notices", () => {
       assert.equal(error.step, "notices");
       assert.include(error.detail, "missing golang.org/x/net@v0.62.0 BSD-3-Clause");
       assert.include(error.detail, "stale golang.org/x/net@v0.61.0 BSD-3-Clause");
-      assert.include(error.message, "sync-tailcat-notices.ts");
+      assert.include(error.message, "vp run licenses:sync-tailcat");
     }),
   );
 });

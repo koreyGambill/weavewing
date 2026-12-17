@@ -15,14 +15,14 @@ import { LICENSE_CONFIG_URL, readTailcatNotices, tailcatCustomNotices } from "./
 const LicenseConfigJson = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown), {
   space: 2,
 });
+const decodeLicenseConfig = Schema.decodeEffect(LicenseConfigJson);
+const encodeLicenseConfig = Schema.encodeEffect(LicenseConfigJson);
 
 const syncTailcatNotices = Effect.fn("syncTailcatNotices")(function* () {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const configPath = yield* path.fromFileUrl(LICENSE_CONFIG_URL);
-  const config = yield* Schema.decodeEffect(LicenseConfigJson)(
-    yield* fs.readFileString(configPath),
-  );
+  const config = yield* decodeLicenseConfig(yield* fs.readFileString(configPath));
   const workDir = yield* fs.makeTempDirectoryScoped({ prefix: "weave-tailcat-notices-" });
   const notices = yield* readTailcatNotices(workDir);
   const kept = (Array.isArray(config.customNotices) ? config.customNotices : []).filter(
@@ -31,7 +31,7 @@ const syncTailcatNotices = Effect.fn("syncTailcatNotices")(function* () {
       JSON.stringify(["tailcat"]),
   );
   const next = { ...config, customNotices: [...kept, ...tailcatCustomNotices(notices)] };
-  yield* fs.writeFileString(configPath, `${yield* Schema.encodeEffect(LicenseConfigJson)(next)}\n`);
+  yield* fs.writeFileString(configPath, `${yield* encodeLicenseConfig(next)}\n`);
   yield* Effect.log(`[tailcat-notices] Wrote ${String(notices.length)} tailcat notices.`);
 }, Effect.scoped);
 

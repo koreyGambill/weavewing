@@ -419,6 +419,8 @@ const PreTailcatCatalogDocument = Schema.Struct({
   githubRoutingPermissions: Schema.optionalKey(Schema.Array(StoredPullRequestRoutingPermission)),
   disabledEnvironmentIds: Schema.Array(EnvironmentId),
 });
+const decodePreTailcatCatalog = Schema.decodeUnknownSync(PreTailcatCatalogDocument);
+const encodeCatalog = Schema.encodeSync(ConnectionCatalogDocument);
 
 describe("tailcat routes in the stored catalog", () => {
   const TAILCAT_ID = `learned:${ENVIRONMENT_ID}:tailcat@${BEARER_TARGET.connectionId}`;
@@ -448,15 +450,15 @@ describe("tailcat routes in the stored catalog", () => {
   };
 
   it("keeps every other connection when a build without tailcat reads the catalog", () => {
-    const stored = Schema.encodeSync(ConnectionCatalogDocument)(withTailcat);
-    const older = Schema.decodeUnknownSync(PreTailcatCatalogDocument)(stored);
+    const stored = encodeCatalog(withTailcat);
+    const older = decodePreTailcatCatalog(stored);
     expect(older.targets).toEqual([BEARER_TARGET, SSH_TARGET]);
     expect(older.profiles).toEqual([BEARER_PROFILE, SSH_PROFILE]);
     expect(older.credentials).toHaveLength(1);
   });
 
   it("restores tailcat routes in their place when read back", () => {
-    const stored = Schema.encodeSync(ConnectionCatalogDocument)(withTailcat);
+    const stored = encodeCatalog(withTailcat);
     const restored = decodeCatalogDocument(JSON.parse(JSON.stringify(stored)));
     expect(restored.targets).toEqual([BEARER_TARGET, TAILCAT_TARGET, SSH_TARGET]);
     expect(restored.profiles).toEqual(expect.arrayContaining([TAILCAT_PROFILE, SSH_PROFILE]));

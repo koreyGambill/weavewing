@@ -95,7 +95,7 @@ function restoreTailcatRoutes(raw: Record<string, unknown>): Record<string, unkn
   const targets = Array.isArray(rest.targets) ? [...rest.targets] : [];
   const placed = (Array.isArray(stored.targets) ? stored.targets : [])
     .filter(isRecord)
-    .toSorted((a, b) => Number(a.index) - Number(b.index));
+    .sort((a, b) => Number(a.index) - Number(b.index));
   for (const { index, target } of placed) {
     const at = Number(index);
     targets.splice(

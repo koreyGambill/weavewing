@@ -9,10 +9,10 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
  * The tailcat every release bundles. The version, the checksum Go records for its module
  * (`go mod download -json` prints it as `Sum`), and the toolchain its go.mod requires move together.
  */
-export const TAILCAT_MODULE = "github.com/tailscale/tailcat";
+const TAILCAT_MODULE = "github.com/tailscale/tailcat";
 export const TAILCAT_VERSION = "v0.8.0";
-export const TAILCAT_MODULE_SUM = "h1:GQbVaowfKqUFGteXbZuuDYRFB4SINAw1IJgrmoQj5/Y=";
-export const TAILCAT_GO_TOOLCHAIN = "go1.27.4";
+const TAILCAT_MODULE_SUM = "h1:GQbVaowfKqUFGteXbZuuDYRFB4SINAw1IJgrmoQj5/Y=";
+const TAILCAT_GO_TOOLCHAIN = "go1.27.4";
 
 export type TailcatTarget = {
   readonly goos: "darwin" | "linux" | "windows";
@@ -37,7 +37,7 @@ export class TailcatBuildError extends Schema.TaggedError<TailcatBuildError>()(
       case "build":
         return `Building tailcat ${TAILCAT_VERSION} failed: ${this.detail}`;
       case "notices":
-        return `The license notices for tailcat ${TAILCAT_VERSION} do not match what it links (${this.detail}). Run \`node scripts/sync-tailcat-notices.ts\` and commit third-party-licenses.config.json.`;
+        return `The license notices for tailcat ${TAILCAT_VERSION} do not match what it links (${this.detail}). Run \`vp run licenses:sync-tailcat\` and commit third-party-licenses.config.json.`;
     }
   }
 }
@@ -214,7 +214,7 @@ export const verifyTailcatCustomNotices = (
 };
 
 /** The notices text shipped beside the binary, from each component's own license file. */
-export const tailcatNoticesText = (notices: ReadonlyArray<TailcatComponentNotice>) =>
+const tailcatNoticesText = (notices: ReadonlyArray<TailcatComponentNotice>) =>
   [
     `tailcat ${TAILCAT_VERSION} links these components. Each is listed with its license.`,
     ...notices.map((notice) =>

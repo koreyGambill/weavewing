@@ -126,6 +126,8 @@ describe("RetiredKey", () => {
   });
 });
 
+const isTailcatAddress = Schema.is(TailcatAddress);
+
 describe("TailcatAddress", () => {
   it.each([
     ["tcAbC-123_xyz", true],
@@ -135,6 +137,6 @@ describe("TailcatAddress", () => {
     ["tc", false],
     ["tcAbC 0:80", false],
   ])("decides %j is an address: %s", (value, valid) => {
-    expect(Schema.is(TailcatAddress)(value)).toBe(valid);
+    expect(isTailcatAddress(value)).toBe(valid);
   });
 });
