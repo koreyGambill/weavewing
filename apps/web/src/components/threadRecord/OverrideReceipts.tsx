@@ -116,7 +116,7 @@ function FieldValue({ field, value }: { readonly field: string; readonly value: 
  * One agent change to an override: what it did and why, who made it and where, what it covers and
  * until when, each changed field before and after, and Undo while it is still safe.
  */
-export function OverrideReceiptRow({
+function OverrideReceiptRow({
   receipt,
   threadRef,
   undo,

@@ -11,14 +11,14 @@ import {
 
 import { latestRunCompletedAt } from "./state/models.ts";
 
-export const OVERRIDE_ACTION_TITLE: Record<ThreadRecordOverrideAction, string> = {
+const OVERRIDE_ACTION_TITLE: Record<ThreadRecordOverrideAction, string> = {
   applied: "Agent applied override",
   updated: "Agent updated override",
   ended: "Agent deleted override",
 };
 
 /** How a receipt names an environment-wide override, which reaches every thread of every project. */
-export const ENVIRONMENT_WIDE_SCOPE = "All projects in this environment";
+const ENVIRONMENT_WIDE_SCOPE = "All projects in this environment";
 
 /** One field of an override, as it read before the agent's change and after it. */
 export interface OverrideFieldChange {
