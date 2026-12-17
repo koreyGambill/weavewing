@@ -1,4 +1,6 @@
+// @effect-diagnostics nodeBuiltinImport:off
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeNet from "node:net";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
@@ -32,6 +34,7 @@ import * as HttpRouter from "effect/http/HttpRouter";
 import * as HttpBody from "effect/http/HttpBody";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as HttpServer from "effect/http/HttpServer";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
@@ -685,12 +688,29 @@ it.live("caps a body until its request signs in, answering 413 before the creden
         "application/json",
       );
 
-    const signIn = yield* client.execute(
-      HttpClientRequest.post("/api/auth/browser-session", {
-        body: paddedJson({ credential: "not-a-pairing-code" }),
-      }),
+    // A sign-in body past the cap that never finishes: only a refusal mid-body can arrive.
+    const { port } = new URL(
+      HttpServer.formatAddress(Context.get(server, HttpServer.HttpServer).address),
     );
-    expect(signIn.status).toBe(413);
+    const overCap = ServerHttp.UNAUTHENTICATED_MAX_BODY_BYTES + 1;
+    const signInStatus = yield* Effect.promise(
+      () =>
+        new Promise<string>((resolve, reject) => {
+          const socket = NodeNet.connect(Number(port), "127.0.0.1", () => {
+            socket.write(
+              "POST /api/auth/browser-session HTTP/1.1\r\nHost: 127.0.0.1\r\n" +
+                "Content-Type: application/json\r\nTransfer-Encoding: chunked\r\n\r\n",
+            );
+            socket.write(`${overCap.toString(16)}\r\n${" ".repeat(overCap)}\r\n`);
+          });
+          socket.once("data", (data) => {
+            resolve(String(data).split("\r\n", 1)[0] ?? "");
+            socket.destroy();
+          });
+          socket.once("error", reject);
+        }),
+    );
+    expect(signInStatus).toBe("HTTP/1.1 413 Payload Too Large");
     const signedIn = yield* client.execute(
       HttpClientRequest.post("/api/auth/pairing-token", {
         headers: { authorization: `Bearer ${writer.token}` },
