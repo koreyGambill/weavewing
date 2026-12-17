@@ -8,7 +8,7 @@ import type {
 export const GUIDE_EDIT_ADDITIONS_MAX = 5;
 /** A stop keeps at most this many notes and this many questions, the newest. */
 export const GUIDE_STOP_NOTES_MAX = 30;
-export const GUIDE_STOP_QUESTIONS_MAX = 20;
+const GUIDE_STOP_QUESTIONS_MAX = 20;
 /** The guide keeps its newest revisions. */
 export const GUIDE_REVISIONS_MAX = 20;
 

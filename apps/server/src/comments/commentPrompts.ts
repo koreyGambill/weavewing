@@ -81,7 +81,7 @@ export function anchorPassage(anchor: CommentAnchor, messageText: string | null)
 }
 
 /** The paragraph around the commented quote, or the quote with its stored context. */
-export function commentPassage(anchor: MessageCommentAnchor, messageText: string | null): string {
+function commentPassage(anchor: MessageCommentAnchor, messageText: string | null): string {
   if (messageText !== null && messageText.slice(anchor.start, anchor.end) === anchor.text) {
     const before = messageText.lastIndexOf("\n\n", anchor.start);
     const after = messageText.indexOf("\n\n", anchor.end);

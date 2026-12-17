@@ -174,7 +174,7 @@ export function nextRebuildBaseId(bases: ReadonlyArray<CommentBase>): CommentBas
 }
 
 /** The ids missing from `given` and the ones it names that the set does not hold. */
-export function absorbedSetDifference(
+function absorbedSetDifference(
   frozen: ReadonlyArray<CommentAbsorbing>,
   given: ReadonlyArray<CommentId>,
 ): { readonly missing: ReadonlyArray<CommentId>; readonly extra: ReadonlyArray<CommentId> } {
