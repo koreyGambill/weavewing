@@ -109,9 +109,7 @@ export class ServerConfig extends Context.Service<
     readonly logWebSocketEvents: boolean;
     readonly tailscaleServeEnabled: boolean;
     readonly tailscaleServePort: number;
-    /** Run `tailcat serve` for this server; see `tailcat/Tailcat.ts`. */
-    readonly tailcatEnabled?: boolean | undefined;
-    /** The tailcat binary; a bare name is looked up on PATH. */
+    /** The desktop app's bundled tailcat; see `resolveTailcatBinary`. */
     readonly tailcatPath?: string | undefined;
   }
 >()("weave/config/ServerConfig") {

@@ -118,9 +118,11 @@ export function describeTailcatStatus(
     case "running":
       return "Running. New pairing links include this computer's tailcat address.";
     case "not-installed":
-      return "tailcat is not installed on this computer. Install tailcat: brew install tailcat";
+      return "This build has no tailcat and none is on PATH. Install tailcat: brew install tailcat";
     case "failed":
       return "tailcat stopped. Retrying…";
+    case "disallowed":
+      return "Your organization's policy does not allow remote clients, so tailcat stays off.";
   }
 }
 

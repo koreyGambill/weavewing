@@ -217,8 +217,6 @@ export const checkServerReachability = Effect.fn("managedLimits.checkServerReach
       readonly authPolicy: ServerAuthPolicy;
       readonly host: string | undefined;
       readonly tailscaleServeEnabled: boolean;
-      /** `tailcat serve` reaches the server from anywhere, so it needs remote clients allowed. */
-      readonly tailcatEnabled?: boolean | undefined;
       /** The background service chose `host` to reach private networks; the user did not. */
       readonly privateNetworkOnly?: boolean | undefined;
     },
@@ -237,9 +235,6 @@ export const checkServerReachability = Effect.fn("managedLimits.checkServerReach
     }
     if (input.tailscaleServeEnabled && !allowsTailscaleServe(policy)) {
       return yield* refuseTailscaleServe(policy);
-    }
-    if (input.tailcatEnabled === true && !allowsRemoteClients(policy)) {
-      return yield* refuseRemoteClients(policy, "so tailcat cannot be turned on");
     }
     if (allowsRemoteClients(policy)) return input.host ?? "127.0.0.1";
     return loopbackBindAddress(input.host) ?? (yield* cannotListen());

@@ -11,13 +11,17 @@ import * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
-import { HttpServer } from "effect/http";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
+import * as HostProcess from "@weave/shared/HostProcess";
+
 import * as ServerConfig from "../config.ts";
+import * as ManagedLimits from "../policy/managedLimits.ts";
+import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import { forkParked } from "../serverActivation.ts";
-import { loopbackUrlHostForAddress } from "../startupAccess.ts";
+import * as ServerSettings from "../serverSettings.ts";
+import * as TailcatListener from "./TailcatListener.ts";
 
 /** What to tell a user with no tailcat binary, in the CLI and in Settings. */
 export const TAILCAT_INSTALL_HINT = "Install tailcat: brew install tailcat";
@@ -95,6 +99,26 @@ export const readRunningTailcatAddress = Effect.fn("Tailcat.readRunningTailcatAd
   return yield* fs.readFileString(tailcatPaths(path, stateDir).addressPath).pipe(
     Effect.map((value) => Option.some(value.trim()).pipe(Option.filter((v) => v.startsWith("tc")))),
     Effect.orElseSucceed(() => Option.none<string>()),
+  );
+});
+
+const SavedTailcatSetting = Schema.fromJsonString(
+  Schema.Struct({ tailcatEnabled: Schema.optionalKey(Schema.Boolean) }),
+);
+const decodeSavedTailcatSetting = Schema.decodeUnknownOption(SavedTailcatSetting);
+
+/**
+ * Whether this home's saved settings turn tailcat on, read without the settings service or its
+ * database, so `weavewing status` stays cheap. An unreadable file reads as off.
+ */
+export const readSavedTailcatSetting = Effect.fn("Tailcat.readSavedTailcatSetting")(function* (
+  settingsPath: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const raw = yield* fs.readFileString(settingsPath).pipe(Effect.orElseSucceed(() => ""));
+  return decodeSavedTailcatSetting(raw).pipe(
+    Option.flatMap((settings) => Option.fromUndefinedOr(settings.tailcatEnabled)),
+    Option.getOrElse(() => false),
   );
 });
 
@@ -237,35 +261,104 @@ export const runTailcatServe = Effect.fn("Tailcat.runTailcatServe")(function* (
   }
 });
 
+/** The executable name tailcat ships under on this platform. */
+export const tailcatExecutableName = (platform: NodeJS.Platform) =>
+  platform === "win32" ? "tailcat.exe" : "tailcat";
+
+/**
+ * The tailcat to run: an explicit path (WEAVE_TAILCAT_PATH, or the desktop app's bundled copy),
+ * then the copy bundled beside this server, then `tailcat` on PATH, which only a development or
+ * unpackaged run reaches because every release bundles one.
+ */
+export const resolveTailcatBinary = Effect.fn("Tailcat.resolveTailcatBinary")(function* (
+  explicit: string | undefined,
+) {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const name = tailcatExecutableName(yield* HostProcess.Platform);
+  const override = (yield* HostProcess.Environment).WEAVE_TAILCAT_PATH?.trim();
+  if (override) return override;
+  if (explicit !== undefined) return explicit;
+  for (const candidate of [
+    path.resolve(import.meta.dirname, "tailcat", name),
+    path.resolve(import.meta.dirname, "../tailcat", name),
+  ]) {
+    if (yield* fileSystem.exists(candidate).pipe(Effect.orElseSucceed(() => false))) {
+      return candidate;
+    }
+  }
+  return DEFAULT_BINARY;
+});
+
 const make = Effect.gen(function* () {
   const config = yield* ServerConfig.ServerConfig;
   const path = yield* Path.Path;
   const fileSystem = yield* FileSystem.FileSystem;
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  const settings = yield* ServerSettings.ServerSettingsService;
+  const listener = yield* TailcatListener.TailcatListener;
+  const policy = yield* ManagedPolicy.ManagedPolicy;
   const paths = tailcatPaths(path, config.stateDir);
-  // A server that crashed while tailcat ran leaves its address behind.
-  yield* removeAddress(paths).pipe(Effect.provideService(FileSystem.FileSystem, fileSystem));
-  const state = yield* SubscriptionRef.make<Option.Option<ServerTailcatStatus>>(
-    config.tailcatEnabled === true ? Option.some({ state: "starting" }) : Option.none(),
-  );
-  if (config.tailcatEnabled === true) {
-    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-    yield* forkParked(
-      Effect.gen(function* () {
-        const address = (yield* HttpServer.HttpServer).address;
-        if (typeof address === "string" || !("port" in address)) return;
-        return yield* runTailcatServe({
-          binary: config.tailcatPath ?? DEFAULT_BINARY,
-          paths,
-          target: { host: loopbackUrlHostForAddress(address), port: address.port },
-          setStatus: (status) => SubscriptionRef.set(state, Option.some(status)),
-        });
-      }).pipe(
-        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-        Effect.provideService(FileSystem.FileSystem, fileSystem),
-        Effect.provideService(Path.Path, path),
-      ),
+  const provide = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+    effect.pipe(
+      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+      Effect.provideService(FileSystem.FileSystem, fileSystem),
+      Effect.provideService(Path.Path, path),
     );
-  }
+  // A server that crashed while tailcat ran leaves its address behind.
+  yield* provide(removeAddress(paths));
+  const state = yield* SubscriptionRef.make<Option.Option<ServerTailcatStatus>>(Option.none());
+  const setStatus = (status: ServerTailcatStatus) =>
+    SubscriptionRef.set(state, Option.some(status));
+  const binary = yield* provide(resolveTailcatBinary(config.tailcatPath));
+
+  // Turning the setting off interrupts the run, which stops tailcat and removes its address.
+  const follow = (enabled: boolean) =>
+    !enabled
+      ? SubscriptionRef.set(state, Option.none())
+      : !ManagedLimits.allowsRemoteClients(policy)
+        ? setStatus({ state: "disallowed" })
+        : listener.port.pipe(
+            Effect.flatMap((port) =>
+              runTailcatServe({
+                binary,
+                paths,
+                target: { host: "127.0.0.1", port },
+                setStatus,
+              }),
+            ),
+            Effect.catchTags({
+              TailcatListenerError: (error) =>
+                Effect.logWarning("tailcat listener did not start", { reason: error.reason }).pipe(
+                  Effect.andThen(setStatus({ state: "failed" })),
+                ),
+            }),
+            provide,
+          );
+
+  const enabled = Stream.unwrap(
+    Effect.gen(function* () {
+      const changes = yield* settings.subscribeChanges;
+      const current = yield* settings.getSettings.pipe(
+        Effect.map((value) => value.tailcatEnabled),
+        Effect.orElseSucceed(() => false),
+      );
+      return Stream.concat(
+        Stream.succeed(current),
+        Stream.map(changes, (value) => value.tailcatEnabled),
+      );
+    }),
+  );
+  yield* forkParked(
+    enabled.pipe(
+      Stream.changes,
+      Stream.switchMap((on) => Stream.fromEffect(follow(on))),
+      Stream.runDrain,
+      Effect.catchCause((cause) =>
+        Effect.logWarning("tailcat stopped following its setting", { cause }),
+      ),
+    ),
+  );
   return Tailcat.of({
     status: SubscriptionRef.get(state),
     changes: SubscriptionRef.changes(state),

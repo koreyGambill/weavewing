@@ -1,0 +1,142 @@
+import { AuthStandardClientScopes } from "@weave/contracts";
+import * as HostProcess from "@weave/shared/HostProcess";
+import { resolveCommandPath } from "@weave/shared/shell";
+import * as Console from "effect/Console";
+import * as Duration from "effect/Duration";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as References from "effect/References";
+import * as Schedule from "effect/Schedule";
+import { Command, Flag, GlobalFlag } from "effect/cli";
+import { FetchHttpClient } from "effect/http";
+
+import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import * as ServerConfig from "../config.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as ManagedLimits from "../policy/managedLimits.ts";
+import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
+import * as ServerSettings from "../serverSettings.ts";
+import {
+  readRunningTailcatAddress,
+  resolveTailcatBinary,
+  TAILCAT_INSTALL_HINT,
+} from "../tailcat/Tailcat.ts";
+import { DEFAULT_TAILSCALE_SERVE_PORT } from "@weave/tailscale";
+import { baseDirFlag, resolveCliAuthConfig } from "./config.ts";
+import { resolveHostCliCommand } from "./invocation.ts";
+import { discoverPairTarget, makePairServerConfig, printPairing } from "./pair.ts";
+
+// A running server sees the saved setting through its settings-file watcher, then starts tailcat.
+const START_TIMEOUT = Duration.seconds(60);
+const STOP_TIMEOUT = Duration.seconds(15);
+
+const saveTailcatSetting = Effect.fn("connect.saveTailcatSetting")(function* (
+  config: ServerConfig.ServerConfig["Service"],
+  enabled: boolean,
+) {
+  yield* Effect.gen(function* () {
+    const settings = yield* ServerSettings.ServerSettingsService;
+    yield* settings.updateSettings({ tailcatEnabled: enabled });
+  }).pipe(
+    Effect.provide(
+      ServerSettings.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            ServerSecretStore.layer,
+            SqlitePersistence.layerCliConfig,
+            ManagedPolicy.layer,
+          ),
+        ),
+        Layer.provide(ServerConfig.layer(config)),
+        Layer.provide(Layer.succeed(References.MinimumLogLevel, "Error")),
+      ),
+    ),
+  );
+});
+
+/** Waits for the running server to start or stop tailcat, as its address file shows. */
+const awaitTailcatRunning = (stateDir: string, running: boolean) =>
+  readRunningTailcatAddress(stateDir).pipe(
+    Effect.repeat({
+      schedule: Schedule.spaced("500 millis"),
+      until: (address) => Option.isSome(address) === running,
+    }),
+    Effect.timeoutOption(running ? START_TIMEOUT : STOP_TIMEOUT),
+    Effect.map(Option.flatten),
+  );
+
+const explainNotRunning = Effect.fn("connect.explainNotRunning")(function* () {
+  const binary = yield* resolveTailcatBinary(undefined);
+  const found = binary !== "tailcat" || (yield* resolveCommandPath(binary)) !== null;
+  yield* Console.log(
+    found
+      ? "Tailcat is on, but the server has not reported its address yet. Run `weavewing pair` in a moment, or `weavewing status` to check."
+      : `Tailcat is on, but this build has no tailcat and none is on PATH. ${TAILCAT_INSTALL_HINT}`,
+  );
+});
+
+export const connectCommand = Command.make("connect", {
+  baseDir: baseDirFlag,
+  off: Flag.Boolean("off").pipe(
+    Flag.withDescription("Turn tailcat off and keep it off."),
+    Flag.withDefault(false),
+  ),
+}).pipe(
+  Command.withShortDescription("Reach this machine from any network through tailcat."),
+  Command.withDescription(
+    "Turn on tailcat for this machine's Weavewing server and print a pairing link. Tailcat carries connections over Tailscale's relays, with no tailnet or account, so a desktop app on any network can reach this machine. Anyone holding the link's tailcat address can reach the server's port; a pairing code is still required. The choice is saved, so the server starts tailcat again after a restart.",
+  ),
+  Command.withExamples([
+    { command: "weavewing connect", description: "Turn tailcat on and print a pairing link." },
+    { command: "weavewing connect --off", description: "Turn tailcat off." },
+    { command: "weavewing status", description: "See whether tailcat is on and running." },
+  ]),
+  Command.withHandler(
+    Effect.fn("cli.connect")(function* (flags) {
+      const enabled = !flags.off;
+      if (enabled) {
+        const policy = yield* ManagedPolicy.ManagedPolicy.pipe(Effect.provide(ManagedPolicy.layer));
+        if (!ManagedLimits.allowsRemoteClients(policy)) {
+          return yield* ManagedLimits.refuseRemoteClients(policy, "so tailcat cannot be turned on");
+        }
+      }
+      const logLevel = Option.getOrElse(yield* GlobalFlag.LogLevel, () => "Warn" as const);
+      const target = yield* discoverPairTarget(Option.getOrUndefined(flags.baseDir)).pipe(
+        Effect.asSome,
+        Effect.catchTags({ NoRunningServerError: () => Effect.succeedNone }),
+      );
+      const config = Option.isSome(target)
+        ? yield* makePairServerConfig({ target: target.value, logLevel })
+        : yield* resolveCliAuthConfig(flags, Option.some(logLevel), { quietLogs: true });
+      yield* saveTailcatSetting(config, enabled);
+
+      if (Option.isNone(target)) {
+        const serve = (yield* resolveHostCliCommand("serve", [])).command;
+        return yield* Console.log(
+          enabled
+            ? `Tailcat is on. It starts with this machine's server: run \`${serve}\`, or \`weavewing up\` for the background service.`
+            : "Tailcat is off.",
+        );
+      }
+      const address = yield* awaitTailcatRunning(config.stateDir, enabled);
+      if (!enabled) {
+        return yield* Console.log(
+          Option.isNone(address)
+            ? "Tailcat is off."
+            : "Tailcat is off, but the server is still stopping it. Run `weavewing status` to check.",
+        );
+      }
+      if (Option.isNone(address)) return yield* explainNotRunning();
+      return yield* printPairing({
+        baseDir: flags.baseDir,
+        target: target.value,
+        scopes: AuthStandardClientScopes,
+        ttl: Option.none(),
+        label: Option.none(),
+        tailscale: false,
+        tailscaleServePort: DEFAULT_TAILSCALE_SERVE_PORT,
+      });
+    }, Effect.provide(FetchHttpClient.layer)),
+  ),
+);

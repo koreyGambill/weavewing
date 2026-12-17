@@ -1,12 +1,25 @@
+// @effect-diagnostics nodeBuiltinImport:off - the listener needs a Node HTTP server to hand connections to.
 import { describe, expect, it } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import type { ServerTailcatStatus } from "@weave/contracts";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as Layer from "effect/Layer";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
+import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
+import * as NodeHttp from "node:http";
+import { ServerSettings } from "@weave/contracts";
+import * as HostProcess from "@weave/shared/HostProcess";
+
+import * as ServerConfig from "../config.ts";
+import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
+import * as ServerSettingsService from "../serverSettings.ts";
+import * as TailcatListener from "./TailcatListener.ts";
 
 import { isProcessAlive } from "../serverRuntimeState.ts";
 import * as Tailcat from "./Tailcat.ts";
@@ -104,6 +117,121 @@ describe("runTailcatServe", () => {
 
       expect(yield* Queue.take(statuses)).toStrictEqual({ state: "starting" });
       expect(yield* Queue.take(statuses)).toStrictEqual({ state: "not-installed" });
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+});
+
+describe("Tailcat", () => {
+  const settingsWith = (tailcatEnabled: boolean) => ({
+    ...Schema.decodeSync(ServerSettings)({}),
+    tailcatEnabled,
+  });
+
+  // The saved setting starts off and then changes as `weavewing connect` or Settings would change it.
+  const layerTailcat = (input: {
+    readonly binary: string;
+    readonly changes: Queue.Queue<ServerSettings>;
+    readonly policy?: Parameters<typeof ManagedPolicy.layerTest>[0];
+    readonly stateDir: string;
+  }) =>
+    Tailcat.layer.pipe(
+      Layer.provide(
+        Layer.mock(ServerSettingsService.ServerSettingsService)({
+          getSettings: Effect.succeed(settingsWith(false)),
+          subscribeChanges: Effect.succeed(Stream.fromQueue(input.changes)),
+        }),
+      ),
+      Layer.provide(ManagedPolicy.layerTest(input.policy)),
+      Layer.provide(
+        Layer.effect(
+          TailcatListener.TailcatListener,
+          Effect.gen(function* () {
+            const listener = yield* TailcatListener.TailcatListener;
+            listener.attach(NodeHttp.createServer());
+            return listener;
+          }),
+        ).pipe(Layer.provide(TailcatListener.layer)),
+      ),
+      Layer.provide(
+        Layer.effect(
+          ServerConfig.ServerConfig,
+          Effect.map(ServerConfig.ServerConfig, (config) => ({
+            ...config,
+            stateDir: input.stateDir,
+          })),
+        ).pipe(Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "weave-tailcat-" }))),
+      ),
+      Layer.provide(
+        Layer.succeed(HostProcess.Environment, {
+          ...process.env,
+          WEAVE_TAILCAT_PATH: input.binary,
+        }),
+      ),
+    );
+
+  it.live("starts and stops tailcat as the saved setting changes, without a restart", () =>
+    Effect.gen(function* () {
+      const { fs, path, dir, binary } = yield* setUp();
+      const changes = yield* Queue.unbounded<ServerSettings>();
+      const stateDir = path.join(dir, "state");
+      // Built in the test's scope, so the service keeps following the setting until it ends.
+      const tailcat = Context.get(
+        yield* Layer.build(layerTailcat({ binary, changes, stateDir })),
+        Tailcat.Tailcat,
+      );
+      const statuses = yield* Queue.unbounded<Option.Option<string>>();
+      yield* tailcat.changes.pipe(
+        Stream.runForEach((status) =>
+          Queue.offer(
+            statuses,
+            Option.map(status, (value) => value.state),
+          ),
+        ),
+        Effect.forkScoped,
+      );
+      const next = (state: string | undefined) =>
+        Effect.gen(function* () {
+          while (true) {
+            const value = Option.getOrUndefined(yield* Queue.take(statuses));
+            if (value === state) return;
+          }
+        });
+
+      yield* next(undefined);
+      yield* Queue.offer(changes, settingsWith(true));
+      yield* next("running");
+      const addressPath = Tailcat.tailcatPaths(path, stateDir).addressPath;
+      expect(yield* fs.exists(addressPath)).toBe(true);
+
+      yield* Queue.offer(changes, settingsWith(false));
+      yield* next(undefined);
+      expect(yield* fs.exists(addressPath)).toBe(false);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.live("keeps tailcat off when the managed policy allows no remote clients", () =>
+    Effect.gen(function* () {
+      const { path, dir, binary } = yield* setUp();
+      const changes = yield* Queue.unbounded<ServerSettings>();
+      // Built in the test's scope, so the service keeps following the setting until it ends.
+      const tailcat = Context.get(
+        yield* Layer.build(
+          layerTailcat({
+            binary,
+            changes,
+            stateDir: path.join(dir, "state"),
+            policy: { organization: "Test", limits: { clients: ["desktop", "local-browser"] } },
+          }),
+        ),
+        Tailcat.Tailcat,
+      );
+      yield* Queue.offer(changes, settingsWith(true));
+      const status = yield* tailcat.changes.pipe(
+        Stream.filter(Option.isSome),
+        Stream.runHead,
+        Effect.flatMap(Effect.fromOption),
+      );
+      expect(status.value).toEqual({ state: "disallowed" });
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 });

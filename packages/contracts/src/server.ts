@@ -689,6 +689,8 @@ export const ServerTailcatState = Schema.Literals([
   "not-installed",
   // tailcat exited or printed no address; the server retries with backoff.
   "failed",
+  // The managed policy does not allow remote clients, so tailcat stays off.
+  "disallowed",
 ]);
 export type ServerTailcatState = typeof ServerTailcatState.Type;
 

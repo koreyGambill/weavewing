@@ -128,7 +128,7 @@ export function useReachModel(): ReachData {
       exposure !== undefined
         ? exposure.mode === "network-accessible" ||
           exposure.tailscaleServeEnabled ||
-          exposure.tailcatEnabled
+          serverConfig?.tailcat?.state === "running"
         : serverConfig === null || session === null
           ? null
           : serverConfig.tailcat?.state === "running" ||

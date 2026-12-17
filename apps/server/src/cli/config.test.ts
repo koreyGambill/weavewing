@@ -50,8 +50,6 @@ const minimalDesktopFlags = (baseDir: string) => ({
   tailscaleServeEnabled: Option.none<boolean>(),
   tailscaleServePort: Option.none<number>(),
   lan: Option.none<boolean>(),
-  tailcatEnabled: Option.none(),
-  tailcatPath: Option.none(),
 });
 
 const encodeDesktopBootstrap = Schema.encodeEffect(Schema.fromJsonString(DesktopBackendBootstrap));
@@ -291,8 +289,6 @@ it.layer(NodeServices.layer)("cli config resolution", (it) => {
         tailscaleServeEnabled: Option.none<boolean>(),
         tailscaleServePort: Option.none<number>(),
         lan: Option.none<boolean>(),
-        tailcatEnabled: Option.none(),
-        tailcatPath: Option.none(),
       };
       const layerConfig = ConfigProvider.layer(
         ConfigProvider.fromEnv({
@@ -340,8 +336,6 @@ it.layer(NodeServices.layer)("cli config resolution", (it) => {
         tailscaleServeEnabled: Option.none<boolean>(),
         tailscaleServePort: Option.none<number>(),
         lan: Option.none<boolean>(),
-        tailcatEnabled: Option.none(),
-        tailcatPath: Option.none(),
       };
       const layerConfig = ConfigProvider.layer(
         ConfigProvider.fromEnv({ env: { WEAVE_DEV_AUTH_TOKEN: secret } }),
@@ -398,8 +392,6 @@ it.layer(NodeServices.layer)("cli config resolution", (it) => {
           tailscaleServeEnabled: Option.none(),
           tailscaleServePort: Option.none(),
           lan: Option.none(),
-          tailcatEnabled: Option.none(),
-          tailcatPath: Option.none(),
         },
         Option.none(),
       ).pipe(
@@ -477,8 +469,6 @@ it.layer(NodeServices.layer)("cli config resolution", (it) => {
           tailscaleServeEnabled: Option.none(),
           tailscaleServePort: Option.none(),
           lan: Option.none(),
-          tailcatEnabled: Option.none(),
-          tailcatPath: Option.none(),
         },
         Option.some("Debug"),
       ).pipe(
@@ -629,8 +619,6 @@ it.layer(NodeServices.layer)("cli config resolution", (it) => {
           tailscaleServeEnabled: Option.none(),
           tailscaleServePort: Option.none(),
           lan: Option.none(),
-          tailcatEnabled: Option.none(),
-          tailcatPath: Option.none(),
         },
         Option.none(),
       ).pipe(
@@ -680,8 +668,6 @@ it.layer(NodeServices.layer)("cli config resolution", (it) => {
           tailscaleServeEnabled: Option.none(),
           tailscaleServePort: Option.none(),
           lan: Option.none(),
-          tailcatEnabled: Option.none(),
-          tailcatPath: Option.none(),
         },
         Option.none(),
       ).pipe(
@@ -723,8 +709,6 @@ it.layer(NodeServices.layer)("cli config resolution", (it) => {
           tailscaleServeEnabled: Option.none(),
           tailscaleServePort: Option.none(),
           lan: Option.none(),
-          tailcatEnabled: Option.none(),
-          tailcatPath: Option.none(),
         },
         Option.none(),
         {
@@ -788,8 +772,6 @@ it.layer(NodeServices.layer)("cli config resolution", (it) => {
           tailscaleServeEnabled: Option.none(),
           tailscaleServePort: Option.none(),
           lan: Option.none(),
-          tailcatEnabled: Option.none(),
-          tailcatPath: Option.none(),
         },
         Option.none(),
       ).pipe(
@@ -830,8 +812,6 @@ it.layer(NodeServices.layer)("cli config resolution", (it) => {
     tailscaleServeEnabled: Option.none<boolean>(),
     tailscaleServePort: Option.none<number>(),
     lan: Option.none<boolean>(),
-    tailcatEnabled: Option.none(),
-    tailcatPath: Option.none(),
   });
 
   it.effect("uses the automatic port selector only when no port is configured", () =>

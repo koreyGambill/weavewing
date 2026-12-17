@@ -1953,6 +1953,11 @@ export const ServerSettings = Schema.Struct({
   tailnetConnect: TailnetConnectSettings.pipe(
     Schema.withDecodingDefault(Effect.succeed(Schema.decodeSync(TailnetConnectSettings)({}))),
   ),
+  /**
+   * Runs tailcat so desktops paired with this server reach it from any network. The server applies
+   * a change at once; `weavewing connect` and the desktop's Settings write it.
+   */
+  tailcatEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   /** Beta: Claude and Codex predict the next prompt after completed turns. Codex follows a change at once; open Claude threads after they restart. */
   promptSuggestionsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   sidebarAutoSettleKeepPullRequests: Schema.Boolean.pipe(
@@ -2444,6 +2449,7 @@ export const ServerSettingsPatch = Schema.Struct({
   linkedEnvironmentsEnabled: Schema.optionalKey(Schema.Boolean),
   waitingCardsEnabled: Schema.optionalKey(Schema.Boolean),
   disabledGuideTopics: Schema.optionalKey(Schema.Array(Schema.String)),
+  tailcatEnabled: Schema.optionalKey(Schema.Boolean),
   tailnetConnect: Schema.optionalKey(
     Schema.Struct({
       enabled: Schema.optionalKey(Schema.Boolean),
@@ -2624,8 +2630,11 @@ export function requiredScopesForServerSettingsPatch(
   return [
     ...(changesSettings || !changesProviders ? [AuthSettingsWriteScope] : []),
     ...(changesProviders ? [AuthProvidersManageScope] : []),
-    // Tailnet pairing decides who may pair, so it needs the authority that creates pairing links.
-    ...(patch.tailnetConnect !== undefined ? [AuthAccessWriteScope] : []),
+    // Tailnet pairing decides who may pair, and tailcat who may reach the server, so both need the
+    // authority that creates pairing links.
+    ...(patch.tailnetConnect !== undefined || patch.tailcatEnabled !== undefined
+      ? [AuthAccessWriteScope]
+      : []),
   ];
 }
 

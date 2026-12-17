@@ -12,7 +12,9 @@ import * as Stream from "effect/Stream";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
+import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
+import { bundledTailcatPath } from "./tailcatBinary.ts";
 
 // tailcat prints its listener before it reaches the server, so this only waits for the process.
 const LISTENER_TIMEOUT = Duration.seconds(15);
@@ -142,4 +144,9 @@ export const make = Effect.fn("DesktopTailcatForwards.make")(function* (binary: 
   return DesktopTailcatForwards.of({ open, close });
 });
 
-export const layer = Layer.effect(DesktopTailcatForwards, make("tailcat"));
+export const layer = Layer.effect(
+  DesktopTailcatForwards,
+  Effect.flatMap(DesktopEnvironment.DesktopEnvironment, (environment) =>
+    make(bundledTailcatPath(environment) ?? "tailcat"),
+  ),
+);

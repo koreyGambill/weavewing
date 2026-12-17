@@ -86,18 +86,6 @@ const tailscaleServePortFlag = Flag.Int("tailscale-serve-port").pipe(
   Flag.withDescription("HTTPS port for Tailscale Serve when --tailscale-serve is enabled."),
   Flag.optional,
 );
-const tailcatFlag = Flag.Boolean("tailcat").pipe(
-  Flag.withDescription(
-    "Run `tailcat serve` so devices with no shared network can reach this server through Tailscale's relays (equivalent to WEAVE_TAILCAT). Needs tailcat installed.",
-  ),
-  Flag.optional,
-);
-const tailcatPathFlag = Flag.String("tailcat-path").pipe(
-  Flag.withDescription(
-    "The tailcat binary to run when --tailcat is on. Defaults to `tailcat` on PATH (equivalent to WEAVE_TAILCAT_PATH).",
-  ),
-  Flag.optional,
-);
 const lanFlag = Flag.Boolean("lan").pipe(
   Flag.withDescription(
     "Accept connections from your local network and tailnet, not only this machine (equivalent to WEAVE_LAN).",
@@ -183,15 +171,6 @@ const EnvServerConfig = Config.all({
     Config.map(Option.getOrUndefined),
   ),
   lan: Config.Boolean("WEAVE_LAN").pipe(Config.option, Config.map(Option.getOrUndefined)),
-  tailcatEnabled: Config.Boolean("WEAVE_TAILCAT").pipe(
-    Config.option,
-    Config.map(Option.getOrUndefined),
-  ),
-  tailcatPath: Config.String("WEAVE_TAILCAT_PATH").pipe(
-    Config.option,
-    Config.map(Option.filter((value) => value.trim().length > 0)),
-    Config.map(Option.getOrUndefined),
-  ),
 });
 
 const DevAuthTokenConfig = Config.Redacted("WEAVE_DEV_AUTH_TOKEN").pipe(
@@ -228,8 +207,6 @@ export interface CliServerFlags {
   readonly tailscaleServeEnabled: Option.Option<boolean>;
   readonly tailscaleServePort: Option.Option<number>;
   readonly lan: Option.Option<boolean>;
-  readonly tailcatEnabled: Option.Option<boolean>;
-  readonly tailcatPath: Option.Option<string>;
 }
 
 export interface CliAuthLocationFlags {
@@ -265,8 +242,6 @@ export const sharedServerCommandFlags = {
   tailscaleServeEnabled: tailscaleServeFlag,
   tailscaleServePort: tailscaleServePortFlag,
   lan: lanFlag,
-  tailcatEnabled: tailcatFlag,
-  tailcatPath: tailcatPathFlag,
 } as const;
 
 const resolveOptionPrecedence = <Value>(
@@ -315,8 +290,6 @@ export const resolveServerConfig = Effect.fn("config.resolveServerConfig")(funct
     tailscaleServeEnabled: flags.tailscaleServeEnabled ?? Option.none(),
     tailscaleServePort: flags.tailscaleServePort ?? Option.none(),
     lan: flags.lan ?? Option.none(),
-    tailcatEnabled: flags.tailcatEnabled ?? Option.none(),
-    tailcatPath: flags.tailcatPath ?? Option.none(),
   } satisfies CliServerFlags;
   const bootstrapFd = Option.getOrUndefined(normalizedFlags.bootstrapFd) ?? env.bootstrapFd;
   const bootstrapEnvelope =
@@ -450,20 +423,7 @@ export const resolveServerConfig = Effect.fn("config.resolveServerConfig")(funct
     ),
     () => 443,
   );
-  const tailcatEnabled = Option.getOrElse(
-    resolveOptionPrecedence(
-      normalizedFlags.tailcatEnabled,
-      Option.fromUndefinedOr(env.tailcatEnabled),
-      Option.fromUndefinedOr(bootstrap?.tailcatEnabled),
-    ),
-    () => false,
-  );
-  const tailcatPath = Option.getOrUndefined(
-    resolveOptionPrecedence(
-      normalizedFlags.tailcatPath.pipe(Option.filter((value) => value.trim().length > 0)),
-      Option.fromUndefinedOr(env.tailcatPath),
-    ),
-  );
+  const tailcatPath = bootstrap?.tailcatPath;
   const staticDir = devUrl ? undefined : yield* ServerConfig.resolveStaticDir();
   const explicitHost = resolveOptionPrecedence(
     normalizedFlags.host,
@@ -570,7 +530,6 @@ export const resolveServerConfig = Effect.fn("config.resolveServerConfig")(funct
     logWebSocketEvents,
     tailscaleServeEnabled,
     tailscaleServePort,
-    ...(tailcatEnabled ? { tailcatEnabled } : {}),
     ...(tailcatPath === undefined ? {} : { tailcatPath }),
   };
 
@@ -597,8 +556,6 @@ export const resolveCliAuthConfig = (
       tailscaleServeEnabled: Option.none(),
       tailscaleServePort: Option.none(),
       lan: Option.none(),
-      tailcatEnabled: Option.none(),
-      tailcatPath: Option.none(),
     },
     cliLogLevel,
   );
