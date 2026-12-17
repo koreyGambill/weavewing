@@ -1,6 +1,7 @@
 import {
   EnvironmentId,
   MessageId,
+  overrideNotificationId,
   ProviderInstanceId,
   ProviderThreadId,
   ThreadId,
@@ -370,6 +371,17 @@ it.effect(
       ]);
       expect((yield* record.activity({ threadId })).items).toHaveLength(4);
       expect((yield* record.activity({ threadId: otherId })).items).toHaveLength(3);
+      const sql = yield* SqlClient.SqlClient;
+      const queued = yield* sql<{ id: string; thread_id: string; body: string | null }>`
+        SELECT id, thread_id, body FROM notifications ORDER BY channel_sequence
+      `;
+      expect(queued).toEqual(
+        [own, applied, updated, ended].map((entry) => ({
+          id: overrideNotificationId(entry.threadId, entry.id, entry.revision),
+          thread_id: threadId,
+          body: null,
+        })),
+      );
 
       // A caller below the target's modes may not change it, as with any other write there.
       const limited = yield* mcpCaller(limitedId);

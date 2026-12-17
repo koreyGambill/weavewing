@@ -2100,3 +2100,51 @@ it.effect("keeps a Post-to-feeds grant to its feeds and hourly rate and marks it
     yield* service.postChannel({ name: "shared-work", title: "Owner again" }, owner);
   }).pipe(Effect.provide(testLayer)),
 );
+
+it.effect("keeps override alerts pending until explicitly acknowledged", () =>
+  Effect.gen(function* () {
+    const service = yield* Service.NotificationService;
+    const sql = yield* SqlClient.SqlClient;
+    const id = NotificationId.make("override-change:test");
+    const later = NotificationId.make("override-change:later");
+    const now = "2026-12-17T12:00:00.000Z";
+    const insert = (id: NotificationId) => sql`INSERT INTO notifications
+      (id, created_at, updated_at, severity, title, source_json, dedupe_key)
+      VALUES (${id}, ${now}, ${now}, 'warning', 'Agent changed an override',
+        '{"kind":"agent","threadId":"issuer"}', ${id})`;
+    yield* insert(id);
+    assert.strictEqual((yield* service.markAllRead()).count, 0);
+    yield* service.update({ ids: [id], action: { type: "read" } });
+    yield* service.update({ ids: [id], action: { type: "dismiss" } });
+
+    const events = yield* subscribe;
+    const pending = yield* Queue.take(events);
+    assert.strictEqual(pending.unreadCount, 1);
+    assert.strictEqual(pending.items[0]?.dismissedAt, null);
+    assert.deepStrictEqual((yield* service.pageChannelByName("Alerts", {})).posts, []);
+    const [alerts] = yield* service.listChannels();
+    assert.strictEqual(alerts?.pendingOverrideCount, 1);
+
+    yield* service.update({ ids: [id], action: { type: "acknowledge" } });
+    assert.strictEqual((yield* Queue.take(events)).unreadCount, 0);
+
+    yield* insert(later);
+    assert.deepStrictEqual(
+      (yield* Queue.take(yield* subscribe)).items.map((item) => item.id),
+      [later],
+    );
+    const page = yield* service.pageChannel({ channelId: alerts!.id, notificationId: later });
+    const [post] = page.posts;
+    assert.strictEqual(post?.alert?.requiresAcknowledgment, true);
+    yield* service.dispatchChannel(
+      {
+        type: "channel.post-action",
+        channelId: alerts!.id,
+        postId: post!.id,
+        action: { type: "acknowledge" },
+      },
+      { kind: "user", id: "owner" },
+    );
+    assert.strictEqual((yield* Queue.take(events)).unreadCount, 0);
+  }).pipe(Effect.provide(testLayer)),
+);

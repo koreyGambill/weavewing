@@ -1,5 +1,7 @@
 import {
   EnvironmentId,
+  overrideNotificationId,
+  type NotificationId,
   ThreadId,
   type ThreadRecordActivityPage,
   type ThreadRecordEntry,
@@ -16,8 +18,9 @@ const harness = vi.hoisted(() => ({
   canWrite: true,
   /** A refresh is pending, so the cached page has no settled success behind it. */
   refreshing: false,
-  preferencesLoaded: true,
-  seen: {} as Readonly<Record<string, number>>,
+  inboxLoaded: true,
+  acknowledged: new Set<NotificationId>(),
+  legacy: false,
   reads: [] as Array<unknown>,
   refreshes: [] as Array<unknown>,
   writes: [] as Array<{ name: string; input: unknown }>,
@@ -38,22 +41,18 @@ vi.mock("@effect/atom-react", async () => {
   const { AsyncResult } = await import("effect/reactivity");
   return {
     useAtomValue: (atom: unknown) =>
-      atom === "preferences"
-        ? harness.preferencesLoaded
-          ? AsyncResult.success({ overrideReceiptsSeenThrough: harness.seen })
+      atom === "inbox"
+        ? harness.inboxLoaded
+          ? AsyncResult.success({
+              items: harness.legacy
+                ? []
+                : (harness.page?.items.map(({ entry }) => {
+                    const id = overrideNotificationId(entry.threadId, entry.id, entry.revision);
+                    return { id, readAt: harness.acknowledged.has(id) ? entry.writtenAt : null };
+                  }) ?? []),
+            })
           : AsyncResult.initial()
         : harness.canWrite,
-    useAtomSet:
-      () =>
-      (update: {
-        transform: (current: { overrideReceiptsSeenThrough?: Record<string, number> }) => {
-          overrideReceiptsSeenThrough?: Readonly<Record<string, number>>;
-        };
-      }) => {
-        harness.seen =
-          update.transform({ overrideReceiptsSeenThrough: { ...harness.seen } })
-            .overrideReceiptsSeenThrough ?? {};
-      },
   };
 });
 vi.mock("../../../components/ui/AppText", () => ({
@@ -90,9 +89,11 @@ vi.mock("../../../components/ui/Sheet", () => ({
 vi.mock("../../../state/entities", () => ({
   useThreadShell: () => ({ title: "Planning" }),
 }));
-vi.mock("../../../state/preferences", () => ({
-  mobilePreferencesAtom: "preferences",
-  updateMobilePreferencesAtom: "update-preferences",
+vi.mock("../../../state/server", () => ({
+  serverEnvironment: {
+    notificationsLive: () => "inbox",
+    updateNotifications: { permissionAtom: () => null, name: "acknowledge" },
+  },
 }));
 vi.mock("../../../state/session", () => ({ useEnvironmentScope: () => harness.canRead }));
 vi.mock("../../../state/thread-record", () => ({
@@ -118,10 +119,11 @@ vi.mock("../../../state/query", () => ({
 vi.mock("../../../state/use-atom-command", () => ({
   useAtomCommand:
     (command: { name: string }) =>
-    async ({ input }: { input: unknown }) => {
+    async ({ input }: { input: { ids?: NotificationId[] } }) => {
       harness.writes.push({ name: command.name, input });
       if (harness.refuseUndo)
         return { _tag: "Failure", cause: Cause.fail(new Error("Stale revision")) };
+      input.ids?.forEach((id) => harness.acknowledged.add(id));
       return { _tag: "Success" };
     },
 }));
@@ -147,13 +149,19 @@ const applied = (fields: Partial<ThreadRecordEntry> = {}): ThreadRecordEntry => 
   ...fields,
 });
 
-async function render() {
+async function render(history = false) {
   const container = document.createElement("div");
   const root = createRoot(container);
   const draw = () =>
     act(async () => {
       // The mocked permission hook has no subscription. Re-render the open sheet too.
-      root.render(<ThreadOverrideReceipts threadRef={{ ...threadRef }} />);
+      root.render(
+        history ? (
+          <OverrideActivityHistory threadRef={{ ...threadRef }} />
+        ) : (
+          <ThreadOverrideReceipts threadRef={{ ...threadRef }} />
+        ),
+      );
     });
   await draw();
   return { container, rerender: draw, unmount: () => act(async () => root.unmount()) };
@@ -170,8 +178,9 @@ afterEach(() => {
   harness.refuseUndo = false;
   harness.canWrite = true;
   harness.refreshing = false;
-  harness.preferencesLoaded = true;
-  harness.seen = {};
+  harness.inboxLoaded = true;
+  harness.acknowledged.clear();
+  harness.legacy = false;
   harness.reads = [];
   harness.refreshes = [];
   harness.writes = [];
@@ -212,7 +221,7 @@ describe("ThreadOverrideReceipts", () => {
       overrideChange: { action: "ended", reason: "Staging is back" },
     });
     harness.page = { items: [{ sequence: 5, entry: ended, current: ended }], next: null };
-    const view = await render();
+    const view = await render(true);
     expect(view.container.textContent).toContain("Agent deleted override");
     expect(view.container.textContent).toContain("the agent in Planning");
     expect(view.container.textContent).toContain("Project weavewing");
@@ -236,7 +245,7 @@ describe("ThreadOverrideReceipts", () => {
       overrideChange: { action: "applied", reason: "Priority release run needs the runners" },
     });
     harness.page = { items: [{ sequence: 9, entry: everywhere, current: everywhere }], next: null };
-    const view = await render();
+    const view = await render(true);
     const text = view.container.textContent ?? "";
     expect(text).toContain("All projects in this environment");
     expect(text).toContain("the agent in Planning");
@@ -272,18 +281,26 @@ describe("ThreadOverrideReceipts", () => {
     await view.unmount();
   });
 
-  it("dismisses through the newest change and renders nothing without changes", async () => {
+  it("acknowledges one revision and keeps a later change pending", async () => {
     const entry = applied();
     harness.page = { items: [{ sequence: 7, entry, current: entry }], next: null };
     const view = await render();
-    await act(async () => button(view.container, "Dismiss override changes")?.click());
-    expect(harness.seen).toEqual({ "env:chat": 7 });
+    await act(async () => button(view.container, "Acknowledge")?.click());
+    expect(harness.writes).toEqual([
+      {
+        name: "acknowledge",
+        input: {
+          ids: [overrideNotificationId(entry.threadId, entry.id, 1)],
+          action: { type: "acknowledge" },
+        },
+      },
+    ]);
     await view.rerender();
     expect(view.container.textContent).toBe("");
-    harness.page = { items: [], next: null };
-    harness.seen = {};
+    const later = { ...entry, revision: 2 };
+    harness.page = { items: [{ sequence: 8, entry: later, current: later }], next: null };
     await view.rerender();
-    expect(view.container.textContent).toBe("");
+    expect(view.container.textContent).toContain("Agent applied override");
     await view.unmount();
   });
 
@@ -295,39 +312,35 @@ describe("ThreadOverrideReceipts", () => {
     await view.unmount();
   });
 
-  it("keeps a dismissal saved on the device after the app restarts, and History still lists it", async () => {
+  it("keeps pre-upgrade changes in History only", async () => {
     const entry = applied();
     harness.page = { items: [{ sequence: 7, entry, current: entry }], next: null };
-    harness.seen = { "env:chat": 7, "other-env:chat": 3 };
-    const restarted = await render();
-    expect(restarted.container.textContent).toBe("");
-    await restarted.unmount();
-
-    harness.seen = { "other-env:chat": 9 };
-    const elsewhere = await render();
-    expect(elsewhere.container.textContent).toContain("Agent applied override");
-    await act(async () => button(elsewhere.container, "Dismiss override changes")?.click());
-    expect(harness.seen).toEqual({ "other-env:chat": 9, "env:chat": 7 });
-    await elsewhere.unmount();
+    harness.legacy = true;
+    const composer = await render();
+    expect(composer.container.textContent).toBe("");
+    await composer.unmount();
+    const history = await render(true);
+    expect(history.container.textContent).toContain("Agent applied override");
+    await history.unmount();
   });
 
-  it("shows nothing until saved dismissals load", async () => {
+  it("shows nothing until the inbox loads", async () => {
     const entry = applied();
     harness.page = { items: [{ sequence: 7, entry, current: entry }], next: null };
-    harness.preferencesLoaded = false;
+    harness.inboxLoaded = false;
     const view = await render();
     expect(view.container.textContent).toBe("");
     await view.unmount();
   });
 
-  it("opens History from the block, listing a change the user then dismissed", async () => {
+  it("opens History from the block, listing a change the user then acknowledged", async () => {
     const entry = applied();
     harness.page = { items: [{ sequence: 7, entry, current: entry }], next: null };
     const view = await render();
     await act(async () => button(view.container, "Override change history")?.click());
     const sheet = view.container.querySelector('[aria-label="Override changes"]');
     expect(sheet?.textContent).toContain("Agent applied override");
-    await act(async () => button(view.container, "Dismiss override changes")?.click());
+    await act(async () => button(view.container, "Acknowledge")?.click());
     await view.rerender();
     expect(view.container.querySelector('[aria-label="Override changes by agents"]')).toBeNull();
     expect(view.container.querySelector('[aria-label="Override changes"]')?.textContent).toContain(
@@ -394,8 +407,11 @@ describe("ThreadOverrideReceipts", () => {
       next: null,
     };
     const worker = await render();
-    expect(worker.container.textContent).toContain("By the agent in Release lead · This thread");
+    expect(worker.container.textContent).toBe("");
     await worker.unmount();
+    const history = await render(true);
+    expect(history.container.textContent).toContain("By the agent in Release lead · This thread");
+    await history.unmount();
   });
 
   it("names the acting and holding threads in another project after the lead ends it", async () => {
@@ -422,7 +438,7 @@ describe("ThreadOverrideReceipts", () => {
       ],
       next: null,
     };
-    const view = await render();
+    const view = await render(true);
     expect(view.container.textContent).toContain(
       "By the agent in Release lead · on Fix login · All projects in this environment",
     );
@@ -540,27 +556,21 @@ describe("ThreadOverrideReceipts", () => {
     await view.unmount();
   });
 
-  it("counts the changes past the first three, and offers none when older ones were dismissed", async () => {
-    const changes = (sequences: ReadonlyArray<number>) =>
-      sequences.map((sequence) => {
+  it("renders each pending change on the activity page", async () => {
+    harness.page = {
+      items: [9, 8, 7, 6, 5].map((sequence) => {
         const entry = applied({ id: `00000000-0000-4000-8000-00000000000${sequence}` });
         return { sequence, entry, current: entry };
-      });
-    harness.page = { items: changes([9, 8, 7, 6, 5]), next: null };
-    const all = await render();
-    expect(button(all.container, "2 more in History")).toBeDefined();
-    await all.unmount();
-
-    harness.page = { items: changes([9, 8, 7]), next: 7 };
-    harness.seen = { "env:chat": 6 };
-    const dismissedOlder = await render();
-    expect(dismissedOlder.container.textContent).toContain("3 changes by agents");
-    expect(dismissedOlder.container.textContent).not.toContain("in History");
-    await dismissedOlder.unmount();
-
-    harness.seen = { "env:chat": 4 };
-    const olderUnseen = await render();
-    expect(button(olderUnseen.container, "More in History")).toBeDefined();
-    await olderUnseen.unmount();
+      }),
+      next: null,
+    };
+    const view = await render();
+    expect(view.container.textContent).toContain("5 changes by agents");
+    expect(
+      [...view.container.querySelectorAll("button")].filter(
+        (item) => item.textContent === "Acknowledge",
+      ),
+    ).toHaveLength(5);
+    await view.unmount();
   });
 });

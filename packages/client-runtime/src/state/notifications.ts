@@ -1,4 +1,9 @@
-import type { Notification, NotificationSeverity, NotificationStreamEvent } from "@weave/contracts";
+import {
+  OVERRIDE_NOTIFICATION_PREFIX,
+  type Notification,
+  type NotificationSeverity,
+  type NotificationStreamEvent,
+} from "@weave/contracts";
 
 /** One environment's inbox, folded from `notifications.subscribe`. */
 export interface NotificationInbox {
@@ -37,9 +42,16 @@ export function applyNotificationEvent(
   };
   if (event.type === "snapshot") return { ...counts, items: event.items };
   const changed = new Set(event.items.map((item) => item.id));
-  const items = [...event.items, ...inbox.items.filter((item) => !changed.has(item.id))]
-    .sort(newestFirst)
-    .slice(0, MAX_ITEMS);
+  const pendingOverride = (item: Notification) =>
+    item.readAt === null && item.id.startsWith(OVERRIDE_NOTIFICATION_PREFIX);
+  const merged = [...event.items, ...inbox.items.filter((item) => !changed.has(item.id))];
+  const items = [
+    ...merged.filter(pendingOverride),
+    ...merged
+      .filter((item) => !pendingOverride(item))
+      .sort(newestFirst)
+      .slice(0, MAX_ITEMS),
+  ].sort(newestFirst);
   return { ...counts, items };
 }
 

@@ -1,6 +1,7 @@
 import {
   noteThreadRecordWrite,
   overrideActivityRefreshWindowMs,
+  pendingOverrideSignal,
   threadRecordWrites,
 } from "@weave/client-runtime/override-activity";
 import {
@@ -9,10 +10,12 @@ import {
 } from "@weave/client-runtime/state/runtime";
 import { WS_METHODS, type EnvironmentId } from "@weave/contracts";
 import * as Effect from "effect/Effect";
-import type { AtomRegistry } from "effect/reactivity";
+import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
 
 import { connectionAtomRuntime } from "../connection/runtime";
 import { threadOrEnvironmentRunSignal } from "./thread-run-signal";
+
+import { serverEnvironment } from "./server";
 
 // Read while Instructions is open and refreshed after each change, not on a timer.
 export const threadRecordRead = createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime, {
@@ -62,7 +65,12 @@ export const threadRecordActivity = createEnvironmentRpcQueryAtomFamily(connecti
   idleTtlMs: 0,
   refreshTrigger: ({ environmentId, input }) =>
     input.before === undefined
-      ? threadOrEnvironmentRunSignal(environmentId, input.threadId)
+      ? Atom.make((get) => {
+          const runSignal = get(threadOrEnvironmentRunSignal(environmentId, input.threadId));
+          const inbox = get(serverEnvironment.notificationsLive({ environmentId, input: {} }));
+          const items = AsyncResult.getOrElse(inbox, () => null)?.items ?? [];
+          return JSON.stringify([runSignal, pendingOverrideSignal(items, input.threadId)]);
+        })
       : threadRecordWrites(environmentId),
   refreshTriggerWindowMs: overrideActivityRefreshWindowMs,
 });
