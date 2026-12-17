@@ -18,6 +18,7 @@ import { page, userEvent } from "vite-plus/test/browser";
 import { render } from "../../../test/render";
 import { QuickLookStack } from "../../../test/quickLookOutlet";
 import { ComposerContextRing } from "./ComposerContextRing";
+import { useThreadContextSidebarStore } from "../../threadContextSidebarStore";
 
 const legacy = vi.hoisted(() => ({ reject: false }));
 const mocks = vi.hoisted(() => ({
@@ -54,6 +55,15 @@ vi.mock(import("../../state/use-atom-command"), async () => {
       (command.label === serverEnvironment.previewCompactionReplacement.label
         ? mocks.preview
         : mocks.persistThread) as never,
+  };
+});
+const tools = vi.hoisted(() => ({ available: false }));
+vi.mock(import("./ComposerToolsControl"), async (original) => {
+  const actual = await original();
+  return {
+    ...actual,
+    useThreadToolsSource: (() => (tools.available ? {} : null)) as never,
+    ThreadToolsPanel: () => <p>Tools panel</p>,
   };
 });
 vi.mock(import("../../hooks/useSettings"), async (original) => ({
@@ -280,4 +290,47 @@ it("guards the connection setting separately from Compact and resets only the ov
   await userEvent.click(resetThread);
   await expect.element(page.getByText(/check the server version/)).toBeVisible();
   expect(onCompact).not.toHaveBeenCalled();
+});
+
+it("leaves for the thread brief by closing the quick look, and offers no panel for Tools", async () => {
+  tools.available = true;
+  await using _restoreTools = { [Symbol.asyncDispose]: async () => void (tools.available = false) };
+  const threadRef = {
+    environmentId: EnvironmentId.make("local"),
+    threadId: ThreadId.make("brief-thread"),
+  };
+  using show = vi
+    .spyOn(useThreadContextSidebarStore.getState(), "show")
+    .mockImplementation(() => {});
+  await using _screen = await render(
+    <QuickLookStack threadRef={threadRef}>
+      <ComposerContextRing
+        threadRef={threadRef}
+        usage={null}
+        cost={null}
+        providerInstanceId={null}
+        settings={DEFAULT_UNIFIED_SETTINGS}
+        compactDisabledReason={null}
+        onCompact={vi.fn()}
+      />
+    </QuickLookStack>,
+  );
+  const ring = page.getByRole("button", { name: "Context: no usage reported yet" });
+  const quickLook = page.getByRole("region", { name: "Context inspector" });
+  await userEvent.click(ring);
+  await expect.element(quickLook.getByRole("button", { name: "Open in panel" })).toBeVisible();
+
+  await userEvent.click(page.getByRole("tab", { name: "Tools" }));
+  await expect.element(page.getByText("Tools panel")).toBeVisible();
+  await expect
+    .element(quickLook.getByRole("button", { name: "Open in panel" }))
+    .not.toBeInTheDocument();
+
+  await userEvent.click(page.getByRole("tab", { name: "Handoff" }));
+  await userEvent.click(page.getByRole("button", { name: "Open thread brief" }));
+  expect(show).toHaveBeenCalledExactlyOnceWith("details", {
+    thread: threadRef,
+    section: "details:brief",
+  });
+  await expect.element(quickLook).not.toBeInTheDocument();
 });
