@@ -115,7 +115,7 @@ function DecisionSource(props: { readonly decision: Decision }) {
   return <>{questionId === undefined ? "Your answer" : `Your answer to ${questionId}`}</>;
 }
 
-function Field(props: { readonly label: string; readonly children: ReactNode }) {
+export function Field(props: { readonly label: string; readonly children: ReactNode }) {
   return (
     <View className="flex-row items-center gap-2">
       <Text className="w-20 font-sans text-xs text-foreground-muted">{props.label}</Text>
@@ -129,7 +129,7 @@ function FieldValue(props: { readonly children: ReactNode }) {
 }
 
 /** A field whose value opens a menu of its choices. */
-function FieldMenu(props: {
+export function FieldMenu(props: {
   readonly label: string;
   readonly value: string;
   readonly disabled: boolean;

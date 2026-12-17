@@ -8,6 +8,8 @@ import {
   type EnvironmentId,
   ProjectId,
   ThreadId,
+  type ThreadRecordAppliedEntry,
+  ThreadRecordError,
 } from "@weave/contracts";
 import { StrictMode, useState } from "react";
 import { expect, it, vi } from "vite-plus/test";
@@ -136,6 +138,16 @@ vi.mock(import("../ThreadToolViews"), () => ({
 vi.mock(import("../reviews/ThreadBriefEditor"), () => ({
   ThreadBriefEditor: (() => <textarea aria-label="Thread brief" />) as never,
 }));
+vi.mock(import("../threadRecord/threadRecordState"), async (original) => {
+  const { Atom } = await import("effect/reactivity");
+  return {
+    ...(await original()),
+    threadRecordAdd: {
+      label: "add",
+      permissionAtom: () => Atom.make(server.canWrite),
+    } as never,
+  };
+});
 vi.mock(import("./decisionState"), async () => {
   const { Atom } = await import("effect/reactivity");
   const command = (label: string) => ({
@@ -149,7 +161,6 @@ vi.mock(import("./decisionState"), async () => {
     decisionsDiscard: command("discard") as never,
     decisionsWithdraw: command("withdraw") as never,
     decisionsRestore: command("restore") as never,
-    decisionsAuthor: command("author") as never,
     decisionsRescope: command("rescope") as never,
     decisionsOverview: (() => ({ kind: "overview" })) as never,
     decisionsHistory: (({ input }: { input: { before?: number } }) => ({
@@ -1099,16 +1110,43 @@ it("keeps History's Review in its own tile when another tile shows the same thre
 
 const inForceRow = (name: string) => page.getByRole("listitem", { name });
 
-it("adds the user's own override for this thread, ending a week out unless they pick another end", async () => {
+const added = (fields: Partial<ThreadRecordAppliedEntry> = {}): ThreadRecordAppliedEntry => ({
+  kind: "decision",
+  label: "Use pnpm for scripts.",
+  text: "Use pnpm for scripts.",
+  appliesTo: "Scripts",
+  until: "2026-12-30T00:00:00.000Z",
+  id: "00000000-0000-4000-8000-000000000025",
+  threadId,
+  revision: 1,
+  position: 1,
+  author: "user",
+  writtenAt: "2026-12-16T00:00:00.000Z",
+  state: "active",
+  ...fields,
+});
+
+async function fillOverride(text: string) {
+  await page.getByRole("button", { name: "Add override" }).click();
+  const form = page.getByRole("region", { name: "Add override" });
+  await form.getByRole("textbox", { name: "Override" }).fill(text);
+  await form.getByRole("textbox", { name: "Covers" }).fill("Scripts");
+  return form;
+}
+
+async function widenToProject(form: ReturnType<typeof page.getByRole>) {
+  await form.getByRole("combobox", { name: "Applies to" }).click();
+  await page.getByRole("option", { name: /^Project Checkout service/ }).click();
+  await form.getByRole("button", { name: "Widen to Project Checkout service" }).click();
+}
+
+it("adds the user's own override to the thread record, ending a week out unless they pick another end", async () => {
   setup(fullOverview());
-  const added = decision({ id: "D-25", text: "Use pnpm for scripts." });
-  server.results = { author: added };
+  server.results = { add: added() };
   using toasts = vi.spyOn(toastManager, "add").mockImplementation(() => "toast");
   await using _screen = await render(view());
 
-  await page.getByRole("button", { name: "Add override" }).click();
-  const form = page.getByRole("region", { name: "Add override" });
-  await form.getByRole("textbox", { name: "Override" }).fill("Use pnpm for scripts.");
+  const form = await fillOverride("Use pnpm for scripts.");
   const until = form.getByRole("combobox", { name: "Until" });
   await expect.element(until).toHaveTextContent("For a week");
   await until.click();
@@ -1117,34 +1155,40 @@ it("adds the user's own override for this thread, ending a week out unless they 
     .element(page.getByRole("option", { name: "Until replaced" }))
     .not.toBeInTheDocument();
   await userEvent.keyboard("{Escape}");
+  await expect
+    .element(form.getByRole("checkbox", { name: "Send to affected threads immediately" }))
+    .not.toBeChecked();
   await form.getByRole("button", { name: "Add override" }).click();
 
   expect(server.sent).toEqual([
     {
-      command: "author",
+      command: "add",
       input: {
         threadId,
-        text: "Use pnpm for scripts.",
-        scope: { kind: "thread" },
-        expiry: { kind: "date", at: expect.any(String) },
+        id: expect.any(String),
+        entry: {
+          kind: "decision",
+          label: "Use pnpm for scripts.",
+          text: "Use pnpm for scripts.",
+          appliesTo: "Scripts",
+          until: expect.any(String),
+        },
       },
     },
   ]);
   await expect.element(form).not.toBeInTheDocument();
   expect(toasts).toHaveBeenLastCalledWith(
-    expect.objectContaining({ type: "success", title: "D-25 added" }),
+    expect.objectContaining({ type: "success", title: "Added Use pnpm for scripts." }),
   );
   expect(server.refreshes).toBe(1);
 });
 
 it("asks before adding an override beyond this thread, and sends the reach the user accepted", async () => {
   setup(fullOverview());
-  server.results = { author: decision({ id: "D-25", text: "Use pnpm.", scope: project }) };
+  server.results = { add: added({ scope: project }) };
   await using _screen = await render(view());
 
-  await page.getByRole("button", { name: "Add override" }).click();
-  const form = page.getByRole("region", { name: "Add override" });
-  await form.getByRole("textbox", { name: "Override" }).fill("Use pnpm.");
+  const form = await fillOverride("Use pnpm.");
   await form.getByRole("combobox", { name: "Applies to" }).click();
   await page.getByRole("option", { name: /^Project Checkout service/ }).click();
 
@@ -1164,31 +1208,22 @@ it("asks before adding an override beyond this thread, and sends the reach the u
 
   expect(server.sent).toEqual([
     {
-      command: "author",
-      input: {
-        threadId,
-        text: "Use pnpm.",
-        scope: project,
-        expiry: { kind: "date", at: expect.any(String) },
-        widening: { threadCount: 7 },
-      },
+      command: "add",
+      input: expect.objectContaining({ scope: project, widening: { threadCount: 7 } }),
     },
   ]);
+  await expect.element(form).not.toBeInTheDocument();
 });
 
 it("asks again when a widened scope's reach changes before Add, and sends the count accepted", async () => {
   setup(fullOverview());
-  server.results = { author: decision({ id: "D-25", text: "Use pnpm.", scope: project }) };
+  server.results = { add: added({ scope: project }) };
   await using _screen = await render(view());
 
-  await page.getByRole("button", { name: "Add override" }).click();
-  const form = page.getByRole("region", { name: "Add override" });
-  await form.getByRole("textbox", { name: "Override" }).fill("Use pnpm.");
-  await form.getByRole("combobox", { name: "Applies to" }).click();
-  await page.getByRole("option", { name: /^Project Checkout service/ }).click();
-  await form.getByRole("button", { name: "Widen to Project Checkout service" }).click();
+  const form = await fillOverride("Use pnpm.");
+  await widenToProject(form);
 
-  // A new thread joins the project before the user adds the decision.
+  // A new thread joins the project before the user adds the override.
   const grown = fullOverview().scopes.map((option) =>
     option.scope.kind === "project" ? { ...option, threadCount: 8 } : option,
   );
@@ -1202,35 +1237,133 @@ it("asks again when a widened scope's reach changes before Add, and sends the co
 
   expect(server.sent).toEqual([
     {
-      command: "author",
-      input: {
-        threadId,
-        text: "Use pnpm.",
-        scope: project,
-        expiry: { kind: "date", at: expect.any(String) },
-        widening: { threadCount: 8 },
-      },
+      command: "add",
+      input: expect.objectContaining({ scope: project, widening: { threadCount: 8 } }),
     },
   ]);
 });
 
 it("asks for the reach again when the server says it changed", async () => {
   setup(fullOverview());
-  server.failure = new DecisionError({ code: "widen" });
+  server.failure = new ThreadRecordError({ code: "widen" });
   await using _screen = await render(view());
 
-  await page.getByRole("button", { name: "Add override" }).click();
-  const form = page.getByRole("region", { name: "Add override" });
-  await form.getByRole("textbox", { name: "Override" }).fill("Use pnpm.");
-  await form.getByRole("combobox", { name: "Applies to" }).click();
-  await page.getByRole("option", { name: /^Project Checkout service/ }).click();
-  await form.getByRole("button", { name: "Widen to Project Checkout service" }).click();
+  const form = await fillOverride("Use pnpm.");
+  await widenToProject(form);
   await form.getByRole("button", { name: "Add override" }).click();
 
   await expect
     .element(form.getByRole("button", { name: "Widen to Project Checkout service" }))
     .toBeVisible();
   await expect.element(form.getByRole("button", { name: "Add override" })).toBeDisabled();
+});
+
+it("sends an override at once on request and shows each running thread's outcome until Done", async () => {
+  setup(fullOverview());
+  server.results = {
+    add: added({
+      immediateDelivery: {
+        threads: [
+          { threadId, outcome: "steered" },
+          { threadId: archivedThread, outcome: "failed" },
+        ],
+      },
+    }),
+  };
+  using toasts = vi.spyOn(toastManager, "add").mockImplementation(() => "toast");
+  await using _screen = await render(view());
+
+  const form = await fillOverride("Use pnpm.");
+  await expect
+    .element(form.getByText("They keep working and are not interrupted.", { exact: false }))
+    .toBeVisible();
+  await form.getByRole("checkbox", { name: "Send to affected threads immediately" }).click();
+  await form.getByRole("button", { name: "Add override" }).click();
+
+  expect(server.sent).toEqual([
+    { command: "add", input: expect.objectContaining({ sendImmediately: true }) },
+  ]);
+  const report = page.getByRole("region", { name: "Override added" });
+  await expect
+    .element(
+      report.getByText("Sent to 1 of 2 running agents without stopping them.", { exact: false }),
+    )
+    .toBeVisible();
+  const outcomes = report.getByRole("list", { name: "Immediate send by thread" });
+  await expect
+    .element(outcomes.getByText("Sent into its running turn. The agent keeps working."))
+    .toBeVisible();
+  await expect
+    .element(outcomes.getByText("Sending failed. It gets this on its next turn."))
+    .toBeVisible();
+  expect(toasts).not.toHaveBeenCalled();
+  expect(server.refreshes).toBe(1);
+
+  await report.getByRole("button", { name: "Done" }).click();
+  await expect.element(report).not.toBeInTheDocument();
+});
+
+it("says plainly when no agent was running to send to", async () => {
+  setup(fullOverview());
+  server.results = { add: added({ immediateDelivery: { threads: [] } }) };
+  await using _screen = await render(view());
+
+  const form = await fillOverride("Use pnpm.");
+  await form.getByRole("checkbox", { name: "Send to affected threads immediately" }).click();
+  await form.getByRole("button", { name: "Add override" }).click();
+
+  await expect
+    .element(
+      page
+        .getByRole("region", { name: "Override added" })
+        .getByText(
+          "No agent it reaches was running, so nothing was sent now. Threads get it on their next turn.",
+        ),
+    )
+    .toBeVisible();
+});
+
+it("warns when a server that predates scoped adds saved a wider override for this thread only", async () => {
+  setup(fullOverview());
+  server.results = { add: added() };
+  await using _screen = await render(view());
+
+  const form = await fillOverride("Use pnpm.");
+  await widenToProject(form);
+  await form.getByRole("checkbox", { name: "Send to affected threads immediately" }).click();
+  await form.getByRole("button", { name: "Add override" }).click();
+
+  const report = page.getByRole("region", { name: "Override added" });
+  await expect
+    .element(report.getByText("This server saved it for this thread only", { exact: false }))
+    .toBeVisible();
+  await expect
+    .element(report.getByText("This server can’t send overrides immediately", { exact: false }))
+    .toBeVisible();
+  expect(server.sent).toHaveLength(1);
+});
+
+it("retries an add whose reply was lost with the same entry id, so it is never added twice", async () => {
+  setup(fullOverview());
+  server.failure = "socket closed";
+  await using _screen = await render(view());
+
+  const form = await fillOverride("Use pnpm.");
+  await form.getByRole("button", { name: "Add override" }).click();
+  await expect
+    .element(form.getByRole("alert"))
+    .toHaveTextContent(
+      "The connection failed before the server answered, so the override may already be added. Trying again won’t add it twice.",
+    );
+
+  server.failure = null;
+  server.results = { add: added() };
+  await form.getByRole("button", { name: "Add override" }).click();
+
+  expect(server.sent).toHaveLength(2);
+  const [first, second] = server.sent as Array<{ input: { id: string } }>;
+  expect(second!.input.id).toBe(first!.input.id);
+  await expect.element(form).not.toBeInTheDocument();
 });
 
 it("keeps History open when the user picks it before a requested card loads", async () => {
@@ -1273,20 +1406,15 @@ it("still says a moved decision was withdrawn", async () => {
 
 it("keeps the Add form open and says why the server refused it", async () => {
   setup(fullOverview());
-  server.failure =
-    "That scope reaches a different number of threads than you confirmed. Review its reach and confirm again.";
+  server.failure = new ThreadRecordError({ code: "invalid" });
   await using _screen = await render(view());
 
-  await page.getByRole("button", { name: "Add override" }).click();
-  const form = page.getByRole("region", { name: "Add override" });
-  await form.getByRole("textbox", { name: "Override" }).fill("Use pnpm.");
+  const form = await fillOverride("Use pnpm.");
   await form.getByRole("button", { name: "Add override" }).click();
 
   await expect
     .element(form.getByRole("alert"))
-    .toHaveTextContent(
-      "That scope reaches a different number of threads than you confirmed. Review its reach and confirm again.",
-    );
+    .toHaveTextContent(new ThreadRecordError({ code: "invalid" }).message);
   await expect.element(form.getByRole("textbox", { name: "Override" })).toHaveValue("Use pnpm.");
 });
 

@@ -73,12 +73,6 @@ export const decisionsRestore = createEnvironmentRpcCommand(connectionAtomRuntim
   onSuccess: changed,
 });
 
-export const decisionsAuthor = createEnvironmentRpcCommand(connectionAtomRuntime, {
-  label: "Add decision",
-  tag: WS_METHODS.decisionsAuthor,
-  onSuccess: changed,
-});
-
 export const decisionsRescope = createEnvironmentRpcCommand(connectionAtomRuntime, {
   label: "Change decision scope",
   tag: WS_METHODS.decisionsRescope,

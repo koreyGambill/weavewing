@@ -23,12 +23,14 @@ import { useThreadShell } from "../../../state/entities";
 import { useEnvironmentQuery, type EnvironmentQueryView } from "../../../state/query";
 import { useEnvironmentScope } from "../../../state/session";
 import {
+  threadRecordAdd,
   threadRecordRead,
   threadRecordRetire,
   threadRecordRevise,
 } from "../../../state/thread-record";
 import { useAtomCommand } from "../../../state/use-atom-command";
 import { AwaitingDecisionCard, SettledDecisionRow } from "../decisions/DecisionCard";
+import { AddOverrideCard } from "./AddOverrideCard";
 import { OverrideActivityHistory } from "./OverrideReceipts";
 
 const COMMAND_OPTIONS = { reportFailure: false } as const;
@@ -49,6 +51,8 @@ export function ThreadInstructions(props: { readonly threadRef: ScopedThreadRef 
   const { environmentId, threadId } = props.threadRef;
   const canRead = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
   const [showHistory, setShowHistory] = useState(false);
+  const [adding, setAdding] = useState(false);
+  const canAdd = useAtomValue(threadRecordAdd.permissionAtom(environmentId));
   const overview = useEnvironmentQuery(
     canRead ? decisionsOverview({ environmentId, input: { threadId } }) : null,
   );
@@ -202,6 +206,30 @@ export function ThreadInstructions(props: { readonly threadRef: ScopedThreadRef 
         </Text>
       ) : null}
       <Section title="Overrides">
+        {overview.data === null ? null : (
+          <View className="items-start pb-1">
+            <Button
+              label="Add override"
+              size="compact"
+              accessibilityHint={
+                canAdd
+                  ? "Make a temporary exception with a scope and an end date."
+                  : "This connection can only read overrides."
+              }
+              disabled={!canAdd || adding}
+              onPress={() => setAdding(true)}
+            />
+          </View>
+        )}
+        {adding && overview.data !== null ? (
+          <AddOverrideCard
+            threadRef={props.threadRef}
+            scopes={overview.data.scopes}
+            onAdded={refreshRecord}
+            onReachChanged={overview.refresh}
+            onClose={() => setAdding(false)}
+          />
+        ) : null}
         {overrides.decisions.map(decisionRow)}
         {overrides.entries.map(entryRow)}
         {loading ? (

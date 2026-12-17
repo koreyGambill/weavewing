@@ -54,3 +54,9 @@ export const overrideReceiptsSeenThroughAtom = Atom.make<Readonly<Record<string,
   Atom.keepAlive,
   Atom.withLabel("mobile:override-receipts:seen-through"),
 );
+
+/** The user's own override, in force once added and sent at once when they ask. */
+export const threadRecordAdd = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "mobile:thread-record:add",
+  tag: WS_METHODS.threadRecordAdd,
+});

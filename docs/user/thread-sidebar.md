@@ -125,6 +125,14 @@ The thread's views open in the side panel on the right:
   an unsaved edit stays while you switch tabs. **Overrides** lists the rare,
   temporary exceptions that apply to the thread, each with its scope and end
   date. **Add override** makes one with an end; **End now** stops one early.
+  Give it what it covers, where it applies and when it ends. A scope wider
+  than the thread asks you to confirm how many threads it reaches. Every thread
+  it reaches gets it from its next turn. Check **Send to affected threads
+  immediately** to also send it into agents already running; they keep working
+  rather than stopping, and the form then lists what happened in each running
+  thread, including any it could not reach. A server that predates this saves
+  the override for this thread only and sends nothing at once, and the form
+  says so.
   An agent can also apply, change or end an override for its own thread or
   project without asking; it takes effect at once and always has an end. Each
   such change shows in an **Overrides** block above the composer, with **Undo**,
