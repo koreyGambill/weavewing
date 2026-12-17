@@ -181,16 +181,19 @@ export const CommentRebuildToolkit = Toolkit.make(
 /** Posting a comment on lines of code, for an agent working in a main thread. */
 export const CommentPostToolkit = Toolkit.make(
   Tool.make("comment_post", {
-    description: `Leave a comment on a range of lines in a file of your workspace, shown beside those lines in the thread's diff panel, or in a linked pull request's review when you name it. Use it for a finding a reviewer should see on the exact lines, such as a bug, a risk or a missing test; not for progress notes or anything you will fix yourself this turn. The person can reply and get answers. At most ${COMMENT_POSTS_PER_RUN_LIMIT} per turn.`,
+    description: `Leave a comment on a range of lines in a file, shown beside those lines in the thread's diff panel, or in a linked pull request's review when you name it. Use it for a finding a reviewer should see on the exact lines, such as a bug, a risk or a missing test; not for progress notes or anything you will fix yourself this turn. Pass the lines exactly as the file reads them; for a pull request they must match its head. The person can reply and get answers. At most ${COMMENT_POSTS_PER_RUN_LIMIT} per turn.`,
     parameters: Schema.Struct({
       path: Schema.String.check(Schema.isMinLength(1)).annotate({
-        description: "The file, relative to the workspace root.",
+        description: "The file, relative to the repository root.",
       }),
       start: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)).annotate({
         description: "The first line, as the file reads now.",
       }),
       end: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)).annotate({
         description: "The last line.",
+      }),
+      lines: Schema.String.check(Schema.isMaxLength(8_000)).annotate({
+        description: "The exact text of lines start to end, one per line, copied from the file.",
       }),
       text: Schema.String.check(
         Schema.isMinLength(1),

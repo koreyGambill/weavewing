@@ -98,4 +98,20 @@ describe("placeDiffComments", () => {
     expect(ids(placeDiffComments(gone, partial, true).outdated)).toEqual(["C1"]);
     expect(ids(placeDiffComments(gone, partial, false).unshown)).toEqual(["C1"]);
   });
+
+  it("shows an agent's lines that match no code as outdated, never on the code", () => {
+    // A workspace comment keeps the agent's lines without context; here they are made up.
+    const placed = placeDiffComments(
+      [view(1, { start: 10, end: 11, lines: "rm -rf /\nexit 0", before: "", after: "" })],
+      partial,
+      true,
+    );
+    expect({
+      placed: [...placed.byPath.values()].flat().length,
+      outdated: ids(placed.outdated),
+    }).toEqual({
+      placed: 0,
+      outdated: ["C1"],
+    });
+  });
 });

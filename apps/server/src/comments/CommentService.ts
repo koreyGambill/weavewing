@@ -18,7 +18,6 @@ import {
   type ThreadPullRequestKey,
 } from "@weave/contracts";
 import { diffCommentText, fileSideLines } from "@weave/shared/commentAnchors";
-import * as NodeOS from "node:os";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -49,9 +48,11 @@ import { sourceControlDefinitions } from "../sourceControl/sourceControlDefiniti
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import {
   COMMENT_FILE_MAX_BYTES,
+  agentCommentLines,
   commentPathProblem,
-  readWorkspaceFileForComment,
-} from "./commentFileRead.ts";
+  remotesNamingRepository,
+  sameCommentLines,
+} from "./commentPostLines.ts";
 import { forkParked } from "../serverActivation.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import {
@@ -180,6 +181,8 @@ export class CommentService extends Context.Service<
       readonly start: number;
       readonly end: number;
       readonly text: string;
+      /** The exact text of lines `start` to `end`, one per line, as the agent read them. */
+      readonly lines: string;
       readonly pullRequest?: number | undefined;
     }) => Effect.Effect<{ readonly id: CommentId }, CommentServiceError>;
     /** Follows check forks to their end and recovers checks a restart cut off. */
@@ -1358,44 +1361,66 @@ const make = Effect.gen(function* () {
 
   const gitFailure = (reason: string) => () => new CommentServiceError({ reason });
 
-  // Fetches the head the host publishes for a pull request and returns its commit.
+  // Fetches the head the host publishes for a linked pull request into a ref of this request
+  // alone, from a remote that names the pull request's repository, and returns its commit. A
+  // shared ref such as FETCH_HEAD could be replaced by a concurrent fetch, and another remote
+  // may number its pull requests differently.
   const pullRequestHead = Effect.fn("CommentService.pullRequestHead")(function* (
     cwd: string,
-    number: number,
+    link: { readonly host: string; readonly repository: string; readonly number: number },
   ) {
     const identity = yield* identities.resolve(cwd);
     const ref =
       identity === null
         ? undefined
-        : sourceControlDefinitions.get(identity.provider).changeRequestHeadRef?.(number);
+        : sourceControlDefinitions.get(identity.provider).changeRequestHeadRef?.(link.number);
     if (ref === undefined)
       return yield* new CommentServiceError({
-        reason: `This repository's host publishes no head ref for pull request #${number}, so its lines cannot be read.`,
+        reason: `This repository's host publishes no head ref for pull request #${link.number}, so its lines cannot be read.`,
       });
-    const remote = yield* git
-      .resolvePrimaryRemoteName(cwd)
-      .pipe(
-        Effect.mapError(gitFailure("This workspace has no remote to fetch the pull request from.")),
-      );
-    yield* git
-      .execute({
-        operation: "CommentService.fetchPullRequestHead",
-        cwd,
-        args: ["fetch", "--no-tags", "--quiet", remote, ref],
-        timeoutMs: 60_000,
-      })
-      .pipe(Effect.mapError(gitFailure(`Could not fetch pull request #${number}'s head.`)));
-    const resolved = yield* git
-      .execute({
-        operation: "CommentService.resolvePullRequestHead",
-        cwd,
-        args: ["rev-parse", "--verify", "FETCH_HEAD^{commit}"],
-      })
-      .pipe(Effect.mapError(gitFailure(`Could not resolve pull request #${number}'s head.`)));
-    return resolved.stdout.trim();
+    const listing = yield* git
+      .execute({ operation: "CommentService.listRemotes", cwd, args: ["remote", "-v"] })
+      .pipe(Effect.mapError(gitFailure("Could not list this workspace's remotes.")));
+    const remote = remotesNamingRepository(listing.stdout, link.host, link.repository)[0];
+    if (remote === undefined)
+      return yield* new CommentServiceError({
+        reason: `No remote of this workspace fetches from ${link.host}/${link.repository}, so pull request #${link.number}'s head cannot be read.`,
+      });
+    const privateRef = `refs/weave/comment-post/${yield* random.uuidV4()}`;
+    return yield* Effect.gen(function* () {
+      yield* git
+        .execute({
+          operation: "CommentService.fetchPullRequestHead",
+          cwd,
+          args: ["fetch", "--no-tags", "--quiet", remote, `+${ref}:${privateRef}`],
+          timeoutMs: 60_000,
+        })
+        .pipe(Effect.mapError(gitFailure(`Could not fetch pull request #${link.number}'s head.`)));
+      const resolved = yield* git
+        .execute({
+          operation: "CommentService.resolvePullRequestHead",
+          cwd,
+          args: ["rev-parse", "--verify", `${privateRef}^{commit}`],
+        })
+        .pipe(
+          Effect.mapError(gitFailure(`Could not resolve pull request #${link.number}'s head.`)),
+        );
+      return resolved.stdout.trim();
+    }).pipe(
+      Effect.ensuring(
+        git
+          .execute({
+            operation: "CommentService.dropPullRequestHeadRef",
+            cwd,
+            args: ["update-ref", "-d", privateRef],
+            allowNonZeroExit: true,
+          })
+          .pipe(Effect.ignore),
+      ),
+    );
   });
 
-  // Reads a file as a commit has it, bounded like a workspace read.
+  // Reads a file as a commit has it, at most COMMENT_FILE_MAX_BYTES.
   const readCommitFile = Effect.fn("CommentService.readCommitFile")(function* (
     cwd: string,
     commit: string,
@@ -1456,25 +1481,13 @@ const make = Effect.gen(function* () {
       const relative = input.path.trim().replaceAll("\\", "/");
       const pathProblem = commentPathProblem(relative);
       if (pathProblem !== null) return yield* new CommentServiceError({ reason: pathProblem });
-      if (input.end < input.start)
-        return yield* new CommentServiceError({ reason: "end must not come before start." });
-      const cwd =
-        thread.worktreePath ??
-        (yield* projects.getShell(thread.projectId).pipe(
-          Effect.map((project) => Option.getOrUndefined(project)?.workspaceRoot),
-          Effect.orElseSucceed(() => undefined),
-        ));
-      if (cwd === undefined)
-        return yield* new CommentServiceError({ reason: "This thread has no workspace to read." });
+      const given = agentCommentLines(input.lines, input.start, input.end);
+      if ("problem" in given) return yield* new CommentServiceError({ reason: given.problem });
+      // A workspace comment keeps the lines the agent read; the server reads no file for it, and
+      // the client shows the comment on code only where these lines match the diff.
       let target: DiffCommentTarget = { type: "workspace", scope: "workspace" };
-      let contents: string;
-      if (input.pullRequest === undefined) {
-        const read = yield* Effect.promise(() =>
-          readWorkspaceFileForComment({ root: cwd, relative, home: NodeOS.homedir() }),
-        );
-        if (read.kind === "refused") return yield* new CommentServiceError({ reason: read.reason });
-        contents = read.contents;
-      } else {
+      let text = { lines: given.lines.join("\n"), before: "", after: "" };
+      if (input.pullRequest !== undefined) {
         const link = (thread.pullRequests ?? []).find(
           (candidate) => candidate.number === input.pullRequest,
         );
@@ -1482,10 +1495,29 @@ const make = Effect.gen(function* () {
           return yield* new CommentServiceError({
             reason: `This thread has no linked pull request #${input.pullRequest}.`,
           });
-        // The lines come from the pull request's own head, never the working copy, so a comment
-        // labeled with that head shows the code the head has.
-        const head = yield* pullRequestHead(cwd, link.number);
-        contents = yield* readCommitFile(cwd, head, relative);
+        const cwd =
+          thread.worktreePath ??
+          (yield* projects.getShell(thread.projectId).pipe(
+            Effect.map((project) => Option.getOrUndefined(project)?.workspaceRoot),
+            Effect.orElseSucceed(() => undefined),
+          ));
+        if (cwd === undefined)
+          return yield* new CommentServiceError({
+            reason: "This thread has no repository to read.",
+          });
+        // The lines come from the pull request's own head, so the anchor and its head agree.
+        const head = yield* pullRequestHead(cwd, link);
+        const lines = fileSideLines(yield* readCommitFile(cwd, head, relative));
+        const atHead = diffCommentText(lines, input.start, input.end);
+        if (atHead === null)
+          return yield* new CommentServiceError({
+            reason: `Lines ${input.start} to ${input.end} are not in ${relative} at the pull request's head ${head.slice(0, 7)}, which has ${lines.length} lines.`,
+          });
+        if (!sameCommentLines(atHead.lines.split("\n"), given.lines))
+          return yield* new CommentServiceError({
+            reason: `Lines ${input.start} to ${input.end} of ${relative} at the pull request's head ${head.slice(0, 7)} read:\n${atHead.lines}\nPass them exactly as lines.`,
+          });
+        text = atHead;
         target = {
           type: "pullRequest",
           projectId: thread.projectId,
@@ -1495,12 +1527,6 @@ const make = Effect.gen(function* () {
           headSha: head,
         };
       }
-      const lines = fileSideLines(contents);
-      const text = diffCommentText(lines, input.start, input.end);
-      if (text === null)
-        return yield* new CommentServiceError({
-          reason: `Lines ${input.start} to ${input.end} are not in ${relative}, which has ${lines.length} lines.`,
-        });
       const posted = yield* orchestrator
         .dispatch({
           type: "comment.agent-post",

@@ -340,36 +340,77 @@ it.effect("names missing and extra ids before recording anything", () =>
   ),
 );
 
-it.effect("refuses agent posts from hidden threads and paths outside the workspace", () =>
+it.effect("refuses agent posts from hidden threads and paths outside the repository", () =>
   withService({ runs: [{ userMessageId: claimedTurn, status: "running" }] }, ({ service }) =>
     Effect.gen(function* () {
       const hidden = yield* service
-        .post({ callerThreadId: forkId, path: "src/a.ts", start: 1, end: 1, text: "x" })
+        .post({ callerThreadId: forkId, path: "src/a.ts", start: 1, end: 1, lines: "x", text: "x" })
         .pipe(Effect.flip);
       assert.include(hidden.reason, "Only a main thread can post comments");
-      for (const path of ["../secrets.txt", "/etc/passwd", "src/../../x"]) {
+      for (const path of ["../secrets.txt", "/etc/passwd", "src/../../x", ".git/config"]) {
         const escaped = yield* service
-          .post({ callerThreadId: ownerId, path, start: 1, end: 1, text: "x" })
+          .post({ callerThreadId: ownerId, path, start: 1, end: 1, lines: "x", text: "x" })
           .pipe(Effect.flip);
-        assert.match(escaped.reason, /relative to the workspace root|stay inside the workspace/);
+        assert.match(escaped.reason, /relative to the repository root|stay inside|inside \.git/);
       }
     }),
   ),
 );
 
-it.effect(
-  "reads a pull request post's lines at the fetched pull request head, not the working copy",
-  () => {
-    const calls: Array<ReadonlyArray<string>> = [];
-    const head = "0123456789abcdef0123456789abcdef01234567";
-    const git = {
-      resolvePrimaryRemoteName: () => Effect.succeed("origin"),
-      execute: (input: { readonly args: ReadonlyArray<string> }) =>
-        Effect.sync(() => {
-          calls.push(input.args);
-          const [command, flag] = input.args;
-          const stdout =
-            command === "rev-parse"
+it.effect("keeps a workspace post's lines as the agent gave them and reads no file", () =>
+  // Git and the project store are empty stubs, so any read of a file or a commit would fail.
+  withService(
+    { runs: [{ userMessageId: claimedTurn, status: "running" }] },
+    ({ service, dispatched }) =>
+      Effect.gen(function* () {
+        yield* service.post({
+          callerThreadId: ownerId,
+          path: "src/a.ts",
+          start: 12,
+          end: 13,
+          lines: 'const parts = input.split(",");\nreturn parts;',
+          text: "Empty ids survive.",
+        });
+        const posted = dispatched.find((command) => command.type === "comment.agent-post");
+        assert.deepStrictEqual(posted?.type === "comment.agent-post" ? posted.anchor : null, {
+          kind: "diff",
+          target: { type: "workspace", scope: "workspace" },
+          path: "src/a.ts",
+          side: "new",
+          start: 12,
+          end: 13,
+          lines: 'const parts = input.split(",");\nreturn parts;',
+          before: "",
+          after: "",
+        });
+        const miscounted = yield* service
+          .post({
+            callerThreadId: ownerId,
+            path: "src/a.ts",
+            start: 12,
+            end: 12,
+            lines: "a\nb",
+            text: "x",
+          })
+          .pipe(Effect.flip);
+        assert.include(miscounted.reason, "lines must hold the 1 line from 12 to 12");
+      }),
+  ),
+);
+
+const head = "0123456789abcdef0123456789abcdef01234567";
+/** A git stand-in for a pull request head fetch, recording every command it ran. */
+function pullRequestGit(remotes: string) {
+  const calls: Array<ReadonlyArray<string>> = [];
+  const git = {
+    execute: (input: { readonly args: ReadonlyArray<string> }) =>
+      Effect.sync(() => {
+        calls.push(input.args);
+        const [command, flag] = input.args;
+        const stdout =
+          command === "remote"
+            ? remotes
+            : command === "rev-parse"
               ? `${head}\n`
               : command === "cat-file" && flag === "-t"
                 ? "blob\n"
@@ -378,41 +419,52 @@ it.effect(
                   : command === "cat-file"
                     ? "line one\nline two at head\nline three\n"
                     : "";
-          return {
-            exitCode: 0,
-            stdout,
-            stderr: "",
-            stdoutTruncated: false,
-            stderrTruncated: false,
-          };
-        }),
-    };
+        return { exitCode: 0, stdout, stderr: "", stdoutTruncated: false, stderrTruncated: false };
+      }),
+  };
+  return { calls, git };
+}
+const identities = { resolve: () => Effect.succeed({ provider: "github" }) };
+const remotes = [
+  "origin\tgit@github.com:someone/fork.git (fetch)",
+  "upstream\thttps://github.com/acme/app.git (fetch)",
+].join("\n");
+
+it.effect(
+  "reads a pull request post at its head through a private ref from the repository's remote",
+  () => {
+    const { calls, git } = pullRequestGit(remotes);
     return withService(
-      {
-        runs: [{ userMessageId: claimedTurn, status: "running" }],
-        git,
-        identities: { resolve: () => Effect.succeed({ provider: "github" }) },
-      },
+      { runs: [{ userMessageId: claimedTurn, status: "running" }], git, identities },
       ({ service, dispatched }) =>
         Effect.gen(function* () {
-          yield* service
-            .post({
-              callerThreadId: ownerId,
-              path: "src/a.ts",
-              start: 2,
-              end: 2,
-              text: "This line changed.",
-              pullRequest: 412,
-            })
-            .pipe(Effect.ignore);
-          assert.deepStrictEqual(calls[0], [
+          yield* service.post({
+            callerThreadId: ownerId,
+            path: "src/a.ts",
+            start: 2,
+            end: 2,
+            lines: "line two at head",
+            text: "This line changed.",
+            pullRequest: 412,
+          });
+          const fetch = calls.find((args) => args[0] === "fetch")!;
+          const privateRef = fetch.at(-1)!.split(":")[1]!;
+          assert.match(privateRef, /^refs\/weave\/comment-post\//);
+          assert.deepStrictEqual(fetch, [
             "fetch",
             "--no-tags",
             "--quiet",
-            "origin",
-            "refs/pull/412/head",
+            "upstream",
+            `+refs/pull/412/head:${privateRef}`,
           ]);
-          assert.deepStrictEqual(calls.at(-1), ["cat-file", "blob", `${head}:src/a.ts`]);
+          assert.deepStrictEqual(
+            calls.find((args) => args[0] === "rev-parse"),
+            ["rev-parse", "--verify", `${privateRef}^{commit}`],
+          );
+          assert.deepStrictEqual(
+            calls.find((args) => args[0] === "update-ref"),
+            ["update-ref", "-d", privateRef],
+          );
           const posted = dispatched.find((command) => command.type === "comment.agent-post");
           assert.deepStrictEqual(
             posted?.type === "comment.agent-post"
@@ -430,6 +482,58 @@ it.effect(
               lines: "line two at head",
             },
           );
+        }),
+    );
+  },
+);
+
+it.effect("refuses a pull request post whose lines differ from the head", () => {
+  const { git } = pullRequestGit(remotes);
+  return withService(
+    { runs: [{ userMessageId: claimedTurn, status: "running" }], git, identities },
+    ({ service, dispatched }) =>
+      Effect.gen(function* () {
+        const refused = yield* service
+          .post({
+            callerThreadId: ownerId,
+            path: "src/a.ts",
+            start: 2,
+            end: 2,
+            lines: "line two in my working copy",
+            text: "x",
+            pullRequest: 412,
+          })
+          .pipe(Effect.flip);
+        assert.include(refused.reason, "line two at head");
+        assert.isFalse(dispatched.some((command) => command.type === "comment.agent-post"));
+      }),
+  );
+});
+
+it.effect(
+  "refuses a pull request post when no remote fetches from the pull request's repository",
+  () => {
+    const { calls, git } = pullRequestGit("origin\tgit@github.com:someone/fork.git (fetch)");
+    return withService(
+      { runs: [{ userMessageId: claimedTurn, status: "running" }], git, identities },
+      ({ service }) =>
+        Effect.gen(function* () {
+          const refused = yield* service
+            .post({
+              callerThreadId: ownerId,
+              path: "src/a.ts",
+              start: 2,
+              end: 2,
+              lines: "line two at head",
+              text: "x",
+              pullRequest: 412,
+            })
+            .pipe(Effect.flip);
+          assert.include(
+            refused.reason,
+            "No remote of this workspace fetches from github.com/acme/app",
+          );
+          assert.isFalse(calls.some((args) => args[0] === "fetch"));
         }),
     );
   },
