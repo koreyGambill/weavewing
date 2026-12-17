@@ -90,7 +90,7 @@ export interface RebuildCase {
     readonly note?: string;
     readonly diff?: Omit<DiffLines, "file">;
   }>;
-  /** The guide of pull request #412, when the comments were made on it. */
+  /** The guide of the case's pull request, when the comments were made on it. */
   readonly guide: ReadonlyArray<{ readonly title: string; readonly summary: string }> | null;
   readonly expect: {
     /** Each pattern must appear in the digest, case-insensitive. */

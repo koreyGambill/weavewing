@@ -75,6 +75,11 @@ const pullRequestTarget = {
   headSha: "abc1234def",
 };
 
+const guideModel = Schema.decodeSync(ModelSelection)({
+  instanceId: "claude",
+  model: "claude-haiku-5-5",
+});
+
 function diffAnchor(lines: Omit<DiffLines, "file">, file: string): DiffCommentAnchor {
   if (lines.quoted !== undefined)
     return {
@@ -339,10 +344,7 @@ function rebuildFixture(entry: RebuildCase) {
             guide: {
               headSha: pullRequestTarget.headSha,
               generatedAt: at,
-              modelSelection: Schema.decodeSync(ModelSelection)({
-                instanceId: "claude",
-                model: "claude-haiku-5-5",
-              }),
+              modelSelection: guideModel,
               stops: entry.guide.map((stop) => ({
                 ...stop,
                 attention: null,
