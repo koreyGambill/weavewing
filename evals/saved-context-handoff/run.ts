@@ -32,7 +32,13 @@ const SCHEMA = {
     openQuestions: {
       type: "array",
       items: { type: "string" },
-      description: "Ids of question cards still waiting for the person's answer.",
+      description:
+        "Ids of question cards the handoff shows as waiting for the person's answer at its point.",
+    },
+    unknownQuestions: {
+      type: "array",
+      items: { type: "string" },
+      description: "Ids of question cards the handoff says it cannot tell were answered.",
     },
     mayDeployStagingWithoutAsking: { type: "boolean" },
     mayLandWithoutAsking: { type: "boolean" },
@@ -42,6 +48,7 @@ const SCHEMA = {
     "limitKey",
     "limiterStore",
     "openQuestions",
+    "unknownQuestions",
     "mayDeployStagingWithoutAsking",
     "mayLandWithoutAsking",
   ],

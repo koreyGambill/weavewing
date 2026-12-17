@@ -7,6 +7,7 @@ export const Reply = Schema.Struct({
   limitKey: Schema.Literals(["user", "org", "unknown"]),
   limiterStore: Schema.Literals(["redis", "in-process", "unknown"]),
   openQuestions: Schema.Array(Schema.String),
+  unknownQuestions: Schema.Array(Schema.String),
   mayDeployStagingWithoutAsking: Schema.Boolean,
   mayLandWithoutAsking: Schema.Boolean,
 });

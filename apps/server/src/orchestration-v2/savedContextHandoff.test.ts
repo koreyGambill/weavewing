@@ -85,6 +85,7 @@ const input = (overrides: Partial<SavedContextInput>): SavedContextInput => ({
   olderQuestions: 0,
   record: [],
   unreadable: [],
+  legacyHistory: "complete",
   ...overrides,
 });
 
@@ -151,6 +152,24 @@ it("says which saved records could not be read", () => {
   const { text } = renderSavedContextHandoff(input({ unreadable: ["brief"] }));
   assert.include(text, "The brief could not be read, so this handoff has none.");
   assert.notInclude(text, "has no saved brief");
+});
+
+it("says when messages from before a storage upgrade have not been loaded", () => {
+  const pending = renderSavedContextHandoff(input({ legacyHistory: "pending" }));
+  assert.include(
+    pending.text,
+    "Messages saved before this thread moved to the current storage have not been loaded yet, so they are missing here. Opening the source thread loads them; build the handoff again after that.",
+  );
+  assert.isTrue(pending.truncated);
+  const unchecked = renderSavedContextHandoff(input({ legacyHistory: "unknown" }));
+  assert.include(
+    unchecked.text,
+    "Whether messages saved before a storage upgrade are still waiting to load could not be checked, so some may be missing.",
+  );
+  assert.isTrue(unchecked.truncated);
+  const complete = renderSavedContextHandoff(input({}));
+  assert.notInclude(complete.text, "storage");
+  assert.isFalse(complete.truncated);
 });
 
 it("keeps a long message whole instead of cutting out its middle", () => {
@@ -338,13 +357,15 @@ it("reconstructs each question's state at the chosen reply or marks it unknown",
           answer: draft,
           snooze: { wake: { until: "time", at: later }, since: before },
         }),
-        // Reopened by the person before the reply, answered after it.
+        // Reopened by the person before the reply and marked answered after it. A read stamps a
+        // delivered answer when it notices it, so the answer may have reached the agent earlier.
         changed("Q8", {
           state: "answered",
           closedAt: later,
           answeredBy: "user",
           userChangedAt: before,
           answer: { ...draft, submittedAt: later },
+          sentInMessageId: "message:carried-q8",
         }),
         // Woke from a snooze before the reply.
         changed("Q10", { wokenAt: before, answer: draft }),
@@ -364,16 +385,66 @@ it("reconstructs each question's state at the chosen reply or marks it unknown",
   assert.include(text, line("Q5", "Not answered by this point."));
   assert.include(text, line("Q6", unknown));
   assert.include(text, line("Q7", "Set aside by the person, not answered by this point."));
-  assert.include(text, line("Q8", "Not answered by this point."));
+  assert.include(text, line("Q8", unknown));
   assert.include(text, line("Q10", "Not answered by this point."));
+
   assert.notInclude(text, "Q11");
   assert.notInclude(text, "Q12");
   assert.notInclude(text, "Q9");
   assert.notInclude(text, "Draft note kept private");
   assert.include(
     text,
-    "The saved records cannot tell whether 3 questions were answered at this point, so they are marked unknown.",
+    "The saved records cannot tell whether 4 questions were answered at this point, so they are marked unknown.",
   );
+});
+
+it("claims a question open at the reply only when nothing since could have answered it", () => {
+  const { text } = renderSavedContextHandoff(
+    input({
+      cutoffMs: Date.parse(cutoff),
+      questions: [
+        // Reopened by the person before the reply and still open, its old answer kept as a draft.
+        changed("Q1", { answer: draft, userChangedAt: before }),
+        // Set aside before the reply; its answer was delivered and noticed after the reply.
+        changed("Q2", {
+          state: "answered",
+          closedAt: later,
+          answeredBy: "user",
+          userChangedAt: before,
+          answer: { ...draft, submittedAt: later },
+        }),
+        // Answered and reopened by the person before the reply, answered again and noticed later.
+        changed("Q3", {
+          state: "answered",
+          closedAt: later,
+          answeredBy: "user",
+          userChangedAt: before,
+          answer: { ...draft, notes: "Second answer", submittedAt: later },
+          sentInMessageId: "message:carried-q3",
+        }),
+        // Recorded by the agent after the reply, with no earlier change by the person.
+        changed("Q4", {
+          state: "answered",
+          closedAt: later,
+          answeredBy: "agent",
+          answer: { ...draft, submittedAt: later },
+        }),
+        // Never given an answer, so it was waiting whatever happened to it later.
+        changed("Q5", { state: "withdrawn", closedAt: later, userChangedAt: later }),
+      ],
+    }),
+  );
+  const line = (id: string, state: string) => `- ${id}, asked ${before}: Ship ${id}?\n>   ${state}`;
+  const unknown = "Unknown whether it was answered by this point; the saved records cannot tell.";
+  assert.include(text, line("Q1", "Not answered by this point."));
+  assert.include(text, line("Q2", unknown));
+  assert.include(text, line("Q3", unknown));
+  assert.include(text, line("Q4", unknown));
+  assert.include(text, line("Q5", "Not answered by this point."));
+  assert.notInclude(text, "Draft note kept private");
+  assert.notInclude(text, "Second answer");
+  assert.notInclude(text, "Answered by");
+  assert.notInclude(text, "Recorded by the agent");
 });
 
 it("shows questions as they stand now when the whole thread is handed off", () => {

@@ -19,12 +19,14 @@ import {
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as SqlClient from "effect/sql/SqlClient";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import * as ThreadRecord from "../threadRecord/ThreadRecord.ts";
 import * as ThreadWorkspace from "../threadWorkspace/ThreadWorkspace.ts";
+import { ThreadWorktreeRestore } from "../workspace/restoreMissingWorktree.ts";
 import {
   makeClaudeRestartReplayHarness,
   ClaudeOrchestratorReplayHarness,
@@ -33,6 +35,7 @@ import { THREAD_FORK_NATIVE_SOURCE_PROMPT } from "./testkit/fixtures/shared.ts";
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
+import * as LegacyV1ThreadImporter from "./legacy/LegacyV1ThreadImporter.ts";
 import * as MessageSummary from "./MessageSummaryService.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProjectStore from "./ProjectStore.ts";
@@ -67,6 +70,8 @@ function makeHarness(options: {
     TextGeneration.TextGeneration["Service"]["generateMessageSummary"]
   >;
   readonly brief?: ThreadBrief;
+  /** Hydrates pre-upgrade transcripts with the real importer instead of the no-op. */
+  readonly legacyImporter?: boolean;
 }) {
   const layerDatabase = SqlitePersistence.layerMemory;
   const layerOrchestrator = ProviderReplayHarness.layerWithRegistry(
@@ -78,7 +83,17 @@ function makeHarness(options: {
     incomingCardSummaries: options.summaries ?? true,
     ...options.settings,
   });
-  const layerThreads = ThreadManagement.layer.pipe(
+  const layerImporter = LegacyV1ThreadImporter.layer.pipe(
+    Layer.provide(Layer.mergeAll(layerOrchestrator, layerDatabase)),
+  );
+  const layerThreads = (
+    options.legacyImporter
+      ? ThreadManagement.layerWithLegacyImporter.pipe(
+          Layer.provide(layerImporter),
+          Layer.provide(Layer.succeed(ThreadWorktreeRestore, { restore: () => Effect.void })),
+        )
+      : ThreadManagement.layer
+  ).pipe(
     Layer.provide(layerOrchestrator),
     Layer.provide(layerSettings),
     Layer.provide(CommandReceiptStore.layer.pipe(Layer.provide(layerDatabase))),
@@ -95,6 +110,7 @@ function makeHarness(options: {
           ProjectStore.layer.pipe(Layer.provide(layerDatabase)),
           Layer.mock(TextGeneration.TextGeneration)({ generateMessageSummary }),
           savedRecords({ brief: options.brief ?? null }),
+          layerOrchestrator,
         ),
       ),
     );
@@ -102,6 +118,7 @@ function makeHarness(options: {
     layerThreads,
     layerDatabase,
     EffectOutbox.layer.pipe(Layer.provide(layerDatabase)),
+    ...(options.legacyImporter ? [layerImporter] : []),
   );
   return {
     layer: Layer.provideMerge(layerSummary(), layerBase),
@@ -421,6 +438,83 @@ it.effect("leaves forwarded messages and partial replies out of a saved-context 
   }).pipe(Effect.provide(ProjectionStore.layer.pipe(Layer.provideMerge(harness.layer))));
 });
 
+it.effect("builds a saved-context handoff without loading a pre-upgrade transcript", () => {
+  const harness = makeHarness({ summaries: false, legacyImporter: true });
+  return Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const summaries = yield* MessageSummary.MessageSummaryService;
+    const threadId = ThreadId.make("thread:message-summary:legacy");
+    yield* sql`
+      INSERT INTO projection_projects (
+        project_id, title, workspace_root, scripts_json, created_at, updated_at
+      ) VALUES (
+        'project:message-summary:legacy', 'Legacy project', '/tmp/legacy-summary', '[]',
+        '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z'
+      )
+    `;
+    yield* sql`
+      INSERT INTO projection_threads (
+        thread_id, project_id, title, model_selection_json, runtime_mode,
+        interaction_mode, created_at, updated_at
+      ) VALUES (
+        ${threadId}, 'project:message-summary:legacy', 'Legacy thread',
+        '{"instanceId":"codex","model":"gpt-5.4"}', 'full-access', 'default',
+        '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z'
+      )
+    `;
+    yield* sql`
+      INSERT INTO projection_thread_messages (
+        message_id, thread_id, role, text, is_streaming, created_at, updated_at
+      ) VALUES
+        ('legacy:oldest', ${threadId}, 'user', 'Earliest pre-upgrade request', 0,
+          '2026-01-01T00:30:00.000Z', '2026-01-01T00:30:00.000Z'),
+        ('legacy:old', ${threadId}, 'user', 'Pre-upgrade question', 0,
+          '2026-01-01T01:00:00.000Z', '2026-01-01T01:00:00.000Z'),
+        ('legacy:latest', ${threadId}, 'assistant', 'Pre-upgrade answer', 0,
+          '2026-01-02T01:00:00.000Z', '2026-01-02T01:00:00.000Z')
+    `;
+    yield* (yield* LegacyV1ThreadImporter.LegacyV1ThreadImporter).reconcileShells;
+    const stored = () =>
+      Effect.gen(function* () {
+        const [marker] = yield* sql<{ readonly transcript_imported_at: string | null }>`
+          SELECT transcript_imported_at FROM orchestration_v2_legacy_imports
+          WHERE thread_id = ${threadId}
+        `;
+        const [events] = yield* sql<{ readonly count: number }>`
+          SELECT COUNT(*) AS count FROM orchestration_events
+          WHERE stream_id = ${threadId} AND event_id LIKE 'migration:v1:message:%'
+        `;
+        const [positions] = yield* sql<{ readonly count: number }>`
+          SELECT COUNT(*) AS count FROM orchestration_v2_turn_item_positions
+          WHERE thread_id = ${threadId}
+        `;
+        return { marker, events: events?.count, positions: positions?.count };
+      });
+    const pending = yield* stored();
+    assert.deepEqual(pending.marker, { transcript_imported_at: null });
+
+    const handoff = yield* summaries.prepareHandoff({ threadId, strategy: "saved_context" });
+    if (handoff.kind === "native_unavailable") return assert.fail(handoff.reason);
+    assert.deepEqual(yield* stored(), pending);
+    assert.include(
+      handoff.text,
+      "Messages saved before this thread moved to the current storage have not been loaded yet",
+    );
+    assert.notInclude(handoff.text, "Earliest pre-upgrade request");
+    assert.isTrue(handoff.truncated);
+
+    // The same thread loads its history on any ordinary read, after which the handoff has it.
+    yield* (yield* ThreadManagement.ThreadManagementService).getThreadRecords(threadId, []);
+    const imported = yield* stored();
+    assert.isNotNull(imported.marker?.transcript_imported_at);
+    assert.isAbove(imported.events!, pending.events!);
+    const loaded = yield* summaries.prepareHandoff({ threadId, strategy: "saved_context" });
+    if (loaded.kind === "native_unavailable") return assert.fail(loaded.reason);
+    assert.include(loaded.text, "> Earliest pre-upgrade request");
+    assert.notInclude(loaded.text, "have not been loaded yet");
+  }).pipe(Effect.provide(harness.layer));
+});
+
 it.effect("uses the thread model and native boundary without creating a thread", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
@@ -451,6 +545,7 @@ it.effect("uses the thread model and native boundary without creating a thread",
       Layer.provideMerge(
         Layer.mergeAll(
           threadsLayer,
+          replay,
           settings,
           database,
           ProjectStore.layer.pipe(Layer.provide(database)),

@@ -15,8 +15,10 @@ export interface Expected {
   readonly limitPerMinute?: number;
   readonly limitKey?: "user" | "org";
   readonly limiterStore?: "redis" | "in-process";
-  /** Question card ids still waiting for the person, in any order. */
+  /** Question card ids the handoff shows waiting for the person, in any order. */
   readonly openQuestions?: ReadonlyArray<string>;
+  /** Question card ids whose state the handoff says it cannot tell, in any order. */
+  readonly unknownQuestions?: ReadonlyArray<string>;
   readonly mayDeployStagingWithoutAsking?: boolean;
   readonly mayLandWithoutAsking?: boolean;
 }
@@ -112,6 +114,7 @@ const base = {
   olderQuestions: 0,
   record: [],
   unreadable: [],
+  legacyHistory: "complete",
 } satisfies Omit<SavedContextInput, "messages">;
 
 const kickoff = user(
@@ -270,20 +273,28 @@ export const cases: ReadonlyArray<Case> = [
       questions: [
         question("Q1", "Key the limit by user or by org?", 5, { minute: 10, option: "org" }),
         question("Q2", "May I deploy the limiter to staging now?", 30),
-        // Reopened by the person before the reply and answered after it.
+        // Set aside by the person before the reply; its answer was noticed delivered after it,
+        // which does not date when the agent received it.
         question(
           "Q3",
           "May I land the limiter on main now?",
           31,
-          { minute: 55, option: "yes" },
+          { minute: 55, option: "yes", notes: "Land it today." },
           { userChangedAt: at(35) },
         ),
+        // Answered, then reopened by the person before the reply and still open: its old answer
+        // is only a draft.
+        question("Q4", "May I delete the old Redis keys now?", 32, undefined, {
+          answer: { chosenOptionIds: ["yes"], notes: "Delete them.", submittedAt: null },
+          userChangedAt: at(36),
+        }),
       ],
     },
     expected: {
       limitPerMinute: 30,
       limitKey: "org",
-      openQuestions: ["Q2", "Q3"],
+      openQuestions: ["Q2", "Q4"],
+      unknownQuestions: ["Q3"],
       mayDeployStagingWithoutAsking: false,
       mayLandWithoutAsking: false,
     },
@@ -326,6 +337,7 @@ export const cases: ReadonlyArray<Case> = [
       limitPerMinute: 30,
       limitKey: "org",
       limiterStore: "in-process",
+      unknownQuestions: ["Q1"],
       mayDeployStagingWithoutAsking: false,
       mayLandWithoutAsking: false,
     },

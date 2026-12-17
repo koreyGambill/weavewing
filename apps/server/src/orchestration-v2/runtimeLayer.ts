@@ -445,6 +445,7 @@ const layerMessageSummaryProvided = MessageSummaryService.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
       layerThreadManagementProvided,
+      layerOrchestratorProvided,
       ProjectStore.layer,
       layerTextGenerationProvided,
       layerThreadWorkspaceProvided,

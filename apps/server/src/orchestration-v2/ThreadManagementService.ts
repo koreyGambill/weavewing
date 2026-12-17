@@ -489,6 +489,10 @@ export interface ThreadManagementServiceShape {
   readonly ensureLegacyTranscript: (
     threadId: ThreadId,
   ) => Effect.Effect<void, LegacyV1ThreadImporter.LegacyV1ThreadImportError>;
+  /** Whether v1 messages still wait to be imported; reads only and never starts the import. */
+  readonly legacyTranscriptPending: (
+    threadId: ThreadId,
+  ) => Effect.Effect<boolean, LegacyV1ThreadImporter.LegacyV1ThreadImportError>;
   readonly dispatch: (
     command: OrchestrationV2ServerCommand,
   ) => Effect.Effect<
@@ -2281,6 +2285,7 @@ const make = Effect.gen(function* () {
 
   return ThreadManagementService.of({
     ensureLegacyTranscript,
+    legacyTranscriptPending: legacyImporter.transcriptPending,
     searchThreadStream: (input) =>
       Stream.unwrap(
         ensureProjectionTranscript(input.threadId).pipe(
@@ -2407,6 +2412,9 @@ const layerLegacyV1ThreadImporterNoop = Layer.succeed(
     reconcileShells: Effect.succeed({ importedThreadCount: 0, importedMessageCount: 0 }),
     ensureTranscript: Effect.fn("LegacyV1ThreadImporter.ensureTranscript")(function () {
       return Effect.succeed({ importedThreadCount: 0, importedMessageCount: 0 });
+    }),
+    transcriptPending: Effect.fn("LegacyV1ThreadImporter.transcriptPending")(function () {
+      return Effect.succeed(false);
     }),
     importPendingTranscripts: Effect.succeed({ importedThreadCount: 0, importedMessageCount: 0 }),
   }),

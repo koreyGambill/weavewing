@@ -23,10 +23,15 @@ import { HANDOFF_SUMMARY_INPUT_LIMIT } from "@weave/provider-core/server/textGen
 import * as ThreadRecord from "../threadRecord/ThreadRecord.ts";
 import * as ThreadWorkspace from "../threadWorkspace/ThreadWorkspace.ts";
 import * as ContextHandoffService from "./ContextHandoffService.ts";
+import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import { incomingCardSummarySource, messageSummarySourceHash } from "./incomingCardSummary.ts";
-import { renderSavedContextHandoff, type SavedContextMessage } from "./savedContextHandoff.ts";
+import {
+  renderSavedContextHandoff,
+  type SavedContextInput,
+  type SavedContextMessage,
+} from "./savedContextHandoff.ts";
 
 /** Attempts per UTC day, failures included; past it cards keep their first line until tomorrow. */
 const DAILY_SUMMARY_LIMIT = 100;
@@ -53,6 +58,7 @@ const make = Effect.fn("MessageSummaryService.make")(function* (dailyLimit: numb
   const textGeneration = yield* TextGeneration.TextGeneration;
   const sql = yield* SqlClient.SqlClient;
   const projects = yield* ProjectStore.ProjectStoreV2;
+  const orchestrator = yield* Orchestrator.OrchestratorV2;
   const workspaces = yield* ThreadWorkspace.ThreadWorkspace;
   const threadRecord = yield* ThreadRecord.ThreadRecord;
 
@@ -115,13 +121,17 @@ const make = Effect.fn("MessageSummaryService.make")(function* (dailyLimit: numb
 
   /**
    * The thread, its runs, the completed run a handoff stops at, and the saved messages up to that
-   * run's reply, newest last.
+   * run's reply, newest last, read through `reader`.
    */
   const readHandoffMessages = Effect.fn("MessageSummaryService.readHandoffMessages")(function* (
     input: typeof OrchestrationV2RpcSchemas.prepareSummaryHandoff.input.Type,
+    reader: Pick<
+      ThreadManagementService.ThreadManagementServiceShape,
+      "getThreadRecords" | "getTimelinePage"
+    >,
   ) {
     const { threadId } = input;
-    const { thread, runs } = yield* threads
+    const { thread, runs } = yield* reader
       .getThreadRecords(threadId, ["runs"])
       .pipe(Effect.mapError((cause) => new OrchestrationV2PrepareSummaryHandoffError({ cause })));
     if (thread.deletedAt !== null) {
@@ -140,7 +150,7 @@ const make = Effect.fn("MessageSummaryService.make")(function* (dailyLimit: numb
     }
     let beforePosition = Number.POSITIVE_INFINITY;
     if (boundary) {
-      const { turnItems } = yield* threads
+      const { turnItems } = yield* reader
         .getThreadRecords(threadId, ["turnItems"], { turnItemRunIds: [boundary.id] })
         .pipe(Effect.mapError((cause) => new OrchestrationV2PrepareSummaryHandoffError({ cause })));
       const reply = turnItems.findLast(
@@ -154,7 +164,7 @@ const make = Effect.fn("MessageSummaryService.make")(function* (dailyLimit: numb
         return yield* new OrchestrationV2PrepareSummaryHandoffError({
           cause: "The completed reply is unavailable.",
         });
-      const located = yield* threads
+      const located = yield* reader
         .getTimelinePage(threadId, { view: "messages", itemId: reply.id, limit: 1 })
         .pipe(Effect.mapError((cause) => new OrchestrationV2PrepareSummaryHandoffError({ cause })));
       const position = located.items.find((row) => row.sourceItemId === reply.id)?.position;
@@ -164,7 +174,7 @@ const make = Effect.fn("MessageSummaryService.make")(function* (dailyLimit: numb
         });
       beforePosition = position + 1;
     }
-    const page = yield* threads
+    const page = yield* reader
       .getTimelinePage(threadId, { view: "messages", beforePosition, limit: 100 })
       .pipe(Effect.mapError((cause) => new OrchestrationV2PrepareSummaryHandoffError({ cause })));
     const items = page.items.flatMap(({ item }) =>
@@ -179,7 +189,7 @@ const make = Effect.fn("MessageSummaryService.make")(function* (dailyLimit: numb
 
   const preparePortableHandoff = Effect.fn("MessageSummaryService.preparePortableHandoff")(
     function* (input: typeof OrchestrationV2RpcSchemas.prepareSummaryHandoff.input.Type) {
-      const read = yield* readHandoffMessages(input);
+      const read = yield* readHandoffMessages(input, threads);
       const { thread } = read;
       const history = read.items.flatMap((item) => {
         if (item.type === "user_message" && !item.workflowScript && item.text.trim()) {
@@ -233,10 +243,18 @@ const make = Effect.fn("MessageSummaryService.make")(function* (dailyLimit: numb
     },
   );
 
-  // Reads saved records only: no provider request, and nothing is written.
+  // Reads saved records only: no provider request, and nothing is written. Reading through the
+  // projection rather than thread management leaves a pending v1 transcript unimported.
   const prepareSavedContextHandoff = Effect.fn("MessageSummaryService.prepareSavedContextHandoff")(
     function* (input: typeof OrchestrationV2RpcSchemas.prepareSummaryHandoff.input.Type) {
-      const read = yield* readHandoffMessages(input);
+      // Checked first, so an import finishing during the read cannot hide missing messages.
+      const legacyHistory = yield* threads.legacyTranscriptPending(input.threadId).pipe(
+        Effect.map((pending): SavedContextInput["legacyHistory"] =>
+          pending ? "pending" : "complete",
+        ),
+        Effect.orElseSucceed((): SavedContextInput["legacyHistory"] => "unknown"),
+      );
+      const read = yield* readHandoffMessages(input, orchestrator);
       const { thread, boundary } = read;
       const unreadable: string[] = [];
       const orNull = <A, E>(effect: Effect.Effect<A, E>, ...what: string[]) =>
@@ -298,6 +316,7 @@ const make = Effect.fn("MessageSummaryService.make")(function* (dailyLimit: numb
         olderQuestions: saved?.more ?? 0,
         record: record?.inForce ?? [],
         unreadable,
+        legacyHistory,
       });
       return { kind: "saved_context", ...rendered } as const;
     },

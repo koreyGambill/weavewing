@@ -55,7 +55,9 @@ Temporary overrides and permissions from the source thread, and instructions tha
 from a project or everywhere, are left out. It sends nothing to a provider, writes nothing,
 and never switches to a model if a record cannot be read; its **Limits** section says what
 it left out, such as older messages, tool activity, messages from other agents and
-attachments. From **Hand off from here**, it leaves out anything saved after that reply,
+attachments. A thread from before a storage upgrade whose older messages have not loaded yet
+is handed off without them, and the Limits say so; open that thread once, then build the
+handoff again. From **Hand off from here**, it leaves out anything saved after that reply,
 including a brief changed later, and marks a question card unknown when its saved record
 cannot show whether it was answered by then. Servers without this choice do not show it.
 

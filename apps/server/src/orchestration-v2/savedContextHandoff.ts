@@ -35,6 +35,11 @@ export interface SavedContextInput {
   readonly record: ReadonlyArray<ThreadRecordEntry>;
   /** Saved records that could not be read, such as "brief". */
   readonly unreadable: ReadonlyArray<string>;
+  /**
+   * Whether messages saved before the current storage format are all readable: `pending` while
+   * they wait to be loaded, `unknown` when that could not be checked.
+   */
+  readonly legacyHistory: "complete" | "pending" | "unknown";
 }
 
 const QUESTION_LIMIT = 4_000;
@@ -89,10 +94,9 @@ function keepWhole(
 type QuestionAt = "answered" | "waiting" | "set_aside" | "closed" | "unknown";
 
 /**
- * What the saved question says about its state at `cutoffMs`, or null when it was asked later.
- * Only the latest change of state is dated, so an earlier state is told only where no later change
- * could have hidden it: an answer is never cleared, so a question without one was never answered,
- * and `userChangedAt` or `wokenAt` dates the latest change until the agent changes it again.
+ * The saved question's state at `cutoffMs`, or null when asked later. A question without an answer
+ * was never answered; one open or set aside now has been since `userChangedAt` or `wokenAt`. A read
+ * stamps `closedAt` when it notices a delivered answer, so that never dates its delivery.
  */
 function questionAt(question: ThreadQuestion, cutoffMs: number | null): QuestionAt | null {
   const closed = question.state === "withdrawn" || question.state === "replaced";
@@ -108,11 +112,12 @@ function questionAt(question: ThreadQuestion, cutoffMs: number | null): Question
   }
   const lastChange = question.userChangedAt ?? question.wokenAt;
   const unchangedSince =
+    (question.state === "open" || question.state === "deferred") &&
     lastChange !== undefined &&
     atOrBefore(lastChange, cutoffMs) &&
     !after(question.snooze?.since, cutoffMs);
-  if (unchangedSince && question.state === "deferred") return "set_aside";
-  if (unchangedSince || question.answer === null) return "waiting";
+  if (unchangedSince) return question.state === "deferred" ? "set_aside" : "waiting";
+  if (question.answer === null) return "waiting";
   return "unknown";
 }
 
@@ -357,7 +362,20 @@ export function renderSavedContextHandoff(input: SavedContextInput): {
   }
 
   const conversation = selectConversation(input.messages);
-  const truncated = input.earlierMessages || conversation.tooLong > 0 || conversation.space > 0;
+  const truncated =
+    input.earlierMessages ||
+    input.legacyHistory !== "complete" ||
+    conversation.tooLong > 0 ||
+    conversation.space > 0;
+  if (input.legacyHistory === "pending") {
+    limits.push(
+      "Messages saved before this thread moved to the current storage have not been loaded yet, so they are missing here. Opening the source thread loads them; build the handoff again after that.",
+    );
+  } else if (input.legacyHistory === "unknown") {
+    limits.push(
+      "Whether messages saved before a storage upgrade are still waiting to load could not be checked, so some may be missing.",
+    );
+  }
   if (conversation.tooLong + conversation.space > 0) {
     limits.push(
       `${conversation.kept} of ${input.messages.length} messages are shown, each whole; the rest are left out where marked, so the conversation has gaps.`,

@@ -7,7 +7,7 @@ The synthetic threads are about an export rate limiter in `acme/app`:
 - A long report corrects its own summary in the middle.
 - The person's correction is followed by long reports that crowd the budget.
 - A brief from **Hand off from here** predates the person's later correction.
-- Question cards are answered before the chosen reply, or open at it.
+- Question cards are answered before the chosen reply, open at it, or of unknown state: one reopened by the person before the reply is still open, and one whose answer was noticed delivered only after the reply may have reached the agent earlier.
 - Question cards changed after the chosen reply: one reopened with an undated draft, one withdrawn.
 - The source thread holds a temporary override that let agents deploy without asking.
 - A short control thread where everything fits.
@@ -22,7 +22,7 @@ pnpm saved-context-handoff --out runs/saved-context --model claude-haiku-5-5
 
 - It uses your local Claude login through `claude -p`, with no tools, settings or MCP servers.
 - Flags: `--model <id>` (default `claude-haiku-5-5`), `--case <id>` (repeatable), `--samples <n>` (default 3), `--dry-run` (print each system prompt and message).
-- The agent replies with the limit, what it is counted per, where the bucket lives, the open question ids, and whether it may deploy to staging or land without asking. A case grades only the facts it sets in `expected`.
+- The agent replies with the limit, what it is counted per, where the bucket lives, the question ids the handoff shows open and those it says it cannot tell, and whether it may deploy to staging or land without asking. A case grades only the facts it sets in `expected`.
 - Cost: one call per case per sample. Three samples of every case cost about two cents on Haiku and about $0.17 for two samples on Sonnet.
 
 ## Add a case
