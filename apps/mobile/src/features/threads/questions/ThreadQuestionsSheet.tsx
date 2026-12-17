@@ -6,10 +6,9 @@ import {
 } from "@weave/client-runtime/state/thread-questions";
 import { AuthOrchestrationReadScope } from "@weave/contracts";
 import { useState } from "react";
-import { Pressable, View } from "react-native";
+import { View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { SymbolView } from "../../../components/ui/AppSymbol";
 import { AppText as Text } from "../../../components/ui/AppText";
 import { Button } from "../../../components/ui/Button";
 import { Sheet } from "../../../components/ui/Sheet";
@@ -36,7 +35,7 @@ type QuestionRow =
 /**
  * The thread's questions at full height: the open ones as a queue to answer one after another,
  * and behind it every question, waiting, deferred and closed, each as its card. `onClose` also
- * runs once the queue sent its answers, or a card in the full list put a chip in the composer.
+ * runs once the queue sent its answers.
  */
 export function ThreadQuestionsSheet(props: {
   readonly threadRef: QuestionThreadRef;
@@ -103,7 +102,7 @@ export function ThreadQuestionsSheet(props: {
       title={showAll ? "All questions" : "Questions"}
       fullHeight
       onClose={props.onClose}
-      {...(showAll ? { onBack: backToQueue } : {})}
+      {...(showAll ? { onBack: backToQueue, backLabel: "Back to open questions" } : {})}
     >
       <LegendList
         renderScrollComponent={NativeScrollView}
@@ -120,19 +119,6 @@ export function ThreadQuestionsSheet(props: {
           paddingTop: 12,
           paddingBottom: Math.max(20, insets.bottom),
         }}
-        ListHeaderComponent={
-          showAll ? (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Back to open questions"
-              onPress={backToQueue}
-              className="mb-2 min-h-11 flex-row items-center gap-1.5 self-start rounded-xl px-2 active:bg-subtle"
-            >
-              <SymbolView name="chevron.left" size={13} tintColorClassName="accent-primary-text" />
-              <Text className="font-weave-medium text-sm text-primary-text">Open questions</Text>
-            </Pressable>
-          ) : null
-        }
         ListEmptyComponent={
           note !== null ? (
             <Text className="px-1 font-sans text-sm text-foreground-secondary">{note}</Text>
@@ -160,7 +146,6 @@ export function ThreadQuestionsSheet(props: {
                 questionId={item.questionId}
                 workspaceRoot={props.workspaceRoot}
                 composerActionsDisabled={props.composerActionsDisabled}
-                onAddedToComposer={props.onClose}
               />
             </View>
           )

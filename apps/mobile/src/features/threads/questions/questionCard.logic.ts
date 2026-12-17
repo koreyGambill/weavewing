@@ -5,6 +5,7 @@ import {
   questionWaitingItems,
   threadQuestionAnswerable,
   type ThreadQuestion,
+  type ThreadQuestionSnoozeWake,
   type ThreadWorkspace,
   type WaitingCounts,
   type WaitingItemSummary,
@@ -294,4 +295,38 @@ export function designGroupAnswerRecords(input: {
     new Set(input.questionIds),
   );
   return records?.filter((record) => !input.discussing.has(record.questionId)) ?? null;
+}
+
+/** What Snooze offers, matching the desktop's wake choices without its custom fields. */
+export const QUESTION_SNOOZE_CHOICES = [
+  { id: "reopened", title: "Until I reopen it" },
+  { id: "turns", title: "For 5 turns" },
+  { id: "1h", title: "For 1 hour" },
+  { id: "4h", title: "For 4 hours" },
+  { id: "tomorrow", title: "Until tomorrow morning" },
+] as const;
+
+/** The hour "Until tomorrow morning" wakes at, in the user's own time zone. */
+const MORNING_HOUR = 9;
+
+/** The wake a Snooze choice asks for, timed from `now`; null for an unknown choice. */
+export function snoozeChoiceWake(id: string, now: Date): ThreadQuestionSnoozeWake | null {
+  switch (id) {
+    case "reopened":
+      return { until: "reopened" };
+    case "turns":
+      return { until: "turns", turns: 5 };
+    case "1h":
+      return { until: "time", at: new Date(now.getTime() + 3_600_000).toISOString() };
+    case "4h":
+      return { until: "time", at: new Date(now.getTime() + 4 * 3_600_000).toISOString() };
+    case "tomorrow": {
+      const morning = new Date(now);
+      morning.setDate(morning.getDate() + 1);
+      morning.setHours(MORNING_HOUR, 0, 0, 0);
+      return { until: "time", at: morning.toISOString() };
+    }
+    default:
+      return null;
+  }
 }

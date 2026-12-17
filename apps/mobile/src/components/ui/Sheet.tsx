@@ -1,8 +1,10 @@
+import { HeaderHeightContext } from "@react-navigation/elements";
 import { useId, useState } from "react";
 import { Platform, View } from "react-native";
 import { FormSheet, ScreenStack } from "react-native-screens";
 import { useResolveClassNames } from "uniwind";
 
+import { IOS_NAV_BAR_HEIGHT } from "../../lib/layoutMetrics";
 import { nativeHeaderScrollEdgeEffects } from "../../native/StackHeader";
 import { formSheetDetents, fullHeightSheetDetents } from "../../native/sheet-surface";
 import { NativeHeader, NativeScreen } from "../../native/ThemedScreenStack";
@@ -17,6 +19,9 @@ export function Sheet(props: SheetProps) {
   const containerStyle = useResolveClassNames("bg-sheet");
   const screenId = useId();
   const [isOpen, setIsOpen] = useState(true);
+  // The presenting screen's header height reaches the sheet through context, but the sheet sits
+  // below the status bar under a bar of its own, so content measures against that one.
+  const [headerHeight, setHeaderHeight] = useState(IOS_NAV_BAR_HEIGHT);
   const close = () => {
     if (!props.dismissDisabled) setIsOpen(false);
   };
@@ -43,8 +48,9 @@ export function Sheet(props: SheetProps) {
             screenId={`app-sheet-${screenId}`}
             scrollEdgeEffects={HEADER_SCROLL_EDGE_EFFECTS}
             className="flex-1 bg-sheet"
+            onHeaderHeightChange={(event) => setHeaderHeight(event.nativeEvent.headerHeight)}
           >
-            {props.children}
+            <HeaderHeightContext value={headerHeight}>{props.children}</HeaderHeightContext>
             <NativeHeader
               backgroundColor="rgba(0,0,0,0)"
               tintColorClassName="accent-foreground"
@@ -55,6 +61,20 @@ export function Sheet(props: SheetProps) {
               titleFontSize={18}
               titleFontWeight="800"
               translucent
+              headerLeftBarButtonItems={
+                props.onBack && props.backLabel
+                  ? [
+                      {
+                        type: "button",
+                        icon: { name: "chevron.left", type: "sfSymbol" },
+                        accessibilityLabel: props.backLabel,
+                        identifier: `app-sheet-back-${screenId}`,
+                        disabled: props.dismissDisabled,
+                        onPress: props.onBack,
+                      },
+                    ]
+                  : []
+              }
               headerRightBarButtonItems={[
                 {
                   type: "button",

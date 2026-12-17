@@ -83,8 +83,8 @@ import { scopeProjectRef } from "@weave/client-runtime/environment";
 import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { ComposerAttachmentButton } from "./ComposerAttachmentButton";
-import { ComposerContextMeter } from "./ComposerContextMeter";
-import { ThreadToolsControl } from "./ThreadToolsControl";
+import { ComposerContextMeter, ContextUsageContent } from "./ComposerContextMeter";
+import { ThreadToolsControl, useContextQuickLookTab } from "./ThreadToolsControl";
 import {
   ComposerAttachmentStrip,
   ComposerAttachmentThumbnail,
@@ -309,6 +309,8 @@ export interface ThreadComposerProps {
   readonly editorRef?: RefObject<ComposerEditorHandle | null>;
   /** Lets a surface outside the composer send its draft as the send button would. */
   readonly sendRef?: RefObject<ComposerSendHandle | null>;
+  /** Opens an agent question from its answer chip, at that question. */
+  readonly onOpenQuestion?: (questionId: string) => void;
   readonly onChangeDraftMessage: (value: string) => void;
   readonly onPickDraftMedia: () => Promise<void>;
   readonly onPickDraftFiles: () => Promise<void>;
@@ -903,6 +905,15 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     props.isDraft || props.contextThreadRef === null
       ? null
       : threadToolsProvider(props.serverConfig, props.selectedThread.providerInstanceId);
+  const contextProviders =
+    serverConfigForCwd(props.serverConfig, props.projectCwd)?.providers ?? [];
+  const contextCompact = props.compactContext
+    ? { ...props.compactContext, onCompact: handleCompactContext }
+    : null;
+  // Lives here, not in the meter, so the toolbar's compact and expanded remounts keep it open.
+  const [contextLook, setContextLook] = useContextQuickLookTab(
+    toolsProvider !== null && props.contextThreadRef !== null ? composerOwnerKey : null,
+  );
   const toolsControl =
     toolsProvider !== null && props.contextThreadRef !== null ? (
       <ThreadToolsControl
@@ -911,6 +922,20 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
         thread={props.selectedThread}
         provider={toolsProvider}
         canOperate={props.canOperateThread}
+        look={{
+          tab: contextLook,
+          onTab: setContextLook,
+          usage: (
+            <ContextUsageContent
+              threadRef={props.contextThreadRef}
+              providerInstanceId={currentModelSelection.instanceId}
+              providers={contextProviders}
+              working={props.activeThreadBusy}
+              compact={contextCompact}
+              onClose={() => setContextLook(null)}
+            />
+          ),
+        }}
       />
     ) : null;
 
@@ -1105,6 +1130,14 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                     }
                   }}
                   onOpenAttachment={openDraftDocument}
+                  {...(props.onOpenQuestion === undefined
+                    ? {}
+                    : {
+                        onOpenQuestion: (questionId: string) => {
+                          Keyboard.dismiss();
+                          props.onOpenQuestion?.(questionId);
+                        },
+                      })}
                   chipsInert={!isExpanded}
                   onInertChipPress={() => inputRef.current?.focus()}
                   ref={inputRef}
@@ -1259,15 +1292,10 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                       )}
                       threadRef={props.contextThreadRef}
                       providerInstanceId={currentModelSelection.instanceId}
-                      providers={
-                        serverConfigForCwd(props.serverConfig, props.projectCwd)?.providers ?? []
-                      }
+                      providers={contextProviders}
                       working={props.activeThreadBusy}
-                      compact={
-                        props.compactContext
-                          ? { ...props.compactContext, onCompact: handleCompactContext }
-                          : null
-                      }
+                      compact={contextCompact}
+                      onOpen={toolsControl === null ? undefined : () => setContextLook("usage")}
                     />
                   ) : null}
                 </Animated.View>

@@ -11,8 +11,8 @@ import { ThreadQuestionCard } from "./ThreadQuestionCard";
 
 /**
  * One agent question's card, as opened from a waiting row, or its design group's card for a
- * choice of one, or why it has none. `onDone` runs once Answer, Answer all or Discuss put a chip
- * or reference in the composer.
+ * choice of one, or why it has none. `onDone` runs once Answer all puts a group's answers in the
+ * composer; a single question's Add to message stays on the card.
  */
 export function ThreadQuestionPane(props: {
   readonly threadRef: QuestionThreadRef;
@@ -59,7 +59,6 @@ export function ThreadQuestionPane(props: {
       questionId={props.questionId}
       workspaceRoot={props.workspaceRoot}
       composerActionsDisabled={props.composerActionsDisabled}
-      onAddedToComposer={props.onDone}
     />
   );
 }

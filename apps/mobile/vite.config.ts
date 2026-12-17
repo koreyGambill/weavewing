@@ -75,6 +75,7 @@ const reactTests = [
   "src/features/threads/questions/ThreadQuestionChatRows.test.tsx",
   "src/features/threads/questions/ThreadQuestionQueue.test.tsx",
   "src/features/threads/questions/ThreadQuestionsSheet.test.tsx",
+  "src/features/threads/questions/questionEntryPoints.test.tsx",
   "src/features/threads/RemoteMediaGate.test.tsx",
   "src/components/ui/FilePreviewSession.test.tsx",
   "src/features/threads/UsageLimitRecoveryCard.test.tsx",
