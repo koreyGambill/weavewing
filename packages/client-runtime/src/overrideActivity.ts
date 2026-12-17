@@ -1,8 +1,7 @@
 import {
   decisionScopeLabel,
   overrideNotificationId,
-  OVERRIDE_NOTIFICATION_PREFIX,
-  type Notification,
+  type ThreadRecordActivityPage,
   type EnvironmentId,
   type ThreadId,
   type ThreadRecordDraft,
@@ -194,71 +193,29 @@ export function overrideReceipt(
   };
 }
 
-export function pendingOverrideSignal(
-  notifications: ReadonlyArray<Notification>,
-  issuer: ThreadId,
-): string {
-  return JSON.stringify(
-    notifications
-      .filter(
-        (item) =>
-          item.threadId === issuer &&
-          item.readAt === null &&
-          item.id.startsWith(OVERRIDE_NOTIFICATION_PREFIX),
-      )
-      .map((item) => item.id)
-      .sort(),
-  );
-}
-
 export function pendingOverrideReceipts(
-  items: ReadonlyArray<ThreadRecordOverrideActivity>,
-  notifications: ReadonlyArray<Notification>,
+  page: ThreadRecordActivityPage,
   threadId: ThreadId,
   nowMs: number,
 ) {
-  const pending = new Set(
-    notifications.filter((item) => item.readAt === null).map((item) => item.id),
-  );
-  return items.flatMap((item) => {
+  if (page.pendingOnly !== true) return [];
+  return page.items.flatMap((item) => {
     const receipt = overrideReceipt(item, threadId, nowMs);
     if (receipt === null || receipt.actor !== undefined) return [];
     const { threadId: holder, id, revision } = item.entry;
-    const notificationId = overrideNotificationId(holder, id, revision);
-    return pending.has(notificationId) ? [{ ...receipt, notificationId }] : [];
+    return [{ ...receipt, notificationId: overrideNotificationId(holder, id, revision) }];
   });
 }
 
-/** Receipts for `items`, newest first, keeping only changes newer than `seenThrough`. */
 export function overrideReceipts(
   items: ReadonlyArray<ThreadRecordOverrideActivity>,
   threadId: ThreadId,
   nowMs: number,
-  seenThrough = 0,
 ): ReadonlyArray<OverrideReceipt> {
   return items.flatMap((item) => {
-    if (item.sequence <= seenThrough) return [];
     const receipt = overrideReceipt(item, threadId, nowMs);
     return receipt === null ? [] : [receipt];
   });
-}
-
-/**
- * What the block above the composer says of the receipts beyond the `limit` it lists: the exact
- * count when the first page holds every unseen change, or "More in History" while an older page,
- * which starts below `next`, may still hold one newer than `seenThrough`. Null when it leaves
- * nothing out.
- */
-export function moreInHistoryLabel(
-  receipts: number,
-  limit: number,
-  next: number | null,
-  seenThrough = 0,
-): string | null {
-  if (next !== null && next - 1 > seenThrough) return "More in History";
-  const hidden = receipts - limit;
-  if (hidden <= 0) return null;
-  return hidden === 1 ? "1 more in History" : `${hidden} more in History`;
 }
 
 /**
@@ -287,32 +244,6 @@ export function noteThreadRecordWrite(
   environmentId: EnvironmentId,
 ): void {
   registry.update(threadRecordWrites(environmentId), (count) => count + 1);
-}
-
-// Enough threads for everyday use; the oldest dismissal drops first, and its receipts return once.
-const DISMISSED_THREADS = 300;
-
-/**
- * `seenThrough` with `key`, a scoped thread key, dismissed through `sequence`. It never moves a
- * thread back and keeps the newest dismissals when it holds too many threads.
- */
-export function rememberDismissal(
-  seenThrough: Readonly<Record<string, number>>,
-  key: string,
-  sequence: number,
-): Readonly<Record<string, number>> {
-  if ((seenThrough[key] ?? 0) >= sequence) return seenThrough;
-  const { [key]: _previous, ...rest } = seenThrough;
-  const kept = Object.entries(rest).slice(-(DISMISSED_THREADS - 1));
-  return { ...Object.fromEntries(kept), [key]: sequence };
-}
-
-/** The sequence to remember once `receipts` are dismissed, never moving back. */
-export function dismissedThrough(
-  receipts: ReadonlyArray<Pick<OverrideReceipt, "sequence">>,
-  seenThrough = 0,
-): number {
-  return receipts.reduce((highest, { sequence }) => Math.max(highest, sequence), seenThrough);
 }
 
 /**

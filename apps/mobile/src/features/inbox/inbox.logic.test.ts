@@ -5,13 +5,14 @@ import {
   MonitoringFindingId,
   NotificationError,
   NotificationId,
+  OVERRIDE_NOTIFICATION_PREFIX,
   ScheduledTaskId,
   ThreadId,
   type Notification,
 } from "@weave/contracts";
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
   inboxActionError,
@@ -329,6 +330,20 @@ describe("item actions", () => {
     expect(inboxItemActions(unread, "inbox")).toEqual(["snooze", "dismiss", "read"]);
     expect(inboxItemActions(read, "snoozed")).toEqual(["unsnooze", "dismiss", "unread"]);
     expect(inboxItemActions(read, "dismissed")).toEqual(["restore", "unread"]);
+  });
+
+  it("requires explicit acknowledgment of agent override receipts", async () => {
+    const receipt = notification(`${OVERRIDE_NOTIFICATION_PREFIX}test`);
+    expect(inboxItemActions(receipt, "inbox")).toEqual(["acknowledge"]);
+    expect(inboxItemActions({ ...receipt, readAt: receipt.updatedAt }, "inbox")).toEqual([]);
+    const markRead = vi.fn(async () => ({ ok: true as const }));
+    const outcome = await openInboxThread(
+      { environmentId: LAPTOP, notification: receipt },
+      true,
+      markRead,
+    );
+    expect(outcome._tag).toBe("navigate");
+    expect(markRead).not.toHaveBeenCalled();
   });
 
   it("names a failed action and its cause", () => {

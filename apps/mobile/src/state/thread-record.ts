@@ -1,20 +1,20 @@
 import {
   noteThreadRecordWrite,
   overrideActivityRefreshWindowMs,
-  pendingOverrideSignal,
   threadRecordWrites,
 } from "@weave/client-runtime/override-activity";
 import {
   createEnvironmentRpcCommand,
   createEnvironmentRpcQueryAtomFamily,
 } from "@weave/client-runtime/state/runtime";
-import { WS_METHODS, type EnvironmentId } from "@weave/contracts";
+import { AuthOrchestrationReadScope, WS_METHODS, type EnvironmentId } from "@weave/contracts";
 import * as Effect from "effect/Effect";
-import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
+import { Atom, type AtomRegistry } from "effect/reactivity";
 
 import { connectionAtomRuntime } from "../connection/runtime";
 import { threadOrEnvironmentRunSignal } from "./thread-run-signal";
 
+import { environmentSession, sessionHasScope } from "./session";
 import { serverEnvironment } from "./server";
 
 // Read while Instructions is open and refreshed after each change, not on a timer.
@@ -54,9 +54,8 @@ export const threadRecordRestore = createEnvironmentRpcCommand(connectionAtomRun
 });
 
 /**
- * Agent override changes that reach a thread, newest first. The first page reads on mount and once
- * per burst of this thread's run changes and environment run ends, never on a timer. A new change
- * always lands on the first page, so an older page reads again only after this client writes.
+ * Pending pages reread on notification events, including changes outside the retained inbox window.
+ * History's first page follows run changes and older History pages follow local writes.
  */
 export const threadRecordActivity = createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime, {
   label: "mobile:thread-record:activity",
@@ -64,15 +63,23 @@ export const threadRecordActivity = createEnvironmentRpcQueryAtomFamily(connecti
   staleTimeMs: 0,
   idleTtlMs: 0,
   refreshTrigger: ({ environmentId, input }) =>
-    input.before === undefined
+    input.pendingOnly === true
       ? Atom.make((get) => {
-          const runSignal = get(threadOrEnvironmentRunSignal(environmentId, input.threadId));
-          const inbox = get(serverEnvironment.notificationsLive({ environmentId, input: {} }));
-          const items = AsyncResult.getOrElse(inbox, () => null)?.items ?? [];
-          return JSON.stringify([runSignal, pendingOverrideSignal(items, input.threadId)]);
+          const writes = get(threadRecordWrites(environmentId));
+          const session = get(environmentSession.sessionStateAtom(environmentId));
+          const inbox =
+            sessionHasScope(session, AuthOrchestrationReadScope) &&
+            get(serverEnvironment.configValueAtom(environmentId))?.environment.capabilities
+              .notifications === true
+              ? get(serverEnvironment.notificationsLive({ environmentId, input: {} }))
+              : null;
+          return [writes, inbox];
         })
-      : threadRecordWrites(environmentId),
-  refreshTriggerWindowMs: overrideActivityRefreshWindowMs,
+      : input.before === undefined
+        ? threadOrEnvironmentRunSignal(environmentId, input.threadId)
+        : threadRecordWrites(environmentId),
+  refreshTriggerWindowMs: (target) =>
+    target.input.pendingOnly === true ? undefined : overrideActivityRefreshWindowMs(target),
 });
 
 export const threadRecordAdd = createEnvironmentRpcCommand(connectionAtomRuntime, {

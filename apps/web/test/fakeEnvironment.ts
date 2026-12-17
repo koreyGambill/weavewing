@@ -663,6 +663,7 @@ export function installFakeEnvironment(
     readonly groups?: FakeGroups;
     readonly threadStop?: boolean;
     readonly messageBookmarks?: boolean;
+    readonly notifications?: boolean;
     /** Advertise bookmark reminders, which snooze a Mark until it is due. */
     readonly messageBookmarkReminders?: boolean;
     readonly sideChats?: boolean;
@@ -708,6 +709,7 @@ export function installFakeEnvironment(
     options?.summaryHandoffSavedContext ||
     options?.rewindToReply ||
     options?.messageBookmarks ||
+    options?.notifications ||
     options?.messageBookmarkReminders ||
     options?.contextCarry ||
     options?.contextCarrySummary ||
@@ -722,6 +724,7 @@ export function installFakeEnvironment(
         ...baseServerConfig.environment,
         capabilities: {
           ...baseServerConfig.environment.capabilities,
+          ...(options.notifications ? { notifications: true } : {}),
           ...(options.messageBookmarks ? { messageBookmarks: true } : {}),
           ...(options.messageBookmarkReminders ? { messageBookmarkReminders: true } : {}),
           ...(options.threadStop ? { threadStop: true } : {}),

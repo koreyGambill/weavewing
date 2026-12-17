@@ -1,5 +1,4 @@
 import {
-  OVERRIDE_NOTIFICATION_PREFIX,
   type Notification,
   type NotificationSeverity,
   type NotificationStreamEvent,
@@ -40,18 +39,11 @@ export function applyNotificationEvent(
     maxUnreadSeverity: event.maxUnreadSeverity,
     receivedAt,
   };
-  if (event.type === "snapshot") return { ...counts, items: event.items };
+  if (event.type === "snapshot") return { ...counts, items: event.items.slice(0, MAX_ITEMS) };
   const changed = new Set(event.items.map((item) => item.id));
-  const pendingOverride = (item: Notification) =>
-    item.readAt === null && item.id.startsWith(OVERRIDE_NOTIFICATION_PREFIX);
-  const merged = [...event.items, ...inbox.items.filter((item) => !changed.has(item.id))];
-  const items = [
-    ...merged.filter(pendingOverride),
-    ...merged
-      .filter((item) => !pendingOverride(item))
-      .sort(newestFirst)
-      .slice(0, MAX_ITEMS),
-  ].sort(newestFirst);
+  const items = [...event.items, ...inbox.items.filter((item) => !changed.has(item.id))]
+    .sort(newestFirst)
+    .slice(0, MAX_ITEMS);
   return { ...counts, items };
 }
 

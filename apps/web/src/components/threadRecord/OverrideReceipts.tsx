@@ -1,5 +1,5 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
-import { scopeThreadRef } from "@weave/client-runtime/environment";
+import { scopedThreadKey, scopeThreadRef } from "@weave/client-runtime/environment";
 import {
   pendingOverrideReceipts,
   overrideReceipts,
@@ -8,8 +8,11 @@ import {
   type OverrideUndo,
 } from "@weave/client-runtime/override-activity";
 import type { AtomCommandResult } from "@weave/client-runtime/state/runtime";
-import { AuthOrchestrationReadScope, type ScopedThreadRef } from "@weave/contracts";
-import { AsyncResult } from "effect/reactivity";
+import {
+  AuthOrchestrationReadScope,
+  type NotificationId,
+  type ScopedThreadRef,
+} from "@weave/contracts";
 import { SlidersHorizontalIcon } from "lucide-react";
 import { useContext, useState } from "react";
 
@@ -127,10 +130,12 @@ function OverrideReceiptRow({
   threadRef,
   undo,
   onAcknowledge,
+  acknowledging = false,
 }: {
   readonly receipt: OverrideReceipt;
   readonly threadRef: ScopedThreadRef;
   readonly undo: ReceiptUndo;
+  readonly acknowledging?: boolean;
   readonly onAcknowledge?: (() => void) | undefined;
 }) {
   const utc = useSideToolPreferences((state) => state.utc);
@@ -225,7 +230,7 @@ function OverrideReceiptRow({
       </div>
       {onAcknowledge ? (
         <div>
-          <Button size="xs" variant="outline" onClick={onAcknowledge}>
+          <Button size="xs" variant="outline" disabled={acknowledging} onClick={onAcknowledge}>
             Acknowledge
           </Button>
         </div>
@@ -235,27 +240,58 @@ function OverrideReceiptRow({
 }
 
 export function ComposerOverrideReceipts({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
+  return <PendingOverrideReceipts key={scopedThreadKey(threadRef)} threadRef={threadRef} />;
+}
+
+function PendingOverrideReceipts({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
   const { environmentId, threadId } = threadRef;
   const canRead = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
+  const [cursors, setCursors] = useState<readonly number[]>([]);
+  const [acknowledging, setAcknowledging] = useState(false);
+  const before = cursors.at(-1);
   const query = useEnvironmentQuery(
-    canRead ? threadRecordActivity({ environmentId, input: { threadId } }) : null,
+    canRead
+      ? threadRecordActivity({
+          environmentId,
+          input: { threadId, pendingOnly: true, ...(before === undefined ? {} : { before }) },
+        })
+      : null,
   );
-  const inbox = useAtomValue(serverEnvironment.notificationsLive({ environmentId, input: {} }));
   const canAcknowledge = useAtomValue(
     serverEnvironment.updateNotifications.permissionAtom(environmentId),
   );
-  const acknowledge = useAtomCommand(serverEnvironment.updateNotifications);
+  const acknowledge = useAtomCommand(serverEnvironment.updateNotifications, {
+    reportFailure: false,
+  });
+
   const undo = useReceiptUndo(threadRef, (succeeded) => {
     if (!succeeded) query.refresh();
   });
-  if (!canRead || query.data === null || !AsyncResult.isSuccess(inbox)) return null;
-  const receipts = pendingOverrideReceipts(
-    query.data.items,
-    inbox.value.items,
-    threadId,
-    query.dataUpdatedAt,
-  );
-  if (receipts.length === 0) return null;
+  const receipts =
+    !canRead || query.data === null
+      ? []
+      : pendingOverrideReceipts(query.data, threadId, query.dataUpdatedAt);
+  const next = query.data?.pendingOnly === true ? query.data.next : null;
+  async function ack(id: NotificationId) {
+    if (!canAcknowledge || acknowledging) return;
+    setAcknowledging(true);
+    const result = await acknowledge({
+      environmentId,
+      input: { ids: [id], action: { type: "acknowledge" } },
+    });
+    if (result._tag === "Success") query.refresh();
+    else {
+      toastManager.add(
+        stackedThreadToast({
+          type: "error",
+          title: "Could not acknowledge the override change",
+        }),
+      );
+    }
+    setAcknowledging(false);
+  }
+  if (!canRead) return null;
+  if (receipts.length === 0 && before === undefined && !query.error && next === null) return null;
   return (
     <ComposerBanner.Root
       role="region"
@@ -278,12 +314,30 @@ export function ComposerOverrideReceipts({ threadRef }: { readonly threadRef: Sc
           </span>
         </ComposerBanner.Content>
         <ComposerBanner.Actions>
+          {before !== undefined ? (
+            <Button size="xs" variant="outline" onClick={() => setCursors(cursors.slice(0, -1))}>
+              Newer
+            </Button>
+          ) : null}
+          {next !== null ? (
+            <Button size="xs" variant="outline" onClick={() => setCursors([...cursors, next])}>
+              Older
+            </Button>
+          ) : null}
           <Button size="xs" variant="outline" onClick={() => openOverrideHistory(threadRef)}>
             History
           </Button>
         </ComposerBanner.Actions>
       </ComposerBanner.Row>
       <ComposerBanner.Children>
+        {query.error ? (
+          <SideToolEmpty>
+            Could not load override changes.{" "}
+            <Button size="xs" variant="ghost" onClick={query.refresh}>
+              Retry
+            </Button>
+          </SideToolEmpty>
+        ) : null}
         <ul className="max-h-64 divide-y overflow-y-auto">
           {receipts.map((receipt) => (
             <OverrideReceiptRow
@@ -291,15 +345,8 @@ export function ComposerOverrideReceipts({ threadRef }: { readonly threadRef: Sc
               receipt={receipt}
               threadRef={threadRef}
               undo={undo}
-              onAcknowledge={
-                canAcknowledge
-                  ? () =>
-                      void acknowledge({
-                        environmentId,
-                        input: { ids: [receipt.notificationId], action: { type: "acknowledge" } },
-                      })
-                  : undefined
-              }
+              acknowledging={acknowledging || query.isPending}
+              onAcknowledge={canAcknowledge ? () => void ack(receipt.notificationId) : undefined}
             />
           ))}
         </ul>

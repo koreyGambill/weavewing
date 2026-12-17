@@ -28,7 +28,6 @@ import { getRouter } from "../../router";
 import { usePanelThreadScopes } from "../../panelThreadScope";
 import { useToolSidebarStore } from "../../toolSidebarStore";
 import { useWaitingToolStore } from "../questions/waitingToolState";
-import { useOverrideReceiptsStore } from "./overrideReceiptsStore";
 import { openDecisionInPanel, openOverrideHistory } from "../decisions/decisionReveal";
 import {
   ENVIRONMENT_ID,
@@ -106,10 +105,12 @@ function answerActivity(
     read(input).pipe(
       Effect.tap((page) =>
         Effect.promise(async () => {
+          let changed = false;
           page.items.forEach(({ entry }) => {
             const id = overrideNotificationId(entry.threadId, entry.id, entry.revision);
             if (notifications.has(id)) return;
             const threadId = entry.overrideChange?.actorThreadId ?? entry.threadId;
+            changed = true;
             notifications.set(id, {
               id,
               threadId,
@@ -125,8 +126,23 @@ function answerActivity(
               repeatCount: 0,
             });
           });
-          await publishInbox();
+          if (changed) await publishInbox();
         }),
+      ),
+      Effect.map((page) =>
+        input.pendingOnly === true
+          ? {
+              ...page,
+              pendingOnly: true,
+              items: page.items.filter(({ entry }) => {
+                const id = overrideNotificationId(entry.threadId, entry.id, entry.revision);
+                return (
+                  (entry.overrideChange?.actorThreadId ?? entry.threadId) === input.threadId &&
+                  notifications.get(id)?.readAt === null
+                );
+              }),
+            }
+          : page,
       ),
     ),
   );
@@ -145,6 +161,7 @@ function answerActivity(
   );
   return {
     notifications,
+    publishInbox,
     [Symbol.dispose]() {
       update[Symbol.dispose]();
       activity[Symbol.dispose]();
@@ -156,12 +173,12 @@ function answerActivity(
 async function mountThread(
   thread: ReturnType<typeof threadWithHistory>,
   others: ReadonlyArray<ReturnType<typeof threadWithHistory>> = [],
+  notifications = false,
 ) {
   await using stack = new AsyncDisposableStack();
   const initialSize = { width: window.innerWidth, height: window.innerHeight };
   stack.defer(() => page.viewport(initialSize.width, initialSize.height));
   await page.viewport(1280, 800);
-  useOverrideReceiptsStore.setState({ seenThrough: {} });
   useToolSidebarStore.setState(useToolSidebarStore.getInitialState());
   useWaitingToolStore.setState(useWaitingToolStore.getInitialState());
   usePanelThreadScopes.setState(usePanelThreadScopes.getInitialState());
@@ -169,7 +186,7 @@ async function mountThread(
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
   });
-  stack.use(installFakeEnvironment([thread, ...others]));
+  stack.use(installFakeEnvironment([thread, ...others], { notifications }));
   const router = getRouter(
     createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
   );
@@ -280,9 +297,6 @@ it("acknowledges the override and keeps every change in Context's Overrides Hist
     Effect.succeed({ decisions: [], next: null }),
   );
   await using _app = await mountThread(thread);
-  await act(() =>
-    useOverrideReceiptsStore.getState().dismiss(scopeThreadRef(ENVIRONMENT_ID, thread.id), 2),
-  );
   const block = page.getByRole("region", { name: "Override changes by agents" });
   await expect.element(block.getByText("Agent applied override")).toBeVisible();
 
@@ -482,52 +496,6 @@ it("reads changes again in an idle thread once another thread's run ends", async
   await expect.element(block.getByText(lead.title, { exact: true })).toBeVisible();
 });
 
-it("reads once for a burst of run ends across threads, and at once after an Undo", async () => {
-  const { thread, before } = overrideThread("override-receipt-burst");
-  const others = [1, 2, 3].map((index) =>
-    threadWithHistory(`override-receipt-burst-other-${index}`, 1),
-  );
-  let reads = 0;
-  using _activity = answerActivity(() =>
-    Effect.sync((): ThreadRecordActivityPage => {
-      reads++;
-      return { items: [{ sequence: 3, entry: before, current: before }], next: null };
-    }),
-  );
-  using _retire = answerRpc(WS_METHODS.threadRecordRetire, () =>
-    Effect.sync(() => ({ ...before, state: "retired", revision: 2 })),
-  );
-  await using _app = await mountThread(thread, others);
-  const block = page.getByRole("region", { name: "Override changes by agents" });
-  await expect.element(block.getByText("Skip the e2e suite").first()).toBeVisible();
-  const mounted = reads;
-
-  {
-    using _timers = fakeTimers();
-    for (const [index, other] of others.entries()) {
-      const next = threadWithHistory(`override-receipt-burst-other-${index + 1}`, 2);
-      await act(() =>
-        emitThreadShell({
-          ...other,
-          runs: next.runs,
-          items: next.items,
-          shell: { latestRunCompletedAt: DateTime.makeUnsafe(`2099-01-01T00:00:0${index}.000Z`) },
-        }),
-      );
-      await act(() => vi.advanceTimersByTimeAsync(500));
-    }
-    expect(reads).toBe(mounted);
-    await act(() => vi.advanceTimersByTimeAsync(500));
-    await vi.waitFor(() => expect(reads).toBe(mounted + 1));
-    await act(() => vi.advanceTimersByTimeAsync(10_000));
-    expect(reads).toBe(mounted + 1);
-  }
-
-  await block.getByRole("button", { name: "Undo", exact: true }).click();
-  await expect.element(block.getByText("You undid this.")).toBeVisible();
-  await vi.waitFor(() => expect(reads).toBe(mounted + 2));
-});
-
 /** An answer the test holds back until it calls `release`. */
 function heldAnswer<A>(value: A) {
   const gate = Deferred.makeUnsafe<void>();
@@ -559,17 +527,30 @@ async function openHistoryPanel(thread: ReturnType<typeof threadWithHistory>) {
   return panel.getByRole("region", { name: "Agent override changes" });
 }
 
-it("shows an explicit acknowledgment for every pending change on the activity page", async () => {
+it("refreshes an older pending page when another session acknowledges its receipt", async () => {
   const { thread, before } = overrideThread("override-receipt-count");
-  using _activity = answerActivity(() =>
-    Effect.succeed({ items: numberedChanges(before, [9, 8, 7, 6, 5]), next: null }),
+  const sequences = Array.from({ length: 25 }, (_, index) => 25 - index);
+  const activity = numberedChanges(before, sequences);
+  using inbox = answerActivity((input) =>
+    Effect.succeed(
+      input.before === undefined
+        ? { items: activity.slice(0, 24), next: 2 }
+        : { items: activity.slice(24), next: null },
+    ),
   );
-  await using _app = await mountThread(thread);
+  await using _app = await mountThread(thread, [], true);
   const block = page.getByRole("region", { name: "Override changes by agents" });
-  await expect.element(block.getByText("5 changes by agents")).toBeVisible();
-  await expect
-    .element(block.getByRole("button", { name: "Acknowledge" }).nth(4))
-    .toBeInTheDocument();
+  await expect.element(block.getByText("24 changes by agents")).toBeVisible();
+  await block.getByRole("button", { name: "Older" }).click();
+  await expect.element(block.getByText("Override 1", { exact: true }).first()).toBeVisible();
+  const { entry } = activity[24]!;
+  const id = overrideNotificationId(entry.threadId, entry.id, entry.revision);
+  const notice = inbox.notifications.get(id)!;
+  inbox.notifications.set(id, { ...notice, readAt: notice.updatedAt });
+  await act(() => inbox.publishInbox());
+  await expect.element(block.getByRole("button", { name: "Acknowledge" })).not.toBeInTheDocument();
+  await block.getByRole("button", { name: "Newer" }).click();
+  await expect.element(block.getByText("24 changes by agents")).toBeVisible();
 });
 
 it("reads an older History page again after an Undo, but not when another thread's run ends", async () => {
@@ -595,7 +576,6 @@ it("reads an older History page again after an Undo, but not when another thread
   await history.getByRole("button", { name: "Older" }).click();
   await expect.element(history.getByText("Override 3").first()).toBeVisible();
   const olderReads = reads.older;
-  const firstReads = reads.first;
 
   const next = threadWithHistory("override-receipt-older-page-lead", 2);
   {
@@ -610,7 +590,6 @@ it("reads an older History page again after an Undo, but not when another thread
     );
     await act(() => vi.advanceTimersByTimeAsync(2_000));
   }
-  await vi.waitFor(() => expect(reads.first).toBeGreaterThan(firstReads));
   expect(reads.older).toBe(olderReads);
 
   // An Undo above the composer changes the record, which an older page may list too.
@@ -633,8 +612,9 @@ it("reads the viewed thread's first page once after an Undo of an override anoth
   using _activity = answerActivity((input: ThreadRecordActivityInput) =>
     Effect.sync((): ThreadRecordActivityPage => {
       if (input.before !== undefined) reads.older++;
-      else if (input.threadId === lead.id) reads.lead++;
-      else reads.worker++;
+      else if (input.threadId === lead.id) {
+        if (!input.pendingOnly) reads.lead++;
+      } else reads.worker++;
       return { items: [{ sequence: 3, entry: change, current }], next: null };
     }),
   );
