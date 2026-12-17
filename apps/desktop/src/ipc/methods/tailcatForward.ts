@@ -15,8 +15,12 @@ export const openTailcatForward = DesktopIpc.makeIpcMethod({
   result: DesktopTailcatForwardResultSchema,
   handler: Effect.fn("desktop.ipc.tailcatForward.open")(function* ({ address }, event) {
     const forwards = yield* DesktopTailcatForwards.DesktopTailcatForwards;
-    // Trusted senders are the app window, so its web contents own the forward.
-    return yield* forwards.open(address, event?.sender.id ?? -1);
+    // Trusted senders are the app window's main frame, whose current document owns the forward.
+    return yield* forwards.open(address, {
+      id: event?.sender.id ?? -1,
+      // Electron returns no sender frame once that frame has navigated away or gone.
+      isCurrentDocument: () => event !== undefined && event.senderFrame != null,
+    });
   }),
 });
 
