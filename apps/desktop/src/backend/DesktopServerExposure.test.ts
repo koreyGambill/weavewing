@@ -310,7 +310,6 @@ describe("DesktopServerExposure", () => {
           advertisedHost: "192.168.1.20",
           tailscaleServeEnabled: false,
           tailscaleServePort: 443,
-          tailcatEnabled: false,
         });
 
         const backendConfig = yield* serverExposure.backendConfig;
@@ -395,30 +394,6 @@ describe("DesktopServerExposure", () => {
         const persisted = yield* settings.get;
         assert.equal(persisted.tailscaleServeEnabled, true);
         assert.equal(persisted.tailscaleServePort, 8443);
-      }),
-    ),
-  );
-
-  it.effect("turns tailcat on for the backend while it stays bound to loopback", () =>
-    withHarness(
-      emptyNetworkInterfaces,
-      Effect.gen(function* () {
-        const serverExposure = yield* DesktopServerExposure.DesktopServerExposure;
-        const settings = yield* DesktopAppSettings.DesktopAppSettings;
-
-        yield* settings.load;
-        yield* serverExposure.configureFromSettings({ port: 4173 });
-
-        const changed = yield* serverExposure.setTailcatEnabled(true);
-        assert.equal(changed.requiresRelaunch, true);
-        assert.equal(changed.state.tailcatEnabled, true);
-        assert.equal(changed.state.mode, "local-only");
-        const backend = yield* serverExposure.backendConfig;
-        assert.equal(backend.tailcatEnabled, true);
-        assert.equal(backend.bindHost, "127.0.0.1");
-
-        assert.equal((yield* serverExposure.setTailcatEnabled(true)).requiresRelaunch, false);
-        assert.equal((yield* settings.get).tailcatEnabled, true);
       }),
     ),
   );

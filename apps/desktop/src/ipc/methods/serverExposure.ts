@@ -58,21 +58,6 @@ export const setTailscaleServeEnabled = DesktopIpc.makeIpcMethod({
   }),
 });
 
-export const setTailcatEnabled = DesktopIpc.makeIpcMethod({
-  channel: IpcChannels.SET_TAILCAT_ENABLED_CHANNEL,
-  payload: Schema.Boolean,
-  result: DesktopServerExposureStateSchema,
-  handler: Effect.fn("desktop.ipc.serverExposure.setTailcatEnabled")(function* (enabled) {
-    const lifecycle = yield* DesktopLifecycle.DesktopLifecycle;
-    const serverExposure = yield* DesktopServerExposure.DesktopServerExposure;
-    const change = yield* serverExposure.setTailcatEnabled(enabled);
-    if (change.requiresRelaunch) {
-      yield* lifecycle.relaunch(enabled ? "tailcat-enabled" : "tailcat-disabled");
-    }
-    return change.state;
-  }),
-});
-
 export const getAdvertisedEndpoints = DesktopIpc.makeIpcMethod({
   channel: IpcChannels.GET_ADVERTISED_ENDPOINTS_CHANNEL,
   payload: Schema.Void,
