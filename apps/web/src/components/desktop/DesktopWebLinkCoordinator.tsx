@@ -5,6 +5,7 @@ import {
 } from "@weave/client-runtime/state/runtime";
 import type { EnvironmentId, ScopedThreadRef } from "@weave/contracts";
 import { sourceControlClients } from "@weave/client-runtime/source-control-clients";
+import { isLocalLoopbackHost } from "@weave/shared/hostClassification";
 import { promptLinkAppPath } from "@weave/shared/promptLinks";
 import { readPairingAppLink, resolveRemotePairingTarget } from "@weave/shared/remote";
 import { useRouter } from "@tanstack/react-router";
@@ -124,14 +125,19 @@ export function DesktopWebLinkCoordinator() {
     // A repeated click would only ask again and then fail on the spent one-time token.
     if (pairedUrlsRef.current.has(pairingUrl)) return;
     // The origin keeps the scheme visible, so a plain HTTP backend is not mistaken for HTTPS.
-    let origin: string;
+    let confirmation: string;
     try {
-      origin = new URL(resolveRemotePairingTarget({ pairingUrl }).httpBaseUrl).origin;
+      const target = resolveRemotePairingTarget({ pairingUrl });
+      const url = new URL(target.httpBaseUrl);
+      confirmation =
+        target.tailcatAddress !== undefined && isLocalLoopbackHost(url.hostname)
+          ? "Pair with this computer through Tailcat?"
+          : `Add the backend at ${url.origin}?`;
     } catch (error) {
       reportPairingFailure(error);
       return;
     }
-    const confirmed = (await requestConfirmDialog(`Add the backend at ${origin}?`)) ?? false;
+    const confirmed = (await requestConfirmDialog(confirmation)) ?? false;
     if (!confirmed) return;
     const result = await connectPairingEnvironment({ pairingUrl });
     if (result._tag === "Failure") {

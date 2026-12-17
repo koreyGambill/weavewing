@@ -9,6 +9,7 @@ import {
   isServerNetworkAccessible,
   networkAccessWithoutEndpointDescription,
   parseManualDesktopSshTarget,
+  parseRemotePairingFields,
   pairingEndpointOptions,
   resolveAccessEnvironmentId,
   resolveTailscaleServeBaseUrl,
@@ -95,6 +96,22 @@ it("shares a Tailcat address only when the explicit Tailcat choice is used", () 
     url: "http://127.0.0.1/pair#token=test-token&tailcat=tcAddress",
     qrShareable: true,
   });
+});
+
+it("passes a pasted Tailcat link intact to desktop onboarding", () => {
+  const { relay } = pairingEndpointOptions([], "test-token", true, {
+    state: "running",
+    address: "tcAddress",
+  });
+  expect(parseRemotePairingFields({ host: relay.url!, pairingCode: "" })).toEqual({
+    pairingUrl: relay.url,
+  });
+  expect(
+    parseRemotePairingFields({
+      host: "http://192.168.1.42:3774/pair#token=test-token",
+      pairingCode: "",
+    }),
+  ).toEqual({ host: "http://192.168.1.42:3774", pairingCode: "test-token" });
 });
 
 it.each([

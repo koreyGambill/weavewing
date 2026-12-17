@@ -167,7 +167,8 @@ export function buildTailcatPairingUrl(credential: string, address: string): str
   return setPairingTokenOnUrl(new URL("http://127.0.0.1/pair"), credential, address).toString();
 }
 
-const getPairingTailcatAddressFromUrl = (url: URL): string | null => {
+/** Reads a valid Tailcat address from a pairing link fragment. */
+export const getPairingTailcatAddressFromUrl = (url: URL): string | null => {
   const address = readHashParams(url).get(PAIRING_TAILCAT_PARAM)?.trim() ?? "";
   return TAILCAT_ADDRESS_PATTERN.test(address) ? address : null;
 };

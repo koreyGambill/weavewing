@@ -75,6 +75,10 @@ export function PrivacySettings({ environmentId }: { environmentId: EnvironmentI
           }
         />
         <SettingsRow
+          title="Mobile app updates"
+          description="Mobile builds with over-the-air updates enabled contact Expo at launch to check for an update."
+        />
+        <SettingsRow
           title="Git and GitHub"
           description="Git contacts configured remotes for fetches and pushes. Pull request lookups use the GitHub CLI."
           control={

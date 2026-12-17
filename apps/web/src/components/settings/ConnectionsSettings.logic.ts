@@ -3,6 +3,7 @@ import * as DateTime from "effect/DateTime";
 import { resolveDesktopPairingUrl, resolveHostedPairingUrl } from "./pairingUrls";
 import {
   buildTailcatPairingUrl,
+  getPairingTailcatAddressFromUrl,
   getPairingTokenFromUrl,
   setPairingTokenOnUrl,
 } from "@weave/shared/remote";
@@ -283,9 +284,11 @@ export function parseManualDesktopSshTarget(input: {
   };
 }
 
-export function parsePairingUrlFields(
-  input: string,
-): { readonly host: string; readonly pairingCode: string } | null {
+export function parsePairingUrlFields(input: string): {
+  readonly host: string;
+  readonly pairingCode: string;
+  readonly pairingUrl?: string;
+} | null {
   const trimmed = input.trim();
   if (!trimmed) return null;
 
@@ -294,7 +297,10 @@ export function parsePairingUrlFields(
       /^[a-zA-Z][a-zA-Z\d+.-]*:\/\//u.test(trimmed) || trimmed.startsWith("//")
         ? trimmed
         : `https://${trimmed}`;
-    const url = new URL(urlLikeInput, window.location.origin);
+    const url = new URL(
+      urlLikeInput,
+      trimmed.startsWith("//") ? window.location.origin : undefined,
+    );
     const hostedPairingRequest = readHostedPairingRequest(url);
     if (hostedPairingRequest) {
       return {
@@ -308,6 +314,7 @@ export function parsePairingUrlFields(
     return {
       host: url.origin,
       pairingCode,
+      ...(getPairingTailcatAddressFromUrl(url) === null ? {} : { pairingUrl: url.toString() }),
     };
   } catch {
     return null;
@@ -317,11 +324,10 @@ export function parsePairingUrlFields(
 export function parseRemotePairingFields(input: {
   readonly host: string;
   readonly pairingCode: string;
-}): {
-  readonly host: string;
-  readonly pairingCode: string;
-} {
+}): { readonly host: string; readonly pairingCode: string } | { readonly pairingUrl: string } {
   const parsedPairingUrl = parsePairingUrlFields(input.host);
+  if (parsedPairingUrl?.pairingUrl !== undefined)
+    return { pairingUrl: parsedPairingUrl.pairingUrl };
   if (parsedPairingUrl) return parsedPairingUrl;
 
   const host = input.host.trim();

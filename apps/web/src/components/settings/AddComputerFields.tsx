@@ -351,17 +351,20 @@ export function AddComputerFields({
   const handleSavedBackendHostChange = (value: string) => {
     const parsedPairingUrl = parsePairingUrlFields(value);
     if (parsedPairingUrl) {
-      setSavedBackendHost(parsedPairingUrl.host);
-      setSavedBackendPairingCode(parsedPairingUrl.pairingCode);
+      setSavedBackendHost(parsedPairingUrl.pairingUrl ?? parsedPairingUrl.host);
+      setSavedBackendPairingCode(parsedPairingUrl.pairingUrl ? "" : parsedPairingUrl.pairingCode);
       return;
     }
     setSavedBackendHost(value);
   };
+  const hasTailcatLink = parsePairingUrlFields(savedBackendHost)?.pairingUrl !== undefined;
   const renderRemoteFields = () => (
     <div className="space-y-3">
       <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_10rem]">
         <label className="block">
-          <span className="mb-1.5 block text-xs font-medium text-foreground">Host</span>
+          <span className="mb-1.5 block text-xs font-medium text-foreground">
+            Host or pairing link
+          </span>
           <Input
             value={savedBackendHost}
             onChange={(event) => handleSavedBackendHostChange(event.target.value)}
@@ -376,14 +379,14 @@ export function AddComputerFields({
             value={savedBackendPairingCode}
             onChange={(event) => setSavedBackendPairingCode(event.target.value)}
             placeholder="PAIRCODE"
-            disabled={isAddingSavedBackend}
+            disabled={isAddingSavedBackend || hasTailcatLink}
             spellCheck={false}
           />
         </label>
       </div>
       <div>
         <span className="mt-1 block text-2xs text-muted-foreground">
-          Paste a full pairing URL here to fill both fields automatically.
+          Paste a pairing link or enter a host and pairing code.
         </span>
       </div>
     </div>
