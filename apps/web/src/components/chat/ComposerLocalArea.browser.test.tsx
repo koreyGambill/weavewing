@@ -31,6 +31,9 @@ function QuickLookHarness(props: {
   readonly chatHeight: number;
   readonly placement: StackPlacement;
   readonly draftHeight: number | undefined;
+  /** The tab whose content is a single line; the other runs long. */
+  readonly shortTab: "first" | "second" | undefined;
+  readonly tabbed: boolean;
 }) {
   const { open, toggle, select } = useComposerLocalArea(threadRef);
   const [draft, setDraft] = useState("");
@@ -44,18 +47,20 @@ function QuickLookHarness(props: {
           label="Peek"
           regionLabel="Peek in this thread"
           icon={null}
-          tabs={{
-            label: "Peek views",
-            value: tab,
-            items: [
-              { value: "first", label: "First" },
-              { value: "second", label: "Second" },
-            ],
-          }}
+          {...(props.tabbed && {
+            tabs: {
+              label: "Peek views",
+              value: tab,
+              items: [
+                { value: "first", label: "First" },
+                { value: "second", label: "Second" },
+              ],
+            },
+          })}
           onOpenInPanel={props.onOpenInPanel}
         >
           <p>{tab === "first" ? "First content" : "Second content"}</p>
-          <div className="h-[900px]" />
+          {props.shortTab === tab ? null : <div className="h-[900px]" />}
         </ComposerLocalArea>
       )}
       <div data-slot="composer-shell">
@@ -109,6 +114,7 @@ async function renderHarness(
   chatHeight = 600,
   placement: StackPlacement = "bottom",
   draftHeight?: number,
+  content: { readonly shortTab?: "first" | "second"; readonly tabbed?: boolean } = {},
 ) {
   dropComposerLocalArea(threadRef);
   setComposerQuickLookHeight(null);
@@ -119,6 +125,8 @@ async function renderHarness(
       chatHeight={chatHeight}
       placement={placement}
       draftHeight={draftHeight}
+      shortTab={content.shortTab}
+      tabbed={content.tabbed ?? true}
     />,
   );
   return { screen, onOpenInPanel };
@@ -312,4 +320,72 @@ it("restores beside a tall draft at the height it had, without a taller frame fi
   await vi.waitFor(() => expect(quickLookBody().style.height).toBe(before));
   recorded.stop();
   expect(recorded.heights.filter((height) => height !== "")).toEqual([before]);
+});
+
+it.each([
+  { shortTab: "first", placement: "bottom", pinned: false },
+  { shortTab: "second", placement: "bottom", pinned: true },
+  { shortTab: "first", placement: "flow", pinned: true },
+  { shortTab: "second", placement: "inline-side-chat", pinned: false },
+] as const)(
+  "holds its height and tab line between a short and a long tab ($shortTab short, $placement)",
+  async ({ shortTab, placement, pinned }) => {
+    const { screen } = await renderHarness(600, placement, undefined, { shortTab });
+    await using _screen = screen;
+    await toggleButton().click();
+    if (pinned) await quickLook().getByRole("button", { name: "Pin" }).click();
+    const tabLine = () =>
+      document.querySelector("[data-composer-quick-look-tabs]")!.getBoundingClientRect().top;
+    const draft = page.getByRole("textbox", { name: "Draft" });
+    const draftTop = () => (draft.element() as HTMLElement).getBoundingClientRect().top;
+    await expect.element(quickLook().getByText("First content")).toBeVisible();
+    await vi.waitFor(() => expect(quickLookBody().getAttribute("style")).not.toBeNull());
+    const first = { body: quickLookBody().getBoundingClientRect().height, tabs: tabLine() };
+    const firstDraftTop = draftTop();
+
+    await quickLook().getByRole("tab", { name: "Second" }).click();
+    await expect.element(quickLook().getByText("Second content")).toBeVisible();
+    expect(quickLookBody().getBoundingClientRect().height).toBe(first.body);
+    expect(tabLine()).toBe(first.tabs);
+    expect(draftTop()).toBe(firstDraftTop);
+
+    await quickLook().getByRole("tab", { name: "First" }).click();
+    await expect.element(quickLook().getByText("First content")).toBeVisible();
+    expect(quickLookBody().getBoundingClientRect().height).toBe(first.body);
+    expect(tabLine()).toBe(first.tabs);
+
+    // The draft still takes clicks and typing with the quick look open, pinned or not.
+    await draft.click();
+    await userEvent.keyboard("still typing");
+    await expect.element(draft).toHaveValue("still typing");
+    await expect.element(quickLook()).toBeVisible();
+  },
+);
+
+it("keeps a resized height across tabs of any length", async () => {
+  const { screen } = await renderHarness(600, "bottom", undefined, { shortTab: "second" });
+  await using _screen = screen;
+  await toggleButton().click();
+  const grip = quickLook().getByRole("separator", { name: "Resize Peek" });
+  (grip.element() as HTMLElement).focus();
+  await userEvent.keyboard("{Home}{ArrowUp}");
+  await vi.waitFor(() => expect(quickLookBody().getBoundingClientRect().height).toBe(128));
+  await quickLook().getByRole("tab", { name: "Second" }).click();
+  await expect.element(quickLook().getByText("Second content")).toBeVisible();
+  expect(quickLookBody().getBoundingClientRect().height).toBe(128);
+});
+
+it("fits short content without tabs instead of holding the default height", async () => {
+  const { screen } = await renderHarness(600, "bottom", undefined, {
+    shortTab: "first",
+    tabbed: false,
+  });
+  await using _screen = screen;
+  await toggleButton().click();
+  await expect.element(quickLook().getByText("First content")).toBeVisible();
+  await vi.waitFor(() => expect(quickLookBody().style.maxHeight).not.toBe(""));
+  const body = quickLookBody();
+  expect(body.style.height).toBe("");
+  expect(body.getBoundingClientRect().height).toBeLessThan(96);
+  expect(body.getBoundingClientRect().height).toBe(body.scrollHeight);
 });

@@ -8,7 +8,7 @@ const CHAT_RESERVE = 160;
 const EXPANDED_CHAT_RESERVE = 48;
 /** A quick look never takes more of the chat's height than this, so typing room stays. */
 const MAX_CHAT_SHARE = 0.6;
-/** Until the user resizes it, a quick look fits its content up to this, or this share of the chat. */
+/** Until the user resizes it, a quick look takes this, or this share of the chat, whichever is less. */
 const DEFAULT_MAX_HEIGHT = 384;
 const DEFAULT_CHAT_SHARE = 0.4;
 /** In a chat too short for the minimum, the content still keeps a line, and the header stays on screen. */
@@ -37,8 +37,11 @@ export function quickLookHeightBounds(input: {
   return { min: Math.min(QUICK_LOOK_MIN_HEIGHT, bounded), max: bounded };
 }
 
-/** The content's height: the user's, or its own up to the default cap, always within `bounds`. */
-export function quickLookContentMaxHeight(
+/**
+ * The content's height, or the most an untabbed quick look's content fits within: the user's, or
+ * the default share of the chat, always within `bounds`.
+ */
+export function quickLookContentHeight(
   stored: number | null,
   chatHeight: number,
   bounds: QuickLookHeightBounds,

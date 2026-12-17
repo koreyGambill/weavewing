@@ -3,7 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 import { quickLookToggleCloses } from "./composerLocalAreaState";
 import {
   QUICK_LOOK_MIN_HEIGHT,
-  quickLookContentMaxHeight,
+  quickLookContentHeight,
   quickLookExpandedHeight,
   quickLookHeightBounds,
   quickLookHeightForKey,
@@ -41,16 +41,16 @@ describe("quickLookHeightBounds", () => {
   });
 });
 
-describe("quickLookContentMaxHeight", () => {
+describe("quickLookContentHeight", () => {
   const bounds = { min: QUICK_LOOK_MIN_HEIGHT, max: 300 };
-  it("fits content up to the default cap within the bounds", () => {
-    expect(quickLookContentMaxHeight(null, 2000, bounds)).toBe(300);
-    expect(quickLookContentMaxHeight(null, 500, bounds)).toBe(200);
+  it("defaults to the lesser of the cap and the chat's share, within the bounds", () => {
+    expect(quickLookContentHeight(null, 2000, bounds)).toBe(300);
+    expect(quickLookContentHeight(null, 500, bounds)).toBe(200);
   });
 
   it("clamps a stored height to today's bounds", () => {
-    expect(quickLookContentMaxHeight(480, 2000, bounds)).toBe(300);
-    expect(quickLookContentMaxHeight(150, 2000, bounds)).toBe(150);
+    expect(quickLookContentHeight(480, 2000, bounds)).toBe(300);
+    expect(quickLookContentHeight(150, 2000, bounds)).toBe(150);
   });
 });
 
