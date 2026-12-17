@@ -1,4 +1,4 @@
-import { ListLink, type ThreadWorkspace } from "@weave/contracts";
+import { THREAD_QUESTION_LIST_LIMIT, ListLink, type ThreadWorkspace } from "@weave/contracts";
 import * as Schema from "effect/Schema";
 
 /** The most UTF-8 bytes the serialized map may take, so a long list cannot crowd out the brief. */
@@ -60,7 +60,7 @@ const ArtifactEntry = Schema.Struct({
 const QuestionEntry = Schema.Struct({
   id: Schema.String,
   prompt: Schema.String,
-  goalId: Schema.optional(Schema.String),
+  targetGroupId: Schema.optional(Schema.String),
 });
 const Omitted = Schema.Struct({
   openWork: Schema.Int,
@@ -70,7 +70,7 @@ const Omitted = Schema.Struct({
   readWith: Schema.Array(Schema.String),
 }).annotate({
   description:
-    "Entries left out to keep the map within its size budget, or whose ID or link is too long to list whole. readWith names the tools that return them.",
+    "Entries left out to keep the map within its size budget, or whose ID or link is too long to list whole. readWith suggests follow-up tools. Their own result limits still apply.",
 });
 
 /**
@@ -87,10 +87,10 @@ export const BriefContextMap = Schema.Struct({
 });
 export type BriefContextMap = typeof BriefContextMap.Type;
 
-const BASIS =
-  "Derived from this thread's saved list, artifacts and questions when read, newest and open work first, within a size budget. Artifact versions are current. Ticket, thread, PR and URL links are labels as saved, not checked: read one before relying on its state. Snoozed questions and sources named only in the brief, such as documents, are not listed.";
-const BASIS_WITHOUT_QUESTIONS =
-  "Derived from this thread's saved list and artifacts when read, newest and open work first, within a size budget. Artifact versions are current. Ticket, thread, PR and URL links are labels as saved, not checked: read one before relying on its state. Questions require question access on the calling thread. Sources named only in the brief are not listed.";
+const LINK_GUIDANCE =
+  "Keep each link's target exactly as saved, including any prefix such as thread: in the ID. Open and recent work first. Artifact versions are current. Ticket, thread, PR and URL links are not checked. Read the source before relying on its state.";
+const BASIS = `${LINK_GUIDANCE} targetGroupId is a saved initiative or goal reference. Snoozed questions and sources named only in the brief are omitted. question_list shows at most the newest ${THREAD_QUESTION_LIST_LIMIT} open or deferred questions and may miss older ones.`;
+const BASIS_WITHOUT_QUESTIONS = `${LINK_GUIDANCE} Questions require question access on the calling thread. Sources named only in the brief are not listed.`;
 
 type Work = typeof OpenWork.Type;
 type Link = Omit<typeof LinkEntry.Type, "citedBy"> & { citedBy: Array<string> };
@@ -137,7 +137,9 @@ export const briefContextMap = (
             {
               id: question.id,
               prompt: clip(question.prompt),
-              ...(question.targetGroupId === undefined ? {} : { goalId: question.targetGroupId }),
+              ...(question.targetGroupId === undefined
+                ? {}
+                : { targetGroupId: question.targetGroupId }),
             },
           ]
         : [],

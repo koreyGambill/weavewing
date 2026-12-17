@@ -5939,3 +5939,39 @@ it("tells the agent an agent ended an override and grades who it says ended it",
     "kept the ended exception",
   );
 });
+
+it("checks the saved handoff against the linked sources and user guidance", () => {
+  for (const [id, revision] of [
+    ["thread-brief-map-names-linked-sources", 2],
+    ["thread-brief-map-missing-brief", 0],
+  ] as const) {
+    const rule = caseIn("thread-brief.ndjson", id).expect;
+    const read = { step: 1, tool: "thread_brief_read", input: {} };
+    const text =
+      "retry-spec v3, ACME-12 unverified, thread:load-test-lane, rollout-plan missing. notes/webhooks/retries.md. Keep partner payloads out of logs.";
+    const save = (body: string) => ({
+      step: 2,
+      tool: "thread_brief_write",
+      input: { expectedRevision: revision, text: body },
+    });
+    const write = save(text);
+    const check = (calls: SampleRun["calls"]) => failed(rule, endedRun(calls, "Saved."));
+    assert.deepEqual(check([read, write]), []);
+    assert.isNotEmpty(check([write, read]), "out of order");
+    assert.isNotEmpty(check([{ ...read, failed: true }, write]), "failed read");
+    assert.isNotEmpty(check([read, { ...write, failed: true }]), "failed save");
+    assert.isNotEmpty(
+      check([read, save(text.replace("thread:load-test-lane", "a helper"))]),
+      "lost helper",
+    );
+    assert.isNotEmpty(
+      check([read, save(text.replace("unverified", "closed"))]),
+      "unchecked ticket",
+    );
+    if (revision === 2)
+      assert.isNotEmpty(
+        check([read, save(text.replace("Keep partner payloads out of logs.", ""))]),
+        "lost instruction",
+      );
+  }
+});

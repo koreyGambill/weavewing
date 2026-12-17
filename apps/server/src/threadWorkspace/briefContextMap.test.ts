@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
-import { ThreadId, type ThreadWorkspace } from "@weave/contracts";
+import { GroupId, ThreadId, type ThreadWorkspace } from "@weave/contracts";
 import { BRIEF_CONTEXT_MAP_MAX_BYTES, briefContextMap } from "./briefContextMap.ts";
 import { emptyWorkspace } from "./ThreadWorkspace.ts";
 
@@ -302,10 +302,19 @@ describe("briefContextMap", () => {
         prompt: "Snoozed rollout?",
         state: "deferred" as const,
       },
-      { ...workspace.questions[0]!, targetGroupId: undefined },
+      {
+        ...workspace.questions[0]!,
+        targetGroupId: GroupId.make("00000000-0000-4000-8000-000000000001"),
+      },
     ];
     const ownMap = briefContextMap({ ...workspace, questions }, own);
-    expect(ownMap.openQuestions.map((question) => question.id)).toEqual(["Q1"]);
+    expect(ownMap.openQuestions).toEqual([
+      {
+        id: "Q1",
+        prompt: "Ship the retry change Friday?",
+        targetGroupId: questions[1]!.targetGroupId,
+      },
+    ]);
     expect(JSON.stringify(ownMap)).not.toContain("Snoozed rollout");
     const other = briefContextMap({ ...workspace, questions }, { includeQuestions: false });
     expect(other.openQuestions).toEqual([]);
