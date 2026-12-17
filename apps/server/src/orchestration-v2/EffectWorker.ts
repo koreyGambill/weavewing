@@ -34,6 +34,7 @@ import * as MessageSummaryService from "./MessageSummaryService.ts";
 import * as CommentService from "../comments/CommentService.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import { isOverrideSteer } from "./overrideSteer.ts";
 import { continueRestartedRun } from "./RestartContinuation.ts";
 
 const isProviderTurnControlError = Schema.is(ProviderTurnControlService.ProviderTurnControlError);
@@ -399,6 +400,13 @@ export const layerExecutor: Layer.Layer<
                     const messageId = effect.request.messageId;
                     const message = projection.messages.find((item) => item.id === messageId);
                     const run = projection.runs.find((item) => item.id === message?.runId);
+                    // The thread record carries the override to the next turn instead.
+                    if (isOverrideSteer(message?.origin)) {
+                      return yield* Effect.logInfo(
+                        "orchestration-v2.effect-worker.override-steer-dropped",
+                        { threadId: effect.threadId, messageId },
+                      );
+                    }
                     if (message === undefined || run === undefined || message.origin === undefined)
                       return yield* error;
                     // Notifications must be queued messages.

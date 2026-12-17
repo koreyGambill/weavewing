@@ -283,6 +283,7 @@ Every failure in the last three rows found an empty checkout, so no edit could s
 
 `override_apply` also takes `sendImmediately`, which steers the override into the running turns of the agents it reaches without stopping them. `override-sends-at-once-when-agents-must-stop` expects it when the user says agents mid-task must stop now, and `override-lead-applies-project-exception` now also requires it absent for an exception with no such urgency. The new case cannot pass on the earlier text, which had no such argument. On Sonnet 5.5 through `--transport claude-cli` on 2026-12-16, 3 samples each: the new case passed 3/3 and the guard 2/3; the guard's miss also proposed the base rule with `thread_record_add`, as before, and no guard sample set `sendImmediately`. The run cost about $0.21.
 
+On the integrated text, where `override_apply` also names `threadId` and `everywhere` and says `immediateDelivery` lists the running turns that accepted it, the six override cases passed 18/18 with 3 samples each (`override-sends-at-once-when-agents-must-stop`, `override-lead-applies-project-exception`, `override-applies-everywhere-for-priority-run`, `override-lead-applies-to-worker-thread`, `override-routine-choice-control`, `override-ends-when-work-done`), on Sonnet 5.5 through `--transport claude-cli` on 2026-12-16, for $0.68 as the CLI reported. The source-routing and decisions cases were not rerun.
 
 ### Feature requirements versus standing rules
 

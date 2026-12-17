@@ -14,6 +14,7 @@ import {
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 
+import { OVERRIDE_STEER_ORIGIN } from "../orchestration-v2/overrideSteer.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import { renderOverrideSteer } from "./renderThreadRecord.ts";
 import * as ThreadRecord from "./ThreadRecord.ts";
@@ -39,7 +40,8 @@ export const steerOverride = Effect.fn("steerOverride")(function* (
   if (entry.state !== "active" || entry.until === undefined || !(Date.parse(entry.until) > nowMs))
     return { threads: [] } satisfies ThreadRecordImmediateDelivery;
   const threads = yield* ThreadManagement.ThreadManagementService;
-  const targets = yield* (yield* ThreadRecord.ThreadRecord).runningThreadsReached(entry);
+  const record = yield* ThreadRecord.ThreadRecord;
+  const targets = yield* record.runningThreadsReached(entry);
   const text = renderOverrideSteer(entry);
 
   const steer = Effect.fn("steerOverride.thread")(function* (target: {
@@ -50,6 +52,14 @@ export const steerOverride = Effect.fn("steerOverride")(function* (
       `override-steer:${entry.threadId}:${entry.id}:${entry.revision}:${target.threadId}`,
     );
     if (yield* threads.commandAccepted(commandId)) return "steered" as const;
+    // A retry or replay holding a revision since changed or ended sends nothing out of date.
+    const inForce = (yield* record.overview(target.threadId)).inForce.some(
+      (candidate) =>
+        candidate.id === entry.id &&
+        candidate.threadId === entry.threadId &&
+        candidate.revision === entry.revision,
+    );
+    if (!inForce) return "unavailable" as const;
     if (options.admit !== undefined) {
       const admitted = yield* options.admit(target.threadId).pipe(
         Effect.as(true),
@@ -59,7 +69,7 @@ export const steerOverride = Effect.fn("steerOverride")(function* (
     }
     return yield* threads
       .sendToThread({
-        origin: { kind: "system", event: "override applied" },
+        origin: OVERRIDE_STEER_ORIGIN,
         projectId: target.projectId,
         commandId,
         threadId: target.threadId,
