@@ -96,6 +96,7 @@ export function renderSavedContextHandoff(input: SavedContextInput): {
     limits.push("The source thread has no saved brief.");
   } else if (
     cutoffMs === null &&
+    input.brief !== null &&
     input.latestCompletedRunMs !== null &&
     Date.parse(input.brief.updatedAt) < input.latestCompletedRunMs
   ) {

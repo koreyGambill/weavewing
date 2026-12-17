@@ -128,7 +128,9 @@ it("keeps the newest messages in speaker order when the conversation does not fi
 });
 
 it("says which saved records could not be read", () => {
-  const { text } = renderSavedContextHandoff(input({ unreadable: ["brief"] }));
+  const { text } = renderSavedContextHandoff(
+    input({ unreadable: ["brief"], latestCompletedRunMs: Date.parse(later) }),
+  );
   assert.include(text, "The brief could not be read, so this handoff has none.");
   assert.notInclude(text, "has no saved brief");
 });
