@@ -105,6 +105,7 @@ it.effect(
             reason: "A priority release run needs the test machines.",
           },
           lead,
+          Effect.void,
         );
         yield* effects.drain();
         // Applying starts no turn anywhere, and reading the activity is no delivery.
@@ -131,6 +132,7 @@ it.effect(
             reason: "Two slots are enough.",
           },
           lead,
+          Effect.void,
         );
         yield* send(worker);
         assert.include(yield* lastPrompt, SECOND);
