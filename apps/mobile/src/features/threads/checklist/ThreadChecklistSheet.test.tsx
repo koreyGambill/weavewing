@@ -25,6 +25,7 @@ const harness = vi.hoisted(() => ({
   canWrite: true,
   read: null as Read | null,
   checklist: null as { revision: number; items: ReadonlyArray<ListItem> } | null,
+  verifying: false,
   write: vi.fn(),
 }));
 
@@ -117,7 +118,11 @@ vi.mock("../../../lib/copyTextWithHaptic", () => ({
 vi.mock("../../../state/session", () => ({ useEnvironmentScope: () => true }));
 vi.mock("../../../state/thread-checklist", () => ({
   updateThreadChecklist: { permissionAtom: () => ({}) },
-  useThreadChecklist: () => ({ read: harness.read, checklist: harness.checklist }),
+  useThreadChecklist: () => ({
+    read: harness.read,
+    checklist: harness.checklist,
+    verifying: harness.verifying,
+  }),
   writeThreadChecklist: (_ref: unknown, input: Omit<ThreadListUpdateInput, "threadId">) =>
     harness.write(input),
 }));
@@ -183,6 +188,7 @@ async function openSheet() {
 afterEach(() => {
   discardChecklistDraft(draftKey);
   harness.canWrite = true;
+  harness.verifying = false;
   harness.write.mockReset();
 });
 
@@ -194,6 +200,17 @@ it("shows a read-only checklist without its write controls", async () => {
   expect(sheet.container.textContent).toContain("Item child");
   expect(sheet.container.textContent).toContain("read-only");
   expect(sheet.button("Add item")).toBeUndefined();
+  expect(sheet.button("Mark done: Item root")?.disabled).toBe(true);
+});
+
+it("says the saved checklist is being checked and keeps it locked meanwhile", async () => {
+  ready([item("root")]);
+  harness.read = { ...harness.read!, isPending: true };
+  harness.verifying = true;
+  await using sheet = await openSheet();
+
+  expect(sheet.container.textContent).toContain("Checking for the latest checklist…");
+  expect(sheet.button("Add item")?.disabled).toBe(true);
   expect(sheet.button("Mark done: Item root")?.disabled).toBe(true);
 });
 

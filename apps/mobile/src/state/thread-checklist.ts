@@ -91,20 +91,24 @@ export async function writeThreadChecklist(
 }
 
 /**
- * Only the live read includes the linked work's current state. Until it first answers, the saved
- * read stands in, and `read.isPending` stays true so nothing acts on the missing link states.
+ * Only the live read includes the linked work's current state. Until it answers at the saved
+ * revision or later, the saved read stands in and `verifying` and `read.isPending` stay true, so
+ * nothing acts on the missing link states. A live answer with no thread wins over the saved read.
  */
 export function useThreadChecklist(ref: ScopedThreadRef) {
   const live = useReadScopedQuery(ref.environmentId, () => checklistQuery(ref));
   const saved = useReadScopedQuery(ref.environmentId, () => savedChecklistRead(ref));
-  const read =
-    live.data === null && live.error === null && saved.data !== null
-      ? { ...live, data: saved.data }
-      : live;
+  const savedRevision = saved.data?.[0]?.revision;
+  const liveRevision = live.data?.[0]?.revision;
+  const verifying =
+    live.error === null &&
+    savedRevision !== undefined &&
+    (live.data === null || (liveRevision !== undefined && liveRevision < savedRevision));
+  const read = verifying ? { ...live, data: saved.data, isPending: true } : live;
   const entry = read.data?.[0];
   const checklist: ThreadChecklist | null =
     entry === undefined ? null : { revision: entry.revision, items: entry.items };
-  return { read, checklist };
+  return { read, checklist, verifying };
 }
 
 /**

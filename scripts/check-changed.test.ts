@@ -8,6 +8,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Option from "effect/Option";
 import { afterAll, assert, describe, it } from "@effect/vitest";
 import * as Clock from "effect/Clock";
+import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Sink from "effect/Sink";
@@ -20,6 +21,7 @@ import {
   defaultConcurrency,
   gitLines,
   ignoredCheckInputs,
+  makeOutputTail,
   runSteps,
   splitTests,
   summarizeTypecheck,
@@ -62,16 +64,17 @@ describe("check:changed", () => {
           return {
             name,
             ...options,
-            run: Effect.gen(function* () {
-              startedAt[name] = (yield* Clock.currentTimeMillis) / 1000;
-              active += slots;
-              maxActive = Math.max(maxActive, active);
-              if (options.serial) maxSerial = Math.max(maxSerial, ++serialActive);
-              yield* Effect.sleep("1 second");
-              active -= slots;
-              if (options.serial) serialActive--;
-              return { ok: true, output: "" };
-            }),
+            run: () =>
+              Effect.gen(function* () {
+                startedAt[name] = (yield* Clock.currentTimeMillis) / 1000;
+                active += slots;
+                maxActive = Math.max(maxActive, active);
+                if (options.serial) maxSerial = Math.max(maxSerial, ++serialActive);
+                yield* Effect.sleep("1 second");
+                active -= slots;
+                if (options.serial) serialActive--;
+                return { ok: true, output: "" };
+              }),
           };
         };
         const fiber = yield* runSteps(
@@ -114,12 +117,11 @@ describe("check:changed", () => {
         [
           {
             name: "hangs",
-            run: Effect.never.pipe(
-              Effect.onInterrupt(() => Effect.sync(() => (interrupted = true))),
-            ),
+            run: () =>
+              Effect.never.pipe(Effect.onInterrupt(() => Effect.sync(() => (interrupted = true)))),
           },
-          { name: "fails", run: Effect.succeed({ ok: false, output: "error" }) },
-          { name: "passes", run: Effect.succeed({ ok: true, output: "" }) },
+          { name: "fails", run: () => Effect.succeed({ ok: false, output: "error" }) },
+          { name: "passes", run: () => Effect.succeed({ ok: true, output: "" }) },
         ],
         { concurrency: 3, timeoutSeconds: 10 },
       ).pipe(Effect.forkChild);
@@ -139,6 +141,45 @@ describe("check:changed", () => {
       );
     }),
   );
+
+  it.effect("prints what a step wrote to its tail before the timeout killed it", () =>
+    Effect.gen(function* () {
+      const printed: Array<string> = [];
+      const testConsole = {
+        ...globalThis.console,
+        log: (...args: ReadonlyArray<unknown>) => {
+          printed.push(args.join(" "));
+        },
+      } satisfies Console.Console;
+      const fiber = yield* runSteps(
+        [
+          {
+            name: "test (2 files)",
+            run: (tail) =>
+              Effect.sync(() => tail.append(" ✓ src/finished.test.ts (3 tests) 40ms\n")).pipe(
+                Effect.andThen(Effect.never),
+              ),
+          },
+        ],
+        { concurrency: 1, timeoutSeconds: 10 },
+      ).pipe(Effect.provideService(Console.Console, testConsole), Effect.forkChild);
+      yield* TestClock.adjust("10 seconds");
+      yield* Fiber.join(fiber);
+
+      assert.deepStrictEqual(printed, [
+        "\n> vp test (2 files)  TIMEOUT  killed after 10s",
+        " ✓ src/finished.test.ts (3 tests) 40ms",
+      ]);
+    }),
+  );
+
+  it("keeps only the end of a step's output and says how much it dropped", () => {
+    const tail = makeOutputTail(8);
+    tail.append("abcd");
+    assert.strictEqual(tail.read(), "abcd");
+    tail.append("efghij");
+    assert.strictEqual(tail.read(), "[2 earlier characters dropped]\ncdefghij");
+  });
 
   it("runs the .github/scripts node:test files with node --test, not vitest", () => {
     assert.deepStrictEqual(
@@ -496,7 +537,8 @@ function launcherFixture(committed: Record<string, string> = {}) {
       }
       console.log('vp run: 0/1 successful');
     }
-    process.exit(args[0] === process.env.FAIL_STEP ? 23 : 0);
+    if (args[0] === process.env.HANG_STEP) setInterval(() => {}, 1000);
+    else process.exit(args[0] === process.env.FAIL_STEP ? 23 : 0);
   `,
   );
   // Select the Windows launcher without changing the Effect runtime's host platform.
@@ -687,3 +729,23 @@ it.each([true, false])(
     }
   },
 );
+
+it.each([
+  ["lint", "lint"],
+  ["run", "typecheck (1 packages)"],
+  ["install", "unused patches"],
+])("prints a hung %s step's output when its timeout kills it", (command, step) => {
+  using project = launcherFixture();
+  project.write(project.source, "export const value = 2;\n");
+  project.write(
+    "packages/example/package.json",
+    JSON.stringify({ name: "example", version: "1.0.1" }),
+  );
+  const result = project.run("", { HANG_STEP: command, CHECK_CHANGED_TIMEOUT: "3" });
+  expect(result.status, result.stdout + result.stderr).toBe(1);
+  const block = result.stdout
+    .split(`> vp ${step}  TIMEOUT  killed after 3s`)[1]
+    ?.split("\n> vp ")[0];
+  expect(block, result.stdout).toContain(`fixture stdout: ${command}`);
+  expect(block, result.stdout).toContain(`fixture stderr: ${command}`);
+});

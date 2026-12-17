@@ -104,9 +104,6 @@ interface WaitingSheetProps {
     questionId: string,
     controls: {
       readonly onDone: () => void;
-      readonly onBack: () => void;
-      /** Names the list Back returns to. */
-      readonly backLabel: string;
     },
   ) => ReactNode;
   /** The thread's answered questions, listed first under History. */
@@ -371,12 +368,14 @@ function WaitingSheet(
   if (queueFrom !== null && props.renderQuestionQueue !== undefined) {
     const back = () => setQueueFrom(null);
     return (
-      <Sheet title="Questions" fullHeight onClose={props.onClose} onBack={back}>
-        {props.renderQuestionQueue(queueFrom, {
-          onDone: props.onClose,
-          onBack: back,
-          backLabel: title,
-        })}
+      <Sheet
+        title="Questions"
+        fullHeight
+        onClose={props.onClose}
+        onBack={back}
+        backLabel={`Back to ${title}`}
+      >
+        {props.renderQuestionQueue(queueFrom, { onDone: props.onClose })}
       </Sheet>
     );
   }

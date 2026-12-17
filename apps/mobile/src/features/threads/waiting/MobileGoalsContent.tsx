@@ -101,6 +101,7 @@ function MobileGoalsContent(props: {
   const { openThread } = props;
   return (
     <ScrollView
+      contentInsetAdjustmentBehavior="automatic"
       className="flex-1"
       contentContainerClassName="gap-3 px-4 pb-6 pt-2"
       keyboardShouldPersistTaps="handled"

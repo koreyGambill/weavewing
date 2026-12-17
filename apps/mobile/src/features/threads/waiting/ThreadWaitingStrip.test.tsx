@@ -81,6 +81,11 @@ vi.mock("../../../components/ui/Sheet", async () => {
         <AndroidSheet {...props} />
       ) : (
         <div role="dialog" aria-label={props.title}>
+          {props.backLabel && (
+            <button type="button" onClick={props.onBack}>
+              {props.backLabel}
+            </button>
+          )}
           {props.children}
         </div>
       ),
@@ -310,13 +315,7 @@ describe("the controls above the composer", () => {
 
   it("opens Questions with only open questions, discussions left to Collaboration, and a question's queue going back to Questions", async () => {
     everyKind();
-    const renderQuestionQueue = vi.fn(
-      (questionId: string, queue: { readonly backLabel: string; readonly onBack: () => void }) => (
-        <button type="button" onClick={queue.onBack}>
-          Queue from {questionId} back to {queue.backLabel}
-        </button>
-      ),
-    );
+    const renderQuestionQueue = vi.fn((questionId: string) => <span>Queue from {questionId}</span>);
     harness.shell = {
       ...harness.shell,
       waiting: [
@@ -331,9 +330,10 @@ describe("the controls above the composer", () => {
       expect(sheet(container)?.textContent).not.toContain("Which host?");
       expect(sheet(container)?.textContent).not.toContain("Rotate the key");
       await act(async () => findButton(container, "Which port?")?.click());
-      const queue = findButton(container, "Queue from Q1 back to Questions");
-      expect(queue).toBeDefined();
-      await act(async () => queue?.click());
+      expect(sheet(container)?.textContent).toContain("Queue from Q1");
+      const back = findButton(container, "Back to Questions");
+      expect(back).toBeDefined();
+      await act(async () => back?.click());
       expect(findButton(container, "Which port?")).toBeDefined();
     } finally {
       await unmount();

@@ -1514,6 +1514,127 @@ it("says linked tickets could not be checked when only the saved todos load", as
     .toBeDisabled();
 });
 
+const plainChecklist = (
+  thread: { readonly id: ThreadId; readonly title: string },
+  revision: number,
+  text: string,
+  state: "open" | "done" = "open",
+) => ({
+  ...linkedChecklist(thread),
+  revision,
+  items: [{ ...linkedChecklist(thread).items[0]!, id: text, text, state, links: [] }],
+});
+
+it("shows no saved todos once the live read finds no thread", async () => {
+  const thread = threadWithHistory("checklist-live-missing", 1);
+  using _list = answerRpc(WS_METHODS.threadListRead, (input: { readonly savedOnly?: boolean }) =>
+    Effect.succeed(input.savedOnly ? [plainChecklist(thread, 2, "Stale task")] : []),
+  );
+  const { stack, screen } = await mountApp([thread], 1280);
+  await using _app = stack;
+  await act(() => useThreadContextSidebarStore.getState().show("checklist"));
+  const checklist = screen.getByRole("region", { name: "Marks", exact: true });
+  await expect
+    .element(checklist.getByText("This thread is no longer on its server."))
+    .toBeVisible();
+  expect(checklist.getByText("Stale task").query()).toBeNull();
+});
+
+it("keeps loading when the saved read fails while the live read is pending", async () => {
+  const thread = threadWithHistory("checklist-saved-failed", 1);
+  const release = Deferred.makeUnsafe<void>();
+  using _list = answerRpc(WS_METHODS.threadListRead, (input: { readonly savedOnly?: boolean }) =>
+    input.savedOnly
+      ? Effect.fail(new ThreadWorkspaceError({ code: "storage", message: "Disk busy." }))
+      : Deferred.await(release).pipe(Effect.as([plainChecklist(thread, 2, "Live task")])),
+  );
+  const { stack, screen } = await mountApp([thread], 1280);
+  await using _app = stack;
+  await act(() => useThreadContextSidebarStore.getState().show("checklist"));
+  const checklist = screen.getByRole("region", { name: "Marks", exact: true });
+  await expect.element(checklist.getByText("Loading todos…")).toBeVisible();
+  expect(checklist.getByText("Disk busy.", { exact: false }).query()).toBeNull();
+  Deferred.doneUnsafe(release, Effect.void);
+  await expect.element(checklist.getByText("Live task")).toBeVisible();
+});
+
+it("says the todos could not be refreshed when only saved todos without links load", async () => {
+  const thread = threadWithHistory("checklist-live-failed-plain", 1);
+  using _list = answerRpc(WS_METHODS.threadListRead, (input: { readonly savedOnly?: boolean }) =>
+    input.savedOnly
+      ? Effect.succeed([plainChecklist(thread, 2, "Saved task")])
+      : Effect.fail(new ThreadWorkspaceError({ code: "storage", message: "Tracker offline." })),
+  );
+  const { stack, screen } = await mountApp([thread], 1280);
+  await using _app = stack;
+  await act(() => useThreadContextSidebarStore.getState().show("checklist"));
+  const checklist = screen.getByRole("region", { name: "Marks", exact: true });
+  await expect.element(checklist.getByText("Saved task")).toBeVisible();
+  await expect
+    .element(checklist.getByText("Could not refresh todos: Tracker offline."))
+    .toBeVisible();
+});
+
+it("rereads the saved todos after a refused write while the live read is pending", async () => {
+  const thread = threadWithHistory("checklist-conflict", 1);
+  let savedRevision = 2;
+  using _list = answerRpc(WS_METHODS.threadListRead, (input: { readonly savedOnly?: boolean }) =>
+    input.savedOnly
+      ? Effect.succeed([
+          savedRevision === 2
+            ? plainChecklist(thread, 2, "Old task")
+            : plainChecklist(thread, 3, "New task"),
+        ])
+      : Effect.never,
+  );
+  using _update = answerRpc(WS_METHODS.threadListUpdate, () => {
+    savedRevision = 3;
+    return Effect.fail(
+      new ThreadWorkspaceError({ code: "conflict", message: "The list changed." }),
+    );
+  });
+  const { stack, screen } = await mountApp([thread], 1280);
+  await using _app = stack;
+  await act(() => useThreadContextSidebarStore.getState().show("checklist"));
+  const checklist = screen.getByRole("region", { name: "Marks", exact: true });
+  await userEvent.click(checklist.getByRole("checkbox", { name: "Complete Old task" }));
+  await expect.element(checklist.getByText("New task")).toBeVisible();
+});
+
+it("keeps one thread's written todos out of the next thread in a pinned Marks panel", async () => {
+  const alpha = threadWithHistory("checklist-alpha", 1);
+  const beta = threadWithHistory("checklist-beta", 1);
+  using _list = answerRpc(WS_METHODS.threadListRead, (input: { readonly threadId: ThreadId }) =>
+    Effect.succeed([
+      input.threadId === alpha.id
+        ? plainChecklist(alpha, 5, "Alpha task")
+        : plainChecklist(beta, 1, "Beta task"),
+    ]),
+  );
+  using _update = answerRpc(WS_METHODS.threadListUpdate, () =>
+    Effect.succeed({
+      ...plainChecklist(alpha, 6, "Alpha task", "done"),
+      artifacts: [],
+      questions: [],
+      updatedAt: null,
+    }),
+  );
+  const { stack, screen, router } = await mountApp([alpha, beta], 1280);
+  await using _app = stack;
+  await act(() => {
+    useToolSidebarStore.getState().dispatch({ type: "show", view: "checklist" });
+    useToolSidebarStore.getState().dispatch({ type: "pin" });
+  });
+  const panel = screen.getByRole("complementary", { name: "Side panel" });
+  await userEvent.click(panel.getByRole("checkbox", { name: "Complete Alpha task" }));
+  await expect
+    .element(panel.getByRole("checkbox", { name: "Complete Alpha task" }))
+    .not.toBeInTheDocument();
+  await act(() => router.navigate({ to: `/${ENVIRONMENT_ID}/${beta.id}` }));
+  await expect.element(panel.getByText("Beta task")).toBeVisible();
+  expect(panel.getByText("Alpha task").query()).toBeNull();
+});
+
 it("files Collaboration under Everywhere in the view picker, not This thread", async () => {
   const { stack, screen } = await mountApp([threadWithHistory("picker-groups", 1)], 390);
   await using _app = stack;
