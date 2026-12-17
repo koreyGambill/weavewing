@@ -60,7 +60,7 @@ export function PrivacySettings({ environmentId }: { environmentId: EnvironmentI
       <SettingsSection {...searchableSetting("what-weavewing-sends")}>
         <SettingsRow
           {...searchableSetting("provider-update-checks")}
-          description="The server checks providers for new versions and fetches model catalogs. The desktop app checks its release feed. You can also check manually from Providers or desktop About."
+          description="The server checks providers for new versions and fetches model catalogs. On desktop, the local environment’s setting also controls app update checks. You can check manually from Providers or desktop About."
           managed={managedUpdates}
           status={managedUpdates ? <ManagedNotice>{managedUpdates}</ManagedNotice> : null}
           control={
@@ -79,8 +79,8 @@ export function PrivacySettings({ environmentId }: { environmentId: EnvironmentI
           description="Mobile builds with over-the-air updates enabled contact Expo at launch to check for an update."
         />
         <SettingsRow
-          title="Git and GitHub"
-          description="Git contacts configured remotes for fetches and pushes. Pull request lookups use the GitHub CLI."
+          title="Git and pull requests"
+          description="Git contacts configured remotes for fetches and pushes. Pull request lookups contact your source control service."
           control={
             <Button variant="outline" size="sm" render={<Link to="/settings/source-control" />}>
               Source control
