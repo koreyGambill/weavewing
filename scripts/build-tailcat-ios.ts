@@ -17,6 +17,7 @@ import * as HostProcess from "@weave/shared/HostProcess";
 
 import {
   buildTailcatXcframework,
+  publishTailcatIosBuild,
   TAILCAT_IOS_BUILD_STAMP,
   TAILCAT_VERSION,
   TailcatBuildError,
@@ -71,7 +72,7 @@ const buildTailcatIos = Effect.fn("buildTailcatIos")(function* () {
     const staging = yield* stagingFor(cached);
     const workDir = yield* fs.makeTempDirectoryScoped({ prefix: "weave-tailcat-ios-" });
     yield* buildTailcatXcframework({ outputDir: staging, workDir });
-    yield* moveIntoPlace(staging, cached);
+    yield* publishTailcatIosBuild(staging, cached);
   }
   const staging = yield* stagingFor(vendor);
   yield* fs.copy(cached, staging);

@@ -516,3 +516,27 @@ export const buildTailcatXcframework = Effect.fn("tailcat.buildTailcatXcframewor
       .pipe(Effect.mapError(fsError));
   },
 );
+
+/**
+ * Moves a finished iOS build from its staging directory into its cache entry. Each build fills its
+ * own staging directory, so an entry exists only once complete; when a concurrent build published
+ * the entry first, that entry stays and this build's copy is dropped.
+ */
+export const publishTailcatIosBuild = Effect.fn("tailcat.publishTailcatIosBuild")(function* (
+  staging: string,
+  entry: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const fsError = (cause: { readonly message: string }) =>
+    new TailcatBuildError({ step: "build", detail: cause.message });
+  yield* fs.makeDirectory(path.dirname(entry), { recursive: true }).pipe(Effect.mapError(fsError));
+  // rename never replaces a directory that has contents, so the first build to publish wins.
+  const renamed = yield* fs.rename(staging, entry).pipe(Effect.result);
+  if (renamed._tag === "Success") return;
+  const published = yield* fs
+    .exists(path.join(entry, "VERSION"))
+    .pipe(Effect.orElseSucceed(() => false));
+  if (!published) return yield* fsError(renamed.failure);
+  yield* fs.remove(staging, { recursive: true, force: true }).pipe(Effect.mapError(fsError));
+});
