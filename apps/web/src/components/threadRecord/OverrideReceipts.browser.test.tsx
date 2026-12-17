@@ -556,6 +556,48 @@ it("reads an older History page again after an Undo, but not when another thread
   await vi.waitFor(() => expect(reads.older).toBeGreaterThan(olderReads));
 });
 
+it("reads the viewed thread's first page once after an Undo of an override another thread holds", async () => {
+  const { thread: lead, before } = overrideThread("override-receipt-cross-undo");
+  const worker = threadWithHistory("override-receipt-cross-undo-worker", 1);
+  let current: ThreadRecordEntry = {
+    ...before,
+    threadId: worker.id,
+    overrideChange: { action: "applied", reason: "Unblock the worker", actorThreadId: lead.id },
+  };
+  const change = current;
+  const reads = { lead: 0, worker: 0, older: 0 };
+  using _activity = answerRpc(WS_METHODS.threadRecordActivity, (input: ThreadRecordActivityInput) =>
+    Effect.sync((): ThreadRecordActivityPage => {
+      if (input.before !== undefined) reads.older++;
+      else if (input.threadId === lead.id) reads.lead++;
+      else reads.worker++;
+      return { items: [{ sequence: 3, entry: change, current }], next: null };
+    }),
+  );
+  using _retire = answerRpc(WS_METHODS.threadRecordRetire, () =>
+    Effect.sync(() => {
+      current = { ...change, state: "retired", revision: 2 };
+      return current;
+    }),
+  );
+  await using _app = await mountThread(lead, [worker]);
+  const block = page.getByRole("region", { name: "Override changes by agents" });
+  await expect.element(block.getByRole("button", { name: "Undo", exact: true })).toBeVisible();
+  const history = await openHistoryPanel(lead);
+  await expect.element(history.getByRole("button", { name: "Undo", exact: true })).toBeVisible();
+  const mounted = { ...reads };
+
+  await history.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect.element(history.getByText("You undid this.")).toBeVisible();
+  // The block above the composer shows what the server now says, not what it read before.
+  await expect.element(block.getByText(/^It changed again since/)).toBeVisible();
+  {
+    using _timers = fakeTimers();
+    await act(() => vi.advanceTimersByTimeAsync(10_000));
+  }
+  expect(reads).toEqual({ ...mounted, lead: mounted.lead + 1 });
+});
+
 it("keeps History's older page while the panel's decisions load", async () => {
   const { thread, before } = overrideThread("override-receipt-history-page");
   const [newest, older] = numberedChanges(before, [9, 3]);

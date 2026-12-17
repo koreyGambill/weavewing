@@ -116,6 +116,7 @@ const makeEnvironmentQueryHarness = Effect.fn("TestEnvironmentQuery.makeHarness"
     refreshTrigger,
     refreshTriggerWindowMs,
     idleTtlMs,
+    staleTimeMs,
     persistence,
     initialState,
     rpcSession,
@@ -127,6 +128,7 @@ const makeEnvironmentQueryHarness = Effect.fn("TestEnvironmentQuery.makeHarness"
     readonly onAnswer?: QueryAnswerHandler<undefined, A>;
     readonly isFinal?: (value: A) => boolean;
     readonly idleTtlMs?: number;
+    readonly staleTimeMs?: number;
     readonly persistence?: QueryPersistence<A>;
     readonly initialState?: SupervisorConnectionState;
     readonly rpcSession?: RpcSession.RpcSession;
@@ -167,7 +169,7 @@ const makeEnvironmentQueryHarness = Effect.fn("TestEnvironmentQuery.makeHarness"
   );
   const family = createEnvironmentQueryAtomFamily(runtime, {
     label: "test.environment-query",
-    staleTimeMs: 60_000,
+    staleTimeMs: staleTimeMs ?? 60_000,
     ...(persistence === undefined ? {} : { persistence }),
     execute: () => execute,
     ...(refreshTrigger === undefined ? {} : { refreshTrigger: () => refreshTrigger }),
@@ -1931,7 +1933,11 @@ describe("refresh trigger windows", () => {
 
   /** A mounted query on a fake clock that counts its reads and how many ran at once. */
   const windowedQuery = Effect.fn("TestEnvironmentQuery.windowed")(function* (
-    options: { readonly holdReads?: boolean } = {},
+    options: {
+      readonly holdReads?: boolean;
+      readonly idleTtlMs?: number;
+      readonly staleTimeMs?: number;
+    } = {},
   ) {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const stats = { reads: 0, running: 0, mostAtOnce: 0 };
@@ -1954,7 +1960,8 @@ describe("refresh trigger windows", () => {
     const harness = yield* makeEnvironmentQueryHarness(execute, {
       refreshTrigger: trigger,
       refreshTriggerWindowMs: WINDOW_MS,
-      idleTtlMs: 0,
+      idleTtlMs: options.idleTtlMs ?? 0,
+      ...(options.staleTimeMs === undefined ? {} : { staleTimeMs: options.staleTimeMs }),
     });
     const registry = AtomRegistry.make();
     const unmount = registry.mount(harness.atom);
@@ -1973,6 +1980,7 @@ describe("refresh trigger windows", () => {
       registry,
       atom: harness.atom,
       unmount,
+      remount: () => registry.mount(harness.atom),
       advance,
       change: () => registry.set(trigger, ++signal),
       release: () => held.splice(0).forEach((settle) => settle()),
@@ -2047,6 +2055,58 @@ describe("refresh trigger windows", () => {
       const query = yield* windowedQuery();
       yield* query.advance(60_000);
       expect(query.stats.reads).toBe(1);
+    }),
+  );
+
+  it.effect("shows the follow-up read a finished read starts as waiting, then its answer", () =>
+    Effect.gen(function* () {
+      const query = yield* windowedQuery({ holdReads: true });
+      query.registry.refresh(query.atom);
+      yield* query.advance(0);
+      query.change();
+      yield* query.advance(WINDOW_MS);
+      query.release();
+      yield* query.advance(0);
+      expect(query.stats.reads).toBe(3);
+      expect(query.registry.get(query.atom).waiting).toBe(true);
+      query.release();
+      yield* query.advance(0);
+      const settled = query.registry.get(query.atom);
+      expect(settled.waiting).toBe(false);
+      expect(AsyncResult.getOrElse(settled, () => 0)).toBe(3);
+    }),
+  );
+
+  it.effect("reads once on a remount after the trigger changed while nothing read", () =>
+    Effect.gen(function* () {
+      const query = yield* windowedQuery({ staleTimeMs: 0 });
+      query.unmount();
+      yield* query.advance(0);
+      query.change();
+      query.remount();
+      yield* query.advance(0);
+      expect(query.stats.reads).toBe(2);
+      yield* query.advance(WINDOW_MS * 3);
+      expect(query.stats.reads).toBe(2);
+    }),
+  );
+
+  it.effect("stops reading when its last reader leaves, while the cache keeps its data", () =>
+    Effect.gen(function* () {
+      const query = yield* windowedQuery({ idleTtlMs: 60_000 });
+      query.change();
+      query.unmount();
+      yield* query.advance(WINDOW_MS * 2);
+      for (let index = 0; index < 5; index += 1) {
+        query.change();
+        yield* query.advance(WINDOW_MS);
+      }
+      expect(query.stats.reads).toBe(1);
+      query.remount();
+      yield* query.advance(0);
+      expect(query.stats.reads).toBe(2);
+      yield* query.advance(WINDOW_MS * 3);
+      expect(query.stats.reads).toBe(2);
     }),
   );
 
