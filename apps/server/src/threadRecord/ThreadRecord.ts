@@ -1184,6 +1184,8 @@ const make = Effect.gen(function* () {
       // entry now must reach it, so a rule kept to another thread, then or since, never shows.
       const concernsHere = sql`(changed.thread_id = ${threadId}
         OR json_extract(changed.payload_json, '$.overrideChange.actorThreadId') = ${threadId})`;
+      // The overrideChange.action filter must match thread_record_override_activity_idx exactly, or
+      // a page scans every revision.
       const rows = yield* sql<{
         sequence: number;
         entry_json: string;

@@ -158,6 +158,7 @@ import Migration0145 from "./Migrations/145_PendingProviderSwitches.ts";
 import Migration0146 from "./Migrations/146_LinkMentions.ts";
 import Migration0147 from "./Migrations/147_FeedPostChannels.ts";
 import Migration0148 from "./Migrations/148_Comments.ts";
+import Migration0149 from "./Migrations/149_ThreadRecordOverrideActivityIndex.ts";
 
 const migrationEntries = [
   [1, "OrchestrationEvents", Migration0001, true],
@@ -309,6 +310,7 @@ const migrationEntries = [
   [146, "LinkMentions", Migration0146, false],
   [147, "FeedPostChannels", Migration0147, false],
   [148, "Comments", Migration0148, false],
+  [149, "ThreadRecordOverrideActivityIndex", Migration0149, false],
 ] as const;
 
 // Destructive includes incompatible schema changes and rewrites of existing data.
