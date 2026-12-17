@@ -668,7 +668,9 @@ const buildCliArchive = Effect.fn("buildCliArchive")(function* (input: {
     outputPath: tailcatPath,
     workDir: yield* fs.makeTempDirectoryScoped({ prefix: "weave-tailcat-" }),
   });
-  yield* fs.copyFile(tailcatLicense, path.join(path.dirname(tailcatPath), "LICENSE"));
+  const stagedLicense = path.join(path.dirname(tailcatPath), "LICENSE");
+  yield* fs.copyFile(tailcatLicense, stagedLicense);
+  if (input.platform === "mac") yield* fs.chmod(stagedLicense, 0o644);
   yield* fs.writeFileString(
     path.join(path.dirname(tailcatPath), "THIRD_PARTY_NOTICES"),
     tailcatNotices,

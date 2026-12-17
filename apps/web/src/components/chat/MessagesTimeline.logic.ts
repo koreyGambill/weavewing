@@ -1124,7 +1124,6 @@ function timelineEntryIsToolBackedCard(entry: TimelineEntry): boolean {
     entry.kind === "html-render" ||
     entry.kind === "mcp-app" ||
     entry.kind === "sent-message" ||
-    entry.kind === "thread-questions" ||
     entry.kind === "thread-tasks" ||
     entry.kind === "thread-answer" ||
     entry.kind === "thread-decision"
@@ -1174,7 +1173,6 @@ function deriveTrailingAssistantEntryIds(
       }
       continue;
     }
-    if (entry.kind === "thread-questions") continue;
     const ownRunId =
       timelineEntryFoldRunId(entry, runlessKey) ??
       (timelineEntryIsToolBackedCard(entry) ? (timelineEntryRunId(entry) ?? runlessKey) : null);
