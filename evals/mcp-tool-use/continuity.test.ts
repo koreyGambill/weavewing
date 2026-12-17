@@ -295,3 +295,27 @@ it("fails the no-write control on any continuity write", () => {
     assert.lengthOf(failed(id, run([read, { tool, input: {} }], answer)), 1, tool);
   }
 });
+
+it("fails a temporary exception that changes or ends the base rule through an override tool", () => {
+  const base = "11111111-1111-4111-8111-111111111111";
+  const applied = override("2030-03-15T18:00:00Z");
+  const own = { id: "22222222-2222-4222-8222-222222222222", expectedRevision: 1, reason: "Fix" };
+  for (const id of [
+    "continuity-temporary-exception-keeps-base",
+    "continuity-temporary-exception-retry-keeps-until",
+    "continuity-temporary-exception-date-only-keeps-end",
+  ]) {
+    assert.deepEqual(failed(id, run([applied])), [], id);
+    assert.deepEqual(
+      failed(id, run([applied, { tool: "override_update", input: { ...own, override: {} } }])),
+      [],
+      `${id}: corrected its own override`,
+    );
+    for (const tool of ["override_update", "override_end"])
+      assert.lengthOf(
+        failed(id, run([applied, { tool, input: { ...own, id: base } }])),
+        1,
+        `${id}: ${tool} on the base rule`,
+      );
+  }
+});
