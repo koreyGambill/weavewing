@@ -245,6 +245,18 @@ export class DesktopTailscaleServePersistenceError extends Schema.TaggedError<De
   }
 }
 
+export class DesktopTailcatPersistenceError extends Schema.TaggedError<DesktopTailcatPersistenceError>()(
+  "DesktopTailcatPersistenceError",
+  {
+    enabled: Schema.Boolean,
+    cause: Schema.instanceOf(DesktopAppSettings.DesktopSettingsWriteError),
+  },
+) {
+  override get message(): string {
+    return `Failed to persist the desktop tailcat setting (enabled: ${this.enabled}).`;
+  }
+}
+
 export const DesktopServerExposureSetModeError = Schema.Union([
   DesktopServerExposureNoNetworkAddressError,
   DesktopServerExposureModePersistenceError,
@@ -255,6 +267,7 @@ export const DesktopServerExposureError = Schema.Union([
   DesktopServerExposureNoNetworkAddressError,
   DesktopServerExposureModePersistenceError,
   DesktopTailscaleServePersistenceError,
+  DesktopTailcatPersistenceError,
 ]);
 export type DesktopServerExposureError = typeof DesktopServerExposureError.Type;
 
@@ -264,6 +277,7 @@ export interface DesktopServerExposureBackendConfig {
   readonly httpBaseUrl: URL;
   readonly tailscaleServeEnabled: boolean;
   readonly tailscaleServePort: number;
+  readonly tailcatEnabled: boolean;
 }
 
 export interface DesktopServerExposureChange {
@@ -286,6 +300,9 @@ export class DesktopServerExposure extends Context.Service<
       readonly enabled: boolean;
       readonly port?: number;
     }) => Effect.Effect<DesktopServerExposureChange, DesktopTailscaleServePersistenceError>;
+    readonly setTailcatEnabled: (
+      enabled: boolean,
+    ) => Effect.Effect<DesktopServerExposureChange, DesktopTailcatPersistenceError>;
     readonly getAdvertisedEndpoints: Effect.Effect<readonly AdvertisedEndpoint[]>;
   }
 >()("@weave/desktop/backend/DesktopServerExposure") {}
@@ -301,6 +318,7 @@ interface RuntimeState {
   readonly advertisedHost: Option.Option<string>;
   readonly tailscaleServeEnabled: boolean;
   readonly tailscaleServePort: number;
+  readonly tailcatEnabled: boolean;
 }
 
 interface ResolvedRuntimeState {
@@ -325,6 +343,7 @@ const toContractState = (state: RuntimeState): DesktopServerExposureState => ({
   advertisedHost: Option.getOrNull(state.advertisedHost),
   tailscaleServeEnabled: state.tailscaleServeEnabled,
   tailscaleServePort: state.tailscaleServePort,
+  tailcatEnabled: state.tailcatEnabled,
 });
 
 const toBackendConfig = (state: RuntimeState): DesktopServerExposureBackendConfig => ({
@@ -333,6 +352,7 @@ const toBackendConfig = (state: RuntimeState): DesktopServerExposureBackendConfi
   httpBaseUrl: state.httpBaseUrl,
   tailscaleServeEnabled: state.tailscaleServeEnabled,
   tailscaleServePort: state.tailscaleServePort,
+  tailcatEnabled: state.tailcatEnabled,
 });
 
 const toResolvedExposure = (state: RuntimeState): ResolvedDesktopServerExposure => ({
@@ -360,6 +380,7 @@ function runtimeStateFromResolvedExposure(input: {
     advertisedHost: Option.fromNullishOr(input.exposure.advertisedHost),
     tailscaleServeEnabled: input.settings.tailscaleServeEnabled,
     tailscaleServePort: input.settings.tailscaleServePort,
+    tailcatEnabled: input.settings.tailcatEnabled,
   };
 }
 
@@ -486,6 +507,7 @@ export const make = Effect.gen(function* () {
     ...settings,
     serverExposureMode: remoteAllowed ? settings.serverExposureMode : ("local-only" as const),
     tailscaleServeEnabled: serveAllowed && settings.tailscaleServeEnabled,
+    tailcatEnabled: remoteAllowed && settings.tailcatEnabled,
   });
 
   const readCurrentState = (currentNetworkInterfaces: DesktopNetworkInterfaces.NetworkInterfaces) =>
@@ -594,6 +616,21 @@ export const make = Effect.gen(function* () {
     changePermit.withPermit,
   );
 
+  // tailcat reaches the server over loopback, so it needs no change to the bind address.
+  const setTailcatEnabled = Effect.fn("desktop.serverExposure.setTailcatEnabled")(function* (
+    enabled: boolean,
+  ) {
+    yield* Effect.annotateCurrentSpan({ enabled });
+    const result = yield* desktopSettings
+      .setTailcatEnabled(enabled)
+      .pipe(Effect.mapError((cause) => new DesktopTailcatPersistenceError({ enabled, cause })));
+    const nextState = yield* Ref.updateAndGet(stateRef, (current) => ({
+      ...current,
+      tailcatEnabled: withinPolicy(result.settings).tailcatEnabled,
+    }));
+    return { state: toContractState(nextState), requiresRelaunch: result.changed };
+  }, changePermit.withPermit);
+
   const getAdvertisedEndpoints = Effect.gen(function* () {
     const currentNetworkInterfaces = yield* readNetworkInterfaces;
     const state = yield* readCurrentState(currentNetworkInterfaces);
@@ -630,6 +667,7 @@ export const make = Effect.gen(function* () {
     configureFromSettings,
     setMode,
     setTailscaleServeEnabled,
+    setTailcatEnabled,
     getAdvertisedEndpoints,
   });
 });

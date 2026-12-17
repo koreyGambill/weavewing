@@ -539,6 +539,7 @@ export interface DesktopServerExposureState {
   advertisedHost: string | null;
   tailscaleServeEnabled: boolean;
   tailscaleServePort: number;
+  tailcatEnabled: boolean;
 }
 
 export const DesktopServerExposureStateSchema = Schema.Struct({
@@ -547,6 +548,7 @@ export const DesktopServerExposureStateSchema = Schema.Struct({
   advertisedHost: Schema.NullOr(Schema.String),
   tailscaleServeEnabled: Schema.Boolean,
   tailscaleServePort: Schema.Number,
+  tailcatEnabled: Schema.Boolean,
 });
 
 export interface PickFolderOptions {
@@ -1152,6 +1154,7 @@ export interface DesktopBridge {
   /** Runs `tailcat forward` to a tailcat address until `closeTailcatForward` or a reload. */
   openTailcatForward: (address: string) => Promise<DesktopTailcatForwardResult>;
   closeTailcatForward: (id: string) => Promise<void>;
+  setTailcatEnabled: (enabled: boolean) => Promise<DesktopServerExposureState>;
   fetchSshEnvironmentDescriptor: (httpBaseUrl: string) => Promise<ExecutionEnvironmentDescriptor>;
   bootstrapSshBearerSession: (
     httpBaseUrl: string,

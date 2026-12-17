@@ -19,6 +19,7 @@ import * as Cause from "effect/Cause";
 
 import { isLocalEnvironmentDisabled } from "../../localEnvironment";
 import {
+  describeTailcatStatus,
   missingTailscaleEndpointDescription,
   networkAccessWithoutEndpointDescription,
   resolveTailscaleServeBaseUrl,
@@ -179,6 +180,7 @@ function ConnectionsSettingsContent({
   >(null);
   const [isUpdatingDesktopServerExposure, setIsUpdatingDesktopServerExposure] = useState(false);
   const [isUpdatingTailscaleServe, setIsUpdatingTailscaleServe] = useState(false);
+  const [isUpdatingTailcat, setIsUpdatingTailcat] = useState(false);
   const [pendingTailscaleServeEndpoint, setPendingTailscaleServeEndpoint] =
     useState<AdvertisedEndpoint | null>(null);
   const [disableTailscaleServeDialogOpen, setDisableTailscaleServeDialogOpen] = useState(false);
@@ -353,6 +355,36 @@ function ConnectionsSettingsContent({
     setIsUpdatingTailscaleServe(false);
   };
 
+  const handleTailcatChange = async (enabled: boolean) => {
+    if (
+      !desktopBridge ||
+      primaryEnvironmentId === null ||
+      !readEnvironmentScope(primaryEnvironmentId, AuthEnvironmentMaintainScope)
+    )
+      return;
+    const confirmed = await (requestConfirmDialog(
+      enabled
+        ? `Turn on tailcat? ${APP_BASE_NAME} restarts. Desktops you pair can then reach this computer from any network through Tailscale's relays, with no tailnet. Anyone holding its tailcat address can reach its port; pairing is still required.`
+        : `Turn off tailcat? ${APP_BASE_NAME} restarts, and devices that reach this computer only through tailcat disconnect.`,
+    ) ?? Promise.resolve(true));
+    if (!confirmed) return;
+    setIsUpdatingTailcat(true);
+    setDesktopServerExposureMutationError(null);
+    const settled = await settlePromise(async () => {
+      await desktopBridge.setTailcatEnabled(enabled);
+      refreshDesktopNetworkAccessState();
+    });
+    if (settled._tag === "Failure") {
+      const error = Cause.squash(settled.cause);
+      const message = error instanceof Error ? error.message : "Failed to change tailcat.";
+      setDesktopServerExposureMutationError(message);
+      toastManager.add(
+        stackedThreadToast({ type: "error", title: "Could not change tailcat", description: message }),
+      );
+    }
+    setIsUpdatingTailcat(false);
+  };
+
   const handleStartTailscaleServeDisable = (_endpoint: AdvertisedEndpoint) => {
     setDisableTailscaleServeDialogOpen(true);
   };
@@ -470,6 +502,42 @@ function ConnectionsSettingsContent({
       ) : null}
     </SettingsRow>
   );
+  const tailcatStatusDescription = describeTailcatStatus(
+    desktopServerExposureState?.tailcatEnabled === true,
+    primaryServerConfig?.tailcat,
+  );
+  const renderTailcatRow = () => (
+    <SettingsRow
+      {...searchableSetting("tailcat")}
+      description="Lets desktops you pair reach this computer from any network through Tailscale's relays, with no tailnet. Needs tailcat installed."
+      status={remoteClientsDenial ? <ManagedNotice>{remoteClientsDenial}</ManagedNotice> : null}
+      control={
+        <Switch
+          checked={desktopServerExposureState?.tailcatEnabled === true}
+          disabled={
+            !desktopServerExposureState ||
+            isUpdatingTailcat ||
+            (remoteClientsDenial !== undefined && desktopServerExposureState.tailcatEnabled !== true)
+          }
+          onCheckedChange={(checked) => void handleTailcatChange(checked)}
+          aria-label="Enable tailcat"
+        />
+      }
+      managed={desktopServerExposureState?.tailcatEnabled === true ? undefined : remoteClientsDenial}
+    >
+      {tailcatStatusDescription ? (
+        <p
+          className={
+            primaryServerConfig?.tailcat?.state === "not-installed"
+              ? "mt-2 mb-2 text-xs text-destructive"
+              : "mt-2 mb-2 text-xs text-muted-foreground"
+          }
+        >
+          {tailcatStatusDescription}
+        </p>
+      ) : null}
+    </SettingsRow>
+  );
   const renderNetworkAccessRow = () => (
     <SettingsRow
       {...searchableSetting("network-access")}
@@ -557,6 +625,7 @@ function ConnectionsSettingsContent({
             {renderNetworkAccessRow()}
             {renderEndpointRows()}
             {renderTailscaleRow()}
+            {renderTailcatRow()}
           </>
         ) : (
           <>
@@ -601,7 +670,9 @@ function ConnectionsSettingsContent({
       <PrivacySettings
         environmentId={accessEnvironmentId}
         networkAccessible={
-          isLocalBackendNetworkAccessible || tailscaleHttpsEndpoint?.status === "available"
+          isLocalBackendNetworkAccessible ||
+          tailscaleHttpsEndpoint?.status === "available" ||
+          desktopServerExposureState?.tailcatEnabled === true
         }
       />
       <AlertDialog

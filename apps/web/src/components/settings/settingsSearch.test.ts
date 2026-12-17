@@ -146,6 +146,7 @@ describe("searchSettings", () => {
       "review-guide-instructions",
       "source-control-writing-style",
       "tailscale-https",
+      "tailcat",
       "wsl-backend",
       "auto-settle-inactive-threads",
       "auto-settle-merged-threads",

@@ -23,6 +23,7 @@ import {
   type EnvironmentId,
   type ServerAuthPolicy,
   type ServerDirectEndpoint,
+  type ServerTailcatStatus,
 } from "@weave/contracts";
 
 export function serverPairingEndpoints(
@@ -102,6 +103,25 @@ type WslEnableBridge = Pick<DesktopBridge, "setWslBackendEnabled" | "setWslDistr
 /** Never offer loopback URLs as QR targets; scanning devices would connect to themselves. */
 export function isQrShareableEndpoint(endpoint: AdvertisedEndpoint): boolean {
   return endpoint.status !== "unavailable" && endpoint.reachability !== "loopback";
+}
+
+/** What the tailcat row says under its switch; null while tailcat is off. */
+export function describeTailcatStatus(
+  enabled: boolean,
+  status: ServerTailcatStatus | undefined,
+): string | null {
+  if (!enabled) return null;
+  switch (status?.state) {
+    case undefined:
+    case "starting":
+      return "Starting tailcat…";
+    case "running":
+      return "Running. New pairing links include this computer's tailcat address.";
+    case "not-installed":
+      return "tailcat is not installed on this computer. Install tailcat: brew install tailcat";
+    case "failed":
+      return "tailcat stopped. Retrying…";
+  }
 }
 
 /** What the network access row says when no LAN or Tailscale address is shown as reachable. */
@@ -418,14 +438,29 @@ export function endpointDefaultPreferenceKey(endpoint: AdvertisedEndpoint): stri
 export function resolveAdvertisedEndpointPairingUrl(
   endpoint: AdvertisedEndpoint,
   credential: string,
+  tailcatAddress?: string,
 ): string {
   if (endpoint.compatibility.hostedHttpsApp === "compatible") {
     return (
       resolveHostedPairingUrl(endpoint.httpBaseUrl, credential) ??
-      resolveDesktopPairingUrl(endpoint.httpBaseUrl, credential)
+      resolveDesktopPairingUrl(endpoint.httpBaseUrl, credential, tailcatAddress)
     );
   }
-  return resolveDesktopPairingUrl(endpoint.httpBaseUrl, credential);
+  return resolveDesktopPairingUrl(endpoint.httpBaseUrl, credential, tailcatAddress);
+}
+
+/**
+ * Another device scanning a loopback link would dial itself, unless the link carries a tailcat
+ * address: the desktop app then pairs only through tailcat.
+ */
+export function isQrShareablePairingEndpoint(
+  endpoint: AdvertisedEndpoint,
+  tailcatAddress: string | undefined,
+): boolean {
+  return (
+    isQrShareableEndpoint(endpoint) ||
+    (tailcatAddress !== undefined && endpoint.status !== "unavailable")
+  );
 }
 
 export function resolveCurrentOriginPairingUrl(credential: string): string {

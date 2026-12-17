@@ -224,6 +224,8 @@ contextBridge.exposeInMainWorld("desktopBridge", {
   openTailcatForward: (address) =>
     ipcRenderer.invoke(IpcChannels.OPEN_TAILCAT_FORWARD_CHANNEL, { address }),
   closeTailcatForward: (id) => ipcRenderer.invoke(IpcChannels.CLOSE_TAILCAT_FORWARD_CHANNEL, id),
+  setTailcatEnabled: (enabled) =>
+    ipcRenderer.invoke(IpcChannels.SET_TAILCAT_ENABLED_CHANNEL, enabled),
   fetchSshEnvironmentDescriptor: (httpBaseUrl) =>
     ipcRenderer.invoke(IpcChannels.FETCH_SSH_ENVIRONMENT_DESCRIPTOR_CHANNEL, { httpBaseUrl }),
   bootstrapSshBearerSession: (httpBaseUrl, credential) =>

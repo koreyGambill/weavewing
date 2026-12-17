@@ -126,10 +126,13 @@ export function useReachModel(): ReachData {
     const exposure = isPrimary ? networkAccess.data?.serverExposureState : undefined;
     const reachableFromOthers =
       exposure !== undefined
-        ? exposure.mode === "network-accessible" || exposure.tailscaleServeEnabled
+        ? exposure.mode === "network-accessible" ||
+          exposure.tailscaleServeEnabled ||
+          exposure.tailcatEnabled
         : serverConfig === null || session === null
           ? null
-          : isServerNetworkAccessible({
+          : serverConfig.tailcat?.state === "running" ||
+            isServerNetworkAccessible({
               authPolicy: session.auth.policy,
               directEndpoints: serverConfig.directEndpoints,
             });
