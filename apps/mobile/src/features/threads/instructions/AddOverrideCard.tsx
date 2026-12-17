@@ -96,7 +96,7 @@ export function AddOverrideCard(props: {
       title: "Widen this override?",
       message: warning,
       confirmText: `Widen to ${decisionScopeLabel(next.scope)}`,
-      cancelText: `Keep ${decisionScopeLabel(chosen.scope)}`,
+      cancelText: next === chosen ? "Cancel" : `Keep ${decisionScopeLabel(chosen.scope)}`,
       onConfirm: () => {
         setScopeKey(decisionScopeKey(next.scope));
         setAccepted(next.threadCount);

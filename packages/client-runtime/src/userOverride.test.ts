@@ -1,9 +1,14 @@
 import {
+  AuthOrchestrationOperateScope,
+  EnvironmentAuthorizationError,
   ProjectId,
   ThreadId,
   ThreadRecordError,
   type ThreadRecordAppliedEntry,
 } from "@weave/contracts";
+import * as Cause from "effect/Cause";
+import * as Schema from "effect/Schema";
+import { EnvironmentRpcUnavailableError } from "./rpc/client.ts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -14,6 +19,7 @@ import {
   type UserOverrideDraft,
 } from "./userOverride.ts";
 
+const decodeString = Schema.decodeUnknownExit(Schema.String);
 const threadId = ThreadId.make("thread-a");
 const other = ThreadId.make("thread-b");
 const third = ThreadId.make("thread-c");
@@ -51,6 +57,19 @@ const saved = (overrides: Partial<ThreadRecordAppliedEntry> = {}): ThreadRecordA
 });
 
 describe("userOverrideAddRequest", () => {
+  it("keeps pasted titles and scope descriptions on one line without flattening the override", () => {
+    const { entry } = userOverrideAddRequest(threadId, id, {
+      ...draft,
+      label: "  Release\r\nfreeze ",
+      appliesTo: "Test\nruns",
+    });
+    expect(entry).toMatchObject({
+      label: "Release freeze",
+      appliesTo: "Test runs",
+      text: draft.text,
+    });
+  });
+
   it("writes a dated decision entry with a stable id and no scope for this thread", () => {
     expect(userOverrideAddRequest(threadId, id, draft)).toEqual({
       threadId,
@@ -165,6 +184,21 @@ describe("userOverrideAddReport", () => {
 });
 
 describe("userOverrideAddFailure", () => {
+  it("preserves permission, connection availability and validation errors", () => {
+    const error = decodeString(42);
+    if (error._tag !== "Failure") throw new Error("Expected validation to fail");
+    const failures = [
+      new EnvironmentAuthorizationError({
+        message: "Read only",
+        requiredScope: AuthOrchestrationOperateScope,
+      }),
+      new EnvironmentRpcUnavailableError({ environmentId: "env", message: "Offline" }),
+      Cause.squash(error.cause),
+    ];
+    for (const failure of failures)
+      expect(userOverrideAddFailure(failure)).toEqual({ uncertain: false });
+  });
+
   it("treats a server refusal as certain and a lost reply as possibly saved", () => {
     expect(userOverrideAddFailure(new ThreadRecordError({ code: "invalid" }))).toEqual({
       uncertain: false,

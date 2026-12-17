@@ -1,5 +1,6 @@
 import {
   decisionScopeLabel,
+  EnvironmentAuthorizationError,
   type DecisionScope,
   type ThreadId,
   type ThreadRecordAddRequest,
@@ -9,6 +10,7 @@ import {
 } from "@weave/contracts";
 import * as Schema from "effect/Schema";
 
+import { EnvironmentRpcUnavailableError } from "./rpc/client.ts";
 import { decisionScopeKey } from "./decisions.ts";
 
 /** The longest title, override text and "covers" line a record entry holds. */
@@ -34,6 +36,8 @@ export interface UserOverrideDraft {
   readonly sendImmediately: boolean;
 }
 
+const singleLine = (text: string) => text.replace(/[\r\n]+/g, " ").trim();
+
 /** A title from an override's first line, cut at a word to fit the record. */
 export function overrideLabelFrom(text: string): string {
   const line = text
@@ -56,7 +60,7 @@ export function userOverrideAddRequest(
   id: string,
   draft: UserOverrideDraft,
 ): ThreadRecordAddRequest {
-  const label = draft.label.trim();
+  const label = singleLine(draft.label);
   return {
     threadId,
     id,
@@ -64,7 +68,7 @@ export function userOverrideAddRequest(
       kind: "decision",
       label: label === "" ? overrideLabelFrom(draft.text) : label,
       text: draft.text.trim(),
-      appliesTo: draft.appliesTo.trim(),
+      appliesTo: singleLine(draft.appliesTo),
       until: draft.until,
     },
     ...(draft.scope.kind === "thread" ? {} : { scope: draft.scope }),
@@ -152,14 +156,16 @@ export function userOverrideAddReport(
 
 const isThreadRecordError = Schema.is(ThreadRecordError);
 
-/**
- * How a failed add reads. A server refusal saved nothing; any other failure may have lost the
- * reply after the server saved it, so a retry must reuse the same entry id.
- */
+const isRefusal = Schema.is(
+  Schema.Union([EnvironmentAuthorizationError, EnvironmentRpcUnavailableError]),
+);
+
+/** Keep the cause of a refused write. A lost reply may require retrying with the same entry id. */
 export function userOverrideAddFailure(error: unknown): {
   readonly uncertain: boolean;
   readonly message?: string;
 } {
+  if (isRefusal(error) || Schema.isSchemaError(error)) return { uncertain: false };
   if (isThreadRecordError(error))
     return error.code === "conflict"
       ? {

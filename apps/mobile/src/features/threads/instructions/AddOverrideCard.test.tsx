@@ -146,18 +146,21 @@ async function render() {
   const onAdded = vi.fn();
   const onClose = vi.fn();
   const onReachChanged = vi.fn();
-  await act(async () =>
-    root.render(
-      <AddOverrideCard
-        threadRef={threadRef}
-        scopes={scopes}
-        onAdded={onAdded}
-        onReachChanged={onReachChanged}
-        onClose={onClose}
-      />,
-    ),
-  );
+  const draw = (scopes: DecisionScopeOption[]) =>
+    act(async () =>
+      root.render(
+        <AddOverrideCard
+          threadRef={threadRef}
+          scopes={scopes}
+          onAdded={onAdded}
+          onReachChanged={onReachChanged}
+          onClose={onClose}
+        />,
+      ),
+    );
+  await draw(scopes);
   return {
+    draw,
     container,
     onAdded,
     onClose,
@@ -285,6 +288,27 @@ it("reports a server that saved a wider override for this thread only", async ()
   await press(container, "Add override");
 
   expect(container.textContent).toContain("This server saved it for this thread only");
+  await unmount();
+});
+
+it("lets the user cancel when the selected project reaches more threads", async () => {
+  const { container, draw, unmount } = await render();
+  await fill(container);
+  await act(async () => {
+    const select = field(container, "Applies to");
+    select.value = "project:p1";
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  await draw([
+    { scope: { kind: "thread" }, threadCount: 1 },
+    { scope: project, threadCount: 5 },
+  ]);
+  harness.confirm.mockImplementationOnce(() => {});
+  await press(container, "Add override");
+  expect(harness.confirm).toHaveBeenLastCalledWith(
+    expect.objectContaining({ cancelText: "Cancel" }),
+  );
+  expect(harness.add).not.toHaveBeenCalled();
   await unmount();
 });
 
