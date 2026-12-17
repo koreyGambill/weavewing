@@ -3577,6 +3577,8 @@ export const layer: Layer.Layer<
       // Only a prompt the user wrote carries a replay; a schedule or a delegating agent sends its own.
       const replayWanted =
         replaySettings.tokens !== null &&
+        !isCompactionCommandMessage(providerMessage) &&
+        !goalCommand &&
         inputMessages.some(fromUser) &&
         !scheduledInput &&
         !isDelegatedAppThread(projection.thread);
@@ -3658,22 +3660,29 @@ export const layer: Layer.Layer<
               compactedAt: replayCompaction.at,
               attemptId: run.activeAttemptId,
             });
+      const loadedPrompts = new Map(projection.messages.map((message) => [message.id, message]));
+      const consumedByLoadedPrompt = chatReplayConsumed({
+        runs: replayCarriers,
+        prompts: loadedPrompts,
+        nativeGoals: goalDriver,
+      });
+      const unreadPromptIds = consumedByLoadedPrompt
+        ? []
+        : replayCarriers.flatMap(runPromptIds).filter((id) => !loadedPrompts.has(id));
       const replayConsumed =
-        replayCarriers.length === 0
-          ? false
-          : yield* projectionStore
-              .getMessagesById(projection.thread.id, replayCarriers.flatMap(runPromptIds))
-              .pipe(
-                Effect.map((prompts) =>
-                  chatReplayConsumed({ runs: replayCarriers, prompts, nativeGoals: goalDriver }),
+        unreadPromptIds.length === 0
+          ? consumedByLoadedPrompt
+          : yield* projectionStore.getMessagesById(projection.thread.id, unreadPromptIds).pipe(
+              Effect.map((prompts) =>
+                chatReplayConsumed({ runs: replayCarriers, prompts, nativeGoals: goalDriver }),
+              ),
+              // Unknown counts as sent, since replaying chat the agent already has misleads it.
+              Effect.catch((cause) =>
+                Effect.logWarning("Failed to check whether chat was replayed", { cause }).pipe(
+                  Effect.as(true),
                 ),
-                // Unknown counts as sent, since replaying chat the agent already has misleads it.
-                Effect.catch((cause) =>
-                  Effect.logWarning("Failed to check whether chat was replayed", { cause }).pipe(
-                    Effect.as(true),
-                  ),
-                ),
-              );
+              ),
+            );
       const replaySource =
         replayCompaction === undefined || replayConsumed
           ? undefined

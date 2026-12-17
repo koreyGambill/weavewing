@@ -19,22 +19,42 @@ import { ProjectionStoreV2, type ProjectionStoreV2Shape } from "./ProjectionStor
 export const readChatReplaySource = Effect.fn("readChatReplaySource")(function* (
   store: Pick<ProjectionStoreV2Shape, "getTimelinePage" | "getMessagesById">,
   thread: Pick<OrchestrationV2ThreadProjection["thread"], "id" | "contextRewind">,
-  runs: Parameters<typeof contextBoundaryOrdinal>[0]["runs"],
+  runs: ReadonlyArray<
+    Parameters<typeof contextBoundaryOrdinal>[0]["runs"][number] &
+      Pick<OrchestrationV2ThreadProjection["runs"][number], "id">
+  >,
 ) {
   const page = yield* store.getTimelinePage(thread.id, {
     view: "messages",
     beforePosition: Number.POSITIVE_INFINITY,
     limit: CHAT_REPLAY_READ_LIMIT,
   });
-  const fresh = runs.filter((run) => run.freshContext === true).map((run) => run.userMessageId);
-  const prompts = fresh.length === 0 ? new Map() : yield* store.getMessagesById(thread.id, fresh);
+  const freshRuns = runs.filter((run) => run.freshContext === true);
+  const prompts = yield* store.getMessagesById(
+    thread.id,
+    freshRuns.map((run) => run.userMessageId),
+  );
+  const scheduledPromptIds = new Set(
+    [...prompts.values()]
+      .filter(
+        (prompt) =>
+          prompt.scheduledTaskId !== undefined || prompt.origin?.kind === "scheduled-task",
+      )
+      .map((prompt) => prompt.id),
+  );
+  const scheduledRunIds = new Set(
+    freshRuns.filter((run) => scheduledPromptIds.has(run.userMessageId)).map((run) => run.id),
+  );
   const fromRunOrdinal = contextBoundaryOrdinal({
     thread,
     runs,
     isScheduledFreshRun: (run) =>
-      run.freshContext === true && prompts.get(run.userMessageId)?.scheduledTaskId !== undefined,
+      run.freshContext === true && scheduledPromptIds.has(run.userMessageId),
   });
-  return { rows: page.items, hasEarlier: page.hasEarlier, fromRunOrdinal };
+  const rows = page.items.filter(
+    ({ item }) => item.runId === null || !scheduledRunIds.has(item.runId),
+  );
+  return { rows, hasEarlier: page.hasEarlier, fromRunOrdinal };
 });
 
 export class ChatReplay extends Context.Service<

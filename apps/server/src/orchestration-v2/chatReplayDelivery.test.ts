@@ -266,11 +266,11 @@ describe("chatReplayConsumed", () => {
     assert.isFalse(
       consumed({ turns: [started(3, 12)], prompts: [prompt(3, "daily", { scheduled: true })] }),
     );
-    assert.isFalse(consumed({ turns: [started(3, 12)], prompts: [prompt(3, "/goal show")] }));
+    assert.isFalse(consumed({ turns: [started(3, 12)], prompts: [prompt(3, "/goal")] }));
     assert.isFalse(consumed({ turns: [started(3, 12)], prompts: [prompt(3, "/compact")] }));
     // Without native goals, /goal goes out as ordinary text and carries the replay.
     assert.isTrue(
-      consumed({ turns: [started(3, 12)], prompts: [prompt(3, "/goal show")], nativeGoals: false }),
+      consumed({ turns: [started(3, 12)], prompts: [prompt(3, "/goal")], nativeGoals: false }),
     );
   });
 

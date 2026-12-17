@@ -186,16 +186,16 @@ it.effect("replays the chat before a compaction once, on the next prompt the use
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
-it.effect("keeps the replay for the next prompt after a /goal show control turn", () =>
+it.effect("keeps the replay for the next prompt after a /goal control turn", () =>
   Effect.gen(function* () {
     const sequence: ReadonlyArray<Step> = [
       ...SEQUENCE.slice(0, 3),
-      { kind: "send", text: "/goal show" },
+      { kind: "send", text: "/goal" },
       ...SEQUENCE.slice(3),
     ];
-    const turns = yield* runSequence(5_000, sequence, "goal-show");
+    const turns = yield* runSequence(5_000, sequence, "goal-status");
     assert.lengthOf(turns, 5);
-    assert.equal(turns[2], "/goal show");
+    assert.equal(turns[2], "/goal");
     assert.include(turns[3]!, "<weave_chat_replay>");
     assert.include(turns[3]!, REPLIES[2]);
     assert.notInclude(turns[4]!, "<weave_chat_replay>");
