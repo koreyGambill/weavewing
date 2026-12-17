@@ -9,6 +9,7 @@ import {
   type CommentEntry,
   type OrchestrationV2AppThread,
   type ThreadComments,
+  GitCommandError,
 } from "@weave/contracts";
 import { assert, it } from "@effect/vitest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -418,11 +419,19 @@ function pullRequestGit(
       Effect.suspend(() => {
         calls.push(input.args);
         const [command, flag] = input.args;
-        if (command === options.failing) return Effect.fail(new Error(`${command} failed`));
-        if (command === options.stalled?.command)
-          return Deferred.succeed(options.stalled.started, undefined).pipe(
-            Effect.andThen(Effect.never),
+        if (command === options.failing)
+          return Effect.fail(
+            new GitCommandError({
+              operation: "test",
+              command: "git",
+              cwd: "/repo",
+              detail: `${command} failed`,
+              exitCode: 1,
+            }),
           );
+        const stalled = options.stalled;
+        if (stalled !== undefined && command === stalled.command)
+          return Deferred.succeed(stalled.started, undefined).pipe(Effect.andThen(Effect.never));
         const stdout =
           command === "remote"
             ? remotes
@@ -531,32 +540,31 @@ it.effect("fetches from a remote whose name reads like an option as a remote", (
   );
 });
 
-for (const failing of ["fetch", "rev-parse"])
-  it.effect(`deletes the private head ref when ${failing} fails`, () => {
-    const { calls, git } = pullRequestGit(remotes, { failing });
-    return withService(
-      { runs: [{ userMessageId: claimedTurn, status: "running" }], git, identities },
-      ({ service }) =>
-        Effect.gen(function* () {
-          yield* service
-            .post({
-              callerThreadId: ownerId,
-              path: "src/a.ts",
-              start: 2,
-              end: 2,
-              lines: "line two at head",
-              text: "x",
-              pullRequest: 412,
-            })
-            .pipe(Effect.flip);
-          const privateRef = calls
-            .find((args) => args[0] === "fetch")!
-            .at(-1)!
-            .split(":")[1]!;
-          assert.deepStrictEqual(calls.at(-1), ["update-ref", "-d", privateRef]);
-        }),
-    );
-  });
+it.effect.each(["fetch", "rev-parse"])("deletes the private head ref when %s fails", (failing) => {
+  const { calls, git } = pullRequestGit(remotes, { failing });
+  return withService(
+    { runs: [{ userMessageId: claimedTurn, status: "running" }], git, identities },
+    ({ service }) =>
+      Effect.gen(function* () {
+        yield* service
+          .post({
+            callerThreadId: ownerId,
+            path: "src/a.ts",
+            start: 2,
+            end: 2,
+            lines: "line two at head",
+            text: "x",
+            pullRequest: 412,
+          })
+          .pipe(Effect.flip);
+        const privateRef = calls
+          .find((args) => args[0] === "fetch")!
+          .at(-1)!
+          .split(":")[1]!;
+        assert.deepStrictEqual(calls.at(-1), ["update-ref", "-d", privateRef]);
+      }),
+  );
+});
 
 it.effect("deletes the private head ref when the post is interrupted mid-fetch", () =>
   Effect.gen(function* () {
