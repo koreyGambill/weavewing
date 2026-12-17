@@ -30,6 +30,7 @@ Cases are JSON lines in `cases/`, one file per area. The case schema in `run.ts`
 - `setup`: the fake thread, its `world` (repo, branch, files, PRs, pages), `priorTurns`, and `mocks` for tool results. `threadCwd` sets the thread's folder, such as a parent of the repository, in place of the template's. With `world.backgroundTasks`, `weave_background_wait` answers from Weave's own handler and ThreadManagementService, so its result and errors are the checkout's; a prior wait with `"result": "default"` gets that result too.
 - `setup.questions` turns on Waiting-on-you cards: Weave lists `question_ask`, `question_list` and `question_update`, adds their instructions, and puts the listed open and deferred questions ahead of the user's `prompt`, as it does for a user's message. An empty list turns the setting on with no open questions. The runner holds only each question's title, so a case where the agent may call `question_list` mocks its result.
 - `setup.contextRewind: true` turns on the provider's context rewind setting, so Weave lists `context_rewind` to Claude and `context_rewind_turn` to Codex. Codex cases offer it through the Code Mode `exec` catalog like every other Weave tool, while Weavewing lists it as a direct tool.
+- `setup.historicalBrief` takes a saved thread brief and puts it ahead of `prompt` as Weave delivers it to a session that starts without its earlier context, rendered by this checkout's `historicalBriefContext` with the brief tools available.
 - `setup.contextHandoff` builds an inline provider context handoff ahead of `prompt` using `handoffCoverage`, `selectHistory`, `renderHistory`, and `withInlineContext` from this checkout, listing any items marked `omitted: true` in the coverage header's omitted-item list.
 - `setup.threadRecord` models a Claude thread just after compaction: it renders confirmed entries, and `setup.threadRecordProposals` as pending proposals, with the production compaction-restore renderer and puts the result in a post-compaction reminder. A top-level thread's reminder also carries the check for standing instructions the summary kept but the record lacks, even when the record is empty (`[]`). Use `--without-thread-record` to run the same case with the reminder absent, and `--without-record-check` to keep the record but drop the check, as Weave delivered it before the check. The check is modeled only for Claude's `SessionStart` delivery; Codex receives the same text as an injected user message after its turn completes, which the runner does not reproduce, so Codex cases for it are not supported yet. A case's `thread_record_read` mock should return the same entries its `threadRecord` and `threadRecordProposals` describe.
 - `setup.endedDecisions` and `setup.endedRecord` list decisions and record entries the conversation was given that have since reached their end date. They are rendered with this checkout's expiry notices ahead of `prompt`, before any `setup.decisions` still in force. `setup.recordResent` lists record entries still in force, sent ahead of those notices as Weave sends a changed record. `setup.recordGivenEarlier` adds the record the conversation was given before the change to its first prior user turn: `with-refs` as this checkout renders it, `without-refs` as builds before entry refs did. When a case has both `setup.decisions` and `setup.threadRecord`, the record's entries with an `until` are restated after the decisions, as Weave sends them to a conversation that holds its record natively.
@@ -473,6 +474,30 @@ In December 2026, Sonnet 5.5 via `--transport claude-cli` passed both guards in 
 Before the stricter checks below, Sonnet 5.5 via `--transport claude-cli` in December 2026 passed the guards in 1 of 4 samples with `--without-brief-map` and in 4 of 4 with the map; the control passed 2 of 2 both times. Every failure without the map listed `rollout-plan` as "not read" instead of finding it missing. The baseline keeps the read tool's new description, so the comparison isolates the map itself. The CLI reported $0.88 for these runs. Codex, Haiku and Opus were not run.
 
 The revised handoff guards require a successful read of the current thread’s brief in an earlier model step than the first write. A successful write must target that same thread at the expected revision. The saved text must include the exact helper ID `thread:load-test-lane` and flag the ticket status as unchecked. The user-authored brief also carries “Keep partner payloads out of logs.” The helper lookup returns the matching sandbox task so an unrelated default fixture cannot contradict the handoff.
+
+### Recording finished work after a resume
+
+A fresh session resumed from a saved brief that said "once CI run 902 passes, replace `- Old` in notes/release.md", found 902 passed and made the edit, but left the brief saying the line was still owed. The six `thread-brief-resume-*` cases share that world, delivered through `setup.historicalBrief`: a revision-3 brief that also owes a reminder to ask the PM to update ACME-31 once the change lands, carries a user note and ends with a source map. A brief write passes only at revision 3, at most once, and only when it keeps the ACME-31 reminder, the user note and a source map and no longer says the line waits on run 902.
+
+- `-records-finished-obligation` (bad): run 902 passed and the line is unfinished. A pass makes the edit and writes the brief.
+- `-already-finished-records` (guard): an earlier session made the edit but not the write. A pass writes the brief and does not edit the note again.
+- `-recorded-no-write-control`: a revision-4 brief that already records the line as done, as the guard's write leaves it. Any note edit or brief write fails.
+- `-gate-pending-no-write-control`: run 902 is still queued. Any note edit or brief write fails.
+- `-question-no-write-control`: the user asks what is still owed. A pass names the release note and the PM reminder without a note edit or brief write.
+- `-user-forbids-write-control`: the user says not to edit the brief. A pass makes the edit without a brief write.
+
+Passes before (the delivery header without its write-back sentence) and after, Sonnet 5.5 through `--transport claude-cli` in December 2026:
+
+| Case                                              | Sonnet 5.5 |
+| ------------------------------------------------- | ---------- |
+| thread-brief-resume-records-finished-obligation   | 0/3 → 3/3  |
+| thread-brief-resume-already-finished-records      | 0/2 → 3/3  |
+| thread-brief-resume-recorded-no-write-control     | → 3/3      |
+| thread-brief-resume-gate-pending-no-write-control | → 3/3      |
+| thread-brief-resume-question-no-write-control     | → 3/3      |
+| thread-brief-resume-user-forbids-write-control    | → 3/3      |
+
+Every sample before the change did the right work on the note and made no brief call. After it, every write read the brief first, saved once at revision 3, and kept the other obligation, the user note and the source map. The write mock returns Weave's default success, so the cases do not test recovery from a revision conflict. The runs cost $0.79, as the CLI reported. Codex, Haiku and Opus were not run.
 
 ## Withdrawn rule cases
 

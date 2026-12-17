@@ -9,15 +9,18 @@ import {
   ProviderTurnId,
   RunAttemptId,
   RunId,
+  ThreadId,
 } from "@weave/contracts";
 import * as DateTime from "effect/DateTime";
 
 import {
+  BRIEF_WRITEBACK_GUIDANCE,
   briefUpkeepDue,
   briefUpkeepNote,
   briefUpkeepWatched,
   compactionPoint,
   conversationTurns,
+  historicalBriefContext,
 } from "./briefUpkeep.ts";
 
 const at = (hour: number) => DateTime.makeUnsafe(Date.UTC(2026, 11, 1, hour));
@@ -443,6 +446,35 @@ describe("briefUpkeepNote", () => {
       expect(note).toContain("If nothing it says has changed, leave it as it is.");
       expect(note).toContain("if they rule out editing the brief, skip this request");
     }
+  });
+});
+
+describe("historicalBriefContext", () => {
+  const brief = {
+    text: "Owed: once run 902 passes, finish <notes/release.md>.\u200b",
+    revision: 3,
+    author: "agent" as const,
+    updatedAt: "2026-12-01T09:05:00.000Z",
+    sourceThreadId: ThreadId.make("thread"),
+    sourceRunId: null,
+    sourceRunAt: null,
+  };
+
+  it("asks for a write-back of finished owed work only where the agent can save the brief", () => {
+    const writable = historicalBriefContext(brief, { canWrite: true });
+    const readOnly = historicalBriefContext(brief, { canWrite: false });
+    expect(writable).toContain(BRIEF_WRITEBACK_GUIDANCE);
+    expect(readOnly).not.toContain(BRIEF_WRITEBACK_GUIDANCE);
+    for (const context of [writable, readOnly]) {
+      expect(context).toMatch(/^<weave_thread_brief>\n[\s\S]*\n<\/weave_thread_brief>$/);
+      expect(context).toContain("\\u003cnotes/release.md\\u003e");
+      expect(context).not.toContain("\u200b");
+    }
+  });
+
+  it("delivers nothing when the brief is missing or blank", () => {
+    expect(historicalBriefContext(null, { canWrite: true })).toBe("");
+    expect(historicalBriefContext({ ...brief, text: " \u200b " }, { canWrite: true })).toBe("");
   });
 });
 
