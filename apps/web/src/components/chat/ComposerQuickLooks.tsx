@@ -216,19 +216,21 @@ function AgentRow({
   const content = (
     <>
       <StatusIcon Icon={status.Icon} tone={status.tone} />
-      <span className="min-w-0 flex-1 text-left break-words whitespace-normal">{name}</span>
-      <span className="flex shrink-0 items-center gap-1 text-muted-foreground tabular-nums">
-        <span className={cn(agent.status === "failed" && "text-destructive")}>{status.label}</span>
-        {remoteChild ? <span className="max-w-28 truncate">· on {remoteChild.label}</span> : null}
-        {agent.model ? <span>· {agent.model}</span> : null}
-        <AgentElapsed
-          agent={{
-            status: agent.status,
-            startedAt: agent.startedAt && DateTime.formatIso(agent.startedAt),
-            completedAt: agent.completedAt && DateTime.formatIso(agent.completedAt),
-          }}
-          compact
-        />
+      <span className="flex min-w-0 flex-1 flex-wrap items-start gap-x-2 gap-y-0.5 text-left whitespace-normal">
+        <span className="max-w-full min-w-0 flex-[1_0_12rem] wrap-anywhere">{name}</span>
+        <span className="flex max-w-full flex-wrap items-center gap-x-1 text-muted-foreground tabular-nums">
+          <span className={cn(agent.status === "failed" && "text-destructive")}>{status.label}</span>
+          {remoteChild ? <span className="max-w-28 truncate">· on {remoteChild.label}</span> : null}
+          {agent.model ? <span className="max-w-40 truncate">· {agent.model}</span> : null}
+          <AgentElapsed
+            agent={{
+              status: agent.status,
+              startedAt: agent.startedAt && DateTime.formatIso(agent.startedAt),
+              completedAt: agent.completedAt && DateTime.formatIso(agent.completedAt),
+            }}
+            compact
+          />
+        </span>
       </span>
     </>
   );

@@ -178,6 +178,7 @@ it("opens local and remote agents' own threads beside the chat with their status
       { ...agent(base.id, "local", "Check locally", "running"), childThreadId: local.id },
       {
         ...agent(base.id, "remote", "Build remotely", "running"),
+        model: "claude-opus-5-5",
         progress: "Compiling 3 of 9 packages",
         remoteChild: { environmentId: ENVIRONMENT_ID, threadId: worker.id, label: "Build Mac" },
       },
@@ -195,6 +196,16 @@ it("opens local and remote agents' own threads beside the chat with their status
   await vi.waitFor(() =>
     expect(remote.element().textContent).toMatch(/Build remotely\s*Working\s*· on Build Mac/),
   );
+  await page.viewport(410, 800);
+  const title = remote.getByText("Build remotely");
+  const machine = remote.getByText(/on Build Mac/);
+  await vi.waitFor(() =>
+    expect(machine.element().getBoundingClientRect().top).toBeGreaterThanOrEqual(
+      title.element().getBoundingClientRect().bottom,
+    ),
+  );
+  expect(remote.element().scrollWidth).toBeLessThanOrEqual(remote.element().clientWidth);
+  await page.viewport(1280, 800);
   await userEvent.hover(remote);
   await vi.waitFor(() =>
     expect(tooltip()).toMatch(/^Working\s*Compiling 3 of 9 packages\s*Runs on Build Mac$/),
