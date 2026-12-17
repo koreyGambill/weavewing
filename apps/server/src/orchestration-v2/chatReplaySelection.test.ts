@@ -2,6 +2,7 @@ import { assert, describe, it } from "@effect/vitest";
 import {
   type ArtifactAnswerContextRecord,
   ChatAttachmentId,
+  type ChatReplayPriority,
   type ComposerContextKind,
   ComposerContextId,
   EnvironmentId,
@@ -18,7 +19,7 @@ import { historyCost } from "@weave/provider-core/server/handoffBudget";
 import { formatComposerContextReference } from "@weave/shared/composerContextReferences";
 import * as DateTime from "effect/DateTime";
 
-import { type ChatReplayPriority, selectChatReplay } from "./chatReplaySelection.ts";
+import { selectChatReplay } from "./chatReplaySelection.ts";
 
 const now = DateTime.makeUnsafe("2026-12-17T00:00:00Z");
 const threadId = ThreadId.make("thread:replay");

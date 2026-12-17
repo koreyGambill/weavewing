@@ -1,4 +1,5 @@
 import {
+  type ChatReplayPriority,
   type ComposerContextRecord,
   type EnvironmentId,
   isCompactionCommandMessage,
@@ -14,14 +15,6 @@ import {
   stripAttachmentOnlyBootstrapPrompt,
 } from "@weave/shared/composerContextReferences";
 import { sentMessageContext, threadQuestionReferenceMode } from "@weave/shared/sentContext";
-
-/**
- * Which chat a replay keeps first when it cannot keep everything. `chronological` keeps the
- * newest unbroken stretch, as `selectRecentHistory` does. `user_first` keeps the user's messages
- * and their question answers newest first, then the assistant's, so long reports cannot crowd
- * out an earlier decision.
- */
-export type ChatReplayPriority = "chronological" | "user_first";
 
 /** Why a chat item that passed the filters is not in the selection. */
 export type ChatReplayOmission =
@@ -75,6 +68,22 @@ function questionRecords(records: ReadonlyArray<ComposerContextRecord>) {
   );
 }
 
+/**
+ * Whether an item is a prompt the user wrote themselves, rather than one a schedule, another
+ * agent, a workflow or a compaction command sent.
+ */
+export function isOrdinaryUserPrompt(item: OrchestrationV2TurnItem): boolean {
+  return (
+    item.type === "user_message" &&
+    item.createdBy === "user" &&
+    (item.origin === undefined || item.origin.kind === "user") &&
+    item.scheduledTaskId === undefined &&
+    item.delegatedCompletion === undefined &&
+    item.workflowScript !== true &&
+    !isCompactionCommandMessage({ role: "user", ...item })
+  );
+}
+
 function chatCandidate(
   item: OrchestrationV2TurnItem,
   receivingEnvironmentId: EnvironmentId | null,
@@ -86,17 +95,7 @@ function chatCandidate(
     const message = historicalMessage(item, receivingEnvironmentId);
     return message === null ? null : { message, answersQuestionCard: false };
   }
-  if (item.type !== "user_message") return null;
-  if (
-    item.textOmitted ||
-    item.createdBy !== "user" ||
-    (item.origin !== undefined && item.origin.kind !== "user") ||
-    item.scheduledTaskId !== undefined ||
-    item.delegatedCompletion !== undefined ||
-    item.workflowScript === true ||
-    isCompactionCommandMessage({ role: "user", ...item })
-  )
-    return null;
+  if (item.type !== "user_message" || item.textOmitted || !isOrdinaryUserPrompt(item)) return null;
   const sent = sentMessageContext(item);
   const records = questionRecords(sent.records);
   // Other references and attachments are not replayed; their markers say what was referenced.

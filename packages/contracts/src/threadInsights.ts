@@ -14,6 +14,7 @@ import {
 } from "./baseSchemas.ts";
 import { ProviderInteractionMode } from "./providerPolicy.ts";
 import { OrchestrationV2RunStatus } from "./orchestrationV2.ts";
+import { ChatReplayPriority, ChatReplayTokens } from "./settings.ts";
 
 export const InstructionFootprintPart = Schema.Struct({
   key: Schema.String,
@@ -260,6 +261,32 @@ export const ThreadUserTurnsGetInput = Schema.Struct({
   sourceRunId: Schema.optional(RunId),
 });
 export type ThreadUserTurnsGetInput = typeof ThreadUserTurnsGetInput.Type;
+export const ThreadChatReplayGetInput = Schema.Struct({ threadId: ThreadId });
+export type ThreadChatReplayGetInput = typeof ThreadChatReplayGetInput.Type;
+/** What one replay budget would keep of the thread's chat now. */
+export const ThreadChatReplayEstimate = Schema.Struct({
+  tokens: ChatReplayTokens,
+  priority: ChatReplayPriority,
+  /** Runs with at least one kept message. */
+  turns: NonNegativeInt,
+  messages: NonNegativeInt,
+  userMessages: NonNegativeInt,
+});
+export type ThreadChatReplayEstimate = typeof ThreadChatReplayEstimate.Type;
+/** How a chat replay after compaction would treat a thread, measured on its recent chat. */
+export const ThreadChatReplayPreview = Schema.Struct({
+  /** Why this thread's turns never carry a replay, or null when they can. */
+  unsupported: Schema.NullOr(Schema.Literals(["delegated"])),
+  /** User and assistant messages a replay could carry. */
+  eligibleMessages: NonNegativeInt,
+  eligibleUserMessages: NonNegativeInt,
+  /** Messages inherited from the thread this one was forked from, which a replay leaves out. */
+  inheritedMessages: NonNegativeInt,
+  /** Older chat exists than was measured; estimates cover only the newest messages. */
+  truncated: Schema.Boolean,
+  estimates: Schema.Array(ThreadChatReplayEstimate),
+});
+export type ThreadChatReplayPreview = typeof ThreadChatReplayPreview.Type;
 export const ThreadTimelineRelation = Schema.Literals([
   "self",
   "delegate",
