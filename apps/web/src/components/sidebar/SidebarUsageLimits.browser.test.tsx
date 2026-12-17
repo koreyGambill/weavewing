@@ -175,7 +175,7 @@ it("drains one ring per account to what its tightest limit has left, coloured by
   vi.advanceTimersByTime(1_000);
   await expect.element(page.getByText("5% left")).toBeVisible();
   expect(page.getByText("Weekly · resets in 1d 2h", { exact: true }).elements()).toHaveLength(2);
-  await expect.element(page.getByText("Weekly · resets in 1d 2h · read 1h 30m ago")).toBeVisible();
+  await expect.element(page.getByText("Weekly · resets in 1d 2h · stale, read 1h 30m ago")).toBeVisible();
   await expect.element(page.getByText("OpenCode returned no limit values.")).toBeVisible();
 });
 
