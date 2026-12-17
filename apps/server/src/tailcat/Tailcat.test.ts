@@ -55,12 +55,27 @@ case "$1" in
 esac
 `;
 
-const setUp = Effect.fn(function* () {
+// Each key gets its own address, and every serve keeps running until it is killed.
+const KEYED_TAILCAT = `#!/bin/sh
+dir="$(dirname "$0")"
+for arg in "$@"; do case "$arg" in --key=*) key="\${arg#--key=}";; esac; done
+case "$1" in
+  genkey) od -An -N8 -tx1 /dev/urandom | tr -d ' \\n' > "$key" ;;
+  serve)
+    echo $$ >> "$dir/serve.pids"
+    echo "{\\"listenAddr\\":\\"tc$(cat "$key")\\"}"
+    if [ -e "$dir/ignore-term" ]; then trap '' TERM; fi
+    exec sleep 1000
+    ;;
+esac
+`;
+
+const setUp = Effect.fn(function* (script: string = FAKE_TAILCAT) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const dir = yield* fs.makeTempDirectoryScoped({ prefix: "tailcat-test-" });
   const binary = path.join(dir, "tailcat");
-  yield* fs.writeFileString(binary, FAKE_TAILCAT);
+  yield* fs.writeFileString(binary, script);
   yield* fs.chmod(binary, 0o755);
   const statuses = yield* Queue.unbounded<ServerTailcatStatus>();
   const paths = Tailcat.tailcatPaths(path, path.join(dir, "state"));
@@ -124,9 +139,10 @@ describe("runTailcatServe", () => {
 const DEFAULT_SETTINGS = Schema.decodeSync(ServerSettings)({});
 
 describe("Tailcat", () => {
-  const settingsWith = (tailcatEnabled: boolean) => ({
+  const settingsWith = (tailcatEnabled: boolean, tailcatKeyGeneration = 0) => ({
     ...DEFAULT_SETTINGS,
     tailcatEnabled,
+    tailcatKeyGeneration,
   });
 
   // The saved setting starts off and then changes as `weavewing connect` or Settings would change it.
@@ -208,6 +224,74 @@ describe("Tailcat", () => {
       yield* Queue.offer(changes, settingsWith(false));
       yield* next(undefined);
       expect(yield* fs.exists(addressPath)).toBe(false);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  const followStatuses = Effect.fn(function* (tailcat: Tailcat.Tailcat["Service"]) {
+    const statuses = yield* Queue.unbounded<string | undefined>();
+    yield* tailcat.changes.pipe(
+      Stream.runForEach((status) =>
+        Queue.offer(statuses, Option.getOrUndefined(Option.map(status, (value) => value.state))),
+      ),
+      Effect.forkScoped,
+    );
+    return (state: string | undefined) =>
+      Effect.gen(function* () {
+        while ((yield* Queue.take(statuses)) !== state) {
+          // Earlier states are not under test.
+        }
+      });
+  });
+
+  it.live("replaces the key once the old tailcat has exited when the key generation rises", () =>
+    Effect.gen(function* () {
+      const { fs, path, dir, binary } = yield* setUp(KEYED_TAILCAT);
+      const changes = yield* Queue.unbounded<ServerSettings>();
+      const stateDir = path.join(dir, "state");
+      const paths = Tailcat.tailcatPaths(path, stateDir);
+      const tailcat = Context.get(
+        yield* Layer.build(layerTailcat({ binary, changes, stateDir })),
+        Tailcat.Tailcat,
+      );
+      const next = yield* followStatuses(tailcat);
+      yield* Queue.offer(changes, settingsWith(true));
+      yield* next("running");
+      const before = yield* fs.readFileString(paths.addressPath);
+      const [firstPid] = (yield* fs.readFileString(path.join(dir, "serve.pids")))
+        .trim()
+        .split("\n")
+        .map(Number);
+
+      // Settings that arrive as one merged write still carry the rotation.
+      yield* Queue.offer(changes, settingsWith(true, 1));
+      yield* next("starting");
+      expect(isProcessAlive(firstPid!)).toBe(false);
+      yield* next("running");
+      const after = yield* fs.readFileString(paths.addressPath);
+      expect(after).not.toBe(before);
+      expect((yield* fs.readFileString(paths.rotationPath)).trim()).toBe("1");
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.live("force-kills a tailcat that ignores SIGTERM, and only then drops its address", () =>
+    Effect.gen(function* () {
+      const { fs, path, dir, binary } = yield* setUp(KEYED_TAILCAT);
+      yield* fs.writeFileString(path.join(dir, "ignore-term"), "");
+      const changes = yield* Queue.unbounded<ServerSettings>();
+      const stateDir = path.join(dir, "state");
+      const tailcat = Context.get(
+        yield* Layer.build(layerTailcat({ binary, changes, stateDir })),
+        Tailcat.Tailcat,
+      );
+      const next = yield* followStatuses(tailcat);
+      yield* Queue.offer(changes, settingsWith(true));
+      yield* next("running");
+      const pid = Number((yield* fs.readFileString(path.join(dir, "serve.pids"))).trim());
+
+      yield* Queue.offer(changes, settingsWith(false));
+      yield* next(undefined);
+      expect(isProcessAlive(pid)).toBe(false);
+      expect(yield* fs.exists(Tailcat.tailcatPaths(path, stateDir).addressPath)).toBe(false);
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 

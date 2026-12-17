@@ -40,19 +40,21 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
       }),
     );
 
-    it.effect("rotates the address by forgetting the key, and turns tailcat on", () =>
+    it.effect("asks for a new key, and claims no new address, while the server is stopped", () =>
       Effect.gen(function* () {
         const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "weave-connect-test-"));
-        const keyPath = NodePath.join(baseDir, "userdata", "tailcat", "server.private.json");
-        NodeFS.mkdirSync(NodePath.dirname(keyPath), { recursive: true });
-        NodeFS.writeFileSync(keyPath, "{}");
+        const settingsPath = NodePath.join(baseDir, "userdata", "settings.json");
 
         const rotated = yield* runCli(["connect", "--rotate", "--base-dir", baseDir]);
-        assert.include(rotated, "Made a new tailcat address.");
-        assert.isFalse(NodeFS.existsSync(keyPath));
-        assert.isTrue(
-          yield* readSavedTailcatSetting(NodePath.join(baseDir, "userdata", "settings.json")),
+        assert.include(rotated, "Its next start makes a new address");
+        assert.notInclude(rotated, "Made a new tailcat address");
+        const saved = JSON.parse(NodeFS.readFileSync(settingsPath, "utf8"));
+        assert.deepInclude(saved, { tailcatEnabled: true, tailcatKeyGeneration: 1 });
+
+        const refused = yield* runCli(["connect", "--off", "--rotate", "--base-dir", baseDir]).pipe(
+          Effect.flip,
         );
+        assert.include(String(refused), "--off or --rotate");
       }),
     );
   },

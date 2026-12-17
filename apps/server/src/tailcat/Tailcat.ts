@@ -1,8 +1,13 @@
-import { type ServerTailcatStatus, TAILCAT_SERVED_PORT } from "@weave/contracts";
+import {
+  type ServerSettings as SavedServerSettings,
+  type ServerTailcatStatus,
+  TAILCAT_SERVED_PORT,
+} from "@weave/contracts";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -83,23 +88,45 @@ export interface TailcatPaths {
   readonly keyPath: string;
   /** The running address, readable by `weavewing pair`, present only while tailcat runs. */
   readonly addressPath: string;
+  /** The key generation whose key the server last made, so a CLI can see a rotation finish. */
+  readonly rotationPath: string;
 }
 
 export const tailcatPaths = (path: Path.Path, stateDir: string): TailcatPaths => ({
   keyPath: path.join(stateDir, "tailcat", "server.private.json"),
   addressPath: path.join(stateDir, "tailcat", "address"),
+  rotationPath: path.join(stateDir, "tailcat", "rotation"),
+});
+
+/** The key generation the server last applied; 0 before any rotation. */
+export const readAppliedKeyGeneration = Effect.fn("Tailcat.readAppliedKeyGeneration")(function* (
+  stateDir: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const raw = yield* fs
+    .readFileString(tailcatPaths(path, stateDir).rotationPath)
+    .pipe(Effect.orElseSucceed(() => "0"));
+  const generation = Number.parseInt(raw.trim(), 10);
+  return Number.isInteger(generation) && generation >= 0 ? generation : 0;
 });
 
 /**
- * Deletes this home's tailcat key, so the next tailcat start makes a new one with a new address and
- * the old address stops reaching the server. Call it while tailcat is stopped.
+ * Makes the key match the saved generation: a generation the server has not applied yet deletes
+ * the key, so the next start makes a new one with a new address. Run it only while tailcat is
+ * stopped, so the old address is already gone when it is recorded as replaced.
  */
-export const forgetTailcatKey = Effect.fn("Tailcat.forgetTailcatKey")(function* (stateDir: string) {
+const applyKeyGeneration = Effect.fn("Tailcat.applyKeyGeneration")(function* (
+  stateDir: string,
+  generation: number,
+) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const paths = tailcatPaths(path, stateDir);
+  if ((yield* readAppliedKeyGeneration(stateDir)) === generation) return;
   yield* fs.remove(paths.keyPath, { force: true });
-  yield* fs.remove(paths.addressPath, { force: true });
+  yield* fs.makeDirectory(path.dirname(paths.rotationPath), { recursive: true, mode: 0o700 });
+  yield* fs.writeFileString(paths.rotationPath, `${generation}\n`);
 });
 
 /** The address `weavewing pair` puts in a pairing link, while this home's server runs tailcat. */
@@ -143,7 +170,13 @@ export interface TailcatServeOptions {
   readonly firstRestartDelay?: Duration.Input;
 }
 
-const spawnOptions = { detached: false, shell: false, stdin: "ignore" } as const;
+// A tailcat that ignores SIGTERM must not keep an old address alive or block a restart.
+const spawnOptions = {
+  detached: false,
+  shell: false,
+  stdin: "ignore",
+  forceKillAfter: Duration.seconds(5),
+} as const;
 
 const ensureKey = Effect.fn("Tailcat.ensureKey")(function* (options: TailcatServeOptions) {
   const fs = yield* FileSystem.FileSystem;
@@ -195,6 +228,8 @@ const serveOnce = Effect.fn("Tailcat.serveOnce")(function* (options: TailcatServ
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   yield* options.setStatus({ state: "starting" });
   yield* ensureKey(options);
+  // Registered before the spawn, so it runs after the child is killed and has exited.
+  yield* Effect.addFinalizer(() => removeAddress(options.paths));
   const child = yield* spawner
     .spawn(
       ChildProcess.make(
@@ -216,7 +251,6 @@ const serveOnce = Effect.fn("Tailcat.serveOnce")(function* (options: TailcatServ
           : new TailcatRunError({ stage: "serve", cause }),
       ),
     );
-  yield* Effect.addFinalizer(() => removeAddress(options.paths));
   const announced = yield* child.stdout.pipe(
     Stream.decodeText(),
     Stream.splitLines,
@@ -324,48 +358,65 @@ const make = Effect.gen(function* () {
     SubscriptionRef.set(state, Option.some(status));
   const binary = yield* provide(resolveTailcatBinary(config.tailcatPath));
 
-  // Turning the setting off interrupts the run, which stops tailcat and removes its address.
-  const follow = (enabled: boolean) =>
-    !enabled
-      ? SubscriptionRef.set(state, Option.none())
-      : !ManagedLimits.allowsRemoteClients(policy)
-        ? setStatus({ state: "disallowed" })
-        : listener.port.pipe(
-            Effect.flatMap((port) =>
-              runTailcatServe({
-                binary,
-                paths,
-                target: { host: "127.0.0.1", port },
-                setStatus,
-              }),
-            ),
-            Effect.catchTags({
-              TailcatListenerError: (error) =>
-                Effect.logWarning("tailcat listener did not start", { reason: error.reason }).pipe(
-                  Effect.andThen(setStatus({ state: "failed" })),
-                ),
-            }),
-            provide,
-          );
+  const run = (generation: number) =>
+    applyKeyGeneration(config.stateDir, generation).pipe(
+      Effect.andThen(listener.port),
+      Effect.flatMap((port) =>
+        runTailcatServe({ binary, paths, target: { host: "127.0.0.1", port }, setStatus }),
+      ),
+      Effect.catchTags({
+        TailcatListenerError: (error) =>
+          Effect.logWarning("tailcat listener did not start", { reason: error.reason }).pipe(
+            Effect.andThen(setStatus({ state: "failed" })),
+          ),
+      }),
+      Effect.catchCause((cause) =>
+        Effect.logWarning("tailcat could not apply its key", { cause }).pipe(
+          Effect.andThen(setStatus({ state: "failed" })),
+        ),
+      ),
+      provide,
+    );
 
-  const enabled = Stream.unwrap(
+  const desired = Stream.unwrap(
     Effect.gen(function* () {
       const changes = yield* settings.subscribeChanges;
-      const current = yield* settings.getSettings.pipe(
-        Effect.map((value) => value.tailcatEnabled),
-        Effect.orElseSucceed(() => false),
-      );
+      const current = yield* settings.getSettings.pipe(Effect.option);
+      const read = (value: SavedServerSettings) => ({
+        enabled: value.tailcatEnabled,
+        generation: value.tailcatKeyGeneration,
+      });
       return Stream.concat(
-        Stream.succeed(current),
-        Stream.map(changes, (value) => value.tailcatEnabled),
+        Stream.succeed(
+          Option.match(current, {
+            onNone: () => ({ enabled: false, generation: 0 }),
+            onSome: read,
+          }),
+        ),
+        Stream.map(changes, read),
       );
     }),
   );
+  const scope = yield* Effect.scope;
+  let running: Fiber.Fiber<unknown> | undefined;
+  // Each change waits for the previous tailcat to be killed and to exit before anything else, so a
+  // rotation never deletes a key, or records it replaced, while its address still works.
+  const follow = Effect.fnUntraced(function* (next: {
+    readonly enabled: boolean;
+    readonly generation: number;
+  }) {
+    if (running !== undefined) yield* Fiber.interrupt(running);
+    running = undefined;
+    if (!next.enabled) return yield* SubscriptionRef.set(state, Option.none());
+    if (!ManagedLimits.allowsRemoteClients(policy)) {
+      return yield* setStatus({ state: "disallowed" });
+    }
+    running = yield* run(next.generation).pipe(Effect.forkIn(scope));
+  });
   yield* forkParked(
-    enabled.pipe(
-      Stream.changes,
-      Stream.switchMap((on) => Stream.fromEffect(follow(on))),
-      Stream.runDrain,
+    desired.pipe(
+      Stream.changesWith((a, b) => a.enabled === b.enabled && a.generation === b.generation),
+      Stream.runForEach(follow),
       Effect.catchCause((cause) =>
         Effect.logWarning("tailcat stopped following its setting", { cause }),
       ),

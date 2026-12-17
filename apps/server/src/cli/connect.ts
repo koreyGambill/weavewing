@@ -7,6 +7,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as References from "effect/References";
 import * as Schedule from "effect/Schedule";
+import * as Schema from "effect/Schema";
 import { Command, Flag, GlobalFlag } from "effect/cli";
 import * as CliError from "effect/cli/CliError";
 import { FetchHttpClient } from "effect/http";
@@ -18,7 +19,7 @@ import * as ManagedLimits from "../policy/managedLimits.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import {
-  forgetTailcatKey,
+  readAppliedKeyGeneration,
   readRunningTailcatAddress,
   resolveTailcatBinary,
   TAILCAT_INSTALL_HINT,
@@ -32,13 +33,19 @@ import { discoverPairTarget, makePairServerConfig, printPairing } from "./pair.t
 const START_TIMEOUT = Duration.seconds(60);
 const STOP_TIMEOUT = Duration.seconds(15);
 
+/** Saves tailcat on or off; with `rotate`, also asks for a new key. Returns the key generation. */
 const saveTailcatSetting = Effect.fn("connect.saveTailcatSetting")(function* (
   config: ServerConfig.ServerConfig["Service"],
-  enabled: boolean,
+  input: { readonly enabled: boolean; readonly rotate: boolean },
 ) {
-  yield* Effect.gen(function* () {
+  return yield* Effect.gen(function* () {
     const settings = yield* ServerSettings.ServerSettingsService;
-    yield* settings.updateSettings({ tailcatEnabled: enabled });
+    const current = yield* settings.getSettings;
+    const saved = yield* settings.updateSettings({
+      tailcatEnabled: input.enabled,
+      ...(input.rotate ? { tailcatKeyGeneration: current.tailcatKeyGeneration + 1 } : {}),
+    });
+    return saved.tailcatKeyGeneration;
   }).pipe(
     Effect.provide(
       ServerSettings.layer.pipe(
@@ -66,6 +73,41 @@ const awaitTailcatRunning = (stateDir: string, running: boolean) =>
     Effect.timeoutOption(running ? START_TIMEOUT : STOP_TIMEOUT),
     Effect.map(Option.flatten),
   );
+
+export class TailcatRotationUnconfirmedError extends Schema.TaggedError<TailcatRotationUnconfirmedError>()(
+  "TailcatRotationUnconfirmedError",
+  {},
+) {
+  override get message(): string {
+    return "The server did not confirm a new tailcat address in time, so the old one may still work. Run `weavewing status`, then `weavewing connect --rotate` again.";
+  }
+}
+
+/**
+ * Waits for the running server to report the rotation: it records the new key generation only
+ * after the old tailcat has exited, then announces an address that differs from the old one.
+ */
+const awaitRotation = Effect.fn("connect.awaitRotation")(function* (
+  stateDir: string,
+  generation: number,
+  previous: Option.Option<string>,
+) {
+  const confirmed = Effect.gen(function* () {
+    const applied = yield* readAppliedKeyGeneration(stateDir);
+    const address = yield* readRunningTailcatAddress(stateDir);
+    return applied === generation &&
+      Option.isSome(address) &&
+      !Option.contains(previous, address.value)
+      ? address
+      : Option.none<string>();
+  });
+  const address = yield* confirmed.pipe(
+    Effect.repeat({ schedule: Schedule.spaced("500 millis"), until: Option.isSome }),
+    Effect.timeoutOption(START_TIMEOUT),
+    Effect.map(Option.flatten),
+  );
+  if (Option.isNone(address)) return yield* new TailcatRotationUnconfirmedError();
+});
 
 const explainNotRunning = Effect.fn("connect.explainNotRunning")(function* () {
   const binary = yield* resolveTailcatBinary(undefined);
@@ -126,25 +168,23 @@ export const connectCommand = Command.make("connect", {
       const config = Option.isSome(target)
         ? yield* makePairServerConfig({ target: target.value, logLevel })
         : yield* resolveCliAuthConfig(flags, Option.some(logLevel), { quietLogs: true });
-      if (flags.rotate) {
-        // The running tailcat holds the old key, so it stops before the key goes.
-        if (Option.isSome(target)) {
-          yield* saveTailcatSetting(config, false);
-          yield* awaitTailcatRunning(config.stateDir, false);
-        }
-        yield* forgetTailcatKey(config.stateDir);
-        yield* Console.log(
-          "Made a new tailcat address. The old one no longer reaches this machine; devices that reached it only through tailcat must pair again.",
-        );
-      }
-      yield* saveTailcatSetting(config, enabled);
+      const previous = yield* readRunningTailcatAddress(config.stateDir);
+      const generation = yield* saveTailcatSetting(config, { enabled, rotate: flags.rotate });
 
       if (Option.isNone(target)) {
         const serve = (yield* resolveHostCliCommand("serve", [])).command;
         return yield* Console.log(
-          enabled
-            ? `Tailcat is on. It starts with this machine's server: run \`${serve}\`, or \`weavewing up\` for the background service.`
-            : "Tailcat is off.",
+          !enabled
+            ? "Tailcat is off."
+            : flags.rotate
+              ? `Tailcat is on. Its next start makes a new address, and the old one stops working: run \`${serve}\`, or \`weavewing up\` for the background service. Devices that reached this machine only through tailcat must pair again.`
+              : `Tailcat is on. It starts with this machine's server: run \`${serve}\`, or \`weavewing up\` for the background service.`,
+        );
+      }
+      if (flags.rotate) {
+        yield* awaitRotation(config.stateDir, generation, previous);
+        yield* Console.log(
+          "Made a new tailcat address. The old one no longer reaches this machine; devices that reached it only through tailcat must pair again.",
         );
       }
       const address = yield* awaitTailcatRunning(config.stateDir, enabled);
