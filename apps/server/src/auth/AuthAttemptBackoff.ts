@@ -21,6 +21,12 @@ export const BACKOFF_RESET_MS = 10 * 60_000;
 // Bounds memory. Once this many addresses are tracked, a new one is neither counted nor refused
 // until stale entries age out: failing open keeps a spray of addresses from locking out everyone.
 export const MAX_TRACKED_ADDRESSES = 10_000;
+/**
+ * Rejected credentials all remote peers together may present within the window before each further
+ * rejection is answered with a wait. It applies only after a credential fails, so a valid one
+ * always passes, and it catches a spray of addresses the per-address limit never sees twice.
+ */
+export const REMOTE_FAILURES_BEFORE_CEILING = 60;
 
 /** The address must wait this many seconds before presenting another credential. */
 export class AuthAttemptBackoffError extends Schema.TaggedError<AuthAttemptBackoffError>()(
@@ -44,10 +50,10 @@ interface AddressState {
 }
 
 /**
- * Slows repeated failed sign-in attempts per client address. Callers ask `check` before doing
- * credential work, report each rejected credential with `recordFailure`, and report a credential
- * exchange that succeeded with `recordSuccess`. A loopback peer with no forwarded header is this
- * machine (the desktop renderer, the CLI) and is never counted or refused.
+ * Slows repeated failed sign-in attempts per client address, under a ceiling shared by every remote
+ * peer. Callers ask `check` before doing credential work, report each rejected credential with
+ * `recordFailure`, and report a credential exchange that succeeded with `recordSuccess`. A local
+ * peer (see `resolveAuthClientAddress`) is this machine and is never counted or refused.
  */
 export class AuthAttemptBackoff extends Context.Service<
   AuthAttemptBackoff,
@@ -63,7 +69,13 @@ export class AuthAttemptBackoff extends Context.Service<
     readonly reserve: (
       request: HttpServerRequest.HttpServerRequest,
     ) => Effect.Effect<void, AuthAttemptBackoffError, Scope.Scope>;
-    readonly recordFailure: (request: HttpServerRequest.HttpServerRequest) => Effect.Effect<void>;
+    /**
+     * Counts a rejected credential. Fails, and records the refusal, once remote peers together
+     * have passed the ceiling, so the caller answers with a wait instead of the rejection.
+     */
+    readonly recordFailure: (
+      request: HttpServerRequest.HttpServerRequest,
+    ) => Effect.Effect<void, AuthAttemptBackoffError>;
     readonly recordSuccess: (request: HttpServerRequest.HttpServerRequest) => Effect.Effect<void>;
   }
 >()("weave/auth/AuthAttemptBackoff") {}
@@ -114,6 +126,8 @@ const freshState = (now: number, inFlight = 0): AddressState => ({
 export const make = Effect.gen(function* () {
   const attemptLog = yield* ConnectionAttemptLog.ConnectionAttemptLog;
   const states = new Map<string, AddressState>();
+  // Times of recent remote failures, never longer than the ceiling.
+  let remoteFailures: Array<number> = [];
 
   const addressOf = (request: HttpServerRequest.HttpServerRequest) => {
     const resolved = resolveAuthClientAddress(request);
@@ -184,32 +198,48 @@ export const make = Effect.gen(function* () {
     },
   );
 
-  const recordFailure: AuthAttemptBackoff["Service"]["recordFailure"] = (request) =>
-    Clock.currentTimeMillis.pipe(
-      Effect.map((now) => {
-        const address = addressOf(request);
-        if (address === undefined || !trackable(address, now)) return;
-        const previous = states.get(address);
-        const state =
-          previous === undefined || isExpired(previous, now) ? freshState(now) : previous;
-        state.lastFailureAt = now;
-        if (state.delayMs > 0) {
-          state.delayMs = Math.min(state.delayMs * 2, MAX_BACKOFF_MS);
-          state.blockedUntil = now + state.delayMs;
-        } else {
-          state.recentFailures = [
-            ...state.recentFailures.filter((at) => now - at < FAILURE_WINDOW_MS),
-            now,
-          ];
-          if (state.recentFailures.length >= FAILURES_BEFORE_BACKOFF) {
-            state.recentFailures = [];
-            state.delayMs = FIRST_BACKOFF_MS;
-            state.blockedUntil = now + FIRST_BACKOFF_MS;
-          }
-        }
-        states.set(address, state);
-      }),
-    );
+  const countAddressFailure = (address: string, now: number) => {
+    if (!trackable(address, now)) return;
+    const previous = states.get(address);
+    const state = previous === undefined || isExpired(previous, now) ? freshState(now) : previous;
+    state.lastFailureAt = now;
+    if (state.delayMs > 0) {
+      state.delayMs = Math.min(state.delayMs * 2, MAX_BACKOFF_MS);
+      state.blockedUntil = now + state.delayMs;
+    } else {
+      state.recentFailures = [
+        ...state.recentFailures.filter((at) => now - at < FAILURE_WINDOW_MS),
+        now,
+      ];
+      if (state.recentFailures.length >= FAILURES_BEFORE_BACKOFF) {
+        state.recentFailures = [];
+        state.delayMs = FIRST_BACKOFF_MS;
+        state.blockedUntil = now + FIRST_BACKOFF_MS;
+      }
+    }
+    states.set(address, state);
+  };
+
+  /** Seconds until remote peers fall back under the ceiling, or undefined when they are under it. */
+  const countRemoteFailure = (now: number) => {
+    remoteFailures = remoteFailures.filter((at) => now - at < FAILURE_WINDOW_MS);
+    if (remoteFailures.length < REMOTE_FAILURES_BEFORE_CEILING) {
+      remoteFailures.push(now);
+      return undefined;
+    }
+    return Math.ceil(((remoteFailures[0] ?? now) + FAILURE_WINDOW_MS - now) / 1_000);
+  };
+
+  const recordFailure: AuthAttemptBackoff["Service"]["recordFailure"] = Effect.fn(
+    "AuthAttemptBackoff.recordFailure",
+  )(function* (request) {
+    const address = addressOf(request);
+    if (address === undefined) return;
+    const now = yield* Clock.currentTimeMillis;
+    countAddressFailure(address, now);
+    const retryAfterSeconds = countRemoteFailure(now);
+    if (retryAfterSeconds !== undefined) return yield* refuse(request, retryAfterSeconds);
+  });
 
   const recordSuccess: AuthAttemptBackoff["Service"]["recordSuccess"] = (request) =>
     Effect.sync(() => {
