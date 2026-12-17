@@ -35,6 +35,7 @@ import {
   resolveNewCheckoutOptionLabel,
   resolveLockedWorkspaceLabel,
   resolvePreviousWorktreeLabel,
+  resolveLocationMachine,
   resolvePreviousWorktreeSeed,
   shouldShowEnvironmentIndicator,
 } from "./BranchToolbar.logic";
@@ -691,12 +692,17 @@ export const BranchToolbar = memo(function BranchToolbar({
   // A started thread's location picker names its machine and checkout, so neither keeps a
   // read-only chip of its own; a control that can still change either stays.
   const locationNamesPlace = isServerThread && where != null;
-  const hideMachineChip =
-    locationNamesPlace && (envLocked || (!showEnvironmentPicker && addTargets.length === 0));
+  const locationMachine = resolveLocationMachine({
+    locationNamesPlace,
+    showEnvironmentPicker,
+    showEnvironmentIndicator,
+    activeEnvironment: activeEnvironmentOption,
+    addTargetCount: addTargets.length,
+  });
   const hideWorkspaceChip = locationNamesPlace && envModeLocked;
   const locationActions = {
-    // Only where the row would have named the machine: several machines, or not this device.
-    machine: showEnvironmentIndicator ? activeEnvironmentOption : null,
+    machine: locationMachine.machine,
+    addToMachine: locationMachine.offerAddToMachine ? () => onAddToMachine(null) : undefined,
     chooseXwingEnvironment: xwingChooserOffered
       ? (anchor: HTMLElement) => xwingChooserRef.current?.open(anchor)
       : undefined,
@@ -719,7 +725,8 @@ export const BranchToolbar = memo(function BranchToolbar({
       id: "computer",
       priority: null,
       shrinks: true,
-      hidden: !availableEnvironments || !showEnvironmentIndicator || hideMachineChip,
+      hidden:
+        !availableEnvironments || !showEnvironmentIndicator || locationMachine.hideMachineChip,
       renderRowItem: () =>
         availableEnvironments ? (
           <BranchToolbarEnvironmentSelector
