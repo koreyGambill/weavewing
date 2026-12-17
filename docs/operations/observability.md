@@ -232,8 +232,9 @@ in `apps/server/src/auth/AuthAttemptBackoff.ts`.
   larger one with 413, whether or not it sent `Content-Length`. Authenticated requests have no
   general limit; speech and upload routes keep their own. A webhook gets 1 MiB only once its URL
   names a live hook and its token; any other webhook URL is answered before its body is read.
-- Node's own `headersTimeout` closes a connection that has not sent a full request head, including
-  one that sends nothing, with 408 after 60 seconds, checked every 30.
+- Node's own `headersTimeout` answers 408 and closes a connection that has not sent a full request
+  head, including one that sends nothing, once it passes 60 seconds. Node looks for such connections
+  every 30 seconds, so the close comes between 60 and about 90 seconds after the connection opened.
 - One session may hold 64 live `/ws` sockets, and the server 256 across all sessions. A socket past
   either limit is refused with 429 (session) or 503 (server) and `Retry-After: 5`, and recorded as a
   `too_many_connections` attempt whose detail names the limit. Browsers see a failed connection and
