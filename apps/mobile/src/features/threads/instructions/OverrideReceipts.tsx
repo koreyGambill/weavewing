@@ -233,11 +233,7 @@ export function ThreadOverrideReceipts(props: { readonly threadRef: ScopedThread
         />
       )}
       {showHistory ? (
-        <OverrideHistorySheet
-          threadRef={props.threadRef}
-          onChanged={query.refresh}
-          onClose={() => setShowHistory(false)}
-        />
+        <OverrideHistorySheet threadRef={props.threadRef} onClose={() => setShowHistory(false)} />
       ) : null}
     </>
   );
@@ -298,7 +294,6 @@ function ReceiptsBlock(props: {
 
 function OverrideHistorySheet(props: {
   readonly threadRef: ScopedThreadRef;
-  readonly onChanged: () => void;
   readonly onClose: () => void;
 }) {
   const insets = useSafeAreaInsets();
@@ -312,7 +307,7 @@ function OverrideHistorySheet(props: {
           paddingBottom: Math.max(20, insets.bottom),
         }}
       >
-        <OverrideActivityHistory threadRef={props.threadRef} onChanged={props.onChanged} />
+        <OverrideActivityHistory threadRef={props.threadRef} />
       </ScrollView>
     </Sheet>
   );
@@ -321,25 +316,26 @@ function OverrideHistorySheet(props: {
 /** Every override change agents made that reaches the thread, newest first, with Undo. */
 export function OverrideActivityHistory(props: {
   readonly threadRef: ScopedThreadRef;
-  readonly onChanged: () => void;
+  readonly onChanged?: () => void;
 }) {
   const { environmentId, threadId } = props.threadRef;
   const canRead = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
   const [cursors, setCursors] = useState<readonly number[]>([]);
   const before = cursors.at(-1);
-  const query = useEnvironmentQuery(
-    canRead
-      ? threadRecordActivity({
-          environmentId,
-          input: { threadId, ...(before === undefined ? {} : { before }) },
-        })
+  const firstPage = useEnvironmentQuery(
+    canRead ? threadRecordActivity({ environmentId, input: { threadId } }) : null,
+  );
+  const olderPage = useEnvironmentQuery(
+    canRead && before !== undefined
+      ? threadRecordActivity({ environmentId, input: { threadId, before } })
       : null,
   );
-  // `onChanged` reads the first page. A successful write already reads older pages again through
-  // this client's write count; a failed one may have met a newer revision.
+  const query = before === undefined ? firstPage : olderPage;
   const undo = useReceiptUndo(props.threadRef, (succeeded) => {
-    if (!succeeded && before !== undefined) query.refresh();
-    props.onChanged();
+    // Both History entry points share the composer's first page. Writes refresh older pages.
+    firstPage.refresh();
+    if (!succeeded && before !== undefined) olderPage.refresh();
+    props.onChanged?.();
   });
   const receipts =
     query.data === null ? [] : overrideReceipts(query.data.items, threadId, query.dataUpdatedAt);

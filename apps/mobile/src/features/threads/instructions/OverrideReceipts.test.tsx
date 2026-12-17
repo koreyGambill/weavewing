@@ -4,6 +4,7 @@ import {
   type ThreadRecordActivityPage,
   type ThreadRecordEntry,
 } from "@weave/contracts";
+import * as Cause from "effect/Cause";
 import { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
@@ -11,6 +12,7 @@ import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 const harness = vi.hoisted(() => ({
   page: null as ThreadRecordActivityPage | null,
   canRead: true,
+  refuseUndo: false,
   canWrite: true,
   /** A refresh is pending, so the cached page has no settled success behind it. */
   refreshing: false,
@@ -118,11 +120,13 @@ vi.mock("../../../state/use-atom-command", () => ({
     (command: { name: string }) =>
     async ({ input }: { input: unknown }) => {
       harness.writes.push({ name: command.name, input });
+      if (harness.refuseUndo)
+        return { _tag: "Failure", cause: Cause.fail(new Error("Stale revision")) };
       return { _tag: "Success" };
     },
 }));
 
-import { ThreadOverrideReceipts } from "./OverrideReceipts";
+import { OverrideActivityHistory, ThreadOverrideReceipts } from "./OverrideReceipts";
 
 const threadRef = { environmentId: EnvironmentId.make("env"), threadId: ThreadId.make("chat") };
 
@@ -162,6 +166,7 @@ const button = (container: HTMLElement, label: string) =>
 afterEach(() => {
   harness.page = null;
   harness.canRead = true;
+  harness.refuseUndo = false;
   harness.canWrite = true;
   harness.refreshing = false;
   harness.preferencesLoaded = true;
@@ -475,6 +480,32 @@ describe("ThreadOverrideReceipts", () => {
     expect(sheet()?.textContent).not.toContain("Why: Staging is down");
     await view.unmount();
   });
+
+  it.each([false, true])(
+    "refreshes activity from Thread Details after Undo (refused: %s)",
+    async (refused) => {
+      const entry = applied();
+      harness.page = { items: [{ sequence: 7, entry, current: entry }], next: null };
+      harness.refuseUndo = refused;
+      const container = document.createElement("div");
+      const root = createRoot(container);
+      const refreshRecord = vi.fn();
+      try {
+        await act(async () =>
+          root.render(<OverrideActivityHistory threadRef={threadRef} onChanged={refreshRecord} />),
+        );
+        await act(async () =>
+          button(container, "Undo: Agent applied override Skip the e2e suite")?.click(),
+        );
+        expect(refreshRecord).toHaveBeenCalledOnce();
+        expect(harness.refreshes).toEqual([
+          { environmentId: threadRef.environmentId, input: { threadId: threadRef.threadId } },
+        ]);
+      } finally {
+        await act(async () => root.unmount());
+      }
+    },
+  );
 
   it("reads the first page once after an Undo in History", async () => {
     const entry = applied();
