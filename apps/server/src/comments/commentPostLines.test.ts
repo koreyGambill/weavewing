@@ -22,6 +22,11 @@ describe("agentCommentLines", () => {
     expect(agentCommentLines("", 7, 7)).toEqual({ lines: [""] });
   });
 
+  it("keeps a blank last line the range ends on", () => {
+    expect(agentCommentLines("x\n", 1, 2)).toEqual({ lines: ["x", ""] });
+    expect(agentCommentLines("x\n\n", 1, 2)).toEqual({ lines: ["x", ""] });
+  });
+
   it("refuses a count that does not match the range", () => {
     expect(agentCommentLines("a\nb", 3, 3)).toEqual({
       problem: "lines must hold the 1 line from 3 to 3, one per line; it holds 2.",

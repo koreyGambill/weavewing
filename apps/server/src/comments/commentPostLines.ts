@@ -25,8 +25,10 @@ export function agentCommentLines(
   end: number,
 ): { readonly lines: ReadonlyArray<string> } | { readonly problem: string } {
   if (end < start) return { problem: "end must not come before start." };
-  const lines = text.replace(/\r\n/g, "\n").replace(/\n$/, "").split("\n");
   const count = end - start + 1;
+  const exact = text.replace(/\r\n/g, "\n").split("\n");
+  // A final newline may end the last line rather than start a blank one.
+  const lines = exact.length === count + 1 && exact.at(-1) === "" ? exact.slice(0, -1) : exact;
   return lines.length === count
     ? { lines }
     : {
