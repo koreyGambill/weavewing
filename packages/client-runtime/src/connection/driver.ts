@@ -47,7 +47,7 @@ export type RouteCheck = "answered" | "silent" | "unchecked";
 /** "unprepared" means the route answered its check but could not be prepared. */
 export type RoutePreflight = "ready" | "unprepared" | "silent" | "unchecked";
 
-// A client that cannot run tailcat (web, mobile) reports that route unsupported; the others still work.
+// A client that cannot run tailcat (web, Android) reports that route unsupported; the others still work.
 const isSameOnEveryRoute = (route: ConnectionRoute, reason: string) =>
   (reason === "unsupported" && route.target._tag !== "TailcatConnectionTarget") ||
   reason === "client-out-of-date";

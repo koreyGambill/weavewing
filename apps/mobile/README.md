@@ -31,6 +31,10 @@ vp run mobile:install ios [simulator-udid]
 vp run dev:client
 ```
 
+Building the iOS client needs [Go](https://go.dev/dl/): the iOS prebuild builds tailcat's library
+from pinned source once per tailcat version and caches it under `~/Library/Caches/weave/tailcat-ios`.
+`vp run mobile:tailcat-ios` builds it alone.
+
 The device argument can be omitted when exactly one device is booted or connected. The helper
 compares this checkout's Expo fingerprint and the installed binary with its last install record,
 and reuses a matching client. Otherwise it installs the build for that fingerprint from

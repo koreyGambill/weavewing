@@ -63,7 +63,12 @@ const run = Effect.fn("tailcat.run")(function* (
     Effect.mapError(
       (cause) =>
         new TailcatBuildError({
-          step: cause.reason._tag === "NotFound" ? "go-missing" : step,
+          step:
+            cause.reason._tag === "NotFound" &&
+            command._tag === "StandardCommand" &&
+            command.command === "go"
+              ? "go-missing"
+              : step,
           detail: cause.message,
         }),
     ),
@@ -169,7 +174,7 @@ export const tailcatCustomNotices = (notices: ReadonlyArray<TailcatComponentNoti
         ? "https://go.dev/LICENSE"
         : `https://pkg.go.dev/${notice.name}@${notice.version}`,
     bundles: ["tailcat"],
-    includeInBundles: ["desktop", "server"],
+    includeInBundles: ["desktop", "mobile", "server"],
     generatedNotices: [
       {
         licenseId: notice.license,
@@ -411,3 +416,103 @@ export const buildTailcat = Effect.fn("tailcat.buildTailcat")(function* (input: 
     noticesText: tailcatNoticesText(notices),
   };
 });
+
+/** Bumped when the iOS build packages the same pin differently. */
+const TAILCAT_IOS_PACKAGING = "2";
+
+/**
+ * Names the inputs of the iOS build. The pin, its checksum, its toolchain and the packaging decide
+ * the output, so a build whose stamp matches can be reused.
+ */
+export const TAILCAT_IOS_BUILD_STAMP = `${TAILCAT_VERSION} ${TAILCAT_MODULE_SUM} ${TAILCAT_GO_TOOLCHAIN} ios-${TAILCAT_IOS_PACKAGING}`;
+
+/**
+ * Builds CTailcat.xcframework for the iOS app with tailcat's own `make xcframework`, from the same
+ * pinned and checksummed source and Go environment as `buildTailcat`, and writes it to
+ * `outputDir` beside the TailcatKit sources that wrap it, tailcat's license, and a VERSION file
+ * holding `TAILCAT_IOS_BUILD_STAMP`. Needs macOS with Xcode's iOS SDK.
+ */
+export const buildTailcatXcframework = Effect.fn("tailcat.buildTailcatXcframework")(
+  function* (input: {
+    readonly outputDir: string;
+    /** An empty directory to run `go mod download` in and copy the source to. */
+    readonly workDir: string;
+  }) {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const fsError = (cause: { readonly message: string }) =>
+      new TailcatBuildError({ step: "build", detail: cause.message });
+    const source = yield* downloadTailcatSource(input.workDir);
+    yield* verifyTailcatCustomNotices(
+      yield* readCommittedCustomNotices,
+      yield* collectTailcatNotices(source),
+    );
+    // The module cache is read-only, and its zip drops the clang wrappers' executable bit.
+    const sourceCopy = path.join(input.workDir, "tailcat");
+    yield* fs.copy(source.dir, sourceCopy).pipe(Effect.mapError(fsError));
+    const writable = yield* run(ChildProcess.make("chmod", ["-R", "u+w", sourceCopy]), "build");
+    if (writable.exitCode !== 0) {
+      return yield* new TailcatBuildError({ step: "build", detail: writable.stderr.trim() });
+    }
+    const swiftDir = path.join(sourceCopy, "swift");
+    const scriptDir = path.join(swiftDir, "script");
+    const wrappers = yield* fs.readDirectory(scriptDir).pipe(Effect.mapError(fsError));
+    yield* Effect.forEach(wrappers, (name) =>
+      fs.chmod(path.join(scriptDir, name), 0o755).pipe(Effect.mapError(fsError)),
+    );
+    const built = yield* run(
+      ChildProcess.make("make", ["xcframework"], { cwd: swiftDir, env: GO_ENV, extendEnv: true }),
+      "build",
+    );
+    if (built.exitCode !== 0) {
+      return yield* new TailcatBuildError({
+        step: "build",
+        detail: (built.stderr.trim() || built.stdout.trim()).split("\n").slice(-20).join("\n"),
+      });
+    }
+    yield* fs
+      .remove(input.outputDir, { recursive: true, force: true })
+      .pipe(Effect.mapError(fsError));
+    yield* fs.makeDirectory(input.outputDir, { recursive: true }).pipe(Effect.mapError(fsError));
+    // CocoaPods refuses an xcframework whose libraries have different file names, as the
+    // Makefile's do, so its iOS device and simulator archives are packaged again as libtailcat.a.
+    const buildDir = path.join(swiftDir, "build");
+    const libraries = yield* Effect.forEach(["ios", "iossim"], (slice) =>
+      Effect.gen(function* () {
+        const library = path.join(buildDir, "renamed", slice, "libtailcat.a");
+        yield* fs.makeDirectory(path.dirname(library), { recursive: true });
+        yield* fs.copyFile(path.join(buildDir, `libtailcat_${slice}.a`), library);
+        return ["-library", library, "-headers", path.join(buildDir, "include")];
+      }).pipe(Effect.mapError(fsError)),
+    );
+    const packaged = yield* run(
+      ChildProcess.make("xcodebuild", [
+        "-create-xcframework",
+        ...libraries.flat(),
+        "-output",
+        path.join(input.outputDir, "CTailcat.xcframework"),
+      ]),
+      "build",
+    );
+    if (packaged.exitCode !== 0) {
+      return yield* new TailcatBuildError({
+        step: "build",
+        detail: packaged.stderr.trim() || packaged.stdout.trim(),
+      });
+    }
+    yield* Effect.all(
+      [
+        fs.copy(
+          path.join(swiftDir, "Sources", "TailcatKit"),
+          path.join(input.outputDir, "TailcatKit"),
+        ),
+        fs.copyFile(path.join(sourceCopy, "LICENSE"), path.join(input.outputDir, "LICENSE")),
+      ],
+      { discard: true },
+    ).pipe(Effect.mapError(fsError));
+    // Written last, so an interrupted build never looks complete.
+    yield* fs
+      .writeFileString(path.join(input.outputDir, "VERSION"), `${TAILCAT_IOS_BUILD_STAMP}\n`)
+      .pipe(Effect.mapError(fsError));
+  },
+);

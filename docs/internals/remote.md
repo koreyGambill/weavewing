@@ -105,9 +105,24 @@ the connection's scope, and main also closes every forward when the window
 reloads or closes, whose finalizers never run, and when the app quits. Pairing
 over a link whose host is loopback goes only through tailcat, because that
 loopback address names the host's machine and would reach this one. Clients
-that cannot run tailcat report the route as unsupported; unlike other
-unsupported failures, that one does not end the route walk, and those clients
-learn no tailcat routes.
+that cannot run tailcat, the web app and for now the Android app, report the
+route as unsupported; unlike other unsupported failures, that one does not end
+the route walk, and those clients learn no tailcat routes.
+
+The iOS app links tailcat's Go library instead, through its TailcatKit Swift
+wrapper, in the [`weave-tailcat`](../../apps/mobile/modules/weave-tailcat)
+module. The module listens on `127.0.0.1` with an ephemeral port and carries
+each accepted connection over a tailcat dial to port 80, so the app's HTTP and
+WebSocket clients work unchanged. Each forward has its own tailcat client. The
+module closes every forward when the JavaScript bundle reloads, when the app
+terminates, and when iOS ends the app's background time: a suspended app can
+carry no traffic and can lose its listening socket. A quick app switch keeps
+them. After suspension, the connection runtime's wake-up probe finds the old
+loopback origin dead and reconnects through a new forward. Expo's iOS prebuild
+builds `CTailcat.xcframework` from the same pinned source as the desktop's
+tailcat with tailcat's own `make xcframework`, caches it per user under
+`~/Library/Caches/weave/tailcat-ios`, and copies it into the module's ignored
+`Vendor` directory; the build needs Go.
 
 ## Peer links
 
