@@ -173,6 +173,14 @@ function renderEntry(entry: ThreadRecordEntry, shared: ReadonlySet<string> = new
   return `<weave_thread_record_entry>\n${data}\n</weave_thread_record_entry>`;
 }
 
+/** An override sent into a running turn, so the agent follows it before its next turn. */
+export const renderOverrideSteer = (entry: ThreadRecordEntry) =>
+  [
+    "A temporary override that reaches this thread takes effect now, in this turn:",
+    renderEntry(entry),
+    "Change what you are doing to follow it, and keep working otherwise. It stays in your thread record until it ends. No reply is needed.",
+  ].join("\n");
+
 /** Estimate one entry before adding the record envelope and separators. */
 export function estimateRecordEntryTokens(entry: ThreadRecordEntry) {
   return estimateTextTokens(renderEntry(entry));

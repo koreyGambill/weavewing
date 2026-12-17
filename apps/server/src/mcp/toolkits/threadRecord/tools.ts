@@ -1,6 +1,7 @@
 import {
   OrchestratorMcpFailure,
   ThreadRecordAddInput,
+  ThreadRecordAppliedEntry,
   ThreadRecordEntry,
   ThreadRecordOverrideApplyInput,
   ThreadRecordOverrideEndInput,
@@ -77,14 +78,15 @@ export const ThreadRecordToolkit = Toolkit.make(
   Tool.make("override_apply", {
     ...common,
     description:
-      "Put a temporary override in force at once, without asking the user: an exception that suspends or changes a rule for a set scope until a set end. Use it, not thread_record_add or decision_record, when the user explicitly suspends or changes a rule until an end, or when the work you coordinate needs a rule suspended for a while. Following it only in your own reply never reaches later turns or other threads. Never use it for the feature at hand's requirements, a one-off request, a lasting policy, or to give yourself or another agent access, approval or permissions. `scope` is `thread` (the default) for this thread or `project` for every thread in this project; nothing wider. Set `until` to the end the user gave, or else to when the work it covers ends, as an ISO timestamp with time zone; it always ends. In text, say what to do differently, in the user's words when they gave them. In reason, say in one line why you applied it. The user sees the change in this thread and can undo it. Reuse `id` if you retry.",
+      "Put a temporary override in force at once, without asking the user: an exception that suspends or changes a rule for a set scope until a set end. Use it, not thread_record_add or decision_record, when the user explicitly suspends or changes a rule until an end, or when the work you coordinate needs a rule suspended for a while. Following it only in your own reply never reaches later turns or other threads. Never use it for the feature at hand's requirements, a one-off request, a lasting policy, or to give yourself or another agent access, approval or permissions. `scope` is `thread` (the default) for this thread or `project` for every thread in this project; nothing wider. Set `until` to the end the user gave, or else to when the work it covers ends, as an ISO timestamp with time zone; it always ends. In text, say what to do differently, in the user's words when they gave them. In reason, say in one line why you applied it. The user sees the change in this thread and can undo it. Every thread it reaches gets it on its next turn. Set sendImmediately only when agents already working must change course before then, such as when the user says to stop something now: it also goes into the running turns of the agents it reaches, without stopping them, and `immediateDelivery` says which got it. Reuse `id` if you retry.",
     parameters: Schema.Struct({
       id: ThreadRecordOverrideApplyInput.fields.id,
       override: ThreadRecordOverrideApplyInput.fields.override,
       scope: ThreadRecordOverrideApplyInput.fields.scope,
       reason: ThreadRecordOverrideApplyInput.fields.reason,
+      sendImmediately: ThreadRecordOverrideApplyInput.fields.sendImmediately,
     }),
-    success: ThreadRecordEntry,
+    success: ThreadRecordAppliedEntry,
   })
     .annotate(Tool.Destructive, false)
     .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients),

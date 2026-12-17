@@ -86,7 +86,8 @@ import {
 import {
   ThreadRecordActivityInput,
   ThreadRecordActivityPage,
-  ThreadRecordAddInput,
+  ThreadRecordAddRequest,
+  ThreadRecordAppliedEntry,
   ThreadRecordEntry,
   ThreadRecordError,
   ThreadRecordPage,
@@ -1956,8 +1957,8 @@ const WsThreadRecordReadRpc = Rpc.make(WS_METHODS.threadRecordRead, {
 });
 
 const WsThreadRecordAddRpc = Rpc.make(WS_METHODS.threadRecordAdd, {
-  payload: ThreadRecordAddInput,
-  success: ThreadRecordEntry,
+  payload: ThreadRecordAddRequest,
+  success: ThreadRecordAppliedEntry,
   error: ThreadRecordError,
 });
 

@@ -1,6 +1,9 @@
 import { OrchestratorMcpFailure, type ThreadRecordError } from "@weave/contracts";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 
+import * as AutomationLimits from "../../../scheduledTasks/AutomationLimits.ts";
+import * as OverrideSteering from "../../../threadRecord/overrideSteering.ts";
 import * as ThreadRecord from "../../../threadRecord/ThreadRecord.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
@@ -46,11 +49,31 @@ export const layer = McpToolAccess.toLayer(ThreadRecordToolkit, {
       return yield* record.retire({ ...input, threadId }, "agent").pipe(Effect.mapError(failure));
     }),
   ),
-  override_apply: McpToolAccess.actsAsCaller((input) =>
+  override_apply: McpToolAccess.actsAsCaller(({ sendImmediately, ...input }) =>
     Effect.gen(function* () {
       const threadId = yield* callerThreadId;
       const record = yield* ThreadRecord.ThreadRecord;
-      return yield* record.applyOverride({ ...input, threadId }).pipe(Effect.mapError(failure));
+      const entry = yield* record
+        .applyOverride({ ...input, threadId })
+        .pipe(Effect.mapError(failure));
+      if (sendImmediately !== true) return entry;
+      const limits = yield* Effect.serviceOption(AutomationLimits.AutomationLimits);
+      const immediateDelivery = yield* McpToolAccess.withThreadSendCheck((admit) =>
+        OverrideSteering.steerOverride(entry, {
+          skipThreadId: threadId,
+          admit: (target) =>
+            admit(target).pipe(
+              Effect.andThen(
+                Option.isSome(limits)
+                  ? limits.value.admitSend({ callerThreadId: threadId, targetThreadId: target })
+                  : Effect.void,
+              ),
+            ),
+        }),
+      ).pipe(
+        Effect.mapError((error) => (error._tag === "ThreadRecordError" ? failure(error) : error)),
+      );
+      return { ...entry, immediateDelivery };
     }),
   ),
   override_update: McpToolAccess.actsAsCaller((input) =>

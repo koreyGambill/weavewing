@@ -110,6 +110,55 @@ export const ThreadRecordAddInput = Schema.Struct({
   entry: ThreadRecordDraft,
 });
 export type ThreadRecordAddInput = typeof ThreadRecordAddInput.Type;
+
+/**
+ * What became of an override sent at once into one thread's running turn. `steered` means the
+ * message joined that turn; the agent keeps working and was not stopped. `turn_ended` and
+ * `unavailable` threads get the override on their next turn only. `not_permitted` means the caller
+ * may not send to that thread, and `failed` that the send could not be completed.
+ */
+export const ThreadRecordSteerOutcome = Schema.Literals([
+  "steered",
+  "turn_ended",
+  "unavailable",
+  "not_permitted",
+  "failed",
+]);
+export type ThreadRecordSteerOutcome = typeof ThreadRecordSteerOutcome.Type;
+
+/**
+ * The threads with a running turn that an override sent at once reached, by its committed scope.
+ * Every thread it reaches also gets it on its next turn, whatever happened here.
+ */
+export const ThreadRecordImmediateDelivery = Schema.Struct({
+  threads: Schema.Array(Schema.Struct({ threadId: ThreadId, outcome: ThreadRecordSteerOutcome })),
+});
+export type ThreadRecordImmediateDelivery = typeof ThreadRecordImmediateDelivery.Type;
+
+/**
+ * Asks to also send an override, an entry with `until`, into the running turns of the threads its
+ * scope reaches, as a steer. A retry with the same `id` sends nothing twice.
+ */
+const SendImmediately = Schema.optionalKey(
+  Schema.Boolean.annotate({
+    description:
+      "Also send it now into the running turns of the agents it reaches, without stopping them.",
+  }),
+);
+
+/**
+ * A user's addition to the record. `scope` puts a dated entry, an override, in force for its
+ * project or everywhere as it is written; a scope wider than the thread must carry the `widening`
+ * the user saw, as `rescope` requires. `sendImmediately` needs an override.
+ */
+export const ThreadRecordAddRequest = Schema.Struct({
+  ...ThreadRecordAddInput.fields,
+  scope: Schema.optionalKey(DecisionScope),
+  widening: Schema.optionalKey(DecisionWidening),
+  sendImmediately: SendImmediately,
+});
+export type ThreadRecordAddRequest = typeof ThreadRecordAddRequest.Type;
+
 export const ThreadRecordRetireInput = Schema.Struct({
   ...ThreadRecordTarget.fields,
   id: EntryId,
@@ -156,8 +205,16 @@ export const ThreadRecordOverrideApplyInput = Schema.Struct({
   override: ThreadRecordOverrideDraft,
   scope: Schema.optionalKey(Schema.Literals(["thread", "project"])),
   reason: ThreadRecordOverrideReason,
+  sendImmediately: SendImmediately,
 });
 export type ThreadRecordOverrideApplyInput = typeof ThreadRecordOverrideApplyInput.Type;
+
+/** An entry as written, with what sending it at once did when that was asked. */
+export const ThreadRecordAppliedEntry = Schema.Struct({
+  ...ThreadRecordEntry.fields,
+  immediateDelivery: Schema.optionalKey(ThreadRecordImmediateDelivery),
+});
+export type ThreadRecordAppliedEntry = typeof ThreadRecordAppliedEntry.Type;
 
 /** An agent changes the wording or end of one of its thread's overrides in force. */
 export const ThreadRecordOverrideUpdateInput = Schema.Struct({

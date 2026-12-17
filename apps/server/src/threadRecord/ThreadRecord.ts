@@ -28,6 +28,8 @@ import {
   type ThreadRecordOverrideUpdateInput,
   type DecisionRecordOverview,
   type DecisionScope,
+  type DecisionWidening,
+  type ProjectId,
   type ProviderThreadId,
 } from "@weave/contracts";
 import * as Context from "effect/Context";
@@ -89,9 +91,17 @@ export class ThreadRecord extends Context.Service<
     readonly read: (
       input: ThreadRecordReadInput,
     ) => Effect.Effect<ThreadRecordPage, ThreadRecordError>;
+    /**
+     * `placement` lets the user give a dated entry a wider scope as it is written, checked as
+     * `rescope` checks a widening; a retry must ask for the same scope.
+     */
     readonly add: (
       input: ThreadRecordAddInput,
       author: Author,
+      placement?: {
+        readonly scope: DecisionScope;
+        readonly widening?: DecisionWidening | undefined;
+      },
     ) => Effect.Effect<ThreadRecordEntry, ThreadRecordError>;
     readonly revise: (
       input: ThreadRecordReviseInput,
@@ -130,6 +140,16 @@ export class ThreadRecord extends Context.Service<
     readonly activity: (
       input: ThreadRecordActivityInput,
     ) => Effect.Effect<ThreadRecordActivityPage, ThreadRecordError>;
+    /**
+     * The live, unarchived threads with a running turn that an entry's committed scope reaches:
+     * its own thread, its project's threads or every thread.
+     */
+    readonly runningThreadsReached: (
+      entry: Pick<ThreadRecordEntry, "threadId" | "scope">,
+    ) => Effect.Effect<
+      ReadonlyArray<{ readonly threadId: ThreadId; readonly projectId: ProjectId }>,
+      ThreadRecordError
+    >;
     /** The entries in force for a thread, from it or scoped to reach it, and its proposals. */
     readonly overview: (
       threadId: ThreadId,
@@ -825,8 +845,24 @@ const make = Effect.gen(function* () {
       };
     }),
     add: Effect.fn("ThreadRecord.add")(
-      function* ({ threadId, id, entry }, author) {
+      function* ({ threadId, id, entry }, author, placement) {
         yield* requireThread(threadId);
+        let scope: DecisionScope | undefined;
+        if (placement !== undefined && placement.scope.kind !== "thread") {
+          if (author !== "user" || entry.until === undefined)
+            return yield* new ThreadRecordError({ code: "scope" });
+          const thread = yield* readScopeThread(sql, threadId).pipe(Effect.mapError(storage));
+          if (thread === undefined) return yield* new ThreadRecordError({ code: "not_found" });
+          const options = yield* scopeOptionsQuery(sql, thread).pipe(Effect.mapError(storage));
+          const chosen = chooseScope(
+            options,
+            { kind: "thread" },
+            placement.scope,
+            placement.widening,
+          );
+          if (typeof chosen === "string") return yield* new ThreadRecordError({ code: chosen });
+          scope = chosen;
+        }
         if (id !== undefined) {
           const revisions = yield* sql<{ payload_json: string; is_current: number }>`
             SELECT payload_json, is_current FROM thread_record_revisions
@@ -838,6 +874,7 @@ const make = Effect.gen(function* () {
             if (
               original.inheritedFrom === undefined &&
               original.author === author &&
+              sameScope(original.scope ?? { kind: "thread" }, scope ?? { kind: "thread" }) &&
               (sameDraft(draftFields(original), draftFields(entry)) ||
                 (original.state !== "proposed" &&
                   confirmable(entry) &&
@@ -892,6 +929,7 @@ const make = Effect.gen(function* () {
             author,
             writtenAt: DateTime.formatIso(now),
             state: author === "user" || confirmed !== undefined ? "active" : "proposed",
+            ...(scope === undefined ? {} : { scope }),
           },
           DateTime.toEpochMillis(now),
         );
@@ -1047,6 +1085,27 @@ const make = Effect.gen(function* () {
         ),
       ),
     ),
+    runningThreadsReached: Effect.fn("ThreadRecord.runningThreadsReached")(function* ({
+      threadId,
+      scope = { kind: "thread" },
+    }) {
+      return yield* sql<{ readonly threadId: ThreadId; readonly projectId: ProjectId }>`
+        SELECT thread.thread_id AS "threadId", thread.project_id AS "projectId"
+        FROM orchestration_v2_projection_threads AS thread
+        WHERE thread.deleted_at IS NULL AND thread.archived_at IS NULL
+          AND EXISTS (
+            SELECT 1 FROM orchestration_v2_projection_runs AS run
+            WHERE run.thread_id = thread.thread_id AND run.status = 'running')
+          AND ${
+            scope.kind === "thread"
+              ? sql`thread.thread_id = ${threadId}`
+              : scope.kind === "project"
+                ? sql`thread.project_id = ${scope.projectId}`
+                : sql`1 = 1`
+          }
+        ORDER BY thread.thread_id
+      `.pipe(Effect.mapError(storage));
+    }),
     activity: Effect.fn("ThreadRecord.activity")(function* ({ threadId, before }) {
       const thread = yield* readScopeThread(sql, threadId).pipe(Effect.mapError(storage));
       if (thread === undefined) return yield* new ThreadRecordError({ code: "not_found" });
