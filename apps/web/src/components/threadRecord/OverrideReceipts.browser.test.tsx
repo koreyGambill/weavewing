@@ -34,7 +34,7 @@ import {
   threadWithHistory,
   type FakeDriver,
 } from "../../../test/fakeEnvironment";
-import { act, render } from "../../../test/render";
+import { act, fakeTimers, render } from "../../../test/render";
 
 vi.mock(
   "../../../../../packages/client-runtime/src/connection/driver.ts",
@@ -389,6 +389,7 @@ it("reads changes again in an idle thread once another thread's run ends", async
 
   items = [{ sequence: 3, entry: change, current: change, actorThreadTitle: lead.title }];
   const next = threadWithHistory("override-receipt-idle-lead", 2);
+  using _timers = fakeTimers();
   await act(() =>
     emitThreadShell({
       ...lead,
@@ -397,8 +398,56 @@ it("reads changes again in an idle thread once another thread's run ends", async
       shell: { latestRunCompletedAt: DateTime.makeUnsafe("2099-01-01T00:00:00.000Z") },
     }),
   );
+  // Run ends are read in one batch, 2 seconds after the first.
+  await act(() => vi.advanceTimersByTimeAsync(2_000));
   await expect.element(block.getByText("Lead unblocked you")).toBeVisible();
   await expect.element(block.getByText(lead.title, { exact: true })).toBeVisible();
+});
+
+it("reads once for a burst of run ends across threads, and at once after an Undo", async () => {
+  const { thread, before } = overrideThread("override-receipt-burst");
+  const others = [1, 2, 3].map((index) =>
+    threadWithHistory(`override-receipt-burst-other-${index}`, 1),
+  );
+  let reads = 0;
+  using _activity = answerRpc(WS_METHODS.threadRecordActivity, () =>
+    Effect.sync((): ThreadRecordActivityPage => {
+      reads++;
+      return { items: [{ sequence: 3, entry: before, current: before }], next: null };
+    }),
+  );
+  using _retire = answerRpc(WS_METHODS.threadRecordRetire, () =>
+    Effect.sync(() => ({ ...before, state: "retired", revision: 2 })),
+  );
+  await using _app = await mountThread(thread, others);
+  const block = page.getByRole("region", { name: "Override changes by agents" });
+  await expect.element(block.getByText("Skip the e2e suite").first()).toBeVisible();
+  const mounted = reads;
+
+  {
+    using _timers = fakeTimers();
+    for (const [index, other] of others.entries()) {
+      const next = threadWithHistory(`override-receipt-burst-other-${index + 1}`, 2);
+      await act(() =>
+        emitThreadShell({
+          ...other,
+          runs: next.runs,
+          items: next.items,
+          shell: { latestRunCompletedAt: DateTime.makeUnsafe(`2099-01-01T00:00:0${index}.000Z`) },
+        }),
+      );
+      await act(() => vi.advanceTimersByTimeAsync(500));
+    }
+    expect(reads).toBe(mounted);
+    await act(() => vi.advanceTimersByTimeAsync(500));
+    await vi.waitFor(() => expect(reads).toBe(mounted + 1));
+    await act(() => vi.advanceTimersByTimeAsync(10_000));
+    expect(reads).toBe(mounted + 1);
+  }
+
+  await block.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect.element(block.getByText("You undid this.")).toBeVisible();
+  await vi.waitFor(() => expect(reads).toBe(mounted + 2));
 });
 
 /** An answer the test holds back until it calls `release`. */
@@ -485,14 +534,18 @@ it("reads an older History page again after an Undo, but not when another thread
   const firstReads = reads.first;
 
   const next = threadWithHistory("override-receipt-older-page-lead", 2);
-  await act(() =>
-    emitThreadShell({
-      ...lead,
-      runs: next.runs,
-      items: next.items,
-      shell: { latestRunCompletedAt: DateTime.makeUnsafe("2099-01-01T00:00:00.000Z") },
-    }),
-  );
+  {
+    using _timers = fakeTimers();
+    await act(() =>
+      emitThreadShell({
+        ...lead,
+        runs: next.runs,
+        items: next.items,
+        shell: { latestRunCompletedAt: DateTime.makeUnsafe("2099-01-01T00:00:00.000Z") },
+      }),
+    );
+    await act(() => vi.advanceTimersByTimeAsync(2_000));
+  }
   await vi.waitFor(() => expect(reads.first).toBeGreaterThan(firstReads));
   expect(reads.older).toBe(olderReads);
 

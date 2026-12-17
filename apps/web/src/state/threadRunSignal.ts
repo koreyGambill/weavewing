@@ -17,18 +17,24 @@ const runKey = Atom.family((key: string) => {
   }).pipe(Atom.withLabel(`thread-run:key:${key}`));
 });
 
-// Ticks every 5 seconds while a thread with an open run reads it, and stops once none does.
-const openRunTick = Atom.make(() => Date.now()).pipe(
-  Atom.withRefresh("5 seconds"),
-  Atom.withLabel("thread-run:open-tick"),
-);
+// Each ticks while a thread with an open run reads it, and stops once none does.
+const openRunTick = (period: "5 seconds" | "15 seconds") =>
+  Atom.make(() => Date.now()).pipe(
+    Atom.withRefresh(period),
+    Atom.withLabel(`thread-run:open-tick:${period}`),
+  );
+const fastOpenRunTick = openRunTick("5 seconds");
+const slowOpenRunTick = openRunTick("15 seconds");
 
-const runSignal = Atom.family((key: string) =>
-  Atom.make((get) => {
-    const run = get(runKey(key));
-    return run?.endsWith(":open") ? `${run}:${get(openRunTick)}` : run;
-  }).pipe(Atom.withLabel(`thread-run:signal:${key}`)),
-);
+const runSignalWith = (tick: typeof fastOpenRunTick, label: string) =>
+  Atom.family((key: string) =>
+    Atom.make((get) => {
+      const run = get(runKey(key));
+      return run?.endsWith(":open") ? `${run}:${get(tick)}` : run;
+    }).pipe(Atom.withLabel(`${label}:${key}`)),
+  );
+const runSignal = runSignalWith(fastOpenRunTick, "thread-run:signal");
+const slowRunSignal = runSignalWith(slowOpenRunTick, "thread-run:slow-signal");
 
 /**
  * Changes when the thread starts or finishes a run, and every 5 seconds while one is open, which
@@ -48,13 +54,14 @@ const environmentRunEnd = Atom.family((environmentId: EnvironmentId) =>
 const runOrEnvironmentEndSignal = Atom.family((key: string) => {
   const [environmentId, threadId] = JSON.parse(key) as [EnvironmentId, ThreadId];
   return Atom.make((get) =>
-    [get(runSignal(key)), get(environmentRunEnd(environmentId))].join("\n"),
+    [get(slowRunSignal(key)), get(environmentRunEnd(environmentId))].join("\n"),
   ).pipe(Atom.withLabel(`thread-run:signal-or-environment-end:${threadId}`));
 });
 
 /**
- * `threadRunSignal`, which also changes when any thread in the environment finishes a run. Another
- * thread's agent writes while its own run is open, so this reaches an idle thread without polling.
+ * `threadRunSignal` at every 15 seconds while the run is open, which also changes when any thread
+ * in the environment finishes a run. Another thread's agent writes while its own run is open, so
+ * this reaches an idle thread without polling.
  */
 export function threadOrEnvironmentRunSignal(environmentId: EnvironmentId, threadId: ThreadId) {
   return runOrEnvironmentEndSignal(JSON.stringify([environmentId, threadId]));

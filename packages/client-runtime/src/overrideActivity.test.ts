@@ -12,6 +12,7 @@ import {
   dismissedThrough,
   latestRunEnd,
   moreInHistoryLabel,
+  overrideActivityRefreshWindowMs,
   overrideReceipt,
   overrideReceipts,
   rememberDismissal,
@@ -353,5 +354,12 @@ describe("moreInHistoryLabel", () => {
   it("points at History without a count while an older page may hold an unseen change", () => {
     expect(moreInHistoryLabel(3, 3, 12, 10)).toBe("More in History");
     expect(moreInHistoryLabel(4, 3, 12)).toBe("More in History");
+  });
+});
+
+describe("overrideActivityRefreshWindowMs", () => {
+  it("batches run changes for the first page and leaves older pages reading at once", () => {
+    expect(overrideActivityRefreshWindowMs({ input: {} })).toBe(2_000);
+    expect(overrideActivityRefreshWindowMs({ input: { before: 7 } })).toBeUndefined();
   });
 });
