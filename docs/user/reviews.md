@@ -79,8 +79,9 @@ newer question links back with **Replaces Qn**.
 Questions also show under **Questions** above the composer, where
 **Answer all drafted** queues every draft. **Open panel** opens **Collaboration**
 beside the chat. The hourglass on the right opens the same tool.
-Its three tabs show **Questions**, **Answers** to read and **Tasks**. Rows with a timestamp show how many messages you sent in that thread
-since the question, task or answer appeared. **This turn** means you have not sent
+Use **Questions**, **Answers**, **Tasks** and **Flagged** to find an exchange.
+Rows with a timestamp show how many messages you sent in that thread
+since the item appeared. **This turn** means you have not sent
 another message since then. The count stops at **99+ turns ago**. Questions whose thread has
 stopped come first and read **Blocks thread**, and questions you set aside fold
 under **Set aside**. The thread filter shows **This thread** when Collaboration opens,
@@ -92,9 +93,19 @@ queues every drafted answer of the chosen thread, or of the thread on screen.
 **Refresh questions** adds a request to your message box asking the agent to
 withdraw questions that no longer matter and replace outdated ones; it is sent
 only when you send your message. The Collaboration badge counts questions and tasks
-in every thread, not answers; hover it to see each kind. Standing instructions
-and decisions, including ones an agent proposes, live in the thread's
-**Context → Instructions** and add nothing to the badge. It turns amber while a question blocks its thread.
+in every thread, not answers; hover it to see each kind. Overrides, older
+permanent guidance and what an agent proposes live in the thread's
+**Context → Overrides** and add nothing to the badge. It turns amber while a question blocks its thread.
+
+In **Flagged**, an agent can point out a passage worth keeping, such as a reply
+ready to forward. Open the flag to read or copy the passage. **Got it** records
+that you received it without sending a message or starting a turn. **Dismiss**
+sets it aside. Both actions keep the passage in **Received and dismissed** on
+the web or in **History** on mobile. Only **Save to Marks** adds a personal
+bookmark. Flags stay out of the task count. When a passage the agent wrote
+never reached the thread, for example because its turn was stopped, the flag
+shows the copy saved when it was flagged. You can copy it and choose **Got it**,
+but it has no place in the thread to open or save to Marks.
 
 An idle thread with questions waiting reads **Needs Decision** in the thread
 list.
@@ -126,10 +137,12 @@ On a narrow phone you may see just the icons and counts.
 your draft answer or discussion in the composer. **Answers** lists replies ready to
 read. **Tasks** lists checklist items assigned to you. Marking one **Done** starts
 no turn. Proposed instructions and decisions wait under **Proposed** in the
-thread's **Context → Instructions** instead. On mobile, open the thread's menu,
-choose **Thread details**, then **Instructions**. It lists what is **In force**,
-with **Edit** and **Withdraw**, then **Proposed** items to confirm, edit, discard
-or reject, and **Show history** for ones replaced, withdrawn, discarded or expired.
+thread's **Context → Overrides** instead. On mobile, open the thread's menu,
+choose **Thread details**, then **Overrides**. It lists the thread's
+**Overrides**, each with **End now**, then any **Permanent guidance** from before
+overrides with **Edit** and **Withdraw**, then **Proposed** items to confirm,
+edit, discard or reject, and **Show history** for ones replaced, withdrawn,
+discarded or expired; an override ended early shows there as withdrawn.
 Neither the composer row nor **Waiting on you** counts them.
 
 **Marks** lists personal to-dos you flagged in the conversation. Select one to jump

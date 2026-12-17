@@ -27,6 +27,23 @@ export function composerQuestionRecords(
   );
 }
 
+/**
+ * The agent question a composer chip stands for, from its reference `source`: an answer chip's
+ * question, or a Discuss reference's. Null for any other chip.
+ */
+export function composerQuestionChipId(
+  source: string,
+  context: OrchestrationMessageContext | undefined,
+): string | null {
+  const contextId = collectComposerContextReferences(source)[0]?.contextId;
+  const record = context?.records.find((entry) => entry.contextId === contextId);
+  if (record === undefined) return null;
+  if (isArtifactAnswer(record) && isThreadQuestionRecord(record)) return record.questionId;
+  if (record.kind === "waiting-item" && "itemKind" in record && record.itemKind === "question")
+    return record.key;
+  return null;
+}
+
 /** The answers to questions embedded in artifacts that a draft's context carries, in order. */
 export function composerArtifactAnswerRecords(
   context: OrchestrationMessageContext | undefined,

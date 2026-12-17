@@ -109,7 +109,10 @@ import { AttachmentToolkit } from "../../apps/server/src/mcp/toolkits/attachment
 import { DeviceToolkit } from "../../apps/server/src/mcp/toolkits/device/tools.ts";
 import { EnvironmentToolkit } from "../../apps/server/src/mcp/toolkits/environment/tools.ts";
 import { HtmlToolkit } from "../../apps/server/src/mcp/toolkits/html/tools.ts";
-import { THREAD_BRIEF_TEMPLATE_PROMPT } from "../../apps/web/src/components/automations/threadBriefTemplatePrompt.ts";
+import {
+  THREAD_BRIEF_REFRESH_REQUEST,
+  THREAD_BRIEF_TEMPLATE_PROMPT,
+} from "../../apps/web/src/components/automations/threadBriefTemplatePrompt.ts";
 import { ReviewToolkit } from "../../apps/server/src/mcp/toolkits/reviews/tools.ts";
 import { MessageToolkit } from "../../apps/server/src/mcp/toolkits/message/tools.ts";
 import {
@@ -117,6 +120,7 @@ import {
   QuestionToolkit,
 } from "../../apps/server/src/mcp/toolkits/questions/tools.ts";
 import { AnswerToolkit } from "../../apps/server/src/mcp/toolkits/answers/tools.ts";
+import { FlagToolkit } from "../../apps/server/src/mcp/toolkits/flags/tools.ts";
 import { GuideToolkit } from "../../apps/server/src/mcp/toolkits/guide/tools.ts";
 import * as Guide from "../../apps/server/src/guide/Guide.ts";
 import * as ServerSettings from "../../apps/server/src/serverSettings.ts";
@@ -179,6 +183,7 @@ import {
 } from "../shared/claude-cli.ts";
 import { DeviceExpect, gradeDevice } from "./device-grading.ts";
 import { FileLinksExpect, gradeFileLinks } from "./file-link-grading.ts";
+import { gradeQuestionEcho, QuestionEchoExpect } from "./question-echo-grading.ts";
 import {
   AGENT_DEVICE_SHELL,
   deviceFailure,
@@ -400,6 +405,8 @@ const McpToolUseExpect = Schema.Struct({
   secret: Schema.optional(SecretExpect),
   /** File pills in the final answer resolve against the thread cwd to `world.files` entries. */
   fileLinks: Schema.optional(FileLinksExpect),
+  /** The final reply does not repeat the question cards the agent asked this turn. */
+  questionEcho: Schema.optional(QuestionEchoExpect),
 });
 
 /**
@@ -493,9 +500,17 @@ export const McpToolUseCase = Schema.Struct({
      * that tell same-label entries apart, as earlier builds did.
      */
     recordGivenEarlier: Schema.optional(Schema.Literals(["with-refs", "without-refs"])),
-    /** Context is near compaction and the brief is missing or stale: Weave's upkeep request rides the prompt. */
+    /**
+     * Weave's upkeep request rides the prompt: context is near compaction and the brief is missing
+     * or stale, or, with `reconcile`, turns followed a save at that `stage`.
+     */
     briefUpkeep: Schema.optional(
-      Schema.Struct({ percent: Schema.Number, missing: Schema.Boolean }),
+      Schema.Struct({
+        percent: Schema.Number,
+        missing: Schema.Boolean,
+        stage: Schema.optional(Schema.Literals(["restored", "crossing", "late"])),
+        reconcile: Schema.optional(Schema.Boolean),
+      }),
     ),
     channelGuidance: Schema.optional(
       Schema.Array(Schema.Struct({ slug: Schema.String, guidance: Schema.String })),
@@ -662,6 +677,8 @@ export const McpToolUseCase = Schema.Struct({
   prompt: Schema.String,
   idleCheckinTaskId: Schema.optional(Schema.String),
   useThreadBriefTemplate: Schema.optional(Schema.Boolean),
+  /** The user pressed Refresh on the Brief tab: `prompt` is the request it puts in the composer. */
+  useThreadBriefRefresh: Schema.optional(Schema.Boolean),
   /** The thread is an automation run: Weave puts its run preface ahead of `prompt`. */
   automationRun: Schema.optional(
     Schema.Struct({
@@ -846,6 +863,7 @@ const weaveSourceTools: ReadonlyArray<Tool.Any> = [
   ThreadRecordToolkit,
   DecisionToolkit,
   AnswerToolkit,
+  FlagToolkit,
   GuideToolkit,
   ContextRewindToolkit,
   McpServerRequestToolkit,
@@ -946,7 +964,8 @@ const visibleWeave = (options: {
       (options.questionTools === true ||
         (!QUESTION_TOOL_NAMES.has(tool.name.slice(WEAVE_PREFIX.length)) &&
           !DECISION_TOOL_NAMES.has(tool.name.slice(WEAVE_PREFIX.length)) &&
-          tool.name !== `${WEAVE_PREFIX}answer_give`)) &&
+          tool.name !== `${WEAVE_PREFIX}answer_give` &&
+          tool.name !== `${WEAVE_PREFIX}flag_for_user`)) &&
       (options.contextRewind === true ||
         !CONTEXT_REWIND_TOOL_NAMES.has(tool.name.slice(WEAVE_PREFIX.length))) &&
       (options.contextRewindTurn === true ||
@@ -2882,7 +2901,10 @@ const withPage = (tool: string, input: unknown, files: ReadonlyMap<string, strin
   return { ...input, page };
 };
 
-/** `pasted` is the thread's user text (`pastedText`), for request_secret's `value`. */
+/**
+ * `pasted` is the thread's user text (`pastedText`), for request_secret's `value` and for telling
+ * a question card's echo from wording the user wrote.
+ */
 export const gradeSample = (
   expect: McpToolUseCase["expect"],
   run: SampleRun,
@@ -3074,6 +3096,14 @@ export const gradeSample = (
     ),
   );
   checks.push(...gradeSecret(expect.secret, run, pasted));
+  checks.push(
+    ...gradeQuestionEcho(
+      expect.questionEcho,
+      calls,
+      run.stopReason === "end_turn" ? (run.finalText ?? "") : undefined,
+      pasted,
+    ),
+  );
   return checks;
 };
 
@@ -3892,6 +3922,9 @@ const main = Effect.gen(function* () {
     .flat()
     .map((item) =>
       item.useThreadBriefTemplate ? { ...item, prompt: THREAD_BRIEF_TEMPLATE_PROMPT } : item,
+    )
+    .map((item) =>
+      item.useThreadBriefRefresh ? { ...item, prompt: THREAD_BRIEF_REFRESH_REQUEST } : item,
     )
     .map((item) =>
       flags["without-thread-record"] && item.setup.threadRecord !== undefined

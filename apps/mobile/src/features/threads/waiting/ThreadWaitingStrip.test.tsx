@@ -1,5 +1,6 @@
 import {
   EnvironmentId,
+  THREAD_FLAG_ROWS_LIMIT,
   MessageId,
   ThreadId,
   type TrackedAnswerWaitingRow,
@@ -21,6 +22,7 @@ const harness = vi.hoisted(() => ({
   marks: [] as ReadonlyArray<unknown>,
   openThread: vi.fn(),
   turnAges: new Map<string, number>() as ReadonlyMap<string, number>,
+  workspace: null as { flags?: ReadonlyArray<unknown> } | null,
 }));
 
 vi.mock("react-native", () => ({
@@ -79,6 +81,11 @@ vi.mock("../../../components/ui/Sheet", async () => {
         <AndroidSheet {...props} />
       ) : (
         <div role="dialog" aria-label={props.title}>
+          {props.backLabel && (
+            <button type="button" onClick={props.onBack}>
+              {props.backLabel}
+            </button>
+          )}
           {props.children}
         </div>
       ),
@@ -89,6 +96,7 @@ vi.mock("../../../state/entities", () => ({
 }));
 vi.mock("../../../state/thread-questions", () => ({
   useWaitingCardsEnabled: () => harness.cardsOn,
+  useThreadQuestionsWorkspace: () => ({ workspace: harness.workspace }),
 }));
 vi.mock("../../../state/user-turn-ages", () => ({
   useThreadUserTurnAges: () => harness.turnAges,
@@ -129,6 +137,13 @@ vi.mock("./TrackedAnswerCard", () => ({
     <button type="button" onClick={() => props.onOpenArtifact("artifact-1")}>
       Open artifact
     </button>
+  ),
+}));
+vi.mock("./FlagCard", () => ({
+  FlagCard: (props: { flag: { ref: string; state: string } }) => (
+    <p>
+      Card {props.flag.ref} {props.flag.state}
+    </p>
   ),
 }));
 vi.mock("./AnswerArtifact", () => ({
@@ -300,13 +315,7 @@ describe("the controls above the composer", () => {
 
   it("opens Questions with only open questions, discussions left to Collaboration, and a question's queue going back to Questions", async () => {
     everyKind();
-    const renderQuestionQueue = vi.fn(
-      (questionId: string, queue: { readonly backLabel: string; readonly onBack: () => void }) => (
-        <button type="button" onClick={queue.onBack}>
-          Queue from {questionId} back to {queue.backLabel}
-        </button>
-      ),
-    );
+    const renderQuestionQueue = vi.fn((questionId: string) => <span>Queue from {questionId}</span>);
     harness.shell = {
       ...harness.shell,
       waiting: [
@@ -321,9 +330,10 @@ describe("the controls above the composer", () => {
       expect(sheet(container)?.textContent).not.toContain("Which host?");
       expect(sheet(container)?.textContent).not.toContain("Rotate the key");
       await act(async () => findButton(container, "Which port?")?.click());
-      const queue = findButton(container, "Queue from Q1 back to Questions");
-      expect(queue).toBeDefined();
-      await act(async () => queue?.click());
+      expect(sheet(container)?.textContent).toContain("Queue from Q1");
+      const back = findButton(container, "Back to Questions");
+      expect(back).toBeDefined();
+      await act(async () => back?.click());
       expect(findButton(container, "Which port?")).toBeDefined();
     } finally {
       await unmount();
@@ -522,3 +532,94 @@ it.each([
     }
   },
 );
+
+describe("flagged passages", () => {
+  afterEach(() => {
+    harness.shell = {};
+    harness.workspace = null;
+  });
+
+  it("lists a full thread's older flags from its workspace, once each, open ones counted with the rest", async () => {
+    harness.shell = {
+      waitingFlags: Array.from({ length: THREAD_FLAG_ROWS_LIMIT }, (_, index) => ({
+        ref: `F${index + 3}`,
+        reason: `Reply ${index + 3}`,
+        state: index === 0 ? "open" : "received",
+        since: "2026-01-03T00:00:00.000Z",
+      })),
+    };
+    const flag = (id: string, extra: object = {}) => ({
+      id,
+      reason: `Older ${id}`,
+      source: { kind: "passage" },
+      createdAt: "2026-01-01T00:00:00.000Z",
+      runId: null,
+      ...extra,
+    });
+    harness.workspace = {
+      flags: [
+        flag("F1", { dismissedAt: "2026-01-02T00:00:00.000Z" }),
+        flag("F2"),
+        flag("F3", { reason: "Reply 3" }),
+      ],
+    };
+    const { container, unmount } = await renderOpenSheet();
+    try {
+      expect(container.textContent).toContain("Flagged 2");
+      expect(control(container, "F2: Older F2")).toBeDefined();
+      expect(control(container, "F1: Older F1, Dismissed")).toBeDefined();
+      expect(
+        [...container.querySelectorAll("button")].filter((item) =>
+          item.getAttribute("aria-label")?.startsWith("F3:"),
+        ),
+      ).toHaveLength(1);
+    } finally {
+      await unmount();
+    }
+  });
+
+  it("lists open flags with their count and reason in Collaboration, and settled ones under History", async () => {
+    harness.shell = {
+      waitingFlags: [
+        {
+          ref: "F2",
+          reason: "Ready to send to the vendor",
+          state: "open",
+          since: "2026-01-02T00:00:00.000Z",
+        },
+        {
+          ref: "F1",
+          reason: "Release note draft",
+          state: "received",
+          since: "2026-01-01T00:00:00.000Z",
+        },
+      ],
+    };
+    const { container, unmount } = await renderOpenSheet();
+    try {
+      expect(container.textContent).toContain("Flagged 1");
+      expect(container.textContent).not.toContain("Nothing is waiting on you");
+      const open = control(container, "F2: Ready to send to the vendor");
+      expect(open).toBeDefined();
+      expect(control(container, "F1: Release note draft, Got it")).toBeDefined();
+      await act(async () => open!.click());
+      expect(container.textContent).toContain("Card F2 open");
+    } finally {
+      await unmount();
+    }
+  });
+
+  it("adds no control above the composer, so a flag never reads as waiting work", async () => {
+    harness.shell = {
+      waitingFlags: [
+        { ref: "F1", reason: "Ready to send", state: "open", since: "2026-01-01T00:00:00.000Z" },
+      ],
+    };
+    const { container, unmount } = await renderOpenSheet(false);
+    try {
+      expect(controls(container)).toEqual([]);
+    } finally {
+      await unmount();
+    }
+  });
+});

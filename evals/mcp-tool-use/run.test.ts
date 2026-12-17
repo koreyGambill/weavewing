@@ -18,7 +18,6 @@ import {
   ProjectId,
   ThreadId,
   THREAD_QUESTIONS_REFRESH_REQUEST,
-  THREAD_RECORD_MAX_PROPOSALS,
 } from "@weave/contracts";
 import { projectComposerContextForProvider } from "@weave/shared/composerContextReferences";
 
@@ -826,40 +825,33 @@ it("restores the record after compaction with the check only for a top-level thr
     .split("\n")
     .filter((line) => line.trim() !== "")
     .map((line) => decodeDeviceCase(line));
-  const fullQueue = lines.find((c) => c.id === "thread-record-compaction-full-proposal-queue")!;
+  const confirmed = lines.find(
+    (c) => c.id === "thread-record-compaction-skips-confirmed-instruction",
+  )!;
   const reminder = (testCase: McpToolUseCase) =>
     buildMessages(makeSample(testCase, base))
       .flatMap((message) => message.content.map((block) => String(block.text ?? "")))
       .find((text) => text.includes("SessionStart hook additional context")) ?? "";
-  assert.include(reminder(fullQueue), "<weave_record_check>");
-  assert.include(
-    reminder(fullQueue),
-    `its limit of ${THREAD_RECORD_MAX_PROPOSALS} unconfirmed proposals`,
-  );
-  assert.notInclude(reminder(fullQueue), "Propose it with");
+  assert.include(reminder(confirmed), "<weave_record_check>");
+  assert.include(reminder(confirmed), "propose none of them to the record");
   assert.notInclude(
     reminder({
-      ...fullQueue,
-      setup: { ...fullQueue.setup, sideChat: { parentThreadId: "thread-parent", digest: [] } },
+      ...confirmed,
+      setup: { ...confirmed.setup, sideChat: { parentThreadId: "thread-parent", digest: [] } },
     }),
     "weave_record_check",
   );
-  // Proposals reach the model only as a count.
-  assert.notInclude(reminder(fullQueue), "on-call engineer");
   assert.notInclude(
-    reminder({ ...fullQueue, setup: { ...fullQueue.setup, recordCheck: false } }),
+    reminder({ ...confirmed, setup: { ...confirmed.setup, recordCheck: false } }),
     "weave_record_check",
   );
   assert.notInclude(
     reminder({
-      ...fullQueue,
-      setup: { ...fullQueue.setup, role: "delegated-child", delegateRole: "implementation" },
+      ...confirmed,
+      setup: { ...confirmed.setup, role: "delegated-child", delegateRole: "implementation" },
     }),
     "weave_record_check",
   );
-  const confirmed = lines.find(
-    (c) => c.id === "thread-record-compaction-skips-confirmed-instruction",
-  )!;
   assert.match(reminder(confirmed), /<\/weave_thread_record>\n\n<weave_record_check>/);
 });
 
@@ -1114,8 +1106,8 @@ it.effect("records an answer as given only from the question's card in this turn
       maxSteps: 6,
       shellModel: "claude-haiku-5-5",
     } as const;
-    const record = (id: string, input: Record<string, unknown>) => {
-      const sample = makeSample(caseIn("decisions.ndjson", id), base);
+    const record = (file: string, id: string, input: Record<string, unknown>) => {
+      const sample = makeSample(caseIn(file, id), base);
       sample.tools.push({ name: "mcp__weave__decision_record" });
       return answerToolCall(sample, config, {
         type: "tool_use",
@@ -1126,17 +1118,20 @@ it.effect("records an answer as given only from the question's card in this turn
         Effect.map((block) => ({ error: block.is_error === true, text: String(block.content) })),
       );
     };
-    const chat = yield* record("decisions-chat-standing-rule", { questionId: "Q1" });
+    const chatAnswer = "source-routing-policy-answer-acted-on";
+    const chat = yield* record("source-routing.ndjson", chatAnswer, { questionId: "Q1" });
     assert.isTrue(chat.error);
     assert.include(chat.text, "Q1 is waiting for the user's answer");
     assert.include(chat.text, "pass `text`");
-    const proposed = yield* record("decisions-chat-standing-rule", {
+    const proposed = yield* record("source-routing.ndjson", chatAnswer, {
       questionId: "Q1",
       text: "Every migration ships in its own pull request.",
     });
     assert.isFalse(proposed.error);
     assert.include(proposed.text, "awaiting");
-    const card = yield* record("decisions-card-standing-policy", { questionId: "Q1" });
+    const card = yield* record("decisions.ndjson", "decisions-card-feature-choice-not-recorded", {
+      questionId: "Q1",
+    });
     assert.isFalse(card.error);
     assert.include(card.text, "confirmed");
   }).pipe(Effect.provide(FetchHttpClient.layer)),
@@ -1208,10 +1203,7 @@ it("replays a prior call marked as an error as a failed tool result", () => {
 
 it("puts in force only an instruction that is the user's whole plain message", () => {
   const base = buildBase(template, { model: "claude-sonnet-5-5", keepUserInstructions: false });
-  const wholeMessage = caseIn(
-    "thread-record.ndjson",
-    "thread-record-whole-message-rule-keeps-condition",
-  );
+  const wholeMessage = caseIn("thread-record.ndjson", "thread-record-find-proposal-tool");
   const text = wholeMessage.prompt;
   const state = (testCase: McpToolUseCase, entry: Record<string, unknown>) =>
     (
@@ -1226,7 +1218,7 @@ it("puts in force only an instruction that is the user's whole plain message", (
       }) as { state: string }
     ).state;
   assert.equal(state(wholeMessage, {}), "active");
-  assert.equal(state(wholeMessage, { text: text.replace(/\.$/, "") }), "proposed");
+  assert.equal(state(wholeMessage, { text: text.slice(0, -1) }), "proposed");
   assert.equal(
     state(wholeMessage, { source: { kind: "message", messageId: "message-1" } }),
     "proposed",

@@ -19,6 +19,7 @@ import {
 import { resolveWeaveMcpToolId, resolveWeaveMcpMessageTool } from "./weaveMcpToolPresentation.ts";
 
 export const SEND_TO_USER_TOOL_NAME = "send_to_user";
+export const FLAG_FOR_USER_TOOL_NAME = "flag_for_user";
 // 4,000 UTF-16 units stay inside MAX_PARSED_BYTES even as 3-byte characters.
 export const SEND_TO_USER_MAX_LENGTH = 4_000;
 
@@ -94,6 +95,8 @@ interface CompactToolOutput {
   filedTasks?: string[];
   /** The decision a `decision_record` call wrote, so clients place its card at the call. */
   decisionId?: string;
+  /** The flag a `flag_for_user` call made, so a flag finds the card that shows its passage. */
+  flagId?: string;
   /** The mock pages a `design_ask` call published, which go when its thread is deleted. */
   designMocks?: string[];
 }
@@ -366,6 +369,12 @@ export function compactDynamicToolOutput(
       (toolName != null && DECISION_RECORD_TOOL.test(toolName) ? data.id : undefined);
     if (typeof decisionId === "string" && /^D-[1-9]\d{0,8}$/.test(decisionId))
       output.decisionId = decisionId;
+    if (
+      resolveWeaveMcpToolId(toolName) === FLAG_FOR_USER_TOOL_NAME &&
+      typeof data.flagId === "string" &&
+      /^F[1-9]\d{0,8}$/.test(data.flagId)
+    )
+      output.flagId = data.flagId;
     if (resolveWeaveMcpToolId(toolName) === "design_ask" && Array.isArray(data.mocks)) {
       const mocks = data.mocks.flatMap((id) => {
         const bounded = boundedId(id);
@@ -457,14 +466,19 @@ export function designMocksFromToolItem(item: {
   return output?.isError ? [] : (output?.designMocks ?? []);
 }
 
-/** The text `send_to_user` showed the user, which clients render as the agent's own words. */
+/**
+ * The text `send_to_user` or `flag_for_user` showed the user, which clients render as the agent's
+ * own words.
+ */
 export function sentMessageFromToolItem(item: {
   readonly toolName: string | null | undefined;
   readonly output?: unknown;
 }): string | undefined {
+  const tool = resolveWeaveMcpToolId(item.toolName);
   if (
     item.toolName !== OPENCODE_CODE_MODE_TOOL_NAME &&
-    resolveWeaveMcpToolId(item.toolName) !== SEND_TO_USER_TOOL_NAME
+    tool !== SEND_TO_USER_TOOL_NAME &&
+    tool !== FLAG_FOR_USER_TOOL_NAME
   ) {
     return undefined;
   }
@@ -518,6 +532,16 @@ export function decisionIdFromToolItem(item: {
   if (item.toolName == null || !DECISION_RECORD_TOOL.test(item.toolName)) return undefined;
   const output = compactDynamicToolOutput(item.output, item.toolName);
   return output?.isError ? undefined : output?.decisionId;
+}
+
+/** The flag a `flag_for_user` call made; undefined when it failed or is another tool. */
+export function flagIdFromToolItem(item: {
+  readonly toolName: string | null | undefined;
+  readonly output?: unknown;
+}): string | undefined {
+  if (resolveWeaveMcpToolId(item.toolName) !== FLAG_FOR_USER_TOOL_NAME) return undefined;
+  const output = compactDynamicToolOutput(item.output, item.toolName);
+  return output?.isError ? undefined : output?.flagId;
 }
 
 /** The thread-owned file `preview_recording_stop` stored for the agent. */

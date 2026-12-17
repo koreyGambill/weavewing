@@ -7,6 +7,8 @@ import {
   AuthOrchestrationReadScope,
   ThreadId,
   LIST_MAX_DEPTH,
+  latestListEntry,
+  listItemLinksPending,
   listItemNeedsHandoff,
   type ListItem,
   type ScopedThreadRef,
@@ -50,7 +52,12 @@ import {
 } from "../ui/menu";
 import { useEnvironmentQuery } from "../../state/query";
 import { useEnvironmentScope } from "../../state/session";
-import { threadArtifactList, threadListRead, threadListUpdate } from "../../state/threadWorkspace";
+import {
+  threadArtifactList,
+  threadListRead,
+  threadListSavedRead,
+  threadListUpdate,
+} from "../../state/threadWorkspace";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useThreadContextSidebarStore } from "../../threadContextSidebarStore";
 import { Button, InlineButton } from "../ui/button";
@@ -98,6 +105,14 @@ function ThreadListView({ threadRef }: { threadRef: ScopedThreadRef }) {
         })
       : null,
   );
+  const savedRead = useEnvironmentQuery(
+    readable
+      ? threadListSavedRead({
+          environmentId: threadRef.environmentId,
+          input: { threadId: threadRef.threadId, all: true, savedOnly: true },
+        })
+      : null,
+  );
   const artifacts = useEnvironmentQuery(
     readable
       ? threadArtifactList({
@@ -125,8 +140,12 @@ function ThreadListView({ threadRef }: { threadRef: ScopedThreadRef }) {
   const focusTextRef = useRef<string | null>(null);
   const filterRef = useRef<HTMLDivElement>(null);
   const [error, setError] = useState("");
-  const remote = query.data?.[0];
-  const entry = saved && (!remote || saved.revision > remote.revision) ? saved : remote;
+  // Once the live read answers that the thread has no list, nothing saved earlier stands in for it.
+  const missing = query.data !== null && query.data.length === 0;
+  const entry = missing
+    ? undefined
+    : latestListEntry([query.data?.[0], saved, savedRead.data?.[0]]);
+  const linksPending = entry?.items.some(listItemLinksPending) ?? false;
   const mutate = async (change: Pick<ThreadListUpdateInput, "changes" | "order">) => {
     if (!entry || busy || !canWrite) return;
     setBusy(true);
@@ -145,6 +164,8 @@ function ThreadListView({ threadRef }: { threadRef: ScopedThreadRef }) {
       const cause = squashAtomCommandFailure(result);
       setError(cause instanceof Error ? cause.message : String(cause));
       query.refresh();
+      // The live read can take seconds, so the saved read shows the revision that refused the write.
+      savedRead.refresh();
     }
     setBusy(false);
     return ok;
@@ -152,7 +173,11 @@ function ThreadListView({ threadRef }: { threadRef: ScopedThreadRef }) {
   if (!readable)
     return <p className="text-xs text-muted-foreground">This connection cannot read todos.</p>;
   if (!entry)
-    return <p className="text-xs text-muted-foreground">{query.error ?? "Loading todos…"}</p>;
+    return (
+      <p className="text-xs text-muted-foreground">
+        {query.error ?? (missing ? "This thread is no longer on its server." : "Loading todos…")}
+      </p>
+    );
   const tree = todoTree(entry.items, { filter, showClosed });
   const done = entry.items.filter((item) => item.state === "done").length;
   const move = (id: string, direction: number) => {
@@ -324,6 +349,10 @@ function ThreadListView({ threadRef }: { threadRef: ScopedThreadRef }) {
         <p role="alert" className="text-xs text-destructive">
           {error}
         </p>
+      ) : query.error ? (
+        <p role="alert" className="text-xs text-destructive">
+          {linksPending ? "Could not check linked work" : "Could not refresh todos"}: {query.error}
+        </p>
       ) : null}
       <form
         className="space-y-1.5"
@@ -460,6 +489,8 @@ function TodoRow({
   const noteVisible = noteOpen || expanded;
   const terminal = item.state === "done" || item.state === "dropped";
   const openLink = listItemNeedsHandoff(item);
+  // Done or handed off depends on the linked work's live state, so wait until it is known.
+  const completionPending = !terminal && listItemLinksPending(item);
   const saveText = () => {
     if (skipBlurSave.current) skipBlurSave.current = false;
     else if (text?.trim() && text.trim() !== item.text) onChange({ text: text.trim() });
@@ -481,7 +512,7 @@ function TodoRow({
           className="mt-0.5"
           aria-label={terminal ? `Reopen ${item.text}` : `Complete ${item.text}`}
           checked={terminal}
-          disabled={disabled}
+          disabled={disabled || completionPending}
           onCheckedChange={() => {
             if (!terminal && hidesClosed && !node.children.length)
               neighborCheckbox(rowRef.current)?.focus();
@@ -730,7 +761,10 @@ function TodoLinkChip({
     (link.type === "ticket" ? link.target : state?.title) ??
     link.target;
   const count = link.type === "artifact" ? artifactCounts.get(link.target) : undefined;
-  const status = state && link.type !== "artifact" ? state.label : null;
+  const status =
+    link.type === "artifact"
+      ? null
+      : (state?.label ?? (listItemLinksPending(item) ? "Checking…" : null));
   const description = `${label}${status ? ` · ${status}` : ""}${count ? ` · ${count} unanswered` : ""}`;
   const content = (
     <span className="flex min-w-0 max-w-32 items-center gap-1">

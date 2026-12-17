@@ -4,8 +4,9 @@ export interface SheetProps {
   readonly title: string;
   readonly children: ReactNode;
   readonly onClose: () => void;
-  /** Overrides Android's header Back for a nested page. */
+  /** Android uses Back by default. A label also adds a native iOS Back button. */
   readonly onBack?: () => void;
+  readonly backLabel?: string;
   /** Blocks the close button and the swipe, such as while a submit is in flight. */
   readonly dismissDisabled?: boolean;
   /** False dismisses the sheet with its animation; `onClose` runs once it is gone. */

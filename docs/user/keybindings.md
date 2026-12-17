@@ -352,7 +352,8 @@ you used, or closes it when a thread view is showing.
 
 ## Side panel
 
-On web and desktop, `mod+alt+shift+b` does the same as **Toggle side panel** in the
+On web and desktop, press `Cmd+Shift+B` on macOS or `Ctrl+Alt+Shift+B` on Windows and Linux
+to do the same as **Toggle side panel** in the
 command palette. On wide screens it shows or hides the strip of view icons on
 the right. Hiding the strip also closes the open view. On narrow screens the
 shortcut opens or closes the panel directly.

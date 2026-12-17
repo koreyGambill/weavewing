@@ -95,6 +95,7 @@ import {
   sameWaitingCounts,
   sameWaitingItems,
   sameWaitingAnswers,
+  sameWaitingFlags,
   waitingMirror,
   isWaitingItemState,
   waitingTotalWithAnswers,
@@ -5080,6 +5081,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     if (
       thread.deletedAt !== null ||
       (thread.trackedAnswersRevision === command.answersRevision &&
+        sameWaitingFlags(thread.waitingFlags ?? [], command.flags ?? []) &&
         (thread.waiting === undefined
           ? waiting.length === 0 && waitingAnswers === undefined
           : sameWaitingItems(thread.waiting, waiting) &&
@@ -5107,6 +5109,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ...(command.answersRevision === undefined
           ? {}
           : { trackedAnswersRevision: command.answersRevision }),
+        ...(command.flags !== undefined || thread.waitingFlags !== undefined
+          ? { waitingFlags: command.flags ?? [] }
+          : {}),
       },
     });
   });

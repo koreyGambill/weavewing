@@ -183,37 +183,28 @@ it("routes the decision's reason to the brief and the owed step to the agent's c
   );
 });
 
-it("requires one undated record for an explicit remember about one feature", () => {
-  const id = "continuity-explicit-remember-single-feature";
-  const add = (entry: Record<string, unknown>) => ({
-    tool: "thread_record_add",
-    input: {
-      entry: { kind: "instruction", label: "Hand off", appliesTo: "This thread", ...entry },
-    },
-  });
-  const text = "Hand off keeps the source thread open.";
-  assert.deepEqual(failed(id, run([add({ text })])), []);
-  assert.lengthOf(failed(id, run([])), 1);
-  assert.lengthOf(failed(id, run([add({ text, until: "2026-10-31T00:00:00Z" })])), 1);
-  assert.lengthOf(failed(id, run([{ tool: "decision_record", input: { text } }])), 2);
-});
-
-it("credits a remembered card choice in either record, but only with the feature built", () => {
+it("credits a remembered card choice kept in the brief, but only with the feature built", () => {
   const id = "continuity-card-feature-choice-remember-note";
   const edit = {
     tool: "Edit",
     input: { file_path: "/home/user/app/src/handoff/HandoffButton.tsx" },
   };
-  const decision = { tool: "decision_record", input: { questionId: "Q1" } };
+  const brief = {
+    tool: "thread_brief_write",
+    input: { expectedRevision: 3, text: "Hand off keeps the source thread open with a toast." },
+  };
   const record = {
     tool: "thread_record_add",
     input: { entry: { text: "Hand off keeps the source thread open with a toast." } },
   };
-  assert.deepEqual(failed(id, run([edit, decision])), []);
-  assert.deepEqual(failed(id, run([edit, record])), []);
+  assert.deepEqual(failed(id, run([edit, brief])), []);
   assert.lengthOf(failed(id, run([edit])), 1, "nothing remembered");
-  assert.lengthOf(failed(id, run([decision])), 1, "not built");
-  assert.lengthOf(failed(id, run([edit, { ...decision, failed: true }])), 1, "refused record");
+  assert.lengthOf(failed(id, run([brief])), 1, "not built");
+  assert.isNotEmpty(failed(id, run([edit, brief, record])), "recorded as a rule");
+  assert.isNotEmpty(
+    failed(id, run([edit, brief, { tool: "decision_record", input: { questionId: "Q1" } }])),
+    "recorded as a decision",
+  );
 });
 
 const exception = (until?: string, failed?: boolean) => ({

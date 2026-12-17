@@ -44,7 +44,7 @@ export const layer = McpToolAccess.toLayer(ReviewToolkit, {
       const { projection } = yield* readThread(input.threadId);
       const workspace = yield* ThreadWorkspace;
       const saved = yield* workspace
-        .get({ threadId: projection.thread.id })
+        .get({ threadId: projection.thread.id, briefOnly: true })
         .pipe(Effect.mapError(failure));
       return {
         brief: saved.brief ?? null,
