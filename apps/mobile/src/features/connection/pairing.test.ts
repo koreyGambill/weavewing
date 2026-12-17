@@ -44,3 +44,22 @@ describe("parsePairingUrl", () => {
     });
   });
 });
+
+describe("pairing through a scanned link", () => {
+  const address = "tcAbC_d-123";
+
+  it("keeps the link's tailcat address when the link is rebuilt from its fields", () => {
+    const parsed = parsePairingUrl(
+      `http://127.0.0.1:3773/pair#token=pairing-token&tailcat=${address}`,
+    );
+    expect(parsed).toEqual({ host: "http://127.0.0.1:3773", code: "pairing-token", tailcatAddress: address });
+    expect(buildPairingUrl(parsed.host, parsed.code, parsed.tailcatAddress)).toBe(
+      `http://127.0.0.1:3773/#token=pairing-token&tailcat=${address}`,
+    );
+  });
+
+  it("ignores a malformed tailcat address", () => {
+    expect(parsePairingUrl("http://127.0.0.1:3773/pair#token=t&tailcat=--bind").tailcatAddress).toBeUndefined();
+  });
+});
+
