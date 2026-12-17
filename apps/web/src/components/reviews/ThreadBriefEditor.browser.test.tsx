@@ -15,12 +15,16 @@ const state = vi.hoisted(() => ({
   workspace: null as ThreadWorkspace | null,
   writable: true,
   update: vi.fn(),
-  workspaceGet: vi.fn(() => null),
+  workspaceGet: vi.fn(() => "workspace"),
 }));
 
 vi.mock(import("../../state/query"), async (original) => ({
   ...(await original()),
-  useEnvironmentQuery: (() => ({ data: state.workspace, error: null, refresh: () => {} })) as never,
+  useEnvironmentQuery: ((query: unknown) => ({
+    data: query === "workspace" ? state.workspace : null,
+    error: null,
+    refresh: () => {},
+  })) as never,
 }));
 vi.mock(import("../../state/session"), async (original) => ({
   ...(await original()),
@@ -158,6 +162,7 @@ it("opens the brief from the context popup", async () => {
   );
   await userEvent.click(screen.getByRole("button", { name: /^Context:/ }));
   await userEvent.click(page.getByRole("tab", { name: "Handoff" }));
+  await expect.element(page.getByLabelText("Replay chat after compaction")).toBeVisible();
   await userEvent.click(page.getByRole("button", { name: "Open thread brief" }));
   expect(useToolSidebarStore.getState().revealSection).toBe("details:brief");
 });
