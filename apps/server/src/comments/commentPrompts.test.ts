@@ -1,7 +1,14 @@
-import { CommentId, MessageId, ThreadId, type Comment, type CommentEntry } from "@weave/contracts";
+import {
+  CommentId,
+  MessageId,
+  ThreadId,
+  type Comment,
+  type CommentEntry,
+  type DiffCommentAnchor,
+} from "@weave/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { assembleCommentLedger, renderCheckTurn } from "./commentPrompts.ts";
+import { assembleCommentLedger, diffCommentPassage, renderCheckTurn } from "./commentPrompts.ts";
 
 const threadId = ThreadId.make("thread-1");
 const fork = ThreadId.make("fork-1");
@@ -164,5 +171,38 @@ describe("assembleCommentLedger", () => {
     expect(ledger).toContain(`answer 500 ${"a".repeat(4_000)}`);
     expect(ledger).toContain("comment_read C1 has the full text");
     expect(ledger).not.toContain(`answer 1 ${"a".repeat(4_000)}`);
+  });
+});
+
+describe("diff comment passages", () => {
+  const read: DiffCommentAnchor = {
+    kind: "diff",
+    target: { type: "workspace", scope: "workspace" },
+    path: "src/a.ts",
+    side: "new",
+    start: 2,
+    end: 2,
+    lines: "return parts;",
+    before: "",
+    after: "",
+  };
+  const quoted: DiffCommentAnchor = { ...read, linesFrom: "agent" };
+
+  it("label lines an agent supplied as its unverified quote, in the passage and the ledger", () => {
+    expect(diffCommentPassage(quoted)).toContain(
+      "as the agent quoted it when posting. Weave did not check these lines against the file",
+    );
+    const ledger = assembleCommentLedger({
+      comments: [comment(1, { anchor: quoted })],
+      entries: [entry(1, 0, "question", "Why?")],
+      newest: CommentId.make("C1"),
+      budgetChars: 24_000,
+    });
+    expect(ledger).toContain("as the agent quoted it (unverified)");
+  });
+
+  it("show lines read from the file as the code, without the label", () => {
+    expect(diffCommentPassage(read)).not.toContain("quoted");
+    expect(diffCommentPassage(read)).toContain("> 2 | return parts;");
   });
 });
