@@ -114,11 +114,18 @@ wrapper, in the [`weave-tailcat`](../../apps/mobile/modules/weave-tailcat)
 module. The module listens on `127.0.0.1` with an ephemeral port and carries
 each accepted connection over a tailcat dial to port 80, so the app's HTTP and
 WebSocket clients work unchanged. Each forward has its own tailcat client. The
-module closes every forward when the JavaScript bundle reloads, when the app
-terminates, and when iOS ends the app's background time: a suspended app can
+loopback bind keeps other devices out, but iOS does not isolate loopback TCP
+between apps, so while a forward is open this device's running apps can reach
+it too. They gain only what holding the address gives: pairing and bearer
+tokens still apply, and the host treats the traffic as remote. The module
+closes every forward when the JavaScript bundle reloads and when the app
+terminates, and it closes them and opens no new ones once the app's background
+grace runs out, until the app returns to the foreground: a suspended app can
 carry no traffic and can lose its listening socket. A quick app switch keeps
-them. After suspension, the connection runtime's wake-up probe finds the old
-loopback origin dead and reconnects through a new forward. Expo's iOS prebuild
+them. `WeaveBackgroundGraceSubscriber` owns that grace as the app's one
+background task and announces its end, so the forwards close before iOS
+suspends the app. After suspension, the connection runtime's wake-up probe
+finds the old loopback origin dead and reconnects through a new forward. Expo's iOS prebuild
 builds `CTailcat.xcframework` from the same pinned source as the desktop's
 tailcat with tailcat's own `make xcframework`, caches it per user under
 `~/Library/Caches/weave/tailcat-ios`, and copies it into the module's ignored

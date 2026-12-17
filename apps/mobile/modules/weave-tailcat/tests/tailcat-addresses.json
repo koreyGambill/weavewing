@@ -1,0 +1,18 @@
+{
+  "cases": [
+    { "text": "tcA", "valid": true },
+    { "text": "tcabcXYZ019_-", "valid": true },
+    { "text": "tc", "repeat": "a", "times": 2048, "valid": true },
+    { "text": "tc", "repeat": "a", "times": 2049, "valid": false },
+    { "text": "tc", "valid": false },
+    { "text": "", "valid": false },
+    { "text": "TCabc", "valid": false },
+    { "text": "xtcabc", "valid": false },
+    { "text": "tc abc", "valid": false },
+    { "text": "tcabc\n", "valid": false },
+    { "text": "tc+abc/", "valid": false },
+    { "text": "tcabc=", "valid": false },
+    { "text": "tcé", "valid": false },
+    { "text": "tc--a", "valid": true }
+  ]
+}

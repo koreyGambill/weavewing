@@ -1,9 +1,11 @@
 import { assert, describe, expect, it } from "@effect/vitest";
+import { TAILCAT_ADDRESS_PATTERN } from "@weave/contracts";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Scope from "effect/Scope";
 import { vi } from "vite-plus/test";
 
+import addressCases from "../../modules/weave-tailcat/tests/tailcat-addresses.json";
 import { makeTailcatForwarder, type NativeTailcatModule } from "./tailcat-forwarder";
 
 const ADDRESS = "tcSECRET-address_value";
@@ -73,4 +75,16 @@ describe("makeTailcatForwarder", () => {
       assert.equal(error.reason, "unsupported");
     }),
   );
+});
+
+// The native module's tests/run-ios.sh checks its own validator against the same cases.
+describe("tailcat address cases shared with the native module", () => {
+  it.each(
+    addressCases.cases.map((item) => ({
+      address: item.text + (item.repeat ?? "").repeat(item.times ?? 0),
+      valid: item.valid,
+    })),
+  )("classifies a $address.length-character address as valid: $valid", ({ address, valid }) => {
+    expect(TAILCAT_ADDRESS_PATTERN.test(address)).toBe(valid);
+  });
 });
