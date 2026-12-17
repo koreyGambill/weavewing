@@ -66,10 +66,8 @@ vi.mock("../../../state/session", () => ({
   useEnvironmentScopeDenied: () => harness.readDenied,
 }));
 vi.mock("./ThreadQuestionCard", () => ({
-  ThreadQuestionCard: (props: { questionId: string; onAddedToComposer: () => void }) => (
-    <button type="button" data-card={props.questionId} onClick={props.onAddedToComposer}>
-      Card {props.questionId}
-    </button>
+  ThreadQuestionCard: (props: { questionId: string }) => (
+    <p data-card={props.questionId}>Card {props.questionId}</p>
   ),
 }));
 
@@ -152,21 +150,6 @@ it("lists waiting, deferred and closed questions in that order, newest closed fi
     );
     expect(order).toEqual(["Q3", "Q2", "Q4", "Q1"]);
     expect(container.textContent).toMatch(/Waiting.*Deferred.*Closed/);
-  } finally {
-    await unmount();
-  }
-});
-
-it("closes once a card in the full list puts its answer or reference in the composer", async () => {
-  harness.enabled = true;
-  harness.error = null;
-  harness.workspace = { questions: [{ id: "Q1", state: "open", closedAt: null }] };
-  const onClose = vi.fn();
-  const { container, unmount } = await renderSheet(onClose);
-  try {
-    await pressButton(container, "Show others");
-    await act(async () => container.querySelector<HTMLElement>("[data-card]")?.click());
-    expect(onClose).toHaveBeenCalledOnce();
   } finally {
     await unmount();
   }

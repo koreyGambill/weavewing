@@ -36,7 +36,7 @@ type QuestionRow =
 /**
  * The thread's questions at full height: the open ones as a queue to answer one after another,
  * and behind it every question, waiting, deferred and closed, each as its card. `onClose` also
- * runs once the queue sent its answers, or a card in the full list put a chip in the composer.
+ * runs once the queue sent its answers.
  */
 export function ThreadQuestionsSheet(props: {
   readonly threadRef: QuestionThreadRef;
@@ -160,7 +160,6 @@ export function ThreadQuestionsSheet(props: {
                 questionId={item.questionId}
                 workspaceRoot={props.workspaceRoot}
                 composerActionsDisabled={props.composerActionsDisabled}
-                onAddedToComposer={props.onClose}
               />
             </View>
           )

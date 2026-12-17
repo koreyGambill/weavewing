@@ -103,13 +103,11 @@ vi.mock("./questionDrafts", () => ({
     },
   }),
 }));
-// The card's own actions are covered by its tests; here each changes what it would and reports back.
+// The card's own actions are covered by its tests; here each changes what it would.
 vi.mock("./ThreadQuestionCard", () => ({
   ThreadQuestionCard: (props: {
     questionId: string;
     addRequiresReopen?: boolean;
-    onAddedToComposer?: () => void;
-    onSetAside: () => void;
     renderFrame?: (body: ReactNode, footer: ReactNode) => ReactNode;
   }) => {
     if (props.renderFrame === undefined)
@@ -125,7 +123,7 @@ vi.mock("./ThreadQuestionCard", () => ({
             harness.questions = harness.questions.map((entry) =>
               entry.id === props.questionId ? { ...entry, state: "deferred" } : entry,
             );
-            props.onSetAside();
+            harness.inComposer.delete(props.questionId);
           }}
         >
           Snooze

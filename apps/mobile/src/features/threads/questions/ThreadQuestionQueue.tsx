@@ -22,7 +22,6 @@ import { closedQuestionOutcome } from "./questionCard.logic";
 import {
   questionAnswersInComposer,
   removeQuestionRecordFromComposer,
-  removeQuestionResponseFromComposer,
   syncQuestionRecordsInComposer,
   useQuestionsInComposer,
 } from "./questionComposer";
@@ -211,8 +210,6 @@ export function ThreadQuestionQueue(props: {
         composerActionsDisabled={props.composerActionsDisabled}
         // Review leaves out a question set aside while the queue was open, so it is reopened first.
         addRequiresReopen={seen.has(current.id)}
-        // Set aside means it is not answered now, so its answer leaves the message too.
-        onSetAside={() => removeQuestionResponseFromComposer(props.threadRef, current.id)}
         renderFrame={(body, footer) => frame(<View className="gap-3">{body}</View>, footer)}
       />
     );
