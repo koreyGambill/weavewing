@@ -49,6 +49,7 @@ import {
   failEnvironmentInternal,
   failEnvironmentTooManyAttempts,
   recordScopeRefusal,
+  withAuthenticatedBodyLimit,
 } from "./auth/http.ts";
 import * as ServerEnvironment from "./environment/ServerEnvironment.ts";
 import { WEBHOOK_ROUTE_PREFIX } from "./scheduledTasks/ScheduledTaskService.ts";
@@ -258,6 +259,19 @@ export const layerHttpCompression = HttpRouter.middleware(HttpMiddleware.compres
   global: true,
 });
 
+/** The most body bytes a request may buffer before it authenticates; sign-in payloads are a few KiB. */
+export const UNAUTHENTICATED_MAX_BODY_BYTES = 64 * 1024;
+
+// Effect buffers bodies without limit unless told otherwise, and API payloads are read before
+// handlers run. Past the cap the reader stops and the request gets 413.
+export const layerRequestBodyLimit = HttpRouter.middleware(
+  Effect.provideService(
+    HttpServerRequest.MaxBodySize,
+    ByteSize.bytes(UNAUTHENTICATED_MAX_BODY_BYTES),
+  ),
+  { global: true },
+);
+
 export const layerBrowserApiCors = Layer.unwrap(
   Effect.gen(function* () {
     const config = yield* ServerConfig.ServerConfig;
@@ -363,7 +377,9 @@ export const layerOtlpTracesProxyRoute = HttpRouter.add(
     const browserTraceCollector = yield* BrowserTraceCollector.BrowserTraceCollector;
     const httpClient = yield* HttpClient.HttpClient;
     const serialization = yield* OtlpSerialization.OtlpSerialization;
-    const bodyJson = cast<unknown, OtlpTracer.TraceData>(yield* request.json);
+    const bodyJson = cast<unknown, OtlpTracer.TraceData>(
+      yield* withAuthenticatedBodyLimit(request.json),
+    );
 
     yield* Effect.try({
       try: () => decodeOtlpTraceRecords(bodyJson),

@@ -1,4 +1,5 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import type * as NodeNet from "node:net";
 import { assert, it } from "@effect/vitest";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -9,6 +10,7 @@ import * as TestClock from "effect/testing/TestClock";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as AuthAttemptBackoff from "./AuthAttemptBackoff.ts";
 import * as ConnectionAttemptLog from "./ConnectionAttemptLog.ts";
+import { markRemotePeerSocket } from "./utils.ts";
 
 const layer = AuthAttemptBackoff.layer.pipe(
   Layer.provideMerge(SqlitePersistence.layerMemory),
@@ -23,10 +25,36 @@ const requestFrom = (remoteAddress: string, headers: Record<string, string> = {}
     source: { remoteAddress },
   }) as unknown as HttpServerRequest.HttpServerRequest;
 
-const failTimes = (request: HttpServerRequest.HttpServerRequest, times: number) =>
+/** A request on a loopback connection that a tunnel's listener marked as a remote peer's. */
+const tunnelRequestFrom = (
+  peer: { readonly address?: string },
+  headers: Record<string, string> = {},
+) => {
+  const socket = { remoteAddress: "127.0.0.1" } as NodeNet.Socket;
+  markRemotePeerSocket(socket, peer);
+  return {
+    method: "POST",
+    url: "/oauth/token",
+    headers,
+    source: { socket },
+  } as unknown as HttpServerRequest.HttpServerRequest;
+};
+
+/** Seconds the shared ceiling holds off this rejection, or 0 when it is answered at once. */
+const rejectOnce = (request: HttpServerRequest.HttpServerRequest) =>
   Effect.gen(function* () {
     const backoff = yield* AuthAttemptBackoff.AuthAttemptBackoff;
-    for (let i = 0; i < times; i++) yield* backoff.recordFailure(request);
+    return yield* backoff.recordFailure(request).pipe(
+      Effect.as(0),
+      Effect.catchTags({
+        AuthAttemptBackoffError: (error) => Effect.succeed(error.retryAfterSeconds),
+      }),
+    );
+  });
+
+const failTimes = (request: HttpServerRequest.HttpServerRequest, times: number) =>
+  Effect.gen(function* () {
+    for (let i = 0; i < times; i++) yield* rejectOnce(request);
   });
 
 /** Seconds the address must still wait, or 0 when it may try now. */
@@ -224,5 +252,52 @@ it.effect("counts attempts still in flight, so a parallel burst cannot pass the 
     const afterFailures = yield* Effect.scoped(Effect.all([reserved(client), reserved(client)]));
     assert.deepStrictEqual(afterFailures, [0, 1]);
     assert.strictEqual(yield* Effect.scoped(reserved(client)), 0);
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect(
+  "answers rejections past the remote ceiling with a wait while valid credentials pass",
+  () =>
+    Effect.gen(function* () {
+      const backoff = yield* AuthAttemptBackoff.AuthAttemptBackoff;
+      const sprayed = (i: number) => requestFrom(`198.18.${i >> 8}.${i & 255}`);
+      const waits: Array<number> = [];
+      for (let i = 0; i <= AuthAttemptBackoff.REMOTE_FAILURES_BEFORE_CEILING; i++) {
+        waits.push(yield* rejectOnce(sprayed(i)));
+      }
+      assert.deepStrictEqual(waits, [
+        ...Array.from({ length: AuthAttemptBackoff.REMOTE_FAILURES_BEFORE_CEILING }, () => 0),
+        60,
+      ]);
+
+      // A credential is checked before the ceiling applies, so a new peer still gets to present one.
+      const owner = requestFrom("198.18.200.1");
+      yield* Effect.scoped(backoff.reserve(owner));
+      yield* backoff.recordSuccess(owner);
+      assert.strictEqual(yield* retryAfter(owner), 0);
+
+      assert.strictEqual(yield* rejectOnce(requestFrom("127.0.0.1")), 0);
+      assert.strictEqual(yield* rejectOnce(tunnelRequestFrom({ address: "100.64.0.9" })), 60);
+
+      yield* TestClock.adjust(Duration.millis(AuthAttemptBackoff.FAILURE_WINDOW_MS));
+      assert.strictEqual(yield* rejectOnce(sprayed(0)), 0);
+    }).pipe(Effect.provide(layer)),
+);
+
+it.effect("limits a tunnel's loopback peers as remote, by the address its listener verified", () =>
+  Effect.gen(function* () {
+    // The peer wrote this header itself, so it must not pick the peer's bucket.
+    const spoofing = tunnelRequestFrom({}, { "x-forwarded-for": "203.0.113.50" });
+    yield* failTimes(spoofing, AuthAttemptBackoff.FAILURES_BEFORE_BACKOFF);
+    assert.strictEqual(yield* retryAfter(tunnelRequestFrom({})), 1);
+    assert.strictEqual(yield* retryAfter(requestFrom("203.0.113.50")), 0);
+    assert.strictEqual(yield* retryAfter(requestFrom("127.0.0.1")), 0);
+
+    yield* failTimes(
+      tunnelRequestFrom({ address: "100.64.0.7" }),
+      AuthAttemptBackoff.FAILURES_BEFORE_BACKOFF,
+    );
+    assert.strictEqual(yield* retryAfter(tunnelRequestFrom({ address: "100.64.0.7" })), 1);
+    assert.strictEqual(yield* retryAfter(tunnelRequestFrom({ address: "100.64.0.8" })), 0);
   }).pipe(Effect.provide(layer)),
 );

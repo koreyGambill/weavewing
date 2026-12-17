@@ -31,7 +31,7 @@ export function PairingRouteSurface({
   initialErrorMessage,
   onAuthenticated,
 }: {
-  auth: AuthSessionState["auth"];
+  auth: AuthSessionState["auth"] | null;
   initialErrorMessage?: string;
   onAuthenticated: () => void;
 }) {
@@ -86,7 +86,7 @@ export function PairingRouteSurface({
     <StandalonePage>
       <StandalonePageHeader
         title="Pair with this environment"
-        description={describeAuthGate(auth.bootstrapMethods)}
+        description={describeAuthGate(auth?.bootstrapMethods ?? [])}
       />
 
       <form className="mt-6 space-y-4" onSubmit={(event) => void handleSubmit(event)}>
@@ -130,7 +130,7 @@ export function PairingRouteSurface({
       </form>
 
       <div className="mt-6 rounded-lg border border-border/70 bg-background/55 px-3 py-3 text-xs leading-relaxed text-muted-foreground">
-        {describeSupportedMethods(auth.bootstrapMethods)}
+        {describeSupportedMethods(auth?.bootstrapMethods ?? [])}
       </div>
     </StandalonePage>
   );

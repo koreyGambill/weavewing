@@ -206,6 +206,8 @@ const webhookFilters = (filters: ReadonlyArray<ScheduledTaskWebhookFilter> | und
 
 const decodeTask = Schema.decodeUnknownEffect(ScheduledTask);
 const decodeTaskId = Schema.decodeUnknownOption(ScheduledTaskId);
+/** As long as a real webhook token: 32 random bytes in base64url. Never admits on its own. */
+const UNKNOWN_HOOK_TOKEN = "x".repeat(43);
 const decodeScheduleJson = Schema.decodeUnknownEffect(
   Schema.fromJsonString(ScheduledTask.fields.schedule),
 );
@@ -401,6 +403,19 @@ export class ScheduledTaskService extends Context.Service<
     readonly getWebhookDelivery: (
       input: ScheduledTaskGetWebhookDeliveryInput,
     ) => Effect.Effect<ScheduledTaskGetWebhookDeliveryResult, ScheduledTaskError>;
+    /**
+     * Checks a delivery's URL before its body is read: the hook must exist, take webhooks, carry
+     * this token, and not be blocked by policy. Records a refusal as the delivery's outcome.
+     */
+    readonly admitWebhook: (input: {
+      readonly hookId: string;
+      readonly token: string;
+    }) => Effect.Effect<
+      | { readonly _tag: "admitted" }
+      | { readonly _tag: "not_found" }
+      | { readonly _tag: "blocked_by_policy" },
+      ScheduledTaskError
+    >;
     /** Verifies, logs and dispatches; returns after logging while the run continues in the background. */
     readonly triggerWebhook: (
       request: WebhookTriggerRequest,
@@ -3639,10 +3654,7 @@ export const layer = Layer.effect(
     });
 
     // Delivery attributes belong to the enclosing triggerWebhook span.
-    const observeDelivery = Effect.fnUntraced(function* (
-      request: WebhookTriggerRequest,
-      outcome: WebhookDeliveryOutcome,
-    ) {
+    const observeDelivery = Effect.fnUntraced(function* (outcome: WebhookDeliveryOutcome) {
       yield* Effect.annotateCurrentSpan({ "scheduled_task.webhook.outcome": outcome });
       yield* Metrics.increment(Metrics.webhookDeliveriesTotal, { outcome });
     });
@@ -3651,7 +3663,7 @@ export const layer = Layer.effect(
       triggerWebhookUnobserved(request).pipe(
         // Accepted deliveries may have queued a coalescing window.
         Effect.ensuring(pendingWebhooks.invalidate),
-        Effect.tapError(() => observeDelivery(request, "error")),
+        Effect.tapError(() => observeDelivery("error")),
         Metrics.withMetrics({ timer: Metrics.webhookDeliveryDuration }),
         Effect.withSpan("ScheduledTaskService.triggerWebhook", {
           attributes: {
@@ -3661,43 +3673,61 @@ export const layer = Layer.effect(
         }),
       );
 
-    // triggerWebhook owns the operation span and its task-id annotation.
-    const triggerWebhookUnobserved = Effect.fnUntraced(function* (request: WebhookTriggerRequest) {
-      // Refused before any lookup or log, so a blocked hook neither runs nor records a delivery.
-      if (webhookPolicyBlock !== undefined) {
-        return yield* observeDelivery(request, "blocked_by_policy").pipe(
-          Effect.as({ _tag: "blocked_by_policy" as const }),
-        );
-      }
-      const taskId = decodeTaskId(request.hookId);
-      const notFound = observeDelivery(request, "not_found").pipe(
-        Effect.as({ _tag: "not_found" as const }),
-      );
-      if (Option.isNone(taskId)) return yield* notFound;
+    // A wrong token is indistinguishable from an unknown hook, so the URL does not reveal which
+    // hooks exist. Untraced: it runs inside admitWebhook's and triggerWebhook's spans.
+    const findWebhookTask = Effect.fnUntraced(function* (hookId: string, token: string) {
+      const taskId = decodeTaskId(hookId);
+      if (Option.isNone(taskId)) return Option.none();
       const rows = yield* getRows(taskId.value).pipe(
         Effect.mapError((cause) =>
           taskError("Could not load schedule task.", { taskId: taskId.value, cause }),
         ),
       );
       const row = rows[0];
-      // A wrong token is indistinguishable from an unknown hook, so the URL
-      // does not reveal which hooks exist.
-      if (
-        row === undefined ||
-        row.webhook_token === null ||
-        !(yield* constantTimeEquals(request.token, row.webhook_token).pipe(
-          Effect.provideService(Digest.Digest, digest),
-        ))
-      ) {
-        return yield* notFound;
-      }
+      const stored = row?.webhook_token ?? null;
+      // A hook with no token is compared against a stand-in, so it costs what a wrong token does.
+      const matches = yield* constantTimeEquals(token, stored ?? UNKNOWN_HOOK_TOKEN).pipe(
+        Effect.provideService(Digest.Digest, digest),
+      );
+      if (row === undefined || stored === null || !matches) return Option.none();
       const task = yield* decodeRow(row);
       yield* Effect.annotateCurrentSpan({ "scheduled_task.id": task.id });
+      return task.schedule.type === "webhook" ? Option.some({ row, task }) : Option.none();
+    });
+
+    const admitWebhook: ScheduledTaskService["Service"]["admitWebhook"] = Effect.fn(
+      "ScheduledTaskService.admitWebhook",
+    )(function* ({ hookId, token }) {
+      if (webhookPolicyBlock !== undefined) {
+        yield* observeDelivery("blocked_by_policy");
+        return { _tag: "blocked_by_policy" } as const;
+      }
+      if (Option.isNone(yield* findWebhookTask(hookId, token))) {
+        yield* observeDelivery("not_found");
+        return { _tag: "not_found" } as const;
+      }
+      return { _tag: "admitted" } as const;
+    });
+
+    // triggerWebhook owns the operation span and its task-id annotation.
+    const triggerWebhookUnobserved = Effect.fnUntraced(function* (request: WebhookTriggerRequest) {
+      // Refused before any lookup or log, so a blocked hook neither runs nor records a delivery.
+      if (webhookPolicyBlock !== undefined) {
+        return yield* observeDelivery("blocked_by_policy").pipe(
+          Effect.as({ _tag: "blocked_by_policy" as const }),
+        );
+      }
+      const found = yield* findWebhookTask(request.hookId, request.token);
+      if (Option.isNone(found)) {
+        return yield* observeDelivery("not_found").pipe(Effect.as({ _tag: "not_found" as const }));
+      }
+      const { row, task } = found.value;
       const schedule = task.schedule;
-      if (schedule.type !== "webhook") return yield* notFound;
+      // findWebhookTask returns only webhook tasks; this narrows the schedule's type.
+      if (schedule.type !== "webhook") return { _tag: "not_found" as const };
 
       const now = yield* localNow;
-      const observe = (outcome: WebhookDeliveryOutcome) => observeDelivery(request, outcome);
+      const observe = observeDelivery;
       const deliveryId = ScheduledTaskWebhookDeliveryId.make(
         `delivery:${yield* random
           .uuidV4()
@@ -4107,6 +4137,7 @@ export const layer = Layer.effect(
       listRuns,
       listWebhookDeliveries,
       getWebhookDelivery,
+      admitWebhook,
       triggerWebhook,
     });
   }),

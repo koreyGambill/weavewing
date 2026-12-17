@@ -1091,6 +1091,8 @@ const layerConfigSources = Layer.mergeAll(
 const serveWsRoute = (session: {
   readonly subject: string;
   readonly scopes: ReadonlyArray<AuthEnvironmentScope>;
+  /** Counts live sockets with the real session store instead of admitting every one. */
+  readonly countConnections?: true;
 }) =>
   Effect.gen(function* () {
     const services = Layer.mergeAll(
@@ -1114,13 +1116,29 @@ const serveWsRoute = (session: {
             sessionCookieName: "ws-route-test-session",
           }),
       }),
-      Layer.mock(SessionStore.SessionStore)({
-        cookieName: "ws-route-test",
-        legacyCookieNames: [],
-        markConnected: () => Effect.void,
-        markDisconnected: () => Effect.void,
-        awaitInvalidation: () => Effect.never,
-      }),
+      session.countConnections
+        ? // The fixture's session was never issued, so only invalidation is left out of the real store.
+          Layer.effect(
+            SessionStore.SessionStore,
+            Effect.map(SessionStore.SessionStore, (sessions) =>
+              SessionStore.SessionStore.of({ ...sessions, awaitInvalidation: () => Effect.never }),
+            ),
+          ).pipe(
+            Layer.provide(SessionStore.layer),
+            Layer.provide(ServerSecretStore.layer),
+            Layer.provide(
+              Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
+                getEnvironmentId: Effect.succeed(EnvironmentId.make("ws-route-test")),
+              }),
+            ),
+          )
+        : Layer.mock(SessionStore.SessionStore)({
+            cookieName: "ws-route-test",
+            legacyCookieNames: [],
+            markConnected: () => Effect.void,
+            markDisconnected: () => Effect.void,
+            awaitInvalidation: () => Effect.never,
+          }),
       Layer.mock(AnalyticsService.AnalyticsService)({ recordOwners: () => Effect.void }),
       Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
         scratchRoot: Effect.succeedNone,
@@ -1210,6 +1228,37 @@ it.live.each([
       );
       assert.equal(socket.extensions, extensions);
     }).pipe(Effect.scoped),
+);
+
+it.live("refuses a session's socket past its limit with a status the client retries", () =>
+  Effect.gen(function* () {
+    const origin = yield* serveWsRoute({
+      subject: "one-time-token",
+      scopes: [],
+      countConnections: true,
+    });
+    const url = `${origin}/ws?${ORCHESTRATION_PROTOCOL_QUERY_PARAM}=${ORCHESTRATION_PROTOCOL_VERSION}`;
+    for (let i = 0; i < SessionStore.MAX_CONNECTIONS_PER_SESSION; i++) yield* openWebSocket(url);
+
+    const refused = yield* Effect.promise(
+      () =>
+        new Promise<{ readonly status: number | undefined; readonly retryAfter: unknown }>(
+          (resolve) => {
+            const socket = new WebSocket(url, { origin: "weave://app" });
+            socket.once("unexpected-response", (_request, response) => {
+              resolve({ status: response.statusCode, retryAfter: response.headers["retry-after"] });
+              socket.terminate();
+            });
+            socket.once("open", () => {
+              resolve({ status: 101, retryAfter: undefined });
+              socket.terminate();
+            });
+            socket.on("error", () => resolve({ status: undefined, retryAfter: undefined }));
+          },
+        ),
+    );
+    assert.deepEqual(refused, { status: 429, retryAfter: "5" });
+  }).pipe(Effect.scoped),
 );
 
 type RawFrame = {

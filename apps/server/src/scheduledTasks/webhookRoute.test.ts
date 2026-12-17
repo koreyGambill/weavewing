@@ -1,4 +1,12 @@
+// @effect-diagnostics nodeBuiltinImport:off
+import * as NodeNet from "node:net";
+import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import { describe, expect, it } from "@effect/vitest";
+import * as Context from "effect/Context";
+import * as HttpBody from "effect/http/HttpBody";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as HttpServer from "effect/http/HttpServer";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -20,6 +28,7 @@ import {
 } from "./ScheduledTaskService.ts";
 import { WEBHOOK_MAX_BODY_BYTES } from "./webhookRoute.ts";
 import * as WebhookRoute from "./webhookRoute.ts";
+import * as ServerHttp from "../http.ts";
 
 class WebhookTestApi extends HttpApi.make("environment").add(EnvironmentHttpApi.groups.webhooks) {}
 
@@ -31,7 +40,12 @@ const handlerFor = (
   HttpRouter.toWebHandler(
     HttpApiBuilder.layer(WebhookTestApi).pipe(
       Layer.provide(WebhookRoute.layer),
-      Layer.provide(Layer.mock(ScheduledTaskService)({ triggerWebhook: trigger })),
+      Layer.provide(
+        Layer.mock(ScheduledTaskService)({
+          admitWebhook: () => Effect.succeed({ _tag: "admitted" }),
+          triggerWebhook: trigger,
+        }),
+      ),
       Layer.provide(
         HttpPlatform.layer.pipe(
           Layer.provideMerge(NodeServices.layer),
@@ -111,6 +125,71 @@ describe("webhook route", () => {
       await dispose();
     }
   });
+
+  it.live(
+    "answers a URL with no live hook before its body arrives, and lets a live one send 1 MiB",
+    () =>
+      Effect.gen(function* () {
+        const delivered: Array<number> = [];
+        const server = yield* Layer.build(
+          HttpRouter.serve(
+            Layer.merge(
+              HttpApiBuilder.layer(WebhookTestApi).pipe(
+                Layer.provide(WebhookRoute.layer),
+                Layer.provide(
+                  Layer.mock(ScheduledTaskService)({
+                    admitWebhook: ({ token }) =>
+                      Effect.succeed(
+                        token === "live" ? { _tag: "admitted" } : { _tag: "not_found" },
+                      ),
+                    triggerWebhook: (request) =>
+                      Effect.sync(() => {
+                        delivered.push(request.body.byteLength);
+                        return {
+                          _tag: "accepted",
+                          deliveryId: ScheduledTaskWebhookDeliveryId.make("delivery:1"),
+                          outcome: "accepted",
+                        } as const;
+                      }),
+                  }),
+                ),
+              ),
+              ServerHttp.layerRequestBodyLimit,
+            ),
+            { disableListenLog: true, disableLogger: true },
+          ).pipe(Layer.provideMerge(NodeHttpServer.layerTest)),
+        );
+        const origin = HttpServer.formatAddress(Context.get(server, HttpServer.HttpServer).address);
+        const { port } = new URL(origin);
+
+        // One chunk of a body that never finishes: only an answer that skips the body can arrive.
+        const statusBeforeBodyEnds = Effect.promise(
+          () =>
+            new Promise<string>((resolve, reject) => {
+              const socket = NodeNet.connect(Number(port), "127.0.0.1", () =>
+                socket.write(
+                  "POST /api/hooks/id/stale HTTP/1.1\r\nHost: 127.0.0.1\r\n" +
+                    'Content-Type: application/json\r\nTransfer-Encoding: chunked\r\n\r\n4\r\n{"a"\r\n',
+                ),
+              );
+              socket.once("data", (data) => {
+                resolve(String(data).split("\r\n", 1)[0] ?? "");
+                socket.destroy();
+              });
+              socket.once("error", reject);
+            }),
+        );
+        expect(yield* statusBeforeBodyEnds).toBe("HTTP/1.1 404 Not Found");
+
+        const live = yield* Context.get(server, HttpClient.HttpClient).execute(
+          HttpClientRequest.post("/api/hooks/id/live", {
+            body: HttpBody.uint8Array(new Uint8Array(WEBHOOK_MAX_BODY_BYTES)),
+          }),
+        );
+        expect(live.status).toBe(202);
+        expect(delivered).toEqual([WEBHOOK_MAX_BODY_BYTES]);
+      }).pipe(Effect.scoped),
+  );
 
   it("refuses HEAD probes without triggering the hook", async () => {
     let calls = 0;
