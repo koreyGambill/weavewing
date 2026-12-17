@@ -111,6 +111,7 @@ function connectionIdOf(target: ConnectionTarget): string | null {
       return null;
     case "BearerConnectionTarget":
     case "SshConnectionTarget":
+    case "TailcatConnectionTarget":
       return target.connectionId;
   }
 }

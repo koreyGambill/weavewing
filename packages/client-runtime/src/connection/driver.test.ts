@@ -14,6 +14,7 @@ import {
   ConnectionBlockedError,
   ConnectionTransientError,
   SshConnectionTarget,
+  TailcatConnectionTarget,
   type PreparedConnection,
 } from "./model.ts";
 import * as ConnectionResolver from "./resolver.ts";
@@ -38,7 +39,11 @@ const makeDriver = (connect: RpcSession.RpcSessionFactory["Service"]["connect"])
       Layer.mergeAll(
         Layer.mock(ConnectionResolver.ConnectionResolver)({
           prepare: (entry) =>
-            Effect.succeed({
+            entry.target._tag === "TailcatConnectionTarget"
+              ? Effect.fail(
+                  new ConnectionBlockedError({ reason: "unsupported", detail: "Desktop only." }),
+                )
+              : Effect.succeed({
               environmentId: entry.target.environmentId,
               label: entry.target.label,
               httpBaseUrl: "http://127.0.0.1:1",
@@ -76,6 +81,36 @@ describe("ConnectionDriver", () => {
         "preparing",
         "opening",
       ]);
+    }),
+  );
+
+  it.effect("moves past a tailcat route this client cannot run", () =>
+    Effect.gen(function* () {
+      const attempts = yield* Ref.make(0);
+      const driver = yield* makeDriver(() =>
+        Ref.update(attempts, (count) => count + 1).pipe(
+          Effect.andThen(
+            Effect.fail(new ConnectionTransientError({ reason: "transport", detail: "Closed." })),
+          ),
+        ),
+      );
+      const tailcatFirst: ConnectionCatalogEntry = {
+        target: new TailcatConnectionTarget({
+          environmentId: EnvironmentId.make("environment-1"),
+          label: "Test environment",
+          connectionId: "tailcat-1",
+        }),
+        profile: Option.none(),
+        enabled: true,
+        alternateRoutes: [{ target: sshTarget("ssh-second"), profile: Option.none() }],
+      };
+
+      const failure = yield* driver
+        .connect(tailcatFirst, () => Effect.void)
+        .pipe(Effect.scoped, Effect.flip);
+
+      expect(yield* Ref.get(attempts)).toBe(1);
+      expect(failure).toMatchObject({ reason: "transport" });
     }),
   );
 

@@ -1,4 +1,4 @@
-import { EnvironmentId } from "@weave/contracts";
+import { EnvironmentId, type ServerTailcatStatus } from "@weave/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
@@ -928,6 +928,7 @@ export const make = Effect.gen(function* () {
     readonly environmentId: EnvironmentId;
     readonly activeRoute: ConnectionRoute;
     readonly reported: ReadonlyArray<ReportedEndpoint>;
+    readonly reportedTailcat?: ServerTailcatStatus | undefined;
   }) {
     return yield* withLeaseLock(
       input.environmentId,
@@ -941,6 +942,7 @@ export const make = Effect.gen(function* () {
           entry,
           activeRoute: input.activeRoute,
           reported: input.reported,
+          reportedTailcat: input.reportedTailcat,
           allowInsecure: allowInsecureRoutes,
         });
         if (routes === null) return Option.none<ConnectionCatalogEntry>();

@@ -46,8 +46,10 @@ export type RouteCheck = "answered" | "silent" | "unchecked";
 /** "unprepared" means the route answered its check but could not be prepared. */
 export type RoutePreflight = "ready" | "unprepared" | "silent" | "unchecked";
 
-const isSameOnEveryRoute = (reason: string) =>
-  reason === "unsupported" || reason === "client-out-of-date";
+// A client that cannot run tailcat (web, mobile) reports that route unsupported; the others still work.
+const isSameOnEveryRoute = (route: ConnectionRoute, reason: string) =>
+  (reason === "unsupported" && route.target._tag !== "TailcatConnectionTarget") ||
+  reason === "client-out-of-date";
 
 const ROUTE_CHECK_TIMEOUT_MS = 2_500;
 // Preferred direct routes share one head start, so a relay connection does not
@@ -117,7 +119,7 @@ export const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")
     const result = yield* attempt(route);
     if (result._tag === "Success") return result.success;
     // An incompatible server or client is the same on every route.
-    if (isSameOnEveryRoute(result.failure.reason)) return yield* result.failure;
+    if (isSameOnEveryRoute(route, result.failure.reason)) return yield* result.failure;
   }
   const late = yield* Effect.forEach(silent, ({ index }) => Fiber.join(checks[index]!), {
     concurrency: "unbounded",
@@ -131,7 +133,7 @@ export const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")
     if (transient !== undefined && stillSilent.some((entry) => entry.route === route)) break;
     const result = yield* attempt(route);
     if (result._tag === "Success") return result.success;
-    if (isSameOnEveryRoute(result.failure.reason)) return yield* result.failure;
+    if (isSameOnEveryRoute(route, result.failure.reason)) return yield* result.failure;
   }
   return yield* (
     transient ??
@@ -228,9 +230,11 @@ export const make = Effect.gen(function* () {
       Effect.filterOrElse(
         (check): check is Exclude<RouteCheck, "answered"> => check !== "answered",
         () =>
+          // A tailcat forward opened for the check closes with it.
           resolver.prepare(routeEntry(entry, route)).pipe(
             Effect.as<RoutePreflight>("ready"),
             Effect.orElseSucceed((): RoutePreflight => "unprepared"),
+            Effect.scoped,
           ),
       ),
       Effect.withSpan("ConnectionDriver.preflight"),

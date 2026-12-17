@@ -125,6 +125,7 @@ const prepareDirectBearer = Effect.fn("TestRemoteAuthorization.prepareDirectBear
           prepare: unused,
           disconnect: unused,
         }),
+        Layer.succeed(ClientCapabilities.TailcatForwarder, { forward: unused }),
       ),
     ),
   );

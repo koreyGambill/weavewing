@@ -30,7 +30,10 @@ export function pullRequestRoutingConnectionKey(entry: ConnectionCatalogEntry): 
     ...(entry.alternateRoutes ?? []),
   ].filter((route) => {
     const profile = Option.getOrNull(route.profile);
-    return !(profile?._tag === "BearerConnectionProfile" && profile.learned === true);
+    return !(
+      (profile?._tag === "BearerConnectionProfile" || profile?._tag === "TailcatConnectionProfile") &&
+      profile.learned === true
+    );
   });
   if (routes.length === 1) return routeConnectionKey(routes[0]!.target, routes[0]!.profile);
   const keys = routes.map((route) => routeConnectionKey(route.target, route.profile));
@@ -47,6 +50,12 @@ function routeConnectionKey(
     if (profile?._tag !== "SshConnectionProfile") return null;
     const { alias, hostname, username, port } = profile.target;
     return JSON.stringify([target._tag, target.environmentId, alias, hostname, username, port]);
+  }
+  // The address is a secret, so the key leaves it out; tailcat's handshake pins the server's key.
+  if (target._tag === "TailcatConnectionTarget") {
+    return profile?._tag === "TailcatConnectionProfile"
+      ? JSON.stringify([target._tag, target.environmentId])
+      : null;
   }
   const baseUrls =
     target._tag === "PrimaryConnectionTarget"
