@@ -219,7 +219,9 @@ function AgentRow({
       <span className="flex min-w-0 flex-1 flex-wrap items-start gap-x-2 gap-y-0.5 text-left whitespace-normal">
         <span className="max-w-full min-w-0 flex-[1_0_12rem] wrap-anywhere">{name}</span>
         <span className="flex max-w-full flex-wrap items-center gap-x-1 text-muted-foreground tabular-nums">
-          <span className={cn(agent.status === "failed" && "text-destructive")}>{status.label}</span>
+          <span className={cn(agent.status === "failed" && "text-destructive")}>
+            {status.label}
+          </span>
           {remoteChild ? <span className="max-w-28 truncate">· on {remoteChild.label}</span> : null}
           {agent.model ? <span className="max-w-40 truncate">· {agent.model}</span> : null}
           <AgentElapsed
