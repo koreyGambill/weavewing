@@ -40,6 +40,7 @@ import { expect, it, vi } from "vite-plus/test";
 import { cdp, page, userEvent } from "vite-plus/test/browser";
 
 import { AppRoot } from "~/AppRoot";
+import appCss from "~/index.css?inline";
 // The route loads ChatView lazily, and its first transform (React Compiler over ~4k lines)
 // takes 6-11s; importing it here keeps that out of the test's timeout.
 import "~/components/ChatView";
@@ -153,7 +154,6 @@ vi.mock(import("~/rpc/requestLatencyState"), async (original) => ({
 }));
 
 it("shows the archived suffix inline and the full history when opened on its own", async () => {
-  await import("~/index.css");
   const source = threadWithHistory("rewind-main", 2);
   const archive = {
     ...threadWithHistory("rewind-archive", 1),
@@ -173,10 +173,13 @@ it("shows the archived suffix inline and the full history when opened on its own
     createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${source.id}`] }),
   );
   await router.load();
-  await using _app = await render(<AppRoot router={router} />, {
-    // AppRoot brings its own router.
-    router: false,
-  });
+  await using _app = await render(
+    <>
+      <style>{appCss}</style>
+      <AppRoot router={router} />
+    </>,
+    { router: false },
+  );
 
   const prefix = "Answer 0 for rewind-main.";
   const suffix = "Answer 1 for rewind-main.";
