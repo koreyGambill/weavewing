@@ -153,6 +153,7 @@ export interface BrowsableThreadAutomation {
  * it changes only in Automations. Empty until the environment's list and the thread arrive.
  */
 export function resolveBrowsableThreadAutomations(input: {
+  readonly startedByTaskId?: ScheduledTaskId | undefined;
   readonly tasks: ReadonlyArray<ThreadAutomationSource> | null;
   readonly thread: AutomationThreadContext | null;
 }): ReadonlyArray<BrowsableThreadAutomation> {
@@ -160,6 +161,7 @@ export function resolveBrowsableThreadAutomations(input: {
   if (tasks === null || thread === null) return [];
   return tasks.flatMap((task) =>
     task.wake === true ||
+    task.id === input.startedByTaskId ||
     task.schedule === undefined ||
     task.threadId === thread.threadId ||
     automationAppliesTo({ threadId: task.threadId, schedule: task.schedule }, thread) !== "event"

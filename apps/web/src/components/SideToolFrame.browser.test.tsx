@@ -556,6 +556,14 @@ it("finds a delegated role and the model used in each run after the thread switc
   await expect.element(lens).toHaveFocus();
   expect(layout()).toEqual(closed);
 
+  await userEvent.click(lens);
+  await expect.element(search).toHaveFocus();
+  await act(() => useToolSidebarStore.getState().dispatch({ type: "resize", width: 640 }));
+  await vi.waitFor(() => expect(lens.hasAttribute("aria-expanded")).toBe(false));
+  await act(() => useToolSidebarStore.getState().dispatch({ type: "resize", width: 280 }));
+  await vi.waitFor(() => expect(lens.getAttribute("aria-expanded")).toBe("false"));
+  await expect.element(search).not.toBeInTheDocument();
+
   expect(chart.element().scrollWidth).toBeLessThanOrEqual(strip.element().clientWidth);
   const run = chart.getByRole("link", { name: child.title }).first().element();
   expect(getComputedStyle(run).whiteSpace).toBe("nowrap");

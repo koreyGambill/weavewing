@@ -355,7 +355,11 @@ export function AutomationsQuickLook({
     canRead ? serverEnvironment.scheduledTasksLive({ environmentId, input: {} }) : null,
   );
   const actions = useAutomationActions(environmentId);
-  const browsable = resolveBrowsableThreadAutomations({ tasks: summaries, thread });
+  const browsable = resolveBrowsableThreadAutomations({
+    tasks: summaries,
+    thread,
+    startedByTaskId: automations.find((item) => item.relation === "started")?.id,
+  });
   const current = tab === "browse" ? "browse" : "thread";
   const open = (taskId: ScheduledTaskId) => {
     openAutomation(threadRef, taskId);

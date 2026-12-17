@@ -226,6 +226,13 @@ describe("resolveBrowsableThreadAutomations", () => {
   const browse = (tasks: ReadonlyArray<ReturnType<typeof rule>> | null) =>
     resolveBrowsableThreadAutomations({ tasks, thread }).map(({ id, state }) => ({ id, state }));
 
+  it("excludes the rule that started the thread even when its event filter matches", () => {
+    const starter = rule("starter");
+    expect(
+      resolveBrowsableThreadAutomations({ tasks: [starter], thread, startedByTaskId: starter.id }),
+    ).toEqual([]);
+  });
+
   it("lists matching event rules with whether each runs here, including ones switched off here", () => {
     expect(
       browse([

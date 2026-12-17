@@ -212,6 +212,7 @@ export function SideToolSearch({ label, value, onChange }: SideToolSearchProps) 
         inline: slot.offsetWidth >= SEARCH_MIN_INLINE_WIDTH,
         reach: Math.min(SEARCH_MAX_WIDTH, slot.offsetLeft + slot.offsetWidth - start),
       };
+      if (next.inline) setOpen(false);
       setRoom((previous) =>
         previous.inline === next.inline && previous.reach === next.reach ? previous : next,
       );

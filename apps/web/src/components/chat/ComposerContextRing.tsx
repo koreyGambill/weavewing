@@ -225,7 +225,7 @@ function ContextQuickLook({
     ...(tools === null ? [] : ([CONTEXT_TOOLS_TAB] as const)),
   ];
   const current: ContextTab = tabs.find((entry) => entry === tab) ?? "Overview";
-  const { select } = useComposerLocalArea(threadRef);
+  const { close, select } = useComposerLocalArea(threadRef);
   const openInPanel = () =>
     useThreadContextSidebarStore.getState().show("details", {
       thread: threadRef,
@@ -258,8 +258,7 @@ function ContextQuickLook({
       }}
       onOpenInPanel={openInPanel}
     >
-      {/* Tools ends in a sticky footer, which padding below would leave rows showing under. */}
-      <div className={cn("px-2", current !== CONTEXT_TOOLS_TAB && "pb-2")}>
+      <div className={cn(current !== CONTEXT_TOOLS_TAB && "px-2 pb-2")}>
         {meter?.usedPercent != null && current !== CONTEXT_TOOLS_TAB ? (
           <div className="mb-2 h-1.5 overflow-hidden rounded-full bg-border">
             <div
@@ -283,6 +282,7 @@ function ContextQuickLook({
           compactionOverrides={compactionOverrides}
           onCompact={onCompact}
           tools={tools}
+          onApplied={close}
           onLeave={() => select(null)}
         />
       </div>
@@ -305,6 +305,7 @@ function ContextTabContent({
   compactionOverrides,
   onCompact,
   tools,
+  onApplied,
   onLeave,
 }: {
   readonly tab: ContextTab;
@@ -321,11 +322,14 @@ function ContextTabContent({
   readonly compactionOverrides?: OrchestrationV2AppThread["compactionOverrides"];
   readonly onCompact: () => void;
   readonly tools: ThreadToolsSource | null;
+  readonly onApplied: () => void;
   /** Closes the quick look once an action opens the full view elsewhere. */
   readonly onLeave: () => void;
 }) {
   if (tab === CONTEXT_TOOLS_TAB)
-    return tools === null ? null : <ThreadToolsPanel source={tools} measured={measured} />;
+    return tools === null ? null : (
+      <ThreadToolsPanel source={tools} measured={measured} onApplied={onApplied} />
+    );
   if (tab === "Handoff")
     return (
       <>

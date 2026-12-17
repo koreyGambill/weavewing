@@ -63,7 +63,11 @@ vi.mock(import("./ComposerToolsControl"), async (original) => {
   return {
     ...actual,
     useThreadToolsSource: (() => (tools.available ? {} : null)) as never,
-    ThreadToolsPanel: () => <p>Tools panel</p>,
+    ThreadToolsPanel: ({ onApplied }: { onApplied?: () => void }) => (
+      <button type="button" onClick={onApplied}>
+        Tools panel
+      </button>
+    ),
   };
 });
 vi.mock(import("../../hooks/useSettings"), async (original) => ({
@@ -367,6 +371,11 @@ it("opens Tools in Context's Tools tab, and leaves for the thread brief, closing
   });
   await expect.element(quickLook).not.toBeInTheDocument();
   show.mockClear();
+
+  await userEvent.click(ring);
+  await userEvent.click(page.getByRole("tab", { name: "Tools" }));
+  await userEvent.click(page.getByRole("button", { name: "Tools panel" }));
+  await expect.element(quickLook).not.toBeInTheDocument();
 
   await userEvent.click(ring);
   await userEvent.click(page.getByRole("tab", { name: "Handoff" }));
