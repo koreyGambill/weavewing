@@ -120,7 +120,7 @@ function ToolsHarness(props: {
   readonly provider: typeof provider;
   readonly source?: Partial<ThreadToolsSource>;
   readonly measured?: ProviderTurnContextBreakdown;
-  readonly width?: number;
+  readonly width?: number | undefined;
 }) {
   const source: ThreadToolsSource = {
     environmentId,

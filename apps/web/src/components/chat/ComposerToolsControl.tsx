@@ -35,6 +35,7 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { Switch } from "../ui/switch";
 import { ToggleGroup, ToggleGroupItem } from "../ui/toggle-group";
 import { toastManager } from "../ui/toast";
+import { observeResize } from "~/lib/observeResize";
 import { cn } from "~/lib/utils";
 import { ComposerControl } from "./ComposerControl";
 import { useComposerRowItemPlacement } from "./ComposerRow";
@@ -968,18 +969,14 @@ function scrollParent(element: HTMLElement) {
 function usePinnedFooter() {
   const [footer, setFooter] = useState<HTMLElement | null>(null);
   const [pinnedHeight, setPinnedHeight] = useState<number | null>(null);
-  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- measures the footer against its scroll container with ResizeObserver to decide whether pinning it leaves room for the list
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- measures the footer against its scroll container with observeResize to decide whether pinning it leaves room for the list
   useEffect(() => {
     const scroller = footer === null ? null : scrollParent(footer);
     if (footer === null || scroller === null) return;
-    const measure = () => {
+    return observeResize([footer, scroller], () => {
       const height = footer.offsetHeight;
       setPinnedHeight(height * 3 <= scroller.clientHeight ? height : null);
-    };
-    const observer = new ResizeObserver(measure);
-    observer.observe(footer);
-    observer.observe(scroller);
-    return () => observer.disconnect();
+    });
   }, [footer]);
   return { ref: setFooter, pinnedHeight };
 }
