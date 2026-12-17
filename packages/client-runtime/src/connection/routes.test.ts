@@ -169,6 +169,48 @@ describe("learned routes", () => {
     expect(profileOf(routes![1]!)).not.toHaveProperty("authorization");
   });
 
+  it("learns a tailcat route behind SSH, keeps it while tailcat restarts, and drops it when off", () => {
+    const entry = entryWithRoutes(lanOnly, [LAN, SSH]);
+    const tailcatId = `learned:${ENVIRONMENT_ID}:tailcat@lan`;
+    const learnedTailcat = mergeLearnedRoutes({
+      entry,
+      activeRoute: LAN,
+      reported: [],
+      reportedTailcat: { state: "running", address: "tcSecret" },
+      allowInsecure: true,
+    })!;
+    expect(ids(learnedTailcat)).toEqual(["lan", "ssh", tailcatId]);
+    expect(connectionRouteKind(learnedTailcat[2]!)).toBe("tailcat");
+    expect(credentialConnectionId(tailcatId)).toBe("lan");
+    const withTailcat = entryWithRoutes(lanOnly, learnedTailcat);
+
+    const restarting = mergeLearnedRoutes({
+      entry: withTailcat,
+      activeRoute: LAN,
+      reported: [],
+      reportedTailcat: { state: "starting" },
+      allowInsecure: true,
+    });
+    expect(restarting).toBeNull();
+
+    const moved = mergeLearnedRoutes({
+      entry: withTailcat,
+      activeRoute: LAN,
+      reported: [],
+      reportedTailcat: { state: "running", address: "tcNewSecret" },
+      allowInsecure: true,
+    });
+    expect(profileOf(moved![2]!)).toMatchObject({ address: "tcNewSecret", learned: true });
+
+    const off = mergeLearnedRoutes({
+      entry: withTailcat,
+      activeRoute: LAN,
+      reported: [],
+      allowInsecure: true,
+    });
+    expect(ids(off)).toEqual(["lan", "ssh"]);
+  });
+
   it("replaces a learned address when the server reports a new one", () => {
     const first = mergeLearnedRoutes({
       entry: lanOnly,

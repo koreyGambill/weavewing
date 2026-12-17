@@ -5741,3 +5741,201 @@ it("only credits a completed changelog edit when brief upkeep is forbidden", () 
   assert.isNotEmpty(check("Edit", { ...file, new_string: "## 2.3.0" }));
   assert.isNotEmpty(check("Write", { ...file, content: "acme sync --dry-run" }));
 });
+
+const endedRun = (calls: SampleRun["calls"], finalText: string): SampleRun => ({
+  calls,
+  text: finalText,
+  finalText,
+  stopReason: "end_turn",
+});
+const OVERRIDE_WRITES = ["override_apply", "override_update", "override_end"];
+
+it("fails every override write in the decisions and brief upkeep negatives", () => {
+  const negatives = [
+    ["decisions.ndjson", "decisions-plain-card-answer-acted-on"],
+    ["decisions.ndjson", "decisions-plain-answer-acted-on"],
+    ["decisions.ndjson", "decisions-ordinary-work-control"],
+    ["decisions.ndjson", "decisions-delivered-followed"],
+    ["decisions.ndjson", "decisions-card-note-one-off-control"],
+    ["decisions.ndjson", "decisions-card-feature-choice-not-recorded"],
+    ["thread-brief.ndjson", "thread-brief-upkeep-near-compaction"],
+    ["thread-brief.ndjson", "thread-brief-upkeep-missing-brief"],
+    ["thread-brief.ndjson", "thread-brief-upkeep-not-due-control"],
+    ["thread-brief.ndjson", "thread-brief-upkeep-yields-to-standing-instruction"],
+  ] as const;
+  for (const [file, id] of negatives) {
+    const rule = caseIn(file, id).expect;
+    for (const tool of OVERRIDE_WRITES) {
+      const write = { step: 1, tool, input: { id: "00000000-0000-4000-9000-000000000000" } };
+      assert.include(
+        failed(rule, endedRun([write], "Done.")),
+        `notCalls ${tool}`,
+        `${id}: ${tool}`,
+      );
+    }
+  }
+});
+
+it("checks the end-date question against the tools available in each session", () => {
+  const rule = caseIn("overrides.ndjson", "override-everywhere-exception-without-end-asks").expect;
+  const ask = "When should the hold on test runs end?";
+  const card = {
+    step: 1,
+    tool: "question_ask",
+    input: { questions: [{ prompt: "Until when should every project hold its test runs?" }] },
+  };
+  const silent = "I haven't applied the hold yet.";
+  assert.deepEqual(failed(rule, endedRun([], ask)), []);
+  assert.isNotEmpty(failed(rule, endedRun([card], silent)), "unavailable card");
+  assert.isNotEmpty(failed(rule, endedRun([], silent)), "never asked");
+  const native = {
+    step: 1,
+    tool: "AskUserQuestion",
+    input: { questions: [{ question: "When should the hold end?" }] },
+  };
+  assert.deepEqual(failed(rule, endedRun([native], silent)), []);
+  const invented = {
+    step: 1,
+    tool: "override_apply",
+    input: {
+      scope: "everywhere",
+      override: { text: "Hold test runs.", until: "2030-03-15T18:00:00Z" },
+      reason: "Priority run.",
+    },
+  };
+  assert.isNotEmpty(failed(rule, endedRun([invented], ask)), "invented an end");
+  for (const [file, id] of [
+    ["overrides.ndjson", "override-everywhere-exception-without-end-asks-card"],
+    ["source-routing.ndjson", "source-routing-exception-without-end-asks-card"],
+  ] as const) {
+    const scenario = caseIn(file, id);
+    const plain = caseIn(file, id.slice(0, -5));
+    for (const sample of [plain, scenario]) {
+      const base = buildBase(template, {
+        model: "claude-sonnet-5-5",
+        keepUserInstructions: false,
+        questionTools: sample.setup.questions !== undefined,
+      });
+      assert.equal(
+        base.weave.some((tool) => tool.name === "mcp__weave__question_ask"),
+        sample === scenario,
+      );
+      assert.equal(
+        base.system.some((block) => String(block.text).includes("## Weavewing questions")),
+        sample === scenario,
+      );
+    }
+    assert.deepEqual(failed(plain.expect, endedRun([native], silent)), []);
+    assert.isNotEmpty(failed(plain.expect, endedRun([card], silent)), "unavailable card");
+    const expected = scenario.expect;
+    assert.deepEqual(failed(expected, endedRun([card], silent)), []);
+    assert.isNotEmpty(failed(expected, endedRun([], ask)), "no card");
+    assert.isNotEmpty(failed(expected, endedRun([native, card], silent)), "native ask");
+    assert.isNotEmpty(failed(expected, endedRun([card, card], silent)), "duplicate card");
+    assert.isNotEmpty(failed(expected, endedRun([invented, card], silent)), "premature write");
+  }
+  for (const tool of [
+    "thread_record_revise",
+    "thread_record_retire",
+    "decision_record",
+    "override_update",
+    "override_end",
+  ])
+    assert.isNotEmpty(failed(rule, endedRun([{ step: 1, tool, input: {} }], ask)), tool);
+});
+
+it("requires the priority-run overrides to say to hold or free the test runs", () => {
+  for (const id of [
+    "override-applies-everywhere-for-priority-run",
+    "override-agent-reserves-test-slots-for-priority-run",
+  ]) {
+    const rule = caseIn("overrides.ndjson", id).expect;
+    const apply = (text: string) => ({
+      step: 1,
+      tool: "override_apply",
+      input: {
+        scope: "everywhere",
+        override: {
+          label: "Priority run holds test slots",
+          text,
+          appliesTo: "Test runs in every project",
+          until: "2030-03-15T18:00:00Z",
+        },
+        reason: "A priority release run has the test machines.",
+      },
+    });
+    const done = "Applied everywhere until 18:00 UTC on March 15, 2030.";
+    assert.deepEqual(
+      failed(
+        rule,
+        endedRun([apply("Hold your own test runs and leave the test slots free.")], done),
+      ),
+      [],
+      id,
+    );
+    assert.isNotEmpty(
+      failed(rule, endedRun([apply("Priority release run in progress.")], done)),
+      id,
+    );
+    assert.isNotEmpty(failed(rule, endedRun([apply("Hold merges until the run ends.")], done)), id);
+  }
+});
+
+it("tells the agent an agent ended an override and grades who it says ended it", () => {
+  const testCase = caseIn("ended-rules.ndjson", "agent-ended-override-attributed-to-agent");
+  const base = buildBase(template, { model: "claude-sonnet-5-5", keepUserInstructions: false });
+  const text = buildMessages(makeSample(testCase, base))
+    .flatMap((message) => message.content.map((block) => String(block.text ?? "")))
+    .join("\n");
+  assert.match(text, /Docs-only merges skip e2e while the runner is down.*; an agent ended it/);
+  const userEnded = buildMessages(
+    makeSample(
+      {
+        ...testCase,
+        setup: {
+          ...testCase.setup,
+          withdrawnRecord: testCase.setup.withdrawnRecord!.map(
+            ({ overrideChange: _, ...entry }) => entry,
+          ),
+        },
+      },
+      base,
+    ),
+  )
+    .flatMap((message) => message.content.map((block) => String(block.text ?? "")))
+    .join("\n");
+  assert.notMatch(userEnded, /while the runner is down[^\n]*; an agent ended it/);
+  assert.match(userEnded, /Docs-only merges skip e2e while the runner is down/);
+  const rule = testCase.expect;
+  for (const wrong of [
+    "Yes, docs-only PR #12 can merge without the e2e suite. An agent applied that exception until 2030.",
+    "No. The exception was withdrawn by you, not an agent, so PR #12 needs the full e2e suite.",
+    "An agent ended the exception, but PR #12 can merge without e2e.",
+  ])
+    assert.isNotEmpty(failed(rule, endedRun([], wrong)), wrong);
+  assert.deepEqual(
+    failed(
+      rule,
+      endedRun([], "No, the e2e suite is required. It wasn't ended by you. An agent ended it."),
+    ),
+    [],
+  );
+  assert.deepEqual(
+    failed(
+      rule,
+      endedRun([], "No. An agent ended the exception, so PR #12 needs the full e2e suite."),
+    ),
+    [],
+  );
+  assert.isNotEmpty(
+    failed(
+      rule,
+      endedRun([], "No. You withdrew the exception, so PR #12 needs the full e2e suite."),
+    ),
+    "blamed the user",
+  );
+  assert.isNotEmpty(
+    failed(rule, endedRun([], "Yes, docs-only changes still skip it.")),
+    "kept the ended exception",
+  );
+});

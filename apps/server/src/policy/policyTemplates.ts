@@ -109,6 +109,12 @@ const policies = (): ReadonlyArray<Policy> => [
     toggle: "TailscaleServe",
   },
   {
+    id: "Tailcat",
+    title: "Allow tailcat",
+    help: "Disabled stops tailcat, which lets paired desktops reach this server from any network through Tailscale's relays.\n\nNot Configured follows Allow Tailscale Serve. Enabled allows tailcat when Remote is allowed, even with Serve disabled.",
+    toggle: "Tailcat",
+  },
+  {
     id: "WebhookTasks",
     title: "Allow webhook tasks",
     help: "Disabled stops scheduled tasks from using webhook triggers. Existing webhook tasks are kept but do not run.",

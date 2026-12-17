@@ -1,4 +1,5 @@
 import type { DesktopSshEnvironmentTarget, EnvironmentId } from "@weave/contracts";
+import { isLocalLoopbackHost } from "@weave/shared/hostClassification";
 import { resolveRemotePairingTarget } from "@weave/shared/remote";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -20,6 +21,8 @@ import {
   type ConnectionCredential,
   SshConnectionProfile,
   SshConnectionRegistration,
+  TailcatConnectionProfile,
+  TailcatConnectionRegistration,
 } from "./catalog.ts";
 import * as ConnectionCredentialStore from "./credentialStore.ts";
 import { mapRemoteEnvironmentError } from "./errors.ts";
@@ -27,6 +30,7 @@ import {
   BearerConnectionTarget,
   ConnectionBlockedError,
   SshConnectionTarget,
+  TailcatConnectionTarget,
   type ConnectionAttemptError,
 } from "./model.ts";
 import * as Persistence from "../platform/persistence.ts";
@@ -99,14 +103,79 @@ function differentMachineError(label: string) {
   });
 }
 
+/**
+ * Pairs through `tailcat forward` to the link's tailcat address. The forward lives only for the
+ * exchange; the saved route opens its own on each connect.
+ */
+const prepareTailcatPairingRegistration = Effect.fn(
+  "clientRuntime.connection.onboarding.prepareTailcatPairingRegistration",
+)(function* (input: PairingConnectionInput, address: string, credential: string) {
+  const presentation = yield* ClientCapabilities.ClientPresentation;
+  const forwarder = yield* ClientCapabilities.TailcatForwarder;
+  const { httpBaseUrl } = yield* forwarder.forward(address);
+  const descriptor = yield* fetchRemoteEnvironmentDescriptor({ httpBaseUrl }).pipe(
+    Effect.mapError(mapRemoteEnvironmentError),
+  );
+  if (
+    input.expectedEnvironmentId !== undefined &&
+    descriptor.environmentId !== input.expectedEnvironmentId
+  ) {
+    return yield* differentMachineError(descriptor.label);
+  }
+  const connectionId = `tailcat:${descriptor.environmentId}`;
+  const route = {
+    target: new TailcatConnectionTarget({
+      environmentId: descriptor.environmentId,
+      label: descriptor.label,
+      connectionId,
+    }),
+    profile: new TailcatConnectionProfile({
+      connectionId,
+      environmentId: descriptor.environmentId,
+      label: descriptor.label,
+      address,
+    }),
+  };
+  if (input.knownAddressOnly || input.expectedEnvironmentId === undefined) {
+    const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+    yield* registry.assertKnownAddress({ ...route, profile: Option.some(route.profile) });
+  }
+  const compatibilityError = orchestrationProtocolCompatibilityError(descriptor);
+  if (compatibilityError !== null && compatibilityError.serverUpdateRequired !== true) {
+    return yield* compatibilityError;
+  }
+  const access = yield* bootstrapRemoteBearerSession({
+    httpBaseUrl,
+    credential,
+    clientMetadata: presentation.metadata,
+  }).pipe(Effect.mapError(mapRemoteEnvironmentError));
+  return new TailcatConnectionRegistration({
+    ...route,
+    credential: new BearerConnectionCredential({ token: access.access_token }),
+  });
+}, Effect.scoped);
+
 export const preparePairingRegistration = Effect.fn(
   "clientRuntime.connection.onboarding.preparePairingRegistration",
 )(function* (input: PairingConnectionInput) {
   const target = yield* resolvePairingTarget(input);
+  const tailcatAddress = target.tailcatAddress;
+  // A loopback host in a tailcat link names the host's own machine; here it would reach this one.
+  if (tailcatAddress !== undefined && isLocalLoopbackHost(new URL(target.httpBaseUrl).hostname)) {
+    return yield* prepareTailcatPairingRegistration(input, tailcatAddress, target.credential);
+  }
   const presentation = yield* ClientCapabilities.ClientPresentation;
-  const descriptor = yield* fetchRemoteEnvironmentDescriptor({
+  const direct = yield* fetchRemoteEnvironmentDescriptor({
     httpBaseUrl: target.httpBaseUrl,
-  }).pipe(Effect.mapError(mapRemoteEnvironmentError));
+  }).pipe(Effect.mapError(mapRemoteEnvironmentError), Effect.result);
+  if (direct._tag === "Failure") {
+    // The link's direct address did not answer, so its tailcat address is the way in.
+    if (tailcatAddress !== undefined) {
+      return yield* prepareTailcatPairingRegistration(input, tailcatAddress, target.credential);
+    }
+    return yield* direct.failure;
+  }
+  const descriptor = direct.success;
   // Checked before redeeming the one-time code, so a wrong link is not spent.
   if (
     input.expectedEnvironmentId !== undefined &&
@@ -305,6 +374,7 @@ export const make = Effect.gen(function* () {
   const presentation = yield* ClientCapabilities.ClientPresentation;
   const httpClient = yield* HttpClient.HttpClient;
   const ssh = yield* ClientCapabilities.SshEnvironmentGateway;
+  const tailcat = yield* ClientCapabilities.TailcatForwarder;
   const credentials = yield* ConnectionCredentialStore.ConnectionCredentialStore;
 
   // Provisioning retains the delegated onboarding operation spans.
@@ -315,6 +385,7 @@ export const make = Effect.gen(function* () {
       },
       Effect.provideService(EnvironmentRegistry.EnvironmentRegistry, registry),
       Effect.provideService(ClientCapabilities.ClientPresentation, presentation),
+      Effect.provideService(ClientCapabilities.TailcatForwarder, tailcat),
       Effect.provideService(HttpClient.HttpClient, httpClient),
     ),
     registerSsh: Effect.fnUntraced(

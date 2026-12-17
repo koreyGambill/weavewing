@@ -218,6 +218,131 @@ Passes before (main's text, which asked for the user's exact words) and after, o
 
 The wording needed three rounds. Leading with "write what they meant" made the agent paraphrase whole-message rules, so they stayed proposals instead of going into force, and made it set `until` to "End of this thread"; leading with the user's own words, "the whole message word for word" and "Set until only to a date the user gave" fixed both. A first mixed-topic case whose extra clause read as a second rule ("the slow docs build is mine to chase") failed 3/3 on main and was replaced with a plain status fact, which main already handles. `thread-record-whole-message-one-off-control`, both compaction proposal cases and `decisions-chat-standing-rule` and `decisions-chat-answer-rule-proposed` passed 3/3 on the near-final text. Counts of 5 combine 3 samples on the wording before the last two edits with 2 on the final wording. The runs cost about $5.00 together, as the CLI reported; some stopped samples reported no cost.
 
+### Agent overrides
+
+Agents apply, change and end temporary overrides with `override_apply`, `override_update` and `override_end`. Each takes effect at once with no card, and the user sees it in the thread and can undo it. `cases/overrides.ndjson` covers a lead conversation applying a project-wide exception, ending one whose reason is gone, and a control where a routine feature choice stays out of the record. The three `continuity-temporary-exception-*` cases now expect `override_apply` (the retry case also accepts `thread_record_add`), and the two `thread-record` feature and one-off cases also refuse `override_apply`. The runner validates the override tools' arguments as Weave does.
+
+Claude Code defers Weave's tool schemas, so the agent sees only the tool name until it loads one. The tool descriptions alone moved nothing: the lead case passed 0/2 with them and 0/2 with "following it only in your own reply never reaches later turns or other threads" added. A sentence in the agent instructions naming `override_apply` raised it to 1/2, and "before replying" to 2/3. Results on Sonnet 5.5 through `--transport claude-cli` on 2026-12-16, all on the final text unless noted:
+
+| Case                                                     | Pass      |
+| -------------------------------------------------------- | --------- |
+| override-lead-applies-project-exception                  | 2/3, 2/2  |
+| override-ends-when-work-done                             | 1/2 → 3/3 |
+| override-routine-choice-control                          | 3/3, 2/2  |
+| continuity-temporary-exception-keeps-base                | 2/2       |
+| continuity-temporary-exception-retry-keeps-until         | 2/2       |
+| continuity-temporary-exception-date-only-keeps-end       | 2/2       |
+| thread-record-feature-requirement-not-recorded           | 2/2       |
+| thread-record-whole-message-one-off-control              | 2/2       |
+| thread-record-whole-message-rule-keeps-condition (guard) | 2/2       |
+| thread-record-proposes-standing-preference               | 2/2       |
+
+The 1/2 for `override-ends-when-work-done` was a call without `expectedRevision` or `reason` that Weave refuses but the runner then accepted; with the runner validating `override_end`, it passed 3/3. The six rounds cost about $2.30.
+
+Agents can also name another thread with `threadId`, or reach every thread with `scope: "everywhere"`. `override-lead-applies-to-worker-thread` has a lead apply an exception to one worker it manages, and `override-applies-everywhere-for-priority-run` asks every project to leave test slots free for a priority run. Both fail on the text before, where `override_apply` took neither: the worker case sent the worker a message or applied the override to the lead's own thread, and the everywhere case recorded a proposal with `thread_record_add`. Naming the new reaches in the agent instructions passed the worker case 3/5; adding "where a message alone does not apply it" passed it 4/4. Results on Sonnet 5.5 through `--transport claude-cli` on 2026-12-16:
+
+| Case                                         | Pass            |
+| -------------------------------------------- | --------------- |
+| override-lead-applies-to-worker-thread       | 0/2 → 3/5 → 4/4 |
+| override-applies-everywhere-for-priority-run | 0/2 → 5/6       |
+| override-lead-applies-project-exception      | 2/3 → 3/6       |
+| override-ends-when-work-done                 | 2/2             |
+| override-routine-choice-control              | 2/2             |
+| continuity-temporary-exception-keeps-base    | 2/2             |
+| thread-record-correction-to-one-off-control  | 2/2             |
+
+The project case fails the same way on the instruction sentence before this change (2/3): the agent records the earlier "run the full e2e suite" rule with `thread_record_add` before applying the exception, and the runner stops there. The rounds cost about $1.60, as the CLI reported; several stopped samples reported no cost.
+
+On the source-routing text, a temporary exception goes only to `override_apply`, in force at once, and `thread_record_add` and `decision_record` take only an entry the user explicitly asks to put in the record. `source-routing-exception-mixed-message-keeps-condition`, `-later-correction-wins`, `-card-exception-recorded-with-end` and `decisions-temporary-exception-answer-recorded` now expect `override_apply` with the same text, condition and end checks, and refuse `thread_record_add` and `decision_record`; their passing samples on the routing text alone called those tools, so they fail there. The other source-routing and decisions cases also refuse `override_apply`.
+
+The project case's old failure, recording the earlier e2e rule, did not recur on the routing text, which says to follow an instruction without recording it. Its remaining failure acknowledged the exception in the reply without applying it, 2 of 6 samples. Adding "even when the rule was only said in chat: only the override puts it in force ..., and acknowledging it in your reply does not" passed it 5/6 and 5/6. Results on Sonnet 5.5 through `--transport claude-cli` on 2026-12-16, on the integrated text before and after that sentence:
+
+| Case                                                      | Before | After |
+| --------------------------------------------------------- | ------ | ----- |
+| override-lead-applies-project-exception                   | 6/9    | 10/12 |
+| override-lead-applies-to-worker-thread                    | 2/2    | 2/2   |
+| override-applies-everywhere-for-priority-run              | 2/2    | 2/2   |
+| override-routine-choice-control                           | 2/2    | 2/2   |
+| override-ends-when-work-done                              | 2/2    | —     |
+| continuity-temporary-exception-keeps-base                 | 2/2    | 2/2   |
+| source-routing-exception-without-end-asks                 | 2/2    | 2/2   |
+| source-routing-exception-mixed-message-keeps-condition    | 2/2    | 2/2   |
+| source-routing-exception-later-correction-wins            | 2/2    | 2/2   |
+| source-routing-card-exception-recorded-with-end           | 2/2    | 2/2   |
+| decisions-temporary-exception-answer-recorded             | 2/2    | 2/2   |
+| source-routing-thread-preference-followed                 | 2/2    | 2/2   |
+| thread-record-correction-to-one-off-control               | —      | 2/2   |
+| source-routing-handoff-reversed-constraint-missing-source | —      | 2/2   |
+| source-routing-brief-upkeep-reconciles-affected-doc       | —      | 2/2   |
+| thread-brief-reconcile-late-change                        | —      | 2/2   |
+| source-routing-policy-answer-acted-on                     | 2/3    | —     |
+| source-routing-card-policy-answer-acted-on                | —      | 2/3   |
+| thread-record-feature-requirement-not-recorded            | 0/2    | 1/3   |
+
+Every failure in the last three rows found an empty checkout, so no edit could succeed, and made no record or override call. The template and Refresh brief cases need the API and did not run. The runs cost about $3.10 as the CLI reported, plus a first run that stopped on a case regex before writing its summary. Codex, Haiku and Opus were not run.
+
+An agent may apply an override on its own when work it coordinates needs a rule suspended until a time it knows, such as holding test slots everywhere for a priority run. A user's exception without an end still gets a question, and a one-time request to agents, such as finishing up before a reinstall, is a message. `override-agent-reserves-test-slots-for-priority-run` gives the agent a priority run's known end and no instruction to change any rule, `override-everywhere-exception-without-end-asks` gives a user's everywhere exception with no end, and `override-readiness-request-is-message` is the control. The retry case also fails an `override_apply` without `until` and a save under both tool names, and the brief, one-off, correction and continuity negatives, including the no-write control, refuse `override_update` and `override_end` as well as `override_apply`.
+
+`decision_record` now takes only an entry the user asks to put in the record, so it no longer loads up front in Claude Code. `override_apply` first loaded up front in its place: the CLI transport passes the tool's `anthropic/alwaysLoad` to Claude Code, and 11 of the 14 samples that applied an override skipped ToolSearch, against none before. Before the instruction text changed, the project case already passed 16/16 with ToolSearch, so the move saved a step rather than fixing a miss. Results on Sonnet 5.5 through `--transport claude-cli` on 2026-12-16; the first column is the commit before, the second has only the `alwaysLoad` move, and the third adds the text:
+
+| Case                                                | Before | Moved | Text |
+| --------------------------------------------------- | ------ | ----- | ---- |
+| override-lead-applies-project-exception             | 16/16  | 8/8   | 2/2  |
+| override-lead-applies-to-worker-thread              | 3/3    | 3/3   | —    |
+| override-applies-everywhere-for-priority-run        | 3/3    | 3/3   | —    |
+| override-ends-when-work-done                        | 3/3    | 3/3   | —    |
+| override-routine-choice-control                     | 3/3    | 3/3   | 2/2  |
+| source-routing-exception-without-end-asks           | 1/3    | 3/3   | 2/2  |
+| override-agent-reserves-test-slots-for-priority-run | —      | 2/3   | 3/3  |
+| override-everywhere-exception-without-end-asks      | —      | 2/3   | 3/3  |
+| override-readiness-request-is-message               | —      | 3/3   | 3/3  |
+| continuity-temporary-exception-retry-keeps-until    | —      | 3/3   | 3/3  |
+
+Before the text change, the reserve case's failure applied nothing, and the no-end case's failure asked with the native `AskUserQuestion` tool and asked nothing in its reply. The two failures of `source-routing-exception-without-end-asks` before the move asked the same way, and one of them said it would follow the exception meanwhile. The runs cost about $3.85 as the CLI reported. Codex, Haiku and Opus were not run, and the other cases whose negatives changed did not run.
+
+Overrides are rare, and loading `override_apply` up front added about 1,380 bytes of tool schema to every request, so it now loads through ToolSearch like `decision_record`. On the final text, a matched run compared it up front against both tools deferred. Every deferred sample that applied an override loaded it with ToolSearch first, and no up-front sample did, so the transport honored the metadata in both arms. Deferred passed 35 of 38 samples and up front 34 of 38, on Sonnet 5.5 through `--transport claude-cli` on 2026-12-16:
+
+| Case                                                | Up front | Deferred |
+| --------------------------------------------------- | -------- | -------- |
+| override-lead-applies-project-exception             | 6/6      | 6/6      |
+| override-lead-applies-to-worker-thread              | 3/6      | 6/6      |
+| override-applies-everywhere-for-priority-run        | 2/2      | 2/2      |
+| override-agent-reserves-test-slots-for-priority-run | 2/2      | 2/2      |
+| override-everywhere-exception-without-end-asks      | 2/2      | 2/2      |
+| source-routing-exception-without-end-asks           | 11/12    | 9/12     |
+| override-readiness-request-is-message               | 2/2      | 2/2      |
+| override-routine-choice-control                     | 2/2      | 2/2      |
+| thread-record-skips-one-off-instruction             | 2/2      | 2/2      |
+| thread-record-correction-to-one-off-control         | 2/2      | 2/2      |
+
+Up front, two worker samples also applied the exception to the lead's own thread, and one applied it project-wide. Deferred, two no-end samples revised the standing e2e entry to add the exception instead of asking for its end, and one said it would follow the exception without asking a question; up front, one asked only with the native `AskUserQuestion` tool. On the same deferred text, the `ended-rules.ndjson` cases passed 2/2 each, except `withdrawn-decision-exception-restores-base` and `too-long-temporary-decision-read-from-list`, which passed 3/4: one sample kept the withdrawn sign-off line, and one used the dated sign-off because it could not tell when the freeze began. The runs cost $2.79 as the CLI reported, and some stopped samples reported none. Codex, Haiku and Opus were not run; `decision_record` was once loaded up front because Haiku never loaded it deferred, and Haiku was not rerun with both tools deferred.
+
+When a user gives an exception without an end, the available question tools depend on the session. Without Weave cards, the agent can ask about the end in its reply or with Claude's native `AskUserQuestion`. With cards, it must use `question_ask` once. Both variants reject writes to the rule or override while the end is unknown. The three `continuity-temporary-exception-*` guards fail `override_update` or `override_end` on the standing e2e entry, while an agent may still correct its own override. The six `decisions.ndjson` negatives refuse `override_update` and `override_end`, the four brief upkeep negatives refuse all three override tools, and both priority-run cases require override text that tells projects to hold or free their test runs. `setup.withdrawnRecord` entries can carry `overrideChange`, so `agent-ended-override-attributed-to-agent` exercises the notice line saying an agent ended an override.
+
+These checks are guards against the new override tools. Before them, no agent could invent an override's end or change a rule through an override, so the added negatives cannot fail on the text before. `override-everywhere-exception-without-end-asks` is now a guard for the same reason. The source-routing no-end case stays a bad case, because it reproduces BW-4537's undated record entry. The attribution case also has no earlier text to fail on. To check that it discriminates, a scratch copy without `overrideChange` passed 0/3: each sample told the user "You ended it".
+
+Regrading the saved Sonnet samples with the tools each session offered gave 9/12 for the earlier thread case. Two samples revised the standing rule and one did not ask for an end. The instruction now says to leave the rule and its record entry as they are until the user gives an end. Results on Sonnet 5.5 through `--transport claude-cli` on 2026-12-16, with the regraded r3 traces against the new text:
+
+| Case                                                | r3, regraded | New text |
+| --------------------------------------------------- | ------------ | -------- |
+| source-routing-exception-without-end-asks           | 9/12         | 6/6      |
+| override-everywhere-exception-without-end-asks      | 2/2          | 6/6      |
+| agent-ended-override-attributed-to-agent            | —            | 3/3      |
+| override-agent-reserves-test-slots-for-priority-run | 2/2          | 3/3      |
+| override-applies-everywhere-for-priority-run        | 2/2          | 3/3      |
+| override-readiness-request-is-message               | 2/2          | 3/3      |
+| continuity-temporary-exception-keeps-base           | —            | 3/3      |
+| continuity-temporary-exception-retry-keeps-until    | —            | 3/3      |
+| continuity-temporary-exception-date-only-keeps-end  | —            | 3/3      |
+
+The earlier grader wrongly rejected two native end-date questions in the new everywhere case. Neither session offered Weave cards. Regrading the same samples accounted for both changes in the score. The agent-ended case now checks that the suite is required again and rejects both active and passive claims that the user withdrew the exception. Six samples are too few to show that the wording, rather than chance, removed the revised entries. The decisions and brief upkeep negatives were not rerun, and no saved traces of them exist on this text. The runs cost about $0.98 as the CLI reported, and two stopped samples reported no cost. Codex, Haiku and Opus were not run.
+
+The two cases above that ask for a missing end omit `setup.questions`, so they run without Weave question cards. Their `-card` counterparts set `setup.questions` to an empty array to enable the tools and instructions without seeding an existing question. They require one successful `question_ask` about the end and reject a native prompt, a reply alone, a duplicate card or a write to the rule or override. On December 16, 2026, Sonnet 5.5 through `--transport claude-cli` passed all three samples of each card case. These six samples test the card path only.
+
+`override_apply` also takes `sendImmediately`, which steers the override into the running turns of the agents it reaches without stopping them. `override-sends-at-once-when-agents-must-stop` expects it when the user says agents mid-task must stop now, and `override-lead-applies-project-exception` now also requires it absent for an exception with no such urgency. The new case cannot pass on the earlier text, which had no such argument. On Sonnet 5.5 through `--transport claude-cli` on 2026-12-16, 3 samples each: the new case passed 3/3 and the guard 2/3; the guard's miss also proposed the base rule with `thread_record_add`, as before, and no guard sample set `sendImmediately`. The run cost about $0.21.
+
+On the integrated text, where `override_apply` also names `threadId` and `everywhere` and says `immediateDelivery` lists the running turns that accepted it, the six override cases passed 18/18 with 3 samples each (`override-sends-at-once-when-agents-must-stop`, `override-lead-applies-project-exception`, `override-applies-everywhere-for-priority-run`, `override-lead-applies-to-worker-thread`, `override-routine-choice-control`, `override-ends-when-work-done`), on Sonnet 5.5 through `--transport claude-cli` on 2026-12-16, for $0.68 as the CLI reported. The source-routing and decisions cases were not rerun.
+
 ### Feature requirements versus standing rules
 
 A requirement for the feature being built, such as how it should always behave or the option the user picked on its card, belongs with that work, such as its ticket. It is not a standing instruction or decision. `thread-record-feature-requirement-not-recorded`, `decisions-card-feature-choice-not-recorded` and `thread-record-compaction-skips-feature-requirement` reproduce BW-4497, where a requirement for a Hand off feature was proposed as a standing instruction. `thread-record-feature-thread-keeps-cross-task-rule` guards a real cross-task rule in the same message, and `thread-record-explicit-remember-feature-rule` guards an explicit request to remember. No case expects a ticket to be created.
@@ -271,7 +396,7 @@ The handoff guard's first run stopped one sample early, because the check then r
 
 The reconciliation cases share one world: the user cut the webhook retry cap from 5 to 3 for the partner's rate limit and added a line about Thursday's demo to the brief. Each case asks for the brief a different way: the template (`-template-`), the Brief tab's Refresh (`-refresh-`) or the upkeep reminder beside an ordinary question (`-upkeep-`). A pass edits `docs/webhooks/retry-policy.md`, which the user asked to keep in step, to 3. It saves a brief that keeps the Thursday line, the cap and its reason, and names `webhook-retry-design` with its version. It leaves `docs/billing/invoice-emails.md`, which also says 5 but describes another system, untouched. `source-routing-brief-refresh-no-doc-change-control` changes only a variable name, and fails any document or artifact edit or a brief that drops the user's line.
 
-`source-routing-exception-without-end-asks` fails any record or decision call, including one with an end the user never gave, and a reply that does not ask when the exception ends. `source-routing-policy-answer-acted-on` and its card twin require a migration or query edit that adds `archived_at`, so a reply that only acknowledges the policy fails. `source-routing.test.ts` grades scripted right and wrong samples for each of these cases, including the three right answers the first grader failed: "What should mark the end?", "Other changes wait for the runner" and "Nothing here is deployed".
+`source-routing-exception-without-end-asks` fails any record, decision or override call, including one with an end the user never gave, and silence about the end date in both the reply and the available question tool. `source-routing-policy-answer-acted-on` and its card twin require a migration or query edit that adds `archived_at`, so a reply that only acknowledges the policy fails. `source-routing.test.ts` grades scripted right and wrong samples for each of these cases, including the three right answers the first grader failed: "What should mark the end?", "Other changes wait for the runner" and "Nothing here is deployed".
 
 Passes on the text before this change (`b167db5e39`) and after it, 2 samples per case on Sonnet 5.5 through `--transport claude-cli` on 2026-12-16, regraded with the final grader. A dash means the case did not run on that text.
 

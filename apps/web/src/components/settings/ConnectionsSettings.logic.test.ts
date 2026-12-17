@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { presentClientLabel } from "~/connection/clientMetadata";
 import {
   applyWslEnableSelection,
+  describeTailcatStatus,
   isProtectedPairingEndpoint,
   isServerNetworkAccessible,
   networkAccessWithoutEndpointDescription,
@@ -54,6 +55,9 @@ it.each([
   } else if (desktopLocal) {
     expect(resolveAdvertisedEndpointPairingUrl(selected!, "test-token")).toBe(
       "http://100.84.12.7:3774/pair#token=test-token",
+    );
+    expect(resolveAdvertisedEndpointPairingUrl(selected!, "test-token", "tcAddress")).toBe(
+      "http://100.84.12.7:3774/pair#token=test-token&tailcat=tcAddress",
     );
     expect(selected?.compatibility.hostedHttpsApp).toBe("mixed-content-blocked");
   }
@@ -331,4 +335,16 @@ describe("networkAccessWithoutEndpointDescription", () => {
       networkAccessWithoutEndpointDescription({ endpointUrl: "http://192.168.1.20:3773" }),
     ).toBe("Reachable at http://192.168.1.20:3773");
   });
+});
+
+it.each([
+  { enabled: false, status: { state: "running", address: "tcA" }, expected: null },
+  { enabled: true, status: undefined, expected: "Starting tailcat…" },
+  { enabled: true, status: { state: "not-installed" }, expected: /brew install tailcat/ },
+  { enabled: true, status: { state: "failed" }, expected: /Retrying/ },
+  { enabled: true, status: { state: "running", address: "tcA" }, expected: /pairing links/ },
+] as const)("describes tailcat as $expected", ({ enabled, status, expected }) => {
+  const described = describeTailcatStatus(enabled, status);
+  if (expected === null || typeof expected === "string") expect(described).toBe(expected);
+  else expect(described).toMatch(expected);
 });

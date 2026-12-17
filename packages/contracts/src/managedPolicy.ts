@@ -78,6 +78,11 @@ export const ManagedPolicyLimits = Schema.Struct({
   /** Retired with T3 Connect. Accepted so existing policy files still load; restricts nothing. */
   connect: Schema.optionalKey(Schema.Boolean),
   tailscaleServe: Schema.optionalKey(Schema.Boolean),
+  /**
+   * Reaching the server from any network through tailcat. Omitted follows `tailscaleServe`, so a
+   * policy that already keeps the machine off Tailscale Serve keeps it off tailcat too.
+   */
+  tailcat: Schema.optionalKey(Schema.Boolean),
   webhookTasks: Schema.optionalKey(Schema.Boolean),
   /** Can only turn product analytics off, never force it on. */
   telemetry: Schema.optionalKey(Schema.Boolean),
@@ -92,6 +97,7 @@ export const ManagedPolicySummaryLimits = Schema.Struct({
   maxRuntimeMode: Schema.optionalKey(RuntimeMode),
   clients: Schema.optionalKey(Schema.NonEmptyArray(ManagedPolicyClient)),
   tailscaleServe: Schema.optionalKey(Schema.Boolean),
+  tailcat: Schema.optionalKey(Schema.Boolean),
   webhookTasks: Schema.optionalKey(Schema.Boolean),
   telemetry: Schema.optionalKey(Schema.Boolean),
   browserCookieImport: Schema.optionalKey(Schema.Boolean),
@@ -207,6 +213,7 @@ export function clampManagedRuntimeMode(
 const CAPABILITY_LABELS = {
   remoteClients: "connecting from other devices",
   tailscaleServe: "Tailscale Serve",
+  tailcat: "tailcat",
   webhookTasks: "webhook tasks",
   browserCookieImport: "importing browser cookies",
 } as const;

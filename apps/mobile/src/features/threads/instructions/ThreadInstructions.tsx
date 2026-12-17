@@ -23,12 +23,15 @@ import { useThreadShell } from "../../../state/entities";
 import { useEnvironmentQuery, type EnvironmentQueryView } from "../../../state/query";
 import { useEnvironmentScope } from "../../../state/session";
 import {
+  threadRecordAdd,
   threadRecordRead,
   threadRecordRetire,
   threadRecordRevise,
 } from "../../../state/thread-record";
 import { useAtomCommand } from "../../../state/use-atom-command";
 import { AwaitingDecisionCard, SettledDecisionRow } from "../decisions/DecisionCard";
+import { AddOverrideCard } from "./AddOverrideCard";
+import { OverrideActivityHistory } from "./OverrideReceipts";
 
 const COMMAND_OPTIONS = { reportFailure: false } as const;
 
@@ -48,6 +51,8 @@ export function ThreadInstructions(props: { readonly threadRef: ScopedThreadRef 
   const { environmentId, threadId } = props.threadRef;
   const canRead = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
   const [showHistory, setShowHistory] = useState(false);
+  const [adding, setAdding] = useState(false);
+  const canAdd = useAtomValue(threadRecordAdd.permissionAtom(environmentId));
   const overview = useEnvironmentQuery(
     canRead ? decisionsOverview({ environmentId, input: { threadId } }) : null,
   );
@@ -201,6 +206,30 @@ export function ThreadInstructions(props: { readonly threadRef: ScopedThreadRef 
         </Text>
       ) : null}
       <Section title="Overrides">
+        {overview.data === null ? null : (
+          <View className="items-start pb-1">
+            <Button
+              label="Add override"
+              size="compact"
+              accessibilityHint={
+                canAdd
+                  ? "Make a temporary exception with a scope and an end date."
+                  : "This connection can only read overrides."
+              }
+              disabled={!canAdd || adding}
+              onPress={() => setAdding(true)}
+            />
+          </View>
+        )}
+        {adding && overview.data !== null ? (
+          <AddOverrideCard
+            threadRef={props.threadRef}
+            scopes={overview.data.scopes}
+            onAdded={refreshRecord}
+            onReachChanged={overview.refresh}
+            onClose={() => setAdding(false)}
+          />
+        ) : null}
         {overrides.decisions.map(decisionRow)}
         {overrides.entries.map(entryRow)}
         {loading ? (
@@ -270,10 +299,13 @@ export function ThreadInstructions(props: { readonly threadRef: ScopedThreadRef 
           label={showHistory ? "Hide history" : "Show history"}
           size="compact"
           tone="text"
-          accessibilityHint="Lists overrides and guidance that were replaced, withdrawn, discarded or expired"
+          accessibilityHint="Lists agents' override changes, and overrides and guidance that were replaced, withdrawn, discarded or expired"
           onPress={() => setShowHistory(!showHistory)}
         />
       </View>
+      {showHistory ? (
+        <OverrideActivityHistory threadRef={props.threadRef} onChanged={refreshRecord} />
+      ) : null}
       {showHistory ? (
         <InstructionHistory
           threadRef={props.threadRef}
@@ -399,6 +431,7 @@ function RecordEntryRow(props: {
   ].join(" · ");
   const onChanged = props.inheritedFrom === undefined ? props.onChanged : undefined;
   const override = isOverride(entry);
+  const kindLabel = override ? "Override" : RECORD_KIND_LABEL[entry.kind];
   const verb = override ? "End now" : "Withdraw";
   const withdraw = () => {
     if (busy || onChanged === undefined) return;
@@ -428,7 +461,7 @@ function RecordEntryRow(props: {
     <View className="mb-3 flex-row items-center gap-2 rounded-2xl border border-border bg-card-alt px-3.5 py-2.5">
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel={`${RECORD_KIND_LABEL[entry.kind]}: ${entry.label}. ${entry.text}. ${status}`}
+        accessibilityLabel={`${kindLabel}: ${entry.label}. ${entry.text}. ${status}`}
         accessibilityHint={expanded ? "Shows one line" : "Shows the whole text"}
         accessibilityState={{ expanded }}
         onPress={() => setExpanded(!expanded)}
@@ -445,7 +478,7 @@ function RecordEntryRow(props: {
           numberOfLines={expanded ? undefined : 1}
           className="font-sans text-xs text-foreground-muted"
         >
-          {`${RECORD_KIND_LABEL[entry.kind]} · ${status}`}
+          {`${kindLabel} · ${status}`}
         </Text>
       </Pressable>
       {entry.state === "active" && onChanged !== undefined && canRetire ? (

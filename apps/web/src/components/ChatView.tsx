@@ -409,6 +409,7 @@ import {
 } from "./chat/ComposerRuntimeModeChange";
 import { useThreadWaiting } from "./waiting/useThreadWaiting";
 import { ComposerLocalControls } from "./chat/ComposerLocalControls";
+import { ComposerOverrideReceipts } from "./threadRecord/OverrideReceipts";
 import { waitingRefreshKey } from "./waiting/waitingStrip.logic";
 import { questionDismissalEntries } from "./questions/questionDismissals.logic";
 import { questionSurfaceIdsToClose } from "@weave/client-runtime/state/question-surfaces";
@@ -4236,6 +4237,9 @@ export default function ChatView(props: ChatViewProps) {
                   }
                 >
                   <ChildThreadApprovals threadRef={activeThreadRef} titles={childApprovalTitles} />
+                  {composerMounted && threadWaiting !== null && !composerRequestOpen ? (
+                    <ComposerOverrideReceipts threadRef={threadWaiting.threadRef} />
+                  ) : null}
                   {composerMounted && isServerThread && activeThreadRef ? (
                     <ComposerLocalControls
                       threadRef={activeThreadRef}

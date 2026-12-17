@@ -241,6 +241,7 @@ import {
   canForkFromBusySource,
 } from "./ThreadForkService.ts";
 import { planThreadDeletion } from "./ThreadDeletion.ts";
+import { isOverrideSteer } from "./overrideSteer.ts";
 import { threadHasUnfinishedWork, threadUnchangedSince } from "./threadWork.ts";
 import type * as ProviderAdapter from "@weave/provider-core/server/ProviderAdapter";
 import * as ServerSettings from "../serverSettings.ts";
@@ -8190,12 +8191,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }),
     );
 
+    if (steeringPolicy !== "active_steering" && isOverrideSteer(input.origin)) {
+      return yield* new OrchestratorAdvisorySkippedError({
+        threadId: input.command.threadId,
+        reason: "unsupported",
+      });
+    }
     if (steeringPolicy === "active_steering") {
       const instanceChanged =
         input.projection.thread.providerInstanceId !== input.modelSelection.instanceId;
       // Only a user's steer carries the picker's selection; the adapter applies it to the live turn.
       const steerCarriesSelection =
-        input.delegatedCompletion === undefined && input.notification === undefined;
+        input.delegatedCompletion === undefined &&
+        input.notification === undefined &&
+        !isOverrideSteer(input.origin);
       if (
         steerCarriesSelection &&
         (instanceChanged ||
@@ -9286,6 +9295,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     ) {
       dispatchMode = { type: "start_immediately" };
     }
+    if (isOverrideSteer(command.origin) && dispatchMode.type !== "steer_active") {
+      return yield* new OrchestratorAdvisorySkippedError({
+        threadId: command.threadId,
+        reason: dispatchMode.type === "restart_active" ? "unsupported" : "idle",
+      });
+    }
     const freshContext = command.freshContext === true;
     let queuedRunStop:
       | {
@@ -9712,7 +9727,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         effects,
         projection,
         modelSelection:
-          delegatedCompletion === undefined && notification === undefined
+          delegatedCompletion === undefined &&
+          notification === undefined &&
+          !isOverrideSteer(command.origin)
             ? modelSelection
             : (projection.runs.find((run) => run.id === dispatchMode.targetRunId)?.modelSelection ??
               modelSelection),

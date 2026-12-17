@@ -16,6 +16,7 @@ import {
   BearerConnectionCredential,
   type ConnectionCatalogEntry,
   SshConnectionProfile,
+  TailcatConnectionProfile,
   type ConnectionCredential,
   type ConnectionProfile,
 } from "./catalog.ts";
@@ -24,6 +25,7 @@ import {
   ConnectionTransientError,
   PrimaryConnectionTarget,
   SshConnectionTarget,
+  TailcatConnectionTarget,
   type ConnectionTarget,
 } from "./model.ts";
 import * as ConnectionProfileStore from "./profileStore.ts";
@@ -56,6 +58,7 @@ const makeDependencies = Effect.fn("TestConnectionResolver.makeDependencies")((o
   readonly authorizeBearer?: RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization["Service"]["authorizeBearer"];
   readonly primaryBearerToken?: string;
   readonly prepareSsh?: ClientCapabilities.SshEnvironmentGateway["Service"]["prepare"];
+  readonly forwardTailcat?: ClientCapabilities.TailcatForwarder["Service"]["forward"];
   readonly descriptorProtocolVersion?: number | null | undefined;
 }) => {
   const profiles = new Map(
@@ -142,6 +145,13 @@ const makeDependencies = Effect.fn("TestConnectionResolver.makeDependencies")((o
     ),
     Layer.succeed(RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization, remote),
     Layer.succeed(ClientCapabilities.SshEnvironmentGateway, ssh),
+    Layer.succeed(
+      ClientCapabilities.TailcatForwarder,
+      ClientCapabilities.TailcatForwarder.of({
+        available: true,
+        forward: options?.forwardTailcat ?? (() => Effect.die("unused")),
+      }),
+    ),
   );
 
   return Effect.succeed(ConnectionResolver.layer.pipe(Layer.provide(layerDependencies)));
@@ -238,6 +248,66 @@ describe("ConnectionResolver", () => {
       expect(first.httpAuthorization).toMatchObject({ token: "paired-token" });
       expect(second.httpAuthorization).toMatchObject({ token: "paired-token" });
     }),
+  );
+
+  it.effect(
+    "authorizes a tailcat route over its forward with the borrowed token, and closes the forward",
+    () =>
+      Effect.gen(function* () {
+        const events: string[] = [];
+        const connectionId = "learned:environment-1:tailcat@bearer-1";
+        const target = new TailcatConnectionTarget({
+          environmentId: ENVIRONMENT_ID,
+          label: "Tailcat",
+          connectionId,
+        });
+        const profile = new TailcatConnectionProfile({
+          connectionId,
+          environmentId: ENVIRONMENT_ID,
+          label: "Tailcat",
+          address: "tcSecretAddress",
+          learned: true,
+        });
+        const layerBroker = yield* makeDependencies({
+          credentials: [["bearer-1", new BearerConnectionCredential({ token: "lan-token" })]],
+          forwardTailcat: (address) =>
+            Effect.acquireRelease(
+              Effect.sync(() => {
+                events.push(`forward ${address}`);
+                return { httpBaseUrl: "http://127.0.0.1:54321/" };
+              }),
+              () => Effect.sync(() => void events.push("closed")),
+            ),
+          authorizeBearer: (input) =>
+            Effect.sync(() => {
+              events.push(`authorize ${input.httpBaseUrl} ${input.wsBaseUrl} ${input.bearerToken}`);
+              return {
+                environmentId: input.expectedEnvironmentId,
+                label: "Tailcat",
+                httpBaseUrl: input.httpBaseUrl,
+                socketUrl: "ws://127.0.0.1:54321/ws",
+                httpAuthorization: { _tag: "Bearer" as const, token: input.bearerToken },
+              };
+            }),
+        });
+        const broker = yield* ConnectionResolver.ConnectionResolver.pipe(
+          Effect.provide(layerBroker),
+        );
+
+        const prepared = yield* Effect.scoped(
+          broker
+            .prepare(catalogEntry(target, Option.some(profile)))
+            .pipe(Effect.tap(() => Effect.sync(() => void events.push("connected")))),
+        );
+
+        expect(prepared.httpBaseUrl).toBe("http://127.0.0.1:54321/");
+        expect(events).toEqual([
+          "forward tcSecretAddress",
+          "authorize http://127.0.0.1:54321/ ws://127.0.0.1:54321/ lan-token",
+          "connected",
+          "closed",
+        ]);
+      }),
   );
 
   it.effect.each(["unchanged", "changed", "revocation-failed"] as const)(

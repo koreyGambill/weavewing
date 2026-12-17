@@ -115,6 +115,9 @@ const AppliedEnvironmentDefaultsRecord = Schema.Record(
 );
 const isAppliedEnvironmentDefaultsRecord = Schema.is(AppliedEnvironmentDefaultsRecord);
 const isEnvironmentAccents = Schema.is(Schema.Record(Schema.String, Schema.String));
+const isOverrideReceiptsSeenThrough = Schema.is(
+  Schema.Record(Schema.String, Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
+);
 
 export interface Preferences {
   readonly navigationTabOrder?: readonly string[];
@@ -176,6 +179,11 @@ export interface Preferences {
   readonly threadListFilters?: ThreadListFilters;
   readonly pullRequestListFilters?: PullRequestListPreferences;
   readonly workspaceSelections?: WorkspaceSelections;
+  /**
+   * Per thread, keyed by environment and thread, the newest agent override change the user
+   * dismissed above its composer. History in the thread's Overrides keeps every change.
+   */
+  readonly overrideReceiptsSeenThrough?: Readonly<Record<string, number>>;
 }
 
 export class MobilePreferencesLoadError extends Schema.TaggedError<MobilePreferencesLoadError>()(
@@ -269,6 +277,7 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     threadListFilters?: ThreadListFilters;
     pullRequestListFilters?: PullRequestListPreferences;
     workspaceSelections?: WorkspaceSelections;
+    overrideReceiptsSeenThrough?: Readonly<Record<string, number>>;
   } = {};
 
   if (Array.isArray(parsed.hiddenNavigationTabs)) {
@@ -467,6 +476,9 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   }
   if (isWorkspaceSelections(parsed.workspaceSelections)) {
     preferences.workspaceSelections = parsed.workspaceSelections;
+  }
+  if (isOverrideReceiptsSeenThrough(parsed.overrideReceiptsSeenThrough)) {
+    preferences.overrideReceiptsSeenThrough = parsed.overrideReceiptsSeenThrough;
   }
   return preferences;
 }

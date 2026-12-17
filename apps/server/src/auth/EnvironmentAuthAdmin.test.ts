@@ -77,13 +77,15 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
         const environmentAuth = yield* EnvironmentAuth.EnvironmentAuth;
         const phone = yield* sessions.issue({ subject: "one-time-token" });
         const bot = yield* sessions.issue({ subject: "cli-issued-session" });
-        const startup = (ipAddress: string) =>
+        const startup = (ipAddress?: string) =>
           sessions.issue({
             subject: EnvironmentAuth.INTERNAL_ADMINISTRATIVE_BOOTSTRAP_SUBJECT,
-            client: { deviceType: "unknown", ipAddress },
+            client: { deviceType: "unknown", ...(ipAddress === undefined ? {} : { ipAddress }) },
           });
         const startupPhone = yield* startup("192.168.1.20");
         const startupBrowser = yield* startup("127.0.0.1");
+        // A tailcat peer records no address.
+        const startupTailcat = yield* startup();
         yield* environmentAuth.createPairingLink({ subject: "one-time-token" });
         yield* environmentAuth.issuePairingCredential({ access: "auto" });
 
@@ -96,6 +98,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
         const remaining = (yield* sessions.listActive()).map((session) => session.sessionId);
         assert.notInclude(remaining, phone.sessionId);
         assert.notInclude(remaining, startupPhone.sessionId);
+        assert.notInclude(remaining, startupTailcat.sessionId);
         assert.include(remaining, startupBrowser.sessionId);
         assert.include(remaining, bot.sessionId);
         assert.lengthOf(yield* pairingLinks.listActive(), 0);

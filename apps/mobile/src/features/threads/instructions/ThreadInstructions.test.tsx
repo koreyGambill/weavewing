@@ -25,8 +25,16 @@ const harness = vi.hoisted(() => ({
 }));
 
 vi.mock("react-native", () => ({
-  Pressable: ({ children, onPress }: { children: ReactNode; onPress: () => void }) => (
-    <button type="button" onClick={onPress}>
+  Pressable: ({
+    children,
+    onPress,
+    accessibilityLabel,
+  }: {
+    children: ReactNode;
+    onPress: () => void;
+    accessibilityLabel?: string;
+  }) => (
+    <button type="button" aria-label={accessibilityLabel} onClick={onPress}>
       {children}
     </button>
   ),
@@ -64,6 +72,7 @@ vi.mock("../../../state/decisions", () => ({
   decisionsOverview: () => "overview",
 }));
 vi.mock("../../../state/thread-record", () => ({
+  threadRecordAdd: { permissionAtom: () => null, name: "add" },
   threadRecordRead: ({ input }: { input: { view: string; after?: number } }) =>
     `history:${input.view}${!input.after ? "" : ":" + input.after}`,
   threadRecordRevise: { permissionAtom: () => null, name: "revise" },
@@ -108,6 +117,17 @@ vi.mock("../decisions/DecisionCard", () => ({
       {props.inheritedFrom === undefined ? "" : ` from ${props.inheritedFrom}`}
     </p>
   ),
+}));
+
+vi.mock("./AddOverrideCard", () => ({
+  AddOverrideCard: ({ onClose }: { onClose: () => void }) => (
+    <button type="button" onClick={onClose}>
+      Close add form
+    </button>
+  ),
+}));
+vi.mock("./OverrideReceipts", () => ({
+  OverrideActivityHistory: () => <p>Agent override changes</p>,
 }));
 
 import { ThreadInstructions } from "./ThreadInstructions";
@@ -262,6 +282,8 @@ it("lists dated guidance under Overrides with End now, above undated Permanent g
     expect(text.indexOf("Overrides")).toBeLessThan(text.indexOf("Row D-9 confirmed"));
     expect(text.indexOf("Row D-9 confirmed")).toBeLessThan(permanentAt);
     expect(text.indexOf("Entry 6 Text 6")).toBeLessThan(permanentAt);
+    expect(container.querySelector('button[aria-label^="Override: Entry 6."]')).not.toBeNull();
+    expect(text).toContain("Override · ");
     expect(permanentAt).toBeLessThan(text.indexOf("Row D-2 confirmed"));
     expect(permanentAt).toBeLessThan(text.indexOf("Entry 5 Text 5"));
     expect(text).not.toContain("No overrides apply");
@@ -446,4 +468,16 @@ describe("live updates", () => {
       await unmount();
     }
   });
+});
+
+it("opens the Add override form from Overrides and closes it again", async () => {
+  harness.overview = overviewWith([], {});
+  harness.decisions = { decisions: [] };
+  const { container, unmount } = await render();
+  await act(async () => button(container, "Add override")!.click());
+  expect(button(container, "Add override")!.disabled).toBe(true);
+  await act(async () => button(container, "Close add form")!.click());
+  expect(button(container, "Close add form")).toBeUndefined();
+  expect(button(container, "Add override")!.disabled).toBe(false);
+  await unmount();
 });

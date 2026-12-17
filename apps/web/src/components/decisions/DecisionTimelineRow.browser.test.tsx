@@ -50,7 +50,6 @@ vi.mock(import("./decisionState"), async () => {
     decisionsCorrect: command("correct") as never,
     decisionsDiscard: command("discard") as never,
     decisionsWithdraw: command("withdraw") as never,
-    decisionsAuthor: command("author") as never,
     decisionsRescope: command("rescope") as never,
   };
 });

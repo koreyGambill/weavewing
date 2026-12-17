@@ -9,7 +9,7 @@ import {
 } from "@weave/shared/hostClassification";
 import * as HostProcess from "@weave/shared/HostProcess";
 import { QrCode } from "@weave/shared/qrCode";
-import { buildPairingAppLink } from "@weave/shared/remote";
+import { buildPairingAppLink, setPairingTokenOnUrl } from "@weave/shared/remote";
 import * as Effect from "effect/Effect";
 import { HttpServer } from "effect/http";
 import * as NetAddress from "effect/net/NetAddress";
@@ -164,12 +164,14 @@ const resolveListeningPort = (address: unknown, fallbackPort: number): number =>
   return fallbackPort;
 };
 
-export const buildPairingUrl = (connectionString: string, token: string): string => {
+export const buildPairingUrl = (
+  connectionString: string,
+  token: string,
+  tailcatAddress?: string,
+): string => {
   const url = new URL(connectionString);
   url.pathname = "/pair";
-  url.searchParams.delete("token");
-  url.hash = new URLSearchParams([["token", token]]).toString();
-  return url.toString();
+  return setPairingTokenOnUrl(url, token, tailcatAddress).toString();
 };
 
 export const renderTerminalQrCode = (value: string, margin = 2): string => {

@@ -76,24 +76,23 @@ export const DecisionToolkit = Toolkit.make(
   Tool.make("decision_record", {
     ...common,
     description:
-      'Record a rare temporary exception the user set in answering one of your questions: a rule suspended or changed for a scope they named until an end they gave. Act on every other answer directly, without this tool, including an "always", a lasting policy or a request to remember a card choice. Pass `questionId`, `text` (one or two sentences of what they meant after any later correction), the user\'s condition word for word in `condition`, and `until`. When they gave no end, ask for one instead of recording; never invent one. The user confirms or corrects the card, so hold the work that depends on it until `decision_list` shows it. It applies to this thread; only the user can widen it. Returns its id (D-1, ...) and state.',
+      'Record an answer to one of your questions in the thread record only when the user explicitly asks you to. Apply a temporary exception an answer sets with override_apply instead, and act on every other answer directly, without this tool, including an "always", a lasting policy or a request to remember a card choice. Pass `questionId`, `text` (one or two sentences of what they meant after any later correction), the user\'s condition word for word in `condition`, and `until` only for an end they gave. The user confirms or corrects the card, so hold the work that depends on it until `decision_list` shows it. It applies to this thread; only the user can widen it. Returns its id (D-1, ...) and state.',
     parameters: Schema.Struct({
       text: Schema.optionalKey(DecisionCreateInput.fields.text).annotate({
-        description: "Your wording of the exception, for the user to confirm.",
+        description: "Your wording of the answer, for the user to confirm.",
       }),
       condition: DecisionCreateInput.fields.condition,
       questionId: DecisionCreateInput.fields.questionId.annotate({
         description: "The question (Q1, ...) whose answer this records.",
       }),
       until: Schema.optionalKey(DecisionDate).annotate({
-        description: "When the exception ends, as the user gave it.",
+        description: "When it ends, as the user gave it.",
       }),
       replaces: Schema.optionalKey(DecisionId),
     }),
     success: Schema.Struct({ id: DecisionId, state: DecisionState }),
   })
     .annotate(Tool.Destructive, false)
-    .annotate(Tool.Meta, { "anthropic/alwaysLoad": true })
     .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients),
   Tool.make("decision_list", {
     ...common,

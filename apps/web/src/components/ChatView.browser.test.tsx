@@ -30,6 +30,7 @@ import { DEFAULT_CLIENT_SETTINGS } from "@weave/contracts/settings";
 import { threadQuestionAnswerRecord } from "@weave/client-runtime/state/thread-questions";
 import { waitingItemDiscussRecord } from "@weave/client-runtime/state/waiting-item-references";
 import { unavailableComposerContextReferences } from "@weave/shared/composerContextReferences";
+import { compileResolvedKeybindingsConfig } from "@weave/shared/keybindings";
 import type * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
@@ -1992,6 +1993,11 @@ it("selecting a side-chat tab focuses that side chat's composer", async () => {
   await expect.element(mainEditor).toHaveTextContent("main draft");
 });
 
+// On macOS the default shortcut toggles the sidebar strip instead of the thread panel.
+const contextShortcut = compileResolvedKeybindingsConfig([
+  { key: "mod+shift+b", command: "threadPanel.toggle" },
+]);
+
 it("shows no card left open in a saved thread's chat, and opens its Context on the first shortcut", async () => {
   await import("~/index.css");
   await using viewport = new AsyncDisposableStack();
@@ -1999,7 +2005,7 @@ it("shows no card left open in a saved thread's chat, and opens its Context on t
   viewport.defer(() => page.viewport(initial.width, initial.height));
   await page.viewport(1560, 860);
   const thread = threadWithHistory("legacy-inline-details", 3);
-  using _environment = installFakeEnvironment([thread]);
+  using _environment = installFakeEnvironment([thread], { keybindings: contextShortcut });
   const threadRef = scopeThreadRef(ENVIRONMENT_ID, thread.id);
   useRightPanelStore.getState().setThreadPanelOpen(threadRef, "inline", true);
   __setClientSettingsForTests({
@@ -2052,7 +2058,7 @@ it("shows agent counts in the row under the composer and agents in Thread Detail
     ...threadWithHistory("workspace-side-chat", 1),
     sideChatOf: thread.id,
   };
-  using _environment = installFakeEnvironment([thread, child]);
+  using _environment = installFakeEnvironment([thread, child], { keybindings: contextShortcut });
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",

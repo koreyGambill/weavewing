@@ -369,3 +369,10 @@ export const LiteralsWithLegacy = <const L extends readonly [string, ...string[]
   );
   return Schema.Union([Current, Legacy]);
 };
+
+/**
+ * A tailcat address: "tc" and the unpadded base64url encoding of the server's key and relay, as
+ * tailcat's encoder writes it. Only these characters can reach `tailcat forward` as an argument.
+ */
+export const TAILCAT_ADDRESS_PATTERN = /^tc[A-Za-z0-9_-]{1,2048}$/;
+export const TailcatAddress = Schema.String.check(Schema.isPattern(TAILCAT_ADDRESS_PATTERN));

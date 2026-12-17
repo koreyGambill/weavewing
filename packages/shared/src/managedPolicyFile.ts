@@ -134,6 +134,7 @@ export const WINDOWS_POLICY_VALUES = {
   // Retired with T3 Connect: still read so machines that set it keep loading their policy.
   Connect: { type: "boolean", path: ["limits", "connect"] },
   TailscaleServe: { type: "boolean", path: ["limits", "tailscaleServe"] },
+  Tailcat: { type: "boolean", path: ["limits", "tailcat"] },
   WebhookTasks: { type: "boolean", path: ["limits", "webhookTasks"] },
   Telemetry: { type: "boolean", path: ["limits", "telemetry"] },
   BrowserCookieImport: { type: "boolean", path: ["limits", "browserCookieImport"] },

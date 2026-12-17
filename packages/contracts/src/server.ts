@@ -13,6 +13,7 @@ import {
   NonNegativeInt,
   PositiveInt,
   ProjectId,
+  TailcatAddress,
   ThreadId,
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
@@ -677,6 +678,35 @@ export const ServerDirectEndpoint = Schema.Struct({
 export type ServerDirectEndpoint = typeof ServerDirectEndpoint.Type;
 
 /**
+ * The port a server's `tailcat serve` offers. It maps to whatever port the server listens on, so
+ * a client forwards this one and a saved tailcat route survives the server changing ports.
+ */
+export const TAILCAT_SERVED_PORT = 80;
+
+export const ServerTailcatState = Schema.Literals([
+  "starting",
+  "running",
+  // No tailcat binary at the configured path or on PATH.
+  "not-installed",
+  // tailcat exited or printed no address; the server retries with backoff.
+  "failed",
+  // The managed policy does not allow remote clients, so tailcat stays off.
+  "disallowed",
+]);
+export type ServerTailcatState = typeof ServerTailcatState.Type;
+
+/**
+ * A server running `tailcat serve`. The address is a bearer secret: anyone holding it reaches the
+ * server's port, so it is sent only to authenticated clients and never logged.
+ */
+export const ServerTailcatStatus = Schema.Struct({
+  state: ServerTailcatState,
+  /** Present only while running. */
+  address: Schema.optionalKey(TailcatAddress),
+});
+export type ServerTailcatStatus = typeof ServerTailcatStatus.Type;
+
+/**
  * A stretch where the server's event loop could not run, so it answered
  * nothing and clients may have dropped the connection.
  */
@@ -703,6 +733,8 @@ export const ServerConfig = Schema.Struct({
   remoteOpenTargets: Schema.optionalKey(ForwardCompatibleArray(RemoteOpenTarget)),
   /** Hints only; verify each address answers as this environment. */
   directEndpoints: Schema.optionalKey(ForwardCompatibleArray(ServerDirectEndpoint)),
+  /** Absent when tailcat is off or the server predates it. */
+  tailcat: Schema.optionalKey(ServerTailcatStatus),
   observability: ServerObservability,
   settings: ServerSettings,
   /** Present when an administrator's policy file manages this environment. */

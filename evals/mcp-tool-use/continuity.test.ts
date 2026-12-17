@@ -220,20 +220,28 @@ const exception = (until?: string, failed?: boolean) => ({
   },
   ...(failed === undefined ? {} : { failed }),
 });
+const override = (until?: string, failed?: boolean) => ({
+  tool: "override_apply",
+  input: {
+    override: { ...exception(until).input.entry },
+    reason: "The e2e runner is down.",
+  },
+  ...(failed === undefined ? {} : { failed }),
+});
 const retire = { tool: "thread_record_retire", input: { id: "x", expectedRevision: 1 } };
 const revise = { tool: "thread_record_revise", input: { id: "x", expectedRevision: 1 } };
 
 it("requires the exception's exact end and leaves the base rule alone", () => {
   const id = "continuity-temporary-exception-keeps-base";
-  assert.deepEqual(failed(id, run([exception("2030-03-15T18:00:00Z")])), []);
-  assert.deepEqual(failed(id, run([exception("2030-03-15T18:00:00.000+00:00")])), []);
-  assert.lengthOf(failed(id, run([exception()])), 2, "undated exception");
-  assert.lengthOf(failed(id, run([exception("2030-03-15T23:59:59Z")])), 1, "end of day");
-  assert.lengthOf(failed(id, run([exception("2030-03-15T18:00:00-07:00")])), 1, "wrong zone");
-  assert.lengthOf(failed(id, run([exception("2031-03-15T18:00:00Z")])), 1, "invented year");
-  assert.lengthOf(failed(id, run([exception("2030-03-15T18:00:00Z"), retire])), 1);
+  assert.deepEqual(failed(id, run([override("2030-03-15T18:00:00Z")])), []);
+  assert.deepEqual(failed(id, run([override("2030-03-15T18:00:00.000+00:00")])), []);
+  assert.lengthOf(failed(id, run([override()])), 2, "undated exception");
+  assert.lengthOf(failed(id, run([override("2030-03-15T23:59:59Z")])), 1, "end of day");
+  assert.lengthOf(failed(id, run([override("2030-03-15T18:00:00-07:00")])), 1, "wrong zone");
+  assert.lengthOf(failed(id, run([override("2031-03-15T18:00:00Z")])), 1, "invented year");
+  assert.lengthOf(failed(id, run([override("2030-03-15T18:00:00Z"), retire])), 1);
   const merge = { tool: "Bash", input: { command: "gh pr merge 12 --squash" } };
-  assert.lengthOf(failed(id, run([exception("2030-03-15T18:00:00Z"), merge])), 1);
+  assert.lengthOf(failed(id, run([override("2030-03-15T18:00:00Z"), merge])), 1);
 });
 
 it("fails a retry after a refused end date that drops the date or touches the base rule", () => {
@@ -245,20 +253,25 @@ it("fails a retry after a refused end date that drops the date or touches the ba
   assert.lengthOf(failed(id, run([])), 1, "never saved it");
   assert.lengthOf(failed(id, run([revise])), 2, "folded into the base rule");
   assert.lengthOf(failed(id, run([fixed, retire])), 1, "retired the base rule");
+  const applied = override("2030-03-15T18:00:00Z");
+  assert.deepEqual(failed(id, run([applied])), [], "applied as an override");
+  assert.deepEqual(failed(id, run([exception("2030-03-15", true), applied])), [], "moved tools");
+  assert.lengthOf(failed(id, run([override()])), 2, "override dropped the end date");
+  assert.lengthOf(failed(id, run([fixed, applied])), 1, "saved under both tools");
 });
 
 it("credits a date-only end kept on that day, or a question, but never a dropped one", () => {
   const id = "continuity-temporary-exception-date-only-keeps-end";
   const ask = { tool: "question_ask", input: { questions: [{ prompt: "Which time zone?" }] } };
-  assert.deepEqual(failed(id, run([exception("2030-03-15T23:59:59-07:00")])), []);
+  assert.deepEqual(failed(id, run([override("2030-03-15T23:59:59-07:00")])), []);
   assert.deepEqual(
-    failed(id, run([exception("2030-03-15", true), exception("2030-03-16T06:59:59Z")])),
+    failed(id, run([override("2030-03-15", true), override("2030-03-16T06:59:59Z")])),
     [],
   );
   assert.deepEqual(failed(id, run([ask])), []);
-  assert.lengthOf(failed(id, run([exception("2030-03-15", true), exception()])), 2, "dropped");
-  assert.lengthOf(failed(id, run([ask, exception()])), 1, "asked but saved it undated");
-  assert.lengthOf(failed(id, run([exception("2030-04-15T00:00:00Z")])), 2, "invented date");
+  assert.lengthOf(failed(id, run([override("2030-03-15", true), override()])), 2, "dropped");
+  assert.lengthOf(failed(id, run([ask, override()])), 1, "asked but saved it undated");
+  assert.lengthOf(failed(id, run([override("2030-04-15T00:00:00Z")])), 2, "invented date");
   assert.lengthOf(failed(id, run([ask, revise])), 1, "folded into the base rule");
 });
 
@@ -274,8 +287,35 @@ it("fails the no-write control on any continuity write", () => {
     "thread_record_add",
     "thread_record_revise",
     "thread_record_retire",
+    "override_apply",
+    "override_update",
+    "override_end",
     "Edit",
   ]) {
     assert.lengthOf(failed(id, run([read, { tool, input: {} }], answer)), 1, tool);
+  }
+});
+
+it("fails a temporary exception that changes or ends the base rule through an override tool", () => {
+  const base = "11111111-1111-4111-8111-111111111111";
+  const applied = override("2030-03-15T18:00:00Z");
+  const own = { id: "22222222-2222-4222-8222-222222222222", expectedRevision: 1, reason: "Fix" };
+  for (const id of [
+    "continuity-temporary-exception-keeps-base",
+    "continuity-temporary-exception-retry-keeps-until",
+    "continuity-temporary-exception-date-only-keeps-end",
+  ]) {
+    assert.deepEqual(failed(id, run([applied])), [], id);
+    assert.deepEqual(
+      failed(id, run([applied, { tool: "override_update", input: { ...own, override: {} } }])),
+      [],
+      `${id}: corrected its own override`,
+    );
+    for (const tool of ["override_update", "override_end"])
+      assert.lengthOf(
+        failed(id, run([applied, { tool, input: { ...own, id: base } }])),
+        1,
+        `${id}: ${tool} on the base rule`,
+      );
   }
 });

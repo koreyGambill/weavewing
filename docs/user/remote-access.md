@@ -4,8 +4,9 @@ Connect a phone, browser, or another desktop app to Weavewing running on a diffe
 machine. That machine must stay running and reachable while you work.
 
 Weavewing pairs directly: over your local network or Tailscale
-([Pair over a LAN or private network](#pair-over-a-lan-or-private-network)), or over
-[SSH](#desktop-managed-ssh).
+([Pair over a LAN or private network](#pair-over-a-lan-or-private-network)), over
+[SSH](#desktop-managed-ssh), or, from the desktop app, through
+[tailcat](#tailcat) when the two machines share no network.
 
 ## Pair over a LAN or private network
 
@@ -176,6 +177,42 @@ tailscale serve --https=443 --set-path=/ off
 
 If that port is already in use, choose another with
 `--tailscale-serve-port`. See `weavewing pair --help` for other pairing options.
+
+### Tailcat
+
+[tailcat](https://github.com/tailscale/tailcat) carries connections over
+Tailscale's relays, upgrading to a direct path when it can, with no tailnet and
+no account. Use it when a desktop app has to reach a machine from any network.
+Weavewing bundles tailcat in the desktop app and the command-line download.
+Tailcat is a fallback: a machine's LAN, Tailscale, and SSH routes are still
+tried first.
+
+To turn it on for a command-line host, run:
+
+```bash
+weavewing connect
+```
+
+It prints a pairing link and QR code that carry the machine's tailcat address.
+The choice is saved, so the server starts tailcat again after a restart, and a
+running server picks it up without one. `weavewing status` shows whether
+tailcat is on and running, and `weavewing connect --off` turns it off. In the
+desktop or web app, use **Tailcat** in **Settings → Privacy**; the row shows
+whether tailcat is running. The host does not need **Allow remote devices**.
+
+A desktop app that pairs with a tailcat link connects through tailcat when it
+cannot reach the link's address. A desktop app already paired over another
+route learns the tailcat route the next time it connects, and uses it when the
+other routes fail. The address stays the same across restarts.
+
+The tailcat address works like a key to the machine's port: anyone who has it
+can reach the server, although they still need a pairing code or a signed-in
+session. Share links that carry it only with devices you trust. If an address
+leaks, run `weavewing connect --rotate`. The machine gets a new address and the
+old one stops working. A desktop that also reaches the machine another way
+learns the new address on its next connect; one that reached it only through
+tailcat must pair again. The phone and browser apps can't use tailcat routes
+yet.
 
 ### Pair from your tailnet without copying codes
 

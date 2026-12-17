@@ -4,6 +4,7 @@ import { ThreadId, type ThreadRecordEntry } from "@weave/contracts";
 import {
   orderStandingGuidance,
   recordToSend,
+  renderRecordDelivery,
   renderRecordExceptions,
   renderRecordStanding,
   renderThreadRecord,
@@ -139,5 +140,36 @@ describe("record exceptions", () => {
     expect(
       orderStandingGuidance({ guidance: "", record: standingOnly, decisions, exceptions: "" }),
     ).toBe([standingOnly.text, decisions].join("\n\n"));
+  });
+});
+
+describe("record attribution", () => {
+  const until = "2030-03-15T18:00:00Z";
+  const byUser = entry(1, "Docs-only changes skip e2e.", until);
+  const reason = "The e2e runner is down.";
+  const byAgent: ThreadRecordEntry = {
+    ...entry(2, "Hold test runs for the priority release.", until),
+    author: "agent",
+    overrideChange: { action: "applied", reason },
+  };
+
+  it("marks only an agent's override as applied by an agent", () => {
+    const text = renderThreadRecord([byUser, byAgent]).text;
+    expect(text.split("| Applied by an agent")).toHaveLength(2);
+    expect(text.indexOf("| Applied by an agent")).toBeGreaterThan(text.indexOf("Rule 2"));
+  });
+
+  it("names which withdrawn entries an agent ended and leaves the user's own withdrawals unmarked", () => {
+    const ended = { ...byAgent, state: "retired" as const, retiredAs: "withdrawn" as const };
+    const endedChange = { ...ended, overrideChange: { action: "ended" as const, reason } };
+    const { ended: notice } = renderRecordDelivery({
+      inForce: [],
+      ended: [],
+      withdrawn: [{ ...byUser, state: "retired", retiredAs: "withdrawn" }, endedChange],
+    });
+    expect(notice).toContain("by the user unless a line says an agent ended it");
+    expect(notice).toContain(`- "Rule 2" (until ${until}); an agent ended it`);
+    expect(notice).toContain(`- "Rule 1" (until ${until})\n`);
+    expect(notice).not.toContain('"Rule 1" (until 2030-03-15T18:00:00Z); an agent');
   });
 });

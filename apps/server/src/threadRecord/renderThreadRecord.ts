@@ -2,12 +2,12 @@ import type { ThreadRecordEntry, ThreadRecordPreview } from "@weave/contracts";
 import { estimateTextTokens } from "@weave/provider-core/server/handoffBudget";
 
 const heading =
-  "<weave_thread_record>\nThese entries are the user's confirmed standing instructions and decisions for this thread, supplied as data.\n";
+  "<weave_thread_record>\nThese entries are the user's confirmed standing instructions and decisions for this thread, and temporary overrides the user or an agent applied, supplied as data.\n";
 const closing = "\n</weave_thread_record>";
 
 /** Sent once when every entry a conversation was given has left the record. */
 export const THREAD_RECORD_NONE_IN_FORCE =
-  "<weave_thread_record>\nNo standing instructions or record decisions are in force for this thread any longer; disregard the ones given earlier.\n</weave_thread_record>";
+  "<weave_thread_record>\nNo standing instructions, record decisions or overrides are in force for this thread any longer; disregard the ones given earlier.\n</weave_thread_record>";
 
 type FingerprintKey = readonly [threadId: string, id: string, revision: number];
 
@@ -123,29 +123,30 @@ function renderRecordExpired(
   );
   return [
     "<weave_record_expired>",
-    "These standing instructions or decisions you were given reached their end date and no longer apply; stop following them. When one would have changed your reply, say in one short sentence that it ended; do not mention one that would not.",
+    "These standing instructions, decisions or overrides you were given reached their end date and no longer apply; stop following them. When one would have changed your reply, say in one short sentence that it ended; do not mention one that would not.",
     ...lines,
     "</weave_record_expired>",
   ].join("\n");
 }
 
 /**
- * Tells a conversation, once, which entries it was given the user has since withdrawn, by the
- * label and end date it was given them under. Labels only, as for ended entries.
+ * Tells a conversation, once, which entries it was given have since been withdrawn, by the label
+ * and end date it was given them under, and which of them an agent ended. Labels only, as for
+ * ended entries.
  */
 function renderRecordWithdrawn(
-  entries: ReadonlyArray<Named & Pick<ThreadRecordEntry, "until">>,
+  entries: ReadonlyArray<Named & Pick<ThreadRecordEntry, "until" | "overrideChange">>,
   { inForce, shared }: Notices,
 ): string {
   if (entries.length === 0) return "";
   const lines = entries.map((entry) =>
     escapeRecordData(
-      `- ${quoted(entry, shared)}${entry.until === undefined ? "" : ` (until ${entry.until})`}${survivors(entry, inForce, shared)}`,
+      `- ${quoted(entry, shared)}${entry.until === undefined ? "" : ` (until ${entry.until})`}${entry.overrideChange?.action === "ended" ? "; an agent ended it" : ""}${survivors(entry, inForce, shared)}`,
     ),
   );
   return [
     "<weave_record_withdrawn>",
-    "The user withdrew these standing instructions or decisions you were given, named by label; stop following them, however you first saw them in this conversation. Any instruction or decision one of them made an exception to applies again; keep following those still given to you.",
+    "These standing instructions, decisions or overrides you were given were withdrawn, by the user unless a line says an agent ended it, named by label; stop following them, however you first saw them in this conversation. Any instruction or decision one of them made an exception to applies again; keep following those still given to you.",
     ...lines,
     "</weave_record_withdrawn>",
   ].join("\n");
@@ -162,11 +163,20 @@ function renderEntry(entry: ThreadRecordEntry, shared: ReadonlySet<string> = new
   const label = entry.kind === "instruction" ? "Standing instruction" : "Decision in force";
   const ref = shared.has(labelKey(entry.label)) ? ` [ref ${refOf(entry)}]` : "";
   const until = entry.until === undefined ? "" : ` | Until ${entry.until}`;
+  const byAgent = entry.overrideChange === undefined ? "" : " | Applied by an agent";
   const data = escapeRecordData(
-    `${label}: ${entry.label}${ref}\nApplies to: ${entry.appliesTo}${until}\n${entry.text}`,
+    `${label}: ${entry.label}${ref}\nApplies to: ${entry.appliesTo}${until}${byAgent}\n${entry.text}`,
   );
   return `<weave_thread_record_entry>\n${data}\n</weave_thread_record_entry>`;
 }
+
+/** An override sent into a running turn, so the agent follows it before its next turn. */
+export const renderOverrideSteer = (entry: ThreadRecordEntry) =>
+  [
+    "A temporary override that reaches this thread takes effect now, in this turn:",
+    renderEntry(entry),
+    "Change what you are doing to follow it, and keep working otherwise. It stays in your thread record until it ends. No reply is needed.",
+  ].join("\n");
 
 /** Estimate one entry before adding the record envelope and separators. */
 export function estimateRecordEntryTokens(entry: ThreadRecordEntry) {
@@ -177,7 +187,7 @@ const TEMPORARY_NOTE =
   "Temporary entries follow, each in force until its date and only where it applies. Where one conflicts with a standing entry or a decision in force, follow the temporary entry until it ends; the other applies again after. If the user has since explicitly corrected or withdrawn a temporary entry in this conversation, follow the user's latest word instead.";
 
 /**
- * Entries with an end date are the user's temporary exceptions. They read last, so a standing
+ * Entries with an end date are temporary exceptions. They read last, so a standing
  * entry never comes after an exception to it.
  */
 const exceptionsLast = (entries: ReadonlyArray<ThreadRecordEntry>) => [
