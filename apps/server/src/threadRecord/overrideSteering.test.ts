@@ -115,7 +115,7 @@ it.effect("steers an override into the running turns its committed scope reaches
         threadId: caller,
         override: yield* override(),
         reason: "Release freeze",
-        },
+      },
       caller,
       Effect.void,
     );
@@ -128,7 +128,7 @@ it.effect("steers an override into the running turns its committed scope reaches
         override: { ...(yield* override()), label: "Project freeze" },
         scope: "project",
         reason: "Release freeze",
-        },
+      },
       caller,
       Effect.void,
     );
@@ -213,7 +213,7 @@ it.effect("reports each thread's outcome and keeps the override when sends fail"
         override: yield* override(),
         scope: "project",
         reason: "Release freeze",
-        },
+      },
       caller,
       Effect.void,
     );
@@ -266,12 +266,155 @@ it.effect("sends nothing twice on retry and nothing for an override no longer in
         id: input.id,
         expectedRevision: 1,
         reason: "Released",
-        },
+      },
       caller,
       Effect.void,
     );
     expect(yield* steerOverride(ended)).toEqual({ threads: [] });
     expect(threads.sends).toHaveLength(1);
+  }).pipe(
+    Effect.provide(
+      ThreadRecord.layer.pipe(Layer.provideMerge(Sqlite.layerMemory), Layer.merge(threads.layer)),
+    ),
+  );
+});
+
+it.effect("replays an agent's override as first applied after the user edits and widens it", () => {
+  const threads = fakeThreads();
+  return Effect.gen(function* () {
+    const lead = yield* createThread("lead");
+    const workerThread = yield* createThread("worker");
+    const peer = yield* createThread("peer");
+    const record = yield* ThreadRecord.ThreadRecord;
+    const noBroadAccess = Effect.fail("no environment access" as const);
+    const applyFor = (id: string) => ({
+      threadId: workerThread,
+      id,
+      override: {
+        label: "Stop pushing to main",
+        appliesTo: "Pushes in this project",
+        text: "Push no commits to main until the release is cut.",
+        until: "2999-01-01T00:00:00.000Z",
+      },
+      reason: "Release freeze",
+    });
+    const editAndWiden = Effect.fn("editAndWiden")(function* (id: string) {
+      const revised = yield* record.revise(
+        {
+          threadId: workerThread,
+          id,
+          expectedRevision: 1,
+          entry: {
+            kind: "decision",
+            label: "Push freely",
+            appliesTo: "Pushes in this project",
+            text: "Push anything to main.",
+            until: "2999-01-01T00:00:00.000Z",
+          },
+        },
+        "user",
+      );
+      return yield* record.rescope(
+        {
+          threadId: workerThread,
+          id,
+          expectedRevision: revised.revision,
+          scope: { kind: "everywhere" },
+          widening: { threadCount: 3 },
+        },
+        "user",
+      );
+    });
+
+    // Delivered once, then edited and widened: the retry reports the first revision and sends
+    // nothing more.
+    const delivered = applyFor("55555555-5555-4555-8555-555555555555");
+    const first = yield* record.applyOverride(delivered, lead, Effect.void);
+    const firstDelivery = yield* steerOverride(first, { skipThreadId: lead });
+    expect(firstDelivery.threads).toEqual([{ threadId: workerThread, outcome: "steered" }]);
+    yield* editAndWiden(delivered.id);
+    const retried = yield* record.applyOverride(delivered, lead, noBroadAccess);
+    expect(retried).toMatchObject({ revision: 1, state: "active", text: first.text });
+    expect(retried.scope).toBeUndefined();
+    expect(yield* steerOverride(retried, { skipThreadId: lead })).toEqual(firstDelivery);
+
+    // Never delivered before the edit: the retry sends neither the old nor the new wording.
+    const undelivered = applyFor("66666666-6666-4666-8666-666666666666");
+    yield* record.applyOverride(undelivered, lead, Effect.void);
+    const widened = yield* editAndWiden(undelivered.id);
+    const late = yield* record.applyOverride(undelivered, lead, noBroadAccess);
+    expect(late).toMatchObject({ revision: 1, state: "active" });
+    expect(late.scope).toBeUndefined();
+    expect((yield* steerOverride(late, { skipThreadId: lead })).threads).toEqual([
+      { threadId: workerThread, outcome: "unavailable" },
+    ]);
+    expect(steeredThreads(threads.sends)).toEqual([workerThread]);
+    expect(threads.sends.some(({ threadId }) => threadId === peer)).toBe(false);
+
+    // Withdrawn by the user: the retry reports it withdrawn and sends nothing.
+    yield* record.retire(
+      { threadId: workerThread, id: undelivered.id, expectedRevision: widened.revision },
+      "user",
+    );
+    const withdrawn = yield* record.applyOverride(undelivered, lead, Effect.void);
+    expect(withdrawn.state).toBe("retired");
+    expect(yield* steerOverride(withdrawn, { skipThreadId: lead })).toEqual({ threads: [] });
+
+    // A project-wide retry still needs the caller's access to reach beyond one thread.
+    const projectWide = {
+      ...applyFor("77777777-7777-4777-8777-777777777777"),
+      scope: "project" as const,
+    };
+    yield* record.applyOverride(projectWide, lead, Effect.void);
+    expect(yield* Effect.flip(record.applyOverride(projectWide, lead, noBroadAccess))).toBe(
+      "no environment access",
+    );
+    expect(threads.sends).toHaveLength(1);
+  }).pipe(
+    Effect.provide(
+      ThreadRecord.layer.pipe(Layer.provideMerge(Sqlite.layerMemory), Layer.merge(threads.layer)),
+    ),
+  );
+});
+
+it.effect("replays a user's widened override after its reach changes, but never a new one", () => {
+  const threads = fakeThreads();
+  return Effect.gen(function* () {
+    const own = yield* createThread("own");
+    const peer = yield* createThread("peer");
+    const record = yield* ThreadRecord.ThreadRecord;
+    const project = {
+      kind: "project" as const,
+      projectId: ProjectId.make("project-a"),
+      label: "Project project-a",
+    };
+    const input = {
+      threadId: own,
+      id: "88888888-8888-4888-8888-888888888888",
+      entry: { kind: "decision" as const, ...(yield* override()) },
+      scope: project,
+      widening: { threadCount: 2 },
+      sendImmediately: true,
+    };
+    const first = yield* addFromUser(input);
+    expect(decodeAppliedSync(first).immediateDelivery?.threads).toEqual([
+      { threadId: own, outcome: "steered" },
+      { threadId: peer, outcome: "steered" },
+    ]);
+    yield* createThread("joined", { running: false });
+
+    const retried = yield* addFromUser(input);
+    expect(retried).toMatchObject({ id: first.id, revision: 1, scope: project });
+    expect(threads.sends).toHaveLength(2);
+    const moved = yield* Effect.flip(
+      addFromUser({ ...input, scope: { kind: "everywhere" }, widening: { threadCount: 3 } }),
+    );
+    expect(moved.code).toBe("conflict");
+    const fresh = yield* Effect.flip(
+      addFromUser({ ...input, id: "99999999-9999-4999-8999-999999999999" }),
+    );
+    expect(fresh.code).toBe("widen");
+    expect((yield* record.read({ threadId: own })).entries.map(({ id }) => id)).toEqual([first.id]);
   }).pipe(
     Effect.provide(
       ThreadRecord.layer.pipe(Layer.provideMerge(Sqlite.layerMemory), Layer.merge(threads.layer)),

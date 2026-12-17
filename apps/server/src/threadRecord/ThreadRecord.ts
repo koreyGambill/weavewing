@@ -628,6 +628,26 @@ const make = Effect.gen(function* () {
     Effect.mapError(storage),
   );
 
+  /**
+   * A retry's answer: the entry as its first call committed it, with that call's scope and
+   * revision, so later edits are never reported or sent as the retry's. A withdrawn or discarded
+   * entry is never shown as still in force or waiting, nor a lapsed one as current.
+   */
+  const replayed = Effect.fn("ThreadRecord.replayed")(function* (
+    original: ThreadRecordEntry,
+    revisions: ReadonlyArray<{ readonly payload_json: string; readonly is_current: number }>,
+  ) {
+    const latest = revisions.find((revision) => revision.is_current === 1);
+    const current =
+      latest === undefined
+        ? original
+        : yield* decode(latest.payload_json).pipe(Effect.mapError(storage));
+    return stateAt(
+      current.state === "retired" ? current : original,
+      DateTime.toEpochMillis(yield* DateTime.now),
+    );
+  });
+
   const overview = Effect.fn("ThreadRecord.overview")(function* (threadId: ThreadId) {
     const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
     const inForce = yield* reaching(threadId, nowMs);
@@ -887,22 +907,10 @@ const make = Effect.gen(function* () {
     add: Effect.fn("ThreadRecord.add")(
       function* ({ threadId, id, entry }, author, placement) {
         yield* requireThread(threadId);
-        let scope: DecisionScope | undefined;
-        if (placement !== undefined && placement.scope.kind !== "thread") {
-          if (author !== "user" || entry.until === undefined)
-            return yield* new ThreadRecordError({ code: "scope" });
-          const thread = yield* readScopeThread(sql, threadId).pipe(Effect.mapError(storage));
-          if (thread === undefined) return yield* new ThreadRecordError({ code: "not_found" });
-          const options = yield* scopeOptionsQuery(sql, thread).pipe(Effect.mapError(storage));
-          const chosen = chooseScope(
-            options,
-            { kind: "thread" },
-            placement.scope,
-            placement.widening,
-          );
-          if (typeof chosen === "string") return yield* new ThreadRecordError({ code: chosen });
-          scope = chosen;
-        }
+        const requested = placement?.scope ?? { kind: "thread" as const };
+        if (requested.kind !== "thread" && (author !== "user" || entry.until === undefined))
+          return yield* new ThreadRecordError({ code: "scope" });
+        // A retry answers with what the first call committed, whatever its scope reaches now.
         if (id !== undefined) {
           const revisions = yield* sql<{ payload_json: string; is_current: number }>`
             SELECT payload_json, is_current FROM thread_record_revisions
@@ -914,23 +922,25 @@ const make = Effect.gen(function* () {
             if (
               original.inheritedFrom === undefined &&
               original.author === author &&
-              sameScope(original.scope ?? { kind: "thread" }, scope ?? { kind: "thread" }) &&
+              sameScope(original.scope ?? { kind: "thread" }, requested) &&
               (sameDraft(draftFields(original), draftFields(entry)) ||
                 (original.state !== "proposed" &&
                   confirmable(entry) &&
                   sameRequest(original, confirmedDraft(entry))))
             ) {
-              // The same answer as the first call, but never a lapsed proposal as still waiting,
-              // nor a withdrawn or discarded entry as still in force or waiting.
-              const latest = revisions.find((revision) => revision.is_current === 1) ?? existing;
-              const current = yield* decode(latest.payload_json).pipe(Effect.mapError(storage));
-              return stateAt(
-                current.state === "retired" ? current : original,
-                DateTime.toEpochMillis(yield* DateTime.now),
-              );
+              return yield* replayed(original, revisions);
             }
             return yield* new ThreadRecordError({ code: "conflict" });
           }
+        }
+        let scope: DecisionScope | undefined;
+        if (requested.kind !== "thread") {
+          const thread = yield* readScopeThread(sql, threadId).pipe(Effect.mapError(storage));
+          if (thread === undefined) return yield* new ThreadRecordError({ code: "not_found" });
+          const options = yield* scopeOptionsQuery(sql, thread).pipe(Effect.mapError(storage));
+          const chosen = chooseScope(options, { kind: "thread" }, requested, placement?.widening);
+          if (typeof chosen === "string") return yield* new ThreadRecordError({ code: chosen });
+          scope = chosen;
         }
         let confirmed: ThreadRecordDraft | undefined;
         if (author === "agent") {
@@ -1073,11 +1083,7 @@ const make = Effect.gen(function* () {
             if (first.overrideChange?.action !== "applied" || !sameOverride(first)) {
               return yield* new ThreadRecordError({ code: "conflict" });
             }
-            const latest = revisions.find((revision) => revision.is_current === 1) ?? revisions[0];
-            return stateAt(
-              yield* decode(latest.payload_json).pipe(Effect.mapError(storage)),
-              nowMs,
-            );
+            return yield* replayed(first, revisions);
           }
         }
         // The same override already in force here is the answer to a retry without its id.

@@ -38,6 +38,7 @@ import * as ProviderReplayHarness from "./ProviderReplayHarness.ts";
 const driver = ProviderDriverKind.make("codex");
 const instanceId = ProviderInstanceId.make("codex");
 const modelSelection = { instanceId, model: "test-model" };
+const otherInstanceId = ProviderInstanceId.make("claudeAgent");
 const projectId = ProjectId.make("project:override-steer");
 const OVERRIDE = "Push no commits to shared branches until the release is cut.";
 
@@ -50,6 +51,7 @@ const harness = Effect.fn("overrideSteerHarness")(function* (name: string) {
   const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
   const started: ProviderAdapter.ProviderAdapterV2TurnInput[] = [];
   const steered: string[] = [];
+  const steers: ProviderAdapter.ProviderAdapterV2SteerInput[] = [];
   const interrupted: string[] = [];
   const capabilities = CodexProviderCapabilitiesV2;
   const adapter: ProviderAdapter.ProviderAdapterV2["Service"] = {
@@ -122,6 +124,7 @@ const harness = Effect.fn("overrideSteerHarness")(function* (name: string) {
           steerTurn: (input) =>
             Effect.sync(() => {
               steered.push(input.message.text);
+              steers.push(input);
             }),
           interruptTurn: (input) =>
             Effect.sync(() => {
@@ -141,7 +144,10 @@ const harness = Effect.fn("overrideSteerHarness")(function* (name: string) {
   );
   const runtime = ProviderReplayHarness.layerWithRegistry(
     { name },
-    ProviderAdapterRegistry.layerSingle(adapter),
+    ProviderAdapterRegistry.layerFromAdapters([
+      adapter,
+      { ...adapter, instanceId: otherInstanceId },
+    ]),
     {
       runEffectWorker: false,
       databaseLayer: database,
@@ -157,7 +163,7 @@ const harness = Effect.fn("overrideSteerHarness")(function* (name: string) {
     ),
     recordLayer,
   );
-  return { cwd, events, started, steered, interrupted, layer };
+  return { cwd, events, started, steered, steers, interrupted, layer };
 });
 
 type Harness = Effect.Success<ReturnType<typeof harness>>;
@@ -207,9 +213,9 @@ const send = Effect.fn("overrideSteer.send")(function* (threadId: ThreadId, text
   yield* orchestrator.dispatch({
     type: "message.dispatch",
     origin: { kind: "user" as const },
-    commandId: CommandId.make(`send:${text}`),
+    commandId: CommandId.make(`send:${threadId}:${text}`),
     threadId,
-    messageId: MessageId.make(`message:${text}`),
+    messageId: MessageId.make(`message:${threadId}:${text}`),
     text,
     attachments: [],
     dispatchMode: { type: "queue_after_active" },
@@ -277,7 +283,7 @@ const assertNextTurnCarriesOverride = Effect.fn("overrideSteer.assertNextTurn")(
   yield* worker.drain();
   assert.lengthOf(started, before + 1);
   const next = started.at(-1)!;
-  assert.equal(next.message.messageId, MessageId.make("message:next"));
+  assert.equal(next.message.messageId, MessageId.make(`message:${threadId}:next`));
   assert.include(next.message.text, OVERRIDE);
 });
 
@@ -415,4 +421,77 @@ it.effect("sends nothing for an override revision that is no longer in force", (
       assert.lengthOf(h.started, 1);
     }).pipe(Effect.provide(h.layer));
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect.each([
+  { name: "model", selection: { instanceId, model: "picked-model" } },
+  { name: "provider", selection: { instanceId: otherInstanceId, model: "picked-model" } },
+])(
+  "steers a lead's override into its worker without carrying the worker's pending $name pick",
+  (pending) =>
+    Effect.gen(function* () {
+      const h = yield* harness(`override-steer-pending-${pending.name}`);
+      yield* Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const record = yield* ThreadRecord.ThreadRecord;
+        const lead = yield* startThread(`lead-${pending.name}`, h.cwd);
+        const workerThread = yield* startThread(`worker-${pending.name}`, h.cwd);
+        if (pending.name === "model") {
+          yield* orchestrator.dispatch({
+            type: "thread.model-selection.set",
+            commandId: CommandId.make(`pick:${pending.name}`),
+            threadId: workerThread,
+            modelSelection: pending.selection,
+          });
+        } else {
+          // The picker refuses a provider change during a turn, so the pending switch is
+          // written to the thread directly.
+          const thread = (yield* orchestrator.getThreadProjection(workerThread)).thread;
+          yield* (yield* EventSink.EventSinkV2).write({
+            events: [
+              {
+                id: EventId.make("event:override-steer-pending-provider"),
+                type: "thread.provider-switched",
+                threadId: workerThread,
+                providerInstanceId: otherInstanceId,
+                occurredAt: yield* DateTime.now,
+                payload: {
+                  ...thread,
+                  providerInstanceId: otherInstanceId,
+                  modelSelection: pending.selection,
+                },
+              },
+            ],
+          });
+        }
+        yield* worker.drain();
+        const until = DateTime.formatIso(DateTime.add(yield* DateTime.now, { days: 1 }));
+        const entry = yield* record.applyOverride(
+          {
+            threadId: workerThread,
+            override: { label: "Release freeze", text: OVERRIDE, appliesTo: "Pushes", until },
+            scope: "project",
+            reason: "Someone lost commits.",
+          },
+          lead,
+          Effect.void,
+        );
+
+        const delivery = yield* steerOverride(entry, { skipThreadId: lead });
+        yield* worker.drain();
+
+        assert.deepEqual(delivery.threads, [{ threadId: workerThread, outcome: "steered" }]);
+        assert.deepEqual(
+          h.steers.map((steer) => steer.threadId),
+          [workerThread],
+        );
+        assert.isUndefined(h.steers[0]!.modelSelection);
+        assert.include(h.steered[0], OVERRIDE);
+        assert.lengthOf(h.started, 2);
+        assert.deepEqual(h.interrupted, []);
+        const projection = yield* orchestrator.getThreadProjection(workerThread);
+        assert.deepEqual(projection.thread.modelSelection, pending.selection);
+      }).pipe(Effect.provide(h.layer));
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
