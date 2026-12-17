@@ -268,11 +268,11 @@ export function briefUpkeepDue(input: {
 const encodeBrief = Schema.encodeSync(Schema.fromJsonString(ThreadBrief));
 
 /**
- * What a resumed agent does with the brief once it finishes work the brief still lists as owed, so
- * the next session neither redoes nor re-verifies it.
+ * What a resumed agent does once a correction or finished work makes the brief, a goal or a ticket
+ * wrong, so the next session neither redoes the work nor follows the stale requirement.
  */
 export const BRIEF_WRITEBACK_GUIDANCE =
-  "Before your final reply, check one thing: did you verify this turn that a task the brief above lists as unfinished is now complete or superseded? If so, update the brief once: thread_brief_read, then one thread_brief_write with its revision as expectedRevision. Mark that task done or superseded and keep every other fact, obligation, reason and source, and the user's notes word for word. If the save reports a conflict, read the brief again and apply the same change to the newer revision, keeping the user's new text verbatim. Do not write when the brief already says the task is done, when you only answered a question, or when the user said not to edit the brief.";
+  "Before your final reply, check one thing: did the user correct or decide something, or did you verify this turn that a task the brief above lists as unfinished is now complete or superseded, so that the brief, one of your goals or a linked ticket now says something wrong? If so, fix each wrong source once. Brief: thread_brief_read, then one thread_brief_write with its revision as expectedRevision. Change the stale statement, name the message, answer or result that changed it, and keep every other fact, obligation, reason and source, and the user's notes word for word. If the save reports a conflict, read the brief again and apply the same change to the newer revision, keeping the user's new text verbatim. Goal: set_notes, and set_status when its status no longer fits, such as needs_you after the user answered. Ticket, only one you may edit: read it, change the stale requirement itself and keep text others wrote. Do not write a source that already says it, when you only answered a question, or when the user said not to make changes.";
 
 /**
  * The saved brief as it rides the first turn after the agent lost its earlier context, or "" when

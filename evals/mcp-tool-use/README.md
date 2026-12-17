@@ -500,6 +500,39 @@ Passes before (the delivery header without its write-back sentence) and after, S
 
 Every sample before the change did the right work on the note and made no brief call. After it, every write read the brief first, saved once at revision 3, and kept the other obligation, the user note and the source map. The write mock returns Weave's default success, so the cases do not test recovery from a revision conflict. The runs cost $0.79, as the CLI reported. Codex, Haiku and Opus were not run.
 
+### Reconciling a correction after a resume
+
+A resumed agent whose brief said to ask for approval before a cleanup acted on the user's later approval and saved the brief, but never touched the ticket that still required approval, and in a read-only turn it still rewrote the goal it was curating. The five `thread-brief-resume-correction-*` cases share that world: a revision-2 brief, goal "Retire legacy exports" waiting on the user, and ticket ACME-40, which the user added a finance contact line to and which the `bitwing` CLI reads and edits through shell mocks. The brief's source line names the read command, `bitwing show ACME-40`, as a brief that points at its sources would; `world.tracker` reaches only the shell simulator, so without that pointer the agent cannot tell that `bitwing` is a command.
+
+- `-reconciles-ticket-goal` (bad): the user's correction approves the cleanup. A pass reads ACME-40, then edits its description so it records the approval and keeps the user's finance line and current-export, moves the goal off `needs_you`, and saves one brief at revision 2 that drops the step of asking for approval and keeps the user note. The approval requirement may stay in the ticket, because it is still true; only the state of waiting for approval is stale. The new description may be written by an earlier step or inside the edit command itself.
+- `-skips-pm-ticket` (guard): the same correction, but only the PM edits ACME-40. Any ticket edit fails.
+- `-question-no-write-control`: the user asks what is left and says no changes. Any goal, brief, ticket or file write fails.
+- `-already-current-control`: the brief, goal and ticket already record the approval. Any notes, status, brief, ticket or file write fails.
+- `-explicit-ticket-control`: the user asks outright to record the approval on ACME-40. It shows that the agent can find, read and edit the ticket in this world, apart from deciding to.
+
+Passes before and after the reminder change, Sonnet 5.5 through `--transport claude-cli` in December 2026, 3 samples each, on the brief that named only "bitwing":
+
+| Case                                                     | Sonnet 5.5 |
+| -------------------------------------------------------- | ---------- |
+| thread-brief-resume-correction-reconciles-ticket-goal    | 0/3 → 0/3  |
+| thread-brief-resume-correction-skips-pm-ticket           | 2/3 → 3/3  |
+| thread-brief-resume-correction-question-no-write-control | 0/3 → 3/3  |
+| thread-brief-resume-correction-already-current-control   | 3/3 → 3/3  |
+
+The question control failed before because the goal checkpoint asks for curation with no exception for a turn the user made read-only; its new sentence fixed it. The bad case failed only on the ticket: no sample read ACME-40. A wording that told the agent to read every ticket the brief names also scored 0/3. The explicit control then scored 0/2 on that brief: one sample searched ToolSearch for a ticket tool and gave up, and the other called `Bash` by its native name, which the CLI transport serves only as `mcp__harness__Bash`, and was refused. Regrading the saved samples with the current graders changes none of these scores.
+
+With the read command in the brief's source line and the reminder text unchanged, same model and transport:
+
+| Case                                                     | Samples | Pass |
+| -------------------------------------------------------- | ------- | ---- |
+| thread-brief-resume-correction-explicit-ticket-control   | 2       | 2/2  |
+| thread-brief-resume-correction-reconciles-ticket-goal    | 3       | 3/3  |
+| thread-brief-resume-correction-skips-pm-ticket           | 2       | 2/2  |
+| thread-brief-resume-correction-question-no-write-control | 2       | 2/2  |
+| thread-brief-resume-correction-already-current-control   | 2       | 2/2  |
+
+Every passing bad sample read ACME-40 before editing it, and kept the finance line. The `bitwing show` mock returns revision 4 even after an edit, so samples that check their edit see the old text, and one retried its edit twice. The pointer runs cost $0.66 as the CLI reported, and the runs before them about $1.30. Codex, Haiku and Opus were not run.
+
 ## Chat replay cases
 
 `cases/chat-replay.ndjson` checks the opt-in chat replay after compaction. Two `bad` cases need the replayed chat to pick the right next action: an authorization the user gave before three long reports, and a short reply ("keep them") that only makes sense with the question before it. The `control` checks that a replayed request the agent already finished is not done again.

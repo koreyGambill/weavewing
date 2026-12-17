@@ -235,4 +235,13 @@ describe("renderGoalCurationContext", () => {
     );
     expect(changes).toContain('watched "Upstream fix" finished 1h ago');
   });
+
+  it("tells the lead to leave goals alone when the user rules out changes", () => {
+    const { checkpoint, changes } = renderGoalCurationContext([goal(1, { status: "needs_you" })], {
+      ...turn,
+      userTurn: true,
+    });
+    for (const context of [checkpoint, changes])
+      expect(context).toContain("When the user says to make no changes, make no goal call.");
+  });
 });
