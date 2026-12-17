@@ -337,6 +337,18 @@ export class ThreadWorkspace extends Context.Service<
       { readonly questions: ReadonlyArray<ThreadQuestion>; readonly more: number },
       ThreadWorkspaceError
     >;
+    /**
+     * The saved brief and every question, as `questionList` with `all` lists them, from one read
+     * that writes nothing: no format migration, repair or answer delivery is saved.
+     */
+    readonly readSaved: (threadId: ThreadId) => Effect.Effect<
+      {
+        readonly brief: ThreadBrief | null;
+        readonly questions: ReadonlyArray<ThreadQuestion>;
+        readonly more: number;
+      },
+      ThreadWorkspaceError
+    >;
     /** One of the thread's questions as it stands, answers delivered so far included. */
     readonly questionGet: (input: {
       readonly threadId: ThreadId;
@@ -2428,6 +2440,17 @@ const make = Effect.gen(function* () {
         more: Math.max(0, listed.length - THREAD_QUESTION_LIST_LIMIT),
       };
     }, lock.withPermit),
+    // Files are replaced atomically, so a read-only load sees one whole saved revision. A full
+    // scan, so an answer no read has marked sent yet still reads answered once its turn started.
+    readSaved: Effect.fn("ThreadWorkspace.readSaved")(function* (threadId) {
+      const stored = yield* load(threadId, "read_only");
+      const { brief, questions } = yield* deliverAnswers(stored, "drafts", undefined, "read_only");
+      return {
+        brief: brief ?? null,
+        questions: questions.slice(-THREAD_QUESTION_LIST_LIMIT),
+        more: Math.max(0, questions.length - THREAD_QUESTION_LIST_LIMIT),
+      };
+    }),
     questionGet: Effect.fn("ThreadWorkspace.questionGet")(function* ({ threadId, id }) {
       // A full scan, so an answer whose turn was accepted reads answered before the follower runs.
       const { questions } = yield* read(threadId, "drafts");

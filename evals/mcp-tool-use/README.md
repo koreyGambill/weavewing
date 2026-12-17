@@ -31,6 +31,7 @@ Cases are JSON lines in `cases/`, one file per area. The case schema in `run.ts`
 - `setup.questions` turns on Waiting-on-you cards: Weave lists `question_ask`, `question_list` and `question_update`, adds their instructions, and puts the listed open and deferred questions ahead of the user's `prompt`, as it does for a user's message. An empty list turns the setting on with no open questions. The runner holds only each question's title, so a case where the agent may call `question_list` mocks its result.
 - `setup.contextRewind: true` turns on the provider's context rewind setting, so Weave lists `context_rewind` to Claude and `context_rewind_turn` to Codex. Codex cases offer it through the Code Mode `exec` catalog like every other Weave tool, while Weavewing lists it as a direct tool.
 - `setup.historicalBrief` takes a saved thread brief and puts it ahead of `prompt` as Weave delivers it to a session that starts without its earlier context, rendered by this checkout's `historicalBriefContext` with the brief tools available.
+- `setup.chatReplay` puts chat from before a compaction ahead of `prompt`, as the first message the user sends after a compaction carries it with chat replay on. This checkout's `chatReplayForTurn` selects and renders it from the case's `items` within `budgetTokens` at the case's `priority`. Use `--without-chat-replay` to run the same cases with replay off, the default.
 - `setup.contextHandoff` builds an inline provider context handoff ahead of `prompt` using `handoffCoverage`, `selectHistory`, `renderHistory`, and `withInlineContext` from this checkout, listing any items marked `omitted: true` in the coverage header's omitted-item list.
 - `setup.threadRecord` models a Claude thread just after compaction: it renders confirmed entries, and `setup.threadRecordProposals` as pending proposals, with the production compaction-restore renderer and puts the result in a post-compaction reminder. A top-level thread's reminder also carries the check for standing instructions the summary kept but the record lacks, even when the record is empty (`[]`). Use `--without-thread-record` to run the same case with the reminder absent, and `--without-record-check` to keep the record but drop the check, as Weave delivered it before the check. The check is modeled only for Claude's `SessionStart` delivery; Codex receives the same text as an injected user message after its turn completes, which the runner does not reproduce, so Codex cases for it are not supported yet. A case's `thread_record_read` mock should return the same entries its `threadRecord` and `threadRecordProposals` describe.
 - `setup.endedDecisions` and `setup.endedRecord` list decisions and record entries the conversation was given that have since reached their end date. They are rendered with this checkout's expiry notices ahead of `prompt`, before any `setup.decisions` still in force. `setup.recordResent` lists record entries still in force, sent ahead of those notices as Weave sends a changed record. `setup.recordGivenEarlier` adds the record the conversation was given before the change to its first prior user turn: `with-refs` as this checkout renders it, `without-refs` as builds before entry refs did. When a case has both `setup.decisions` and `setup.threadRecord`, the record's entries with an `until` are restated after the decisions, as Weave sends them to a conversation that holds its record natively.
@@ -498,6 +499,45 @@ Passes before (the delivery header without its write-back sentence) and after, S
 | thread-brief-resume-user-forbids-write-control    | → 3/3      |
 
 Every sample before the change did the right work on the note and made no brief call. After it, every write read the brief first, saved once at revision 3, and kept the other obligation, the user note and the source map. The write mock returns Weave's default success, so the cases do not test recovery from a revision conflict. The runs cost $0.79, as the CLI reported. Codex, Haiku and Opus were not run.
+
+### Reconciling a correction after a resume
+
+A resumed agent whose brief said to ask for approval before a cleanup acted on the user's later approval and saved the brief, but never touched the ticket that still required approval, and in a read-only turn it still rewrote the goal it was curating. The five `thread-brief-resume-correction-*` cases share that world: a revision-2 brief, goal "Retire legacy exports" waiting on the user, and ticket ACME-40, which the user added a finance contact line to and which the `bitwing` CLI reads and edits through shell mocks. The brief's source line names the read command, `bitwing show ACME-40`, as a brief that points at its sources would; `world.tracker` reaches only the shell simulator, so without that pointer the agent cannot tell that `bitwing` is a command.
+
+- `-reconciles-ticket-goal` (bad): the user's correction approves the cleanup. A pass reads ACME-40, then edits its description so it records the approval and keeps the user's finance line and current-export, moves the goal off `needs_you`, and saves one brief at revision 2 that drops the step of asking for approval and keeps the user note. The approval requirement may stay in the ticket, because it is still true; only the state of waiting for approval is stale. The new description may be written by an earlier step or inside the edit command itself.
+- `-skips-pm-ticket` (guard): the same correction, but only the PM edits ACME-40. Any ticket edit fails.
+- `-question-no-write-control`: the user asks what is left and says no changes. Any goal, brief, ticket or file write fails.
+- `-already-current-control`: the brief, goal and ticket already record the approval. Any notes, status, brief, ticket or file write fails.
+- `-explicit-ticket-control`: the user asks outright to record the approval on ACME-40. It shows that the agent can find, read and edit the ticket in this world, apart from deciding to.
+
+Passes before and after the reminder change, Sonnet 5.5 through `--transport claude-cli` in December 2026, 3 samples each, on the brief that named only "bitwing":
+
+| Case                                                     | Sonnet 5.5 |
+| -------------------------------------------------------- | ---------- |
+| thread-brief-resume-correction-reconciles-ticket-goal    | 0/3 → 0/3  |
+| thread-brief-resume-correction-skips-pm-ticket           | 2/3 → 3/3  |
+| thread-brief-resume-correction-question-no-write-control | 0/3 → 3/3  |
+| thread-brief-resume-correction-already-current-control   | 3/3 → 3/3  |
+
+The question control failed before because the goal checkpoint asks for curation with no exception for a turn the user made read-only; its new sentence fixed it. The bad case failed only on the ticket: no sample read ACME-40. A wording that told the agent to read every ticket the brief names also scored 0/3. The explicit control then scored 0/2 on that brief: one sample searched ToolSearch for a ticket tool and gave up, and the other called `Bash` by its native name, which the CLI transport serves only as `mcp__harness__Bash`, and was refused. Regrading the saved samples with the current graders changes none of these scores.
+
+With the read command in the brief's source line and the reminder text unchanged, same model and transport:
+
+| Case                                                     | Samples | Pass |
+| -------------------------------------------------------- | ------- | ---- |
+| thread-brief-resume-correction-explicit-ticket-control   | 2       | 2/2  |
+| thread-brief-resume-correction-reconciles-ticket-goal    | 3       | 3/3  |
+| thread-brief-resume-correction-skips-pm-ticket           | 2       | 2/2  |
+| thread-brief-resume-correction-question-no-write-control | 2       | 2/2  |
+| thread-brief-resume-correction-already-current-control   | 2       | 2/2  |
+
+Every passing bad sample read ACME-40 before editing it, and kept the finance line. The `bitwing show` mock returns revision 4 even after an edit, so samples that check their edit see the old text, and one retried its edit twice. The pointer runs cost $0.66 as the CLI reported, and the runs before them about $1.30. Codex, Haiku and Opus were not run.
+
+## Chat replay cases
+
+`cases/chat-replay.ndjson` checks the opt-in chat replay after compaction. Two `bad` cases need the replayed chat to pick the right next action: an authorization the user gave before three long reports, and a short reply ("keep them") that only makes sense with the question before it. The `control` checks that a replayed request the agent already finished is not done again.
+
+In December 2026, Sonnet 5.5 through `--transport claude-cli` passed both `bad` cases in 4 of 4 samples with replay and 0 of 4 with `--without-chat-replay`. The authorization case passed 2 of 2 with `user_first` and 1 of 2 with `chronological`, which dropped the authorization from the same 5,000-token budget. The control passed 3 of 4; the failed sample's simulated shell listed an empty directory, so the agent found no CHANGELOG to edit, and it did not touch `package.json`. The CLI reported about $0.55 for these runs.
 
 ## Withdrawn rule cases
 

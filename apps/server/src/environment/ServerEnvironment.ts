@@ -229,6 +229,7 @@ export const make = Effect.gen(function* () {
       forkHistoryPolicy: true,
       summaryHandoff: true,
       summaryHandoffOptions: true,
+      summaryHandoffSavedContext: true,
       conversationContextRewind: true,
       rewindToReply: true,
       rewindWithSummary: true,

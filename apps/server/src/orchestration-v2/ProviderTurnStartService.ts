@@ -116,6 +116,14 @@ import {
 import * as ProviderAdapter from "@weave/provider-core/server/ProviderAdapter";
 import * as IdAllocator from "@weave/provider-core/server/IdAllocator";
 import * as ProjectionStore from "./ProjectionStore.ts";
+import { readChatReplaySource } from "./ChatReplay.ts";
+import {
+  chatReplayAcceptedRuns,
+  chatReplayBudget,
+  chatReplayConsumed,
+  chatReplayForTurn,
+  runPromptIds,
+} from "./chatReplayDelivery.ts";
 import { unsentManualContinuationSource } from "./manualContinuation.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import {
@@ -3145,7 +3153,11 @@ export const layer: Layer.Layer<
               deliveredDecisions,
               deliveredGuidanceOrdinal,
               deliveredUpkeep,
-            } = promptFor({ ...promptShape, history: delivery.context });
+            } = promptFor({
+              ...promptShape,
+              history: delivery.context,
+              historyInjected: delivery.injected,
+            });
             const { restartContinuationOfRunId: _resumedRunId, ...promptedInput } = turnInput;
             const startInput = noteContinuation ? promptedInput : turnInput;
             const { resume: _resume, ...contextInput } = startInput;
@@ -3555,6 +3567,21 @@ export const layer: Layer.Layer<
         Effect.orElseSucceed(() => DEFAULT_BRIEF_REFRESH_THRESHOLD_PERCENT),
       );
       const upkeepShare = upkeepPercent === null ? null : upkeepPercent / 100;
+      const replaySettings = yield* serverSettings.getSettings.pipe(
+        Effect.map((settings) => ({
+          tokens: settings.chatReplayTokens,
+          priority: settings.chatReplayPriority,
+        })),
+        Effect.orElseSucceed(() => ({ tokens: null, priority: "chronological" as const })),
+      );
+      // Only a prompt the user wrote carries a replay; a schedule or a delegating agent sends its own.
+      const replayWanted =
+        replaySettings.tokens !== null &&
+        !isCompactionCommandMessage(providerMessage) &&
+        !goalCommand &&
+        inputMessages.some(fromUser) &&
+        !scheduledInput &&
+        !isDelegatedAppThread(projection.thread);
       const upkeepWatch =
         upkeepShare !== null &&
         available.lists &&
@@ -3566,7 +3593,7 @@ export const layer: Layer.Layer<
           brief,
           share: upkeepShare,
         });
-      const readsHistory = resetContext || upkeepWatch;
+      const readsHistory = resetContext || upkeepWatch || replayWanted;
       const compactItems = readsHistory
         ? yield* projectionStore
             .getThreadRecords(projection.thread.id, ["turnItems"], {
@@ -3587,6 +3614,86 @@ export const layer: Layer.Layer<
           ? projection.messages.filter(isCompactionCommandMessage).map(({ id }) => id)
           : [],
       );
+      // When each of a conversation's compactions finished, with what it left when the provider
+      // says. Cursor reports none of its own, so its completed /compact runs mark them.
+      const compactions = (target: OrchestrationV2ProviderThread) => [
+        ...compactItems.flatMap((item) =>
+          item.providerThreadId === target.id && item.type === "compaction"
+            ? [
+                {
+                  at: DateTime.toEpochMillis(item.completedAt ?? item.updatedAt),
+                  afterTokenCount: item.afterTokenCount,
+                },
+              ]
+            : [],
+        ),
+        ...(target.driver === "cursor"
+          ? projection.runs.flatMap((earlier) =>
+              earlier.providerThreadId === target.id &&
+              earlier.status === "completed" &&
+              earlier.completedAt !== null &&
+              compactMessages.has(earlier.userMessageId)
+                ? [{ at: DateTime.toEpochMillis(earlier.completedAt), afterTokenCount: undefined }]
+                : [],
+            )
+          : []),
+      ];
+      const compactionTimes = (target: OrchestrationV2ProviderThread) =>
+        compactions(target).map(({ at }) => at);
+      // The replay rides only the conversation the turn continues, so only its latest compaction
+      // counts, and only until a prompt the user wrote has carried it.
+      const conversationStart = conversationStartedAt(projection, providerThread) ?? Infinity;
+      const replayCompaction = replayWanted
+        ? compactions(providerThread)
+            .filter(({ at }) => at >= conversationStart)
+            .reduce<ReturnType<typeof compactions>[number] | undefined>(
+              (latest, entry) => (latest === undefined || entry.at > latest.at ? entry : latest),
+              undefined,
+            )
+        : undefined;
+      const replayCarriers =
+        replayCompaction === undefined
+          ? []
+          : chatReplayAcceptedRuns({
+              projection,
+              target: providerThread,
+              compactedAt: replayCompaction.at,
+              attemptId: run.activeAttemptId,
+            });
+      const loadedPrompts = new Map(projection.messages.map((message) => [message.id, message]));
+      const consumedByLoadedPrompt = chatReplayConsumed({
+        runs: replayCarriers,
+        prompts: loadedPrompts,
+        nativeGoals: goalDriver,
+      });
+      const unreadPromptIds = consumedByLoadedPrompt
+        ? []
+        : replayCarriers.flatMap(runPromptIds).filter((id) => !loadedPrompts.has(id));
+      const replayConsumed =
+        unreadPromptIds.length === 0
+          ? consumedByLoadedPrompt
+          : yield* projectionStore.getMessagesById(projection.thread.id, unreadPromptIds).pipe(
+              Effect.map((prompts) =>
+                chatReplayConsumed({ runs: replayCarriers, prompts, nativeGoals: goalDriver }),
+              ),
+              // Unknown counts as sent, since replaying chat the agent already has misleads it.
+              Effect.catch((cause) =>
+                Effect.logWarning("Failed to check whether chat was replayed", { cause }).pipe(
+                  Effect.as(true),
+                ),
+              ),
+            );
+      const replaySource =
+        replayCompaction === undefined || replayConsumed
+          ? undefined
+          : yield* readChatReplaySource(projectionStore, projection.thread, projection.runs).pipe(
+              Effect.map((source) => ({ ...source, compaction: replayCompaction })),
+              Effect.catch((cause) =>
+                Effect.logWarning("Failed to read chat for a replay", { cause }).pipe(
+                  Effect.as(undefined),
+                ),
+              ),
+            );
       const goalMessages = new Set(
         readsHistory
           ? projection.messages
@@ -3675,23 +3782,6 @@ export const layer: Layer.Layer<
                 canList: available.questions,
               })
               .pipe(Effect.mapError((cause) => new ProviderTurnStartError({ runId, cause })));
-      // When each of a conversation's compactions finished. Cursor reports none of its own, so its
-      // completed /compact runs mark them.
-      const compactionTimes = (target: OrchestrationV2ProviderThread) => [
-        ...compactItems
-          .filter((item) => item.providerThreadId === target.id)
-          .map((item) => DateTime.toEpochMillis(item.completedAt ?? item.updatedAt)),
-        ...(target.driver === "cursor"
-          ? projection.runs.flatMap((earlier) =>
-              earlier.providerThreadId === target.id &&
-              earlier.status === "completed" &&
-              earlier.completedAt !== null &&
-              compactMessages.has(earlier.userMessageId)
-                ? [DateTime.toEpochMillis(earlier.completedAt)]
-                : [],
-            )
-          : []),
-      ];
       // The one place a prompt is assembled, so history is measured against all that rides with it.
       const promptFor = (input: {
         readonly history: string;
@@ -3700,6 +3790,8 @@ export const layer: Layer.Layer<
         readonly resume: boolean;
         readonly refresh: string | undefined;
         readonly retryingHandoff?: boolean;
+        /** This turn's handoff history went into the provider's own conversation. */
+        readonly historyInjected?: boolean;
       }) => {
         const deferred = input.compact || goalCommand;
         // Like history, the side chat context waits for a turn that sends a prompt.
@@ -3746,13 +3838,13 @@ export const layer: Layer.Layer<
         const contextReset = resetSince(acceptedPromptAt.get(input.target.id) ?? -Infinity);
         const historicalBrief = deferred || input.resume || !contextReset ? "" : briefContext;
         // An earlier native conversation's compactions say nothing about this one.
-        const conversationStart = conversationStartedAt(projection, input.target) ?? Infinity;
+        const targetConversationStart = conversationStartedAt(projection, input.target) ?? Infinity;
         const upkeep =
           !upkeepWatch || deferred || input.resume || contextReset
             ? null
             : briefUpkeepDue({
                 turns: conversationTurns(projection, input.target),
-                compactedAt: compactedAt.filter((time) => time >= conversationStart),
+                compactedAt: compactedAt.filter((time) => time >= targetConversationStart),
                 brief,
                 sent: upkeepDeliveries.get(input.target),
                 share: upkeepShare ?? 1,
@@ -3779,25 +3871,60 @@ export const layer: Layer.Layer<
           deliveryState.guidanceDigest !== guidanceDigest;
         const guidance = deferred || input.resume || !guidanceDue ? "" : channelGuidance;
         // The user's standing guidance comes last, so a reminder never follows an exception.
-        const context = [
-          historicalBrief,
-          input.history,
-          rewindSummaryContext,
-          sideChatContext,
-          restartNote,
-          newestContext,
-          questions,
-          deferred || input.resume ? "" : goals,
-          upkeep === null ? "" : briefUpkeepNote(upkeep),
-          orderStandingGuidance({
-            guidance,
-            record: recordDelivery,
-            decisions: decisionsContext,
-            exceptions: deferred || input.resume ? "" : (recordPrompt?.exceptions ?? ""),
-          }),
-        ]
-          .filter((part) => part !== "")
-          .join("\n\n");
+        const assemble = (chatReplay: string) =>
+          [
+            historicalBrief,
+            chatReplay,
+            input.history,
+            rewindSummaryContext,
+            sideChatContext,
+            restartNote,
+            newestContext,
+            questions,
+            deferred || input.resume ? "" : goals,
+            upkeep === null ? "" : briefUpkeepNote(upkeep),
+            orderStandingGuidance({
+              guidance,
+              record: recordDelivery,
+              decisions: decisionsContext,
+              exceptions: deferred || input.resume ? "" : (recordPrompt?.exceptions ?? ""),
+            }),
+          ]
+            .filter((part) => part !== "")
+            .join("\n\n");
+        // A handoff carries its own history, inline or injected, and a new conversation has
+        // nothing compacted.
+        const historyInjected =
+          input.historyInjected === true ||
+          getHandoffs().some(
+            (handoff) => handoff.targetRunId === run.id && handoff.delivery?.status === "injected",
+          );
+        const replay =
+          deferred ||
+          input.resume ||
+          !sameConversation ||
+          input.history !== "" ||
+          historyInjected ||
+          replaySource === undefined
+            ? null
+            : chatReplayForTurn({
+                rows: replaySource.rows,
+                runs: projection.runs,
+                run,
+                fromRunOrdinal: replaySource.fromRunOrdinal,
+                compactedAt: replaySource.compaction.at,
+                receivingEnvironmentId,
+                budgetTokens: chatReplayBudget({
+                  settingTokens: replaySettings.tokens ?? 0,
+                  prompt: renderInput(withInlineContext(assemble(""), userText)),
+                  attachments: providerMessage.attachments,
+                  target: input.target,
+                  providerTurns: projection.providerTurns,
+                  compaction: replaySource.compaction,
+                }),
+                priority: replaySettings.priority,
+              });
+        const context = assemble(replay?.context ?? "");
         return {
           context,
           text: renderInput(goalCommand ? userText : withInlineContext(context, userText)),

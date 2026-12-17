@@ -2634,8 +2634,18 @@ it("opens Hand off idle and requests a summary only when Generate summary is cli
     .element(dialog.getByText("A different model summarizes saved messages."))
     .toBeVisible();
   expect(calls).toHaveLength(0);
-  await expect.element(dialog.getByText(/uses tokens/)).toBeVisible();
+  await expect
+    .element(
+      dialog.getByText(
+        /to the selected model and uses its tokens\. The source model is not called\./,
+      ),
+    )
+    .toBeVisible();
   await expect.element(dialog.getByRole("button", { name: "Generate summary" })).toBeEnabled();
+  // This server does not advertise saved-context handoffs, so the no-model choice is not offered.
+  await expect
+    .element(dialog.getByRole("button", { name: "Build without a model" }))
+    .not.toBeInTheDocument();
 
   await dialog.getByRole("button", { name: "Cancel" }).click();
   await expect.element(dialog).not.toBeInTheDocument();
@@ -2682,6 +2692,76 @@ it("opens Hand off idle and requests a summary only when Generate summary is cli
   expect(useComposerDraftStore.getState().getComposerDraft(threadRef)?.prompt).toBe(
     "Keep this draft",
   );
+});
+
+it("builds a handoff without a model only when asked, and never falls back to one", async () => {
+  await import("~/index.css");
+  await using viewport = new AsyncDisposableStack();
+  const initial = { width: window.innerWidth, height: window.innerHeight };
+  viewport.defer(() => page.viewport(initial.width, initial.height));
+  await page.viewport(1400, 860);
+  const thread = threadWithHistory("row-handoff-saved", 1);
+  using _environment = installFakeEnvironment([thread], {
+    acceptCommands: true,
+    summaryHandoff: true,
+    summaryHandoffOptions: true,
+    summaryHandoffSavedContext: true,
+  });
+  const calls: unknown[] = [];
+  using _prepare = answerRpc(
+    ORCHESTRATION_V2_WS_METHODS.prepareSummaryHandoff,
+    (input: unknown) => {
+      calls.push(input);
+      return calls.length === 1
+        ? Effect.fail(new OrchestrationV2PrepareSummaryHandoffError({ cause: "Unavailable" }))
+        : Effect.succeed({
+            kind: "saved_context",
+            text: "## Limits\n- Older messages have not been imported.",
+            truncated: true,
+          });
+    },
+  );
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, { router: false });
+  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
+  await page.getByRole("button", { name: "Hand off, fork, or side chat" }).click();
+  await page.getByRole("menuitem", { name: "Hand off", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Hand off summary" });
+  await expect
+    .element(dialog.getByText(/It sends nothing to a provider and uses no tokens\./))
+    .toBeVisible();
+  // A smaller writer is chosen for Generate summary; the no-model choice must not carry it.
+  await dialog.getByRole("button", { name: "Summary model" }).click();
+  await page.getByRole("option", { name: /GPT-5\.5/ }).click();
+  expect(calls).toHaveLength(0);
+
+  await dialog.getByRole("button", { name: "Build without a model" }).click();
+  const retry = dialog.getByRole("button", { name: "Retry without a model" });
+  await expect.element(retry).toBeEnabled();
+  await expect
+    .element(dialog.getByRole("button", { name: "Generate summary" }))
+    .not.toBeInTheDocument();
+  await retry.click();
+  await expect
+    .element(dialog.getByRole("textbox", { name: "Handoff text" }))
+    .toHaveValue("## Limits\n- Older messages have not been imported.");
+  await expect
+    .element(dialog.getByText(/Built from saved records without a model\./))
+    .toBeVisible();
+  await expect.element(dialog.getByText(/Only the most recent text fit/)).not.toBeInTheDocument();
+  await expect.element(dialog.getByText("You changed the summary model.")).not.toBeInTheDocument();
+  expect(calls).toEqual([
+    { threadId: thread.id, strategy: "saved_context" },
+    { threadId: thread.id, strategy: "saved_context" },
+  ]);
+  expect(dispatchedCommands().some((command) => command.type === "message.dispatch")).toBe(false);
 });
 
 it("hides the branch's pull request while the branch picker shows another ref", async () => {

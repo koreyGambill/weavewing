@@ -1,3 +1,5 @@
+import { readChatReplaySource } from "../ChatReplay.ts";
+import { chatReplayPreview } from "../chatReplayDelivery.ts";
 import type { CodexCompactionOverride } from "@weave/contracts";
 import { codexHandoffWindow } from "../../provider/CodexHandoffWindow.ts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -9034,7 +9036,7 @@ describe("orchestration v2 provider switching", () => {
           driver: CLAUDE_DRIVER,
           capabilities: ClaudeProviderCapabilitiesV2,
           modelSelection: CLAUDE_MODEL_SELECTION,
-          responseByRunOrdinal: {},
+          responseByRunOrdinal: { 2: "Private scheduled reply" },
           capturedTurns,
           nativeThreadGeneration: yield* Ref.make(0),
         }),
@@ -9104,7 +9106,7 @@ describe("orchestration v2 provider switching", () => {
                     threadId,
                     runId: run.id,
                     nodeId: run.rootNodeId,
-                    providerThreadId: null,
+                    providerThreadId: run.providerThreadId,
                     providerTurnId: null,
                     nativeItemRef: null,
                     parentItemId: null,
@@ -9126,12 +9128,83 @@ describe("orchestration v2 provider switching", () => {
           yield* worker.drain();
           yield* waitForIdle(threadId);
         }
+        const store = yield* ProjectionStore.ProjectionStoreV2;
+        const { thread, runs } = yield* store.getThreadRecords(threadId, ["runs"]);
+        const scheduledRun = runs.find(
+          (run) =>
+            run.userMessageId === MessageId.make("message:scheduled-fresh-user-chat:scheduled"),
+        )!;
+        const page = yield* store.getTimelinePage(threadId, {
+          view: "messages",
+          beforePosition: Infinity,
+          limit: 300,
+        });
+        const promptIndex = page.items.findIndex(
+          ({ item }) =>
+            item.type === "user_message" && item.messageId === scheduledRun.userMessageId,
+        );
+        assert.isAtLeast(promptIndex, 0);
+        assert.isTrue(
+          page.items.some(
+            ({ item }) => item.type === "assistant_message" && item.runId === scheduledRun.id,
+          ),
+        );
+        const source = yield* readChatReplaySource(store, thread, runs);
+        const preview = chatReplayPreview({ ...source, runs, delegated: false });
+        assert.equal(preview.eligibleMessages, page.items.length - 4);
+        const lastReply = page.items.at(-1)!.item;
+        assert(lastReply.type === "assistant_message");
+        const occurredAt = yield* DateTime.now;
+        yield* eventSink.write({
+          events: Array.from(
+            { length: 300 - (page.items.length - promptIndex - 1) },
+            (_, index) => ({
+              id: EventId.make(`event:scheduled-fresh-user-chat:filler:${index}`),
+              type: "turn-item.updated" as const,
+              threadId,
+              runId: lastReply.runId ?? undefined,
+              nodeId: lastReply.nodeId ?? undefined,
+              occurredAt,
+              payload: {
+                ...lastReply,
+                id: TurnItemId.make(`item:scheduled-fresh-user-chat:filler:${index}`),
+                messageId: MessageId.make(`message:scheduled-fresh-user-chat:filler:${index}`),
+                ordinal: 2_000 + index,
+              },
+            }),
+          ),
+        });
+        const clippedPage = yield* store.getTimelinePage(threadId, {
+          view: "messages",
+          beforePosition: Infinity,
+          limit: 300,
+        });
+        assert.lengthOf(clippedPage.items, 300);
+        assert.isTrue(
+          clippedPage.items.some(
+            ({ item }) => item.type === "assistant_message" && item.runId === scheduledRun.id,
+          ),
+        );
+        assert.isFalse(
+          clippedPage.items.some(
+            ({ item }) =>
+              item.type === "user_message" && item.messageId === scheduledRun.userMessageId,
+          ),
+        );
+        const clippedSource = yield* readChatReplaySource(store, thread, runs);
+        assert.isTrue(clippedSource.hasEarlier);
+        assert.equal(clippedSource.fromRunOrdinal, source.fromRunOrdinal);
+        assert.isFalse(clippedSource.rows.some(({ item }) => item.runId === scheduledRun.id));
         const turns = yield* Ref.get(capturedTurns);
         const turnFor = (name: string) => turns.find((turn) => turn.text.endsWith(name));
         assert.notEqual(
           turnFor("scheduled")!.nativeThreadId,
           turnFor("user-first")!.nativeThreadId,
         );
+        const replay = turnFor("user-third")!.text;
+        assert.include(replay, "\nuser-first\n");
+        assert.include(replay, "\nuser-second\n");
+        assert.notInclude(replay, "Private scheduled reply");
         // The scheduled run's fresh session must not replace the user's conversation.
         assert.equal(turnFor("user-second")!.nativeThreadId, turnFor("user-first")!.nativeThreadId);
         assert.equal(turnFor("user-third")!.nativeThreadId, turnFor("user-first")!.nativeThreadId);
@@ -9151,6 +9224,7 @@ describe("orchestration v2 provider switching", () => {
               },
             },
             layerRegistry,
+            { serverSettings: { chatReplayTokens: 2_000 } },
           ),
         ),
       );

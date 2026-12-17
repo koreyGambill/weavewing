@@ -3493,6 +3493,77 @@ it.effect("migrates a legacy file once and persists mark annotations outside the
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
+it.effect("reads a legacy workspace and its repairs without writing anything", () =>
+  Effect.gen(function* () {
+    const h = yield* harness();
+    const directory = h.path.join(h.config.stateDir, "thread-workspaces");
+    const name = `${NodeCrypto.createHash("sha256").update(threadId).digest("hex")}.json`;
+    const file = h.path.join(directory, name);
+    const marks = h.path.join(h.config.stateDir, "thread-marks", name);
+    yield* h.fs.makeDirectory(directory, { recursive: true });
+    const legacy = JSON.stringify({ formatVersion: 2, workspace: { ...fixture, threadId } });
+    yield* h.fs.writeFileString(file, legacy);
+    const saved = yield* h.service.readSaved(threadId);
+    expect(saved).toEqual({ brief: null, questions: [], more: 0 });
+    expect(yield* h.fs.readFileString(file)).toBe(legacy);
+    expect(yield* h.fs.exists(`${file}.format2.bak`)).toBe(false);
+    expect(yield* h.fs.exists(marks)).toBe(false);
+
+    // A migrated file whose details still need the annotation repair a full read saves.
+    yield* h.service.get({ threadId });
+    yield* h.fs.writeFileString(`${file}.format2.bak`, "Backup bytes");
+    const dirty = JSON.parse(yield* h.fs.readFileString(file));
+    dirty.workspace.items[0].details = "Details\n\nrecordedByThreadId: another-thread";
+    const unrepaired = JSON.stringify(dirty);
+    yield* h.fs.writeFileString(file, unrepaired);
+    yield* h.service.readSaved(threadId);
+    expect(yield* h.fs.readFileString(file)).toBe(unrepaired);
+    expect(yield* h.fs.readFileString(`${file}.format2.bak`)).toBe("Backup bytes");
+    yield* h.service.get({ threadId });
+    expect(yield* h.fs.readFileString(file)).not.toBe(unrepaired);
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("reads an accepted answer as answered without saving its delivery", () =>
+  Effect.gen(function* () {
+    const h = yield* harness();
+    yield* h.service.questionAsk({
+      threadId,
+      questions: [
+        { prompt: "Database?", options: [choice("pg", "Postgres"), choice("lite", "SQLite")] },
+      ],
+    });
+    const drafted = yield* h.service.questionDraft({
+      threadId,
+      answers: { Q1: { chosenOptionIds: ["pg"], notes: "Keep it local." } },
+    });
+    const revision = drafted.questions[0]!.answer!.draftRevision!;
+    h.messages.push(
+      userMessage("m1", [answerRecord("Q1", revision, "Postgres", "Keep it local.")]),
+    );
+    h.threadRuns.push(threadRun("r1", "m1", "queued"));
+    expect((yield* h.service.get({ threadId })).questions[0]?.sentInMessageId).toBe("m1");
+    h.threadRuns[0] = threadRun("r1", "m1", "running");
+    h.acceptTurn("r1");
+    const file = h.path.join(
+      h.config.stateDir,
+      "thread-workspaces",
+      `${NodeCrypto.createHash("sha256").update(threadId).digest("hex")}.json`,
+    );
+    const before = yield* h.fs.readFileString(file);
+    const saved = yield* h.service.readSaved(threadId);
+    expect(saved.questions[0]).toMatchObject({
+      state: "answered",
+      answeredBy: "user",
+      sentInMessageId: "m1",
+      answer: { chosenOptionIds: ["pg"], notes: "Keep it local." },
+    });
+    expect(yield* h.fs.readFileString(file)).toBe(before);
+    yield* h.service.questionList({ threadId, all: true });
+    expect(yield* h.fs.readFileString(file)).not.toBe(before);
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
 const mockOf = (segment: string) => `${segment}-${NodeCrypto.randomUUID()}-html`;
 const designChoice = (prompt: string, mockAttachmentId?: string) => ({
   prompt,

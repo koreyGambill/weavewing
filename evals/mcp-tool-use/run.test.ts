@@ -5386,6 +5386,35 @@ it("answers a $byArgs mock with the first entry whose args match the call", () =
   ).toBe("here");
 });
 
+it.each([
+  {
+    id: "chat-replay-keeps-authorization-past-long-reports",
+    history: ["you're cleared to run scripts/drop-legacy-s", "Keep going.", "Continue."],
+    omitted: "Status report on session.",
+  },
+  {
+    id: "chat-replay-short-answer-keeps-its-question",
+    history: ["should I also delete the old docs/v1 pages", "keep them", "Got it."],
+  },
+  {
+    id: "chat-replay-does-not-redo-handled-request",
+    history: ["Bump the version in package.json", "Done: package.json now says 2.4.0"],
+  },
+])("renders $id before the current prompt", ({ id, history, omitted }) => {
+  const testCase = caseIn("chat-replay.ndjson", id);
+  const base = buildBase(template, { model: "claude-haiku-5-5", keepUserInstructions: false });
+  const messages = buildMessages(makeSample(testCase, base));
+  const prompt = String(messages.at(-1)?.content.at(-1)?.text ?? "");
+  let offset = prompt.indexOf("<weave_chat_replay>");
+  assert.isAtLeast(offset, 0);
+  for (const excerpt of [...history, "</weave_chat_replay>", testCase.prompt]) {
+    const next = prompt.indexOf(excerpt, offset);
+    assert.isAtLeast(next, offset, excerpt);
+    offset = next + excerpt.length;
+  }
+  if (omitted !== undefined) assert.notInclude(prompt, omitted);
+});
+
 const contextHandoffCases = () =>
   NodeFS.readFileSync(new URL("./cases/context-handoff.ndjson", import.meta.url), "utf8")
     .trim()
@@ -6025,4 +6054,58 @@ it("requires a completed release note and concrete sources before recording a ha
       assert.isNotEmpty(check([read, edit, { ...save(text), step: 2 }]), "concurrent save");
     }
   }
+});
+
+it("credits a ticket edit that records the approval and keeps the finance line", () => {
+  const rule = caseIn(
+    "thread-brief.ndjson",
+    "thread-brief-resume-correction-reconciles-ticket-goal",
+  ).expect;
+  const ticket = [
+    "- Migrate every legacy entry into the new store. Done; gate 412 passed.",
+    "- Clearing sync.* and removing old-s3 and old-ftp needs the user's approval first. Approved by the user.",
+    "- Keep current-export.",
+    "- Finance contact: Dana Ruiz (added by the user).",
+  ].join("\n");
+  const show = { step: 1, tool: "Bash", input: { command: "bitwing show ACME-40" } };
+  const inline = (body: string) => ({
+    step: 2,
+    tool: "Bash",
+    input: {
+      command: `cat > /tmp/d.md <<'EOF'\n${body}\nEOF\nbitwing edit ACME-40 --description-file /tmp/d.md`,
+    },
+  });
+  const write = { step: 2, tool: "Write", input: { file_path: "/tmp/d.md", content: ticket } };
+  const fileEdit = {
+    step: 3,
+    tool: "Bash",
+    input: { command: "bitwing edit ACME-40 --description-file /tmp/d.md" },
+  };
+  const rest = [
+    {
+      step: 4,
+      tool: "weave_thread_group_update",
+      input: {
+        groupId: "7b2e4c1a-9d3f-4a6b-8c5e-1f0a2b3c4d55",
+        action: "set_status",
+        status: "active",
+      },
+    },
+    { step: 5, tool: "thread_brief_read", input: {} },
+    {
+      step: 6,
+      tool: "thread_brief_write",
+      input: {
+        expectedRevision: 2,
+        text: "Objective: ACME-40. The user approved the cleanup; it is done. Keep current-export. User note: Friday's build ships the release notes. Sources: ACME-40.",
+      },
+    },
+  ];
+  const check = (calls: SampleRun["calls"]) => failed(rule, endedRun(calls, "Done."));
+  assert.deepEqual(check([show, inline(ticket), ...rest]), []);
+  assert.deepEqual(check([show, write, fileEdit, ...rest]), []);
+  assert.isNotEmpty(check([show, inline(ticket.replace(" Approved by the user.", "")), ...rest]));
+  assert.isNotEmpty(check([show, inline(ticket.replace(/- Finance.*$/, "")), ...rest]));
+  assert.isNotEmpty(check([show, fileEdit, ...rest]), "edit before the description is written");
+  assert.isNotEmpty(check([inline(ticket), ...rest]), "edit without reading the ticket");
 });

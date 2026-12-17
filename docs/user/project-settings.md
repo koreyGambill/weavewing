@@ -217,6 +217,27 @@ automation's hourly limit. Edit the prompt in any way and it always
 runs. The request in turn stays quiet when the brief was saved after context passed the share,
 whichever path saved it.
 
+**Chat replay after compaction**, off by default, sets how much recent conversation the next
+ordinary prompt you start after a compaction carries word for word: 2k, 5k, 10k or 20k estimated
+tokens. Steering an active turn or using `/compact` leaves replay for your next ordinary prompt.
+On providers with native goal controls, all `/goal` commands leave replay for that prompt too.
+
+Set it in Settings → Threads or in a thread's Context → Handoff, which shows about how many turns
+each budget would keep of that thread's chat. The replay holds whole user and assistant messages in
+their original order, keeps a short answer with the question it answers, and is marked as history
+so the agent treats only your new message as a request. It leaves out tool activity, attachments,
+reasoning, internal and agent-sent messages, fresh-session scheduled runs, replies that were
+interrupted or never finished, chat the agent still holds after the compaction, chat from before a
+fresh session (`/clear`) or a rewind
+point, and chat inherited from the thread a fork started from. **Chat replay priority** chooses
+what it keeps when not everything fits: the newest stretch of chat, or your messages before the
+agent's replies, an experiment. A replay shrinks to fit the room the context window has left after
+the compaction while keeping room for the agent's work, and no extra turn or model call assembles
+it. Scheduled runs, messages from other agents, a turn that already carries a provider handoff,
+and threads delegated by another agent never carry one. If the prompt's turn never reaches the
+provider, the next prompt carries the replay instead; once one reaches it, no later prompt replays
+the same compaction, including a restart that sends the same prompt again.
+
 To hand news from a script to an agent, choose **A post arrives in a channel** and pick the
 channel under **When a post arrives in**. The task runs only when a post arrives there, so a
 quiet channel costs nothing, and the script stays outside Weavewing and ends with

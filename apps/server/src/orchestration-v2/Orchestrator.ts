@@ -170,6 +170,7 @@ import {
   isRestartContinuationSource,
   runOutcome,
 } from "./RestartBackgroundNote.ts";
+import { contextBoundaryOrdinal as conversationBoundaryOrdinal } from "./contextBoundary.ts";
 import {
   isBufferedProviderNotification,
   isUndeliveredMailboxSteer,
@@ -1809,22 +1810,11 @@ function isScheduledFreshRun(
 function contextBoundaryOrdinal(
   projection: Pick<OrchestrationV2ThreadProjection, "thread" | "runs" | "turnItems">,
 ): number {
-  let boundary =
-    projection.thread.contextRewind === undefined
-      ? 0
-      : projection.thread.contextRewind.runOrdinal + 1;
-  for (const run of projection.runs) {
-    if (
-      run.freshContext === true &&
-      run.status !== "queued" &&
-      !cancelledBeforeStart(run) &&
-      run.ordinal > boundary &&
-      !isScheduledFreshRun(run, projection.turnItems)
-    ) {
-      boundary = run.ordinal;
-    }
-  }
-  return boundary;
+  return conversationBoundaryOrdinal({
+    thread: projection.thread,
+    runs: projection.runs,
+    isScheduledFreshRun: (run) => isScheduledFreshRun(run, projection.turnItems),
+  });
 }
 
 /** The provider thread a message continues: the active one, unless a fresh-session schedule run started it. */

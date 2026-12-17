@@ -42,6 +42,8 @@ import {
 import { Textarea } from "../ui/textarea";
 
 type Handoff = typeof OrchestrationV2RpcSchemas.prepareSummaryHandoff.output.Type;
+/** Native fork, a model over saved messages, or saved records with no model at all. */
+type Strategy = "native" | "portable" | "saved_context";
 
 /** Opens the handoff dialog from another control, such as a menu item. */
 export type SummaryHandoffHandle = { readonly open: () => void };
@@ -99,8 +101,10 @@ export function SummaryHandoffAction({
     expiresAt !== null && Number.isFinite(expiresAt) ? expiresAt : null,
   );
   const available = useSummaryHandoffAvailable(source);
-  const supportsOptions =
-    useServerConfigs().get(environmentId)?.environment.capabilities.summaryHandoffOptions;
+  const capabilities = useServerConfigs().get(environmentId)?.environment.capabilities;
+  const supportsOptions = capabilities?.summaryHandoffOptions;
+  // An older server would reject the strategy, so the choice is offered only where it is served.
+  const savedContextAvailable = capabilities?.summaryHandoffSavedContext === true;
   const prepare = useAtomCommand(threadEnvironment.prepareSummaryHandoff, { reportFailure: false });
   const navigate = useNavigate();
   const request = useRef<AbortController | null>(null);
@@ -109,31 +113,31 @@ export function SummaryHandoffAction({
   const [handoff, setHandoff] = useState<Handoff | null>(null);
   const [pending, setPending] = useState(false);
   const [preparedWith, setPreparedWith] = useState<ModelSelection | null>(null);
-  const [portable, setPortable] = useState(false);
+  const [strategy, setStrategy] = useState<Strategy>("native");
   const [text, setText] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [destination, setDestination] = useState<ThreadId | null>(null);
   const targetRef = destination === null ? null : scopeThreadRef(environmentId, destination);
   const targetShell = useThreadShell(targetRef);
 
-  const prepareHandoff = async (useSavedConversation: boolean) => {
+  const prepareHandoff = async (next: Strategy) => {
     request.current?.abort();
     const controller = new AbortController();
     request.current = controller;
     setError(null);
     setHandoff(null);
     setText("");
-    setPortable(useSavedConversation);
+    setStrategy(next);
     setPending(true);
-    setPreparedWith(modelOverride);
+    setPreparedWith(next === "saved_context" ? null : modelOverride);
     const result = await prepare(
       {
         environmentId,
         input: {
           threadId,
           ...(throughRunId ? { throughRunId } : {}),
-          ...(useSavedConversation ? { strategy: "portable" } : {}),
-          ...(modelOverride ? { modelSelection: modelOverride } : {}),
+          ...(next === "native" ? {} : { strategy: next }),
+          ...(modelOverride && next !== "saved_context" ? { modelSelection: modelOverride } : {}),
         },
       },
       controller.signal,
@@ -162,7 +166,7 @@ export function SummaryHandoffAction({
       setHandoff(null);
       setText("");
       setError(null);
-      setPortable(false);
+      setStrategy("native");
       setDestination(null);
       setModelOverride(null);
     }
@@ -265,16 +269,33 @@ export function SummaryHandoffAction({
             {handoff === null ? (
               pending ? (
                 <p role="status" className="text-sm text-muted-foreground">
-                  {portable ? "Preparing from saved messages…" : "Preparing from native history…"}
+                  {strategy === "saved_context"
+                    ? "Building from saved records…"
+                    : strategy === "portable"
+                      ? "Preparing from saved messages…"
+                      : "Preparing from native history…"}
                 </p>
               ) : error ? null : (
-                <p className="text-sm text-muted-foreground">
-                  Generating sends this conversation
-                  {throughRunId ? " through this reply" : ""} to the selected model and uses tokens.
-                  Nothing reaches another thread until you review the summary and add it to a draft.
-                </p>
+                <div className="grid gap-1.5 text-sm text-muted-foreground">
+                  <p>
+                    {modelOverride === null
+                      ? `Generate summary asks the source model to summarize its own conversation${throughRunId ? " through this reply" : ""} and uses that model’s tokens.`
+                      : `Generate summary sends the latest saved messages${throughRunId ? " through this reply" : ""} to the selected model and uses its tokens. The source model is not called.`}
+                  </p>
+                  {savedContextAvailable ? (
+                    <p>
+                      Build without a model uses the saved brief, questions, standing instructions
+                      and latest messages{throughRunId ? " up to this reply" : ""}. It sends nothing
+                      to a provider and uses no tokens.
+                    </p>
+                  ) : null}
+                  <p>
+                    Nothing reaches another thread until you review the text and add it to a draft.
+                  </p>
+                </div>
               )
             ) : handoff.kind !== "native_unavailable" &&
+              handoff.kind !== "saved_context" &&
               (modelOverride?.instanceId !== preparedWith?.instanceId ||
                 modelOverride?.model !== preparedWith?.model) ? (
               <div className="flex items-center justify-between gap-2">
@@ -282,7 +303,9 @@ export function SummaryHandoffAction({
                 <Button
                   variant="outline"
                   size="xs"
-                  onClick={() => void prepareHandoff(modelOverride !== null)}
+                  onClick={() =>
+                    void prepareHandoff(modelOverride !== null ? "portable" : "native")
+                  }
                 >
                   Generate again
                 </Button>
@@ -293,24 +316,42 @@ export function SummaryHandoffAction({
                 <p role="status" className="text-sm text-muted-foreground">
                   {handoff.reason}
                 </p>
-                <div>
-                  <Button variant="outline" size="sm" onClick={() => void prepareHandoff(true)}>
+                <div className="flex flex-wrap gap-2">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => void prepareHandoff("portable")}
+                  >
                     Use saved conversation
                   </Button>
+                  {savedContextAvailable ? (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => void prepareHandoff("saved_context")}
+                    >
+                      Build without a model
+                    </Button>
+                  ) : null}
                 </div>
               </>
             ) : (
               <>
                 <p className="text-xs text-muted-foreground">
-                  {handoff.kind === "native_summary"
-                    ? "Prepared in a native fork using the source model."
-                    : handoff.kind === "summary"
-                      ? "Model summary of saved conversation messages."
-                      : handoff.kind === "excerpt"
-                        ? "Summary generation is unavailable. This is an excerpt of saved messages you can edit."
-                        : "There are no saved messages to summarize. You can write the handoff yourself."}
-                  {handoff.truncated ? " Only the most recent text fit." : ""}
+                  {handoff.kind === "saved_context"
+                    ? "Built from saved records without a model. Its Limits section says what it leaves out."
+                    : handoff.kind === "native_summary"
+                      ? "Prepared in a native fork using the source model."
+                      : handoff.kind === "summary"
+                        ? "Model summary of saved conversation messages."
+                        : handoff.kind === "excerpt"
+                          ? "Summary generation is unavailable. This is an excerpt of saved messages you can edit."
+                          : "There are no saved messages to summarize. You can write the handoff yourself."}
+                  {handoff.kind !== "saved_context" && handoff.truncated
+                    ? " Only the most recent text fit."
+                    : ""}
                   {handoff.kind !== "native_summary" &&
+                    handoff.kind !== "saved_context" &&
                     " Provider-only history and attachments are outside this handoff."}
                 </p>
                 <Textarea
@@ -343,17 +384,35 @@ export function SummaryHandoffAction({
         </DialogPanel>
         <DialogFooter>
           <DialogClose render={<Button variant="outline" />}>Cancel</DialogClose>
-          {handoff === null ? (
-            <DialogAction
-              disabled={pending}
-              onClick={() =>
-                void prepareHandoff(
-                  (error !== null && portable && preparedWith === null) || modelOverride !== null,
-                )
-              }
-            >
-              {error ? "Retry" : "Generate summary"}
+          {handoff === null && error !== null && strategy === "saved_context" ? (
+            <DialogAction disabled={pending} onClick={() => void prepareHandoff("saved_context")}>
+              Retry without a model
             </DialogAction>
+          ) : handoff === null ? (
+            <>
+              {savedContextAvailable ? (
+                <Button
+                  variant="outline"
+                  disabled={pending}
+                  onClick={() => void prepareHandoff("saved_context")}
+                >
+                  Build without a model
+                </Button>
+              ) : null}
+              <DialogAction
+                disabled={pending}
+                onClick={() =>
+                  void prepareHandoff(
+                    (error !== null && strategy === "portable" && preparedWith === null) ||
+                      modelOverride !== null
+                      ? "portable"
+                      : "native",
+                  )
+                }
+              >
+                {error ? "Retry" : "Generate summary"}
+              </DialogAction>
+            </>
           ) : (
             <DialogAction
               disabled={!text.trim() || targetShell === null || targetShell.archivedAt !== null}

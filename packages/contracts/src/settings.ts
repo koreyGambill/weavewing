@@ -120,6 +120,16 @@ export const BriefRefreshThresholdPercent = Schema.Int.check(
 );
 export type BriefRefreshThresholdPercent = typeof BriefRefreshThresholdPercent.Type;
 export const DEFAULT_BRIEF_REFRESH_THRESHOLD_PERCENT: BriefRefreshThresholdPercent = 75;
+/** Estimated tokens of recent chat replayed on the first ordinary turn after a compaction. */
+export const CHAT_REPLAY_TOKEN_CHOICES = [2_000, 5_000, 10_000, 20_000] as const;
+export const ChatReplayTokens = Schema.Literals(CHAT_REPLAY_TOKEN_CHOICES);
+export type ChatReplayTokens = typeof ChatReplayTokens.Type;
+/**
+ * Which chat a replay keeps first when it cannot keep everything: `chronological` the newest
+ * unbroken stretch, `user_first` the user's messages and their answered questions before reports.
+ */
+export const ChatReplayPriority = Schema.Literals(["chronological", "user_first"]);
+export type ChatReplayPriority = typeof ChatReplayPriority.Type;
 
 export const SidebarAutoSettleAfterDays = Schema.Number.check(
   Schema.isBetween({
@@ -2027,6 +2037,16 @@ export const ServerSettings = Schema.Struct({
   briefRefreshThresholdPercent: Schema.NullOr(BriefRefreshThresholdPercent).pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_BRIEF_REFRESH_THRESHOLD_PERCENT)),
   ),
+  /**
+   * How much of the chat before a compaction the first ordinary turn after it replays verbatim;
+   * null, the default, replays none.
+   */
+  chatReplayTokens: Schema.NullOr(ChatReplayTokens).pipe(
+    Schema.withDecodingDefault(Effect.succeed(null)),
+  ),
+  chatReplayPriority: ChatReplayPriority.pipe(
+    Schema.withDecodingDefault(Effect.succeed("chronological" as const)),
+  ),
   textGenerationModelSelection: ModelSelection.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_TEXT_GENERATION_MODEL_SELECTION)),
   ),
@@ -2491,6 +2511,8 @@ export const ServerSettingsPatch = Schema.Struct({
   commentChecks: Schema.optionalKey(CommentChecksMode),
   commentAnswerPoolSize: Schema.optionalKey(CommentAnswerPoolSize),
   briefRefreshThresholdPercent: Schema.optionalKey(Schema.NullOr(BriefRefreshThresholdPercent)),
+  chatReplayTokens: Schema.optionalKey(Schema.NullOr(ChatReplayTokens)),
+  chatReplayPriority: Schema.optionalKey(ChatReplayPriority),
   textGenerationModelSelection: Schema.optionalKey(ModelSelectionPatch),
   textGenerationFollowsThread: Schema.optionalKey(Schema.Boolean),
   threadTitleInstructions: Schema.optionalKey(TrimmedString),

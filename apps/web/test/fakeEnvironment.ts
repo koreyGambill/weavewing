@@ -669,6 +669,8 @@ export function installFakeEnvironment(
     readonly summaryHandoff?: boolean;
     /** Advertise summary model choice and handoffs through a chosen reply. */
     readonly summaryHandoffOptions?: boolean;
+    /** Advertise handoffs built from saved records without a model. */
+    readonly summaryHandoffSavedContext?: boolean;
     readonly fileAttachmentMaxBytes?: number;
     readonly rewindToReply?: boolean;
     readonly contextCarry?: boolean;
@@ -703,6 +705,7 @@ export function installFakeEnvironment(
     options?.sideChats ||
     options?.summaryHandoff ||
     options?.summaryHandoffOptions ||
+    options?.summaryHandoffSavedContext ||
     options?.rewindToReply ||
     options?.messageBookmarks ||
     options?.messageBookmarkReminders ||
@@ -725,6 +728,7 @@ export function installFakeEnvironment(
           ...(options.sideChats ? { sideChats: true } : {}),
           ...(options.summaryHandoff ? { summaryHandoff: true } : {}),
           ...(options.summaryHandoffOptions ? { summaryHandoffOptions: true } : {}),
+          ...(options.summaryHandoffSavedContext ? { summaryHandoffSavedContext: true } : {}),
           ...(options.fileAttachmentMaxBytes === undefined
             ? {}
             : { fileAttachments: { maxUploadBytes: options.fileAttachmentMaxBytes } }),

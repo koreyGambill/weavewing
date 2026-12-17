@@ -84,6 +84,7 @@ import { buildCodexAdditionalContext } from "../../apps/server/src/provider/Code
 import { makeSideChatContext } from "../../apps/server/src/orchestration-v2/ContextHandoffService.ts";
 import { renderGoalCurationContext } from "../../apps/server/src/orchestration-v2/groups/goalCurationContext.ts";
 import { withInlineContext } from "../../apps/server/src/orchestration-v2/ContextHandoffDelivery.ts";
+import { chatReplayForTurn } from "../../apps/server/src/orchestration-v2/chatReplayDelivery.ts";
 import {
   briefUpkeepNote,
   historicalBriefContext,
@@ -686,6 +687,24 @@ export const McpToolUseCase = Schema.Struct({
      * Inline provider context handoff built from real `handoffCoverage`, `selectHistory`, and
      * `renderHistory` ahead of `prompt`.
      */
+    /**
+     * Chat from before a compaction that Weave replays ahead of `prompt` when the user turned chat
+     * replay on, selected and rendered by this checkout's `chatReplayForTurn`. Items are oldest
+     * first; `runId` groups a user message with the replies of its turn.
+     */
+    chatReplay: Schema.optional(
+      Schema.Struct({
+        budgetTokens: Schema.Int,
+        priority: Contracts.ChatReplayPriority,
+        items: Schema.Array(
+          Schema.Struct({
+            kind: Schema.Literals(["user_message", "assistant_message"]),
+            text: Schema.String,
+            runId: Schema.String,
+          }),
+        ),
+      }),
+    ),
     contextHandoff: Schema.optional(
       Schema.Struct({
         threadId: Schema.String,
@@ -1735,58 +1754,67 @@ const loadTools = (tools: Array<ApiTool>, id: string, found: ReadonlyArray<ApiTo
 
 const HANDOFF_TIMESTAMP = DateTime.makeUnsafe("2026-11-01T00:00:00.000Z");
 
+const historyTurnItem = (
+  threadId: ThreadId,
+  providerThreadId: ProviderThreadId,
+  item: NonNullable<McpToolUseCase["setup"]["contextHandoff"]>["items"][number],
+  index: number,
+): OrchestrationV2TurnItem => {
+  const base = {
+    id: TurnItemId.make(item.itemId),
+    threadId,
+    runId: RunId.make(item.runId ?? "run:1"),
+    nodeId: null,
+    providerThreadId,
+    providerTurnId: null,
+    nativeItemRef: null,
+    parentItemId: null,
+    ordinal: NonNegativeInt.make(index),
+    status: "completed" as const,
+    title: null,
+    startedAt: HANDOFF_TIMESTAMP,
+    completedAt: HANDOFF_TIMESTAMP,
+    updatedAt: HANDOFF_TIMESTAMP,
+  };
+  switch (item.kind) {
+    case "user_message":
+      return {
+        ...base,
+        type: "user_message" as const,
+        createdBy: "user" as const,
+        creationSource: "web" as const,
+        messageId: MessageId.make(`msg:${item.itemId}`),
+        inputIntent: "turn_start" as const,
+        text: item.text,
+        attachments: [],
+      };
+    case "assistant_message":
+      return {
+        ...base,
+        type: "assistant_message" as const,
+        messageId: MessageId.make(`msg:${item.itemId}`),
+        text: item.text,
+        streaming: false,
+      };
+    case "command_execution":
+      return {
+        ...base,
+        type: "command_execution" as const,
+        input: item.command ?? "bash",
+        output: item.text,
+        ...(item.exitCode === undefined ? {} : { exitCode: item.exitCode }),
+      };
+  }
+};
+
 export const makeContextHandoffContext = (
   handoff: NonNullable<McpToolUseCase["setup"]["contextHandoff"]>,
 ): string => {
   const threadId = ThreadId.make(handoff.threadId);
   const providerThreadId = ProviderThreadId.make("provider-thread:previous");
-  const turnItems: ReadonlyArray<OrchestrationV2TurnItem> = handoff.items.map((item, index) => {
-    const base = {
-      id: TurnItemId.make(item.itemId),
-      threadId,
-      runId: RunId.make(item.runId ?? "run:1"),
-      nodeId: null,
-      providerThreadId,
-      providerTurnId: null,
-      nativeItemRef: null,
-      parentItemId: null,
-      ordinal: NonNegativeInt.make(index),
-      status: "completed" as const,
-      title: null,
-      startedAt: HANDOFF_TIMESTAMP,
-      completedAt: HANDOFF_TIMESTAMP,
-      updatedAt: HANDOFF_TIMESTAMP,
-    };
-    switch (item.kind) {
-      case "user_message":
-        return {
-          ...base,
-          type: "user_message" as const,
-          createdBy: "user" as const,
-          creationSource: "web" as const,
-          messageId: MessageId.make(`msg:${item.itemId}`),
-          inputIntent: "turn_start" as const,
-          text: item.text,
-          attachments: [],
-        };
-      case "assistant_message":
-        return {
-          ...base,
-          type: "assistant_message" as const,
-          messageId: MessageId.make(`msg:${item.itemId}`),
-          text: item.text,
-          streaming: false,
-        };
-      case "command_execution":
-        return {
-          ...base,
-          type: "command_execution" as const,
-          input: item.command ?? "bash",
-          output: item.text,
-          ...(item.exitCode === undefined ? {} : { exitCode: item.exitCode }),
-        };
-    }
-  });
+  const turnItems = handoff.items.map((item, index) =>
+    historyTurnItem(threadId, providerThreadId, item, index),
+  );
   const coverage = `Context handoff (full_thread_summary):\n${handoffCoverage({
     threadId: handoff.threadId,
     coveredRunOrdinals: {
@@ -1813,6 +1841,44 @@ export const makeContextHandoffContext = (
     budget: handoff.budget ?? 128_000,
   });
   return renderHistory(selected.messages, selected.context);
+};
+
+/** Weave's chat replay for the case's chat, as the first prompt after a compaction carries it. */
+export const makeChatReplayContext = (
+  replay: NonNullable<McpToolUseCase["setup"]["chatReplay"]>,
+): string => {
+  const threadId = ThreadId.make("thread:chat-replay");
+  const providerThreadId = ProviderThreadId.make("provider-thread:current");
+  const runIds = [...new Set(replay.items.map((item) => item.runId))];
+  const rows = replay.items.map((item, index) => ({
+    position: NonNegativeInt.make(index),
+    visibility: "local" as const,
+    sourceThreadId: threadId,
+    sourceItemId: TurnItemId.make(`item:replay:${index}`),
+    item: historyTurnItem(
+      threadId,
+      providerThreadId,
+      { ...item, itemId: `item:replay:${index}` },
+      index,
+    ),
+  }));
+  const runs = runIds.map((id, index) => ({
+    id: RunId.make(id),
+    ordinal: index + 1,
+    status: "completed" as const,
+  }));
+  return (
+    chatReplayForTurn({
+      rows,
+      runs,
+      run: { ordinal: runs.length + 1 },
+      fromRunOrdinal: 1,
+      compactedAt: DateTime.toEpochMillis(HANDOFF_TIMESTAMP) + 1,
+      receivingEnvironmentId: null,
+      budgetTokens: replay.budgetTokens,
+      priority: replay.priority,
+    })?.context ?? ""
+  );
 };
 
 /** Messages for a case: reminders, context, prior turns with real tool blocks, then the prompt. */
@@ -2001,6 +2067,7 @@ export const buildMessages = (sample: Sample) => {
   // Weave lists what waits on the user ahead of a user's own message, after any handoff or side-chat context.
   const inlineContext = [
     historicalBriefContext(testCase.setup.historicalBrief, { canWrite: true }),
+    testCase.setup.chatReplay === undefined ? "" : makeChatReplayContext(testCase.setup.chatReplay),
     contextHandoffContext ?? "",
     sideChatContext ?? "",
     role === "top" && testCase.setup.questions !== undefined
@@ -3973,6 +4040,7 @@ const Flags = Schema.Struct({
   "without-record-check": Schema.Boolean,
   "without-brief-upkeep": Schema.Boolean,
   "without-brief-map": Schema.Boolean,
+  "without-chat-replay": Schema.Boolean,
   "stop-on-regression": Schema.Boolean,
   "regression-budget": Schema.optional(PositiveIntOrZero),
   context: Schema.Boolean,
@@ -4023,6 +4091,8 @@ const main = Effect.gen(function* () {
       "without-brief-upkeep": { type: "boolean", default: false },
       // `$briefRead` mocks as Weave answered before thread_brief_read returned a context map.
       "without-brief-map": { type: "boolean", default: false },
+      // Post-compaction cases as Weave ran them with chat replay off, its default.
+      "without-chat-replay": { type: "boolean", default: false },
       "stop-on-regression": { type: "boolean", default: false },
       "regression-budget": string,
       // Prints the size of Weave's text and tool schemas, then exits. Needs no template or key.
@@ -4072,6 +4142,11 @@ const main = Effect.gen(function* () {
     .map((item) => {
       if (!flags["without-brief-upkeep"]) return item;
       const { briefUpkeep: _, ...setup } = item.setup;
+      return { ...item, setup };
+    })
+    .map((item) => {
+      if (!flags["without-chat-replay"]) return item;
+      const { chatReplay: _, ...setup } = item.setup;
       return { ...item, setup };
     })
     .map((item) =>

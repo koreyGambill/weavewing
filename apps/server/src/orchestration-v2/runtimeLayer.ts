@@ -14,8 +14,10 @@ import * as AgentContext from "../agentContext/AgentContext.ts";
 import * as SkillSources from "../agentContext/SkillSources.ts";
 import * as McpToolCatalog from "../mcp/McpToolCatalog.ts";
 import * as ThreadTimeline from "../threadInsights/ThreadTimeline.ts";
+import * as ChatReplay from "./ChatReplay.ts";
 import * as InstructionFootprints from "../threadInsights/InstructionFootprints.ts";
 import * as ThreadNotes from "../threadNotes/ThreadNotes.ts";
+import * as ThreadRecord from "../threadRecord/ThreadRecord.ts";
 import * as ThreadWorkspace from "../threadWorkspace/ThreadWorkspace.ts";
 import * as QuestionSnoozeWaker from "../threadWorkspace/QuestionSnoozeWaker.ts";
 import * as TicketTracker from "../ticketTracker/TicketTracker.ts";
@@ -442,7 +444,14 @@ const layerThreadTitleRegenerationProvided = ThreadTitleRegenerationService.laye
 );
 const layerMessageSummaryProvided = MessageSummaryService.layer.pipe(
   Layer.provide(
-    Layer.mergeAll(layerThreadManagementProvided, ProjectStore.layer, layerTextGenerationProvided),
+    Layer.mergeAll(
+      layerThreadManagementProvided,
+      layerOrchestratorProvided,
+      ProjectStore.layer,
+      layerTextGenerationProvided,
+      layerThreadWorkspaceProvided,
+      ThreadRecord.layer,
+    ),
   ),
 );
 export const layerCommentServiceProvided = CommentService.layer.pipe(
@@ -579,6 +588,7 @@ export const layerProduction = Layer.mergeAll(
   ),
   layerContextRecordsProvided,
   ThreadTimeline.layer,
+  ChatReplay.layer.pipe(Layer.provide(ProjectionStore.layer)),
   ThreadInsights.layer.pipe(
     Layer.provide(Layer.merge(layerOrchestratorProvided, InstructionFootprints.layer)),
   ),
