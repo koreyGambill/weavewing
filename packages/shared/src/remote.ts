@@ -1,5 +1,5 @@
 import * as Schema from "effect/Schema";
-import { EnvironmentId, TrimmedNonEmptyString } from "@weave/contracts";
+import { EnvironmentId, TAILCAT_ADDRESS_PATTERN, TrimmedNonEmptyString } from "@weave/contracts";
 import * as Option from "effect/Option";
 
 import { parseUrl } from "./url.ts";
@@ -165,7 +165,7 @@ export const getPairingTokenFromUrl = (url: URL): string | null => {
 /** The tailcat address a pairing link offers as a fallback route, if any. */
 const getPairingTailcatAddressFromUrl = (url: URL): string | null => {
   const address = readHashParams(url).get(PAIRING_TAILCAT_PARAM)?.trim() ?? "";
-  return address.startsWith("tc") ? address : null;
+  return TAILCAT_ADDRESS_PATTERN.test(address) ? address : null;
 };
 
 export const stripPairingTokenFromUrl = (url: URL): URL => {

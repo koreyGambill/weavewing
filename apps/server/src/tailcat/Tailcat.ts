@@ -2,6 +2,8 @@ import {
   type ServerSettings as SavedServerSettings,
   type ServerTailcatStatus,
   TAILCAT_SERVED_PORT,
+  TAILCAT_ADDRESS_PATTERN,
+  TailcatAddress,
 } from "@weave/contracts";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -67,9 +69,7 @@ export class Tailcat extends Context.Service<
   }
 >()("weave/tailcat/Tailcat") {}
 
-const ServeOutput = Schema.fromJsonString(
-  Schema.Struct({ listenAddr: Schema.String.check(Schema.isStartingWith("tc")) }),
-);
+const ServeOutput = Schema.fromJsonString(Schema.Struct({ listenAddr: TailcatAddress }));
 const decodeServeOutput = Schema.decodeUnknownOption(ServeOutput);
 
 /** The address `tailcat serve --json` prints as its first stdout line. */
@@ -136,7 +136,9 @@ export const readRunningTailcatAddress = Effect.fn("Tailcat.readRunningTailcatAd
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   return yield* fs.readFileString(tailcatPaths(path, stateDir).addressPath).pipe(
-    Effect.map((value) => Option.some(value.trim()).pipe(Option.filter((v) => v.startsWith("tc")))),
+    Effect.map((value) =>
+      Option.some(value.trim()).pipe(Option.filter((v) => TAILCAT_ADDRESS_PATTERN.test(v))),
+    ),
     Effect.orElseSucceed(() => Option.none<string>()),
   );
 });

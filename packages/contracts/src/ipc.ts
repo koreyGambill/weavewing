@@ -2,7 +2,7 @@ import * as Schema from "effect/Schema";
 import type { PreviewCaptureFailureEncoded } from "./previewCapture.ts";
 
 import { SnapShotSource } from "./chatAttachment.ts";
-import { EnvironmentId, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { EnvironmentId, TailcatAddress, TrimmedNonEmptyString } from "./baseSchemas.ts";
 import { BrowserProfileId } from "./browserProfile.ts";
 import type {
   BrowserImportResult,
@@ -479,7 +479,7 @@ export const DesktopSshEnvironmentEnsureResultSchema = Schema.Union([
   DesktopSshPasswordPromptCancelledResultSchema,
 ]);
 
-export const DesktopTailcatForwardInputSchema = Schema.Struct({ address: Schema.String });
+export const DesktopTailcatForwardInputSchema = Schema.Struct({ address: TailcatAddress });
 
 /** A `tailcat forward` the desktop main process opened, or why it could not. */
 export const DesktopTailcatForwardResultSchema = Schema.Union([

@@ -1,4 +1,4 @@
-import { DesktopSshEnvironmentTargetSchema, EnvironmentId } from "@weave/contracts";
+import { DesktopSshEnvironmentTargetSchema, EnvironmentId, TailcatAddress } from "@weave/contracts";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
@@ -44,7 +44,7 @@ export class TailcatConnectionProfile extends Schema.TaggedClass<TailcatConnecti
   {
     ...ConnectionProfileBase,
     /** A bearer secret: whoever holds it reaches the environment's port. Never log or show it. */
-    address: Schema.String,
+    address: TailcatAddress,
     /** Learned from the server's config; borrows the credential of the route it was learned over. */
     learned: Schema.optionalKey(Schema.Literal(true)),
   },

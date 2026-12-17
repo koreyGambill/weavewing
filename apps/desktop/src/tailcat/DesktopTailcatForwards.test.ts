@@ -61,7 +61,8 @@ describe("DesktopTailcatForwards", () => {
         .split("\n")
         .map((line) => {
           const [pid, ...args] = line.split(" ");
-          expect(args.slice(0, 1).concat(args.slice(2))).toEqual(["forward", "0:80"]);
+          // The address follows `--`, so tailcat can never read it as a flag.
+          expect([args[0], args[1], args[3]]).toEqual(["forward", "--", "0:80"]);
           return Number(pid);
         });
       expect(pids.map(isAlive)).toEqual([true, true]);

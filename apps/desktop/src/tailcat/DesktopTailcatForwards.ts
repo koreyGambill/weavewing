@@ -89,7 +89,8 @@ export const make = Effect.fn("DesktopTailcatForwards.make")(function* (binary: 
   ) {
     const child = yield* spawner
       .spawn(
-        ChildProcess.make(binary, ["forward", address, `0:${TAILCAT_SERVED_PORT}`], {
+        // `--` keeps the address an argument, whatever it starts with.
+        ChildProcess.make(binary, ["forward", "--", address, `0:${TAILCAT_SERVED_PORT}`], {
           detached: false,
           shell: false,
           stdin: "ignore",

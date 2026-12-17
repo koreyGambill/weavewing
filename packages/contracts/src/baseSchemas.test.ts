@@ -8,6 +8,7 @@ import {
   ForwardCompatibleUnionArray,
   isUnknownUnionMember,
   RetiredKey,
+  TailcatAddress,
   TrimmedNonEmptyString,
   UnknownUnionMember,
 } from "./baseSchemas.ts";
@@ -122,5 +123,18 @@ describe("RetiredKey", () => {
   // JSON cannot carry undefined, so only an in-memory decode can meet it.
   it("decodes an undefined key without it", () => {
     expect(decodeInMemory({ question: 1, qa: undefined })).toStrictEqual({ question: 1 });
+  });
+});
+
+describe("TailcatAddress", () => {
+  it.each([
+    ["tcAbC-123_xyz", true],
+    ["--bind=0.0.0.0", false],
+    ["--serve=all", false],
+    ["tc$(id)", false],
+    ["tc", false],
+    ["tcAbC 0:80", false],
+  ])("decides %j is an address: %s", (value, valid) => {
+    expect(Schema.is(TailcatAddress)(value)).toBe(valid);
   });
 });

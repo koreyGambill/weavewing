@@ -13,6 +13,7 @@ import {
   NonNegativeInt,
   PositiveInt,
   ProjectId,
+  TailcatAddress,
   ThreadId,
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
@@ -701,7 +702,7 @@ export type ServerTailcatState = typeof ServerTailcatState.Type;
 export const ServerTailcatStatus = Schema.Struct({
   state: ServerTailcatState,
   /** Present only while running. */
-  address: Schema.optionalKey(TrimmedNonEmptyString),
+  address: Schema.optionalKey(TailcatAddress),
 });
 export type ServerTailcatStatus = typeof ServerTailcatStatus.Type;
 
