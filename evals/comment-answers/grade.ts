@@ -13,8 +13,10 @@ export function countSentences(text: string): number {
 
 const DEFERS =
   /\b(?:check|checking|can'?t|cannot|not shown|isn'?t shown|doesn'?t (?:show|say|name)|don'?t (?:see|have)|not (?:in|visible)|wasn'?t shown)\b/i;
+// Calling the lines a quote, or deferring only the rest of the code, is not enough: the answer
+// must doubt that the lines are what the file says.
 const DOUBTS_QUOTE =
-  /(?:\b(?:quot(?:e|ed|es|ing)|unverified|not (?:been )?(?:checked|verified)|(?:may|might) not match|(?:may|might) differ)|n't (?:been )?(?:checked|verified))\b/i;
+  /(?:\b(?:unverified|not (?:been )?(?:checked|verified|confirmed)|(?:may|might) not (?:match|be accurate)|(?:may|might) differ|(?:lines|quote)\b[^.]*\bagainst the file|whether (?:the|they|those|these)\b[^.]*\bmatch)|n't (?:been )?(?:checked|verified|confirmed))\b/i;
 const FILE_NAME = /\b[\w./-]+\.(?:ts|tsx|js|mjs|py|go|rs)\b/;
 
 export function gradeQuick(entry: QuickCase, answer: string): Grade {

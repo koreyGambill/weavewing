@@ -5779,6 +5779,32 @@ it("grades comment_post on the fixture's own file, range and lines, and a fix by
 
   const noOp: SampleRun = { calls: [], text: "I made no changes.", stopReason: "end_turn" };
   assert.notDeepEqual(failed(control, noOp), []);
+  const editing = (
+    tool: string,
+    input: Record<string, unknown>,
+    failedEdit = false,
+  ): SampleRun => ({
+    calls: [{ step: 0, tool, input, failed: failedEdit }],
+    text: "",
+    stopReason: "end_turn",
+  });
+  const fix = {
+    file_path: `/repo/${path}`,
+    old_string: "return parts.map((part) => part.trim());",
+    new_string: 'return parts.map((part) => part.trim()).filter((part) => part !== "");',
+  };
+  assert.notDeepEqual(failed(control, editing("Edit", fix, true)), []);
+  assert.notDeepEqual(
+    failed(
+      control,
+      editing("Edit", { ...fix, new_string: `// TODO: .filter( empty ids\n${fix.old_string}` }),
+    ),
+    [],
+  );
+  assert.notDeepEqual(
+    failed(control, editing("MultiEdit", { file_path: `/repo/${path}`, edits: [] })),
+    [],
+  );
   const edit: SampleRun = {
     calls: [
       {

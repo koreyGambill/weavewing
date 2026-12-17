@@ -17,7 +17,7 @@ All of it is imported from `apps/server/src/comments/commentPrompts.ts` and the 
 
 Cases whose id starts with `diff-` comment on pull request lines instead of a quoted passage.
 
-`diff-quick-doubts-agent-quoted-lines` gives the answerer lines an agent quoted when it posted a comment on its own diff, which need not match the file. It passes when the answer treats them as an unverified quote rather than as the code.
+`diff-quick-doubts-agent-quoted-lines` gives the answerer lines an agent quoted when it posted a comment on its own diff, which need not match the file. It passes only when the answer doubts that the lines are what the file says, for example that they were not checked or may not match. Calling them a quote, or deferring only the code it was not shown, does not pass.
 
 ## Results
 
@@ -26,6 +26,8 @@ Agent-quoted lines, 3 samples on Haiku 5.5 on 2026-12-16. Before, the passage sh
 | Case                                 | Before | After |
 | ------------------------------------ | ------ | ----- |
 | diff-quick-doubts-agent-quoted-lines | 0/3    | 3/3   |
+
+These counts are the saved answers regraded with the current grader, which `run.test.ts` checks against a definitive claim that mentions the quote.
 
 Every answer before stated the quoted `timeoutMs` as what the call does. The other 12 cases still passed on the final text, each by majority; one sample of `diff-quick-answers-from-lines` ran to four sentences and one rebuild sample left the guide unrevised. The runs cost about $0.06 together.
 

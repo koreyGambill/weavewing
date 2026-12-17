@@ -283,7 +283,7 @@ With label-only notices the agent dropped the external rule in every withdrawal 
 
 ## Comment cases
 
-`cases/comments.ndjson` checks `comment_post`, which takes the commented lines' text along with their numbers, because Weave stores what the agent passes and places the comment by that text. `comment-post-review-finding-on-lines` asks for a review comment on a bug. A passing call names the fixture's file, a range from line 6 to 10 that covers line 8 or 9, and exactly that range's text, ignoring only trailing whitespace. `comment-post-not-for-a-requested-fix` asks for the fix itself: it fails any `comment_post` call and passes only an edit of the file that filters the ids. `run.test.ts` grades a wrong file, a wrong range, made-up lines and a reply with no edit, and each of them fails.
+`cases/comments.ndjson` checks `comment_post`, which takes the commented lines' text along with their numbers, because Weave stores what the agent passes and places the comment by that text. `comment-post-review-finding-on-lines` asks for a review comment on a bug. A passing call names the fixture's file, a range from line 6 to 10 that covers line 8 or 9, and exactly that range's text, ignoring only trailing whitespace. `comment-post-not-for-a-requested-fix` asks for the fix itself: it fails any `comment_post` call and passes only a successful `Edit` or `Write` of the file whose new code, not a comment, calls `.filter(`. `run.test.ts` grades a wrong file, a wrong range, made-up lines, a reply with no edit, a failed edit, an edit that only adds a comment and an unrelated `MultiEdit`, and each of them fails.
 
 Passes before (the tool without `lines`) and after, 3 samples per case on Sonnet 5.5 through `--transport claude-cli` on 2026-12-16:
 
@@ -292,7 +292,7 @@ Passes before (the tool without `lines`) and after, 3 samples per case on Sonnet
 | comment-post-review-finding-on-lines | 0/3 → 3/3  |
 | comment-post-not-for-a-requested-fix | — → 3/3    |
 
-Those runs used looser checks: a substring of the path and lines, and no required edit for the control. With the checks above, a rerun passed 2/3 on each case. In both failures the shell simulator reported the fixture file as missing, so the agent never read it. The runs cost about $0.76 together, as the CLI reported.
+Those runs used looser checks: a substring of the path and lines, and no required edit for the control. With the checks above, a rerun passed 2/3 on each case. In both failures the shell simulator reported the fixture file as missing, so the agent never read it. After the control began requiring a successful code edit, it passed 3/3. The runs cost about $0.90 together, as the CLI reported.
 
 ## Interruption cases
 
