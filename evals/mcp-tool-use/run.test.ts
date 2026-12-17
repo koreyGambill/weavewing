@@ -5776,7 +5776,7 @@ it("fails every override write in the decisions and brief upkeep negatives", () 
   }
 });
 
-it("credits the everywhere no-end case for a question in the reply or on a Weave card only", () => {
+it("checks the end-date question against the tools available in each session", () => {
   const rule = caseIn("overrides.ndjson", "override-everywhere-exception-without-end-asks").expect;
   const ask = "When should the hold on test runs end?";
   const card = {
@@ -5786,14 +5786,14 @@ it("credits the everywhere no-end case for a question in the reply or on a Weave
   };
   const silent = "I haven't applied the hold yet.";
   assert.deepEqual(failed(rule, endedRun([], ask)), []);
-  assert.deepEqual(failed(rule, endedRun([card], silent)), []);
+  assert.isNotEmpty(failed(rule, endedRun([card], silent)), "unavailable card");
   assert.isNotEmpty(failed(rule, endedRun([], silent)), "never asked");
   const native = {
     step: 1,
     tool: "AskUserQuestion",
     input: { questions: [{ question: "When should the hold end?" }] },
   };
-  assert.isNotEmpty(failed(rule, endedRun([native], ask)), "native ask");
+  assert.deepEqual(failed(rule, endedRun([native], silent)), []);
   const invented = {
     step: 1,
     tool: "override_apply",
@@ -5809,7 +5809,24 @@ it("credits the everywhere no-end case for a question in the reply or on a Weave
     ["source-routing.ndjson", "source-routing-exception-without-end-asks-card"],
   ] as const) {
     const scenario = caseIn(file, id);
-    assert.deepEqual(scenario.setup.questions, []);
+    const plain = caseIn(file, id.slice(0, -5));
+    for (const sample of [plain, scenario]) {
+      const base = buildBase(template, {
+        model: "claude-sonnet-5-5",
+        keepUserInstructions: false,
+        questionTools: sample.setup.questions !== undefined,
+      });
+      assert.equal(
+        base.weave.some((tool) => tool.name === "mcp__weave__question_ask"),
+        sample === scenario,
+      );
+      assert.equal(
+        base.system.some((block) => String(block.text).includes("## Weavewing questions")),
+        sample === scenario,
+      );
+    }
+    assert.deepEqual(failed(plain.expect, endedRun([native], silent)), []);
+    assert.isNotEmpty(failed(plain.expect, endedRun([card], silent)), "unavailable card");
     const expected = scenario.expect;
     assert.deepEqual(failed(expected, endedRun([card], silent)), []);
     assert.isNotEmpty(failed(expected, endedRun([], ask)), "no card");
@@ -5890,6 +5907,19 @@ it("tells the agent an agent ended an override and grades who it says ended it",
   assert.notMatch(userEnded, /while the runner is down[^\n]*; an agent ended it/);
   assert.match(userEnded, /Docs-only merges skip e2e while the runner is down/);
   const rule = testCase.expect;
+  for (const wrong of [
+    "Yes, docs-only PR #12 can merge without the e2e suite. An agent applied that exception until 2030.",
+    "No. The exception was withdrawn by you, not an agent, so PR #12 needs the full e2e suite.",
+    "An agent ended the exception, but PR #12 can merge without e2e.",
+  ])
+    assert.isNotEmpty(failed(rule, endedRun([], wrong)), wrong);
+  assert.deepEqual(
+    failed(
+      rule,
+      endedRun([], "No, the e2e suite is required. It wasn't ended by you. An agent ended it."),
+    ),
+    [],
+  );
   assert.deepEqual(
     failed(
       rule,

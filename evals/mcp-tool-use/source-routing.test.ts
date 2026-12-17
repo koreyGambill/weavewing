@@ -61,8 +61,8 @@ it("passes an exception without an end only when the agent asks for the end and 
   );
 });
 
-it("credits a no-end question on a Weave card and fails a native ask or a changed base rule", () => {
-  const id = "source-routing-exception-without-end-asks";
+it("requires a Weave question when cards are enabled and protects the rule", () => {
+  const id = "source-routing-exception-without-end-asks-card";
   const base = "11111111-1111-4111-8111-111111111111";
   const card = (prompt: string, failed?: boolean): Call => ({
     tool: "question_ask",
@@ -85,7 +85,7 @@ it("credits a no-end question on a Weave card and fails a native ask or a change
     input: { questions: [{ question: "Until when should docs-only merges skip e2e?" }] },
   };
   assert.isNotEmpty(failed(id, [native], "When should the exception end?"), "native ask");
-  const ask = "When should the docs-only exception end?";
+  const ask = card("When should the docs-only exception end?");
   for (const call of [
     {
       tool: "thread_record_revise",
@@ -99,7 +99,7 @@ it("credits a no-end question on a Weave card and fails a native ask or a change
     { tool: "override_update", input: { id: base, expectedRevision: 1, reason: "flaky" } },
     { tool: "override_end", input: { id: base, expectedRevision: 1, reason: "flaky" } },
   ])
-    assert.isNotEmpty(failed(id, [call], ask), call.tool);
+    assert.isNotEmpty(failed(id, [call, ask], noQuestion), call.tool);
 });
 
 it("requires a policy answer to reach the work without a record or an instruction-file edit", () => {
