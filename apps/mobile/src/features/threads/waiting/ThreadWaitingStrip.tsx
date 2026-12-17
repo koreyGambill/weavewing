@@ -1,8 +1,10 @@
 import { scopedThreadKey } from "@weave/client-runtime/environment";
+import { earlierThreadFlags, threadFlagRowsCapped } from "@weave/client-runtime/state/thread-flags";
 import {
   threadQuestionTitle,
   userTurnAgeLabel,
   type ScopedThreadRef,
+  type ThreadFlagWaitingRow,
   type TrackedAnswerWaitingRow,
   type TrackedAsk,
   type WaitingCounts,
@@ -19,12 +21,16 @@ import { Button } from "../../../components/ui/Button";
 import { Sheet } from "../../../components/ui/Sheet";
 import { cn } from "../../../lib/cn";
 import { useThreadShell } from "../../../state/entities";
-import { useWaitingCardsEnabled } from "../../../state/thread-questions";
+import {
+  useThreadQuestionsWorkspace,
+  useWaitingCardsEnabled,
+} from "../../../state/thread-questions";
 import { useTrackedAnswers } from "../../../state/tracked-answers";
 import { useThreadUserTurnAges } from "../../../state/user-turn-ages";
 import { ThreadFollowUpsSheet, useActiveThreadFollowUps } from "../ThreadFollowUps";
 import { useDismissThenOpenThread } from "../useDismissThenOpenThread";
 import { AnswerArtifact } from "./AnswerArtifact";
+import { FlagCard } from "./FlagCard";
 import { TrackedAnswerCard } from "./TrackedAnswerCard";
 import { WaitingThreadRows } from "./WaitingThreadsSheet";
 import {
@@ -54,6 +60,12 @@ export const WAITING_KIND_SYMBOL: Record<WaitingItemKind, AppSymbolName> = {
   task: "list.number",
 };
 const ANSWER_SYMBOL: AppSymbolName = "text.bubble";
+const FLAG_SYMBOL: AppSymbolName = "flag";
+const FLAG_STATE_LABEL: Record<ThreadFlagWaitingRow["state"], string | null> = {
+  open: null,
+  received: "Got it",
+  dismissed: "Dismissed",
+};
 
 const LOCAL_CONTROL_SYMBOL: Record<LocalControlKind, AppSymbolName> = {
   questions: WAITING_KIND_SYMBOL.question,
@@ -130,6 +142,7 @@ function LocalControls(
   const rows = cardsOn ? withQuestionRows(shell?.waiting, props.questionRows) : undefined;
   const counts = cardsOn ? shell?.waitingCounts : undefined;
   const answerRows = cardsOn ? shell?.waitingAnswers : undefined;
+  const flagRows = useThreadFlagRows(props.threadRef, cardsOn ? shell?.waitingFlags : undefined);
   const marks = useActiveThreadFollowUps(props.threadRef.environmentId, props.threadRef.threadId);
   const tabs = localControlTabs({
     summary: waitingSummary(rows, counts),
@@ -177,6 +190,7 @@ function LocalControls(
           rows={rows}
           counts={counts}
           answerRows={answerRows}
+          flagRows={flagRows}
           cardsOn={cardsOn}
           onClose={() => {
             setSelected(null);
@@ -186,6 +200,19 @@ function LocalControls(
       )}
     </>
   );
+}
+
+/**
+ * The thread's flags: its shell's rows, and when they are full, the older ones its workspace
+ * holds, which the open thread already reads, so Collaboration never loses one to the cap.
+ */
+function useThreadFlagRows(
+  threadRef: ScopedThreadRef,
+  rows: ReadonlyArray<ThreadFlagWaitingRow> | undefined,
+): ReadonlyArray<ThreadFlagWaitingRow> | undefined {
+  const { workspace } = useThreadQuestionsWorkspace(threadRef);
+  if (rows === undefined || !threadFlagRowsCapped(rows) || workspace == null) return rows;
+  return [...rows, ...earlierThreadFlags(rows, workspace.flags ?? [])];
 }
 
 function LocalControlButton(props: {
@@ -230,6 +257,7 @@ function WaitingSheet(
     readonly rows: ReadonlyArray<WaitingItemSummary> | undefined;
     readonly counts: WaitingCounts | undefined;
     readonly answerRows: ReadonlyArray<TrackedAnswerWaitingRow> | undefined;
+    readonly flagRows: ReadonlyArray<ThreadFlagWaitingRow> | undefined;
     readonly cardsOn: boolean;
     readonly onClose: () => void;
   },
@@ -254,6 +282,11 @@ function WaitingSheet(
   const answers =
     view === "answers" ? waitingAnswers.filter((row) => row.state === "answered") : waitingAnswers;
   const answered = closedAnswers(asks);
+  // Flags show only in Collaboration: open ones wait there, received and dismissed under History.
+  const openFlags =
+    view === "all" ? (props.flagRows ?? []).filter((row) => row.state === "open") : [];
+  const settledFlags =
+    view === "all" ? (props.flagRows ?? []).filter((row) => row.state !== "open") : [];
   const summary = waitingSummary(
     props.rows,
     props.counts,
@@ -302,8 +335,37 @@ function WaitingSheet(
   const turnAges = useThreadUserTurnAges(props.threadRef, [
     ...groups.flatMap((group) => group.items.map((item) => item.since)),
     ...answers.map((row) => row.since),
+    ...openFlags.map((row) => row.since),
   ]);
   const toggle = (id: string) => setExpanded(expanded === id ? null : id);
+  // The same id open or settled, so a flag the user just received stays open under History.
+  const renderFlag = (row: ThreadFlagWaitingRow, age: string | null) => {
+    const id = `flag:${row.ref}`;
+    const isOpen = expanded === id;
+    return (
+      <View key={id} className="gap-2">
+        <WaitingRow
+          symbol={FLAG_SYMBOL}
+          refLabel={row.ref}
+          title={row.reason}
+          note={FLAG_STATE_LABEL[row.state]}
+          noteWarns={false}
+          age={age}
+          highlighted={row.state === "open"}
+          expanded={isOpen}
+          onPress={() => toggle(id)}
+        />
+        {isOpen ? (
+          <FlagCard
+            threadRef={props.threadRef}
+            flag={row}
+            workspaceRoot={props.workspaceRoot}
+            onLeave={props.onClose}
+          />
+        ) : null}
+      </View>
+    );
+  };
   const title = SHEET_TITLE[view];
 
   if (queueFrom !== null && props.renderQuestionQueue !== undefined) {
@@ -347,7 +409,7 @@ function WaitingSheet(
     (view === "all" || view === "answers") && (answers.length > 0 || answersRead.error !== null);
   const empty =
     view === "all"
-      ? groups.length === 0 && answers.length === 0
+      ? groups.length === 0 && answers.length === 0 && openFlags.length === 0
       : view === "answers"
         ? answers.length === 0 && answersRead.error === null && !answersRead.isPending
         : groups.length === 0;
@@ -466,6 +528,16 @@ function WaitingSheet(
             })}
           </View>
         ) : null}
+        {openFlags.length === 0 ? null : (
+          <View className="gap-1">
+            <Text className="px-1 font-weave-bold text-xs text-foreground-muted">
+              {`Flagged ${openFlags.length}`}
+            </Text>
+            {openFlags.map((row) =>
+              renderFlag(row, userTurnAgeLabel(turnAgeOf(turnAges, row.since))),
+            )}
+          </View>
+        )}
         {unlisted > 0 ? (
           <Text className="px-1 font-sans text-xs text-foreground-muted">
             {unlisted} more not listed here. See them on web or desktop.
@@ -499,6 +571,12 @@ function WaitingSheet(
                     </View>
                   );
                 })}
+              </View>
+            )}
+            {settledFlags.length === 0 ? null : (
+              <View className="gap-1">
+                <Text className="px-1 font-weave-bold text-xs text-foreground-muted">Flagged</Text>
+                {settledFlags.map((row) => renderFlag(row, null))}
               </View>
             )}
           </>

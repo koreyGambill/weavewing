@@ -110,20 +110,28 @@ it.effect("steers an override into the running turns its committed scope reaches
     const elsewhere = yield* createThread("elsewhere", { projectId: "project-b" });
     const record = yield* ThreadRecord.ThreadRecord;
 
-    const own = yield* record.applyOverride({
-      threadId: caller,
-      override: yield* override(),
-      reason: "Release freeze",
-    });
+    const own = yield* record.applyOverride(
+      {
+        threadId: caller,
+        override: yield* override(),
+        reason: "Release freeze",
+        },
+      caller,
+      Effect.void,
+    );
     expect(yield* steerOverride(own, { skipThreadId: caller })).toEqual({ threads: [] });
     expect((yield* steerOverride(own)).threads).toEqual([{ threadId: caller, outcome: "steered" }]);
 
-    const project = yield* record.applyOverride({
-      threadId: caller,
-      override: { ...(yield* override()), label: "Project freeze" },
-      scope: "project",
-      reason: "Release freeze",
-    });
+    const project = yield* record.applyOverride(
+      {
+        threadId: caller,
+        override: { ...(yield* override()), label: "Project freeze" },
+        scope: "project",
+        reason: "Release freeze",
+        },
+      caller,
+      Effect.void,
+    );
     const projectDelivery = yield* steerOverride(project, { skipThreadId: caller });
     expect(projectDelivery.threads).toEqual([{ threadId: peer, outcome: "steered" }]);
 
@@ -199,12 +207,16 @@ it.effect("reports each thread's outcome and keeps the override when sends fail"
     const caller = yield* createThread("caller", { running: false });
     for (const threadId of Object.keys(failures)) yield* createThread(threadId);
     const record = yield* ThreadRecord.ThreadRecord;
-    const applied = yield* record.applyOverride({
-      threadId: caller,
-      override: yield* override(),
-      scope: "project",
-      reason: "Release freeze",
-    });
+    const applied = yield* record.applyOverride(
+      {
+        threadId: caller,
+        override: yield* override(),
+        scope: "project",
+        reason: "Release freeze",
+        },
+      caller,
+      Effect.void,
+    );
 
     const delivery = yield* steerOverride(applied);
 
@@ -238,22 +250,26 @@ it.effect("sends nothing twice on retry and nothing for an override no longer in
       reason: "Release freeze",
     };
 
-    const first = yield* steerOverride(yield* record.applyOverride(input), {
+    const first = yield* steerOverride(yield* record.applyOverride(input, caller, Effect.void), {
       skipThreadId: caller,
     });
-    const retried = yield* steerOverride(yield* record.applyOverride(input), {
+    const retried = yield* steerOverride(yield* record.applyOverride(input, caller, Effect.void), {
       skipThreadId: caller,
     });
     expect(first.threads).toEqual([{ threadId: peer, outcome: "steered" }]);
     expect(retried).toEqual(first);
     expect(steeredThreads(threads.sends)).toEqual([peer]);
 
-    const ended = yield* record.endOverride({
-      threadId: caller,
-      id: input.id,
-      expectedRevision: 1,
-      reason: "Released",
-    });
+    const ended = yield* record.endOverride(
+      {
+        threadId: caller,
+        id: input.id,
+        expectedRevision: 1,
+        reason: "Released",
+        },
+      caller,
+      Effect.void,
+    );
     expect(yield* steerOverride(ended)).toEqual({ threads: [] });
     expect(threads.sends).toHaveLength(1);
   }).pipe(
@@ -390,7 +406,7 @@ it.effect("writes a user's override in the scope asked for and sends it only the
   );
 });
 
-/** Calls the record's MCP tools as an agent in `threadId`. */
+/** Calls override_apply as an agent in `threadId`. */
 const mcpCaller = Effect.fn("overrideSteering.test.mcpCaller")(function* (threadId: ThreadId) {
   const server = yield* McpServer.McpServer;
   const clientInfo = { name: "override-test", version: "1" };
@@ -404,7 +420,6 @@ const mcpCaller = Effect.fn("overrideSteering.test.mcpCaller")(function* (thread
   });
   return (args: Record<string, unknown>) =>
     server.callTool({ name: "override_apply", arguments: args }).pipe(
-      Effect.flatMap((result) => decodeApplied(result.structuredContent)),
       Effect.provideService(McpInvocationContext.McpInvocationContext, {
         environmentId: EnvironmentId.make("test"),
         requestNamespace: "override-test",
@@ -421,17 +436,24 @@ const mcpCaller = Effect.fn("overrideSteering.test.mcpCaller")(function* (thread
     );
 });
 
-it.effect("lets an agent send its override at once only to threads it may send to", () => {
+it.effect("lets an agent send its override at once only where it may reach every thread", () => {
   const threads = fakeThreads({
-    runtimeMode: (threadId) => (threadId === "trusted-peer" ? "full-access" : "auto"),
+    runtimeMode: (threadId) => (threadId === "limited-caller" ? "auto" : "full-access"),
   });
   return Effect.gen(function* () {
     const caller = yield* createThread("agent-caller");
+    const limited = yield* createThread("limited-caller");
     const peer = yield* createThread("peer");
-    const trusted = yield* createThread("trusted-peer");
-    const apply = yield* mcpCaller(caller);
     const input = { override: yield* override(), scope: "project", reason: "Release freeze" };
 
+    const refused = yield* (yield* mcpCaller(limited))({ ...input, sendImmediately: true });
+    expect(refused.isError).toBe(true);
+    expect(JSON.stringify(refused.content)).toContain("full-access/default");
+    expect(threads.sends).toEqual([]);
+
+    const call = yield* mcpCaller(caller);
+    const apply = (args: Record<string, unknown>) =>
+      call(args).pipe(Effect.flatMap((result) => decodeApplied(result.structuredContent)));
     const quiet = yield* apply(input);
     expect(quiet.immediateDelivery).toBeUndefined();
     expect(threads.sends).toEqual([]);
@@ -443,10 +465,10 @@ it.effect("lets an agent send its override at once only to threads it may send t
     });
     expect(sent).toMatchObject({ state: "active", author: "agent", overrideChange: {} });
     expect(sent.immediateDelivery?.threads).toEqual([
+      { threadId: limited, outcome: "steered" },
       { threadId: peer, outcome: "steered" },
-      { threadId: trusted, outcome: "not_permitted" },
     ]);
-    expect(steeredThreads(threads.sends)).toEqual([peer]);
+    expect(steeredThreads(threads.sends)).toEqual([limited, peer]);
   }).pipe(
     Effect.provide(
       McpHttpServer.layerThreadRecordToolkit.pipe(

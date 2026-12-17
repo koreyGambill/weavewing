@@ -17,12 +17,14 @@ import * as Effect from "effect/Effect";
 import * as FiberHandle from "effect/FiberHandle";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import type * as Statement from "effect/sql/Statement";
 
 import { NotificationService } from "../notifications/NotificationService.ts";
 import { messageSearchText } from "../orchestration-v2/messageSearchIndex.ts";
+import { sentMessageFromToolItem } from "@weave/shared/toolOutput";
 
 const REMINDER_RETRY = Duration.minutes(1);
 const REMINDER_BATCH = 100;
@@ -64,6 +66,7 @@ const FollowUpRow = Schema.Struct({
 });
 const decodeRows = Schema.decodeUnknownEffect(Schema.Array(FollowUpRow));
 const encodeAnchor = Schema.encodeEffect(Schema.fromJsonString(SideChatAnchor));
+const decodePayload = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
 
 const followUpExcerpt = (text: string) => {
   const line = text
@@ -130,6 +133,24 @@ const make = Effect.gen(function* () {
           ? `Message ${input.messageId} cannot be bookmarked in thread ${input.threadId}.`
           : `Message ${input.messageId} has no such bookmark.`,
     });
+
+  // A message an agent showed through a tool call, which clients render as its own words.
+  const sentToolMessage = Effect.fn("MessageFollowUpService.sentToolMessage")(function* (
+    input: MessageFollowUpUpdateInput,
+  ) {
+    const [item] = yield* sql<{ readonly payload: string }>`
+      SELECT payload_json AS payload FROM orchestration_v2_projection_turn_items
+      WHERE turn_item_id = ${input.messageId} AND thread_id = ${input.threadId}
+        AND type = 'dynamic_tool' AND status = 'completed'`;
+    if (item === undefined) return undefined;
+    const payload = yield* decodePayload(item.payload).pipe(Effect.orElseSucceed(() => null));
+    if (!Predicate.isObject(payload)) return undefined;
+    const text = sentMessageFromToolItem({
+      toolName: typeof payload.toolName === "string" ? payload.toolName : null,
+      output: payload.output,
+    });
+    return text === undefined ? undefined : { text, role: "assistant" };
+  });
 
   // Reminders need no polling worker: one timer sleeps to the earliest due time, raises each due
   // reminder in the inbox and clears it. The first pass runs on start, so a reminder that came due
@@ -229,10 +250,11 @@ const make = Effect.gen(function* () {
           if (anchor !== undefined && anchor.messageId !== input.messageId) {
             return yield* notFound(input);
           }
-          const [message] = yield* sql<{ readonly text: string | null; readonly role: string }>`
+          const [stored] = yield* sql<{ readonly text: string | null; readonly role: string }>`
           SELECT ${messageSearchText(sql)} AS text, role FROM orchestration_v2_projection_messages messages
           WHERE message_id = ${input.messageId} AND thread_id = ${input.threadId}
             AND role IN ${legacy ? sql`('user')` : sql`('user', 'assistant')`}`;
+          const message = stored ?? (legacy ? undefined : yield* sentToolMessage(input));
           if (message === undefined) return yield* notFound(input);
           const passageKey =
             anchor === undefined ? "" : `${anchor.start}:${anchor.end}:${anchor.text}`;

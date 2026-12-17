@@ -425,6 +425,24 @@ export const afterForwarding = <P, A, E, R, E2, R2>(
 const fullAccessRequired =
   "Changing projects or environment settings needs a live full-access/default calling thread or a full-access client.";
 
+const environmentWrite = (linkedRefusal: string, fullAccessRefusal: string) =>
+  orchestratingCaller.pipe(
+    Effect.tap((caller) => assertNotLinked(caller, linkedRefusal)),
+    Effect.tap((caller) => assertFullAccess(caller, fullAccessRefusal)),
+  );
+
+/**
+ * The access `writesEnvironment` requires, for a tool declared narrower whose call reaches every
+ * thread in a project or here, now and later, which only some calls or stored entries do.
+ */
+export const environmentWriteAccess = (what: string) =>
+  Effect.asVoid(
+    environmentWrite(
+      what,
+      `To ${what}, the calling thread must be live in full-access/default mode, or the caller a full-access client.`,
+    ),
+  );
+
 /** Recheck after waits before writing; caller modes may have changed. */
 export const writesEnvironment = <P, A, E, R>(
   handle: (
@@ -441,14 +459,12 @@ export const writesEnvironment = <P, A, E, R>(
     readonly hereOnly?: string;
   },
 ) => {
-  const check = orchestratingCaller.pipe(
-    Effect.tap((caller) =>
-      options?.linkedCallers === "allowed"
-        ? Effect.void
-        : assertNotLinked(caller, "change projects or environment settings"),
-    ),
-    Effect.tap((caller) => assertFullAccess(caller, fullAccessRequired)),
-  );
+  const check =
+    options?.linkedCallers === "allowed"
+      ? orchestratingCaller.pipe(
+          Effect.tap((caller) => assertFullAccess(caller, fullAccessRequired)),
+        )
+      : environmentWrite("change projects or environment settings", fullAccessRequired);
   return declare(
     (params: P) => check.pipe(Effect.flatMap(() => handle(params, check))),
     // Linked work never reaches a link at all; that is checked as the call goes.

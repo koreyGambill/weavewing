@@ -11,6 +11,7 @@ import {
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
 import { GroupId } from "./groups.ts";
+import { ThreadFlag } from "./threadFlags.ts";
 import { TrackedAsk } from "./trackedAnswers.ts";
 
 const Revision = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
@@ -285,6 +286,30 @@ export const ThreadQuestionSentNote = Schema.Struct({
 });
 export type ThreadQuestionSentNote = typeof ThreadQuestionSentNote.Type;
 export const THREAD_BRIEF_MAX_LENGTH = 8_000;
+/**
+ * What a brief refresh writes and reconciles. Every request to refresh the brief (the tool
+ * description, the upkeep reminder, the automation template and the editor's Refresh) carries it,
+ * so the four cannot drift apart.
+ */
+export const THREAD_BRIEF_GUIDANCE =
+  "Write the current state, not a log. Keep inline every fact the next session needs to act, with its reason: the objective, the user's current corrections, decisions and rejected options, constraints, status (what landed versus what is installed or deployed), blockers and the next action. End with a short map of the sources, each with its version and what it answers, and flag any you could not read or that is out of date. Before saving, reconcile what changed since the last save with the tickets, goals, artifacts and documents it affects that you may edit, and leave unrelated ones and the user's own edits alone. After saving, check that the save succeeded.";
+/** The prompt of the Refresh thread brief automation template. */
+export const THREAD_BRIEF_TEMPLATE_PROMPT = `Context crossed 80%. Refresh the historical thread brief before compaction. Use thread_brief_read, then save with thread_brief_write using the saved brief revision as expectedRevision (0 if absent). ${THREAD_BRIEF_GUIDANCE} If the revision changed, read again and reconcile the edits before saving.`;
+// Automations saved from an earlier release keep that release's template text.
+const EARLIER_THREAD_BRIEF_TEMPLATE_PROMPTS = [
+  "Context crossed 80%. Refresh the historical thread brief before compaction. Use thread_brief_read, then save with thread_brief_write using the saved brief revision as expectedRevision (0 if absent). Include relevant constraints and sources, decisions and reasons, rejected options, ideas, next steps, and evidence. Preserve newer information. If the revision changed, read again and reconcile the edits before saving.",
+];
+/**
+ * Whether an automation prompt is the Refresh thread brief template as shipped, unedited. Only
+ * such a prompt does nothing beyond refreshing the brief, so only it may be skipped as redundant.
+ */
+export const isThreadBriefTemplatePrompt = (prompt: string) => {
+  const trimmed = prompt.trim();
+  return (
+    trimmed === THREAD_BRIEF_TEMPLATE_PROMPT ||
+    EARLIER_THREAD_BRIEF_TEMPLATE_PROMPTS.includes(trimmed)
+  );
+};
 const BriefText = Schema.String.check(Schema.isMaxLength(THREAD_BRIEF_MAX_LENGTH));
 export const ThreadBrief = Schema.Struct({
   text: BriefText,
@@ -315,6 +340,9 @@ export const ThreadWorkspace = Schema.Struct({
   asks: Schema.optional(Schema.Array(TrackedAsk)),
   lastAskRef: Schema.optional(Revision),
   asksRevision: Schema.optional(Revision),
+  flags: Schema.optional(Schema.Array(ThreadFlag)),
+  /** The highest flag number given out, so a removed flag never lends its number. */
+  lastFlagRef: Schema.optional(Revision),
   /** Read from the thread's messages when the workspace is fetched; never stored. */
   sentNotes: Schema.optional(Schema.Array(ThreadQuestionSentNote)),
 });
@@ -367,6 +395,11 @@ export const ThreadListReadInput = Schema.Struct({
   threadId: Schema.optional(ThreadId),
   allThreads: Schema.optional(Schema.Boolean),
   all: Schema.optional(Schema.Boolean),
+  /**
+   * Returns items as saved, without looking up linked tickets and lanes, so their `linkStates` are
+   * absent. Servers that predate this option ignore it and return live link states.
+   */
+  savedOnly: Schema.optional(Schema.Boolean),
 });
 export type ThreadListReadInput = typeof ThreadListReadInput.Type;
 export const ThreadListEntry = Schema.Struct({
@@ -648,3 +681,18 @@ export const listItemNeedsHandoff = (item: Pick<ListItem, "linkStates">) =>
       (link.type === "ticket" && link.state !== "closed") ||
       (link.type === "thread" && link.state !== "needs_review"),
   ) ?? false;
+
+/** Linked tickets or lanes whose live state this copy of the item was read without. */
+export const listItemLinksPending = (item: Pick<ListItem, "links" | "linkStates">) =>
+  item.linkStates === undefined &&
+  item.links.some((link) => link.type === "ticket" || link.type === "thread");
+
+/** The newest of several reads of one list; on a tie the earliest given wins. */
+export const latestListEntry = <T extends { readonly revision: number }>(
+  entries: ReadonlyArray<T | null | undefined>,
+) =>
+  entries.reduce<T | undefined>(
+    (latest, entry) =>
+      entry != null && (latest === undefined || entry.revision > latest.revision) ? entry : latest,
+    undefined,
+  );

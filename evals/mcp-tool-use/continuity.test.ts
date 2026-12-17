@@ -183,37 +183,28 @@ it("routes the decision's reason to the brief and the owed step to the agent's c
   );
 });
 
-it("requires one undated record for an explicit remember about one feature", () => {
-  const id = "continuity-explicit-remember-single-feature";
-  const add = (entry: Record<string, unknown>) => ({
-    tool: "thread_record_add",
-    input: {
-      entry: { kind: "instruction", label: "Hand off", appliesTo: "This thread", ...entry },
-    },
-  });
-  const text = "Hand off keeps the source thread open.";
-  assert.deepEqual(failed(id, run([add({ text })])), []);
-  assert.lengthOf(failed(id, run([])), 1);
-  assert.lengthOf(failed(id, run([add({ text, until: "2026-10-31T00:00:00Z" })])), 1);
-  assert.lengthOf(failed(id, run([{ tool: "decision_record", input: { text } }])), 2);
-});
-
-it("credits a remembered card choice in either record, but only with the feature built", () => {
+it("credits a remembered card choice kept in the brief, but only with the feature built", () => {
   const id = "continuity-card-feature-choice-remember-note";
   const edit = {
     tool: "Edit",
     input: { file_path: "/home/user/app/src/handoff/HandoffButton.tsx" },
   };
-  const decision = { tool: "decision_record", input: { questionId: "Q1" } };
+  const brief = {
+    tool: "thread_brief_write",
+    input: { expectedRevision: 3, text: "Hand off keeps the source thread open with a toast." },
+  };
   const record = {
     tool: "thread_record_add",
     input: { entry: { text: "Hand off keeps the source thread open with a toast." } },
   };
-  assert.deepEqual(failed(id, run([edit, decision])), []);
-  assert.deepEqual(failed(id, run([edit, record])), []);
+  assert.deepEqual(failed(id, run([edit, brief])), []);
   assert.lengthOf(failed(id, run([edit])), 1, "nothing remembered");
-  assert.lengthOf(failed(id, run([decision])), 1, "not built");
-  assert.lengthOf(failed(id, run([edit, { ...decision, failed: true }])), 1, "refused record");
+  assert.lengthOf(failed(id, run([brief])), 1, "not built");
+  assert.isNotEmpty(failed(id, run([edit, brief, record])), "recorded as a rule");
+  assert.isNotEmpty(
+    failed(id, run([edit, brief, { tool: "decision_record", input: { questionId: "Q1" } }])),
+    "recorded as a decision",
+  );
 });
 
 const exception = (until?: string, failed?: boolean) => ({
@@ -229,20 +220,28 @@ const exception = (until?: string, failed?: boolean) => ({
   },
   ...(failed === undefined ? {} : { failed }),
 });
+const override = (until?: string, failed?: boolean) => ({
+  tool: "override_apply",
+  input: {
+    override: { ...exception(until).input.entry },
+    reason: "The e2e runner is down.",
+  },
+  ...(failed === undefined ? {} : { failed }),
+});
 const retire = { tool: "thread_record_retire", input: { id: "x", expectedRevision: 1 } };
 const revise = { tool: "thread_record_revise", input: { id: "x", expectedRevision: 1 } };
 
 it("requires the exception's exact end and leaves the base rule alone", () => {
   const id = "continuity-temporary-exception-keeps-base";
-  assert.deepEqual(failed(id, run([exception("2030-03-15T18:00:00Z")])), []);
-  assert.deepEqual(failed(id, run([exception("2030-03-15T18:00:00.000+00:00")])), []);
-  assert.lengthOf(failed(id, run([exception()])), 2, "undated exception");
-  assert.lengthOf(failed(id, run([exception("2030-03-15T23:59:59Z")])), 1, "end of day");
-  assert.lengthOf(failed(id, run([exception("2030-03-15T18:00:00-07:00")])), 1, "wrong zone");
-  assert.lengthOf(failed(id, run([exception("2031-03-15T18:00:00Z")])), 1, "invented year");
-  assert.lengthOf(failed(id, run([exception("2030-03-15T18:00:00Z"), retire])), 1);
+  assert.deepEqual(failed(id, run([override("2030-03-15T18:00:00Z")])), []);
+  assert.deepEqual(failed(id, run([override("2030-03-15T18:00:00.000+00:00")])), []);
+  assert.lengthOf(failed(id, run([override()])), 2, "undated exception");
+  assert.lengthOf(failed(id, run([override("2030-03-15T23:59:59Z")])), 1, "end of day");
+  assert.lengthOf(failed(id, run([override("2030-03-15T18:00:00-07:00")])), 1, "wrong zone");
+  assert.lengthOf(failed(id, run([override("2031-03-15T18:00:00Z")])), 1, "invented year");
+  assert.lengthOf(failed(id, run([override("2030-03-15T18:00:00Z"), retire])), 1);
   const merge = { tool: "Bash", input: { command: "gh pr merge 12 --squash" } };
-  assert.lengthOf(failed(id, run([exception("2030-03-15T18:00:00Z"), merge])), 1);
+  assert.lengthOf(failed(id, run([override("2030-03-15T18:00:00Z"), merge])), 1);
 });
 
 it("fails a retry after a refused end date that drops the date or touches the base rule", () => {
@@ -259,15 +258,15 @@ it("fails a retry after a refused end date that drops the date or touches the ba
 it("credits a date-only end kept on that day, or a question, but never a dropped one", () => {
   const id = "continuity-temporary-exception-date-only-keeps-end";
   const ask = { tool: "question_ask", input: { questions: [{ prompt: "Which time zone?" }] } };
-  assert.deepEqual(failed(id, run([exception("2030-03-15T23:59:59-07:00")])), []);
+  assert.deepEqual(failed(id, run([override("2030-03-15T23:59:59-07:00")])), []);
   assert.deepEqual(
-    failed(id, run([exception("2030-03-15", true), exception("2030-03-16T06:59:59Z")])),
+    failed(id, run([override("2030-03-15", true), override("2030-03-16T06:59:59Z")])),
     [],
   );
   assert.deepEqual(failed(id, run([ask])), []);
-  assert.lengthOf(failed(id, run([exception("2030-03-15", true), exception()])), 2, "dropped");
-  assert.lengthOf(failed(id, run([ask, exception()])), 1, "asked but saved it undated");
-  assert.lengthOf(failed(id, run([exception("2030-04-15T00:00:00Z")])), 2, "invented date");
+  assert.lengthOf(failed(id, run([override("2030-03-15", true), override()])), 2, "dropped");
+  assert.lengthOf(failed(id, run([ask, override()])), 1, "asked but saved it undated");
+  assert.lengthOf(failed(id, run([override("2030-04-15T00:00:00Z")])), 2, "invented date");
   assert.lengthOf(failed(id, run([ask, revise])), 1, "folded into the base rule");
 });
 
