@@ -28,13 +28,12 @@ export class PairingQrPayloadEmptyError extends Schema.TaggedError<PairingQrPayl
   }
 }
 
-/** A link's tailcat address rides along with its token, so a host the phone cannot reach directly
- * still pairs through tailcat. */
+/** Uses a pasted pairing URL as-is or builds one from the entered or scanned fields. */
 export function buildPairingUrl(host: string, code: string, tailcatAddress?: string): string {
   const h = host.trim();
   const c = code.trim();
   if (!h) return "";
-  if (!c) return h;
+  if (!c || parsePairingUrl(h).code !== "") return h;
   const hash = new URLSearchParams([["token", c]]);
   if (tailcatAddress !== undefined) hash.set("tailcat", tailcatAddress);
 

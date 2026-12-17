@@ -62,6 +62,11 @@ describe("pairing through a scanned link", () => {
     );
   });
 
+  it("uses the pasted link's token and Tailcat address when the Code field is filled", () => {
+    const link = `http://127.0.0.1/pair#token=link-token&tailcat=${address}`;
+    expect(buildPairingUrl(link, "old-code", "tcOldAddress")).toBe(link);
+  });
+
   it("ignores a malformed tailcat address", () => {
     expect(
       parsePairingUrl("http://127.0.0.1:3773/pair#token=t&tailcat=--bind").tailcatAddress,

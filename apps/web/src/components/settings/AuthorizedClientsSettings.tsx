@@ -34,6 +34,7 @@ import { isLoopbackHostname, type ServerPairingLinkRecord } from "~/environments
 import { usePrimaryManagedPolicy } from "~/state/managedPolicy";
 import { ManagedControl } from "../ManagedPolicy";
 import { ConnectionStatusDot } from "../ConnectionStatusDot";
+import { CLOSED, useWizardStore } from "./environments/connectWizardStore";
 import { ITEM_ROW_CLASSNAME, ITEM_ROW_INNER_CLASSNAME } from "./itemRows";
 import {
   formatAccessTimestamp,
@@ -166,7 +167,6 @@ const PairingLinkListRow = memo(function PairingLinkListRow({
   const pairingOptions = credential
     ? pairingEndpointOptions(endpoints, credential, tailcatEnabled, tailcat)
     : null;
-  const endpointCopyOptions = pairingOptions?.direct ?? [];
   const shareablePairingUrl =
     endpointPairingUrl ??
     (credential && endpointUrl != null && endpointUrl !== ""
@@ -174,6 +174,22 @@ const PairingLinkListRow = memo(function PairingLinkListRow({
       : !servedByEnvironment || isLoopbackHostname(window.location.hostname)
         ? null
         : currentOriginPairingUrl);
+  const directOptions = pairingOptions?.direct ?? [];
+  const endpointCopyOptions =
+    directOptions.length === 0 &&
+    shareablePairingUrl !== null &&
+    shareablePairingUrl === currentOriginPairingUrl
+      ? [
+          {
+            id: "current-origin",
+            preferenceKey: "current-origin",
+            label: "Current address",
+            url: shareablePairingUrl,
+            detail: "Devices that can open this address",
+            qrShareable: true,
+          },
+        ]
+      : directOptions;
   const [failedCopyValue, setFailedCopyValue] = useState<string | null>(null);
   const revealValue = failedCopyValue ?? shareablePairingUrl ?? credential ?? "";
   const isRevealValueUrl = revealValue !== credential;
@@ -397,6 +413,7 @@ const PairingLinkListRow = memo(function PairingLinkListRow({
                   to="/settings/privacy"
                   search={{ machine: environmentId }}
                   hash="tailcat"
+                  onClick={() => useWizardStore.setState(CLOSED)}
                   className="underline underline-offset-2"
                 >
                   Settings → Privacy → Tailcat

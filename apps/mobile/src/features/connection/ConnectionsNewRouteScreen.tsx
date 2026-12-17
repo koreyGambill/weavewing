@@ -133,6 +133,7 @@ function PairingForm({
   const handleHostChange = (value: string) => {
     if (acceptInvite(value)) return;
     setHostInput(value);
+    setTailcatAddress(undefined);
     clearError();
   };
 

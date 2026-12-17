@@ -474,7 +474,7 @@ function ConnectionsSettingsContent({
   const renderNetworkAccessRow = () => (
     <SettingsRow
       {...searchableSetting("network-access")}
-      description="Lets devices on your local network reach this server over HTTP. Pair them to grant access."
+      description="Lets devices on your local network or tailnet reach this server over HTTP. Pair them to grant access."
       status={remoteClientsDenial ? <ManagedNotice>{remoteClientsDenial}</ManagedNotice> : null}
       control={renderNetworkAccessToggle()}
       managed={isLocalBackendNetworkAccessible ? undefined : remoteClientsDenial}
@@ -594,7 +594,7 @@ function ConnectionsSettingsContent({
         {canReadAccess && canWriteAccess ? (
           <SettingsRow
             title="Sign out everyone else"
-            description="Revokes other signed-in sessions on this server. Revoke unused pairing links separately in Connections."
+            description="Revokes other signed-in sessions on this server. Revoke unused pairing links in Environments."
             control={
               <Button
                 size="sm"

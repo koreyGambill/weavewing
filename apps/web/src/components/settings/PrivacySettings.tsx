@@ -76,7 +76,7 @@ export function PrivacySettings({ environmentId }: { environmentId: EnvironmentI
         />
         <SettingsRow
           title="Mobile app updates"
-          description="Mobile builds with over-the-air updates enabled contact Expo at launch to check for an update."
+          description="Mobile builds with over-the-air updates enabled contact Expo to check for updates at launch and when you return to the app after a while."
         />
         <SettingsRow
           title="Git and pull requests"
