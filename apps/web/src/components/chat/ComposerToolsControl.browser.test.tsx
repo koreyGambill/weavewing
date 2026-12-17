@@ -728,6 +728,42 @@ it("fits tool search beside the kind tabs and opens it over them when the quick 
   expect(list.element().textContent).toMatch(/Artifact/);
 });
 
+it("continues one thread's kind, search and staged switches in another view, not another thread's", async () => {
+  setup();
+  const source: ThreadToolsSource = {
+    environmentId,
+    projectId: null,
+    thread: idleThread,
+    provider,
+    showClaudeTools: true,
+    managed: [],
+  };
+  const otherSource = { ...source, thread: { ...idleThread, id: ThreadId.make("thread-other") } };
+  await using screen = await render(<ThreadToolsPanel key="quick-look" source={source} />);
+  await userEvent.click(dialogOf().getByRole("switch").first());
+  await showMcp();
+  await userEvent.fill(dialogOf().getByRole("searchbox", { name: "Search MCP tools" }), "notes");
+  await expect.element(dialogOf().getByText(/^1 switched on/)).toBeVisible();
+
+  await screen.rerender(<ThreadToolsPanel key="panel" source={source} />);
+  await expect
+    .element(dialogOf().getByRole("tab", { name: "MCP" }))
+    .toHaveAttribute("aria-selected", "true");
+  await expect
+    .element(dialogOf().getByRole("searchbox", { name: "Search MCP tools" }))
+    .toHaveValue("notes");
+  await expect.element(dialogOf().getByText(/^1 switched on/)).toBeVisible();
+
+  await screen.rerender(<ThreadToolsPanel key="other" source={otherSource} />);
+  await expect
+    .element(dialogOf().getByRole("tab", { name: "Built-in" }))
+    .toHaveAttribute("aria-selected", "true");
+  await expect
+    .element(dialogOf().getByRole("searchbox", { name: "Search Built-in tools" }))
+    .toHaveValue("");
+  await expect.element(dialogOf().getByText("Nothing changed")).toBeVisible();
+});
+
 it("falls back to a remaining tab when the open one goes away", async () => {
   setup();
   const managed = [{ name: "fixture-skill", kind: "skills", enabled: true }] as const;

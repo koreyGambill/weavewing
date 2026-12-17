@@ -226,11 +226,15 @@ function ContextQuickLook({
   ];
   const current: ContextTab = tabs.find((entry) => entry === tab) ?? "Overview";
   const { select } = useComposerLocalArea(threadRef);
-  // The side panel has no tools view, so the Tools tab offers no way to open one.
   const openInPanel = () =>
     useThreadContextSidebarStore.getState().show("details", {
       thread: threadRef,
-      section: current === "Handoff" ? "details:brief" : "details:inspect",
+      section:
+        current === "Handoff"
+          ? "details:brief"
+          : current === CONTEXT_TOOLS_TAB
+            ? "details:tools"
+            : "details:inspect",
     });
   return (
     <ComposerLocalArea
@@ -252,7 +256,7 @@ function ContextQuickLook({
           label: entry === "Latest" && running ? "Current" : entry,
         })),
       }}
-      onOpenInPanel={current === CONTEXT_TOOLS_TAB ? undefined : openInPanel}
+      onOpenInPanel={openInPanel}
     >
       {/* Tools ends in a sticky footer, which padding below would leave rows showing under. */}
       <div className={cn("px-2", current !== CONTEXT_TOOLS_TAB && "pb-2")}>

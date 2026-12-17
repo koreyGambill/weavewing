@@ -120,7 +120,7 @@ The thread's views open in the side panel on the right:
 - **Library** has two tabs. **Links** collects files, web links, tickets, pull
   requests and related threads. **Artifacts** holds documents agents publish
   and the questions attached to them.
-- **Context** has four tabs. **Thread** holds the checklist summary, history and
+- **Context** has five tabs. **Thread** holds the checklist summary, history and
   handoff controls, usage and the context window. **Brief** edits the thread brief;
   an unsaved edit stays while you switch tabs. **Overrides** lists the rare,
   temporary exceptions that apply to the thread, each with its scope and end
@@ -132,7 +132,8 @@ The thread's views open in the side panel on the right:
   history, the thread record and what a new thread receives. What an agent
   proposes waits quietly under **Proposed** there until you confirm it, without
   a count in Collaboration, the thread list or above the composer. **Usage**
-  shows context and token use with file reads.
+  shows context and token use with file reads. **Tools** holds the thread's
+  built-in tools, MCP servers and skills, as in the composer's Tools quick look.
 
 The thread's workspace, branch, changes, servers and Xwing environments are in Work's
 **Environments** tab, and its related threads in Work's **Activity** tab. Both show the
@@ -724,7 +725,8 @@ On Windows and Linux, `Ctrl+Shift+B` also opens **Context** in the side panel. O
 
 **Agents**, **Collaboration**, **Goals**, **Tools** and **Automations** open quick looks
 in the same place, one at a time. **Tools** opens Context on its Tools tab. You can search
-built-in tools, MCP servers and skills separately. Switches take effect when you select
+built-in tools, MCP servers and skills separately. **Open in panel** moves them to Context's
+**Tools** tab beside the chat, keeping the open kind, the search and any unapplied switches. Switches take effect when you select
 **Restart agent session**. Restarting keeps the chat, but the next message may cost more
 if the provider cannot reuse cached input. Open **How tools load** for details.
 

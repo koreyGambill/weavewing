@@ -330,7 +330,7 @@ it("closes the quick look when starting compaction", async () => {
     .not.toBeInTheDocument();
 });
 
-it("leaves for the thread brief by closing the quick look, and offers no panel for Tools", async () => {
+it("opens Tools in Context's Tools tab, and leaves for the thread brief, closing the quick look", async () => {
   tools.available = true;
   await using _restoreTools = { [Symbol.asyncDispose]: async () => void (tools.available = false) };
   const threadRef = {
@@ -360,10 +360,15 @@ it("leaves for the thread brief by closing the quick look, and offers no panel f
 
   await userEvent.click(page.getByRole("tab", { name: "Tools" }));
   await expect.element(page.getByText("Tools panel")).toBeVisible();
-  await expect
-    .element(quickLook.getByRole("button", { name: "Open in panel" }))
-    .not.toBeInTheDocument();
+  await userEvent.click(quickLook.getByRole("button", { name: "Open in panel" }));
+  expect(show).toHaveBeenCalledExactlyOnceWith("details", {
+    thread: threadRef,
+    section: "details:tools",
+  });
+  await expect.element(quickLook).not.toBeInTheDocument();
+  show.mockClear();
 
+  await userEvent.click(ring);
   await userEvent.click(page.getByRole("tab", { name: "Handoff" }));
   await userEvent.click(page.getByRole("button", { name: "Open thread brief" }));
   expect(show).toHaveBeenCalledExactlyOnceWith("details", {

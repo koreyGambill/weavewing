@@ -101,9 +101,10 @@ function setStagedToolOverrides(key: string, value: ThreadToolOverrides | null) 
   });
 }
 
-/** Drops every staged switch, as a fresh page load does. */
+/** Drops every staged switch, open tool kind and search, as a fresh page load does. */
 export function resetStagedToolOverrides() {
   useStagedToolOverrides.setState({}, true);
+  useToolBrowsing.setState({}, true);
 }
 
 /** What a thread's Tools tab reads: its provider's tool settings and the tools Settings manages. */
@@ -265,6 +266,21 @@ type TokenReading =
 
 const UNKNOWN_TOKENS: TokenReading = { kind: "unknown" };
 
+interface ToolBrowsing {
+  readonly kind?: ToolKind;
+  readonly query?: string;
+}
+
+/**
+ * Each thread's open tool kind and search, kept for the session so the Context quick look and
+ * Context's Tools tab pick up where the other left off.
+ */
+const useToolBrowsing = create<Readonly<Record<string, ToolBrowsing>>>(() => ({}));
+
+function setToolBrowsing(key: string, change: ToolBrowsing) {
+  useToolBrowsing.setState((state) => ({ ...state, [key]: { ...state[key], ...change } }));
+}
+
 /**
  * A thread's tools: built-in tools, MCP servers and skills on their own tabs, with a search over
  * the open tab. Switches are staged until Restart agent session, which a running turn or
@@ -320,10 +336,15 @@ export function ThreadToolsPanel({
         ? showClaudeTools || managed.some((entry) => entry.kind === "mcpServers")
         : showClaudeTools,
   );
-  const [chosenKind, setKind] = useState<ToolKind>(kinds[0] ?? "builtin");
+  const browsing = useToolBrowsing((state) => state[key]);
+  const setKind = (kind: ToolKind) => setToolBrowsing(key, { kind });
+  const setQuery = (query: string) => setToolBrowsing(key, { query });
   // A tab can disappear while open, as when the thread moves off Claude; fall back to the first.
-  const kind = kinds.includes(chosenKind) ? chosenKind : (kinds[0] ?? "builtin");
-  const [query, setQuery] = useState("");
+  const kind =
+    browsing?.kind !== undefined && kinds.includes(browsing.kind)
+      ? browsing.kind
+      : (kinds[0] ?? "builtin");
+  const query = browsing?.query ?? "";
   const [showHelp, setShowHelp] = useState(false);
   const helpId = useId();
   const needle = query.trim().toLowerCase();
