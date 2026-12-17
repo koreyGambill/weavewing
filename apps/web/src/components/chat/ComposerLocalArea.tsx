@@ -355,7 +355,10 @@ const sameLayout = (a: QuickLookLayout, b: QuickLookLayout) =>
 
 /** The chat's own area in its pane, below any header; the chat column where there is none. */
 function chatAreaOf(area: HTMLElement): HTMLElement | null {
-  return area.closest<HTMLElement>("[data-chat-canvas]") ?? area.closest("[data-chat-column]");
+  return (
+    area.closest<HTMLElement>("[data-chat-canvas]:not([data-inline-side-chat-canvas])") ??
+    area.closest("[data-chat-column]")
+  );
 }
 
 function readLayout(area: HTMLElement, body: HTMLElement | null): QuickLookLayout {

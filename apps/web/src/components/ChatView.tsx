@@ -3829,7 +3829,12 @@ export default function ChatView(props: ChatViewProps) {
     >
       {tiledWorkspace ? null : conversationHeader}
 
-      <div className="relative flex min-h-0 min-w-0 flex-1 [container-type:size]">
+      <div
+        className={cn(
+          "relative flex min-h-0 min-w-0 flex-1",
+          inlineSideChat ? "[container-type:inline-size]" : "[container-type:size]",
+        )}
+      >
         <ThreadFindCanvas
           findOptions={{
             skills: timelineSkills,

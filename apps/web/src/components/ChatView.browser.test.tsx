@@ -153,6 +153,7 @@ vi.mock(import("~/rpc/requestLatencyState"), async (original) => ({
 }));
 
 it("shows the archived suffix inline and the full history when opened on its own", async () => {
+  await import("~/index.css");
   const source = threadWithHistory("rewind-main", 2);
   const archive = {
     ...threadWithHistory("rewind-archive", 1),
@@ -189,6 +190,10 @@ it("shows the archived suffix inline and the full history when opened on its own
     .element(pane.getByText("Answer 0 for rewind-archive.", { exact: false }))
     .toBeVisible();
   await expect.element(pane.getByText(prefix, { exact: false })).not.toBeInTheDocument();
+  const canvas = document.querySelector<HTMLElement>(
+    `${paneSelector} [data-inline-side-chat-canvas]`,
+  )!;
+  await vi.waitFor(() => expect(canvas.clientHeight).toBeGreaterThan(0));
   await userEvent.click(pane.getByRole("button", { name: "Open full chat" }));
   await vi.waitFor(() => expect(document.querySelector(paneSelector)).toBeNull());
   await expect.element(page.getByText(prefix, { exact: false })).toBeVisible();
