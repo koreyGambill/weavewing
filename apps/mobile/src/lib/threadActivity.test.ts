@@ -266,6 +266,140 @@ it.each(["showAll", "zen"] as const)(
   },
 );
 
+it("places saved revisions at visible assistant paragraphs and restores the fallback as visibility changes", () => {
+  const prompt = userMessage();
+  const first = "The **build** passed.";
+  const second = "The tests passed.";
+  const paragraph = `${first} ${second} The log is [here][log].`;
+  const reply = { ...assistantMessage(), text: `${paragraph}\n\n[log]: https://example.com` };
+  const closing = {
+    ...assistantMessage(),
+    id: TurnItemId.make("closing"),
+    messageId: MessageId.make("closing"),
+    phase: "final_answer" as const,
+    text: "That concludes the checks.",
+  };
+  const saved = [first, second].map((text, index) => {
+    const n = index + 1;
+    const answer = { n, text, answeredAt: "2026-06-20T00:00:02.000Z", runId };
+    const ask = {
+      id: "A3",
+      question: "Did the checks pass?",
+      askedInMessageId: prompt.messageId,
+      state: "answered" as const,
+      createdAt: "2026-06-20T00:00:01.000Z",
+      closedAt: null,
+      answers: [answer],
+      followUps: [],
+    };
+    const item = {
+      ...base(`save-${n}`, ask.createdAt, n),
+      type: "dynamic_tool" as const,
+      status: "completed" as const,
+      toolName: "mcp__weave__answer_give",
+      input: {},
+      output: { trackedAnswer: { id: ask.id, n } },
+    };
+    return { ask, answer, item };
+  });
+  const ask = { ...saved[0]!.ask, answers: saved.map(({ answer }) => answer) };
+  const trackedAnswers = { threadId, asks: new Map([[ask.id, ask]]) };
+  const buildCache = createThreadFeedCache();
+  const work = projected(command(), 4);
+  const followUp = projected(
+    {
+      ...prompt,
+      id: TurnItemId.make("follow-up"),
+      messageId: MessageId.make("follow-up"),
+      runId: RunId.make("follow-up-run"),
+    },
+    6,
+  );
+  const prefix = [
+    projected(prompt, 0),
+    ...saved.map(({ item }, index) => projected(item, index + 1)),
+  ];
+  const initialReply = projected(reply, 3);
+  const initialClose = projected(closing, 5);
+  const present = (
+    message = reply,
+    close = closing,
+    expanded = true,
+    inlineAnswerPassages = true,
+    visibility: "local" | "inherited" = "local",
+    next: ReadonlyArray<OrchestrationV2ProjectedTurnItem> = [],
+  ) => {
+    const feed = buildThreadFeed(
+      [
+        ...prefix,
+        message === reply && visibility === "local"
+          ? initialReply
+          : projected(message, 3, visibility),
+        work,
+        close === closing ? initialClose : projected(close, 5),
+        followUp,
+        ...next,
+      ],
+      { cache: buildCache },
+    );
+    const display = {
+      toolCallVisibility: "showAll" as const,
+      revealedMessageId: null,
+      trackedAnswers,
+      inlineAnswerPassages,
+    };
+    const rows = deriveThreadFeedPresentation(
+      feed,
+      null,
+      new Set(expanded ? [runId] : []),
+      new Set(),
+      null,
+      false,
+      buildCache,
+      display,
+    );
+    return {
+      reply: rows.find((row) => row.id === message.messageId),
+      fallback: rows.filter((row) => row.type === "tracked-answer").map((row) => row.answer.n),
+    };
+  };
+
+  const initial = present();
+  expect(initial).toMatchObject({
+    reply: {
+      message: { text: reply.text },
+      answerPassages: saved.map(({ answer }) => ({ ask, answer, paragraphEnd: paragraph.length })),
+    },
+    fallback: [],
+  });
+  expect(
+    present(reply, closing, true, true, "local", [
+      projected({ ...command(), runId: followUp.item.runId }, 7),
+    ]).reply,
+  ).toBe(initial.reply);
+  expect(present(reply, closing, false).fallback).toEqual([1, 2]);
+  expect(present({ ...reply, streaming: true }).fallback).toEqual([1, 2]);
+  expect(present({ ...reply, runId: RunId.make("another-run") }).fallback).toEqual([1, 2]);
+  expect(present(reply, closing, true, true, "inherited").fallback).toEqual([1, 2]);
+  expect(present(reply, closing, true, false).fallback).toEqual([1, 2]);
+  expect(
+    present({
+      ...reply,
+      text: `${first}\n\n${second}\n\nThe log is [here][log].\n\n[log]: https://example.com`,
+    }).reply,
+  ).toMatchObject({
+    answerPassages: [
+      { paragraphEnd: first.length },
+      { paragraphEnd: first.length + 2 + second.length },
+    ],
+  });
+  expect(present({ ...reply, text: `<details>\n\n${paragraph}\n\n</details>` }).fallback).toEqual([
+    1, 2,
+  ]);
+  expect(present(reply, { ...closing, text: first }).fallback).toEqual([1]);
+  expect(present().fallback).toEqual([]);
+});
+
 it("shows a compact command as one mobile divider before, during, and after compaction", () => {
   const startedAt = "2026-06-20T00:00:01.000Z";
   const prompt = projected({ ...userMessage(), text: "/compact", idleCompaction: "onReturn" }, 0);

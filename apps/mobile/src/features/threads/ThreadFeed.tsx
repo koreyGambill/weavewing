@@ -107,10 +107,7 @@ import {
   markdownImageSourceFragment,
 } from "@weave/client-runtime/markdown-images";
 import { resolveViewedImageAsset } from "@weave/client-runtime/work-log/presentation";
-import {
-  renderCodexInlineDirectivesAsMarkdown,
-  splitCodexArtifactTemplateMarkdown,
-} from "@weave/shared/codexMarkdownDirectives";
+import { renderCodexInlineDirectivesAsMarkdown } from "@weave/shared/codexMarkdownDirectives";
 import { CHAT_LIST_ANCHOR_OFFSET, resolveChatListAnchoredEndSpace } from "@weave/shared/chatList";
 import { imageMimeType } from "@weave/shared/image";
 import { videoMimeType } from "@weave/shared/video";
@@ -131,6 +128,7 @@ import {
   useState,
   useSyncExternalStore,
   useId,
+  type ComponentProps,
   type ComponentPropsWithRef,
   type Dispatch,
   type ReactNode,
@@ -177,7 +175,7 @@ import { FONT_FAMILIES } from "../../lib/fontFamilies";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
 import { downloadAndShareAttachment } from "../../lib/attachmentDownload";
-import { splitMarkdownDetails } from "../../lib/markdownDetails";
+import { splitAssistantMarkdown } from "../../lib/answerPassageMarkdown";
 import { markdownReferenceDefinitions, withReferenceDefinitions } from "../../lib/markdownDocument";
 import { hasWideMarkdownBlock } from "../../lib/wideMarkdownBlocks";
 import {
@@ -1256,6 +1254,7 @@ function ArtifactTemplateCard(props: {
 
 const AssistantMarkdownContent = memo(function AssistantMarkdownContent(props: {
   readonly markdown: string;
+  readonly definitions?: ReadonlyArray<string> | undefined;
   readonly environmentId: EnvironmentId;
   readonly markdownStyles: MarkdownStyleSet;
   readonly linkHandlers: MarkdownLinkHandlers;
@@ -1264,8 +1263,11 @@ const AssistantMarkdownContent = memo(function AssistantMarkdownContent(props: {
   readonly renderImage: MarkdownImageRenderer;
   readonly skills?: ReadonlyArray<SelectableMarkdownSkill> | undefined;
 }) {
-  const models = useModelMentions(props.environmentId, props.markdown);
-  const liveMarkdown = useLiveThreadLinkLabels(props.markdown, props.environmentId);
+  const markdown = props.definitions
+    ? withReferenceDefinitions(props.markdown, props.definitions)
+    : props.markdown;
+  const models = useModelMentions(props.environmentId, markdown);
+  const liveMarkdown = useLiveThreadLinkLabels(markdown, props.environmentId);
   const threadIcons = useThreadChipIcons(props.environmentId, liveMarkdown);
   const withGallery = useFilePreviewGallery();
   const onImagePress = props.linkHandlers.onImagePress;
@@ -1292,6 +1294,58 @@ const AssistantMarkdownContent = memo(function AssistantMarkdownContent(props: {
   );
 });
 
+function AssistantReplyMarkdown({
+  answerPassages,
+  threadRef,
+  workspaceRoot,
+  ...props
+}: ComponentProps<typeof AssistantMarkdownContent> & {
+  readonly answerPassages: Extract<ThreadFeedEntry, { type: "message" }>["answerPassages"];
+  readonly threadRef: ScopedThreadRef;
+  readonly workspaceRoot: string | null;
+}) {
+  if (!answerPassages?.length) return <AssistantMarkdownContent {...props} />;
+
+  const definitions = markdownReferenceDefinitions(props.markdown);
+  const content: ReactNode[] = [];
+  let cursor = 0;
+  for (const { paragraphEnd, ask, answer } of answerPassages) {
+    if (paragraphEnd > cursor) {
+      content.push(
+        <AssistantMarkdownContent
+          {...props}
+          key={`markdown:${cursor}`}
+          markdown={props.markdown.slice(cursor, paragraphEnd)}
+          definitions={definitions}
+        />,
+      );
+      cursor = paragraphEnd;
+    }
+    content.push(
+      <TrackedAnswerReplyDetails
+        key={`answer:${ask.id}:${answer.n}`}
+        inline
+        threadRef={threadRef}
+        ask={ask}
+        answer={answer}
+        workspaceRoot={workspaceRoot}
+      />,
+    );
+  }
+  const rest = props.markdown.slice(cursor);
+  if (rest.trim()) {
+    content.push(
+      <AssistantMarkdownContent
+        {...props}
+        key={`markdown:${cursor}`}
+        markdown={rest}
+        definitions={definitions}
+      />,
+    );
+  }
+  return content;
+}
+
 // Folds split first, so an artifact card inside a fold stays inside it.
 function AssistantMarkdownBlocks(props: {
   readonly markdown: string;
@@ -1305,11 +1359,7 @@ function AssistantMarkdownBlocks(props: {
   readonly models: ReturnType<typeof useModelMentions>;
 }) {
   const { blocks, definitions } = useMemo(() => {
-    const blocks = splitMarkdownDetails(props.markdown).map((block) =>
-      block.kind === "details"
-        ? block
-        : { ...block, segments: splitCodexArtifactTemplateMarkdown(block.markdown) },
-    );
+    const blocks = splitAssistantMarkdown(props.markdown);
     const [first] = blocks;
     // A reply rendered as one document resolves its own references; skip the extra parse.
     const whole = blocks.length === 1 && first?.kind === "markdown" && first.segments.length === 1;
@@ -2546,8 +2596,11 @@ function renderFeedEntry(
       >
         {renderedText.trim().length > 0 ? (
           <MarkdownImageAvailableWidthContext value={props.markdownContentWidth}>
-            <AssistantMarkdownContent
+            <AssistantReplyMarkdown
               markdown={renderedText}
+              answerPassages={entry.answerPassages}
+              threadRef={scopeThreadRef(props.environmentId, props.threadId)}
+              workspaceRoot={props.workspaceRoot ?? null}
               environmentId={props.environmentId}
               markdownStyles={styles}
               linkHandlers={props.markdownLinkHandlers}
@@ -3020,7 +3073,12 @@ function useThreadFeedPresentation(
     [questions],
   );
   const cardsOn = useWaitingCardsEnabled(props.environmentId) === true;
-  const answersRef = cardsOn ? props.detailRef : null;
+  const answersRef =
+    cardsOn &&
+    props.detailRef?.environmentId === props.environmentId &&
+    props.detailRef.threadId === props.threadId
+      ? props.detailRef
+      : null;
   const { data: answers } = useTrackedAnswers(answersRef, false);
   const answersThreadId = answersRef?.threadId;
   const trackedAnswers = useMemo(
@@ -3050,6 +3108,7 @@ function useThreadFeedPresentation(
         toolCallVisibility: props.toolCallVisibility ?? "showAll",
         revealedMessageId,
         questionCardIds,
+        inlineAnswerPassages: true,
         ...(trackedAnswers === undefined ? {} : { trackedAnswers }),
       },
     ),
