@@ -95,6 +95,7 @@ const setup = Effect.fnUntraced(function* (
     /** Records First goal as active. */
     active?: boolean;
     completed?: boolean;
+    repeated?: boolean | "sparse";
     unchangedNote?: boolean;
     /** Adds a second initiative the lead thread leads, with one goal. */
     secondLead?: boolean;
@@ -525,45 +526,78 @@ const setup = Effect.fnUntraced(function* (
       return { sequence };
     }),
   );
+  const original = { ...completed, notes: "Original report", statusChangedAt: timestamp };
+  const repeatedEntries: GroupHistoryPage["entries"] = [
+    {
+      sequence: 4,
+      occurredAt: confirmedAt,
+      actor: { kind: "user" },
+      changes: [{ entity: "group", before: beforeCompletion, after: completed }],
+    },
+    {
+      sequence: 3,
+      occurredAt: timestamp,
+      actor: { kind: "user" },
+      changes: [{ entity: "group", before: original, after: beforeCompletion }],
+    },
+    {
+      sequence: 2,
+      occurredAt: timestamp,
+      actor: { kind: "user" },
+      changes: [{ entity: "group", before: beforeCompletion, after: original }],
+    },
+  ];
+  function repeatedPage(beforeSequence?: number): GroupHistoryPage {
+    const entries = repeatedEntries.filter(
+      (event) => beforeSequence === undefined || event.sequence < beforeSequence,
+    );
+    if (options.repeated !== "sparse") return { entries, nextBeforeSequence: null };
+    return {
+      entries: entries.slice(0, 1),
+      nextBeforeSequence: entries.length > 1 ? entries[0]!.sequence : null,
+    };
+  }
   const loadHistory = vi.fn(({ beforeSequence }: GroupHistoryInput) =>
     Effect.succeed<GroupHistoryPage>(
-      options.completed
-        ? {
-            entries: [
-              beforeSequence
-                ? {
-                    sequence: 1,
-                    occurredAt: confirmedAt,
-                    actor: { kind: "thread", environmentId: ENVIRONMENT_ID, threadId: helper.id },
-                    changes: [{ entity: "group", before: beforeCompletion, after: completed }],
-                  }
-                : {
-                    sequence: 2,
-                    occurredAt: "2026-03-19T00:00:00.000Z",
-                    actor: { kind: "user" },
-                    changes: [{ entity: "group", before: completed, after: initial.groups[1]! }],
-                  },
-            ],
-            nextBeforeSequence: beforeSequence ? null : 2,
-          }
-        : {
-            entries: [
-              {
-                sequence: beforeSequence ? 1 : 2,
-                occurredAt: timestamp,
-                actor: beforeSequence
-                  ? { kind: "system" }
-                  : { kind: "thread", environmentId: ENVIRONMENT_ID, threadId: helper.id },
-                changes: [
-                  { entity: "group", before: null, after: initial.groups[1]! },
-                  ...(options.catalogue
-                    ? [{ entity: "group" as const, before: null, after: initial.groups[2]! }]
-                    : []),
-                ],
-              },
-            ],
-            nextBeforeSequence: beforeSequence ? null : 2,
-          },
+      options.repeated
+        ? repeatedPage(beforeSequence)
+        : options.completed
+          ? {
+              entries: [
+                beforeSequence
+                  ? {
+                      sequence: 1,
+                      occurredAt: confirmedAt,
+                      actor: { kind: "thread", environmentId: ENVIRONMENT_ID, threadId: helper.id },
+                      changes: [{ entity: "group", before: beforeCompletion, after: completed }],
+                    }
+                  : {
+                      sequence: 2,
+                      occurredAt: "2026-03-19T00:00:00.000Z",
+                      actor: { kind: "user" },
+                      changes: [{ entity: "group", before: completed, after: initial.groups[1]! }],
+                    },
+              ],
+              nextBeforeSequence: beforeSequence ? null : 2,
+            }
+          : {
+              entries: [
+                {
+                  sequence: beforeSequence ? 1 : 2,
+                  occurredAt: timestamp,
+                  actor: beforeSequence
+                    ? { kind: "system" }
+                    : { kind: "thread", environmentId: ENVIRONMENT_ID, threadId: helper.id },
+                  changes: [
+                    { entity: "group", before: null, after: initial.groups[1]! },
+                    ...(options.catalogue
+                      ? [{ entity: "group" as const, before: null, after: initial.groups[2]! }]
+                      : []),
+                  ],
+                },
+              ],
+              nextBeforeSequence: beforeSequence ? null : 2,
+            },
     ),
   );
   const history = answerRpc(WS_METHODS.groupsHistory, loadHistory);
@@ -1313,6 +1347,73 @@ it.effect("keeps a matching lead note visible once when the completion is expand
       using writeText = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
       await report.getByRole("button", { name: "Copy report", exact: true }).click();
       await vi.waitFor(() => expect(writeText).toHaveBeenCalledWith(completedNote));
+    });
+  }),
+);
+
+it.effect("compares separate completions of the same goal without changing the current note", () =>
+  Effect.gen(function* () {
+    using fixture = yield* setup({ completed: true, repeated: true });
+    yield* Effect.promise(async () => {
+      await using _app = await openApp(fixture.pageUrl);
+      await page.getByRole("button", { name: "Completion report", exact: true }).click();
+      const report = page.getByRole("region", { name: "Completion report" });
+      await expect.element(report.getByText(/The new navigation is ready/)).toBeVisible();
+      await report.getByRole("button", { name: "Earlier completion" }).click();
+      await expect.element(report.getByText("Original report")).toBeVisible();
+      await expect.element(report.getByText(/The new navigation is ready/)).not.toBeInTheDocument();
+      const earlier = report.getByRole("button", { name: "Earlier completion" });
+      await expect.element(earlier).toHaveFocus();
+      await expect.element(earlier).toHaveAttribute("aria-disabled", "true");
+      using writeText = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
+      await report.getByRole("button", { name: "Copy report" }).click();
+      await vi.waitFor(() => expect(writeText).toHaveBeenCalledWith("Original report"));
+      await report.getByRole("button", { name: "Newer completion" }).click();
+      await expect.element(report.getByText(/The new navigation is ready/)).toBeVisible();
+      await expect.element(page.getByText(laterNote).first()).toBeVisible();
+    });
+  }),
+);
+
+it.effect("skips sparse pages when returning to the newer completion", () =>
+  Effect.gen(function* () {
+    using fixture = yield* setup({ completed: true, repeated: "sparse" });
+    yield* Effect.promise(async () => {
+      await using _app = await openApp(fixture.pageUrl);
+      await page.getByRole("button", { name: "Completion report", exact: true }).click();
+      const report = page.getByRole("region", { name: "Completion report" });
+      const more = report.getByRole("button", { name: "Search older history" });
+      await more.click();
+      await expect.element(report.getByText("No completion found on this page.")).toBeVisible();
+      await expect.element(more).toHaveFocus();
+      await more.click();
+      await expect.element(report.getByText("Original report")).toBeVisible();
+      await report.getByRole("button", { name: "Newer completion" }).click();
+      await expect.element(report.getByText(/The new navigation is ready/)).toBeVisible();
+    });
+  }),
+);
+
+it.effect("finds finished goals by note, linked ticket and assigned session in the popup", () =>
+  Effect.gen(function* () {
+    using fixture = yield* setup({
+      completed: true,
+      tickets: true,
+      assigned: [{ goal: "first", status: "completed" }],
+    });
+    yield* Effect.promise(async () => {
+      await using _app = await openApp(`/${ENVIRONMENT_ID}/${fixture.lead.id}`);
+      await goalsButton().click();
+      const goals = page.getByRole("region", { name: "Initiative goals" });
+      const search = goals.getByRole("searchbox", { name: "Search initiatives and goals" });
+      for (const value of ["bw-2", "FOLLOW-UP NOTE", "worker 0"]) {
+        await search.fill(value);
+        await expect.element(goals.getByRole("button", { name: /^First goal/ })).toBeVisible();
+        await expect
+          .element(goals.getByRole("button", { name: /^Other goal/ }))
+          .not.toBeInTheDocument();
+      }
+      expect(fixture.loadHistory).not.toHaveBeenCalled();
     });
   }),
 );

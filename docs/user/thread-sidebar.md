@@ -348,6 +348,10 @@ lists goals across initiatives with the most recently updated first. Choose
 **This thread** to limit the list to initiatives this thread leads, belongs to
 or watches. **Working** shows current activity and **Finished** shows closed work.
 
+Search also checks current goal notes, status reasons, ticket links, assigned
+session titles and current decisions. It skips withdrawn choices and earlier
+versions. Open the goal to inspect its history.
+
 Expand a goal and choose **Goal history** to see who changed it and when.
 Open **Change details** to compare notes, assignments or ticket links. Choose
 a thread name to inspect the conversation beside your chat.
@@ -363,6 +367,11 @@ saving your draft. On a phone you can read current decisions.
 marked done. **Recorded facts** shows who marked it done, when, and which
 tickets were linked then. **Decisions at completion** shows the choices in
 force at that point. A later edit to the goal leaves that report intact.
+If a reopened goal finishes again, use **Earlier** and **Newer** to compare
+reports. Earlier reports show the completion time above the text.
+**Search older history** looks farther back when the next result is outside
+the loaded history. **Copy report** copies the report you are viewing.
+
 A completion records what the lead reported. Check the linked source for
 evidence of a release or installation.
 
