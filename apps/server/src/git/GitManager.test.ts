@@ -5603,7 +5603,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       Effect.gen(function* () {
         const gate = {
           matches: (args: ReadonlyArray<string>) =>
-            args[0] === "rev-parse" && args[1] === "--verify" && args[2] === "HEAD^{commit}",
+            args[0] === "rev-parse" && args.includes("--verify") && args.at(-1) === "HEAD^{commit}",
           reached: yield* Deferred.make<void>(),
           release: yield* Deferred.make<void>(),
         };
