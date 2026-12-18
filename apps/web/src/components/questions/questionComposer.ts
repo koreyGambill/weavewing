@@ -216,9 +216,7 @@ export async function addDraftedAnswersToComposer(input: {
     saved && saved.revision > (input.workspace?.revision ?? -1) ? saved : input.workspace;
   const questions = workspace?.questions ?? [];
   const hasOptions = new Set(
-    questions.flatMap((question) =>
-      question.options.length > 0 ? [question.id] : [],
-    ),
+    questions.flatMap((question) => (question.options.length > 0 ? [question.id] : [])),
   );
   const isDiscussion = (record: ArtifactAnswerContextRecord) =>
     record.choice === "" && hasOptions.has(record.questionId);
