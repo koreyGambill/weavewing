@@ -26,7 +26,7 @@ interface BriefDraft {
 }
 
 // Following a source can unmount the editor before the user returns to save or discard.
-const useBriefDrafts = create<ReadonlyMap<string, BriefDraft>>(() => new Map());
+export const useBriefDrafts = create<ReadonlyMap<string, BriefDraft>>(() => new Map());
 
 export function ThreadBriefEditor({ threadRef }: { threadRef: ScopedThreadRef }) {
   const { environmentId, threadId } = threadRef;

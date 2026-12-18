@@ -8,7 +8,7 @@ import { DEFAULT_UNIFIED_SETTINGS } from "@weave/contracts/settings";
 import { render } from "../../../test/render";
 import { useToolSidebarStore } from "../../toolSidebarStore";
 import { ComposerContextRing } from "../chat/ComposerContextRing";
-import { ThreadBriefEditor } from "./ThreadBriefEditor";
+import { ThreadBriefEditor, useBriefDrafts } from "./ThreadBriefEditor";
 import { QuickLookStack } from "../../../test/quickLookOutlet";
 
 const state = vi.hoisted(() => ({
@@ -58,6 +58,7 @@ const brief: ThreadBrief = {
   sourceRunAt: null,
 };
 const setup = (writable: boolean) => {
+  useBriefDrafts.setState(useBriefDrafts.getInitialState(), true);
   state.writable = writable;
   state.update.mockReset();
   state.workspaceGet.mockClear();

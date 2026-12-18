@@ -16,6 +16,7 @@ import { userEvent } from "vite-plus/test/browser";
 import "~/index.css";
 import { act, render } from "../../test/render";
 import { openPendingDecisions } from "../components/decisions/decisionReveal";
+import { useBriefDrafts } from "../components/reviews/ThreadBriefEditor";
 import type { ContextTab } from "../components/ToolSidebar.logic";
 import { getTileGroups } from "../threadTileLayout";
 import { selectThreadTileLayout, useRightPanelStore } from "../rightPanelStore";
@@ -141,6 +142,7 @@ function ContextTile() {
 }
 
 function setup() {
+  useBriefDrafts.setState(useBriefDrafts.getInitialState(), true);
   state.projection = { sequence: 1, groups: [], memberships: [] };
   mounts.thread = 0;
   mounts.usage = 0;
