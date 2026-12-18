@@ -3143,6 +3143,19 @@ export const layer: Layer.Layer<
               yield* settleRunningHandoffItems(allHandoffs, "deferred");
             }
             const start = compact ? session.compactThread! : session.startTurn;
+            const deliveredPrompt = {
+              ...promptShape,
+              history: delivery.context,
+              historyInjected: delivery.injected,
+            };
+            let prompt = promptFor({ ...deliveredPrompt, handoffs: allHandoffs });
+            if (
+              prompt.replayedAlongsideHandoff &&
+              session.promptCharsLeft !== undefined &&
+              (yield* session.promptCharsLeft({ ...turnInput.message, text: prompt.text })) < 0
+            ) {
+              prompt = promptFor(deliveredPrompt);
+            }
             const {
               context,
               text: renderedText,
@@ -3153,11 +3166,7 @@ export const layer: Layer.Layer<
               deliveredDecisions,
               deliveredGuidanceOrdinal,
               deliveredUpkeep,
-            } = promptFor({
-              ...promptShape,
-              history: delivery.context,
-              historyInjected: delivery.injected,
-            });
+            } = prompt;
             const { restartContinuationOfRunId: _resumedRunId, ...promptedInput } = turnInput;
             const startInput = noteContinuation ? promptedInput : turnInput;
             const { resume: _resume, ...contextInput } = startInput;
@@ -3623,6 +3632,7 @@ export const layer: Layer.Layer<
                 {
                   at: DateTime.toEpochMillis(item.completedAt ?? item.updatedAt),
                   afterTokenCount: item.afterTokenCount,
+                  runId: item.runId,
                 },
               ]
             : [],
@@ -3633,7 +3643,13 @@ export const layer: Layer.Layer<
               earlier.status === "completed" &&
               earlier.completedAt !== null &&
               compactMessages.has(earlier.userMessageId)
-                ? [{ at: DateTime.toEpochMillis(earlier.completedAt), afterTokenCount: undefined }]
+                ? [
+                    {
+                      at: DateTime.toEpochMillis(earlier.completedAt),
+                      afterTokenCount: undefined,
+                      runId: earlier.id,
+                    },
+                  ]
                 : [],
             )
           : []),
@@ -3790,6 +3806,7 @@ export const layer: Layer.Layer<
         readonly resume: boolean;
         readonly refresh: string | undefined;
         readonly retryingHandoff?: boolean;
+        readonly handoffs?: ReadonlyArray<OrchestrationV2ContextHandoff>;
         /** This turn's handoff history went into the provider's own conversation. */
         readonly historyInjected?: boolean;
       }) => {
@@ -3892,8 +3909,22 @@ export const layer: Layer.Layer<
           ]
             .filter((part) => part !== "")
             .join("\n\n");
-        // A handoff carries its own history, inline or injected, and a new conversation has
-        // nothing compacted.
+        // A retry delta can carry only runs after compaction, leaving the earlier chat due.
+        const compactedRun = projection.runs.find(
+          (candidate) => candidate.id === replaySource?.compaction.runId,
+        );
+        const laterRetryDelta =
+          compactedRun !== undefined &&
+          input.handoffs !== undefined &&
+          input.handoffs.length > 0 &&
+          input.handoffs.every(
+            (handoff) =>
+              handoff.strategy === "delta_since_target_last_seen" &&
+              handoff.fromProviderThreadIds.length === 1 &&
+              handoff.fromProviderThreadIds[0] === input.target.id &&
+              handoff.toProviderThreadId === input.target.id &&
+              handoff.coveredRunOrdinals.from > compactedRun.ordinal,
+          );
         const historyInjected =
           input.historyInjected === true ||
           getHandoffs().some(
@@ -3903,8 +3934,7 @@ export const layer: Layer.Layer<
           deferred ||
           input.resume ||
           !sameConversation ||
-          input.history !== "" ||
-          historyInjected ||
+          ((input.history !== "" || historyInjected) && !laterRetryDelta) ||
           replaySource === undefined
             ? null
             : chatReplayForTurn({
@@ -3928,6 +3958,7 @@ export const layer: Layer.Layer<
         return {
           context,
           text: renderInput(goalCommand ? userText : withInlineContext(context, userText)),
+          replayedAlongsideHandoff: replay !== null && (input.history !== "" || historyInjected),
           sideChatContext,
           rewindSummary,
           rewindSummaryContext,
