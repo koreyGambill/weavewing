@@ -13,9 +13,11 @@ import { requestThreadMessageJump } from "../threadMessageJump";
 export function QuestionCorrectionHistory({
   correction,
   threadRef,
+  onRevealSource,
 }: {
   readonly correction: QuestionCorrectionChain;
   readonly threadRef: QuestionThreadRef;
+  readonly onRevealSource: (() => void) | undefined;
 }) {
   const [expanded, setExpanded] = useState(false);
   const source = (label: string, messageId: MessageId | undefined) =>
@@ -23,12 +25,13 @@ export function QuestionCorrectionHistory({
       <Button
         label={label}
         size="compact"
-        onPress={() =>
+        onPress={() => {
+          onRevealSource?.();
           requestThreadMessageJump(
             scopedThreadKey(threadRef.environmentId, threadRef.threadId),
             messageId,
-          )
-        }
+          );
+        }}
       />
     );
   const { latest, prior } = correction;

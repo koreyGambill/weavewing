@@ -18,6 +18,7 @@ import { ThreadQuestionCard } from "./ThreadQuestionCard";
 export function ThreadQuestionHistory(props: {
   readonly threadRef: QuestionThreadRef;
   readonly workspaceRoot: string | null;
+  readonly onRevealCorrectionSource?: () => void;
 }) {
   const { workspace } = useThreadQuestionsWorkspace(props.threadRef);
   const closed =
@@ -34,6 +35,7 @@ export function ThreadQuestionHistory(props: {
           threadRef={props.threadRef}
           questionId={question.id}
           workspaceRoot={props.workspaceRoot}
+          onRevealCorrectionSource={props.onRevealCorrectionSource}
         />
       ))}
     </View>

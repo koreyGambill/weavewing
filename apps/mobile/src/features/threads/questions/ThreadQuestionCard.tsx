@@ -73,6 +73,7 @@ export interface ThreadQuestionCardProps {
   /** Resolves relative file links in the question's details. */
   readonly workspaceRoot?: string | null;
   readonly composerActionsDisabled?: boolean;
+  readonly onRevealCorrectionSource?: (() => void) | undefined;
   /**
    * Lays out an open question in place of the card, such as a queue screen: `body` scrolls, and
    * `footer` holds the note and the actions, to pin within reach. Closed questions keep their
@@ -105,6 +106,7 @@ export function ThreadQuestionCard(props: ThreadQuestionCardProps) {
       addRequiresReopen={props.addRequiresReopen ?? false}
       question={question}
       correction={correction}
+      onRevealCorrectionSource={props.onRevealCorrectionSource}
       replaces={
         correction === undefined ? threadQuestionReplaced(workspace.questions, question.id) : null
       }
@@ -285,6 +287,7 @@ function QuestionCard(props: {
   readonly workspaceRoot: string | null;
   readonly question: ThreadQuestion;
   readonly correction: QuestionCorrectionChain | undefined;
+  readonly onRevealCorrectionSource: (() => void) | undefined;
   /** The question this one replaced, whose unsent note it can take over. */
   readonly replaces: ThreadQuestion | null;
   readonly sentNotes: ReadonlyArray<ThreadQuestionSentNote>;
@@ -477,7 +480,11 @@ function QuestionCard(props: {
           ) : null}
         </View>
         {correction === undefined ? null : (
-          <QuestionCorrectionHistory correction={correction} threadRef={threadRef} />
+          <QuestionCorrectionHistory
+            correction={correction}
+            threadRef={threadRef}
+            onRevealSource={props.onRevealCorrectionSource}
+          />
         )}
         {expanded ? <QuestionSentNotes threadRef={threadRef} notes={props.sentNotes} /> : null}
         {errorNotice}
@@ -597,7 +604,11 @@ function QuestionCard(props: {
         </Text>
       ) : null}
       {correction === undefined ? null : (
-        <QuestionCorrectionHistory correction={correction} threadRef={threadRef} />
+        <QuestionCorrectionHistory
+          correction={correction}
+          threadRef={threadRef}
+          onRevealSource={props.onRevealCorrectionSource}
+        />
       )}
       <QuestionSentNotes threadRef={threadRef} notes={props.sentNotes} />
       {errorNotice}

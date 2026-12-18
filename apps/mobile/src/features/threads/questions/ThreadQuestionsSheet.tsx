@@ -93,6 +93,7 @@ export function ThreadQuestionsSheet(props: {
             : { startQuestionId: props.startQuestionId })}
           onSend={props.onSend}
           onSent={props.onClose}
+          onRevealCorrectionSource={props.onClose}
           onShowOthers={() => setShowAll(true)}
         />
       </Sheet>
@@ -146,6 +147,7 @@ export function ThreadQuestionsSheet(props: {
                 threadRef={props.threadRef}
                 questionId={item.questionId}
                 workspaceRoot={props.workspaceRoot}
+                onRevealCorrectionSource={props.onClose}
                 composerActionsDisabled={props.composerActionsDisabled}
               />
             </View>

@@ -57,6 +57,7 @@ export function ThreadQuestionPane(props: {
     <ThreadQuestionCard
       threadRef={props.threadRef}
       questionId={props.questionId}
+      onRevealCorrectionSource={props.onDone}
       workspaceRoot={props.workspaceRoot}
       composerActionsDisabled={props.composerActionsDisabled}
     />

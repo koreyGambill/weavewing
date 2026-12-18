@@ -52,6 +52,7 @@ export function ThreadQuestionQueue(props: {
   /** Sends the message draft as the composer would; resolves why it did not, or null once sent. */
   readonly onSend: () => Promise<string | null>;
   readonly onSent: () => void;
+  readonly onRevealCorrectionSource?: () => void;
   /** Opens the questions the queue leaves out, such as a list of every question. */
   readonly onShowOthers?: () => void;
 }) {
@@ -195,6 +196,7 @@ export function ThreadQuestionQueue(props: {
           key={current.id}
           threadRef={props.threadRef}
           questionId={current.id}
+          onRevealCorrectionSource={props.onRevealCorrectionSource}
           workspaceRoot={props.workspaceRoot}
           composerActionsDisabled={props.composerActionsDisabled}
         />,
@@ -206,6 +208,7 @@ export function ThreadQuestionQueue(props: {
         key={current.id}
         threadRef={props.threadRef}
         questionId={current.id}
+        onRevealCorrectionSource={props.onRevealCorrectionSource}
         workspaceRoot={props.workspaceRoot}
         composerActionsDisabled={props.composerActionsDisabled}
         // Review leaves out a question set aside while the queue was open, so it is reopened first.
