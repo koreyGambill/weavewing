@@ -828,9 +828,109 @@ it.effect(
         (yield* groups.openGoals(parentThread)).map(({ goal }) => goal.id),
         [goalId],
       );
+      const completion = yield* groups.dispatch({
+        commandId: CommandId.make("complete-for-evidence"),
+        commands: [{ type: "group.set-status", groupId: goalId, status: "done" }],
+      });
+      yield* groups.dispatch({
+        commandId: CommandId.make("reopen-before-evidence"),
+        commands: [{ type: "group.set-status", groupId: goalId, status: null }],
+      });
+      const evidenceFor = { goalId, completionSequence: completion.sequence };
+      const evidence = {
+        type: "group.add-evidence" as const,
+        groupId: goalId,
+        initiativeId: first,
+        completionSequence: completion.sequence,
+        report: { kind: "test" as const, summary: "Focused checks passed" },
+      };
+      const dispatchEvidence = (
+        id: string,
+        command: Extract<GroupCommand, { type: "group.add-evidence" }> = evidence,
+      ) => groups.dispatch({ commandId: CommandId.make(id), commands: [command] }, owner);
+      const baseline = yield* groups.history({ initiativeId: first });
+      const projection = yield* groups.list();
+      assert.deepEqual(yield* groups.history({ initiativeId: first, evidenceFor }), {
+        evidenceFor,
+        entries: [],
+        nextBeforeSequence: null,
+      });
+      for (const command of [
+        { ...evidence, completionSequence: drop.sequence },
+        { ...evidence, initiativeId: second },
+      ]) {
+        const failure = yield* Effect.flip(dispatchEvidence("invalid-evidence", command));
+        assert.equal(failure.reason, "completion-not-found");
+      }
+      const mixed = yield* Effect.flip(
+        groups.dispatch({
+          commandId: CommandId.make("mixed-evidence"),
+          commands: [evidence, { type: "group.set-notes", groupId: goalId, notes: "Other" }],
+        }),
+      );
+      assert.equal(mixed.reason, "evidence-conflict");
+      const report = yield* dispatchEvidence("evidence");
+      assert.deepEqual(yield* dispatchEvidence("evidence"), report);
+      const correction = {
+        ...evidence,
+        report: { ...evidence.report, correctsSequence: report.sequence },
+      };
+      const corrections = yield* Effect.all(
+        ["correct-evidence", "competing-correction"].map((id) =>
+          dispatchEvidence(id, correction).pipe(Effect.result),
+        ),
+        { concurrency: "unbounded" },
+      );
+      assert.equal(corrections.filter((result) => result._tag === "Success").length, 1);
+      const rejected = corrections.find((result) => result._tag === "Failure");
+      assert.equal(rejected?.failure.reason, "evidence-conflict");
+      assert.deepEqual(yield* groups.history({ initiativeId: first }), baseline);
+      assert.deepEqual((yield* groups.list()).groups, projection.groups);
+      const latest = yield* groups.history({ initiativeId: first, evidenceFor, limit: 1 });
+      assert.equal(latest.entries[0]?.evidence?.report.correctsSequence, report.sequence);
+      assert.equal(latest.nextBeforeSequence, latest.entries[0]?.sequence);
+      const original = yield* groups.history({
+        initiativeId: first,
+        evidenceFor,
+        beforeSequence: latest.nextBeforeSequence!,
+      });
+      assert.deepEqual(original.entries[0]?.actor, owner);
+      assert.isString(original.entries[0]?.occurredAt);
+      assert.deepEqual(original.entries[0]?.changes, []);
+      assert.deepEqual(original.entries[0]?.evidence, { ...evidenceFor, report: evidence.report });
+      assert.equal(original.nextBeforeSequence, null);
+      const recompletion = yield* groups.dispatch({
+        commandId: CommandId.make("complete-again"),
+        commands: [
+          { type: "group.move", groupId: goalId, parentId: second, order: 0 },
+          { type: "group.set-status", groupId: goalId, status: "done" },
+        ],
+      });
+      const wrongCorrection = yield* Effect.flip(
+        dispatchEvidence("cross-completion-correction", {
+          ...correction,
+          initiativeId: second,
+          completionSequence: recompletion.sequence,
+        }),
+      );
+      assert.equal(wrongCorrection.reason, "evidence-conflict");
+      const wrongInitiative = yield* Effect.flip(
+        dispatchEvidence("old-initiative", {
+          ...evidence,
+          completionSequence: recompletion.sequence,
+        }),
+      );
+      assert.equal(wrongInitiative.reason, "completion-not-found");
+      yield* dispatchEvidence("recompletion-evidence", {
+        ...evidence,
+        initiativeId: second,
+        completionSequence: recompletion.sequence,
+      });
+      assert.equal((yield* groups.history({ initiativeId: first, evidenceFor })).entries.length, 2);
       yield* groups.dispatch({
         commandId: CommandId.make("drop-then-promote"),
         commands: [
+          { type: "group.move", groupId: goalId, parentId: first, order: 0 },
           { type: "group.set-status", groupId: goalId, status: "done" },
           { type: "group.delete", groupId: first },
           { type: "membership.add", groupId: second, threadId: parentThread },
