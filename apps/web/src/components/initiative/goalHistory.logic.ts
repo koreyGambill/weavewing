@@ -50,27 +50,25 @@ export function describeGoalActivity(
   const { before, after } = change;
   const group = after ?? before;
   if (!group) return { summaries, details };
+  const updates: string[] = [];
   const label = group.kind === "goal" ? "Goal" : "Initiative";
   if (!before || !after) summaries.push(`${label} ${after ? "added" : "removed"} · ${group.name}`);
   if (before && after) {
     if (before.name !== after.name) summaries.push(`Renamed ${before.name} to ${after.name}`);
     if (before.status !== after.status) {
       const status = after.status ? `Marked ${after.status.replaceAll("_", " ")}` : "Reopened";
-      summaries.push(
-        `${group.name} · ${status}${after.statusReason ? `: ${after.statusReason}` : ""}`,
-      );
+      updates.push(`${status}${after.statusReason ? `: ${after.statusReason}` : ""}`);
       details.push({
         label: "Status",
         before: before.status?.replaceAll("_", " ") ?? "Derived",
         after: after.status?.replaceAll("_", " ") ?? "Derived",
       });
     }
-    if (before.order !== after.order) summaries.push(`${group.name} · Order changed`);
+    if (before.order !== after.order) updates.push("Order changed");
   }
 
-  const groupName = group.name;
   function record(label: string, summary: string, previous: ActivityValue, next: ActivityValue) {
-    if (before && after) summaries.push(`${groupName} · ${summary}`);
+    if (before && after) updates.push(summary);
     details.push({ label, before: previous, after: next });
   }
 
@@ -81,7 +79,7 @@ export function describeGoalActivity(
   const nextReason = after?.statusReason ?? null;
   if (previousReason !== nextReason) {
     if (before && after && before.status === after.status && nextReason) {
-      summaries.push(`${groupName} · Reason changed: ${nextReason}`);
+      updates.push(`Reason changed: ${nextReason}`);
     }
     details.push({ label: "Status reason", before: previousReason, after: nextReason });
   }
@@ -109,5 +107,6 @@ export function describeGoalActivity(
   ) {
     record("Tracker links", "Tracker links changed", previousLinks, nextLinks);
   }
+  if (updates.length) summaries.push(`${group.name} · ${updates.join(" · ")}`);
   return { summaries, details };
 }

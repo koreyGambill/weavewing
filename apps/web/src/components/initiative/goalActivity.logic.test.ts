@@ -52,6 +52,9 @@ it("keeps recorded notes and cleared reasons alongside same-count tracker replac
     new Map(),
   );
 
+  expect(activity.summaries).toEqual([
+    "Migrate data · Marked done · Notes updated · Tracker links changed",
+  ]);
   expect(activity.details).toEqual([
     { label: "Status", before: "blocked", after: "done" },
     { label: "Notes", before: "First report", after: "Reviewed" },
