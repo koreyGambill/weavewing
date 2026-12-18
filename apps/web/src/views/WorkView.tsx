@@ -180,7 +180,7 @@ export function WorkView({
   onWorkTabChange?: (tab: WorkTab) => void;
   /** The initiative section a tile shows; the side panel keeps its own. */
   initiative?: string | null;
-  onInitiativeChange?: (section: `initiative:${string}`) => void;
+  onInitiativeChange?: (section: `initiative:${string}` | null) => void;
 }) {
   const panelSection = useToolSidebarStore((state) => state.revealSection);
   const preferredTab = selectedTab ?? DEFAULT_WORK_TAB;
@@ -221,6 +221,7 @@ export function WorkView({
               <InitiativeTool
                 thread={thread}
                 section={initiative}
+                onBrowse={() => onInitiativeChange?.(null)}
                 onSelect={(environmentId, groupId) =>
                   onInitiativeChange?.(initiativeSection(environmentId, groupId))
                 }

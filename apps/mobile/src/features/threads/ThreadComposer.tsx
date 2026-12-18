@@ -516,6 +516,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const project = useProject(scopeProjectRef(props.environmentId, props.selectedThread.projectId));
   const { themeVariables: materialTheme } = useAppearancePreferences();
   const composerPanel = materialTheme["--color-composer-panel"];
+  const composerSurface = materialTheme["--color-composer-surface"];
   const navigation = useNavigation();
   const foregroundColor = useUniwindTheme()["--color-foreground"];
   const bodyText = useComposerTextRole();
@@ -1376,8 +1377,8 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                 <ComposerToolbarRow paddingTop={0} paddingBottom={2} paddingHorizontal={4}>
                   {attachmentControl}
                   <ComposerToolbarScroller
-                    fadeOpaque={composerPanel}
-                    fadeTransparent={themeColorWithAlpha(composerPanel, 0)}
+                    fadeOpaque={composerSurface}
+                    fadeTransparent={themeColorWithAlpha(composerSurface, 0)}
                   >
                     {contextControls}
                     {collaborationControls}

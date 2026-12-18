@@ -97,19 +97,17 @@ export function InitiativeTool({
   thread: ScopedThreadRef | null;
   section: string | null;
   onSelect?: (environmentId: EnvironmentId, groupId: GroupId) => void;
-  onBrowse?: () => void;
+  onBrowse: () => void;
 }) {
   const enabled = useInitiativesEnabled();
   const connected = useAtomValue(enabled ? connectedGroupReadStatesAtom : noConnections);
   const environments = useAtomValue(environmentsAtom);
   const [onlyThread, setOnlyThread] = useState(false);
   const [search, setSearch] = useState("");
-  const [browsingSection, setBrowsingSection] = useState<string | null>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const backRef = useRef<HTMLButtonElement>(null);
   const moveFocus = useRef<"list" | "detail" | null>(null);
-  const detailSection = section === browsingSection ? null : section;
-  const [kind, encodedEnvironment, encodedGroup, add] = detailSection?.split(":") ?? [];
+  const [kind, encodedEnvironment, encodedGroup, add] = section?.split(":") ?? [];
   const showDetail = kind === "initiative";
   const groupId = safeDecodeURIComponent(encodedGroup ?? "");
   const environmentId = safeDecodeURIComponent(encodedEnvironment ?? "");
@@ -186,13 +184,11 @@ export function InitiativeTool({
     setOnlyThread(false);
     setSearch("");
     moveFocus.current = "list";
-    if (onBrowse) onBrowse();
-    else setBrowsingSection(section);
+    onBrowse();
   }
 
   function select(environmentId: EnvironmentId, groupId: GroupId) {
     if (!showDetail) moveFocus.current = "detail";
-    setBrowsingSection(null);
     onSelect(environmentId, groupId);
   }
 

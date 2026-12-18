@@ -808,7 +808,7 @@ export function GoalRow({
     >
       <GoalGuides depth={row.depth} />
       <div className="flex flex-wrap items-baseline justify-between gap-x-3">
-        <h3 className="break-words font-medium">{goal.name}</h3>
+        <h3 className="min-w-0 wrap-anywhere font-medium">{goal.name}</h3>
         <div className="flex items-center gap-2">
           <SubgoalProgress subgoals={row.subgoals} />
           {statusLabel && recordedStatus !== "needs_you" && (

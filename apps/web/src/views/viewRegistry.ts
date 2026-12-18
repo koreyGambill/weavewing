@@ -127,7 +127,7 @@ export interface ViewDefinition {
     readonly onWorkTabChange?: (tab: WorkTab) => void;
     /** The initiative a Work tile shows; the side panel keeps its own. */
     readonly initiative?: string | null;
-    readonly onInitiativeChange?: (section: `initiative:${string}`) => void;
+    readonly onInitiativeChange?: (section: `initiative:${string}` | null) => void;
     /** The Library tab a tile shows; the side panel keeps its own. */
     readonly libraryTab?: LibraryTab;
     readonly onLibraryTabChange?: (tab: LibraryTab) => void;

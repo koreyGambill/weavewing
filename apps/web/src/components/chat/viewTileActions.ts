@@ -55,7 +55,7 @@ function focusTileContent(surfaceId: string, motion?: PromotionMotion) {
 
 /**
  * An Initiative tile opened from an open Work side panel shows the initiative the panel showed; a
- * closed panel or another view carries nothing, so the tile shows its thread's first initiative.
+ * closed panel or another view carries nothing, so the tile shows the initiative list.
  */
 function carryInitiative(
   owner: ScopedThreadRef,

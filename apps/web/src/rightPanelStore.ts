@@ -303,7 +303,7 @@ interface RightPanelStoreState {
   ) => void;
   /** Clears the surface's pending link only while it is still `revealUrl`. */
   settlePullRequestReveal: (ref: ScopedThreadRef, surfaceId: string, revealUrl: string) => void;
-  /** Shows `initiative` in the open Initiative tile `surfaceId`, or its thread's first when null. */
+  /** Shows `initiative` in the open Initiative tile `surfaceId`, or the list when null. */
   setViewInitiative: (
     ref: ScopedThreadRef,
     surfaceId: string,

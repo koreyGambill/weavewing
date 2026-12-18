@@ -896,6 +896,26 @@ it("keeps an Initiative tile's choice in the tile, and carries the panel's initi
   await expect.element(panelHeading("Gamma initiative")).toBeVisible();
 });
 
+it("keeps the initiative list when a tile moves back to the side panel", async () => {
+  const { stack, screen } = await mountApp(
+    THREADS,
+    () =>
+      useRightPanelStore
+        .getState()
+        .openView(refOf(here), "work-map", null, "tile-2", "work-map:initiative"),
+    { groups },
+  );
+  await using _app = stack;
+  await chooseInitiative(await initiativeTile(), "Beta initiative");
+  await expectTileShows("Beta initiative");
+  await (await initiativeTile()).getByRole("button", { name: /Back to all initiatives/ }).click();
+  const frame = screen.getByRole("region", { name: "Tile: Initiative", exact: true });
+  await userEvent.click(frame.getByRole("toolbar", { name: /^Move tile:/ }), { button: "right" });
+  await userEvent.click(page.getByRole("menuitem", { name: "Move to side panel" }));
+  const panel = screen.getByRole("complementary", { name: "Side panel" });
+  await expect.element(panel.getByRole("list", { name: "Initiatives" })).toBeVisible();
+});
+
 it("forgets an Initiative tile's choice when the tile closes or changes tab, and carries none from a closed panel", async () => {
   const ref = refOf(here);
   const unlinked = {
