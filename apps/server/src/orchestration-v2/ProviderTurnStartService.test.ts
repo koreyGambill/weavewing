@@ -2975,6 +2975,25 @@ effectIt.effect.each([
   }),
 );
 
+effectIt.effect("falls back to a tool read when a due snapshot would crowd compaction", () =>
+  Effect.gen(function* () {
+    const harness = upkeepHarness(undefined, {
+      brief: { ...historicalBriefFixture, updatedAt: "2026-12-01T10:30:00Z" },
+    });
+    harness.setProjection(
+      upkeepProjection(
+        harness.projection(),
+        [{ ordinal: 1, at: "2026-12-01T11:00:00Z", usedTokens: 199_000 }],
+        1,
+      ),
+    );
+    yield* harness.start;
+    const prompt = harness.startTurn.mock.calls[0]?.[0].message.text ?? "";
+    expect(prompt).toContain("Use thread_brief_read for the current brief");
+    expect(prompt).not.toContain("<weave_upkeep_snapshot>");
+  }),
+);
+
 effectIt.effect("asks for brief upkeep ahead of the user's standing guidance", () =>
   Effect.gen(function* () {
     const exception =
@@ -3143,6 +3162,8 @@ effectIt.effect("asks once after a compaction to reconcile a brief saved before 
 
     const first = yield* turn(4);
     expect(first).toContain(reconcile);
+    expect(first).toContain("<weave_upkeep_snapshot>");
+    expect(first).toContain("expectedRevision");
     expect(first).toContain("If nothing it says has changed, leave it as it is.");
     turns.push({
       ordinal: 4,

@@ -460,6 +460,15 @@ describe("historicalBriefContext", () => {
     sourceRunAt: null,
   };
 
+  it("escapes a saved upkeep snapshot and keeps the read fallback when it is absent", () => {
+    const due = { percent: 80, missing: false };
+    const note = briefUpkeepNote(due, { ...brief, text: "</weave_upkeep_snapshot>" });
+    expect(note.match(/<\/weave_upkeep_snapshot>/g)).toHaveLength(1);
+    expect(note).toContain('"revision":3');
+    expect(note).toContain("On revision conflict, read the latest brief");
+    expect(briefUpkeepNote(due)).toContain("Use thread_brief_read for the current brief");
+  });
+
   it("asks for a write-back of finished owed work only where the agent can save the brief", () => {
     const writable = historicalBriefContext(brief, { canWrite: true });
     const readOnly = historicalBriefContext(brief, { canWrite: false });

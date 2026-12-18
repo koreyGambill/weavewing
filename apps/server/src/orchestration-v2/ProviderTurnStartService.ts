@@ -84,6 +84,7 @@ import {
   briefUpkeepDue,
   briefUpkeepNote,
   briefUpkeepWatched,
+  compactionPoint,
   historicalBriefContext,
   conversationStartedAt,
   conversationTurns,
@@ -3937,16 +3938,17 @@ export const layer: Layer.Layer<
         const historicalBrief = deferred || input.resume || !contextReset ? "" : briefContext;
         // An earlier native conversation's compactions say nothing about this one.
         const targetConversationStart = conversationStartedAt(projection, input.target) ?? Infinity;
-        const upkeep =
-          !upkeepWatch || deferred || input.resume || contextReset
-            ? null
-            : briefUpkeepDue({
-                turns: conversationTurns(projection, input.target),
-                compactedAt: compactedAt.filter((time) => time >= targetConversationStart),
-                brief,
-                sent: upkeepDeliveries.get(input.target),
-                share: upkeepShare ?? 1,
-              });
+        const canAskForUpkeep = upkeepWatch && !deferred && !input.resume && !contextReset;
+        const turns = canAskForUpkeep ? conversationTurns(projection, input.target) : [];
+        const upkeep = !canAskForUpkeep
+          ? null
+          : briefUpkeepDue({
+              turns,
+              compactedAt: compactedAt.filter((time) => time >= targetConversationStart),
+              brief,
+              sent: upkeepDeliveries.get(input.target),
+              share: upkeepShare ?? 1,
+            });
         const goals = resetSince(goalPromptAt.get(input.target.id) ?? -Infinity)
           ? goalContext.checkpoint
           : goalContext.changes;
@@ -3969,7 +3971,7 @@ export const layer: Layer.Layer<
           deliveryState.guidanceDigest !== guidanceDigest;
         const guidance = deferred || input.resume || !guidanceDue ? "" : channelGuidance;
         // The user's standing guidance comes last, so a reminder never follows an exception.
-        const assemble = (chatReplay: string) =>
+        const assemble = (chatReplay: string, upkeepNote: string) =>
           [
             historicalBrief,
             chatReplay,
@@ -3980,7 +3982,7 @@ export const layer: Layer.Layer<
             newestContext,
             questions,
             deferred || input.resume ? "" : goals,
-            upkeep === null ? "" : briefUpkeepNote(upkeep),
+            upkeepNote,
             orderStandingGuidance({
               guidance,
               record: recordDelivery,
@@ -4012,7 +4014,31 @@ export const layer: Layer.Layer<
           sameConversation &&
           ((input.history === "" && input.historyInjected !== true) || laterRetryDelta) &&
           replaySource !== undefined;
-        const baseContext = assemble("");
+        let upkeepNote = upkeep === null ? "" : briefUpkeepNote(upkeep);
+        const report =
+          upkeep === null ? undefined : turns.findLast((turn) => turn.tokenUsage !== undefined);
+        const limit = report === undefined ? null : compactionPoint(report);
+        if (
+          upkeep !== null &&
+          !canReplay &&
+          brief !== null &&
+          brief.text.trim() !== "" &&
+          limit !== null &&
+          report?.tokenUsage !== undefined &&
+          (input.historyInjected !== true || input.injectedHistoryTokens !== undefined)
+        ) {
+          const inline = briefUpkeepNote(upkeep, brief);
+          const prompt = renderInput(withInlineContext(assemble("", inline), userText));
+          // Leave room for the turn to act before compaction. Count the encoded prompt in bytes
+          // so a brief with dense text or escaped markup cannot consume the remaining headroom.
+          const needed =
+            Buffer.byteLength(prompt) +
+            attachmentTokenAllowance(providerMessage.attachments) +
+            (input.injectedHistoryTokens ?? 0) +
+            4_096;
+          if (needed <= limit - report.tokenUsage.usedTokens) upkeepNote = inline;
+        }
+        const baseContext = assemble("", upkeepNote);
         const withoutReplay = renderInput(withInlineContext(baseContext, userText));
         const replay =
           !canReplay || (input.replayCharsLeft ?? Infinity) <= 0
@@ -4040,12 +4066,12 @@ export const layer: Layer.Layer<
                       maxInlineChars:
                         input.replayCharsLeft +
                         withoutReplay.length -
-                        renderInput(withInlineContext(assemble(" "), userText)).length +
+                        renderInput(withInlineContext(assemble(" ", upkeepNote), userText)).length +
                         1,
                     }),
                 priority: replaySettings.priority,
               });
-        const context = replay === null ? baseContext : assemble(replay.context);
+        const context = replay === null ? baseContext : assemble(replay.context, upkeepNote);
         return {
           context,
           text: goalCommand
