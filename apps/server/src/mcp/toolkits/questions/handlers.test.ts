@@ -271,18 +271,28 @@ it.effect("lists the calling thread's questions without the user's unsent drafts
 
 it.effect("reports the correction successor and immediate predecessor", () =>
   Effect.gen(function* () {
-    const args = {
+    const correction = {
       id: "Q1",
-      state: "answered",
       answer: { notes: "Include auditors." },
-      correctionText: "Correction to Q1: Include auditors.",
+      correctionText: "Sorry, I meant to include auditors for Q1.",
     };
+    const args = { ...correction, state: "answered" };
     const outside = yield* call(args, { ...scope, thread: undefined }, "question_update").pipe(
       Effect.flip,
     );
     expect(outside.message).toContain("not found");
+    for (const invalid of [
+      { ...correction, targetGroupId: null },
+      { ...args, state: "open" },
+      { ...args, targetGroupId: null },
+    ]) {
+      const writeCount = workspaceWrites.length;
+      expect(yield* call(invalid, scope, "question_update")).toMatchObject({ isError: true });
+      expect(workspaceWrites).toHaveLength(writeCount);
+    }
     const result = yield* call(args, scope, "question_update");
     expect(result.structuredContent).toMatchObject({ id: "Q3", state: "answered", replaced: "Q2" });
+    expect(workspaceWrites.at(-1)).toEqual({ ...args, threadId });
   }),
 );
 

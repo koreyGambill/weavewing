@@ -112,7 +112,7 @@ export const layer = McpToolAccess.toLayer(QuestionToolkit, {
       const { id, state, answer, targetGroupId, correctionText } = input;
       const threadId = yield* callerThreadId;
       const workspace = yield* ThreadWorkspace;
-      if (correctionText !== undefined && (state !== "answered" || targetGroupId !== undefined))
+      if (correctionText !== undefined && state !== "answered")
         return yield* invalidRequest("Use state answered and answer.notes to record a correction.");
       if (state === undefined) {
         if (targetGroupId === undefined)

@@ -2775,8 +2775,8 @@ it.effect("follows a sent answer's turn while more than 30 other items wait in t
 );
 
 it.effect.each([
-  ["Q1", "Actually, for Q1 only administrators and auditors can export."],
-  ["Q2", "Change Q1 to administrators and auditors only."],
+  ["Q1", "Actually, q1 should be administrators only."],
+  ["Q2", "Sorry, I meant administrators only for Q1."],
   ["Q1", "Correction to Q1: Include auditors too."],
 ] as const)(
   "preserves a submitted answer when recording a sourced correction through %j",
@@ -2840,6 +2840,11 @@ it.effect.each([
         "Correction to Q99: Include auditors.",
         "Change Q99 to administrators only.",
         "Actually, for Q1 and Q99 only administrators can export.",
+        "Q1 should replace Q1.",
+        "Q1: yes.",
+        "Okay for Q1.",
+        "Q1",
+        "   ",
       ].entries()) {
         const unrelated = { ...userMessage(`unrelated-correction-${index}`, []), text };
         h.messages.push(unrelated);
@@ -2875,20 +2880,19 @@ it.effect.each([
       });
       const latest = yield* h.service.questionUpdate({ ...latestInput, id }, "agent");
       expect(latest.correction).toEqual({ id: "Q3", replaced: "Q2" });
-      for (const id of ["Q1", "Q3"]) {
+      for (const id of ["Q1", "Q2", "Q3"]) {
         const retry = yield* h.service.questionUpdate({ ...latestInput, id }, "agent");
         expect(retry.revision).toBe(latest.revision);
         expect(retry.correction).toEqual(latest.correction);
       }
-      expect(
-        yield* h.service.questionUpdate({ ...latestInput, id: "Q2" }, "agent").pipe(Effect.result),
-      ).toMatchObject({ _tag: "Failure" });
       for (const answer of [
         { notes: "Allow everyone." },
         { ...latestInput.answer, chosenOptionIds: ["everyone"] },
       ]) {
         expect(
-          yield* h.service.questionUpdate({ ...latestInput, answer }, "agent").pipe(Effect.result),
+          yield* h.service
+            .questionUpdate({ ...latestInput, id: "Q2", answer }, "agent")
+            .pipe(Effect.result),
         ).toMatchObject({ _tag: "Failure" });
       }
       expect(latest.questions).toMatchObject([
@@ -2896,6 +2900,14 @@ it.effect.each([
         { id: "Q2", state: "replaced", settledFromMessageId: source.id, replacedBy: "Q3" },
         { id: "Q3", state: "answered", settledFromMessageId: later.id },
       ]);
+
+      const repeated = { ...later, id: MessageId.make("repeated-correction") };
+      h.messages.push(repeated);
+      h.turnMessage.current = repeated.id;
+      expect(
+        yield* h.service.questionUpdate({ ...latestInput, id: "Q2" }, "agent").pipe(Effect.result),
+      ).toMatchObject({ _tag: "Failure" });
+      h.turnMessage.current = later.id;
 
       for (const id of ["Q1", "Q2", "Q3"]) {
         expect(
@@ -2947,9 +2959,22 @@ it.effect.each([
         answeredBy: "user",
         sentInMessageId: "resubmit",
       });
+      const afterResubmit = { ...userMessage("after-resubmit", []), text: laterText };
+      h.messages.push(afterResubmit);
+      h.turnMessage.current = afterResubmit.id;
       expect(
-        yield* h.service.questionUpdate({ ...latestInput, id: "Q4" }, "agent").pipe(Effect.result),
+        yield* h.service.questionUpdate({ ...latestInput, id: "Q3" }, "agent").pipe(Effect.result),
       ).toMatchObject({ _tag: "Failure" });
+      const final = yield* h.service.questionUpdate(
+        { ...latestInput, id: id === "Q1" ? "Q1" : "Q4" },
+        "agent",
+      );
+      expect(final.correction).toEqual({ id: "Q5", replaced: "Q4" });
+      expect(final.questions.slice(2)).toMatchObject([
+        { id: "Q3", replacedBy: "Q4" },
+        { id: "Q4", replacedBy: "Q5", sentInMessageId: "resubmit" },
+        { id: "Q5", settledFromMessageId: afterResubmit.id },
+      ]);
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
