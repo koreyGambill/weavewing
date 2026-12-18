@@ -89,21 +89,21 @@ function sourceRows(input: SavedContextInput): string[] {
   return [
     ...[...goals].map(
       (id) =>
-        `- Goal or initiative ${reference(id)} — outcome linked from an open question; access and current state unverified.`,
+        `- Goal or initiative ${reference(id)} · outcome linked from an open question; access and current state unverified.`,
     ),
     ...map.links
       .filter((link) => link.type === "ticket")
       .map(
         (link) =>
-          `- Ticket ${reference(link.target)} — requirements; access and current version unverified.`,
+          `- Ticket ${reference(link.target)} · requirements; access and current version unverified.`,
       ),
     ...map.artifacts.map(
       ({ id, version, updatedAt }) =>
-        `- Source thread artifact ${reference(id)}, version ${version}, saved ${updatedAt} — saved output via artifact_read; execution and delivery require their own evidence.`,
+        `- Source thread artifact ${reference(id)}, version ${version}, saved ${updatedAt} · saved output via artifact_read; execution and delivery require their own evidence.`,
     ),
     ...map.links
       .filter((link) => link.type === "artifact" && link.status !== "current")
-      .map(({ target }) => `- Artifact ${reference(target)} — missing from this source thread.`),
+      .map(({ target }) => `- Artifact ${reference(target)} · missing from this source thread.`),
   ];
 }
 
@@ -481,18 +481,18 @@ function renderSourceIndex(input: SavedContextInput, brief: ThreadBrief | null):
   const index = input.sourceIndex;
   return [
     "## Sources",
-    `- Source thread: ${input.thread.id} — original requests, corrections, question cards and completed replies.`,
+    `- Source thread: ${input.thread.id} · original requests, corrections, question cards and completed replies.`,
     ...(input.throughRunId === null ? [] : [`- Through run: ${input.throughRunId}`]),
     ...(brief === null
       ? []
       : [
-          `- Brief revision ${brief.revision}, saved ${brief.updatedAt} — prior reasoning and constraints.`,
+          `- Brief revision ${brief.revision}, saved ${brief.updatedAt} · prior reasoning and constraints.`,
         ]),
     ...(input.cutoffMs !== null
       ? ["- Workspace links and artifact versions at this reply are unknown."]
       : index
         ? [
-            `- Source workspace revision ${index.revision}${index.updatedAt === null ? "" : `, saved ${index.updatedAt}`} — references only. Use the source thread and existing access to inspect them.`,
+            `- Source workspace revision ${index.revision}${index.updatedAt === null ? "" : `, saved ${index.updatedAt}`} · references only. Use the source thread and existing access to inspect them.`,
           ]
         : ["- Workspace links and artifact versions are unavailable."]),
     ...shown,
