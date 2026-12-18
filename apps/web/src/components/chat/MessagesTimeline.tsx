@@ -1532,6 +1532,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     timestampFormat,
     routeThreadKey,
     threadRef: citationThreadRef,
+    questionCorrections: corrections,
     markdownCwd,
     resolvedTheme,
     workspaceRoot,

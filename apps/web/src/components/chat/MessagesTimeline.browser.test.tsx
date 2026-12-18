@@ -1,3 +1,4 @@
+import { threadQuestionAnswerRecord } from "@weave/client-runtime/state/thread-questions";
 import type { ReactNode } from "react";
 import { injectHtmlRenderBootstrap } from "@weave/shared/htmlRender";
 import { ContextSources } from "../../views/ContextSources";
@@ -105,12 +106,15 @@ const storedQuestions = vi.hoisted(() => ({
 }));
 vi.mock(import("~/state/threadQuestions"), async (original) => {
   const { useSyncExternalStore } = await import("react");
+  const { Atom } = await import("effect/reactivity");
+  const { EnvironmentId } = await import("@weave/contracts");
   const subscribe = (listener: () => void) => {
     storedQuestions.listeners.add(listener);
     return () => storedQuestions.listeners.delete(listener);
   };
   return {
     ...(await original()),
+    waitingCardsEnvironmentIdsAtom: Atom.make([EnvironmentId.make("environment-local")]),
     useThreadQuestionsWorkspace: ((_threadRef: unknown, enabled: boolean) => {
       const questions = useSyncExternalStore(subscribe, () => storedQuestions.value);
       return {
@@ -4028,7 +4032,25 @@ describe("question cards of a turn", () => {
       runId,
       questionIds: [id],
     });
-    const props = baseProps();
+    const threadId = "correction-thread";
+    const props = { ...baseProps(), routeThreadKey: `${ENVIRONMENT_ID}:${threadId}` };
+    const draft = {
+      ...reopened,
+      answer: { ...submitted("Use it for smoke tests"), submittedAt: null },
+    };
+    const answer = threadQuestionAnswerRecord(threadId, draft)!;
+    const forwarded = threadQuestionAnswerRecord("other-thread", draft)!;
+    const sent = message(
+      `Use it for smoke tests. ${formatComposerContextReference(answer)}`,
+      { context: { version: 1, records: [answer] } },
+      "resubmission",
+    );
+    const forwardedMessage = message(
+      formatComposerContextReference(forwarded),
+      { context: { version: 1, records: [forwarded] } },
+      "forwarded-answer",
+    );
+    const chip = /^Q3 · .*Show what was sent$/;
     const initial = [call("Q1"), message("Only for unit tests, please.", {}, "original-answer")];
     const corrected = [
       ...initial,
@@ -4078,8 +4100,17 @@ describe("question cards of a turn", () => {
       ).toHaveAttribute("data-message-id", "agent-source"),
     );
 
+    await publish([resubmitted]);
+    await screen.rerender(ui([...open, sent]));
+    await expect.element(screen.getByRole("button", { name: chip })).toBeVisible();
+
     await publish([replace(original, "Q2"), replace(recorded, "Q3"), resubmitted]);
-    await screen.rerender(ui([...open, message("Use it for smoke tests.", {}, "resubmission")]));
+    const correctedChip = screen.getByRole("button", { name: /^Q1 · .*Show what was sent$/ });
+    await expect.element(correctedChip).toBeVisible();
+    await correctedChip.click();
+    await expect.element(page.getByText("Q1 · sent answer", { exact: true })).toBeVisible();
+    await expect.element(page.getByRole("button", { name: "Go to Q1", exact: true })).toBeVisible();
+    await userEvent.keyboard("{Escape}");
     await assertOriginalCard();
     await card.getByRole("button", { name: "Show your answer" }).click();
     await vi.waitFor(() =>
@@ -4087,6 +4118,8 @@ describe("question cards of a turn", () => {
         screen.container.querySelector("[data-reference-marked]")?.closest("[data-message-id]"),
       ).toHaveAttribute("data-message-id", "resubmission"),
     );
+    await screen.rerender(ui([...open, sent, forwardedMessage]));
+    await expect.element(screen.getByRole("button", { name: chip })).toBeVisible();
   });
 
   it("lists a submitted correction chain once in Sources and keeps ordinary replacements", async () => {

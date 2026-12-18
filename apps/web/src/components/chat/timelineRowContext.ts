@@ -3,6 +3,7 @@ import type { ToolCallDiffTarget } from "../../diffPanelStore";
 import type {
   ProviderApprovalDecision,
   ResponseContextRecord,
+  QuestionCorrectionChain,
   RuntimeRequestId,
   SideChatAnchor,
   WorktreeSetupSnapshot,
@@ -78,6 +79,7 @@ export interface TimelineRowSharedState {
   timestampFormat: TimestampFormat;
   routeThreadKey: string;
   threadRef: ScopedThreadRef | null;
+  questionCorrections?: ReadonlyMap<string, QuestionCorrectionChain>;
   markdownCwd: string | undefined;
   resolvedTheme: "light" | "dark";
   workspaceRoot: string | undefined;

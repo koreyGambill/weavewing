@@ -99,6 +99,7 @@ import { MESSAGE_HEADING_LEVEL, MessageAuthorHeading } from "./TimelineRowParts"
 import { UserMessageContextReferenceChip } from "./UserMessageContextChips";
 import { sentChipNoteImages } from "../questions/sentChipNoteImages";
 import { useMessageReferenceMark } from "./questionReferenceReveal";
+import { composerAnsweredQuestionIds } from "@weave/client-runtime/state/thread-questions";
 import { sentContextBlocks } from "@weave/shared/sentContext";
 import {
   SentContextBlocks,
@@ -618,9 +619,32 @@ function UserTimelineRow({
         : record?.kind === "file"
           ? (userFiles.find((file) => file.id === record.attachmentId) ?? null)
           : null;
+    const chain =
+      record?.kind === "artifact-answer" &&
+      ctx.threadRef &&
+      ctx.threadRef.environmentId === ctx.activeThreadEnvironmentId &&
+      userMessage.attribution === null &&
+      !sender &&
+      row.message.senderThreadId === undefined &&
+      (row.projectedItem === undefined ||
+        (row.projectedItem.visibility === "local" &&
+          row.projectedItem.sourceThreadId === ctx.threadRef.threadId)) &&
+      composerAnsweredQuestionIds(ctx.threadRef.threadId, [record]).length > 0
+        ? ctx.questionCorrections?.get(record.questionId)
+        : undefined;
+    const sentQuestion =
+      chain && record?.kind === "artifact-answer"
+        ? [chain.latest, ...chain.prior].find(
+            (question) =>
+              question.id === record.questionId &&
+              question.prompt === record.question &&
+              question.sentInMessageId === row.message.id,
+          )
+        : undefined;
     return (
       <span data-thread-find-ignore>
         <UserMessageContextReferenceChip
+          questionDisplayRef={sentQuestion ? chain?.prior[0]?.id : undefined}
           reference={reference}
           record={record}
           annotationImage={annotationImage}

@@ -54,9 +54,10 @@ import {
 } from "./useQuestionDraftEdits";
 import { CARD_ID_HELP } from "./CardIdLabel";
 
-/** What a chip in a sent message shows: the record as sent, never the live question. */
+/** A sent chip keeps the recorded answer and can display its correction chain’s question reference. */
 export interface SentChip {
   readonly copyMarkdown: string;
+  readonly displayRef?: string | undefined;
   /** The message's images this chip's note marks. */
   readonly noteImages?: ReadonlyArray<NoteImage> | undefined;
   readonly onOpenImage?: ((imageId: string) => void) | undefined;
@@ -171,8 +172,9 @@ function SentQuestionAnswerChip(props: {
   readonly sent: SentChip;
 }) {
   const { record, sent } = props;
-  const goTo = useQuestionGoTo(use(TimelineRowCtx).threadRef, record.questionId);
-  const label = threadQuestionChipLabel(record, null);
+  const displayRef = sent.displayRef ?? record.questionId;
+  const goTo = useQuestionGoTo(use(TimelineRowCtx).threadRef, record.questionId, displayRef);
+  const label = threadQuestionChipLabel(record, null, displayRef);
   if (label === null || !isThreadQuestionRecord(record))
     return (
       <ContextChipShell
@@ -195,7 +197,7 @@ function SentQuestionAnswerChip(props: {
         aria-label={`${label.text}${label.note ? ", with a note" : ""}. Show what was sent`}
         copyMarkdown={sent.copyMarkdown}
         question={{ id: record.questionId, prompt: record.question }}
-        subtitle={`${record.questionId} · ${discuss ? "discuss" : "sent answer"}`}
+        subtitle={`${displayRef} · ${discuss ? "discuss" : "sent answer"}`}
         goTo={goTo}
       >
         <SentAnswerBody
