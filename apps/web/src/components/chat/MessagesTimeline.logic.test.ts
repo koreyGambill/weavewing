@@ -31,6 +31,7 @@ import {
   deriveMessagesTimelineRows,
   timelineTurnFoldRunIdsByEntryId,
   liveAnswerPreview,
+  liveWorkEntryLabel,
   deriveMessagesTimelineRowsWithState,
   isTimelineMinimapTurnVisible,
   resolveAssistantMessageCopyState,
@@ -3049,8 +3050,23 @@ describe("deriveMessagesTimelineRows", () => {
     expect(rows.at(-1)?.kind).toBe("thinking");
   });
 
-  it("keeps separated in-progress tool runs visible", () => {
-    const rows = deriveMessagesTimelineRows({
+  it("settles the short command while a separate watcher stays live", () => {
+    const query = {
+      id: "second-running-entry",
+      kind: "work",
+      createdAt: "2026-01-01T00:00:07Z",
+      entry: {
+        id: "second-running",
+        createdAt: "2026-01-01T00:00:07Z",
+        runId: "turn-1" as never,
+        label: "Running gh",
+        command: "gh run view",
+        requestKind: "command",
+        tone: "tool" as const,
+        toolLifecycleStatus: "inProgress",
+      },
+    } satisfies TimelineEntry;
+    const input: Parameters<typeof deriveMessagesTimelineRows>[0] = {
       timelineEntries: [
         {
           id: "first-running-entry",
@@ -3060,8 +3076,8 @@ describe("deriveMessagesTimelineRows", () => {
             id: "first-running",
             createdAt: "2026-01-01T00:00:05Z",
             runId: "turn-1" as never,
-            label: "Running first command",
-            command: "rg first",
+            label: "Running sparkwing",
+            command: "sparkwing run watch",
             requestKind: "command",
             tone: "tool" as const,
             toolLifecycleStatus: "inProgress" as const,
@@ -3081,21 +3097,7 @@ describe("deriveMessagesTimelineRows", () => {
             streaming: false,
           },
         },
-        {
-          id: "second-running-entry",
-          kind: "work",
-          createdAt: "2026-01-01T00:00:07Z",
-          entry: {
-            id: "second-running",
-            createdAt: "2026-01-01T00:00:07Z",
-            runId: "turn-1" as never,
-            label: "Running second command",
-            command: "rg second",
-            requestKind: "command",
-            tone: "tool" as const,
-            toolLifecycleStatus: "inProgress" as const,
-          },
-        },
+        query,
       ],
       latestRun: {
         runId: "turn-1" as never,
@@ -3107,12 +3109,45 @@ describe("deriveMessagesTimelineRows", () => {
       activeTurnStartedAt: "2026-01-01T00:00:00Z",
       turnDiffSummaries: [],
       supportsConversationRollback: false,
-    });
+    };
 
-    expect(rows.map((row) => row.kind)).toEqual(["working", "work-live", "message", "work-live"]);
-    expect(rows.filter((row) => row.kind === "work-live").map((row) => row.entry.id)).toEqual([
-      "first-running",
-      "second-running",
+    const runningRows = deriveMessagesTimelineRows(input);
+    expect(runningRows.map((row) => row.kind)).toEqual([
+      "working",
+      "work-live",
+      "message",
+      "work-live",
+    ]);
+    const runningTools = runningRows.filter((row) => row.kind === "work-live");
+    expect(runningTools.map((row) => liveWorkEntryLabel(row.entry, undefined, row.active))).toEqual(
+      ["Running sparkwing", "Running gh"],
+    );
+
+    const runningQuery = runningTools[1]!;
+    const completedInput: typeof input = {
+      ...input,
+      timelineEntries: [
+        ...input.timelineEntries.slice(0, -1),
+        { ...query, entry: { ...query.entry, label: "Ran gh", toolLifecycleStatus: "completed" } },
+      ],
+    };
+    const completedRows = deriveMessagesTimelineRows(completedInput);
+    expect(completedRows.map((row) => row.id)).toEqual(runningRows.map((row) => row.id));
+    expect(
+      completedRows
+        .filter((row) => row.kind === "work-live")
+        .map((row) => [row.active, liveWorkEntryLabel(row.entry, undefined, row.active)]),
+    ).toEqual([
+      [true, "Running sparkwing"],
+      [false, "Ran gh"],
+    ]);
+    const expandedRows = deriveMessagesTimelineRows({
+      ...completedInput,
+      expandedWorkGroupIds: new Set([runningQuery.groupId]),
+    });
+    expect(expandedRows.slice(-2)).toMatchObject([
+      { kind: "work-live", active: false, expanded: true },
+      { kind: "work", isExpandedToolGroup: true, groupedEntries: [{ id: "second-running" }] },
     ]);
   });
 
@@ -3257,7 +3292,8 @@ describe("deriveMessagesTimelineRows", () => {
 
     expect(initialActivityRow).toMatchObject({ kind: "thinking" });
     expect(runningActivityRow).toMatchObject({ kind: "work-live", active: true });
-    expect(completedActivityRow).toMatchObject({ kind: "work-live", active: true });
+    expect(completedRows.find((row) => row.kind === "work-live")).toMatchObject({ active: false });
+    expect(completedActivityRow).toMatchObject({ kind: "thinking" });
     expect(failedRows.some((row) => row.kind === "work-live")).toBe(false);
     expect(failedRows.at(-1)).toMatchObject({ kind: "thinking", id: "live-activity-row" });
     const failedThinkingRow = failedRows.at(-1);

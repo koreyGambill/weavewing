@@ -1674,11 +1674,58 @@ describe("buildThreadFeed", () => {
       true,
     );
     expect(presented.find((entry) => entry.type === "activity-group")).toMatchObject({
-      id: "live-activity-row",
       activities: [{ live: true, groupStandIn: { label: "Running vp" } }],
     });
     expect(presented.some((entry) => entry.type === "thinking")).toBe(false);
   });
+
+  it.each(["running", "completed"] as const)(
+    "keeps the watcher live when a separate command is %s",
+    (status) => {
+      const startedAt = "2026-06-20T00:00:01.000Z";
+      const { exitCode: _exitCode, ...watcher } = command();
+      const runningWatcher = {
+        ...watcher,
+        input: "sparkwing run watch",
+        status: "running" as const,
+        completedAt: null,
+      };
+      const query = {
+        ...watcher,
+        ...base("query", "2026-06-20T00:00:04.000Z", 3),
+        input: "gh run view",
+        status,
+        ...(status === "running" ? { completedAt: null } : { exitCode: 0 }),
+      };
+      const rows = (items: ReadonlyArray<OrchestrationV2TurnItem>) =>
+        deriveThreadFeedPresentation(
+          buildThreadFeed(items.map((item, index) => projected(item, index))),
+          { runId, status: "running", startedAt, completedAt: null },
+          new Set(),
+          new Set(),
+          startedAt,
+        );
+      const presented = rows([userMessage(), runningWatcher, assistantMessage(), query]);
+      expect(presented.filter((row) => row.type === "activity-group")).toMatchObject([
+        { activities: [{ live: true, groupStandIn: { label: "Running sparkwing" } }] },
+        {
+          activities: [
+            {
+              live: status === "running",
+              groupStandIn: { label: status === "running" ? "Running gh" : "Ran gh" },
+            },
+          ],
+        },
+      ]);
+      expect(presented.some((row) => row.type === "thinking")).toBe(false);
+      if (status === "completed") {
+        expect(rows([userMessage(), query]).at(-1)).toMatchObject({
+          type: "thinking",
+          id: "live-activity-row",
+        });
+      }
+    },
+  );
 
   it("does not show Thinking once the open run's provider turn has ended", () => {
     const startedAt = "2026-04-01T00:00:01.000Z";
