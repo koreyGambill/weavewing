@@ -19,7 +19,6 @@ import { WaitingAnswerRows } from "../answers/WaitingAnswerRows";
 import { cn } from "~/lib/utils";
 import { threadTaskUpdate, useSaveQuestionDraft } from "../../state/threadQuestions";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { useThreadContextSidebarStore } from "../../threadContextSidebarStore";
 import { useUserTurnAges } from "../../state/userTurnAges";
 import { turnAgeOf } from "../../state/userTurnAges.logic";
 import { TaskStatusBadge } from "../tasks/TaskStatusBadge";
@@ -40,7 +39,7 @@ import { WAITING_KIND_ICON } from "./waitingKindIcon";
 import { TurnAgeLabel, TURN_AGE_ROW_SLOT } from "./TurnAgeLabel";
 import type { WaitingDisplayItem } from "@weave/client-runtime/design-groups";
 import { WAITING_KIND_HEADING } from "./waitingStrip.logic";
-import { openWaitingTile } from "../questions/openThreadQuestions";
+import { openThreadQuestions, openWaitingTile } from "../questions/openThreadQuestions";
 
 // Module-level, so React calls it once as the list opens and never refocuses it on a render.
 // Opening the list hands it the keyboard, so Tab walks its rows.
@@ -48,7 +47,7 @@ const focusOnOpen = (element: HTMLDivElement | null) => element?.focus({ prevent
 
 /**
  * The waiting items above the composer, grouped by kind. A row's title shows its card in the
- * chat, or the Checklist view for a task; its button is that kind's one-click answer. Under 600 px
+ * chat, or the Collaboration panel for a task; its button is that kind's one-click answer. Under 600 px
  * a row keeps only its title and answer.
  */
 export function WaitingItemsList({
@@ -76,9 +75,8 @@ export function WaitingItemsList({
   /** Off where a surrounding title already names the only kind listed. */
   readonly headings?: boolean;
   /** The one place that lists what the capped rows leave out, where only one kind is listed. */
-  readonly seeMoreIn?: "questions" | "answers" | "checklist";
+  readonly seeMoreIn?: "questions" | "answers" | "tasks";
 }) {
-  const sidebar = useThreadContextSidebarStore.getState;
   const seeQuestions = seeMoreIn === undefined ? hasQuestions : seeMoreIn === "questions";
   const turnAges = useUserTurnAges(
     [
@@ -131,7 +129,6 @@ export function WaitingItemsList({
             </Button>
           ) : null}
           {seeMoreIn === "answers" ? (
-            // Marks lists every tracked answer, owed ones too; Waiting lists only those to read.
             <Button
               variant="link"
               size="micro"
@@ -140,13 +137,13 @@ export function WaitingItemsList({
               Answers
             </Button>
           ) : null}
-          {seeMoreIn === undefined || seeMoreIn === "checklist" ? (
+          {seeMoreIn === undefined || seeMoreIn === "tasks" ? (
             <Button
               variant="link"
               size="micro"
-              onClick={() => sidebar().show("checklist", { thread: threadRef })}
+              onClick={() => openThreadQuestions(threadRef, false, { tab: "tasks" })}
             >
-              Marks
+              Tasks
             </Button>
           ) : null}
         </p>
@@ -179,7 +176,7 @@ function WaitingItemRow({
       revealQuestionInChat(threadKey, item.key, () => openWaitingTile(threadRef));
     else
       revealTaskInChat(threadKey, item.ref, () =>
-        useThreadContextSidebarStore.getState().show("checklist", { thread: threadRef }),
+        openThreadQuestions(threadRef, false, { tab: "tasks" }),
       );
   };
   return (

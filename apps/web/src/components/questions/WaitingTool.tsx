@@ -34,8 +34,10 @@ import {
   threadQuestionUpdate,
   useSaveQuestionDraft,
   useThreadQuestionsWorkspace,
+  waitingCardsEnvironmentIdsAtom,
   waitingCardsKnownOffAtom,
 } from "../../state/threadQuestions";
+import { AnswersSection } from "../answers/AnswersSection";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useUserTurnAges } from "../../state/userTurnAges";
 import { turnAgeOf } from "../../state/userTurnAges.logic";
@@ -168,6 +170,7 @@ export function WaitingTool({
     if (active && root && !root.contains(document.activeElement))
       root.focus({ preventScroll: true });
   }, [active]);
+  const answerEnvironments = useAtomValue(waitingCardsEnvironmentIdsAtom);
   // Until every environment's settings load, waiting cards may be on, so every tab stays.
   const questionsOff = useAtomValue(waitingCardsKnownOffAtom);
   const lists = useAtomValue(waitingToolListsAtom);
@@ -458,6 +461,19 @@ export function WaitingTool({
               )}
             </EarlierFlags>
           ))}
+          {tab === "answers" &&
+          footerThread !== null &&
+          answerEnvironments.includes(footerThread.environmentId) ? (
+            <details open={threadKey !== null} className="px-2 py-2">
+              <summary className="cursor-pointer text-xs">Tracked answer history</summary>
+              <AnswersSection
+                key={`${scopedThreadKey(footerThread)}:${threadKey ?? "all"}`}
+                threadRef={footerThread}
+                scope={threadKey === null ? "all" : "thread"}
+                actions={null}
+              />
+            </details>
+          ) : null}
         </Tabs.Panel>
         {tab === "questions" && footerThread !== null ? (
           <AnswerFooter

@@ -7,7 +7,6 @@ import { useStableCallback } from "../../../hooks/useStableCallback";
 import { registerCommands } from "../../../shortcuts/dispatcher";
 import { openThreadQuestions, openWaitingTool } from "../../questions/openThreadQuestions";
 import { buildThreadRouteParams } from "../../../threadRoutes";
-import { useThreadContextSidebarStore } from "../../../threadContextSidebarStore";
 import { SIDE_AREA_WIDE_MEDIA_QUERY } from "../../ToolSidebar.logic";
 import { ThreadSymbol } from "../../ThreadTitle";
 import { Badge } from "../../ui/badge";
@@ -207,8 +206,7 @@ export function WaitingThreadsList({
 }
 
 /**
- * Opens a waiting thread on what it waits for: its Questions view for a question, its Checklist's
- * answers for a tracked answer to read, or its Checklist for a task.
+ * Opens a waiting thread on the corresponding Collaboration tab.
  */
 function useOpenWaitingThread(onDone?: () => void) {
   const navigate = useNavigate();
@@ -231,11 +229,7 @@ function useOpenWaitingThread(onDone?: () => void) {
               : null;
     if (target === "question") openThreadQuestions(thread.ref, true);
     else if (target !== null)
-      useThreadContextSidebarStore.getState().show("checklist", {
-        thread: thread.ref,
-        arriving: true,
-        ...(target === "answer" ? { section: "checklist:answers" as const } : {}),
-      });
+      openThreadQuestions(thread.ref, true, { tab: target === "answer" ? "answers" : "tasks" });
   };
 }
 

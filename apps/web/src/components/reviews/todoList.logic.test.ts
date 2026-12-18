@@ -43,9 +43,9 @@ describe("todoTree", () => {
     ).toEqual(["plan", "ship", "orphan"]);
   });
 
-  it("keeps a filtered-out parent as context for a matching child", () => {
+  it("keeps personal children visible without their agent parents", () => {
     expect(shape(todoTree(items, { filter: "mine", showClosed: false }))).toEqual([
-      ["plan", [["build", "context", [["review"]]]]],
+      ["plan", [["review"]]],
     ]);
     expect(shape(todoTree(items, { filter: "agents", showClosed: false }))).toEqual([
       ["plan", "context", [["build"]]],

@@ -1,7 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
 import { useOpenFollowUpCount } from "../components/reviews/FollowUps";
-import { useThreadShell } from "../state/entities";
-import { waitingCardsEnvironmentIdsAtom } from "../state/threadQuestions";
 import { useThreadToolSignals } from "../components/ThreadToolsAttention";
 import { useSideAreaThreadRef } from "../components/threadToolsHost";
 import { ViewCount, type ViewCountProps } from "./ViewCount";
@@ -11,16 +9,9 @@ import {
 } from "../components/questions/waitingToolState";
 import { flaggedLabel, waitingBadge } from "../components/questions/waitingTool.logic";
 
-/** The agent's open checklist items and your open follow-up flags. */
 export function ChecklistCount({ target, mark }: ViewCountProps) {
   const { listCount } = useThreadToolSignals(target.threadRef);
-  const shell = useThreadShell(target.threadRef);
-  const cards = useAtomValue(waitingCardsEnvironmentIdsAtom);
-  const tracked =
-    target.threadRef && cards.includes(target.threadRef.environmentId)
-      ? (shell?.waitingCounts?.owed ?? 0) + (shell?.waitingCounts?.answer ?? 0)
-      : 0;
-  const count = listCount + useOpenFollowUpCount(target.threadRef) + tracked;
+  const count = listCount + useOpenFollowUpCount(target.threadRef);
   return count === 0 ? null : <ViewCount mark={mark}>{count}</ViewCount>;
 }
 

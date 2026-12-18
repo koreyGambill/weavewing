@@ -1,4 +1,3 @@
-import { ThreadListSummary } from "../reviews/ThreadListView";
 import {
   useThreadDetailsConversation,
   useThreadDetailsDestinations,
@@ -311,11 +310,9 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
         </>
       ),
     };
-    const summary = <ThreadListSummary threadRef={activeThreadRef} />;
     if (part === "context") {
       return (
         <div className="group/details-items">
-          {summary}
           {parts.context}
           {chooser}
         </div>
@@ -339,7 +336,6 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
     }
     return (
       <div className="group/details-items">
-        {cardParts.includes("context") ? summary : null}
         {cardParts.includes("environment") ? parts.environment : null}
         {cardParts.includes("lineage") ? parts.lineage : null}
         {cardParts.includes("context") ? parts.context : null}
