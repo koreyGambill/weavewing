@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopedThreadKey } from "@weave/client-runtime/environment";
 import {
+  questionCorrectionChains,
   threadQuestionHasDraft,
   threadQuestionStatus,
 } from "@weave/client-runtime/state/thread-questions";
@@ -77,6 +78,12 @@ export function WaitingItemsList({
   /** The one place that lists what the capped rows leave out, where only one kind is listed. */
   readonly seeMoreIn?: "questions" | "answers" | "tasks";
 }) {
+  const corrections = questionCorrectionChains(workspace?.questions ?? []);
+  const displayItem = (item: WaitingDisplayItem) => {
+    if (item.kind !== "question" || item.members !== undefined) return item;
+    const original = corrections.get(item.key)?.prior[0];
+    return original ? { ...item, ref: original.id } : item;
+  };
   const seeQuestions = seeMoreIn === undefined ? hasQuestions : seeMoreIn === "questions";
   const turnAges = useUserTurnAges(
     [
@@ -104,7 +111,7 @@ export function WaitingItemsList({
               <WaitingItemRow
                 key={`${item.kind}:${item.key}`}
                 threadRef={threadRef}
-                item={item}
+                item={displayItem(item)}
                 workspace={workspace}
                 turns={turnAgeOf(turnAges, threadRef, item.since)}
               />
