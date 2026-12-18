@@ -83,7 +83,9 @@ describe("thread tool signals", () => {
 
   it("counts only open personal to-dos", () => {
     const yours = { ...item("open"), id: "item-yours", owner: "you" as const };
-    expect(summarizeThreadTools(workspace([item("open"), yours, { ...yours, id: "second" }])).listCount).toBe(2);
+    expect(
+      summarizeThreadTools(workspace([item("open"), yours, { ...yours, id: "second" }])).listCount,
+    ).toBe(2);
   });
 
   it("counts open items, unanswered latest questions and the first ticket state", () => {

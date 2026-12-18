@@ -368,6 +368,33 @@ it("places saved revisions at visible assistant paragraphs and restores the fall
     };
   };
 
+  const missingCall = (text: string) =>
+    deriveThreadFeedPresentation(
+      buildThreadFeed([projected(prompt, 0), projected({ ...closing, text }, 1)]),
+      null,
+      new Set(),
+      new Set(),
+      null,
+      false,
+      undefined,
+      {
+        toolCallVisibility: "showAll",
+        revealedMessageId: null,
+        trackedAnswers,
+        inlineAnswerPassages: true,
+      },
+    );
+  const linked = missingCall(second);
+  expect(linked.filter((row) => row.type === "tracked-answer")).toHaveLength(0);
+  expect(
+    linked.find((row) => row.type === "message" && row.message.role === "assistant"),
+  ).toMatchObject({
+    answerPassages: [{ answer: saved[1]!.answer }],
+  });
+  expect(
+    missingCall("Some other reply.").filter((row) => row.type === "tracked-answer"),
+  ).toMatchObject([{ answer: saved[1]!.answer }]);
+
   const initial = present();
   expect(initial).toMatchObject({
     reply: {

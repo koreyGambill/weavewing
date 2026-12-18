@@ -2259,13 +2259,41 @@ export function deriveThreadFeedPresentation(
     return crossingRuns === 0;
   });
   const inlineAnswers = display.inlineAnswerPassages ? display.trackedAnswers : undefined;
+  const unplaced: ThreadFeedEntry[] = [];
   if (inlineAnswers) {
+    // Some providers omit the tool call. Keep synthetic rows outside the cached fold offsets.
+    const originalLength = result.length;
+    for (const ask of inlineAnswers.asks.values()) {
+      const answer = ask.answers.at(-1);
+      if (!answer?.runId || seenAnswers.has(answer) || !firstEntryByRun.has(answer.runId)) continue;
+      if (ask.state !== "answered" && ask.state !== "owed" && ask.state !== "closed") continue;
+      if (
+        firstEntryByRun.get(answer.runId)! < start &&
+        result.some(
+          (row) =>
+            row.type === "message" &&
+            row.answerPassages?.some((passage) => passage.answer === answer),
+        )
+      )
+        continue;
+      result.push({
+        type: "tracked-answer",
+        id: `tracked-answer-fallback:${ask.id}`,
+        createdAt: answer.answeredAt,
+        runId: answer.runId,
+        ask,
+        answer,
+      });
+    }
     placeTrackedAnswerPassages(
       result,
       tailStart,
       inlineAnswers.threadId,
       answering ? activeRunId : null,
     );
+    for (const row of result.splice(originalLength)) {
+      if (row.type === "tracked-answer" && !row.placedInline) unplaced.push(row);
+    }
   }
   if (cache) {
     cache.presentation = {
@@ -2283,7 +2311,7 @@ export function deriveThreadFeedPresentation(
   }
   // Keep the saved rows in the cache so prefix lengths and revision deduplication stay valid.
   return inlineAnswers
-    ? result.filter((row) => row.type !== "tracked-answer" || !row.placedInline)
+    ? unplaced.concat(result.filter((row) => row.type !== "tracked-answer" || !row.placedInline))
     : result;
 }
 
