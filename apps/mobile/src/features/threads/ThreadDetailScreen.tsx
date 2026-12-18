@@ -236,6 +236,7 @@ import {
 } from "./pendingUserInputLayout";
 import {
   COMPOSER_COLLAPSED_CHROME,
+  PHONE_COMPOSER_CHROME,
   THREAD_COMPOSER_BOTTOM_GUTTER,
   ThreadComposer,
   type ComposerSendHandle,
@@ -270,6 +271,7 @@ import type { OrchestrationV2ProviderSession } from "@weave/contracts";
 export interface ThreadDetailScreenProps {
   readonly header?: React.ReactNode;
   readonly composerContext?: string;
+  readonly composerLocation?: React.ReactNode;
   readonly draftMode?: {
     /** viewportHeight excludes the composer so draft chrome can resize it without feedback. */
     readonly content: (
@@ -491,6 +493,7 @@ function ThreadDetailBody(
   const usesNativeWorkspaceColumns = useNativeWorkspaceColumnsSupported();
   const { layout } = useAdaptiveWorkspaceLayout();
   const deviceType = useDeviceType();
+  const usesPhoneComposer = deviceType === "phone" && !layout.usesSplitView;
   const workspace = useWorkspaceTabs();
   const sidebarSearchActive =
     deviceType === "duo-unfolded" &&
@@ -1068,8 +1071,10 @@ function ThreadDetailBody(
   const promptOverlayHeight = useRef<number | null>(null);
   const composerOverlapHeight =
     composerHeight ??
-    COMPOSER_COLLAPSED_CHROME +
-      (!isProviderSubagent && (deviceType === "pad" || hasSidebarTabBar) ? 14 : 0) +
+    (!isProviderSubagent && usesPhoneComposer
+      ? PHONE_COMPOSER_CHROME + (props.composerLocation ? 44 : 0)
+      : COMPOSER_COLLAPSED_CHROME +
+        (!isProviderSubagent && (deviceType === "pad" || hasSidebarTabBar) ? 14 : 0)) +
       composerBottomInset;
   const previousPrompt = usePreviousPromptNavigation({
     threadKey: selectedThreadKey,
@@ -2321,6 +2326,7 @@ function ThreadDetailBody(
                   ) : (
                     <>
                       <ThreadComposer
+                        stacked={usesPhoneComposer}
                         isDraft={Boolean(props.draftMode)}
                         {...(props.draftMode || props.onOpenQuestion === undefined
                           ? {}
@@ -2417,7 +2423,11 @@ function ThreadDetailBody(
                               }
                         }
                         bottomInset={composerBottomInset}
-                        footer={composerContext}
+                        footer={
+                          usesPhoneComposer
+                            ? (props.composerLocation ?? composerContext)
+                            : composerContext
+                        }
                         onChangeDraftMessage={props.onChangeDraftMessage}
                         onPickDraftMedia={props.onPickDraftMedia}
                         onPickDraftFiles={props.onPickDraftFiles}

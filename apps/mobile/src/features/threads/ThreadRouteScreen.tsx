@@ -84,6 +84,7 @@ import {
   stagePendingTerminalLaunch,
 } from "../terminal/terminalLaunchContext";
 import type { ThreadDetailScreenProps } from "./ThreadDetailScreen";
+import { ComposerLocationControl } from "./ComposerLocationControl";
 import { ThreadScreenBinding, ThreadScreenFallback, ThreadScreenHost } from "./ThreadScreenHost";
 import { draftRouteIdentity } from "./thread-route-state";
 import { NewTaskDraftRouteScreen, type NewTaskDraftRouteParams } from "./NewTaskDraftRouteScreen";
@@ -662,15 +663,16 @@ function ThreadRouteContent(
   );
   const selectedProjectDisplayName =
     selectedProjectPresentation?.label ?? selectedThreadProject?.title;
-  const threadContext = [
-    selectedProjectDisplayName ?? null,
-    selectedEnvironmentConnection?.environmentLabel ?? null,
-    // A linked environment's delegated task names its parent; other linked work its origin.
+  const threadOrigin =
     delegatedFrom !== null
       ? `Subagent of ${parentThread?.title ?? delegatedFrom.title}`
       : selectedThread?.linkOrigin
         ? `From ${selectedThread.linkOrigin.label}`
-        : null,
+        : null;
+  const threadContext = [
+    selectedProjectDisplayName,
+    selectedEnvironmentConnection?.environmentLabel,
+    threadOrigin,
   ]
     .filter(Boolean)
     .join(" · ");
@@ -1282,6 +1284,18 @@ function ThreadRouteContent(
           }
           canOperateThread={canOperateThread}
           composerContext={threadSyncLabel ?? threadContext}
+          composerLocation={
+            !threadSyncLabel && selectedProjectDisplayName ? (
+              <ComposerLocationControl
+                key={routeThreadIdentity}
+                project={selectedProjectDisplayName}
+                machine={selectedEnvironmentConnection?.environmentLabel ?? null}
+                path={selectedThreadCwd ?? selectedThreadProject?.workspaceRoot ?? null}
+                branch={selectedThread.branch}
+                origin={threadOrigin}
+              />
+            ) : null
+          }
           selectedThread={selectedThreadWithDraftSettings ?? selectedThread}
           selectedThreadDetailRef={selectedThreadDetailRef}
           waitingSheetOpen={waitingSheetFor === waitingThreadKey}

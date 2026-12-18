@@ -93,7 +93,12 @@ import { VideoPreviewModal, type VideoPreviewSource } from "../../components/ui/
 import { GlassSurface } from "../../components/ui/GlassSurface";
 import { ComposerEditor, type ComposerEditorHandle } from "../../components/ComposerEditor";
 import { fileRoutePathSegments } from "../files/filePath";
-import { ComposerActionButton, ComposerInlineControl } from "../../components/ComposerToolbar";
+import {
+  ComposerActionButton,
+  ComposerInlineControl,
+  ComposerToolbarRow,
+  ComposerToolbarScroller,
+} from "../../components/ComposerToolbar";
 import { formatTokens } from "@weave/shared/usageFormat";
 import { ComposerModelControl } from "../../components/ComposerModelControl";
 import {
@@ -133,6 +138,7 @@ import {
 import { threadToolsProvider } from "@weave/client-runtime/thread-tools";
 
 export const COMPOSER_COLLAPSED_CHROME = 60;
+export const PHONE_COMPOSER_CHROME = COMPOSER_COLLAPSED_CHROME + 44;
 
 const NO_MACHINES: ReadonlyArray<ComposerEnvironmentCandidate> = [];
 const COLLAPSED_EDITOR_DEFAULT_INSET = 6;
@@ -153,7 +159,12 @@ const EXPANDED_EDITOR_INSET = 14;
 // Room under the expanded editor for the toolbar row.
 const EXPANDED_EDITOR_BOTTOM = 52;
 
-function useCompactComposerEditor(text: ScaledTextRole, value: string, animate: boolean) {
+function useComposerEditorLayout(
+  text: ScaledTextRole,
+  value: string,
+  stacked: boolean,
+  animate: boolean,
+) {
   const [contentSize, setContentSize] = useState({ width: 0, height: 0 });
   const [compactWidth, setCompactWidth] = useState(0);
   const contentHeight = contentSize.height;
@@ -170,6 +181,7 @@ function useCompactComposerEditor(text: ScaledTextRole, value: string, animate: 
   // A line that fits the expanded editor may still overflow its compact slot.
   // Compare its measured width too so widening cannot trigger a collapse loop.
   const isExpanded =
+    !stacked &&
     value.length > 0 &&
     (contentHeight > text.lineHeight * 1.5 ||
       (compactWidth > 0 && contentSize.width > compactWidth));
@@ -187,6 +199,18 @@ function useCompactComposerEditor(text: ScaledTextRole, value: string, animate: 
       : target;
   });
   const editorStyle = useAnimatedStyle(() => {
+    if (stacked) {
+      return {
+        position: "relative",
+        overflow: "hidden",
+        opacity: 1,
+        height: Math.max(compactRowHeight, height),
+        marginHorizontal: EXPANDED_EDITOR_INSET,
+        top: undefined,
+        left: undefined,
+        right: undefined,
+      };
+    }
     const compactInsets = compactEditorInsets({
       slotX: editorX.value,
       slotWidth: editorWidth.value,
@@ -200,6 +224,7 @@ function useCompactComposerEditor(text: ScaledTextRole, value: string, animate: 
     return {
       position: "absolute",
       overflow: "hidden",
+      marginHorizontal: 0,
       // The compact slot is unknown until its first layout, so the editor would draw over the + button.
       opacity: isExpanded || editorWidth.value > 0 ? 1 : 0,
       height,
@@ -237,7 +262,7 @@ function useCompactComposerEditor(text: ScaledTextRole, value: string, animate: 
       }
     },
     editorProps: {
-      singleLineCentered: !isExpanded,
+      singleLineCentered: stacked ? contentHeight <= text.lineHeight * 1.5 : !isExpanded,
       scrollEnabled: Platform.OS === "android" || contentHeight >= text.lineHeight * 4,
       contentInsetVertical: inset,
       onContentSizeChange: (size: { width: number; height: number }) => {
@@ -257,6 +282,7 @@ export interface ComposerSendHandle {
 }
 
 export interface ThreadComposerProps {
+  readonly stacked: boolean;
   readonly isDraft?: boolean;
   readonly canOperateThread: boolean;
   readonly placeholder: string;
@@ -675,9 +701,10 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const [compactRowWidth, setCompactRowWidth] = useState(0);
   const compactAttachmentLimit = compactRowWidth >= 500 ? 3 : 1;
   // Animate only while typing; a thread switch or restored draft lands in place.
-  const compactEditor = useCompactComposerEditor(
+  const editorLayout = useComposerEditorLayout(
     bodyText,
     draftMessage,
+    props.stacked,
     Platform.OS === "ios" && isFocused,
   );
   const hasEditingAttachments =
@@ -840,7 +867,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     [navigation, settingsSheetPresentation.onStackTransitionsFinished],
   );
 
-  // Removable attachments: inside the card, or above the focused one-row composer.
+  // These previews provide removal as well as opening the attachment.
   const editingAttachments = hasEditingAttachments ? (
     <>
       {queuedEdit !== null && queuedEdit.existingAttachments.length > 0 ? (
@@ -999,6 +1026,81 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       />
     ) : null;
 
+  const attachmentControl = (
+    <ComposerAttachmentButton
+      size={usesLargeControls ? "large" : "regular"}
+      disabled={isSubmissionLocked}
+      supportsFiles={props.serverConfig !== null}
+      onPickMedia={props.onPickDraftMedia}
+      onPickFiles={props.onPickDraftFiles}
+    />
+  );
+  const contextControls = (
+    <>
+      {compactControl}
+      {sideChatRefreshControl}
+      {modelControl}
+      {props.contextThreadRef ? (
+        <ComposerContextMeter
+          key={scopedThreadKey(
+            props.contextThreadRef.environmentId,
+            props.contextThreadRef.threadId,
+          )}
+          threadRef={props.contextThreadRef}
+          providerInstanceId={currentModelSelection.instanceId}
+          providers={contextProviders}
+          working={props.activeThreadBusy}
+          compact={contextCompact}
+          onOpen={toolsControl === null ? undefined : () => setContextLook("usage")}
+        />
+      ) : null}
+    </>
+  );
+  const collaborationControls = (
+    <>
+      {toolsControl}
+      {props.renderCollaboration?.(usesLargeControls ? "large" : "regular")}
+      {props.agents ? (
+        <ComposerInlineControl
+          size={usesLargeControls ? "large" : "regular"}
+          accessibilityLabel={`Open agents, ${props.agents.accessibilityLabel}`}
+          label={String(props.agents.liveCount)}
+          icon="person.2"
+          iconOnly={props.agents.liveCount === 0}
+          emphasized={props.agents.liveCount > 0}
+          showChevron={false}
+          onPress={props.onOpenAgents}
+        />
+      ) : null}
+    </>
+  );
+  const primaryAction = showStopAction ? (
+    <ComposerActionButton
+      size={usesLargeControls ? "large" : "regular"}
+      accessibilityLabel="Stop agent"
+      icon="stop.fill"
+      variant="danger"
+      disabled={!props.canOperateThread}
+      onPress={props.onStopThread}
+    />
+  ) : showResumeAction ? (
+    <ComposerActionButton
+      size={usesLargeControls ? "large" : "regular"}
+      accessibilityLabel="Resume thread"
+      icon="play"
+      disabled={!props.canOperateThread || resumingQueue}
+      onPress={() => void handleResumeQueue()}
+    />
+  ) : (
+    <SendActionButton
+      size={usesLargeControls ? "large" : "regular"}
+      accessibilityLabel={sendBlockedReason ?? sendLabel}
+      presentation={sendPresentation}
+      disabled={!canSend}
+      onSend={handleSend}
+    />
+  );
+
   return (
     <Animated.View
       onLayout={(event) => props.onHeightChange?.(event.nativeEvent.layout.height)}
@@ -1076,39 +1178,39 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
             paddingVertical: surfacePaddingVertical,
           }}
         >
-          {isExpanded ? editingAttachments : null}
+          {props.stacked || isExpanded ? editingAttachments : null}
           <View
-            onLayout={(event) => {
-              compactEditor.onRowLayout(event);
-              setCompactRowWidth(event.nativeEvent.layout.width);
-            }}
+            onLayout={
+              props.stacked
+                ? undefined
+                : (event) => {
+                    editorLayout.onRowLayout(event);
+                    setCompactRowWidth(event.nativeEvent.layout.width);
+                  }
+            }
           >
-            <View className="flex-row items-end">
-              <ComposerAttachmentButton
-                size={usesLargeControls ? "large" : "regular"}
-                disabled={isSubmissionLocked}
-                supportsFiles={props.serverConfig !== null}
-                onPickMedia={props.onPickDraftMedia}
-                onPickFiles={props.onPickDraftFiles}
-              />
-              <Animated.View
-                className="min-w-0 flex-1"
-                onLayout={compactEditor.onEditorLayout}
-                style={[
-                  {
-                    minWidth:
-                      compactEditor.isExpanded || stripAttachments.length > 0
-                        ? 0
-                        : props.agents
-                          ? "30%"
-                          : INLINE_EDITOR_MIN_WIDTH,
-                  },
-                  compactEditor.containerStyle,
-                  compactEditor.isExpanded ? { flex: 0, width: 0 } : undefined,
-                ]}
-              ></Animated.View>
+            <View className={props.stacked ? undefined : "flex-row items-end"}>
+              {props.stacked ? null : attachmentControl}
+              {props.stacked ? null : (
+                <Animated.View
+                  className="min-w-0 flex-1"
+                  onLayout={editorLayout.onEditorLayout}
+                  style={[
+                    {
+                      minWidth:
+                        editorLayout.isExpanded || stripAttachments.length > 0
+                          ? 0
+                          : props.agents
+                            ? "30%"
+                            : INLINE_EDITOR_MIN_WIDTH,
+                    },
+                    editorLayout.containerStyle,
+                    editorLayout.isExpanded ? { flex: 0, width: 0 } : undefined,
+                  ]}
+                ></Animated.View>
+              )}
               {/* TalkBack orders siblings by position; outside this row the editor reads after Send. */}
-              <Animated.View style={compactEditor.editorStyle}>
+              <Animated.View style={editorLayout.editorStyle}>
                 <ComposerEditor
                   hidden={props.hidden}
                   draftKey={composerDraftKey}
@@ -1240,14 +1342,14 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                       ? sendPresentation.label
                       : FOLLOW_UP_ACTION_LABEL[sendPresentation.alternate]
                   }
-                  {...compactEditor.editorProps}
+                  {...editorLayout.editorProps}
                   textStyle={{
                     ...bodyText,
                     color: foregroundColor,
                   }}
                 />
               </Animated.View>
-              {!isExpanded && stripAttachments.length > 0 ? (
+              {!props.stacked && !isExpanded && stripAttachments.length > 0 ? (
                 <View className="h-[44px] shrink-0 flex-row items-center gap-1 pl-1">
                   {stripAttachments.slice(0, compactAttachmentLimit).map((attachment) => (
                     <ComposerAttachmentThumbnail
@@ -1270,94 +1372,52 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                   ) : null}
                 </View>
               ) : null}
-              <View
-                className="min-w-0 shrink flex-row items-center"
-                style={
-                  compactEditor.isExpanded ? { flex: 1, justifyContent: "flex-end" } : undefined
-                }
-              >
-                <Animated.View
-                  key={compactEditor.isExpanded ? "expanded" : "compact"}
+              {props.stacked ? (
+                <ComposerToolbarRow paddingTop={0} paddingBottom={2} paddingHorizontal={4}>
+                  {attachmentControl}
+                  <ComposerToolbarScroller
+                    fadeOpaque={composerPanel}
+                    fadeTransparent={themeColorWithAlpha(composerPanel, 0)}
+                  >
+                    {contextControls}
+                    {collaborationControls}
+                  </ComposerToolbarScroller>
+                  {primaryAction}
+                </ComposerToolbarRow>
+              ) : (
+                <View
                   className="min-w-0 shrink flex-row items-center"
-                  entering={compactEditor.toolbarControlsEntering}
+                  style={
+                    editorLayout.isExpanded ? { flex: 1, justifyContent: "flex-end" } : undefined
+                  }
                 >
-                  {compactControl}
-                  {sideChatRefreshControl}
-                  {modelControl}
-                  {props.contextThreadRef ? (
-                    <ComposerContextMeter
-                      key={scopedThreadKey(
-                        props.contextThreadRef.environmentId,
-                        props.contextThreadRef.threadId,
-                      )}
-                      threadRef={props.contextThreadRef}
-                      providerInstanceId={currentModelSelection.instanceId}
-                      providers={contextProviders}
-                      working={props.activeThreadBusy}
-                      compact={contextCompact}
-                      onOpen={toolsControl === null ? undefined : () => setContextLook("usage")}
-                    />
-                  ) : null}
-                </Animated.View>
-                {/* Tools owns staged edits that must outlive the toolbar's entrance animation. */}
-                {toolsControl}
-                {props.renderCollaboration?.(usesLargeControls ? "large" : "regular")}
-                {props.agents ? (
-                  <ComposerInlineControl
-                    size={usesLargeControls ? "large" : "regular"}
-                    accessibilityLabel={`Open agents, ${props.agents.accessibilityLabel}`}
-                    label={String(props.agents.liveCount)}
-                    icon="person.2"
-                    iconOnly={props.agents.liveCount === 0}
-                    emphasized={props.agents.liveCount > 0}
-                    showChevron={false}
-                    onPress={props.onOpenAgents}
-                  />
-                ) : null}
-                {showStopAction ? (
-                  <ComposerActionButton
-                    size={usesLargeControls ? "large" : "regular"}
-                    accessibilityLabel="Stop agent"
-                    icon="stop.fill"
-                    variant="danger"
-                    disabled={!props.canOperateThread}
-                    onPress={props.onStopThread}
-                  />
-                ) : showResumeAction ? (
-                  <ComposerActionButton
-                    size={usesLargeControls ? "large" : "regular"}
-                    accessibilityLabel="Resume thread"
-                    icon="play"
-                    disabled={!props.canOperateThread || resumingQueue}
-                    onPress={() => void handleResumeQueue()}
-                  />
-                ) : (
-                  <SendActionButton
-                    size={usesLargeControls ? "large" : "regular"}
-                    accessibilityLabel={sendBlockedReason ?? sendLabel}
-                    presentation={sendPresentation}
-                    disabled={!canSend}
-                    onSend={handleSend}
-                  />
-                )}
-              </View>
+                  <Animated.View
+                    key={editorLayout.isExpanded ? "expanded" : "compact"}
+                    className="min-w-0 shrink flex-row items-center"
+                    entering={editorLayout.toolbarControlsEntering}
+                  >
+                    {contextControls}
+                  </Animated.View>
+                  {/* Tools owns staged edits that must outlive the toolbar's entrance animation. */}
+                  {collaborationControls}
+                  {primaryAction}
+                </View>
+              )}
             </View>
           </View>
         </ComposerSurface>
 
-        {isFocused && isKeyboardVisible ? (
-          <View className="flex-row items-center">
-            <View className="min-w-0 flex-1">{props.footer}</View>
+        <View className="flex-row items-center">
+          <View className="min-w-0 flex-1">{props.footer}</View>
+          {isFocused && isKeyboardVisible ? (
             <ComposerInlineControl
               label="Hide keyboard"
               icon={{ ios: "keyboard.chevron.compact.down", android: "keyboard_hide" }}
               showChevron={false}
               onPress={() => inputRef.current?.blur()}
             />
-          </View>
-        ) : (
-          props.footer
-        )}
+          ) : null}
+        </View>
         {props.connectionState === "connected" && operateDenied ? (
           <Text className="pt-2 text-xs text-foreground-muted">
             This connection cannot control this task. You can still edit your draft.

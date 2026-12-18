@@ -2031,11 +2031,12 @@ export function deriveThreadFeedPresentation(
     (activeRunId === null || !compactionCommandRunIds.has(activeRunId)) &&
     !result.some(
       (row) =>
-        row.id === LIVE_ACTIVITY_ROW_ID ||
+        (row.type === "work-toggle" && row.shimmer) ||
         (row.type === "activity-group" &&
-          isContextCompactionActivityGroup(row) &&
-          row.runId === activeRunId &&
-          row.activities[0]?.projectedItem.item.status === "running"),
+          (row.activities.some((activity) => activity.live) ||
+            (isContextCompactionActivityGroup(row) &&
+              row.runId === activeRunId &&
+              row.activities[0]?.projectedItem.item.status === "running"))),
     )
   ) {
     const waitingOn = activeRunId === null ? 0 : runningSubagentsAtRunTail(feed, activeRunId);
@@ -2323,7 +2324,6 @@ function appendToolGroupRows(
   const active = latestActiveActivity !== undefined;
   const live = activeTail || active;
   const latestActivity = latestActiveActivity ?? activities.at(-1)!;
-  const shimmer = activeTail && (active || latestActivity.status === "success");
   const singleActivity = activities.length === 1 ? latestActivity : null;
   const groupSummary = summarizeToolGroup(activities.map((activity) => activity.workEntry));
   const latestThought =
@@ -2340,7 +2340,7 @@ function appendToolGroupRows(
       ? latestActivity.lifecycleStatus === "inProgress"
         ? "Thinking"
         : "Thought"
-      : liveToolActivitySummary(latestActivity, live)
+      : liveToolActivitySummary(latestActivity, active)
     : singleActivity !== null &&
         singleActivity.toolLike &&
         toolGroupAction(singleActivity.workEntry) !== "edit"
@@ -2348,7 +2348,7 @@ function appendToolGroupRows(
       : singleActivity !== null && !singleActivity.toolLike
         ? singleActivity.workEntry.label
         : groupSummary.summary;
-  const id = shimmer ? LIVE_ACTIVITY_ROW_ID : `${live ? "work-live" : "work-toggle"}:${groupId}`;
+  const id = `work-toggle:${groupId}`;
   // Lone calls replace the header and disclose directly; lone thoughts retain the header to show text on expansion.
   if (singleActivity !== null && singleActivity.workEntry.itemType !== "reasoning") {
     result.push({
@@ -2356,7 +2356,7 @@ function appendToolGroupRows(
       id,
       createdAt: singleActivity.createdAt,
       runId: singleActivity.runId,
-      activities: [{ ...singleActivity, live: shimmer, groupStandIn: { groupId, label: summary } }],
+      activities: [{ ...singleActivity, live: active, groupStandIn: { groupId, label: summary } }],
       // No trailing margin lets Thinking or a growing group replace the row without shifting the feed.
       continuesWorkLog: true,
     });
@@ -2409,7 +2409,7 @@ function appendToolGroupRows(
       );
     })(),
     live,
-    shimmer,
+    shimmer: active,
   });
   if (!expanded) return;
   result.push({
