@@ -768,7 +768,8 @@ function WorkspaceRowDetail({
       {children}
     </div>
   );
-  const questionSummary = row.tab === "questions" ? <p className="text-sm">{row.title}</p> : null;
+  const questionSummary =
+    row.tab === "questions" ? <p className="wrap-anywhere text-sm">{row.title}</p> : null;
   if (workspace == null)
     return frame(
       <>

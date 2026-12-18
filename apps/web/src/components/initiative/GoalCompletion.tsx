@@ -8,6 +8,7 @@ import { useSideToolPreferences } from "../SideToolFrame";
 import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { TrackerLink } from "./TrackerLink";
 import { ThreadLink } from "./GoalAssignments";
 import { findGoalCompletion } from "./goalCompletion.logic";
 import { groupHistory } from "./state";
@@ -192,18 +193,7 @@ function RecordedCompletion({
             <ul className="flex flex-wrap gap-x-3">
               {tickets.map((ticket) => (
                 <li key={ticket.id} className="wrap-anywhere">
-                  {ticket.url && /^https?:\/\//i.test(ticket.url) ? (
-                    <a
-                      className="underline"
-                      href={ticket.url}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                    >
-                      {ticket.key}
-                    </a>
-                  ) : (
-                    ticket.key
-                  )}
+                  <TrackerLink link={ticket} />
                 </li>
               ))}
             </ul>

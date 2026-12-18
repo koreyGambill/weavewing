@@ -19,7 +19,7 @@ type GoalCompletionResult = {
 export function findGoalCompletion(
   entries: readonly Entry[],
   initiativeId: Group["id"],
-  goal: Pick<Group, "id" | "parentId" | "homeProject" | "status" | "statusChangedAt">,
+  goal: Pick<Group, "id" | "homeProject" | "status" | "statusChangedAt">,
 ): GoalCompletionResult | null {
   for (const { sequence, actor, occurredAt, changes } of entries) {
     for (const change of changes) {
@@ -27,7 +27,6 @@ export function findGoalCompletion(
       const { before, after } = change;
       if (after?.id !== goal.id || after.kind !== "goal" || after.status !== "done") continue;
       if (before?.id !== goal.id || before.status === "done") continue;
-      if (after.parentId !== goal.parentId) continue;
       if (after.homeProject.environmentId !== goal.homeProject.environmentId) continue;
       if (goal.status === "done" && after.statusChangedAt !== goal.statusChangedAt) continue;
       return {

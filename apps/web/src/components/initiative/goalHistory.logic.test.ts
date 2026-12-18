@@ -8,7 +8,7 @@ import {
 } from "@weave/contracts";
 import { describe, expect, it } from "vite-plus/test";
 import { findGoalCompletion } from "./goalCompletion.logic";
-import { describeHistoryChange } from "./goalHistory.logic";
+import { describeGoalActivity } from "./goalHistory.logic";
 
 const at = "2026-01-01T00:00:00.000Z";
 const goal: Group = {
@@ -29,9 +29,9 @@ const goal: Group = {
   updatedAt: at,
 };
 const lines = (before: Group, after: Group) =>
-  describeHistoryChange({ entity: "group", before, after }, new Map(), new Map());
+  describeGoalActivity({ entity: "group", before, after }, new Map()).summaries;
 
-describe("describeHistoryChange", () => {
+describe("activity summaries", () => {
   it("names the reason a goal was paused or blocked", () => {
     const paused = { ...goal, status: "paused" as const, statusReason: "Release freeze" };
     expect(lines(goal, paused)).toEqual(["Migrate data · Marked paused: Release freeze"]);
@@ -116,6 +116,24 @@ describe("findGoalCompletion", () => {
       notes: "Original note",
       tickets: [ticket],
     });
+  });
+
+  it("keeps the original parent when a completed subgoal is promoted", () => {
+    const promoted = { ...done, parentId: initiativeId };
+    const completion = findGoalCompletion([change(1, goal, done)], initiativeId, promoted);
+    expect(completion?.goal).toEqual({
+      groupId: goal.id,
+      environmentId: goal.homeProject.environmentId,
+      parentId: goal.parentId,
+      initiativeId,
+    });
+  });
+
+  it("recovers the most recent completion across a move and reopen", () => {
+    const moved = { ...goal, parentId: initiativeId };
+    const older = change(1, moved, { ...done, parentId: initiativeId });
+    const latest = change(2, goal, { ...done, notes: "New outcome" });
+    expect(findGoalCompletion([latest, older], initiativeId, moved)?.notes).toBe("New outcome");
   });
 
   it("does not substitute an earlier completion or an initial done snapshot", () => {

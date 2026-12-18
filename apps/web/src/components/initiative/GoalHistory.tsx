@@ -5,8 +5,9 @@ import { useEnvironmentQuery } from "../../state/query";
 import { Button } from "../ui/button";
 import { Tooltip, TooltipTrigger, TooltipPopup } from "../ui/tooltip";
 import { useSideToolPreferences } from "../SideToolFrame";
+import { TrackerLink } from "./TrackerLink";
 import { ThreadLink } from "./GoalAssignments";
-import { describeGoalActivity } from "./goalActivity.logic";
+import { describeGoalActivity } from "./goalHistory.logic";
 import { groupHistory, useGroupProjection } from "./state";
 
 export function GoalHistory({
@@ -47,14 +48,8 @@ export function GoalHistory({
     return (
       <ul>
         {value.map((link) => (
-          <li key={link.id}>
-            {link.url ? (
-              <a className="underline" href={link.url} target="_blank" rel="noreferrer">
-                {link.key}
-              </a>
-            ) : (
-              link.key
-            )}
+          <li key={link.id} className="wrap-anywhere">
+            <TrackerLink link={link} />
             {" · "}
             {link.tracker} {link.target}
             {link.title && ` · ${link.title}`}
@@ -156,7 +151,7 @@ export function GoalHistory({
         <Button
           size="xs"
           variant="outline"
-          aria-disabled={cursors.length === 0}
+          disabled={cursors.length === 0}
           onClick={() => setCursors((previous) => previous.slice(0, -1))}
         >
           Newer
@@ -164,7 +159,7 @@ export function GoalHistory({
         <Button
           size="xs"
           variant="outline"
-          aria-disabled={next == null}
+          disabled={next == null}
           onClick={() => {
             if (next != null) setCursors((previous) => [...previous, next]);
           }}

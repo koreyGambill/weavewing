@@ -45,15 +45,7 @@ import { Spinner } from "../ui/spinner";
 import { useGoalMutation } from "./state";
 import { GoalReasonDialog, GoalStatusReason } from "./GoalStatusReason";
 
-export function TrackerLink({ link }: { link: GroupTrackerLink }) {
-  return link.url && /^https?:\/\//i.test(link.url) ? (
-    <a className="underline" href={link.url} target="_blank" rel="noopener noreferrer">
-      {link.key}
-    </a>
-  ) : (
-    <span>{link.key}</span>
-  );
-}
+import { TrackerLink } from "./TrackerLink";
 
 function TrackerLinks({ links }: { links: readonly GroupTrackerLink[] }) {
   return (

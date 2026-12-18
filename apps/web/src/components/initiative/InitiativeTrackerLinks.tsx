@@ -20,7 +20,7 @@ import {
 } from "../ui/dialog";
 import { Input } from "../ui/input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
-import { TrackerLink } from "./GoalRows";
+import { TrackerLink } from "./TrackerLink";
 import { InitiativeBlock } from "./InitiativeBlock";
 import { useGoalMutation } from "./state";
 
