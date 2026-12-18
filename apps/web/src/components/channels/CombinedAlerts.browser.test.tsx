@@ -9,13 +9,14 @@ import {
 } from "@weave/contracts";
 import type { Atom } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
+import { page, userEvent, type Locator } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { channelsAtom, type ChannelEntry } from "~/state/channels";
 import { act, render } from "../../../test/render";
 import { ChannelsView } from "./ChannelsView";
+import { ALERTS_VIEW } from "./ChannelBrowser";
 import { openChannels, useChannelSelection } from "./channelNavigation";
 
 const fixture = vi.hoisted(() => ({
@@ -34,11 +35,11 @@ vi.mock(import("~/state/channels"), async (original) => {
     import("effect/reactivity"),
   ]);
   const pages = Atom.family((key: string) =>
-    Atom.make(
+    Atom.make(() =>
       AsyncResult.success(
         fixture.posts(JSON.parse(key) as Parameters<typeof actual.channelPosts>[0]),
       ),
-    ),
+    ).pipe(Atom.setIdleTTL(0)),
   );
   const writable = Atom.make(true);
   return {
@@ -110,6 +111,12 @@ function post(title: string, time: string, id = 7): ChannelPost {
   };
 }
 
+async function activate(control: Locator) {
+  await expect.element(control).toBeVisible();
+  (control.element() as HTMLElement).focus();
+  await userEvent.keyboard("{Enter}");
+}
+
 it("browses one Alerts feed and scopes paging, filtering, actions and notification targets by machine", async () => {
   fixture.dispatch.mockReset();
   fixture.posts.mockReset();
@@ -155,7 +162,7 @@ it("browses one Alerts feed and scopes paging, filtering, actions and notificati
     { container },
   );
   const picker = screen.getByRole("button", { name: /^Switch channel: Alerts/ });
-  await picker.click();
+  await activate(picker);
   await expect.element(page.getByRole("menuitem", { name: /^Alerts/ })).toBeVisible();
   expect(page.getByRole("menuitem", { name: "Builds" }).all()).toHaveLength(2);
   await userEvent.keyboard("{Escape}");
@@ -171,7 +178,7 @@ it("browses one Alerts feed and scopes paging, filtering, actions and notificati
       .map((row) => row.element().textContent),
   ).toEqual([expect.stringContaining("Laptop alert"), expect.stringContaining("Studio alert")]);
 
-  await screen.getByRole("button", { name: "Load older posts" }).click();
+  await activate(screen.getByRole("button", { name: "Load older posts" }));
   await expect
     .element(screen.getByRole("article", { name: "Earlier Laptop alert", exact: true }))
     .toBeVisible();
@@ -186,27 +193,33 @@ it("browses one Alerts feed and scopes paging, filtering, actions and notificati
   }
 
   const machines = screen.getByRole("group", { name: "Alert machines" });
-  await machines.getByRole("button", { name: "Laptop", exact: true }).click();
+  await activate(machines.getByRole("button", { name: "Laptop", exact: true }));
   await expect.element(studioRow).not.toBeInTheDocument();
-  await laptopRow.getByRole("button", { name: "Acknowledge" }).click();
-  expect(fixture.dispatch).toHaveBeenCalledExactlyOnceWith({
-    environmentId: laptop,
-    input: {
-      channelId: channel.id,
-      type: "channel.post-action",
-      postId: 7,
-      action: { type: "acknowledge" },
+  await activate(laptopRow.getByRole("button", { name: "Acknowledge" }));
+  expect(
+    fixture.dispatch.mock.calls
+      .map(([target]) => target)
+      .filter(({ input }) => input.type === "channel.post-action"),
+  ).toEqual([
+    {
+      environmentId: laptop,
+      input: {
+        channelId: channel.id,
+        type: "channel.post-action",
+        postId: 7,
+        action: { type: "acknowledge" },
+      },
     },
-  });
-  await machines.getByRole("button", { name: "All machines" }).click();
+  ]);
+  await activate(machines.getByRole("button", { name: "All machines" }));
   await expect.element(studioRow).toBeVisible();
 
-  await screen.getByRole("button", { name: "Create channel" }).click();
+  await activate(screen.getByRole("button", { name: "Create channel" }));
   const dialog = page.getByRole("dialog", { name: "New channel" });
   await dialog.getByRole("textbox", { name: "Name" }).fill("Deploys");
   await expect.element(dialog.getByRole("button", { name: "Create channel" })).toBeDisabled();
-  await dialog.getByRole("combobox", { name: "Machine" }).click();
-  await page.getByRole("option", { name: "Studio" }).click();
+  await activate(dialog.getByRole("combobox", { name: "Machine" }));
+  await activate(page.getByRole("option", { name: "Studio" }));
   await expect.element(dialog.getByRole("button", { name: "Create channel" })).toBeEnabled();
   await userEvent.keyboard("{Escape}");
 
@@ -217,4 +230,52 @@ it("browses one Alerts feed and scopes paging, filtering, actions and notificati
     environmentId: laptop,
     input: { channelId: channel.id, notificationId: "laptop-notification", limit: 1 },
   });
+});
+
+it("keeps active post queries mounted and marks visible alerts on their own machine", async () => {
+  fixture.dispatch.mockReset();
+  fixture.posts.mockReset();
+  const writable = channelsAtom as unknown as Atom.Writable<ChannelEntry[]>;
+  appAtomRegistry.set(writable, [
+    entry(studio, "Studio", { ...channel, kind: "feed" }),
+    entry(laptop, "Laptop", channel),
+  ]);
+  useChannelSelection.setState({ ...useChannelSelection.getInitialState(), key: ALERTS_VIEW });
+  fixture.posts.mockImplementation(({ environmentId }) => ({
+    posts: [
+      post(environmentId === laptop ? "Laptop unread" : "Studio unread", channel.latestPostAt!),
+    ],
+    nextCursor: null,
+  }));
+  const container = document.createElement("div");
+  container.style.cssText = "display:flex;width:600px;height:600px";
+  await using screen = await render(
+    <RegistryContext.Provider value={appAtomRegistry}>
+      <ChannelsView />
+    </RegistryContext.Provider>,
+    { container },
+  );
+  await expect.element(screen.getByRole("article", { name: "Laptop unread" })).toBeVisible();
+  expect(fixture.dispatch).toHaveBeenCalledExactlyOnceWith({
+    environmentId: laptop,
+    input: { type: "channel.mark-read", channelId: channel.id, postId: 7 },
+  });
+  await act(() =>
+    appAtomRegistry.set(writable, [
+      entry(studio, "Studio", channel),
+      entry(laptop, "Laptop", { ...channel, readThroughPostId: 7 }),
+    ]),
+  );
+  await expect.element(screen.getByRole("article", { name: "Studio unread" })).toBeVisible();
+  expect(fixture.dispatch).toHaveBeenLastCalledWith({
+    environmentId: studio,
+    input: { type: "channel.mark-read", channelId: channel.id, postId: 7 },
+  });
+  const fetches = fixture.posts.mock.calls.length;
+  await screen.rerender(
+    <RegistryContext.Provider value={appAtomRegistry}>
+      <ChannelsView />
+    </RegistryContext.Provider>,
+  );
+  expect(fixture.posts).toHaveBeenCalledTimes(fetches);
 });

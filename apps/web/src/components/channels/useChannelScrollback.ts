@@ -144,6 +144,17 @@ function pageCursor(scrollback: Scrollback) {
   return (scrollback.history.at(-1)?.page ?? scrollback.head)?.nextCursor;
 }
 
+type ScrollbackReading = {
+  atBottom: boolean;
+  newestId: number | undefined;
+  visibleKeys: () => ReadonlySet<string>;
+};
+
+export type ScrollbackReadHandler = (
+  reading: ScrollbackReading,
+  getReadPages: () => { key: string; page: ChannelPostsPage }[],
+) => void;
+
 /** Keeps each source's history beside its live head and anchors the merged viewport. */
 export function useChannelScrollback({
   sources,
@@ -152,7 +163,7 @@ export function useChannelScrollback({
   searching,
 }: {
   sources: readonly ScrollbackSource[];
-  onRead: (postId: number | undefined) => void;
+  onRead: ScrollbackReadHandler;
   active: boolean;
   searching: boolean;
 }) {
@@ -272,7 +283,7 @@ export function useChannelScrollback({
         (page) => page.revision !== revision && !pending.current.has(`${key}:${page.before}`),
       );
       if (stale.length === 0) continue;
-      visible ??= visiblePostKeys(node);
+      if (visible === undefined) visible = visiblePostKeys(node);
       for (const post of window.head?.posts ?? []) visible.delete(`${key}:${post.id}`);
       for (const page of stale) {
         if (page.page.posts.some((post) => visible!.has(`${key}:${post.id}`))) {
@@ -309,12 +320,40 @@ export function useChannelScrollback({
     }
   };
 
+  const getReadPages = () =>
+    sources.flatMap(({ key, latest, revision }) => {
+      const window = windows.get(key);
+      if (!latest || !window?.head || window.gap || window.headRevision !== revision) return [];
+      const posts = [...window.head.posts];
+      let nextCursor = window.head.nextCursor;
+      for (const { before, page, revision: loadedRevision } of window.history) {
+        if (nextCursor === null || loadedRevision !== revision || before < nextCursor) continue;
+        const boundary = nextCursor;
+        if (page.nextCursor !== null && page.nextCursor >= boundary) continue;
+        posts.push(...page.posts.filter(({ id }) => id < boundary));
+        nextCursor = page.nextCursor;
+      }
+      return [{ key, page: { posts, nextCursor } }];
+    });
+
+  const reportRead = useStableCallback((node: HTMLElement, atBottom: boolean) => {
+    if (gap) return;
+    onRead(
+      {
+        atBottom,
+        newestId: newest?.post.id,
+        visibleKeys: () => visiblePostKeys(node),
+      },
+      getReadPages,
+    );
+  });
+
   const onScroll = (node: HTMLElement) => {
     if (!active || searching) return;
     const atBottom = node.scrollHeight - node.clientHeight - node.scrollTop <= 32;
     setPinned(atBottom && !gap);
-    if (atBottom && !gap) onRead(newest?.post.id);
-    else rememberAnchor(node);
+    if (!atBottom || gap) rememberAnchor(node);
+    reportRead(node, atBottom);
     refreshVisibleHistory(node);
     if (!atBottom && node.scrollTop <= 16 && olderRequests.size === 0) loadOlder();
   };
@@ -326,7 +365,6 @@ export function useChannelScrollback({
     if (pinned && !gap) {
       node.scrollTop = node.scrollHeight;
       anchor.current = null;
-      onRead(newest?.post.id);
     } else if (anchor.current && !isLoading) {
       const row = node.querySelector<HTMLElement>(
         `[data-channel-post-key="${CSS.escape(anchor.current.key)}"]`,
@@ -334,13 +372,13 @@ export function useChannelScrollback({
       if (row) node.scrollTop += positionInViewport(row, node) - anchor.current.top;
       rememberAnchor(node);
     }
+    reportRead(node, pinned);
     refreshVisibleHistory(node);
   }, [
     active,
     gap,
     isLoading,
-    newest?.post.id,
-    onRead,
+    reportRead,
     pinned,
     refreshVisibleHistory,
     rememberAnchor,
@@ -354,6 +392,7 @@ export function useChannelScrollback({
     onScroll,
     loadOlder,
     returnToLatest: resetHistory,
+    getReadPages,
     gap,
     hasOlder,
     isLoading,

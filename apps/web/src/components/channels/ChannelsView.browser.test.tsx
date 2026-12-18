@@ -399,9 +399,11 @@ it("keeps rendered posts when an unrelated channel list update arrives", async (
       .length;
   expect(postRenders()).toBeGreaterThanOrEqual(20);
   const before = postRenders();
+  const queriesBefore = [...mounted.postQueries];
   await mounted.emitChannels([{ ...feed }, { ...other, unreadCount: 3 }]);
   await expect.element(mounted.feed.getByRole("button", { name: "Builds 3 unread" })).toBeVisible();
   expect(postRenders()).toBe(before);
+  expect(mounted.postQueries).toEqual(queriesBefore);
 });
 
 it("reads only a few post bounds when the scrollback scrolls", async () => {
