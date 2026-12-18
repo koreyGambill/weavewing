@@ -209,6 +209,14 @@ const ChangedFilesTree = memo(function ChangedFilesTree(props: {
           className="group flex h-7 w-full cursor-pointer items-center gap-2 rounded-md py-1.5 pr-2 text-left transition-colors hover:bg-accent/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background"
           style={{ paddingLeft: `${leftPadding}px` }}
           onClick={() => toggleDirectory(node.path)}
+          onContextMenu={
+            onFileContextMenu
+              ? (event) => {
+                  event.preventDefault();
+                  onFileContextMenu(node.path, event);
+                }
+              : undefined
+          }
         >
           <ChevronRightIcon
             aria-hidden="true"
@@ -333,11 +341,11 @@ function ChangedFilesRows({
     };
     measure();
     const scrollTarget = scrollElement ?? globalThis.window;
-    let frame = 0;
+    const pending = { frame: 0 };
     const onScroll = () => {
-      if (frame) return;
-      frame = requestAnimationFrame(() => {
-        frame = 0;
+      if (pending.frame) return;
+      pending.frame = requestAnimationFrame(() => {
+        pending.frame = 0;
         measure();
       });
     };
@@ -347,7 +355,7 @@ function ChangedFilesRows({
     return () => {
       scrollTarget.removeEventListener("scroll", onScroll);
       globalThis.window.removeEventListener("resize", onScroll);
-      if (frame) cancelAnimationFrame(frame);
+      if (pending.frame) cancelAnimationFrame(pending.frame);
       stopObserving();
     };
   }, [virtualized, rows.length]);

@@ -1549,6 +1549,17 @@ export default function DiffPanel({
                       selectedPath={selectedFilePath}
                       revealRequestId={selectedFileRevealRequestId}
                       onSelectFile={revealDiffFile}
+                      onEntryContextMenu={(filePath, position) =>
+                        onFileContextMenu(
+                          {
+                            environmentId: activeThread?.environmentId ?? null,
+                            filePath,
+                            workspaceRoot: activeCwd,
+                            repositoryRoot: diffPathRepositoryRoot,
+                          },
+                          { clientX: position.x, clientY: position.y },
+                        )
+                      }
                     />
                   </FileExplorerPane>
                 ) : null}

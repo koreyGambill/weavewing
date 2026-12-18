@@ -31,3 +31,44 @@ it("expands every folder without asking the tree about all folders for each one"
   // grew with the square of the folder count (hundreds of thousands at 600 folders).
   expect(getItem.mock.calls.length).toBeLessThan(FOLDERS * 2 * 20);
 });
+
+function findTreeRow(path: string): HTMLElement | null {
+  for (const host of document.querySelectorAll("*")) {
+    const row = host.shadowRoot?.querySelector<HTMLElement>(`[data-item-path="${path}"]`);
+    if (row) return row;
+  }
+  return null;
+}
+
+function rightClick(row: HTMLElement) {
+  row.dispatchEvent(
+    new MouseEvent("contextmenu", { bubbles: true, cancelable: true, composed: true, button: 2 }),
+  );
+}
+
+it("opens the entry menu for folder rows as well as file rows", async () => {
+  const entries: DiffFileTreeEntry[] = [
+    { path: "src/a.ts", status: "modified" },
+    { path: "src/b.ts", status: "added" },
+  ];
+  const onEntryContextMenu = vi.fn();
+  await using _screen = await render(
+    <div className="flex h-[600px] flex-col">
+      <DiffFileTree
+        entries={entries}
+        onSelectFile={() => {}}
+        onEntryContextMenu={onEntryContextMenu}
+        ariaLabel="Changed files"
+      />
+    </div>,
+  );
+  await vi.waitFor(() => expect(findTreeRow("src/")).not.toBeNull());
+  rightClick(findTreeRow("src/")!);
+  await vi.waitFor(() =>
+    expect(onEntryContextMenu).toHaveBeenLastCalledWith("src", expect.any(Object)),
+  );
+  rightClick(findTreeRow("src/a.ts")!);
+  await vi.waitFor(() =>
+    expect(onEntryContextMenu).toHaveBeenLastCalledWith("src/a.ts", expect.any(Object)),
+  );
+});

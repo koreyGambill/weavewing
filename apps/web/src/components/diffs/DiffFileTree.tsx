@@ -1,4 +1,8 @@
-import type { GitStatusEntry } from "@pierre/trees";
+import type {
+  ContextMenuItem as TreeContextMenuItem,
+  ContextMenuOpenContext as TreeContextMenuOpenContext,
+  GitStatusEntry,
+} from "@pierre/trees";
 import { FileTree, useFileTree } from "@pierre/trees/react";
 import { ChevronsDownUpIcon, ChevronsUpDownIcon } from "lucide-react";
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
@@ -29,6 +33,8 @@ export type { DiffFileTreeEntry } from "./diffFileTree.logic";
 interface DiffFileTreeProps {
   readonly entries: ReadonlyArray<DiffFileTreeEntry>;
   readonly onSelectFile: (path: string) => void;
+  /** Right-click on a file or folder row; folder paths have no trailing slash. */
+  readonly onEntryContextMenu?: (path: string, position: { x: number; y: number }) => void;
   readonly selectedPath?: string | null;
   readonly revealRequestId?: number;
   readonly ariaLabel: string;
@@ -40,6 +46,7 @@ interface DiffFileTreeProps {
 export function DiffFileTree({
   entries,
   onSelectFile,
+  onEntryContextMenu,
   selectedPath = null,
   revealRequestId = 0,
   ariaLabel,
@@ -55,11 +62,11 @@ export function DiffFileTree({
   const directoryPaths = collectDirectoryPaths(modelPaths);
   const positions = diffFileTreePositions(modelPaths);
   const [ordering] = useState(() => {
-    let currentPositions: ReadonlyMap<string, number> = new Map();
+    const current: { positions: ReadonlyMap<string, number> } = { positions: new Map() };
     return {
-      sort: compareDiffFileTreeEntries(() => currentPositions),
+      sort: compareDiffFileTreeEntries(() => current.positions),
       update: (nextPositions: ReadonlyMap<string, number>) => {
-        currentPositions = nextPositions;
+        current.positions = nextPositions;
       },
     };
   });
@@ -83,7 +90,33 @@ export function DiffFileTree({
     }
   });
 
+  // Shadow-DOM row rects are unreliable; capture the composed contextmenu event's viewport position.
+  const contextMenuPointerRef = useRef<{ x: number; y: number; at: number } | null>(null);
+  const handleContextMenuOpen = useStableCallback(
+    (item: TreeContextMenuItem, context: TreeContextMenuOpenContext) => {
+      const pointer = contextMenuPointerRef.current;
+      const pointerIsFresh = pointer !== null && performance.now() - pointer.at < 1000;
+      const anchorRect = context.anchorElement.getBoundingClientRect();
+      // The app menu owns focus; the tree's outside-click handler would dismiss it before click.
+      context.close({ restoreFocus: !pointerIsFresh });
+      if (!onEntryContextMenu) return;
+      const path =
+        item.kind === "directory"
+          ? item.path.replace(/\/$/, "")
+          : presented.selectionPath(item.path);
+      onEntryContextMenu(
+        path,
+        pointerIsFresh
+          ? { x: pointer.x, y: pointer.y }
+          : { x: anchorRect.left, y: anchorRect.bottom },
+      );
+    },
+  );
+
   const { model } = useFileTree({
+    composition: {
+      contextMenu: { triggerMode: "right-click", onOpen: handleContextMenuOpen },
+    },
     density: "compact",
     flattenEmptyDirectories: true,
     initialExpansion: "open",
@@ -246,6 +279,13 @@ export function DiffFileTree({
               (node) => node instanceof HTMLElement && node.getAttribute("data-item-path") === path,
             );
           if (clickedSelectedRow) onSelectFile(presented.selectionPath(path));
+        }}
+        onContextMenuCapture={(event) => {
+          contextMenuPointerRef.current = {
+            x: event.clientX,
+            y: event.clientY,
+            at: event.timeStamp,
+          };
         }}
         className="min-h-0 flex-1 overflow-hidden"
         style={pierreTreeStyle(resolvedTheme)}
