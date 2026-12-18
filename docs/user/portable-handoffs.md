@@ -62,9 +62,11 @@ including a brief changed later, and marks a question card unknown when its save
 cannot show whether it was answered by then. Servers without this choice do not show it.
 
 The **Sources** index points to the original conversation and gives the saved brief revision.
-For a whole-thread handoff it also lists available references from the source workspace,
-including artifact versions, saved ticket references, and goal or initiative references from
-open question cards. Weavewing marks external references as unverified and skips artifact
+For a whole-thread handoff, it also lists saved artifact versions, ticket references and
+the goals or initiatives the thread leads, belongs to or watches. These links can remain
+after the last question closes. If a question belongs to an inactive goal or initiative,
+or Weavewing cannot verify its status, **Limits** counts the omitted cards and answers.
+Weavewing marks external references as unverified and skips artifact
 contents. Use your existing access to inspect the source. An artifact version identifies
 saved output, and evidence of execution or delivery lives in the corresponding receipt.
 For **Hand off from here**, the index marks workspace links and artifact versions unknown

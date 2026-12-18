@@ -135,7 +135,9 @@ The thread's views open in the side panel on the right:
   and the questions attached to them.
 - **Context** has five tabs. **Thread** holds history and
   handoff controls, usage and the context window. **Brief** edits the thread brief;
-  an unsaved edit stays while you switch tabs. Expand **Sources** in Brief to find
+  your draft stays in memory when you switch tabs or follow a source. Save it before
+  reloading the app. If someone else saves first, compare their revision with your
+  draft before saving. Expand **Sources** in Brief to find
   linked goals and tickets, saved artifact versions and questions for that thread.
   Choose a source to inspect it in the workspace where available. **Overrides** lists the rare,
   temporary exceptions that apply to the thread, each with its scope and end
