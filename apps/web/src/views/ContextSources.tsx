@@ -65,7 +65,7 @@ function SourceList({ threadRef }: { threadRef: ScopedThreadRef }) {
         threadLink: false,
         sources: new Set<string>(),
       };
-      ticket.title ??= link.title;
+      if (ticket.title === undefined) ticket.title = link.title;
       ticket.sources.add(`${group.name} · ${link.tracker}`);
       tickets.set(link.key, ticket);
     }
