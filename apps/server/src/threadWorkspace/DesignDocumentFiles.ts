@@ -1,5 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off - Directory handles and O_NOFOLLOW keep creation inside the selected directory.
-import { randomUUID } from "node:crypto";
+import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 
@@ -166,12 +166,14 @@ const make = Effect.gen(function* () {
         const root = await openDirectory(directory, defaultDirectory);
         try {
           const prefix = descriptorPath(root);
-          const temporary = `${prefix}/.weave-design-${randomUUID()}`;
+          const temporary = `${prefix}/.weave-design-${NodeCrypto.randomUUID()}`;
           await NodeFSP.mkdir(temporary, { mode: 0o700 });
           try {
             const staging = await NodeFSP.open(
               temporary,
-              NodeFS.constants.O_RDONLY | NodeFS.constants.O_DIRECTORY | NodeFS.constants.O_NOFOLLOW,
+              NodeFS.constants.O_RDONLY |
+                NodeFS.constants.O_DIRECTORY |
+                NodeFS.constants.O_NOFOLLOW,
             );
             try {
               const staged = `${descriptorPath(staging)}/document`;
