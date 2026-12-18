@@ -9,7 +9,7 @@ import {
 } from "@weave/contracts";
 import type { Atom } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
+import { page, userEvent, type Locator } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
@@ -111,6 +111,12 @@ function post(title: string, time: string, id = 7): ChannelPost {
   };
 }
 
+async function activate(control: Locator) {
+  await expect.element(control).toBeVisible();
+  (control.element() as HTMLElement).focus();
+  await userEvent.keyboard("{Enter}");
+}
+
 it("browses one Alerts feed and scopes paging, filtering, actions and notification targets by machine", async () => {
   fixture.dispatch.mockReset();
   fixture.posts.mockReset();
@@ -156,7 +162,7 @@ it("browses one Alerts feed and scopes paging, filtering, actions and notificati
     { container },
   );
   const picker = screen.getByRole("button", { name: /^Switch channel: Alerts/ });
-  await picker.click();
+  await activate(picker);
   await expect.element(page.getByRole("menuitem", { name: /^Alerts/ })).toBeVisible();
   expect(page.getByRole("menuitem", { name: "Builds" }).all()).toHaveLength(2);
   await userEvent.keyboard("{Escape}");
@@ -172,7 +178,7 @@ it("browses one Alerts feed and scopes paging, filtering, actions and notificati
       .map((row) => row.element().textContent),
   ).toEqual([expect.stringContaining("Laptop alert"), expect.stringContaining("Studio alert")]);
 
-  await screen.getByRole("button", { name: "Load older posts" }).click();
+  await activate(screen.getByRole("button", { name: "Load older posts" }));
   await expect
     .element(screen.getByRole("article", { name: "Earlier Laptop alert", exact: true }))
     .toBeVisible();
@@ -187,9 +193,9 @@ it("browses one Alerts feed and scopes paging, filtering, actions and notificati
   }
 
   const machines = screen.getByRole("group", { name: "Alert machines" });
-  await machines.getByRole("button", { name: "Laptop", exact: true }).click();
+  await activate(machines.getByRole("button", { name: "Laptop", exact: true }));
   await expect.element(studioRow).not.toBeInTheDocument();
-  await laptopRow.getByRole("button", { name: "Acknowledge" }).click();
+  await activate(laptopRow.getByRole("button", { name: "Acknowledge" }));
   expect(
     fixture.dispatch.mock.calls
       .map(([target]) => target)
@@ -205,15 +211,15 @@ it("browses one Alerts feed and scopes paging, filtering, actions and notificati
       },
     },
   ]);
-  await machines.getByRole("button", { name: "All machines" }).click();
+  await activate(machines.getByRole("button", { name: "All machines" }));
   await expect.element(studioRow).toBeVisible();
 
-  await screen.getByRole("button", { name: "Create channel" }).click();
+  await activate(screen.getByRole("button", { name: "Create channel" }));
   const dialog = page.getByRole("dialog", { name: "New channel" });
   await dialog.getByRole("textbox", { name: "Name" }).fill("Deploys");
   await expect.element(dialog.getByRole("button", { name: "Create channel" })).toBeDisabled();
-  await dialog.getByRole("combobox", { name: "Machine" }).click();
-  await page.getByRole("option", { name: "Studio" }).click();
+  await activate(dialog.getByRole("combobox", { name: "Machine" }));
+  await activate(page.getByRole("option", { name: "Studio" }));
   await expect.element(dialog.getByRole("button", { name: "Create channel" })).toBeEnabled();
   await userEvent.keyboard("{Escape}");
 
