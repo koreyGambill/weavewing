@@ -1,24 +1,7 @@
-import type { Group, GroupHistoryPage } from "@weave/contracts";
+import type { GroupHistoryPage } from "@weave/contracts";
 
 type Entry = GroupHistoryPage["entries"][number];
 type Change = Entry["changes"][number];
-
-export function findGoalCompletion(
-  entries: readonly Entry[],
-  goal: Pick<Group, "id" | "status" | "statusChangedAt">,
-) {
-  for (const { actor, occurredAt, changes } of entries) {
-    for (const change of changes) {
-      if (change.entity !== "group") continue;
-      const { before, after } = change;
-      if (after?.id !== goal.id || after.kind !== "goal" || after.status !== "done") continue;
-      if (!before || before.status === "done") continue;
-      if (goal.status === "done" && after.statusChangedAt !== goal.statusChangedAt) continue;
-      return { actor, occurredAt, notes: after.notes };
-    }
-  }
-  return null;
-}
 
 /** Plain-language lines for one history change; empty when nothing a person would notice changed. */
 export function describeHistoryChange(
