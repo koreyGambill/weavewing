@@ -11,12 +11,13 @@ import { requestThreadMessageJump } from "../threadMessageJump";
 import { AnswerArtifact } from "./AnswerArtifact";
 import { TrackedAnswerActions, TrackedAnswerMore } from "./TrackedAnswerCard";
 
-/** The question reference and supplemental content below a saved reply in chat. */
+/** The question reference and supplemental content beside an answer in chat. */
 export function TrackedAnswerReplyDetails(props: {
   readonly threadRef: ScopedThreadRef;
   readonly ask: TrackedAsk;
   readonly answer: TrackedAnswer;
   readonly workspaceRoot: string | null;
+  readonly inline?: boolean;
 }) {
   const { threadRef, answer, workspaceRoot } = props;
   const [previewOpen, setPreviewOpen] = useState(false);
@@ -33,6 +34,14 @@ export function TrackedAnswerReplyDetails(props: {
           ? "Withdrawn"
           : null;
   const { bottom } = useSafeAreaInsets();
+  const more = (
+    <TrackedAnswerMore
+      more={answer.more}
+      threadRef={threadRef}
+      workspaceRoot={workspaceRoot}
+      onOpenArtifact={setArtifactId}
+    />
+  );
 
   return (
     <View className="gap-1">
@@ -74,14 +83,10 @@ export function TrackedAnswerReplyDetails(props: {
               onChanged={(to) => setChange({ from: props.ask, to })}
             />
           ) : null}
+          {props.inline ? more : null}
         </View>
       ) : null}
-      <TrackedAnswerMore
-        more={answer.more}
-        threadRef={threadRef}
-        workspaceRoot={workspaceRoot}
-        onOpenArtifact={setArtifactId}
-      />
+      {props.inline ? null : more}
       {artifactId === null ? null : (
         <Sheet title="Artifact" onClose={() => setArtifactId(null)}>
           <ScrollView

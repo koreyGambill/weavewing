@@ -41,6 +41,7 @@ import {
   workEntryOutgoingMessage,
 } from "@weave/client-runtime/work-log/presentation";
 import { parseAssistantReactions } from "@weave/shared/messageReactions";
+import { matchAnswerPassages, type AnswerPassage } from "@weave/shared/answerPassages";
 import type { ToolCallVisibility } from "@weave/contracts/settings";
 import {
   resolveWeaveMcpToolDefinition,
@@ -93,6 +94,7 @@ import {
 } from "@weave/shared/toolOutput";
 import * as DateTime from "effect/DateTime";
 import { IDLE_COMPACTION_TITLES, IDLE_COMPACTING_LABELS } from "@weave/client-runtime/user-message";
+import { answerPassageParagraphEnds } from "./answerPassageMarkdown";
 
 export type PendingApproval = ThreadPendingApproval;
 export type PendingUserInput = ThreadPendingUserInput;
@@ -180,6 +182,7 @@ type RawThreadFeedEntry =
       readonly id: string;
       readonly createdAt: string;
       readonly message: ThreadFeedMessage;
+      readonly answerPassages?: ReadonlyArray<ThreadFeedAnswerPassage>;
     }
   | {
       readonly type: "activity";
@@ -262,6 +265,12 @@ export function isLegacyArchivedFeedEntry(input: {
   };
 }
 
+interface ThreadFeedAnswerPassage {
+  readonly ask: TrackedAsk;
+  readonly answer: TrackedAnswer;
+  readonly paragraphEnd: number;
+}
+
 type ThreadFeedEntryContent =
   | Extract<RawThreadFeedEntry, { type: "message" | "html-render" | "sent-message" | "mcp-app" }>
   | {
@@ -271,6 +280,7 @@ type ThreadFeedEntryContent =
       readonly runId: RunId | null;
       readonly ask: TrackedAsk;
       readonly answer: TrackedAnswer;
+      readonly placedInline?: true;
     }
   | {
       readonly type: "activity-group";
@@ -1673,6 +1683,7 @@ function presentationRestart(
     previous.display.toolCallVisibility !== display.toolCallVisibility ||
     previous.display.revealedMessageId !== display.revealedMessageId ||
     previous.display.trackedAnswers !== display.trackedAnswers ||
+    previous.display.inlineAnswerPassages !== display.inlineAnswerPassages ||
     !setsEqual(
       previous.display.questionCardIds ?? NO_QUESTION_CARD_IDS,
       display.questionCardIds ?? NO_QUESTION_CARD_IDS,
@@ -1826,6 +1837,7 @@ export interface ThreadFeedDisplay {
   readonly toolCallVisibility: ToolCallVisibility;
   readonly revealedMessageId: string | null;
   readonly questionCardIds?: ReadonlySet<string>;
+  readonly inlineAnswerPassages?: boolean;
   readonly trackedAnswers?: {
     readonly threadId: ThreadId;
     readonly asks: ReadonlyMap<string, TrackedAsk>;
@@ -1857,6 +1869,62 @@ function savedAnswerReply(
       ask,
       answer,
     };
+}
+
+function placeTrackedAnswerPassages(rows: ThreadFeedEntry[], start: number, threadId: ThreadId) {
+  const answers = new Map<
+    string,
+    { index: number; row: Extract<ThreadFeedEntry, { type: "tracked-answer" }> }
+  >();
+  for (let index = start; index < rows.length; index += 1) {
+    const row = rows[index]!;
+    if (row.type === "tracked-answer" && row.runId !== null && row.runId === row.answer.runId) {
+      answers.set(`${row.ask.id}:${row.answer.n}`, { index, row });
+    }
+  }
+  if (answers.size === 0) return;
+
+  const messages = new Map<
+    string,
+    {
+      index: number;
+      row: Extract<ThreadFeedEntry, { type: "message" }>;
+      passages: AnswerPassage[];
+    }
+  >();
+  for (let index = start; index < rows.length; index += 1) {
+    const row = rows[index]!;
+    if (
+      row.type === "message" &&
+      row.message.role === "assistant" &&
+      row.message.sourceThreadId === threadId &&
+      row.message.visibility === "local"
+    ) {
+      messages.set(row.id, { index, row, passages: [] });
+    }
+  }
+  const matches = matchAnswerPassages(
+    [...messages.values()].map(
+      ({
+        row: {
+          id,
+          message: { runId, text },
+        },
+      }) => ({ id, runId, text }),
+    ),
+    [...answers.values()].map(({ row }) => ({ ...row.answer, id: row.ask.id })),
+  );
+  for (const match of matches) messages.get(match.messageId)?.passages.push(match);
+  for (const { index, row, passages } of messages.values()) {
+    if (row.message.streaming || passages.length === 0) continue;
+    const ends = answerPassageParagraphEnds(row.message.text, passages);
+    const answerPassages = [...ends].flatMap(([passage, paragraphEnd]) => {
+      const saved = answers.get(`${passage.id}:${passage.n}`)!;
+      rows[saved.index] = { ...saved.row, placedInline: true };
+      return [{ ask: saved.row.ask, answer: saved.row.answer, paragraphEnd }];
+    });
+    if (answerPassages.length > 0) rows[index] = { ...row, answerPassages };
+  }
 }
 
 const NO_QUESTION_CARD_IDS: ReadonlySet<string> = new Set();
@@ -2172,6 +2240,10 @@ export function deriveThreadFeedPresentation(
     }
     return crossingRuns === 0;
   });
+  const inlineAnswers = display.inlineAnswerPassages ? display.trackedAnswers : undefined;
+  if (inlineAnswers) {
+    placeTrackedAnswerPassages(result, tailStart, inlineAnswers.threadId);
+  }
   if (cache) {
     cache.presentation = {
       feed,
@@ -2186,7 +2258,10 @@ export function deriveThreadFeedPresentation(
       firstEntryByRun,
     };
   }
-  return result;
+  // Keep the saved rows in the cache so prefix lengths and revision deduplication stay valid.
+  return inlineAnswers
+    ? result.filter((row) => row.type !== "tracked-answer" || !row.placedInline)
+    : result;
 }
 
 const continuedWorkLogRows = new WeakMap<ThreadFeedEntry, ThreadFeedEntry>();
