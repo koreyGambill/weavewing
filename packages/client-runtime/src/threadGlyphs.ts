@@ -397,3 +397,17 @@ export function nextThreadGlyphSeed(threadId: string, seed?: number) {
     ? encode(reroll + 2)
     : candidate;
 }
+
+/** Draws two glyphs with distinct colors from the same palette as thread glyphs. */
+export function randomThreadGlyphPair() {
+  const draw = crypto.getRandomValues(new Uint32Array(4));
+  const first = draw[0]! % THREAD_GLYPHS.length;
+  const second = (first + 1 + (draw[1]! % (THREAD_GLYPHS.length - 1))) % THREAD_GLYPHS.length;
+  const firstColor = draw[2]! % ACCENT_COLORS.length;
+  const secondColor =
+    (firstColor + 1 + (draw[3]! % (ACCENT_COLORS.length - 1))) % ACCENT_COLORS.length;
+  return [
+    { paths: THREAD_GLYPHS[first]!.paths, accent: ACCENT_COLORS[firstColor]! },
+    { paths: THREAD_GLYPHS[second]!.paths, accent: ACCENT_COLORS[secondColor]! },
+  ] as const;
+}

@@ -4208,7 +4208,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
     () => commandReadsSkipSettledLeafNodes,
   );
   it.effect(
-    "keeps the first input count, the latest usage and the measured breakdown across updates",
+    "keeps first-request cache counts, the latest usage and measured breakdown across updates",
     () =>
       Effect.gen(function* () {
         const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
@@ -4217,10 +4217,13 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         const providerThreadId = ProviderThreadId.make("provider-thread:provider-usage-reload");
         const providerTurnId = ProviderTurnId.make("provider-turn:provider-usage-reload");
         const nodeId = NodeId.make("node:provider-usage-reload");
+        const runId = RunId.make("run:provider-usage-reload");
+        const attemptId = RunAttemptId.make("attempt:provider-usage-reload");
         const initialUsage = {
           usedTokens: 12_000,
           maxTokens: 200_000,
           inputTokens: 11_000,
+          cachedInputTokens: 6_600,
           outputTokens: 1_000,
           updatedAt: "2026-08-29T12:00:00.000Z",
         } as const;
@@ -4228,6 +4231,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           usedTokens: 18_000,
           maxTokens: 200_000,
           inputTokens: 16_000,
+          cachedInputTokens: 15_000,
           outputTokens: 2_000,
           updatedAt: "2026-08-29T12:00:01.000Z",
         } as const;
@@ -4249,7 +4253,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
             interactionMode: "default",
             branch: null,
             worktreePath: null,
-            activeProviderThreadId: null,
+            activeProviderThreadId: providerThreadId,
             lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
             forkedFrom: null,
             createdAt: now,
@@ -4262,11 +4266,84 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           },
         });
 
+        yield* projectionStore.apply({
+          id: EventId.make("event:provider-usage-reload:provider-thread"),
+          type: "provider-thread.updated",
+          threadId,
+          driver,
+          occurredAt: now,
+          payload: {
+            id: providerThreadId,
+            driver,
+            providerInstanceId,
+            providerSessionId: null,
+            appThreadId: threadId,
+            ownerNodeId: null,
+            nativeThreadRef: null,
+            nativeConversationHeadRef: null,
+            status: "active",
+            firstRunOrdinal: 1,
+            lastRunOrdinal: 1,
+            handoffIds: [],
+            forkedFrom: null,
+            createdAt: now,
+            updatedAt: now,
+          },
+        });
+        yield* projectionStore.apply({
+          id: EventId.make("event:provider-usage-reload:run"),
+          type: "run.created",
+          threadId,
+          runId,
+          nodeId,
+          driver,
+          occurredAt: now,
+          payload: {
+            id: runId,
+            threadId,
+            ordinal: 1,
+            providerInstanceId,
+            modelSelection,
+            providerThreadId,
+            userMessageId: MessageId.make("message:provider-usage-reload"),
+            rootNodeId: nodeId,
+            activeAttemptId: attemptId,
+            status: "running",
+            requestedAt: now,
+            startedAt: now,
+            completedAt: null,
+            checkpointId: null,
+            contextHandoffId: null,
+          },
+        });
+        yield* projectionStore.apply({
+          id: EventId.make("event:provider-usage-reload:attempt"),
+          type: "run-attempt.created",
+          threadId,
+          runId,
+          nodeId,
+          driver,
+          occurredAt: now,
+          payload: {
+            id: attemptId,
+            runId,
+            attemptOrdinal: 1,
+            rootNodeId: nodeId,
+            providerInstanceId,
+            providerThreadId,
+            providerTurnId,
+            reason: "initial",
+            status: "running",
+            startedAt: now,
+            completedAt: null,
+          },
+        });
+        assert.isUndefined((yield* projectionStore.getThreadShell(threadId))?.cacheOutcome);
         const providerTurn = {
           id: providerTurnId,
           providerThreadId,
           nodeId,
-          runAttemptId: null,
+          runAttemptId: attemptId,
           nativeTurnRef: null,
           ordinal: 1,
           status: "running" as const,
@@ -4282,6 +4359,17 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           occurredAt: now,
           payload: { ...providerTurn, tokenUsage: initialUsage },
         });
+        const firstOutcome = {
+          runId,
+          provider: "codex",
+          cachedShare: 0.6,
+          firstTurn: true,
+          idleMs: null,
+        } as const;
+        assert.deepEqual(
+          (yield* projectionStore.getThreadShell(threadId))?.cacheOutcome,
+          firstOutcome,
+        );
         yield* projectionStore.apply({
           id: EventId.make("event:provider-usage-reload:completed"),
           type: "provider-turn.updated",
@@ -4296,8 +4384,39 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         assert.deepEqual(reloaded.providerTurns[0]?.tokenUsage, {
           ...initialUsage,
           firstInputTokens: 11_000,
+          firstCachedInputTokens: 6_600,
         });
         assert.strictEqual(reloaded.providerTurns[0]?.status, "completed");
+        const firstRun = reloaded.runs[0]!;
+        yield* projectionStore.apply({
+          id: EventId.make("event:provider-usage-reload:run-completed"),
+          type: "run.updated",
+          threadId,
+          runId,
+          nodeId,
+          driver,
+          occurredAt: now,
+          payload: { ...firstRun, status: "completed", completedAt: now },
+        });
+        const queuedId = RunId.make("run:provider-usage-reload:queued");
+        yield* projectionStore.apply({
+          id: EventId.make("event:provider-usage-reload:queued"),
+          type: "run.created",
+          threadId,
+          runId: queuedId,
+          driver,
+          occurredAt: now,
+          payload: {
+            ...firstRun,
+            id: queuedId,
+            ordinal: 2,
+            userMessageId: MessageId.make("message:provider-usage-reload:queued"),
+            rootNodeId: null,
+            activeAttemptId: null,
+            startedAt: null,
+            status: "queued",
+          },
+        });
 
         yield* projectionStore.apply({
           id: EventId.make("event:provider-usage-reload:replacement"),
@@ -4318,7 +4437,15 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         assert.deepEqual(replaced.providerTurns[0]?.tokenUsage, {
           ...replacementUsage,
           firstInputTokens: 11_000,
+          firstCachedInputTokens: 6_600,
         });
+        const shell = yield* projectionStore.getThreadShell(threadId);
+        assert.strictEqual(shell?.latestRunId, queuedId);
+        assert.deepEqual(shell?.cacheOutcome, firstOutcome);
+        assert.deepEqual(
+          ProjectionStore.threadShellFromProjection(replaced).cacheOutcome,
+          firstOutcome,
+        );
 
         // Claude's measured breakdown persists, and a later update that omits it keeps it.
         const contextBreakdown = {
@@ -9815,6 +9942,16 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         for (const errorLookup of errorLookups) {
           assert.include(errorLookup, "turn_items_failed_error_idx");
           assert.include(errorLookup, "(thread_id=? AND run_id=? AND node_id=?)");
+        }
+        if (marker.includes("blocking")) {
+          assert.include(
+            plan.find((detail) => detail.startsWith("SEARCH prior ")) ?? "",
+            "provider_turns_completed_idx (thread_id=? AND completed_at<?)",
+          );
+          assert.include(
+            plan.find((detail) => detail.startsWith("SEARCH compaction ")) ?? "",
+            "turn_items_thread_type_idx (thread_id=? AND type=? AND status=?)",
+          );
         }
       }
     }),

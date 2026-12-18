@@ -11,6 +11,7 @@ import type {
   EnvironmentId,
   NotificationSeverity,
   OrchestrationV2ThreadShell,
+  RunId,
   ThreadId,
 } from "@weave/contracts";
 import { monitorHoldsWakeCompletion } from "@weave/shared/orchestrationV2PendingBackgroundWork";
@@ -33,6 +34,7 @@ import { serverEnvironment } from "../state/server";
 import { environmentShell } from "../state/shell";
 import { environmentThreadShells } from "../state/threads";
 import { isThreadVisible, showThreadAttention } from "../threadAttention";
+import { cacheFightPresentation, dismissCacheFight, showCacheFight } from "../cacheFight";
 import { selectThreadTileLayout, useRightPanelStore } from "../rightPanelStore";
 import {
   hasDesktopNotifications,
@@ -75,6 +77,7 @@ interface WatchedEnvironment {
   unsubscribe: () => void;
   previous: Map<ThreadId, NotificationState>;
   reconnecting: boolean;
+  readonly seenCacheFights: Set<RunId>;
   readonly gate: ReturnType<typeof createThreadNotificationGate<ThreadId>>;
 }
 
@@ -361,7 +364,9 @@ export function startThreadNotifications(
     environmentId: EnvironmentId,
     entry: WatchedEnvironment,
     threads: ReadonlyArray<OrchestrationV2ThreadShell>,
+    newSnapshot = false,
   ) => {
+    const baselining = entry.reconnecting || newSnapshot;
     const previous = entry.previous;
     const next = new Map<ThreadId, NotificationState>();
     // A parent here also hears of what its tasks on linked environments ask.
@@ -426,6 +431,25 @@ export function startThreadNotifications(
     entry.gate.retain(new Set(next.keys()));
     const now = Date.now();
     for (const [prior, state] of changed) {
+      const outcome = state.raw.cacheOutcome;
+      if (outcome !== undefined && !entry.seenCacheFights.has(outcome.runId)) {
+        const fight = cacheFightPresentation(outcome);
+        if (fight !== null) {
+          entry.seenCacheFights.add(outcome.runId);
+          if (
+            prior !== undefined &&
+            !baselining &&
+            state.thread.archivedAt === null &&
+            document.visibilityState === "visible" &&
+            getClientSettings().cacheFightEnabled &&
+            !registry
+              .get(environmentThreadShells.hiddenThreadKeysAtom)
+              .has(threadKey({ environmentId, threadId: state.thread.id }))
+          ) {
+            showCacheFight(fight);
+          }
+        }
+      }
       entry.gate.observe(state.thread.id, prior, state, {
         archived: state.thread.archivedAt !== null,
         quiet:
@@ -439,6 +463,7 @@ export function startThreadNotifications(
     const entry: WatchedEnvironment = {
       previous: new Map(),
       reconnecting: false,
+      seenCacheFights: new Set(),
       unsubscribe: () => {},
       gate: createThreadNotificationGate<ThreadId>((threadId, kind) => {
         const state = entry.previous.get(threadId);
@@ -446,6 +471,7 @@ export function startThreadNotifications(
       }),
     };
     let threads: ReadonlyArray<OrchestrationV2ThreadShell> | null = null;
+    let generation: number | undefined;
     const unsubscribeShell = registry.subscribe(
       environmentShell.stateValueAtom(environmentId),
       (shell) => {
@@ -454,7 +480,9 @@ export function startThreadNotifications(
             ? shell.snapshot.value.threads
             : null;
         if (threads !== null) {
-          observeThreads(environmentId, entry, threads);
+          const newSnapshot = generation !== shell.generation;
+          generation = shell.generation;
+          observeThreads(environmentId, entry, threads, newSnapshot);
           return;
         }
         entry.reconnecting = true;
@@ -525,10 +553,18 @@ export function startThreadNotifications(
   };
 
   const syncEnvironments = () => {
-    const { notificationMode, inAppNotificationsEnabled, threadGlyphAlertsEnabled } =
-      getClientSettings();
+    const {
+      notificationMode,
+      inAppNotificationsEnabled,
+      threadGlyphAlertsEnabled,
+      cacheFightEnabled,
+    } = getClientSettings();
     const enabled =
-      notificationMode !== "off" || inAppNotificationsEnabled || threadGlyphAlertsEnabled;
+      notificationMode !== "off" ||
+      inAppNotificationsEnabled ||
+      threadGlyphAlertsEnabled ||
+      cacheFightEnabled;
+    if (!cacheFightEnabled) dismissCacheFight();
     if (notificationMode === "off" && !inAppNotificationsEnabled) closeToasts(() => true);
     const environmentIds = enabled ? registry.get(environmentSummaries.environmentIdsAtom) : [];
     const activeIds = new Set(environmentIds);

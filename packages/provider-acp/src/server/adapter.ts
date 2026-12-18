@@ -356,15 +356,14 @@ export interface AcpAdapterV2Flavor {
   readonly promptFailure?: (cause: unknown) => OrchestrationV2ProviderFailure;
   /**
    * Runs before `session/prompt`. The returned check sees a prompt the agent ended
-   * without an error or cancel, and reports a failure its stop reason hid. A reported
-   * failure restarts the runtime before the next turn.
+   * without an error or cancel, and can recover request usage or a failure its stop
+   * reason hid. A reported failure restarts the runtime before the next turn.
    */
-  readonly watchPromptOutcome?: (
-    sessionId: string,
-  ) => Effect.Effect<
-    (
-      result: EffectAcpSchema.PromptResponse,
-    ) => Effect.Effect<OrchestrationV2ProviderFailure | undefined>
+  readonly watchPromptOutcome?: (sessionId: string) => Effect.Effect<
+    (result: EffectAcpSchema.PromptResponse) => Effect.Effect<{
+      readonly failure?: OrchestrationV2ProviderFailure | undefined;
+      readonly firstRequestUsage?: OrchestrationV2ProviderTurn["tokenUsage"] | undefined;
+    }>
   >;
   readonly requiresSignIn?: (cause: unknown) => boolean;
   /**
@@ -1598,6 +1597,7 @@ interface ActiveAcpTurn {
   /** Completed when an update after dispatch matches `cancelAfterPromptStarts.isStart`. */
   readonly promptStarted: Deferred.Deferred<void, never>;
   promptUsage: EffectAcpSchema.Usage | undefined;
+  firstRequestUsage: OrchestrationV2ProviderTurn["tokenUsage"];
   backgroundFinalizeGeneration: number;
   /** The agent's own id for this turn's prompt, from `forkFromTurn.nativeTurnId`. */
   nativePromptId: string | undefined;
@@ -8104,6 +8104,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           status,
           startedAt: context.startedAt,
           completedAt,
+          ...(context.firstRequestUsage === undefined
+            ? {}
+            : { tokenUsage: context.firstRequestUsage }),
           ...(status === "running" || status === "pending"
             ? {}
             : {
@@ -8868,6 +8871,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               promptSentAt: null,
               promptStarted,
               promptUsage: undefined,
+              firstRequestUsage: undefined,
               backgroundFinalizeGeneration: 0,
               nativePromptId: undefined,
               lastProgressAt: 0,
@@ -9104,13 +9108,15 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     }
                     if (context.finalized || followsAgentWorkState) return;
                     // ACP v2 reports a failed prompt through its idle stop reason, not an RPC error.
-                    const hiddenFailure =
+                    const outcome =
                       checkPromptOutcome === undefined ||
                       context.interrupted ||
                       result.stopReason === "error" ||
                       result.stopReason === "cancelled"
                         ? undefined
                         : yield* checkPromptOutcome(result);
+                    context.firstRequestUsage = outcome?.firstRequestUsage;
+                    const hiddenFailure = outcome?.failure;
                     if (hiddenFailure !== undefined) {
                       yield* Ref.set(runtimeRestartRequired, true);
                     }

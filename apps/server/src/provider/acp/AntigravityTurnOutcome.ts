@@ -12,7 +12,9 @@ import * as Schema from "effect/Schema";
 import type * as EffectAcpSchema from "effect-acp/compat";
 
 import { antigravityManagedPath, antigravitySessionRoot } from "./AntigravityProfilePaths.ts";
+import { antigravityPlannerRequestUsage } from "../Drivers/antigravityUsageReader.ts";
 
+const PLANNER_RESPONSE_STEP_TYPE = 15;
 // CORTEX_STEP_TYPE_ERROR_MESSAGE in the native trajectory.
 const ERROR_STEP_TYPE = 17;
 // The harness error text leads the payload; a Go stack trace follows it.
@@ -89,6 +91,15 @@ const lastStepAfter =
     return { type: row.type, payload: row.payload instanceof Uint8Array ? row.payload : null };
   };
 
+const firstPlannerUsageAfter = (index: number) => (database: NodeSqlite.DatabaseSync) => {
+  const row = database
+    .prepare(`SELECT metadata FROM steps WHERE idx > ? AND step_type = ? ORDER BY idx LIMIT 1`)
+    .get(index, PLANNER_RESPONSE_STEP_TYPE);
+  return row?.metadata instanceof Uint8Array
+    ? antigravityPlannerRequestUsage(row.metadata)
+    : undefined;
+};
+
 function resetAtFrom(text: string, now: DateTime.Utc): string | undefined {
   // makeProviderFailure drops a timestamp that does not parse, so fall back to the delay.
   const timestamp = RESET_TIMESTAMP.exec(text)?.[1];
@@ -154,7 +165,12 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
   sessionId: string,
 ) {
   const typedOnly = (result: EffectAcpSchema.PromptResponse) =>
-    DateTime.now.pipe(Effect.map((now) => turnFailure(result.stopReason, undefined, now)));
+    DateTime.now.pipe(
+      Effect.map((now) => ({
+        failure: turnFailure(result.stopReason, undefined, now),
+        firstRequestUsage: undefined,
+      })),
+    );
   if (!NATIVE_SESSION_ID.test(sessionId)) return typedOnly;
   const segments = [...conversationSegments, `${sessionId}.db`];
   const before = yield* Effect.tryPromise({
@@ -203,14 +219,21 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
       after !== undefined &&
       (before.identity === undefined ||
         (after.info.dev === before.identity.dev && after.info.ino === before.identity.ino));
-    const step = sameFile
-      ? yield* readSteps(after.path, lastStepAfter(startIndex)).pipe(
-          Effect.tapError(() =>
-            Effect.logWarning("Could not read the Antigravity session log after the prompt."),
-          ),
-          Effect.orElseSucceed(() => undefined),
-        )
-      : undefined;
-    return turnFailure(result.stopReason, step, yield* DateTime.now);
+    if (!sameFile) return yield* typedOnly(result);
+    const step = yield* readSteps(after.path, lastStepAfter(startIndex)).pipe(
+      Effect.tapError(() =>
+        Effect.logWarning("Could not read the Antigravity session log after the prompt."),
+      ),
+      Effect.orElseSucceed(() => undefined),
+    );
+    const usage = yield* readSteps(after.path, firstPlannerUsageAfter(startIndex)).pipe(
+      Effect.orElseSucceed(() => undefined),
+    );
+    const now = yield* DateTime.now;
+    return {
+      failure: turnFailure(result.stopReason, step, now),
+      firstRequestUsage:
+        usage === undefined ? undefined : { ...usage, updatedAt: DateTime.formatIso(now) },
+    };
   });
 });

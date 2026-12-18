@@ -78,6 +78,26 @@ const timestamp = (value: Fields) => {
   return seconds > 0 ? seconds * 1000 + Math.floor(numberAt(value, 2) / 1_000_000) : null;
 };
 
+/** Reads request counters from one native planner step's generation metadata. */
+export function antigravityPlannerRequestUsage(bytes: Uint8Array) {
+  const step = fields(bytes);
+  // A retried step's primary counters cannot establish the first request's cache score.
+  if (step.has(28)) return undefined;
+  const usage = nested(step, 9);
+  const cachedInputTokens = numberAt(usage, 5);
+  const inputTokens = numberAt(usage, 2) + cachedInputTokens + numberAt(usage, 4);
+  if (inputTokens <= 0) return undefined;
+  const reasoningOutputTokens = numberAt(usage, 9);
+  const outputTokens = Math.max(numberAt(usage, 3), reasoningOutputTokens + numberAt(usage, 10));
+  return {
+    usedTokens: inputTokens + outputTokens,
+    inputTokens,
+    cachedInputTokens,
+    outputTokens,
+    reasoningOutputTokens,
+  };
+}
+
 // Offline fallback for records without names. New names are learned from the scanned metadata.
 // Cross-checked against ccusage's Antigravity parser and mrexodia/agent-cost-dashboard.
 const MODEL_IDS: Record<number, string> = {

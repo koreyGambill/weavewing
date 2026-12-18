@@ -407,6 +407,7 @@ export const OrchestrationV2ProviderTurnTokenUsage = Schema.Struct({
   promptCacheExpiresAt: Schema.optional(Schema.String),
   /** The input count of the turn's first usage report, kept when later reports replace the rest. */
   firstInputTokens: Schema.optional(PositiveInt),
+  firstCachedInputTokens: Schema.optional(NonNegativeInt),
   updatedAt: Schema.String,
 });
 export type OrchestrationV2ProviderTurnTokenUsage =
@@ -414,20 +415,32 @@ export type OrchestrationV2ProviderTurnTokenUsage =
 
 /**
  * Applies a usage report to a provider turn's stored usage. Only the turn's first report sets
- * `firstInputTokens`, so a turn whose first report carried no input count never gets one.
+ * the first input and cached input counts, even when either count is missing.
  */
 export function mergeProviderTurnTokenUsage(
   current: OrchestrationV2ProviderTurnTokenUsage | undefined,
   next: OrchestrationV2ProviderTurnTokenUsage | undefined,
 ): OrchestrationV2ProviderTurnTokenUsage | undefined {
   if (next === undefined) return current;
-  const { firstInputTokens: reportedFirst, ...reported } = next;
+  const {
+    firstInputTokens: reportedFirst,
+    firstCachedInputTokens: reportedFirstCached,
+    ...reported
+  } = next;
   const firstInputTokens =
     current !== undefined
       ? current.firstInputTokens
       : (reportedFirst ??
         (next.inputTokens !== undefined && next.inputTokens > 0 ? next.inputTokens : undefined));
-  return firstInputTokens === undefined ? reported : { ...reported, firstInputTokens };
+  const firstCachedInputTokens =
+    current !== undefined
+      ? current.firstCachedInputTokens
+      : (reportedFirstCached ?? next.cachedInputTokens);
+  return {
+    ...reported,
+    ...(firstInputTokens === undefined ? {} : { firstInputTokens }),
+    ...(firstCachedInputTokens === undefined ? {} : { firstCachedInputTokens }),
+  };
 }
 
 export const OrchestrationV2ForkHistoryPolicy = Schema.Literals(["automatic", "require_native"]);
@@ -2808,6 +2821,17 @@ export const OrchestrationV2LatestVisibleMessageSummary = Schema.Struct({
 export type OrchestrationV2LatestVisibleMessageSummary =
   typeof OrchestrationV2LatestVisibleMessageSummary.Type;
 
+const OrchestrationV2CacheOutcome = Schema.Struct({
+  runId: RunId,
+  provider: Schema.Literals(["claudeAgent", "codex", "antigravity"]),
+  cachedShare: Schema.Number.check(Schema.isBetween({ minimum: 0, maximum: 1 })),
+  firstTurn: Schema.Boolean,
+  idleMs: Schema.NullOr(NonNegativeInt),
+  missReason: Schema.optionalKey(Schema.Literals(["expired", "model_switched", "compacted"])),
+  msBeforeExpiry: Schema.optionalKey(Schema.Int),
+});
+export type OrchestrationV2CacheOutcome = typeof OrchestrationV2CacheOutcome.Type;
+
 export const OrchestrationV2ThreadShell = Schema.Struct({
   ...OrchestrationV2CreationFields,
   id: ThreadId,
@@ -2843,6 +2867,8 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   latestRunRequestedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
   latestRunStartedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
   latestRunCompletedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
+  /** The latest executed run's first-request cache score, when the provider reported both counts. */
+  cacheOutcome: Schema.optionalKey(OrchestrationV2CacheOutcome),
   latestRunStopRequested: Schema.optional(Schema.Boolean),
   /** The latest completed run ended with reactions and no visible body. Absent from older servers. */
   latestRunReactionOnly: Schema.optional(Schema.Boolean),
