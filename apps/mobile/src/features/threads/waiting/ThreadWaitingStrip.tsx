@@ -1,3 +1,4 @@
+import { LegendList } from "@legendapp/list/react-native";
 import { scopedThreadKey } from "@weave/client-runtime/environment";
 import { earlierThreadFlags, threadFlagRowsCapped } from "@weave/client-runtime/state/thread-flags";
 import {
@@ -20,6 +21,7 @@ import { AppText as Text } from "../../../components/ui/AppText";
 import { Button } from "../../../components/ui/Button";
 import { Sheet } from "../../../components/ui/Sheet";
 import { cn } from "../../../lib/cn";
+import { NativeScrollView } from "../../../native/NativeScrollViewMarker";
 import { useThreadShell } from "../../../state/entities";
 import {
   useThreadQuestionsWorkspace,
@@ -424,6 +426,77 @@ function WaitingSheet(
       : view === "answers"
         ? answers.length === 0 && answersRead.error === null && !answersRead.isPending
         : groups.length === 0;
+  const renderWaitingRow = (row: WaitingItemSummary) => {
+    const id = `${row.kind}:${row.key}`;
+    const isOpen = expanded === id;
+    return (
+      <WaitingRow
+        key={id}
+        symbol={WAITING_KIND_SYMBOL[row.kind]}
+        refLabel={row.ref}
+        title={row.title}
+        note={waitingRowNote(row)}
+        noteWarns
+        age={userTurnAgeLabel(turnAgeOf(turnAges, row.since))}
+        highlighted={row.state === "open" && row.sent !== true}
+        expanded={isOpen}
+        onPress={() => {
+          if (
+            row.kind === "question" &&
+            row.group === undefined &&
+            props.renderQuestionQueue !== undefined
+          )
+            setQueueFrom(row.key);
+          else if (row.kind === "question" && props.renderQuestion !== undefined)
+            setQuestion({ key: row.key, ref: row.ref });
+          else toggle(id);
+        }}
+      />
+    );
+  };
+  const contentInsets = {
+    paddingHorizontal: 16,
+    paddingTop: 12,
+    paddingBottom: Math.max(20, insets.bottom),
+  };
+  const summaryNote =
+    note === null ? null : (
+      <Text className="px-1 font-sans text-xs text-foreground-muted">{note}</Text>
+    );
+  const unlistedNote =
+    unlisted > 0 ? (
+      <Text className="px-1 font-sans text-xs text-foreground-muted">
+        {unlisted} more not listed here. See them on web or desktop.
+      </Text>
+    ) : null;
+  if (view === "questions") {
+    return (
+      <Sheet title={title} open={navigation.open} onClose={navigation.onSheetClose}>
+        <LegendList
+          renderScrollComponent={NativeScrollView}
+          data={groups[0]?.items ?? []}
+          keyExtractor={(row) => row.key}
+          renderItem={({ item }) => renderWaitingRow(item)}
+          extraData={renderWaitingRow}
+          estimatedItemSize={60}
+          drawDistance={120}
+          contentInsetAdjustmentBehavior="automatic"
+          keyboardShouldPersistTaps="handled"
+          contentContainerStyle={contentInsets}
+          ListHeaderComponent={summaryNote}
+          ListHeaderComponentStyle={{ marginBottom: note === null ? 0 : 16 }}
+          ListEmptyComponent={
+            <Text className="px-1 font-sans text-sm text-foreground-secondary">
+              No questions in this thread right now.
+            </Text>
+          }
+          ListFooterComponent={unlistedNote}
+          ListFooterComponentStyle={{ marginTop: unlisted > 0 ? 16 : 0 }}
+          ItemSeparatorComponent={WaitingRowSeparator}
+        />
+      </Sheet>
+    );
+  }
   return (
     <Sheet
       title={hidden ? "Artifact" : title}
@@ -439,9 +512,7 @@ function WaitingSheet(
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={{
           gap: 16,
-          paddingHorizontal: 16,
-          paddingTop: 12,
-          paddingBottom: Math.max(20, insets.bottom),
+          ...contentInsets,
         }}
       >
         {view === "all" ? (
@@ -455,9 +526,7 @@ function WaitingSheet(
             />
           </View>
         ) : null}
-        {note === null ? null : (
-          <Text className="px-1 font-sans text-xs text-foreground-muted">{note}</Text>
-        )}
+        {summaryNote}
         {empty ? (
           <Text className="px-1 font-sans text-sm text-foreground-secondary">
             {view === "all"
@@ -472,34 +541,7 @@ function WaitingSheet(
                 {WAITING_KIND_HEADING[group.kind]}
               </Text>
             ) : null}
-            {group.items.map((row) => {
-              const id = `${row.kind}:${row.key}`;
-              const isOpen = expanded === id;
-              return (
-                <WaitingRow
-                  key={id}
-                  symbol={WAITING_KIND_SYMBOL[row.kind]}
-                  refLabel={row.ref}
-                  title={row.title}
-                  note={waitingRowNote(row)}
-                  noteWarns
-                  age={userTurnAgeLabel(turnAgeOf(turnAges, row.since))}
-                  highlighted={row.state === "open" && row.sent !== true}
-                  expanded={isOpen}
-                  onPress={() => {
-                    if (
-                      row.kind === "question" &&
-                      row.group === undefined &&
-                      props.renderQuestionQueue !== undefined
-                    )
-                      setQueueFrom(row.key);
-                    else if (row.kind === "question" && props.renderQuestion !== undefined)
-                      setQuestion({ key: row.key, ref: row.ref });
-                    else toggle(id);
-                  }}
-                />
-              );
-            })}
+            {group.items.map(renderWaitingRow)}
           </View>
         ))}
         {showsAnswers ? (
@@ -557,11 +599,7 @@ function WaitingSheet(
             )}
           </View>
         )}
-        {unlisted > 0 ? (
-          <Text className="px-1 font-sans text-xs text-foreground-muted">
-            {unlisted} more not listed here. See them on web or desktop.
-          </Text>
-        ) : null}
+        {unlistedNote}
 
         {view === "all" && props.cardsOn ? (
           <>
@@ -665,6 +703,10 @@ function BackToList(props: { readonly label: string; readonly onPress: () => voi
       <Text className="font-weave-medium text-sm text-primary-text">{props.label}</Text>
     </Pressable>
   );
+}
+
+function WaitingRowSeparator() {
+  return <View style={{ height: 4 }} />;
 }
 
 function WaitingRow(props: {

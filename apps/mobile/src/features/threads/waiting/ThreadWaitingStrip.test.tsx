@@ -6,7 +6,7 @@ import {
   type TrackedAnswerWaitingRow,
   type TrackedAsk,
 } from "@weave/contracts";
-import { act, type ComponentProps, type ReactNode } from "react";
+import { act, Fragment, useState, type ComponentProps, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
@@ -46,6 +46,47 @@ vi.mock("react-native", () => ({
     <div hidden={style?.display === "none"}>{children}</div>
   ),
 }));
+// The component fixture models a 600-point viewport and one forward render buffer.
+vi.mock("@legendapp/list/react-native", () => ({
+  LegendList: <Item,>({
+    data,
+    estimatedItemSize,
+    drawDistance,
+    renderItem,
+    keyExtractor,
+    ListHeaderComponent,
+    ListEmptyComponent,
+    ListFooterComponent,
+  }: {
+    data: ReadonlyArray<Item>;
+    estimatedItemSize: number;
+    drawDistance: number;
+    renderItem: (info: { item: Item }) => ReactNode;
+    keyExtractor: (item: Item) => string;
+    ListHeaderComponent: ReactNode;
+    ListEmptyComponent: ReactNode;
+    ListFooterComponent: ReactNode;
+  }) => {
+    const [start, setStart] = useState(0);
+    const windowSize = Math.ceil((600 + drawDistance) / estimatedItemSize);
+    return (
+      <>
+        {ListHeaderComponent}
+        {data.length === 0 ? ListEmptyComponent : null}
+        {data.slice(start, start + windowSize).map((item) => (
+          <Fragment key={keyExtractor(item)}>{renderItem({ item })}</Fragment>
+        ))}
+        {ListFooterComponent}
+        {data.length > windowSize ? (
+          <button type="button" onClick={() => setStart(data.length - windowSize)}>
+            Scroll to last question
+          </button>
+        ) : null}
+      </>
+    );
+  },
+}));
+vi.mock("../../../native/NativeScrollViewMarker", () => ({ NativeScrollView: () => null }));
 vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ bottom: 0 }) }));
 vi.mock("../../../components/ui/AppSymbol", () => ({ SymbolView: () => null }));
 vi.mock("../../../components/ui/AppText", () => ({
@@ -159,6 +200,7 @@ async function renderOpenSheet(
   open = true,
   onOpenChange: (open: boolean) => void = () => {},
   renderQuestionQueue?: ComponentProps<typeof ThreadWaitingStrip>["renderQuestionQueue"],
+  renderQuestion?: ComponentProps<typeof ThreadWaitingStrip>["renderQuestion"],
 ) {
   const container = document.createElement("div");
   const root = createRoot(container);
@@ -170,6 +212,7 @@ async function renderOpenSheet(
         workspaceRoot={null}
         onOpenChange={onOpenChange}
         {...(renderQuestionQueue === undefined ? {} : { renderQuestionQueue })}
+        {...(renderQuestion === undefined ? {} : { renderQuestion })}
       />,
     );
   });
@@ -343,6 +386,35 @@ describe("the controls above the composer", () => {
     }
   });
 
+  it("mounts only a window of 2,000 questions and can open the last question", async () => {
+    harness.shell = {
+      waiting: Array.from({ length: 2_000 }, (_, index) => ({
+        kind: "question",
+        ref: `Q${index + 1}`,
+        key: `Q${index + 1}`,
+        title: `Question ${index + 1}`,
+        state: "open",
+      })),
+      waitingCounts: { question: 2_000 },
+    };
+    const { container, unmount } = await renderOpenSheet(
+      false,
+      () => {},
+      (key) => <span>Queue from {key}</span>,
+    );
+    try {
+      await act(async () => control(container, "Questions")?.click());
+      expect(sheet(container)?.querySelectorAll('button[aria-label^="Q"]').length).toBe(12);
+      await act(async () => findButton(container, "Scroll to last question")?.click());
+      const last = control(container, "Q2000:");
+      expect(last).toBeDefined();
+      await act(async () => last?.click());
+      expect(sheet(container)?.textContent).toContain("Queue from Q2000");
+    } finally {
+      await unmount();
+    }
+  });
+
   it("opens Answers with only replies to read, owed ones left to Collaboration", async () => {
     everyKind();
     harness.rows = [
@@ -373,7 +445,13 @@ describe("the controls above the composer", () => {
       ],
       waitingCounts: { question: 4, task: 0, live: 5, liveQuestions: 5 },
     };
-    const questions = await renderOpenSheet(false);
+    const renderQuestionQueue = vi.fn(() => <span>Queue</span>);
+    const questions = await renderOpenSheet(
+      false,
+      () => {},
+      renderQuestionQueue,
+      (key) => <span>Design choice {key}</span>,
+    );
     try {
       expect(controls(questions.container)).toEqual(["Questions: 4 questions"]);
       await act(async () => control(questions.container, "Questions")?.click());
@@ -383,6 +461,9 @@ describe("the controls above the composer", () => {
       expect(text).not.toContain("Which port?");
       // Q1, Q2 and Q5 are listed; the fourth counted question is not.
       expect(text).toContain("1 more not listed here");
+      await act(async () => findButton(questions.container, "Settings layout")?.click());
+      expect(sheet(questions.container)?.textContent).toContain("Design choice Q1");
+      expect(renderQuestionQueue).not.toHaveBeenCalled();
     } finally {
       await questions.unmount();
     }
