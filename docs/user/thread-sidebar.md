@@ -367,10 +367,10 @@ saving your draft. On a phone you can read current decisions.
 marked done. **Recorded facts** shows who marked it done, when, and which
 tickets were linked then. **Decisions at completion** shows the choices in
 force at that point. A later edit to the goal leaves that report intact.
-If a reopened goal finishes again, use **Earlier completion** and **Newer
-completion** to compare reports. **Search older history** looks farther
-back when the next result is outside the loaded history. **Copy report**
-copies the report you are viewing.
+If a reopened goal finishes again, use **Earlier** and **Newer** to compare
+reports. Earlier reports show the completion time above the text.
+**Search older history** looks farther back when the next result is outside
+the loaded history. **Copy report** copies the report you are viewing.
 
 A completion records what the lead reported. Check the linked source for
 evidence of a release or installation.

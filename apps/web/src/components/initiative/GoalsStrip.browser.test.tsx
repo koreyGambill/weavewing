@@ -95,7 +95,7 @@ const setup = Effect.fnUntraced(function* (
     /** Records First goal as active. */
     active?: boolean;
     completed?: boolean;
-    repeated?: boolean;
+    repeated?: boolean | "sparse";
     unchangedNote?: boolean;
     /** Adds a second initiative the lead thread leads, with one goal. */
     secondLead?: boolean;
@@ -512,15 +512,20 @@ const setup = Effect.fnUntraced(function* (
       changes: [{ entity: "group", before: beforeCompletion, after: original }],
     },
   ];
+  function repeatedPage(beforeSequence?: number): GroupHistoryPage {
+    const entries = repeatedEntries.filter(
+      (event) => beforeSequence === undefined || event.sequence < beforeSequence,
+    );
+    if (options.repeated !== "sparse") return { entries, nextBeforeSequence: null };
+    return {
+      entries: entries.slice(0, 1),
+      nextBeforeSequence: entries.length > 1 ? entries[0]!.sequence : null,
+    };
+  }
   const loadHistory = vi.fn(({ beforeSequence }: GroupHistoryInput) =>
     Effect.succeed<GroupHistoryPage>(
       options.repeated
-        ? {
-            entries: repeatedEntries.filter(
-              (event) => beforeSequence === undefined || event.sequence < beforeSequence,
-            ),
-            nextBeforeSequence: null,
-          }
+        ? repeatedPage(beforeSequence)
         : options.completed
           ? {
               entries: [
@@ -1322,12 +1327,34 @@ it.effect("compares separate completions of the same goal without changing the c
       await report.getByRole("button", { name: "Earlier completion" }).click();
       await expect.element(report.getByText("Original report")).toBeVisible();
       await expect.element(report.getByText(/The new navigation is ready/)).not.toBeInTheDocument();
-      await expect
-        .element(report.getByRole("button", { name: "Earlier completion" }))
-        .not.toBeInTheDocument();
+      const earlier = report.getByRole("button", { name: "Earlier completion" });
+      await expect.element(earlier).toHaveFocus();
+      await expect.element(earlier).toHaveAttribute("aria-disabled", "true");
+      using writeText = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
+      await report.getByRole("button", { name: "Copy report" }).click();
+      await vi.waitFor(() => expect(writeText).toHaveBeenCalledWith("Original report"));
       await report.getByRole("button", { name: "Newer completion" }).click();
       await expect.element(report.getByText(/The new navigation is ready/)).toBeVisible();
       await expect.element(page.getByText(laterNote).first()).toBeVisible();
+    });
+  }),
+);
+
+it.effect("skips sparse pages when returning to the newer completion", () =>
+  Effect.gen(function* () {
+    using fixture = yield* setup({ completed: true, repeated: "sparse" });
+    yield* Effect.promise(async () => {
+      await using _app = await openApp(fixture.pageUrl);
+      await page.getByRole("button", { name: "Completion report", exact: true }).click();
+      const report = page.getByRole("region", { name: "Completion report" });
+      const more = report.getByRole("button", { name: "Search older history" });
+      await more.click();
+      await expect.element(report.getByText("No completion found on this page.")).toBeVisible();
+      await expect.element(more).toHaveFocus();
+      await more.click();
+      await expect.element(report.getByText("Original report")).toBeVisible();
+      await report.getByRole("button", { name: "Newer completion" }).click();
+      await expect.element(report.getByText(/The new navigation is ready/)).toBeVisible();
     });
   }),
 );

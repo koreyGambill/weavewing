@@ -3,6 +3,7 @@ import { assignmentIsLive } from "@weave/client-runtime/goal-runtime";
 import type { GoalRequestScope } from "@weave/client-runtime/goal-requests";
 import {
   goalFinished,
+  goalReason,
   goalStripCounts,
   initiativeGoals,
   sameThread,
@@ -91,14 +92,18 @@ function matchesGoal({ goal, assignments }: InitiativeGoalRow, query: string) {
   return (
     matches(goal.name) ||
     matches(goal.notes) ||
-    matches(goal.statusReason) ||
+    matches(goalReason(goal)?.reason) ||
     goal.trackerLinks.some(
       (link) => matches(link.key) || matches(link.title) || matches(link.url),
     ) ||
-    assignments.some(({ relation, live }) => relation === "member" && matches(live?.title)) ||
+    assignments.some(({ relation, shell }) => relation === "member" && matches(shell?.title)) ||
     goal.decisions?.some(
       (decision) =>
-        !decision.withdrawn && (matches(decision.choice) || matches(decision.rationale)),
+        !decision.withdrawn &&
+        (matches(decision.choice) ||
+          matches(decision.rationale) ||
+          matches(decision.alternative) ||
+          matches(decision.reconsiderWhen)),
     )
   );
 }

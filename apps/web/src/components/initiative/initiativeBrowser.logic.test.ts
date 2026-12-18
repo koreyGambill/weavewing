@@ -1,5 +1,6 @@
 import {
   EnvironmentId,
+  GoalDecisionId,
   GroupId,
   GroupMembershipId,
   ProjectId,
@@ -8,9 +9,10 @@ import {
   type GroupProjection,
 } from "@weave/contracts";
 import { expect, it } from "vite-plus/test";
-import { initiativeSections } from "./initiativeBrowser.logic";
+import { makeThreadFixture } from "../../test-fixtures";
+import { filterInitiatives, initiativeSections } from "./initiativeBrowser.logic";
 
-it("distinguishes idle sessions from missing and offline session state", () => {
+function fixture() {
   const at = "2026-01-01T00:00:00.000Z";
   const environmentId = EnvironmentId.make("local");
   const workerEnvironmentId = EnvironmentId.make("worker");
@@ -55,17 +57,60 @@ it("distinguishes idle sessions from missing and offline session state", () => {
       },
     ],
   };
-  const idle = {
+  const idle = makeThreadFixture({
     environmentId: workerEnvironmentId,
     id: thread.threadId,
     title: "Helper",
-    archivedAt: null,
-    updatedAt: at,
-    runtime: null,
-    waiting: [],
-    waitingCounts: { question: 0, task: 0 },
-    hasQueuedRun: false,
+  });
+  return { idle, environmentId, workerEnvironmentId, projection, at, goal };
+}
+
+it("searches visible choices, reasons and offline members but excludes watchers and withdrawn choices", () => {
+  const { environmentId, projection, goal, at, idle } = fixture();
+  const choice = {
+    id: GoalDecisionId.make("00000000-0000-4000-8000-000000000004"),
+    kind: "design",
+    choice: "Sidebar",
+    rationale: "Space",
+    alternative: "Overlay",
+    reconsiderWhen: "Tablet support",
+    recordedAt: at,
+    recordedBy: { kind: "user" },
+    decidedBy: "user",
+    version: 1,
+    withdrawn: false,
+  } as const;
+  const matching = (query: string, hidden = false) => {
+    const groups: Group[] = [
+      projection.groups[0]!,
+      {
+        ...goal,
+        status: hidden ? "active" : "paused",
+        statusReason: "Vacation",
+        decisions: [{ ...choice, withdrawn: hidden }],
+      },
+    ];
+    const memberships = projection.memberships.map((link) =>
+      hidden ? { ...link, relation: "watches" as const } : link,
+    );
+    const sections = initiativeSections(
+      environmentId,
+      { ...projection, groups, memberships },
+      [idle],
+      { live: new Set([environmentId]), questionsOn: [environmentId] },
+      null,
+      undefined,
+    );
+    return filterInitiatives(sections, false, "all", query).length;
   };
+  for (const query of ["helper", "sidebar", "space", "overlay", "tablet", "vacation"]) {
+    expect(matching(query), query).toBe(1);
+    expect(matching(query, true), query).toBe(0);
+  }
+});
+
+it("distinguishes idle sessions from missing and offline session state", () => {
+  const { idle, environmentId, workerEnvironmentId, projection } = fixture();
   const visibleActivity = (shells: readonly (typeof idle)[], live: EnvironmentId[]) =>
     initiativeSections(
       environmentId,

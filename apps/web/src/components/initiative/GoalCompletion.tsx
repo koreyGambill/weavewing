@@ -58,11 +58,6 @@ function CompletionHistory({ environmentId, initiativeId, goal, threads }: Props
     readonly { beforeSequence?: number | undefined; beforeCompletion?: number | undefined }[]
   >([{}]);
   const { beforeSequence, beforeCompletion } = pages.at(-1)!;
-  const back = pages.length > 1 && (
-    <Button size="xs" variant="outline" onClick={() => setPages(pages.slice(0, -1))}>
-      Newer completion
-    </Button>
-  );
   const canRead = useAtomValue(groupHistory.permissionAtom(environmentId));
   const query = useEnvironmentQuery(
     canRead
@@ -77,25 +72,60 @@ function CompletionHistory({ environmentId, initiativeId, goal, threads }: Props
       : null,
   );
   if (!canRead) return <p>History requires read access.</p>;
-  if (query.error)
-    return (
-      <div role="alert">
-        Could not load completion history. {back}
-        <Button size="xs" variant="ghost" onClick={query.refresh}>
-          Retry
-        </Button>
-      </div>
-    );
-  if (query.data === null || query.isPending)
-    return <p role="status">Loading completion history…</p>;
-
-  const { entries, nextBeforeSequence: next } = query.data;
+  const page = query.error || query.isPending ? null : query.data;
+  const entries = page?.entries ?? [];
+  const next = page?.nextBeforeSequence ?? null;
   const completion = findGoalCompletion(entries, initiativeId, goal, beforeCompletion);
   const older = completion && findGoalCompletion(entries, initiativeId, goal, completion.sequence);
   const cursor = older ? beforeSequence : next;
+  const canGoBack = pages.length > 1;
+  const search = !older && next !== null;
   return (
     <>
-      {completion ? (
+      {(canGoBack || cursor !== null || beforeSequence !== undefined) && (
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            size="xs"
+            variant="outline"
+            aria-label="Newer completion"
+            aria-disabled={!canGoBack}
+            onClick={() => {
+              if (canGoBack) setPages(pages.slice(0, -1));
+            }}
+          >
+            Newer
+          </Button>
+          <Button
+            size="xs"
+            variant="outline"
+            aria-label={search ? "Search older history" : "Earlier completion"}
+            aria-disabled={cursor === null}
+            onClick={() => {
+              if (cursor === null) return;
+              const prior = completion ? pages : pages.slice(0, -1);
+              setPages([
+                ...prior,
+                {
+                  beforeSequence: cursor,
+                  beforeCompletion: completion?.sequence ?? beforeCompletion,
+                },
+              ]);
+            }}
+          >
+            {search ? "Search older history" : "Earlier"}
+          </Button>
+        </div>
+      )}
+      {query.error ? (
+        <div role="alert">
+          Could not load completion history.{" "}
+          <Button size="xs" variant="ghost" onClick={query.refresh}>
+            Retry
+          </Button>
+        </div>
+      ) : !page ? (
+        <p role="status">Loading completion history…</p>
+      ) : completion ? (
         <RecordedCompletion
           key={completion.sequence}
           {...completion}
@@ -113,29 +143,6 @@ function CompletionHistory({ environmentId, initiativeId, goal, threads }: Props
                 ? "Only the current lead note is available. No completion was found in goal history."
                 : "No completion was found in goal history."}
         </p>
-      )}
-      {(back || cursor !== null) && (
-        <div className="flex flex-wrap items-center gap-2">
-          {back}
-          {cursor !== null && (
-            <Button
-              size="xs"
-              variant="outline"
-              onClick={() => {
-                if (completion) {
-                  setPages([
-                    ...pages,
-                    { beforeSequence: cursor, beforeCompletion: completion.sequence },
-                  ]);
-                } else {
-                  setPages([...pages.slice(0, -1), { beforeSequence: cursor, beforeCompletion }]);
-                }
-              }}
-            >
-              {older ? "Earlier completion" : "Search older history"}
-            </Button>
-          )}
-        </div>
       )}
     </>
   );
