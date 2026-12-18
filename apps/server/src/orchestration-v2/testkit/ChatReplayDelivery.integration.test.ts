@@ -28,7 +28,9 @@ import { type CapturedTurn, makeTestAdapter, waitForIdle } from "./ScriptedSwitc
 const CLAUDE_DRIVER = ProviderDriverKind.make("claudeAgent");
 const threadId = ThreadId.make("thread:chat-replay");
 
-type Step = { readonly kind: "send"; readonly text: string } | { readonly kind: "compact" };
+type Step =
+  | { readonly kind: "send"; readonly text: string; readonly refuse?: boolean }
+  | { readonly kind: "compact"; readonly afterTokenCount?: number };
 
 const SEQUENCE: ReadonlyArray<Step> = [
   { kind: "send", text: "turn-1 Move Tickets into Work and out of the toolbar." },
@@ -47,11 +49,17 @@ const runSequence = (
   chatReplayTokens: ChatReplayTokens | null,
   sequence: ReadonlyArray<Step> = SEQUENCE,
   name = `${chatReplayTokens ?? "off"}`,
+  options: {
+    readonly maxPromptChars?: number;
+    readonly nativeRetry?: "tight" | "fresh-usage";
+  } = {},
 ) =>
   Effect.gen(function* () {
     const cwd = yield* checkpointWorkspace(`chat-replay-${name}`);
     const capturedTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
     const nativeThreadGeneration = yield* Ref.make(0);
+    const refuseStarts = yield* Ref.make(0);
+    const injectedHistory = yield* Ref.make<ReadonlyArray<unknown>>([]);
     const layerRegistry = ProviderAdapterRegistry.layerFromAdapters([
       makeTestAdapter({
         instanceId: CLAUDE_MODEL_SELECTION.instanceId,
@@ -61,6 +69,20 @@ const runSequence = (
         responseByRunOrdinal: REPLIES,
         capturedTurns,
         nativeThreadGeneration,
+        refuseStarts,
+        ...(options.nativeRetry !== undefined
+          ? {
+              injectedHistory,
+              initialContextUsage: { usedTokens: 11_000, maxTokens: 32_000 },
+              tokenUsageByRunOrdinal: {
+                1: { usedTokens: 11_000, maxTokens: 32_000 },
+                ...(options.nativeRetry === "fresh-usage"
+                  ? { 4: { usedTokens: 11_000, maxTokens: 32_000 } }
+                  : {}),
+              },
+            }
+          : {}),
+        ...(options.maxPromptChars === undefined ? {} : { maxPromptChars: options.maxPromptChars }),
       }),
     ]);
     yield* Effect.gen(function* () {
@@ -113,6 +135,9 @@ const runSequence = (
                   updatedAt: compactedAt,
                   type: "compaction",
                   driver: CLAUDE_DRIVER,
+                  ...(step.afterTokenCount === undefined
+                    ? {}
+                    : { afterTokenCount: step.afterTokenCount }),
                 },
               },
             ],
@@ -120,6 +145,7 @@ const runSequence = (
           continue;
         }
         ordinal += 1;
+        if (step.refuse) yield* Ref.set(refuseStarts, 1);
         yield* orchestrator.dispatch({
           type: "message.dispatch",
           origin: { kind: "user" as const },
@@ -135,6 +161,24 @@ const runSequence = (
         });
         yield* worker.drain();
         yield* waitForIdle(threadId);
+        if (step.refuse) {
+          const projection = yield* orchestrator.getThreadProjection(threadId);
+          assert.equal(projection.runs.at(-1)?.status, "failed");
+        }
+      }
+      if (options.nativeRetry !== undefined) {
+        const turns = yield* Ref.get(capturedTurns);
+        assert.equal(turns.at(-1)?.nativeThreadId, turns[0]?.nativeThreadId);
+        assert.equal(yield* Ref.get(nativeThreadGeneration), 1);
+        const deliveries = (yield* orchestrator.getThreadProjection(threadId)).contextHandoffs;
+        assert.lengthOf(
+          deliveries.filter((handoff) => handoff.delivery?.status === "injected"),
+          2,
+        );
+        const injected = JSON.stringify(yield* Ref.get(injectedHistory));
+        for (const step of sequence) {
+          if (step.kind === "send" && step.refuse) assert.include(injected, step.text);
+        }
       }
     }).pipe(
       Effect.provide(
@@ -148,7 +192,14 @@ const runSequence = (
             },
           },
           layerRegistry,
-          { serverSettings: { chatReplayTokens } },
+          {
+            serverSettings: {
+              chatReplayTokens,
+              ...(options.maxPromptChars === undefined && options.nativeRetry === undefined
+                ? {}
+                : { chatReplayPriority: "user_first" }),
+            },
+          },
         ),
       ),
     );
@@ -184,6 +235,83 @@ it.effect("replays the chat before a compaction once, on the next prompt the use
     assert.notInclude(block, userTexts[2]!);
     assert.isTrue(replayed.endsWith(userTexts[2]!));
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect("keeps the newer correction when older ASCII chat exceeds the prompt limit", () =>
+  Effect.gen(function* () {
+    const older = `Earlier instructions: ${"a".repeat(1_700)}`;
+    const correction = `Correction: ${"訂".repeat(1_350)}`;
+    const prompt = "Continue with the correction.";
+    const turns = yield* runSequence(
+      5_000,
+      [
+        { kind: "send", text: older },
+        { kind: "send", text: correction },
+        { kind: "compact" },
+        { kind: "send", text: prompt },
+      ],
+      "character-limit",
+      { maxPromptChars: 2_575 },
+    );
+    assert.lengthOf(turns, 3);
+    assert.include(turns[2]!, correction);
+    assert.notInclude(turns[2]!, older);
+    assert.isAtMost(turns[2]!.length, 2_575);
+    assert.isTrue(turns[2]!.endsWith(prompt));
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect("keeps inline retry history and the new prompt when replay would overflow", () =>
+  Effect.gen(function* () {
+    const old = `Old instructions ${"o".repeat(2_800)}`;
+    const missed = `Missed request ${"m".repeat(450)}`;
+    const prompt = "Continue with the missed request.";
+    const turns = yield* runSequence(
+      5_000,
+      [
+        { kind: "send", text: old },
+        { kind: "compact" },
+        { kind: "send", text: missed, refuse: true },
+        { kind: "send", text: prompt },
+      ],
+      "inline-retry",
+      { maxPromptChars: 4_600 },
+    );
+    assert.lengthOf(turns, 2);
+    assert.include(turns[1]!, missed);
+    assert.notInclude(turns[1]!, old);
+    assert.isAtMost(turns[1]!.length, 4_600);
+    assert.isTrue(turns[1]!.endsWith(prompt));
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect.each(["tight", "fresh-usage", "off"] as const)(
+  "budgets replay after two refused prompts leave injected history (%s)",
+  (mode) =>
+    Effect.gen(function* () {
+      const old = `Old context ${"o".repeat(6_000)}`;
+      const prompt = "Start this work now.";
+      const turns = yield* runSequence(
+        mode === "off" ? null : 5_000,
+        [
+          { kind: "send", text: old },
+          { kind: "compact", afterTokenCount: 11_000 },
+          { kind: "send", text: `Missed one ${"a".repeat(4_500)}`, refuse: true },
+          { kind: "send", text: `Missed two ${"b".repeat(4_500)}`, refuse: true },
+          ...(mode === "fresh-usage" ? [{ kind: "send" as const, text: "/goal" }] : []),
+          { kind: "send", text: prompt },
+          { kind: "send", text: "Continue." },
+        ],
+        `native-retry-${mode}`,
+        { nativeRetry: mode === "fresh-usage" ? mode : "tight" },
+      );
+      assert.lengthOf(turns, mode === "fresh-usage" ? 4 : 3);
+      const resumed = turns.at(-2)!;
+      assert.isTrue(resumed.endsWith(prompt));
+      if (mode === "fresh-usage") assert.include(resumed, old);
+      else assert.notInclude(resumed, old);
+      assert.equal(turns.at(-1), "Continue.");
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
 it.effect("keeps the replay for the next prompt after a /goal control turn", () =>
