@@ -116,6 +116,11 @@ vi.mock("../components/PierreEntryIcon", () => ({ PierreEntryIcon: () => null })
 vi.mock("../features/threads/ThreadFollowUps", () => ({ MessageFollowUpButton: () => null }));
 vi.mock("../state/thread-questions", () => ({
   useThreadQuestionsWorkspace: () => ({ workspace: null }),
+  useWaitingCardsEnabled: () => false,
+}));
+vi.mock("../state/tracked-answers", () => ({ useTrackedAnswers: () => ({ data: null }) }));
+vi.mock("../features/threads/waiting/TrackedAnswerReplyDetails", () => ({
+  TrackedAnswerReplyDetails: () => null,
 }));
 vi.mock("../features/threads/questions/ThreadQuestionChatRows", () => ({
   ThreadQuestionChatRows: () => null,
