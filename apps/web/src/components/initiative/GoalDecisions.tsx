@@ -14,6 +14,8 @@ import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Textarea } from "../ui/textarea";
+import { useSideToolPreferences } from "../SideToolFrame";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { ThreadLink } from "./GoalAssignments";
 import { recordGoalDecision } from "./GoalDecisions.logic";
 import { useGoalMutation } from "./state";
@@ -43,12 +45,26 @@ export function GoalDecisionRecord({
   record: GoalDecision;
   threads: ThreadNames;
 }) {
+  const utc = useSideToolPreferences((state) => state.utc);
+  const date = new Date(record.recordedAt);
   return (
-    <div className="min-w-0 space-y-1 wrap-anywhere text-xs">
+    <div className="min-w-0 space-y-1 wrap-anywhere text-xs text-foreground">
       <p className="text-muted-foreground">
         {kinds[record.kind]} · Version {record.version}
         {record.withdrawn && " · Withdrawn"} ·{" "}
-        <time dateTime={record.recordedAt}>{new Date(record.recordedAt).toLocaleString()}</time>
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <time dateTime={record.recordedAt}>
+                {date.toLocaleString(
+                  undefined,
+                  utc ? { timeZone: "UTC", timeZoneName: "short" } : undefined,
+                )}
+              </time>
+            }
+          />
+          <TooltipPopup>{date.toISOString()}</TooltipPopup>
+        </Tooltip>
       </p>
       <p className="font-medium whitespace-pre-wrap">{record.choice}</p>
       <dl className="space-y-1">
@@ -118,6 +134,7 @@ export function GoalDecisions({
   const canAdd = mutation.allowed && records.length < MAX_GOAL_DECISIONS;
 
   function edit(record?: GoalDecision) {
+    mutation.clearError();
     setDraft({
       id: record?.id ?? GoalDecisionId.make(randomUUID()),
       version: record?.version ?? 0,
@@ -258,6 +275,7 @@ export function GoalDecisions({
                     variant="outline"
                     disabled={!mutation.allowed || mutation.pending}
                     onClick={() => {
+                      mutation.clearError();
                       const { source: _previousSource, ...decision } = draft.decision;
                       setDraft({
                         ...draft,
@@ -290,7 +308,10 @@ export function GoalDecisions({
                   size="xs"
                   variant="ghost"
                   disabled={mutation.pending}
-                  onClick={() => setDraft(null)}
+                  onClick={() => {
+                    mutation.clearError();
+                    setDraft(null);
+                  }}
                 >
                   Cancel
                 </Button>

@@ -131,17 +131,22 @@ export function GoalHistory({
                   {activity.flatMap(({ details }, index) =>
                     details.map(({ label, before, after }) => {
                       const value = after ?? before;
-                      const field =
-                        value && typeof value === "object" && "choice" in value ? value.id : label;
+                      const decision =
+                        value && typeof value === "object" && "choice" in value ? value : null;
+                      const field = decision?.id ?? label;
                       return (
                         <dl key={`${index}-${field}`} className="space-y-1 py-1">
                           <dt className="font-medium">{label}</dt>
                           <dd className="whitespace-pre-wrap break-words">
-                            <span className="text-muted-foreground">Before · </span>
+                            <span className="text-muted-foreground">
+                              Before{decision ? null : " · "}
+                            </span>
                             {renderValue(before)}
                           </dd>
                           <dd className="whitespace-pre-wrap break-words">
-                            <span className="text-muted-foreground">After · </span>
+                            <span className="text-muted-foreground">
+                              After{decision ? null : " · "}
+                            </span>
                             {renderValue(after)}
                           </dd>
                         </dl>
