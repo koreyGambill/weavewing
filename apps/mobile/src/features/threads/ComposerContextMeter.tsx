@@ -1,3 +1,4 @@
+import { threadHasUndeliveredSwitch } from "@weave/client-runtime/handoff";
 import { useAtomValue } from "@effect/atom-react";
 import {
   composerContextReading,
@@ -62,7 +63,7 @@ interface ContextUsageProps {
   readonly compact?: { readonly disabled: boolean; readonly onCompact: () => void } | null;
 }
 
-function useContextUsage(threadRef: ScopedThreadRef) {
+function useContextUsage({ threadRef, selection, providers, switchPending }: ContextUsageProps) {
   const projection = useQuietThreadStructure(threadRef)?.projection;
   const entries = useAtomValue(environmentThreadDetails.quietVisibleTurnItemsAtom(threadRef));
   const activeProviderThread = projection?.providerThreads.find(
@@ -78,20 +79,33 @@ function useContextUsage(threadRef: ScopedThreadRef) {
     report,
     projection?.providerTurns ?? [],
     projection?.providerThreads ?? [],
+    projection,
   );
   const { usage } = reading;
   if (usage === null) return null;
+  const pending =
+    switchPending ||
+    threadHasUndeliveredSwitch({
+      contextHandoffs: projection?.contextHandoffs ?? [],
+      activeProviderThreadId: projection?.thread.activeProviderThreadId ?? null,
+    });
+  const attribution = selection
+    ? contextReadingAttribution(reading, selection, providers, pending)
+    : reading.previous || pending
+      ? "Showing the last reported context usage."
+      : null;
+  const previous = reading.previous || pending || attribution !== null;
   const breakdown = contextBreakdown(usage);
   const used = formatCount(breakdown.usedTokens);
   return {
-    reading,
+    attribution,
+    previous,
     projection,
     activeProviderThread,
     breakdown,
-    measured: latestProviderTurnContextBreakdown(
-      projection?.providerTurns ?? [],
-      activeProviderThread,
-    ),
+    measured: previous
+      ? null
+      : latestProviderTurnContextBreakdown(projection?.providerTurns ?? [], activeProviderThread),
     amount:
       breakdown.maxTokens === null
         ? `${used} tokens used`
@@ -107,13 +121,10 @@ export function ComposerContextMeter(
   props: ContextUsageProps & { readonly onOpen?: (() => void) | undefined },
 ) {
   const [open, setOpen] = useState(false);
-  const context = useContextUsage(props.threadRef);
+  const context = useContextUsage(props);
   if (context === null) return null;
 
-  const { breakdown, amount, reading } = context;
-  const attribution = props.selection
-    ? contextReadingAttribution(reading, props.selection, props.providers, props.switchPending)
-    : null;
+  const { breakdown, amount, attribution } = context;
   const percent = breakdown.usedPercent;
   const colorClassName =
     breakdown.tone === "critical"
@@ -132,7 +143,7 @@ export function ComposerContextMeter(
           if (props.onOpen === undefined) setOpen(true);
           else props.onOpen();
         }}
-        className="min-h-[44px] min-w-[44px] max-w-28 shrink-0 items-center justify-center active:opacity-60"
+        className="min-h-[44px] min-w-[44px] shrink-0 items-center justify-center active:opacity-60"
       >
         {percent === null ? (
           <SymbolView
@@ -170,11 +181,6 @@ export function ComposerContextMeter(
             ) : null}
           </Svg>
         )}
-        {attribution === null ? null : (
-          <Text numberOfLines={2} className="text-center text-xs text-foreground-secondary">
-            {attribution}
-          </Text>
-        )}
       </Pressable>
       {open ? (
         <Sheet title="Context usage" onClose={() => setOpen(false)}>
@@ -192,17 +198,15 @@ export function ComposerContextMeter(
  * Says so when the thread has no reading yet, so the view stays reachable before one arrives.
  */
 export function ContextUsageContent(props: ContextUsageProps & { readonly onClose: () => void }) {
-  const context = useContextUsage(props.threadRef);
+  const context = useContextUsage(props);
   if (context === null)
     return (
       <Text className="text-sm text-foreground-secondary">
         No context reading yet. It shows once the agent finishes a turn.
       </Text>
     );
-  const { breakdown, measured, amount, projection, activeProviderThread, reading } = context;
-  const attribution = props.selection
-    ? contextReadingAttribution(reading, props.selection, props.providers, props.switchPending)
-    : null;
+  const { breakdown, measured, amount, projection, activeProviderThread, attribution, previous } =
+    context;
   const percent = breakdown.usedPercent;
   return (
     <>
@@ -212,27 +216,31 @@ export function ContextUsageContent(props: ContextUsageProps & { readonly onClos
       {attribution === null ? null : (
         <Text className="text-sm text-foreground-secondary">{attribution}</Text>
       )}
-      <View className="gap-2">
-        {[...breakdown.rows, ...breakdown.kinds].map(({ label, tokens }) => (
-          <View key={label} className="flex-row flex-wrap justify-between gap-x-4 gap-y-1">
-            <Text className="text-sm text-foreground-secondary">{label}</Text>
-            <Text className="text-sm tabular-nums">{formatCount(tokens)}</Text>
+      {previous ? null : (
+        <>
+          <View className="gap-2">
+            {[...breakdown.rows, ...breakdown.kinds].map(({ label, tokens }) => (
+              <View key={label} className="flex-row flex-wrap justify-between gap-x-4 gap-y-1">
+                <Text className="text-sm text-foreground-secondary">{label}</Text>
+                <Text className="text-sm tabular-nums">{formatCount(tokens)}</Text>
+              </View>
+            ))}
           </View>
-        ))}
-      </View>
-      {measured === null ? null : <MeasuredContextSection breakdown={measured} />}
-      <ContextDefaultSection
-        key={activeProviderThread?.id ?? ""}
-        threadRef={props.threadRef}
-        activeProviderThreadId={activeProviderThread?.id}
-      />
-      <ThreadApiCostSection
-        threadRef={props.threadRef}
-        providerInstanceId={props.providerInstanceId}
-        providers={props.providers}
-        providerTurns={projection?.providerTurns}
-        working={props.working}
-      />
+          {measured === null ? null : <MeasuredContextSection breakdown={measured} />}
+          <ContextDefaultSection
+            key={activeProviderThread?.id ?? ""}
+            threadRef={props.threadRef}
+            activeProviderThreadId={activeProviderThread?.id}
+          />
+          <ThreadApiCostSection
+            threadRef={props.threadRef}
+            providerInstanceId={props.providerInstanceId}
+            providers={props.providers}
+            providerTurns={projection?.providerTurns}
+            working={props.working}
+          />
+        </>
+      )}
       {props.compact ? (
         <View className="border-t border-border pt-3">
           <Button

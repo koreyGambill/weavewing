@@ -4480,6 +4480,7 @@ export default function ChatView(props: ChatViewProps) {
                                 activeThreadLiveTokenUsage,
                                 serverProjection?.providerTurns ?? [],
                                 serverProjection?.providerThreads ?? [],
+                                serverProjection,
                               )}
                               contextBreakdown={activeContextBreakdown}
                               threadCost={activeThreadApiCost}

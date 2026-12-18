@@ -49,7 +49,9 @@ function SwitchDetails({ children }: { readonly children: ReactNode }) {
         onPress={() => setExpanded(!expanded)}
         className="min-h-[44px] justify-center"
       >
-        <AppText textRole="footnote">Details</AppText>
+        <AppText textRole="footnote" className="font-weave-medium text-primary-text">
+          {expanded ? "▾ Details" : "▸ Details"}
+        </AppText>
       </Pressable>
       {expanded ? children : null}
     </View>
@@ -274,12 +276,13 @@ export function ProviderSwitchConsentNotice(props: {
               {sizing}
             </AppText>
           )}
+          <ProviderSwitchSourceReview
+            environmentId={consent.environmentId}
+            threadId={consent.command.threadId}
+            preview={consent.preview}
+            showCoverage={omits}
+          />
         </SwitchDetails>
-        <ProviderSwitchSourceReview
-          environmentId={consent.environmentId}
-          threadId={consent.command.threadId}
-          preview={consent.preview}
-        />
         {omits ? (
           <AppText textRole="footnote" className="text-foreground-muted">
             To change the history, cancel and choose what to carry under Context handoff pending.

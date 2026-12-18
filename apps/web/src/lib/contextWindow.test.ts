@@ -153,18 +153,52 @@ describe("composer context reading", () => {
     );
     expect(contextReadingAttribution(selected, source, [])).toBeNull();
 
-    const sent = composerContextReading(null, null, turns, threads);
+    const run = { id: RunId.make("switch"), ordinal: 2, providerThreadId: targetId };
+    const projection = {
+      thread: { activeProviderThreadId: targetId },
+      runs: [run],
+      contextHandoffs: [
+        {
+          targetRunId: run.id,
+          toProviderThreadId: targetId,
+          fromProviderThreadIds: [sourceId],
+          status: "ready",
+          history: { carry: { mode: "messages" }, coverage: "", omittedItems: 0 },
+        },
+      ],
+    } as const;
+    const sent = composerContextReading(null, null, turns, threads, projection);
     expect(sent.usage?.usedTokens).toBe(72_000);
     expect(contextReadingAttribution(sent, target, [])).toBe("Last reported by Claude Opus 5.5");
+
+    expect(
+      composerContextReading(null, null, turns, threads, {
+        ...projection,
+        runs: [
+          ...projection.runs,
+          { ...run, id: RunId.make("clear"), ordinal: 3, freshContext: true },
+        ],
+      }).usage,
+    ).toBeNull();
+    expect(
+      composerContextReading(null, null, turns, threads, {
+        ...projection,
+        contextHandoffs: [],
+      }).usage,
+    ).toBeNull();
 
     const newReport = { usedTokens: 30_000, updatedAt: "2026-12-17T12:01:00Z" };
     const refreshed = composerContextReading(
       deriveLatestContextWindowSnapshot([], newReport),
       newReport,
-      [...turns, { providerThreadId: targetId, model: target.model, tokenUsage: newReport }],
+      [...turns, { providerThreadId: targetId, tokenUsage: newReport }],
       threads,
+      projection,
     );
+    expect(refreshed.previous).toBe(false);
+    expect(refreshed.usage?.usedTokens).toBe(30_000);
     expect(refreshed.usage?.maxTokens).toBeNull();
+    expect(contextReadingAttribution(refreshed, source, [])).toBe("Reporting model unknown");
     expect(contextReadingAttribution(refreshed, target, [])).toBeNull();
   });
 });
