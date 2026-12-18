@@ -91,9 +91,10 @@ since the item appeared. **This turn** means you have not sent
 another message since then. The count stops at **99+ turns ago**. Questions whose thread has
 stopped come first and read **Blocks thread**, and questions you set aside fold
 under **Set aside**. The thread filter shows **This thread** when Collaboration opens,
-and switches to **All threads** or to another thread. Click a row
-to open its card under it: answering there puts the answer in the composer of
-that question's thread, and opens that thread when it is not the one on screen.
+and switches to **All threads** or to another thread. Expand a question to read and answer it in place. Choose **Show Q4 in chat**
+for a question numbered Q4 to find the original exchange. Answering in
+Collaboration puts the answer in the originating thread’s composer and opens
+that thread if needed.
 J and K move between rows, 1 to 9 choose an option, and N snoozes until you reopen. **Answer N**
 queues every drafted answer of the chosen thread, or of the thread on screen.
 **Refresh questions** adds a request to your message box asking the agent to

@@ -5,7 +5,8 @@ type Entry = GroupHistoryPage["entries"][number];
 type GoalCompletionResult = {
   goal: {
     environmentId: Group["homeProject"]["environmentId"];
-    initiativeId: Group["parentId"];
+    initiativeId: Group["id"];
+    parentId: Group["parentId"];
     groupId: Group["id"];
   };
   sequence: Entry["sequence"];
@@ -17,6 +18,7 @@ type GoalCompletionResult = {
 
 export function findGoalCompletion(
   entries: readonly Entry[],
+  initiativeId: Group["id"],
   goal: Pick<Group, "id" | "parentId" | "homeProject" | "status" | "statusChangedAt">,
 ): GoalCompletionResult | null {
   for (const { sequence, actor, occurredAt, changes } of entries) {
@@ -31,7 +33,8 @@ export function findGoalCompletion(
       return {
         goal: {
           environmentId: after.homeProject.environmentId,
-          initiativeId: after.parentId,
+          initiativeId,
+          parentId: after.parentId,
           groupId: after.id,
         },
         sequence,

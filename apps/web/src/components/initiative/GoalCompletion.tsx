@@ -79,8 +79,15 @@ function CompletionHistory({ environmentId, initiativeId, goal, threads }: Props
   if (query.data === null || query.isPending)
     return <p role="status">Loading completion history…</p>;
 
-  const completion = findGoalCompletion(query.data.entries, goal);
-  if (completion) return <RecordedCompletion {...completion} threads={threads} />;
+  const completion = findGoalCompletion(query.data.entries, initiativeId, goal);
+  if (completion)
+    return (
+      <RecordedCompletion
+        {...completion}
+        threads={threads}
+        matchesLeadNote={completion.notes === goal.notes}
+      />
+    );
   const next = query.data.nextBeforeSequence;
   return next === null ? (
     <p role="status">
@@ -102,10 +109,12 @@ function RecordedCompletion({
   actor,
   occurredAt,
   sequence,
+  matchesLeadNote,
   tickets,
   notes,
   threads,
-}: NonNullable<ReturnType<typeof findGoalCompletion>> & Pick<Props, "threads">) {
+}: NonNullable<ReturnType<typeof findGoalCompletion>> &
+  Pick<Props, "threads"> & { matchesLeadNote: boolean }) {
   const utc = useSideToolPreferences((state) => state.utc);
   const { copyToClipboard, isCopied } = useCopyToClipboard({
     target: "completion report",
@@ -127,8 +136,14 @@ function RecordedCompletion({
     <>
       {notes.trim() ? (
         <>
-          <p className="font-medium">Reported outcome</p>
-          <p className="wrap-anywhere whitespace-pre-wrap text-foreground">{notes}</p>
+          {matchesLeadNote ? (
+            <p>The lead note above is the reported outcome.</p>
+          ) : (
+            <>
+              <p className="font-medium">Reported outcome</p>
+              <p className="wrap-anywhere whitespace-pre-wrap text-foreground">{notes}</p>
+            </>
+          )}
           <Button size="xs" variant="outline" onClick={() => copyToClipboard(notes)}>
             {isCopied ? "Copied" : "Copy report"}
           </Button>

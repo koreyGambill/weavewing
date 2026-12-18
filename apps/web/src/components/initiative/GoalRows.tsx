@@ -627,6 +627,28 @@ export function GoalRow({
       }
     />
   );
+  const history = (
+    <>
+      <Button
+        size="xs"
+        variant="ghost"
+        aria-expanded={showHistory}
+        onClick={() => setShowHistory(!showHistory)}
+      >
+        Goal history
+      </Button>
+      {showHistory && (
+        <section aria-label="Goal history">
+          <GoalHistory
+            environmentId={environmentId}
+            initiativeId={initiative.id}
+            goalId={groupId}
+            threads={threads}
+          />
+        </section>
+      )}
+    </>
+  );
   const completion = (
     <GoalCompletion
       environmentId={environmentId}
@@ -811,24 +833,7 @@ export function GoalRow({
             {requestList}
             {disclosure}
             {completion}
-            <Button
-              size="xs"
-              variant="ghost"
-              aria-expanded={showHistory}
-              onClick={() => setShowHistory(!showHistory)}
-            >
-              Goal history
-            </Button>
-            {showHistory && (
-              <section aria-label="Goal history">
-                <GoalHistory
-                  environmentId={environmentId}
-                  initiativeId={initiative.id}
-                  goalId={groupId}
-                  threads={threads}
-                />
-              </section>
-            )}
+            {history}
             {assignments}
             {details}
           </div>
@@ -838,6 +843,7 @@ export function GoalRow({
   }
   return (
     <article
+      aria-label={goal.name}
       className="relative space-y-1 border-b border-border px-3 py-2 text-sm"
       style={goalIndent(row.depth, 0.75)}
     >
@@ -875,6 +881,7 @@ export function GoalRow({
       {requestList}
       {disclosure}
       {completion}
+      {history}
       {assignments}
       <SubgoalFinishOffer environmentId={environmentId} row={row} />
       {details}

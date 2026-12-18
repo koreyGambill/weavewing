@@ -53,6 +53,7 @@ describe("describeHistoryChange", () => {
 });
 
 describe("findGoalCompletion", () => {
+  const initiativeId = GroupId.make("00000000-0000-4000-8000-000000000004");
   const later = "2026-01-02T00:00:00.000Z";
   const ticket = {
     id: GroupTrackerLinkId.make("00000000-0000-4000-8000-000000000003"),
@@ -99,13 +100,15 @@ describe("findGoalCompletion", () => {
           completion,
           change(1, goal, { ...done, notes: "An earlier completion" }),
         ],
+        initiativeId,
         reopened,
       ),
     ).toEqual({
       goal: {
         environmentId: goal.homeProject.environmentId,
         groupId: goal.id,
-        initiativeId: goal.parentId,
+        initiativeId,
+        parentId: goal.parentId,
       },
       sequence: completion.sequence,
       actor: completion.actor,
@@ -120,6 +123,7 @@ describe("findGoalCompletion", () => {
     expect(
       findGoalCompletion(
         [change(3, done, current), change(2, null, current), change(1, goal, done)],
+        initiativeId,
         current,
       ),
     ).toBeNull();

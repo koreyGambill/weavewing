@@ -348,9 +348,15 @@ lists goals across initiatives with the most recently updated first. Choose
 **This thread** to limit the list to initiatives this thread leads, belongs to
 or watches. **Working** shows current activity and **Finished** shows closed work.
 
-Expand a goal to read its summary, linked tickets and history. For a completed
-goal, the completion report shows the note recorded when the goal was marked
-done. You can copy it or open the source thread when available.
+Expand a goal and choose **Goal history** to see who changed it and when.
+Open **Change details** to compare notes, assignments or ticket links. Choose
+a thread name to inspect the conversation beside your chat.
+
+**Completion report** preserves the lead note from the moment the goal was
+marked done. **Recorded facts** shows who marked it done, when, and which
+tickets were linked then. A later edit to the goal leaves that report intact.
+A completion records what the lead reported. Check the linked source for
+evidence of a release or installation.
 
 The **Bitwing** tab shows the Bitwing tickets on the environment's computer: the tickets the
 thread links or mentions, the group tree, search across every ticket, and each ticket's

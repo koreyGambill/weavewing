@@ -95,6 +95,7 @@ const setup = Effect.fnUntraced(function* (
     /** Records First goal as active. */
     active?: boolean;
     completed?: boolean;
+    unchangedNote?: boolean;
     /** Adds a second initiative the lead thread leads, with one goal. */
     secondLead?: boolean;
     /** Leaves the initiative without goals. */
@@ -399,7 +400,8 @@ const setup = Effect.fnUntraced(function* (
     statusChangedAt: confirmedAt,
     notes: completedNote,
   };
-  if (options.completed) initial.groups[1] = { ...completed, notes: laterNote };
+  if (options.completed)
+    initial.groups[1] = options.unchangedNote ? completed : { ...completed, notes: laterNote };
   const live = yield* SubscriptionRef.make<GroupProjection | null>(options.defer ? null : initial);
   const subscribe = vi.fn(() =>
     Stream.filter(SubscriptionRef.changes(live), (value) => value !== null),
@@ -1235,6 +1237,51 @@ it.effect(
     }),
 );
 
+it.effect("shows a goal’s recorded changes on its full card without opening another view", () =>
+  Effect.gen(function* () {
+    using fixture = yield* setup({ completed: true });
+    yield* Effect.promise(async () => {
+      await using _app = await openApp(fixture.pageUrl);
+      const card = page.getByRole("article", { name: "First goal", exact: true });
+      const toggle = card.getByRole("button", { name: "Goal history", exact: true });
+      await expect.element(toggle).toBeVisible();
+      expect(fixture.loadHistory).not.toHaveBeenCalled();
+      await toggle.click();
+      const history = card.getByRole("region", { name: "Goal history" });
+      await expect.element(history.getByText("A user", { exact: true })).toBeVisible();
+      await history.getByText("Change details", { exact: true }).click();
+      await expect
+        .element(history.getByText("The new navigation is ready.", { exact: false }))
+        .toBeVisible();
+      await history.getByRole("button", { name: "Older" }).click();
+      await expect.element(history.getByRole("link", { name: "Helper thread" })).toBeVisible();
+      await toggle.click();
+      await expect.element(history).not.toBeInTheDocument();
+    });
+  }),
+);
+
+it.effect("keeps a matching lead note visible once when the completion is expanded", () =>
+  Effect.gen(function* () {
+    using fixture = yield* setup({ completed: true, unchangedNote: true });
+    yield* Effect.promise(async () => {
+      await using _app = await openApp(fixture.pageUrl);
+      await page.getByRole("button", { name: "Completion report", exact: true }).click();
+      const report = page.getByRole("region", { name: "Completion report" });
+      await report.getByRole("button", { name: "Search older history" }).click();
+      await expect
+        .element(report.getByText("The lead note above is the reported outcome."))
+        .toBeVisible();
+      expect(
+        page.getByText("The new navigation is ready.", { exact: false }).elements(),
+      ).toHaveLength(1);
+      using writeText = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
+      await report.getByRole("button", { name: "Copy report", exact: true }).click();
+      await vi.waitFor(() => expect(writeText).toHaveBeenCalledWith(completedNote));
+    });
+  }),
+);
+
 it.effect("recovers the completion note from older history in Initiative and Goals", () =>
   Effect.gen(function* () {
     using fixture = yield* setup({ completed: true });
@@ -1249,6 +1296,9 @@ it.effect("recovers the completion note from older history in Initiative and Goa
       await expect.element(report.getByText(laterNote)).not.toBeInTheDocument();
       await report.getByRole("button", { name: "Search older history" }).click();
       await expect.element(report.getByRole("link", { name: "Helper thread" })).toBeVisible();
+      await expect.element(report.getByText("Reported outcome")).toBeVisible();
+      await report.getByText("Recorded facts", { exact: true }).click();
+      await expect.element(report.getByText("History event 1")).toBeVisible();
       expect(report.element().querySelector("time")?.dateTime).toBe(confirmedAt);
       using writeText = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
       await report.getByRole("button", { name: "Copy report", exact: true }).click();
