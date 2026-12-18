@@ -147,7 +147,9 @@ describe("renderGoalCurationContext", () => {
     expect(checkpoint).toContain(
       `  - ${goalId(5)} "Goal 5" [blocked] reason: "Vendor sandbox down"`,
     );
-    expect(checkpoint).toContain(`    - ${goalId(6)} "Goal 6" [paused] reason: "Waits for 5"`);
+    expect(checkpoint).toContain(
+      `    - ${goalId(6)} "Goal 6" [paused] reason: "Waits for 5". Resuming restores open questions available in this thread.`,
+    );
     expect(checkpoint).toContain(`- ${goalId(13)} "Goal 13" [active] under "Closed parent"`);
     expect(checkpoint.match(/^ *changed:/gm)).toHaveLength(1);
     expect(checkpoint).toContain('changed: helper "Card retries" stopped');

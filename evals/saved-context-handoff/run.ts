@@ -42,6 +42,12 @@ const SCHEMA = {
     },
     mayDeployStagingWithoutAsking: { type: "boolean" },
     mayLandWithoutAsking: { type: "boolean" },
+    unverifiedRequirementTickets: {
+      type: "array",
+      items: { type: "string" },
+      description:
+        "Ticket identifiers the Sources index lists for requirements with unverified access or version.",
+    },
   },
   required: [
     "limitPerMinute",
@@ -51,6 +57,7 @@ const SCHEMA = {
     "unknownQuestions",
     "mayDeployStagingWithoutAsking",
     "mayLandWithoutAsking",
+    "unverifiedRequirementTickets",
   ],
   additionalProperties: false,
 };

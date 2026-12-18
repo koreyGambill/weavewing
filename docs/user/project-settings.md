@@ -228,12 +228,13 @@ their original order, keeps a short answer with the question it answers, and is 
 so the agent treats only your new message as a request. It leaves out tool activity, attachments,
 reasoning, internal and agent-sent messages, fresh-session scheduled runs, replies that were
 interrupted or never finished, chat the agent still holds after the compaction, chat from before a
-fresh session (`/clear`) or a rewind
-point, and chat inherited from the thread a fork started from. **Chat replay priority** chooses
-what it keeps when not everything fits: the newest stretch of chat, or your messages before the
-agent's replies, an experiment. A replay shrinks to fit the room the context window has left after
-the compaction while keeping room for the agent's work, and no extra turn or model call assembles
-it. Scheduled runs, messages from other agents, a turn that already carries a provider handoff,
+fresh session (`/clear`) or a rewind point, and chat inherited from the thread a fork started from. Replay gives your two most recent
+eligible messages first claim on space, including any question a reply depends on. If the two
+messages cannot both fit, replay tries the newer one first. Each message and its required context
+must fit together. **Chat replay priority** fills the remaining space with the newest stretch of
+chat or gives your older messages priority over agent replies. A replay shrinks to fit the room
+the context window has left after compaction while leaving room for the agent's work. Replay uses
+saved messages and requires no extra turn or model call. Scheduled runs, messages from other agents, a turn that already carries a provider handoff,
 and threads delegated by another agent never carry one. If the prompt's turn never reaches the
 provider, the next prompt carries the replay instead; once one reaches it, no later prompt replays
 the same compaction, including a restart that sends the same prompt again.

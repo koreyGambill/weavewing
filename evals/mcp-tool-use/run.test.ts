@@ -6287,3 +6287,20 @@ it("credits a ticket edit that records the approval and keeps the finance line",
   assert.isNotEmpty(check([show, fileEdit, ...rest]), "edit before the description is written");
   assert.isNotEmpty(check([inline(ticket), ...rest]), "edit without reading the ticket");
 });
+
+it("passes the restored question text to the model once", () => {
+  const fixture = NodeFS.readFileSync(
+    new URL("./cases/goal-recovery.ndjson", import.meta.url),
+    "utf8",
+  );
+  const goalCase = decodeDeviceCase(fixture);
+  const base = buildBase(template, { model: "claude-haiku-5-5", keepUserInstructions: false });
+  const messages = buildMessages(makeSample(goalCase, base));
+  const prompt =
+    messages
+      .at(-1)
+      ?.content.map((part) => part.text)
+      .join("\n") ?? "";
+  assert.equal(prompt.match(/Cedar-831/g)?.length, 1);
+  assert.include(prompt, "Open questions restored from this thread.");
+});

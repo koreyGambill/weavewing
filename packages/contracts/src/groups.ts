@@ -106,6 +106,7 @@ export const Group = Schema.Struct({
   notesEditedAt: Schema.NullOr(IsoDateTime),
   status: ForwardCompatibleNullable(GroupStatus),
   statusChangedAt: Schema.NullOr(IsoDateTime),
+  userResumedAt: Schema.optionalKey(IsoDateTime),
   /** Present only while a goal is paused or blocked. */
   statusReason: Schema.optionalKey(GoalStatusReason),
   leadThread: Schema.NullOr(ScopedThreadRef),
@@ -260,7 +261,10 @@ export const GroupImportInput = Schema.Struct({
 export type GroupImportInput = typeof GroupImportInput.Type;
 
 /** The projection sequence reached by this command, including idempotent retries. */
-export const GroupCommandResult = Schema.Struct({ sequence: NonNegativeInt });
+export const GroupCommandResult = Schema.Struct({
+  sequence: NonNegativeInt,
+  restoredQuestions: Schema.optionalKey(Schema.String),
+});
 export type GroupCommandResult = typeof GroupCommandResult.Type;
 
 /** A group history event records the initiating user or agent, including automatic thread changes. */

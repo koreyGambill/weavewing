@@ -107,6 +107,7 @@ const replay = (input: {
   readonly rows?: ReadonlyArray<OrchestrationV2ProjectedTurnItem>;
   readonly runs?: ReadonlyArray<ReturnType<typeof run>>;
   readonly budgetTokens?: number;
+  readonly maxInlineChars?: number;
   readonly current?: number;
   readonly fromRunOrdinal?: number;
 }) =>
@@ -118,6 +119,7 @@ const replay = (input: {
     compactedAt: at(10),
     receivingEnvironmentId: null,
     budgetTokens: input.budgetTokens ?? 5_000,
+    ...(input.maxInlineChars === undefined ? {} : { maxInlineChars: input.maxInlineChars }),
     priority: "chronological",
   });
 
@@ -138,6 +140,28 @@ describe("chatReplayForTurn", () => {
       order.toSorted((a, b) => a - b),
     );
     assert.isFalse(order.includes(-1));
+  });
+
+  it("fits the two recent prompts at the rendered character cap", () => {
+    const first = row(item(1, 1, 1, { type: "user_message", text: "Hold the amber card." }));
+    const latest = row(item(2, 2, 3, { type: "user_message", text: "Include the blue card." }));
+    const report = row(
+      item(2, 1, 2, { type: "assistant_message", text: "Report. ".repeat(1_000) }),
+    );
+    const cap = replay({ rows: [first, latest] })!.context.length;
+    const rows = [first, report, latest];
+    const exact = replay({ rows, maxInlineChars: cap });
+    const short = replay({ rows, maxInlineChars: cap - 1 });
+
+    assert.strictEqual(exact?.context.length, cap);
+    assert.deepStrictEqual(
+      exact?.selection.messages.map(({ itemId }) => itemId),
+      [first.item.id, latest.item.id],
+    );
+    assert.deepStrictEqual(
+      short?.selection.messages.map(({ itemId }) => itemId),
+      [latest.item.id],
+    );
   });
 
   it("leaves out chat the agent still holds after the compaction and the turn being started", () => {

@@ -1629,6 +1629,7 @@ it.effect("shells name the automation whose run started the thread", () =>
       id: string,
       at: DateTime.Utc,
       scheduledTaskId: ScheduledTaskId | undefined,
+      fromAgent = false,
     ) =>
       store.apply({
         id: EventId.make(`event:automation-shell:${id}`),
@@ -1640,7 +1641,7 @@ it.effect("shells name the automation whose run started the thread", () =>
           threadId,
           runId: null,
           nodeId: null,
-          createdBy: "user",
+          createdBy: fromAgent ? "agent" : "user",
           creationSource: "web",
           role: "user",
           text: id,
@@ -1662,8 +1663,17 @@ it.effect("shells name the automation whose run started the thread", () =>
     yield* message(bound, "bound-first", at, undefined);
     yield* message(bound, "bound-run", later, taskId);
 
+    yield* message(bound, "bound-agent", later, undefined, true);
     const scheduled = yield* store.getScheduledMessageIds(bound);
     assert.deepEqual([...scheduled], [MessageId.make("message:automation-shell:bound-run")]);
+
+    assert.sameMembers(
+      [...(yield* store.getNonUserPromptMessageIds(bound))],
+      [
+        MessageId.make("message:automation-shell:bound-agent"),
+        MessageId.make("message:automation-shell:bound-run"),
+      ],
+    );
 
     const listed = (yield* store.getShellSnapshot()).threads;
     for (const [threadId, expected] of [

@@ -1,6 +1,6 @@
-import { MessageId, type ListItem, type ThreadQuestion } from "@weave/contracts";
+import { GroupId, MessageId, type ListItem, type ThreadQuestion } from "@weave/contracts";
 import { describe, expect, it } from "vite-plus/test";
-import { waitingContextInput } from "./waitingContext.ts";
+import { goalQuestionContext, waitingContextInput } from "./waitingContext.ts";
 
 const question = (id: string, patch: Partial<ThreadQuestion> = {}): ThreadQuestion => ({
   id,
@@ -123,4 +123,51 @@ describe("waitingContextInput", () => {
     });
     expect(noLists.waiting.map((item) => item.ref)).toEqual(["Q1"]);
   });
+});
+
+it("restores every open question without shortening it and keeps snoozes out", () => {
+  const active = GroupId.make("00000000-0000-4000-8000-000000000001");
+  const paused = GroupId.make("00000000-0000-4000-8000-000000000002");
+  const prompt = "  Full wording\n" + "a".repeat(500);
+  const questions = [
+    ...Array.from({ length: 15 }, (_, i) =>
+      question(`Q${i + 1}`, { prompt, targetGroupId: active }),
+    ),
+    question("Q20", { state: "deferred", targetGroupId: active }),
+    question("Q21", { targetGroupId: paused }),
+    question("Q22"),
+  ];
+  const result = goalQuestionContext(
+    questions,
+    new Map([
+      [active, { status: "active", userResumedAt: null }],
+      [paused, { status: "paused", userResumedAt: null }],
+    ]),
+    true,
+    Infinity,
+  );
+  expect(result.restored).toHaveLength(16);
+  expect(result.restored[14]?.prompt).toBe(prompt);
+  expect(result.restored[15]?.id).toBe("Q22");
+  expect(result.routine.map(({ id }) => id)).toEqual(["Q20"]);
+});
+
+it("restores a resumed goal once while leaving unrelated questions in routine context", () => {
+  const goal = GroupId.make("00000000-0000-4000-8000-000000000001");
+  const closed = GroupId.make("00000000-0000-4000-8000-000000000002");
+  const questions = [
+    question("Q1", { targetGroupId: goal }),
+    question("Q2", { targetGroupId: goal, state: "deferred" }),
+    question("Q3"),
+    question("Q4", { targetGroupId: closed, userChangedAt: after }),
+  ];
+  const goals = new Map([
+    [goal, { status: "active", userResumedAt: after }],
+    [closed, { status: "done", userResumedAt: null }],
+  ]);
+  const first = goalQuestionContext(questions, goals, false, Date.parse(before));
+  expect(first.restored.map(({ id }) => id)).toEqual(["Q1"]);
+  expect(first.routine.map(({ id }) => id)).toEqual(["Q2", "Q3"]);
+  const next = goalQuestionContext(questions, goals, false, Date.parse(after));
+  expect(next.restored).toEqual([]);
 });

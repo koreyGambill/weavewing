@@ -616,6 +616,9 @@ export interface ProjectionStoreV2Shape {
   readonly getScheduledMessageIds: (
     threadId: ThreadId,
   ) => Effect.Effect<ReadonlySet<MessageId>, ProjectionStoreV2Error>;
+  readonly getNonUserPromptMessageIds: (
+    threadId: ThreadId,
+  ) => Effect.Effect<ReadonlySet<MessageId>, ProjectionStoreV2Error>;
   readonly getMessagesById: (
     threadId: ThreadId,
     messageIds: ReadonlyArray<MessageId>,
@@ -7425,6 +7428,20 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       (effect, threadId) => effect.pipe(Effect.mapError(controlReadError(threadId))),
     );
 
+    const getNonUserPromptMessageIds = Effect.fn("ProjectionStore.getNonUserPromptMessageIds")(
+      function* (threadId: ThreadId) {
+        const rows = yield* sql<{ message_id: string }>`
+          SELECT message_id FROM orchestration_v2_projection_messages
+          WHERE thread_id = ${threadId} AND role = 'user'
+            AND (json_extract(payload_json, '$.scheduledTaskId') IS NOT NULL
+              OR coalesce(json_extract(payload_json, '$.origin.kind'), 'user') != 'user'
+              OR coalesce(json_extract(payload_json, '$.createdBy'), '') != 'user')
+        `;
+        return new Set(rows.map((row) => MessageId.make(row.message_id)));
+      },
+      (effect, threadId) => effect.pipe(Effect.mapError(controlReadError(threadId))),
+    );
+
     const getMessagesById = Effect.fn("ProjectionStore.getMessagesById")(
       function* (threadId: ThreadId, messageIds: ReadonlyArray<MessageId>) {
         if (messageIds.length === 0)
@@ -10628,6 +10645,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       getNextTurnItemOrdinal: readOnReader(getNextTurnItemOrdinal),
       getTurnItem: readOnReader(getTurnItem),
       getScheduledMessageIds: readOnReader(getScheduledMessageIds),
+      getNonUserPromptMessageIds: readOnReader(getNonUserPromptMessageIds),
       getMessagesById: readOnReader(getMessagesById),
       getForkSourceRewindOrdinal: readOnReader(getForkSourceRewindOrdinal),
       getSideChatRefresh: readOnReader(getSideChatRefresh),

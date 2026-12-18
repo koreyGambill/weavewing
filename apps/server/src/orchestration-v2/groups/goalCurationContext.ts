@@ -197,6 +197,14 @@ function renderGoals(entries: ReadonlyArray<Entry>, now: number, instruction: st
       entry.parent === null || parentIndent !== undefined
         ? ""
         : ` under ${quote(entry.parent.name, MAX_NAME_CHARS)}`;
+    if (goal.status === "paused") {
+      lines.push(
+        `${indent}- ${goal.id} ${quote(goal.name, MAX_NAME_CHARS)} [${state}]${reason}${under}. Resuming restores open questions available in this thread.`,
+      );
+      indents.set(goal.id, indent);
+      if (changed) lines.push(`${indent}  changed: ${reasons.join("; ")}`);
+      continue;
+    }
     let notes = "";
     if (changed)
       notes =

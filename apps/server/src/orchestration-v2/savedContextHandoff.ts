@@ -7,6 +7,7 @@ import type {
 } from "@weave/contracts";
 import { HANDOFF_SUMMARY_INPUT_LIMIT } from "@weave/provider-core/server/textGenerationPrompts";
 import * as DateTime from "effect/DateTime";
+import type { BriefContextMap } from "../threadWorkspace/briefContextMap.ts";
 
 /** One saved message from the person or the agent, oldest first. */
 export interface SavedContextMessage {
@@ -40,12 +41,18 @@ export interface SavedContextInput {
    * they wait to be loaded, `unknown` when that could not be checked.
    */
   readonly legacyHistory: "complete" | "pending" | "unknown";
+  readonly sourceIndex?: {
+    readonly revision: number;
+    readonly updatedAt: string | null;
+    readonly map: BriefContextMap;
+  } | null;
 }
 
 const QUESTION_LIMIT = 4_000;
 const RECORD_LIMIT = 4_000;
 const QUESTION_COUNT = 10;
 const RECORD_COUNT = 10;
+const SOURCE_LIMIT = 2_000;
 // A reply this short ("yes", "go ahead") means nothing without the question it answers.
 const SHORT_REPLY_CHARS = 280;
 
@@ -64,6 +71,41 @@ const quote = (text: string) =>
 
 const plural = (count: number, one: string, many = `${one}s`) =>
   `${count} ${count === 1 ? one : many}`;
+
+// Keep stored identifiers on one line and inert in Markdown, even if a saved target contains markup.
+const reference = (value: string) =>
+  `\`${JSON.stringify(value).replace(/[<>&`]/g, (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`)}\``;
+
+function sourceRows(input: SavedContextInput): string[] {
+  if (input.cutoffMs !== null || !input.sourceIndex) return [];
+  const { map } = input.sourceIndex;
+  const goals = new Set(
+    input.questions.flatMap((question) =>
+      question.state === "open" && question.targetGroupId !== undefined
+        ? [question.targetGroupId]
+        : [],
+    ),
+  );
+  return [
+    ...[...goals].map(
+      (id) =>
+        `- Goal or initiative ${reference(id)} · outcome linked from an open question; access and current state unverified.`,
+    ),
+    ...map.links
+      .filter((link) => link.type === "ticket")
+      .map(
+        (link) =>
+          `- Ticket ${reference(link.target)} · requirements; access and current version unverified.`,
+      ),
+    ...map.artifacts.map(
+      ({ id, version, updatedAt }) =>
+        `- Source thread artifact ${reference(id)}, version ${version}, saved ${updatedAt} · saved output via artifact_read; execution and delivery require their own evidence.`,
+    ),
+    ...map.links
+      .filter((link) => link.type === "artifact" && link.status !== "current")
+      .map(({ target }) => `- Artifact ${reference(target)} · missing from this source thread.`),
+  ];
+}
 
 type Omission = "too_long" | "space";
 
@@ -406,6 +448,7 @@ export function renderSavedContextHandoff(input: SavedContextInput): {
   const sections = [
     header,
     `## Limits\n${limits.map((line) => `- ${line}`).join("\n")}`,
+    renderSourceIndex(input, brief),
     brief === null
       ? ""
       : `## Brief in the source thread\nSaved ${brief.updatedAt} by the ${brief.author}.${
@@ -422,9 +465,39 @@ export function renderSavedContextHandoff(input: SavedContextInput): {
     conversation.lines.length === 0
       ? "## Conversation\nNo saved messages from the person or the agent."
       : `## Conversation, oldest first\n${conversation.lines.join("\n\n")}`,
-    `## Sources\n- Source thread: ${input.thread.id}${
-      input.throughRunId === null ? "" : `\n- Through run: ${input.throughRunId}`
-    }`,
   ];
   return { text: sections.filter((section) => section !== "").join("\n\n"), truncated };
+}
+
+function renderSourceIndex(input: SavedContextInput, brief: ThreadBrief | null): string {
+  const rows = sourceRows(input);
+  const shown: string[] = [];
+  let remaining = SOURCE_LIMIT;
+  for (const row of rows) {
+    if (row.length + 1 > remaining) continue;
+    shown.push(row);
+    remaining -= row.length + 1;
+  }
+  const index = input.sourceIndex;
+  return [
+    "## Sources",
+    `- Source thread: ${input.thread.id} · original requests, corrections, question cards and completed replies.`,
+    ...(input.throughRunId === null ? [] : [`- Through run: ${input.throughRunId}`]),
+    ...(brief === null
+      ? []
+      : [
+          `- Brief revision ${brief.revision}, saved ${brief.updatedAt} · prior reasoning and constraints.`,
+        ]),
+    ...(input.cutoffMs !== null
+      ? ["- Workspace links and artifact versions at this reply are unknown."]
+      : index
+        ? [
+            `- Source workspace revision ${index.revision}${index.updatedAt === null ? "" : `, saved ${index.updatedAt}`} · references only. Use the source thread and existing access to inspect them.`,
+          ]
+        : ["- Workspace links and artifact versions are unavailable."]),
+    ...shown,
+    ...(rows.length > shown.length || (input.cutoffMs === null && index?.map.omitted)
+      ? ["- Some references were omitted for space. Inspect the source workspace for more."]
+      : []),
+  ].join("\n");
 }

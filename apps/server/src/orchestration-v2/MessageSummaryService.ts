@@ -22,6 +22,7 @@ import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import { HANDOFF_SUMMARY_INPUT_LIMIT } from "@weave/provider-core/server/textGenerationPrompts";
 import * as ThreadRecord from "../threadRecord/ThreadRecord.ts";
 import * as ThreadWorkspace from "../threadWorkspace/ThreadWorkspace.ts";
+import { briefContextMap } from "../threadWorkspace/briefContextMap.ts";
 import * as ContextHandoffService from "./ContextHandoffService.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectStore from "./ProjectStore.ts";
@@ -260,6 +261,13 @@ const make = Effect.fn("MessageSummaryService.make")(function* (dailyLimit: numb
       const orNull = <A, E>(effect: Effect.Effect<A, E>, ...what: string[]) =>
         effect.pipe(Effect.catch(() => Effect.sync(() => (unreadable.push(...what), null))));
       const saved = yield* orNull(workspaces.readSaved(thread.id), "brief", "questions");
+      const workspace =
+        boundary === undefined
+          ? yield* orNull(
+              workspaces.get({ threadId: thread.id, briefOnly: true }),
+              "workspace index",
+            )
+          : null;
       const record = yield* orNull(threadRecord.overview(thread.id), "standing instructions");
       const messages: SavedContextMessage[] = [];
       let leftOutMessages = 0;
@@ -317,6 +325,14 @@ const make = Effect.fn("MessageSummaryService.make")(function* (dailyLimit: numb
         record: record?.inForce ?? [],
         unreadable,
         legacyHistory,
+        sourceIndex:
+          workspace === null
+            ? null
+            : {
+                revision: workspace.revision,
+                updatedAt: workspace.updatedAt,
+                map: briefContextMap(workspace, { includeQuestions: false }),
+              },
       });
       return { kind: "saved_context", ...rendered } as const;
     },

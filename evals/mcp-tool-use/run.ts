@@ -82,6 +82,7 @@ import { projectComposerContextForProvider } from "@weave/shared/composerContext
 import { formatThreadLink } from "@weave/shared/threadLinks";
 import { buildCodexAdditionalContext } from "../../apps/server/src/provider/CodexDeveloperInstructions.ts";
 import { makeSideChatContext } from "../../apps/server/src/orchestration-v2/ContextHandoffService.ts";
+import { renderRestoredQuestions } from "../../apps/server/src/waitingItems/waitingContext.ts";
 import { renderGoalCurationContext } from "../../apps/server/src/orchestration-v2/groups/goalCurationContext.ts";
 import { withInlineContext } from "../../apps/server/src/orchestration-v2/ContextHandoffDelivery.ts";
 import { chatReplayForTurn } from "../../apps/server/src/orchestration-v2/chatReplayDelivery.ts";
@@ -637,6 +638,7 @@ export const McpToolUseCase = Schema.Struct({
         }),
       ),
     ),
+    restoredQuestions: Schema.optional(Schema.Array(Contracts.ThreadQuestion)),
     owedAnswers: Schema.optional(
       Schema.Array(
         Schema.Struct({
@@ -2096,6 +2098,7 @@ export const buildMessages = (sample: Sample) => {
           owedAnswers: testCase.setup.owedAnswers,
         })
       : "",
+    renderRestoredQuestions(testCase.setup.restoredQuestions ?? []),
     goalContext(testCase),
     testCase.setup.briefUpkeep === undefined
       ? ""
