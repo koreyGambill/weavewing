@@ -114,12 +114,19 @@ export const QuestionToolkit = Toolkit.make(
       id: ThreadQuestionStateUpdate.fields.id,
       state: Schema.optional(Schema.Literals(["open", "answered", "withdrawn"])),
       answer: ThreadQuestionStateUpdate.fields.answer,
+      correctionText: Schema.optional(
+        Schema.String.annotate({
+          description:
+            "With answered, quote the current user message verbatim to correct an already submitted answer. Put your interpretation in answer.notes.",
+        }),
+      ),
       targetGroupId: Schema.optional(ThreadQuestionTargetUpdate.fields.targetGroupId),
     }),
     success: Schema.Struct({
       id: Schema.String,
       state: Schema.String,
       targetGroupId: Schema.optional(Schema.NullOr(Schema.String)),
+      replaced: Schema.optional(Schema.String),
     }),
   })
     .annotate(Tool.Readonly, true)

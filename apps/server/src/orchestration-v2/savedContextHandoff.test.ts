@@ -456,6 +456,37 @@ it("reconstructs each question's state at the chosen reply or marks it unknown",
   );
 });
 
+it("carries the latest recorded correction and keeps it out of earlier handoffs", () => {
+  const original = changed("Q1", {
+    state: "replaced",
+    closedAt: before,
+    answeredBy: "user",
+    replacedBy: "Q2",
+    answer: { ...draft, notes: "Original scope", submittedAt: before },
+  });
+  const corrected = changed("Q2", {
+    createdAt: later,
+    closedAt: later,
+    state: "answered",
+    answeredBy: "agent",
+    answer: { ...draft, notes: "Administrators only", submittedAt: later },
+  });
+  const questions = [original, corrected];
+  const latest = renderSavedContextHandoff(input({ questions })).text;
+  assert.include(latest, "Administrators only");
+  assert.notInclude(latest, "Original scope");
+  const historical = renderSavedContextHandoff(
+    input({ questions, cutoffMs: Date.parse(cutoff) }),
+  ).text;
+  assert.include(historical, "Original scope");
+  assert.notInclude(historical, "Administrators only");
+  const incomplete = renderSavedContextHandoff(
+    input({ questions: [original], cutoffMs: Date.parse(cutoff) }),
+  ).text;
+  assert.include(incomplete, "Unknown whether it was answered");
+  assert.notInclude(incomplete, "Original scope");
+});
+
 it("claims a question open at the reply only when nothing since could have answered it", () => {
   const { text } = renderSavedContextHandoff(
     input({

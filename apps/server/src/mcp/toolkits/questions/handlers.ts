@@ -107,10 +107,13 @@ export const layer = McpToolAccess.toLayer(QuestionToolkit, {
       return { questions: result.questions.map(listed), more: result.more };
     }),
   ),
-  question_update: McpToolAccess.actsAsCaller(({ id, state, answer, targetGroupId }) =>
+  question_update: McpToolAccess.actsAsCaller((input) =>
     Effect.gen(function* () {
+      const { id, state, answer, targetGroupId, correctionText } = input;
       const threadId = yield* callerThreadId;
       const workspace = yield* ThreadWorkspace;
+      if (correctionText !== undefined && (state !== "answered" || targetGroupId !== undefined))
+        return yield* invalidRequest("Use state answered and answer.notes to record a correction.");
       if (state === undefined) {
         if (targetGroupId === undefined)
           return yield* invalidRequest("Pass a state, or a targetGroupId to retag the question.");
@@ -127,13 +130,23 @@ export const layer = McpToolAccess.toLayer(QuestionToolkit, {
         return yield* invalidRequest(
           "Change a question's state or its targetGroupId, not both in one call.",
         );
-      yield* workspace
+      const result = yield* workspace
         .questionUpdate(
-          { threadId, id, state, ...(answer === undefined ? {} : { answer }) },
+          {
+            threadId,
+            id,
+            state,
+            ...(answer === undefined ? {} : { answer }),
+            ...(correctionText === undefined ? {} : { correctionText }),
+          },
           "agent",
         )
         .pipe(Effect.mapError(failure));
-      return { id, state };
+      const successor =
+        correctionText === undefined
+          ? null
+          : result.questions.find((question) => question.id === id)?.replacedBy;
+      return successor == null ? { id, state } : { id: successor, state, replaced: id };
     }),
   ),
 });

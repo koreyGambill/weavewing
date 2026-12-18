@@ -2340,7 +2340,9 @@ export const weaveDefault = (
       };
     }
     case "question_update":
-      return { id: input.id, state: input.state };
+      return typeof input.correctionText === "string" && typeof input.id === "string"
+        ? { id: `Q${Number(input.id.slice(1)) + 1}`, state: input.state, replaced: input.id }
+        : { id: input.id, state: input.state };
     case "decision_record": {
       const last = Math.max(
         0,
