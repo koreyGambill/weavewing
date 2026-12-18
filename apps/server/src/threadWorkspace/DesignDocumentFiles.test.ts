@@ -28,6 +28,7 @@ it.effect("creates only in the current destination and preserves existing files"
       if ((yield* HostProcess.Platform) !== "linux") {
         const error = yield* Effect.flip(files.create(input));
         assert.equal(error.reason, "unsupported");
+        assert.isFalse(yield* fs.exists(path.join(base, "documents")));
         return;
       }
       const created = yield* files.create(input);
@@ -50,6 +51,7 @@ it.effect("creates only in the current destination and preserves existing files"
       );
       const newPath = path.join(custom, input.filename);
       assert.include(["first", "second"], yield* fs.readFileString(newPath));
+      assert.deepEqual(yield* fs.readDirectory(custom), [input.filename]);
       assert.equal(yield* fs.readFileString(created.path), input.body);
 
       yield* fs.symlink(created.path, path.join(custom, "alias.md"));
