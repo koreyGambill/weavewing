@@ -252,7 +252,7 @@ export function WorkspaceToolbar(props: {
             <Toolbar.Button
               identifier="workspace-inbox"
               accessibilityLabel={inbox.accessibilityLabel}
-              icon={inbox.badge === null ? "bell" : "bell.badge"}
+              icon={inbox.badge === null ? "newspaper" : "newspaper.fill"}
               onPress={inbox.open}
             />
           ) : null}

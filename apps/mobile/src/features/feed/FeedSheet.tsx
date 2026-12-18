@@ -127,6 +127,7 @@ export function FeedSheet(props: {
           {entries.map(({ channel: item, environment: host }) => (
             <Button
               key={`${host.environmentId}:${item.id}`}
+              {...(item.kind === "alerts" ? { icon: "bell" as const } : {})}
               fullWidth
               label={[
                 item.name,

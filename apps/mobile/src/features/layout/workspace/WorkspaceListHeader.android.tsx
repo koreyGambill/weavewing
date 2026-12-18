@@ -115,7 +115,7 @@ function WorkspaceListAppBar(
               <WorkspaceHeaderButton
                 key="inbox"
                 accessibilityLabel={props.inbox.accessibilityLabel}
-                icon="bell.badge"
+                icon="newspaper"
                 badge={props.inbox.badge}
                 onPress={props.inbox.open}
               />,

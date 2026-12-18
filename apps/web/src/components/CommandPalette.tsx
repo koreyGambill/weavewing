@@ -87,6 +87,7 @@ import { useLocation, useNavigate } from "@tanstack/react-router";
 import {
   ArrowLeftIcon,
   BellIcon,
+  HashIcon,
   BoxesIcon,
   BookmarkIcon,
   BugIcon,
@@ -2494,23 +2495,25 @@ function OpenCommandPaletteDialog(props: {
       },
     );
   }
+  const feed = viewDefinition("inbox");
   actionItems.push({
     kind: "action",
     value: "action:inbox",
     title: "Open Feed",
     searchTerms: ["channels", "inbox", "notifications", "alerts", "snoozed", "dismissed"],
-    icon: <BellIcon className={ITEM_ICON_CLASS} />,
+    icon: <feed.icon className={ITEM_ICON_CLASS} />,
     run: async () => {
       openChannels();
     },
   });
   for (const entry of channels) {
+    const ChannelIcon = entry.channel.kind === "alerts" ? BellIcon : HashIcon;
     actionItems.push({
       kind: "action",
       value: `action:channel:${entry.key}`,
       title: `Open channel: ${entry.label}`,
       searchTerms: ["channels", entry.channel.slug],
-      icon: <BellIcon className={ITEM_ICON_CLASS} />,
+      icon: <ChannelIcon className={ITEM_ICON_CLASS} />,
       run: async () => openChannels(entry.key),
     });
   }
