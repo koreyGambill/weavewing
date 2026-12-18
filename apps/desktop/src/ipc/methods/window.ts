@@ -31,6 +31,7 @@ import * as DesktopBackendManager from "../../backend/DesktopBackendManager.ts";
 import * as DesktopBackendPool from "../../backend/DesktopBackendPool.ts";
 import * as DesktopLocalEnvironmentAuth from "../../backend/DesktopLocalEnvironmentAuth.ts";
 import * as DesktopEnvironment from "../../app/DesktopEnvironment.ts";
+import * as DesktopManagedPolicy from "../../app/DesktopManagedPolicy.ts";
 import * as DesktopPrimaryPaste from "../../app/DesktopPrimaryPaste.ts";
 import * as DesktopAppSettings from "../../settings/DesktopAppSettings.ts";
 import * as DesktopWslBackend from "../../wsl/DesktopWslBackend.ts";
@@ -354,7 +355,27 @@ export const saveDesignDocument = DesktopIpc.makeIpcMethod({
                 }),
             ),
           );
-    const configured = settings.designDocumentsDirectory?.trim() ?? "";
+    const policy = yield* (yield* DesktopManagedPolicy.DesktopManagedPolicy).read.pipe(
+      Effect.mapError(
+        (cause) =>
+          new SaveDesignDocumentError({
+            message: "Could not read the managed design document settings.",
+            cause,
+          }),
+      ),
+    );
+    const managedDirectory = policy?.document.settings?.designDocumentsDirectory;
+    const effectiveDirectory =
+      managedDirectory &&
+      (managedDirectory.locked || settings.designDocumentsDirectory === undefined)
+        ? managedDirectory.value
+        : (settings.designDocumentsDirectory ?? "");
+    if (typeof effectiveDirectory !== "string") {
+      return yield* new SaveDesignDocumentError({
+        message: "The managed design documents directory must be a path.",
+      });
+    }
+    const configured = effectiveDirectory.trim();
     const directory = configured === "" ? path.join(home, "documents") : expandHome(configured);
     if (!path.isAbsolute(directory)) {
       return yield* new SaveDesignDocumentError({

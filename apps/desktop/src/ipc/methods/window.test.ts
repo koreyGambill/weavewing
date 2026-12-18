@@ -1,3 +1,4 @@
+import * as DesktopManagedPolicy from "../../app/DesktopManagedPolicy.ts";
 import { assert, describe, it } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { EDITORS, REMOTE_CAPABLE_EDITOR_IDS } from "@weave/contracts";
@@ -616,6 +617,13 @@ describe("saveDesignDocument", () => {
     "malformed",
     "unreadable",
     "dangling",
+    "managed-default",
+    "managed-user-override",
+    "managed-lock",
+    "disabled",
+    "non-mac",
+    "wsl",
+    "other-home",
   ] as const)("resolves the native Save starting directory with %s settings", (scenario) =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
@@ -628,7 +636,8 @@ describe("saveDesignDocument", () => {
       const customDirectory = path.join(home, "design files");
       yield* fs.makeDirectory(stateDir, { recursive: true });
 
-      if (scenario === "tilde" || scenario === "absolute") {
+      const managed = scenario.startsWith("managed-");
+      if (scenario === "tilde" || scenario === "absolute" || managed) {
         yield* fs.makeDirectory(customDirectory);
       } else if (scenario === "file") {
         yield* fs.writeFileString(customDirectory, "existing file");
@@ -637,18 +646,20 @@ describe("saveDesignDocument", () => {
         yield* fs.makeDirectory(serverSettingsPath);
       } else if (scenario === "dangling") {
         yield* fs.symlink("missing-settings.json", serverSettingsPath);
-      } else if (scenario !== "absent") {
+      } else if (scenario !== "absent" && scenario !== "managed-default") {
         yield* fs.writeFileString(
           serverSettingsPath,
           scenario === "malformed"
             ? "{"
             : JSON.stringify({
                 designDocumentsDirectory:
-                  scenario === "relative"
-                    ? "design files"
-                    : scenario === "tilde"
-                      ? "~/design files"
-                      : customDirectory,
+                  scenario === "managed-user-override" || scenario === "managed-lock"
+                    ? ""
+                    : scenario === "relative"
+                      ? "design files"
+                      : scenario === "tilde"
+                        ? "~/design files"
+                        : customDirectory,
               }),
         );
       }
@@ -663,23 +674,41 @@ describe("saveDesignDocument", () => {
         Effect.provide(
           Layer.mergeAll(
             Layer.succeed(DesktopEnvironment.DesktopEnvironment, {
-              platform: "darwin",
+              platform: scenario === "non-mac" ? "linux" : "darwin",
               homeDirectory: home,
               baseDir,
               serverSettingsPath,
             } as DesktopEnvironment.DesktopEnvironment["Service"]),
             DesktopAppSettings.layerTest({
               ...DesktopAppSettings.DEFAULT_DESKTOP_SETTINGS,
-              localEnvironmentEnabled: true,
+              localEnvironmentEnabled: scenario !== "disabled",
             }),
+            DesktopManagedPolicy.layerTest(
+              managed
+                ? {
+                    schemaVersion: 1,
+                    organization: "Example",
+                    settings: {
+                      designDocumentsDirectory: {
+                        value: customDirectory,
+                        locked: scenario === "managed-lock",
+                      },
+                    },
+                  }
+                : undefined,
+            ),
             DesktopBackendPool.layerTest([
               {
                 ...defaultWslInstance,
                 id: DesktopBackendManager.PRIMARY_INSTANCE_ID,
                 currentConfig: Effect.succeedSome({
                   ...localConfig,
+                  ...(scenario === "wsl" ? { runningDistro: "Ubuntu" } : {}),
                   cwd: home,
-                  bootstrap: { ...readyWslConfig.bootstrap, weaveHome: baseDir },
+                  bootstrap: {
+                    ...readyWslConfig.bootstrap,
+                    weaveHome: scenario === "other-home" ? home : baseDir,
+                  },
                 } satisfies DesktopBackendManager.DesktopBackendStartConfig),
               },
             ]),
@@ -690,8 +719,9 @@ describe("saveDesignDocument", () => {
           ),
         ),
       );
-      if (scenario === "absent" || scenario === "tilde" || scenario === "absolute") {
-        const directory = scenario === "absent" ? defaultDirectory : customDirectory;
+      const usesDefault = scenario === "absent" || scenario === "managed-user-override";
+      if (usesDefault || scenario === "tilde" || scenario === "absolute" || managed) {
+        const directory = usesDefault ? defaultDirectory : customDirectory;
         assert.isNull(yield* save);
         assert.deepEqual(yield* fs.readDirectory(directory), []);
         assert.equal(
@@ -702,7 +732,7 @@ describe("saveDesignDocument", () => {
         assert.isTrue(Result.isFailure(yield* Effect.result(save)));
         assert.equal(showSaveDialog.mock.calls.length, 0);
       }
-      assert.equal(yield* fs.exists(defaultDirectory), scenario === "absent");
+      assert.equal(yield* fs.exists(defaultDirectory), usesDefault);
       if (scenario === "missing") assert.isFalse(yield* fs.exists(customDirectory));
     }).pipe(Effect.provide(NodeServices.layer)),
   );

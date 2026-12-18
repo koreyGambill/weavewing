@@ -19,6 +19,36 @@ import { useGoalMutation } from "./state";
 const isDocumentSource = Schema.is(GroupDocumentSource);
 const choiceLabels = { reference: "Reference only", summary: "Summary", full: "Full text" };
 
+function readLocalMacSave() {
+  if (
+    typeof window === "undefined" ||
+    !window.navigator.platform.startsWith("Mac") ||
+    typeof window.desktopBridge?.saveDesignDocument !== "function"
+  ) {
+    return undefined;
+  }
+  try {
+    return readPrimaryEnvironmentTarget()?.source === "desktop-managed"
+      ? window.desktopBridge.saveDesignDocument
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function saveErrorMessage(error: unknown): string {
+  return (
+    (error instanceof Error &&
+      error.message
+        .replace(
+          /^Error invoking remote method 'desktop:save-design-document':\s*(?:(?:Error|SaveDesignDocumentError):\s*)*/u,
+          "",
+        )
+        .trim()) ||
+    "Could not save the design document."
+  );
+}
+
 export function GroupDocuments({
   environmentId,
   group,
@@ -39,13 +69,8 @@ export function GroupDocuments({
   const canEdit = mutation.allowed && group.homeProject.environmentId === environmentId;
   const canAttach = canEdit && links.length < MAX_GROUP_DOCUMENT_LINKS;
   const saveDocument =
-    environmentId === primaryEnvironmentId &&
-    group.homeProject.environmentId === environmentId &&
-    typeof window !== "undefined" &&
-    window.navigator.platform.startsWith("Mac") &&
-    window.desktopBridge &&
-    readPrimaryEnvironmentTarget()?.source === "desktop-managed"
-      ? window.desktopBridge.saveDesignDocument
+    environmentId === primaryEnvironmentId && group.homeProject.environmentId === environmentId
+      ? readLocalMacSave()
       : undefined;
   const Heading = initiative ? "h3" : "h4";
 
@@ -61,41 +86,39 @@ export function GroupDocuments({
     >
       <div className="flex flex-wrap items-center justify-between gap-x-2">
         <Heading className="text-xs font-semibold">Documents</Heading>
-        {saveDocument && (
-          <Button
-            size="xs"
-            variant="ghost-muted"
-            disabled={saving}
-            onClick={async () => {
-              setSaving(true);
-              setSaveResult(null);
-              try {
-                const savedPath = await saveDocument("# Design\n");
-                if (savedPath !== null) setSaveResult({ path: savedPath });
-              } catch (error) {
-                setSaveResult({
-                  error:
-                    error instanceof Error ? error.message : "Could not save the design document.",
-                });
-              } finally {
+        <div className="flex flex-wrap items-center gap-1">
+          {saveDocument && (
+            <Button
+              size="xs"
+              variant="ghost-muted"
+              disabled={saving}
+              onClick={async () => {
+                setSaving(true);
+                setSaveResult(null);
+                try {
+                  const savedPath = await saveDocument("# Design\n");
+                  if (savedPath !== null) setSaveResult({ path: savedPath });
+                } catch (error) {
+                  setSaveResult({ error: saveErrorMessage(error) });
+                }
                 setSaving(false);
-              }
-            }}
-          >
-            New design document
-          </Button>
-        )}
-        {canAttach && (
-          <Button
-            size="xs"
-            variant="ghost-muted"
-            aria-expanded={adding}
-            disabled={mutation.pending}
-            onClick={() => setAdding(!adding)}
-          >
-            {adding ? "Cancel" : "Add document"}
-          </Button>
-        )}
+              }}
+            >
+              New design document
+            </Button>
+          )}
+          {canAttach && (
+            <Button
+              size="xs"
+              variant="ghost-muted"
+              aria-expanded={adding}
+              disabled={mutation.pending}
+              onClick={() => setAdding(!adding)}
+            >
+              {adding ? "Cancel" : "Add document"}
+            </Button>
+          )}
+        </div>
       </div>
       {saveResult &&
         ("path" in saveResult ? (
