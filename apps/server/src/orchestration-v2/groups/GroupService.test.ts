@@ -5,10 +5,12 @@ import {
   CommandId,
   EnvironmentId,
   EventId,
+  GoalDecisionId,
   GroupId,
   GroupMembership,
   GroupMembershipId,
   GroupTrackerLinkId,
+  MAX_GOAL_DECISIONS,
   MessageId,
   ProjectId,
   ProviderDriverKind,
@@ -2043,5 +2045,171 @@ it.effect(
         assert.deepInclude(afterDelete.get(id), { kind: "group", parentId: null, status: null });
       }
       assert.deepInclude(afterDelete.get(otherGoal), { kind: "goal", parentId: fourth });
+    }).pipe(Effect.provide(layer)),
+);
+
+it.effect(
+  "persists versioned goal decisions with atomic conflicts and historical attribution",
+  () =>
+    Effect.gen(function* () {
+      yield* createProject(projectId);
+      yield* createThread(parentThread);
+      const service = yield* Groups.GroupService;
+      const actor = { kind: "thread", environmentId, threadId: parentThread } as const;
+      const decisionId = GoalDecisionId.make("00000000-0000-4000-8000-000000000001");
+      const record = {
+        type: "group.record-decision",
+        groupId: goalId,
+        decisionId,
+        expectedVersion: 0,
+        decision: {
+          kind: "design",
+          choice: "Use grouped results",
+          rationale: "Keep related activity together",
+          alternative: "Use a flat list",
+          reconsiderWhen: "Users need cross-group sorting",
+          decidedBy: "user",
+          source: { environmentId, threadId: parentThread },
+        },
+      } as const;
+      const run = (id: string, commands: GroupCommand[], by?: GroupMembershipActor) =>
+        service.dispatch({ commandId: CommandId.make(id), commands }, by);
+      const read = service
+        .list()
+        .pipe(Effect.map(({ groups }) => groups.find(({ id }) => id === goalId)));
+      yield* run("decision-setup", [
+        {
+          type: "group.create",
+          groupId: first,
+          homeProjectId: projectId,
+          name: "Initiative",
+          kind: "initiative",
+        },
+        { type: "group.create", groupId: goalId, parentId: first, kind: "goal", name: "Goal" },
+        { type: "group.create", groupId: second, parentId: first, kind: "goal", name: "Sibling" },
+        { type: "membership.add", groupId: goalId, threadId: parentThread },
+      ]);
+      assert.isUndefined((yield* read)?.decisions);
+      const created = yield* run("decision-create", [record], actor);
+      assert.deepEqual(yield* run("decision-create", [record], actor), created);
+      const initial = (yield* read)?.decisions?.[0];
+      assert.deepEqual(initial, {
+        ...record.decision,
+        id: decisionId,
+        version: 1,
+        recordedBy: actor,
+        recordedAt: DateTime.formatIso(yield* DateTime.now),
+        withdrawn: false,
+      });
+      const revise = { ...record, expectedVersion: 1 };
+      const results = yield* Effect.all(
+        [
+          Effect.result(run("decision-writer-a", [revise])),
+          Effect.result(
+            run(
+              "decision-writer-b",
+              [{ ...revise, decision: { ...record.decision, choice: "Use a timeline" } }],
+              actor,
+            ),
+          ),
+        ],
+        { concurrency: "unbounded" },
+      );
+      assert.lengthOf(
+        results.filter((result) => result._tag === "Success"),
+        1,
+      );
+      assert.equal(
+        results.find((result) => result._tag === "Failure")?.failure.reason,
+        "decision-conflict",
+      );
+      const revised = (yield* read)?.decisions?.[0];
+      assert.equal(revised?.version, 2);
+
+      const withdraw = {
+        type: "group.withdraw-decision",
+        groupId: goalId,
+        decisionId,
+        expectedVersion: 2,
+      } as const;
+      assert.equal(
+        (yield* Effect.flip(run("decision-double", [withdraw, { ...record, expectedVersion: 3 }])))
+          .reason,
+        "decision-conflict",
+      );
+      assert.deepEqual((yield* read)?.decisions?.[0], revised);
+
+      assert.equal(
+        (yield* Effect.flip(
+          run("decision-delete-in-batch", [withdraw, { type: "group.delete", groupId: goalId }]),
+        )).reason,
+        "decision-conflict",
+      );
+      yield* TestClock.adjust("1 second");
+      const withdrawn = yield* run("decision-withdraw", [withdraw], actor);
+      const withdrawnVersion = (yield* read)?.decisions?.[0];
+      assert.deepEqual(withdrawnVersion, {
+        ...revised,
+        version: 3,
+        withdrawn: true,
+        recordedBy: actor,
+        recordedAt: DateTime.formatIso(yield* DateTime.now),
+      });
+      yield* run("decision-restore", [{ ...record, expectedVersion: 3 }]);
+      const restored = (yield* read)?.decisions?.[0];
+      assert.equal(restored?.version, 4);
+      assert.isFalse(restored?.withdrawn);
+      yield* run("decision-resolve", [
+        { type: "group.set-status", groupId: goalId, status: "done" },
+      ]);
+      yield* run("decision-reopen-move", [
+        { type: "group.set-status", groupId: goalId, status: "active" },
+        { type: "group.move", groupId: goalId, parentId: second, order: 0 },
+      ]);
+      assert.deepEqual((yield* read)?.decisions, [restored]);
+      assert.deepEqual(
+        (yield* service.list(parentThread)).groups.find(({ id }) => id === goalId)?.decisions,
+        [restored],
+      );
+
+      const [snapshot] = yield* service.subscribe().pipe(Stream.take(1), Stream.runCollect);
+      assert.deepEqual(snapshot?.groups.find(({ id }) => id === goalId)?.decisions, [restored]);
+
+      const sql = yield* SqlClient.SqlClient;
+      const [event] = yield* sql<{ readonly decision: string }>`
+        SELECT json_extract(payload_json, '$.groups[0].decisions[0]') AS decision
+        FROM orchestration_group_events WHERE sequence = ${withdrawn.sequence}
+      `;
+      assert.deepEqual(JSON.parse(event!.decision), withdrawnVersion);
+
+      const history = yield* service.history({ initiativeId: first, limit: 20 });
+      const change = history.entries
+        .find(({ sequence }) => sequence === withdrawn.sequence)
+        ?.changes.find((change) => change.entity === "group");
+      assert.deepEqual(change?.entity === "group" && change.before?.decisions, [revised]);
+      assert.deepEqual(change?.entity === "group" && change.after?.decisions, [withdrawnVersion]);
+
+      for (const [groupId, reason] of [
+        [first, "goal-required"],
+        [third, "group-not-found"],
+      ] as const) {
+        assert.equal(
+          (yield* Effect.flip(run("decision-invalid", [{ ...record, groupId }]))).reason,
+          reason,
+        );
+      }
+      yield* run("decision-other-goal", [{ ...record, groupId: second }]);
+      const more = Array.from({ length: MAX_GOAL_DECISIONS }, (_, index) => ({
+        ...record,
+        decisionId: GoalDecisionId.make(
+          `00000000-0000-4000-8000-${(index + 2).toString(16).padStart(12, "0")}`,
+        ),
+      }));
+      yield* run("decision-fill", more.slice(0, -1));
+      assert.equal(
+        (yield* Effect.flip(run("decision-over-limit", more.slice(-1)))).reason,
+        "decision-limit",
+      );
+      assert.lengthOf((yield* read)?.decisions ?? [], MAX_GOAL_DECISIONS);
     }).pipe(Effect.provide(layer)),
 );
