@@ -51,6 +51,19 @@ it("lets clicks through, closes one fight, and pauses dismissal while confirming
     return act(() => hit.click());
   };
 
+  // CSS animations run on real time, so jump the result panel's reveal to its end.
+  const revealResult = () =>
+    act(() => {
+      for (const animation of document.getAnimations()) {
+        if (
+          animation instanceof CSSAnimation &&
+          animation.animationName === "cache-fight-caption"
+        ) {
+          animation.finish();
+        }
+      }
+    });
+
   const startedAt = vi.getMockedSystemTime()!.getTime();
   await show(0.84);
   await expect.element(page.getByText("You win the cache")).toBeInTheDocument();
@@ -60,6 +73,8 @@ it("lets clicks through, closes one fight, and pauses dismissal while confirming
 
   await act(() => vi.advanceTimersByTime(6_000));
   const turnOff = page.getByRole("button", { name: "Turn off" });
+  expect(turnOff.query()).toBeNull();
+  await revealResult();
   const pausedAt = vi.getMockedSystemTime()!.getTime();
   await clickVisibleButton(turnOff);
   await expect.element(page.getByRole("group", { name: "Turn off cache fights?" })).toBeVisible();
@@ -89,6 +104,7 @@ it("lets clicks through, closes one fight, and pauses dismissal while confirming
   expect(document.querySelector('[data-fighter="provider"]')?.getAttribute("data-won")).toBe(
     "true",
   );
+  await revealResult();
   await clickVisibleButton(page.getByRole("button", { name: "Turn off" }));
   await clickVisibleButton(keep);
   expect(getClientSettings().cacheFightEnabled).toBe(true);
