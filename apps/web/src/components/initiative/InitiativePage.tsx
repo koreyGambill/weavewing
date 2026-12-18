@@ -18,16 +18,13 @@ import {
   FlagIcon,
   MessageCircleQuestionIcon,
   MoreHorizontalIcon,
-  PlusIcon,
 } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
-import { useNewThreadHandler } from "../../hooks/useHandleNewThread";
 import { cn } from "../../lib/utils";
 import { environmentsAtom } from "../../state/environments";
 import { connectedGroupReadStatesAtom, groupReadStateAtom } from "../../state/groups";
 import { useProjects, useThreadShells } from "../../state/entities";
 import { ThreadOpenLink } from "../ThreadOpenLink";
-import { SideToolEmpty, SideToolStrip } from "../SideToolFrame";
 import { RelativeTime } from "../RelativeTime";
 import { resolveThreadStatusPill } from "../Sidebar.logic";
 import { Badge } from "../ui/badge";
@@ -44,12 +41,13 @@ import { Input } from "../ui/input";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Textarea } from "../ui/textarea";
-import { Toggle } from "../ui/toggle";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { GoalHistory } from "./GoalHistory";
 import { GoalEditor } from "./GoalRows";
 import { ThreadLink } from "./GoalAssignments";
 import { GoalList } from "./GoalsStrip";
+import { InitiativeBrowser } from "./InitiativeBrowser";
+import { initiativeSections } from "./initiativeBrowser.logic";
 import { InitiativeBlock as Block } from "./InitiativeBlock";
 import { InitiativeCloseBanner } from "./InitiativeCloseBanner";
 import { InitiativeTrackerLinks } from "./InitiativeTrackerLinks";
@@ -58,9 +56,7 @@ import {
   canLeadInitiative,
   goalLinkedThreads,
   initiativeGoals,
-  initiativeGoalTree,
   initiativeRequests,
-  sameThread,
 } from "@weave/client-runtime/goals";
 import { useOpenGoalRequest } from "./GoalRequestList";
 import {
@@ -102,8 +98,9 @@ export function InitiativeTool({
   const enabled = useInitiativesEnabled();
   const connected = useAtomValue(enabled ? connectedGroupReadStatesAtom : noConnections);
   const environments = useAtomValue(environmentsAtom);
-  const [onlyThread, setOnlyThread] = useState(false);
-  const [search, setSearch] = useState("");
+  const [catalogueRevision, setCatalogueRevision] = useState(0);
+  const threads = useThreadShells(enabled);
+  const scope = useGoalRequestScope();
   const searchRef = useRef<HTMLInputElement>(null);
   const backRef = useRef<HTMLButtonElement>(null);
   const moveFocus = useRef<"list" | "detail" | null>(null);
@@ -130,59 +127,27 @@ export function InitiativeTool({
     if (state.kind !== "readable") return [];
     const projection = AsyncResult.getOrElse(state.result, () => null);
     if (!projection) return [];
-    const linked = new Set<GroupId>();
-    const watched = new Set<GroupId>();
-    for (const membership of projection.memberships) {
-      if (thread && sameThread(membership.thread, thread))
-        (membership.relation === "member" ? linked : watched).add(membership.groupId);
-    }
-    const environment =
+    return initiativeSections(
+      environmentId,
+      projection,
+      threads,
+      scope,
+      thread,
       connected.length > 1
         ? environments.find((candidate) => candidate.environmentId === environmentId)?.label
-        : undefined;
-    return projection.groups.flatMap((group) => {
-      if (group.kind !== "initiative") return [];
-      const goals = initiativeGoalTree(projection.groups, group);
-      const relation =
-        thread && sameThread(group.leadThread, thread)
-          ? "Lead"
-          : linked.has(group.id) || goals.some(({ goal }) => linked.has(goal.id))
-            ? "Linked"
-            : watched.has(group.id) || goals.some(({ goal }) => watched.has(goal.id))
-              ? "Watching"
-              : null;
-      const status = initiativeStatuses.find(({ value }) => value === (group.status ?? "active"));
-      return [
-        {
-          environmentId,
-          group,
-          relation,
-          environment,
-          status: status?.label ?? "Dropped",
-          count: goals.length,
-        },
-      ];
-    });
+        : undefined,
+    );
   });
-  const linkedChoices = choices.filter(({ relation }) => relation !== null);
-  const query = search.trim().toLowerCase();
-  const visible = (thread && onlyThread ? linkedChoices : choices).filter(
-    ({ group, environment }) =>
-      !query ||
-      group.name.toLowerCase().includes(query) ||
-      environment?.toLowerCase().includes(query),
-  );
   const selected = showDetail
     ? choices.find(
-        ({ group, environmentId: candidate }) =>
-          group.id === groupId && (!encodedEnvironment || candidate === environmentId),
+        ({ initiative, environmentId: candidate }) =>
+          initiative.id === groupId && (!encodedEnvironment || candidate === environmentId),
       )
     : undefined;
   const allLabel = `All initiatives (${choices.length})`;
 
   function browse() {
-    setOnlyThread(false);
-    setSearch("");
+    setCatalogueRevision((revision) => revision + 1);
     moveFocus.current = "list";
     onBrowse();
   }
@@ -202,90 +167,17 @@ export function InitiativeTool({
             : "flex",
         )}
       >
-        <SideToolStrip
-          name="Initiatives"
-          views={
-            <div
-              role="group"
-              aria-label="Initiative scope"
-              className="flex flex-wrap items-center gap-1"
-            >
-              <Toggle
-                size="compact"
-                variant="ghost"
-                pressed={!thread || !onlyThread}
-                onPressedChange={() => setOnlyThread(false)}
-              >
-                {allLabel}
-              </Toggle>
-              {thread && (
-                <Toggle
-                  size="compact"
-                  variant="ghost"
-                  pressed={onlyThread}
-                  onPressedChange={() => setOnlyThread(true)}
-                >
-                  This thread ({linkedChoices.length})
-                </Toggle>
-              )}
-            </div>
-          }
-          search={null}
-          filter={null}
-          actions={null}
-          overflowActions={null}
+        <InitiativeBrowser
+          key={catalogueRevision}
+          sections={choices}
+          threads={threads}
+          scope={scope}
+          scoped={thread !== null}
+          selectedKey={selected?.key}
+          searchRef={searchRef}
+          onSelect={select}
+          empty={catalogueEmptyMessage(connected)}
         />
-        <div className="w-full max-w-xs shrink-0 px-2 py-2">
-          <Input
-            ref={searchRef}
-            type="search"
-            size="compact"
-            aria-label="Search initiatives"
-            placeholder="Search initiatives"
-            maxLength={512}
-            value={search}
-            onChange={(event) => setSearch(event.currentTarget.value)}
-          />
-        </div>
-        {visible.length ? (
-          <ul aria-label="Initiatives" className="min-h-0 flex-1 overflow-y-auto px-2 pb-2">
-            {visible.map(({ group, environmentId, relation, environment, status, count }) => {
-              const current =
-                group.id === selected?.group.id && environmentId === selected.environmentId;
-              return (
-                <li key={JSON.stringify([environmentId, group.id])}>
-                  <button
-                    type="button"
-                    aria-current={current || undefined}
-                    className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-start hover:bg-accent/60 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring aria-[current=true]:bg-accent"
-                    onClick={() => select(environmentId, group.id)}
-                  >
-                    <span className="min-w-0 flex-1">
-                      <span className="block wrap-anywhere text-sm font-medium">{group.name}</span>
-                      <span className="block wrap-anywhere text-xs text-muted-foreground">
-                        {status} · {count} {count === 1 ? "goal" : "goals"}
-                        {relation && <> · {relation}</>}
-                        {environment && <> · {environment}</>}
-                      </span>
-                    </span>
-                    <ChevronRightIcon
-                      aria-hidden
-                      className="size-3.5 shrink-0 text-muted-foreground"
-                    />
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
-        ) : (
-          <SideToolEmpty>
-            {choices.length === 0
-              ? catalogueEmptyMessage(connected)
-              : query
-                ? "No matching initiatives."
-                : "This thread has no linked initiatives."}
-          </SideToolEmpty>
-        )}
       </div>
       {showDetail && (
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
@@ -411,7 +303,6 @@ function InitiativeContent({
   const projects = useProjects();
   const canEdit = useCanEditGoals(environmentId);
   const mutation = useGoalMutation(environmentId);
-  const handleNewThread = useNewThreadHandler();
   const [editing, setEditing] = useState(false);
   const [adding, setAdding] = useState(false);
   const [history, setHistory] = useState(false);
@@ -442,8 +333,6 @@ function InitiativeContent({
     return project ? [project] : [];
   });
   const lead = all.find((row) => row.lead);
-  const newThread = () =>
-    void handleNewThread(initiative.homeProject, { groupSource: { groupId: initiative.id } });
   const shown = showSettled ? all : rows.active;
 
   return (
@@ -514,10 +403,6 @@ function InitiativeContent({
           ))}
         </ul>
         <span className="flex-1" />
-        <Button size="xs" variant="outline" onClick={newThread}>
-          <PlusIcon />
-          New thread
-        </Button>
         {canEdit && (
           <Menu>
             <MenuTrigger
@@ -567,17 +452,7 @@ function InitiativeContent({
               }
             >
               {all.length === 0 ? (
-                <div className="flex flex-col items-center gap-2 px-3 py-4 text-center text-sm text-muted-foreground">
-                  <p>
-                    {initiative.leadThread
-                      ? "No threads yet. Start one here, or add an existing thread from its header."
-                      : "No threads yet. The first thread you start here becomes the lead."}
-                  </p>
-                  <Button size="xs" variant="outline" onClick={newThread}>
-                    <PlusIcon />
-                    New thread
-                  </Button>
-                </div>
+                <p className="text-sm text-muted-foreground">No threads yet.</p>
               ) : shown.length === 0 ? (
                 <p className="text-sm text-muted-foreground">Every thread here has settled.</p>
               ) : (

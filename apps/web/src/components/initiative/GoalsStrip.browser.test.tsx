@@ -69,22 +69,6 @@ vi.mock("../../../../../packages/client-runtime/src/connection/driver.ts", async
   return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, fakeDriver) };
 });
 
-// The page's New thread goes through the shared handler; this records what it asks for.
-const newThread = vi.hoisted(() => vi.fn());
-vi.mock(import("../../hooks/useHandleNewThread"), async (original) => {
-  const actual = await original();
-  return {
-    ...actual,
-    useNewThreadHandler: () => {
-      const handle = actual.useNewThreadHandler();
-      return (...args: Parameters<typeof handle>) => {
-        newThread(...args);
-        return handle(...args);
-      };
-    },
-  };
-});
-
 vi.mock(import("../../rpc/requestLatencyState"), async (original) => ({
   ...(await original()),
   trackRpcRequestSent: () => {},
@@ -103,6 +87,7 @@ const setup = Effect.fnUntraced(function* (
     defer?: boolean;
     /** Adds a related initiative sharing the helper and a member thread no shell holds. */
     wider?: boolean;
+    catalogue?: boolean;
     /** Marks Other goal confirmed by the helper thread after its last activity. */
     confirmed?: boolean;
     /** Links one ticket to the initiative and one to First goal. */
@@ -319,6 +304,40 @@ const setup = Effect.fnUntraced(function* (
       groupId: relatedId,
     });
   }
+  if (options.catalogue) {
+    const otherInitiative = GroupId.make(randomUUID());
+    const finishedInitiative = GroupId.make(randomUUID());
+    initial.groups.push(
+      { ...group(otherInitiative, "Write release notes"), kind: "initiative", parentId: null },
+      {
+        ...group(finishedInitiative, "Plan the release"),
+        kind: "initiative",
+        parentId: null,
+        status: "done",
+      },
+      {
+        ...group(GroupId.make(randomUUID()), "Review the draft"),
+        parentId: otherInitiative,
+        updatedAt: "2020-01-03T00:00:00.000Z",
+      },
+      {
+        ...group(GroupId.make(randomUUID()), "Choose a date"),
+        parentId: finishedInitiative,
+        status: "done",
+        updatedAt: "2020-01-02T00:00:00.000Z",
+      },
+      {
+        ...group(GroupId.make(randomUUID()), "Book a room"),
+        parentId: finishedInitiative,
+        status: "dropped",
+      },
+    );
+    initial.memberships.push({
+      ...initial.memberships.at(-1)!,
+      id: GroupMembershipId.make(randomUUID()),
+      groupId: otherInitiative,
+    });
+  }
   if (options.secondLead) {
     const secondId = GroupId.make(randomUUID());
     initial.groups.push(
@@ -366,6 +385,7 @@ const setup = Effect.fnUntraced(function* (
       tracker: "bitwing",
       target: "ticket",
       key,
+      url: `https://tracker.example/${key}`,
       createdAt: timestamp,
       updatedAt: timestamp,
     });
@@ -497,7 +517,12 @@ const setup = Effect.fnUntraced(function* (
                 actor: beforeSequence
                   ? { kind: "system" }
                   : { kind: "thread", environmentId: ENVIRONMENT_ID, threadId: helper.id },
-                changes: [{ entity: "group", before: null, after: initial.groups[1]! }],
+                changes: [
+                  { entity: "group", before: null, after: initial.groups[1]! },
+                  ...(options.catalogue
+                    ? [{ entity: "group" as const, before: null, after: initial.groups[2]! }]
+                    : []),
+                ],
               },
             ],
             nextBeforeSequence: beforeSequence ? null : 2,
@@ -598,7 +623,7 @@ it.effect("explains missing read access without opening the projection stream", 
 
 /** The Goals button in the row above the composer, which opens the goals area. */
 function goalsButton() {
-  return page.getByRole("button", { name: "Goals", exact: true });
+  return page.getByRole("button", { name: /^Goals: / });
 }
 
 function goalLine(name: string) {
@@ -732,6 +757,9 @@ it.effect("lists each led initiative's goals one line each and opens a goal's no
       const related = strip.getByRole("region", { name: "Related work" });
       await expect.element(navigation.getByRole("button", { name: /^First goal/ })).toBeVisible();
       await expect.element(navigation.getByRole("button", { name: /^Other goal/ })).toBeVisible();
+      const relatedDisclosure = related.getByRole("button", { name: "Related work", exact: true });
+      await expect.element(relatedDisclosure).toHaveAttribute("aria-expanded", "false");
+      await relatedDisclosure.click();
       await expect.element(related.getByRole("button", { name: /^Third goal/ })).toBeVisible();
       const first = goalLine("First goal").element().parentElement!;
       expect(first.getBoundingClientRect().height).toBeLessThanOrEqual(32);
@@ -903,7 +931,7 @@ it.effect("opens initiatives beside the mounted timeline and keeps the thread on
       await goalsButton().click();
       const timeline = document.querySelector("[data-timeline-root]");
       expect(timeline).not.toBeNull();
-      await goals.getByRole("button", { name: "Improve navigation", exact: true }).click();
+      await goals.getByRole("button", { name: "Open details for Improve navigation" }).click();
 
       const tool = page.getByRole("region", { name: "Initiative", exact: true });
       await expect.element(tool.getByRole("heading", { name: "Improve navigation" })).toBeVisible();
@@ -911,22 +939,24 @@ it.effect("opens initiatives beside the mounted timeline and keeps the thread on
       expect(app.appRouter.state.location.pathname).toBe(threadUrl);
 
       await tool.getByRole("button", { name: "Back to all initiatives (2)" }).click();
-      const linked = tool.getByRole("button", { name: "This thread (1)" });
-      await linked.click();
-      await expect.element(linked).toHaveAttribute("aria-pressed", "true");
+      const scope = tool.getByRole("combobox", { name: "Initiative scope" });
+      await scope.click();
+      await page.getByRole("option", { name: "This thread (1)" }).click();
+      await expect.element(scope).toHaveTextContent("This thread (1)");
       await expect
-        .element(tool.getByRole("button", { name: /Improve navigation.*Lead/ }))
+        .element(tool.getByRole("button", { name: "Improve navigation", exact: true }))
         .toBeVisible();
       await expect
-        .element(tool.getByRole("button", { name: /Related work/ }))
+        .element(tool.getByRole("button", { name: "Related work", exact: true }))
         .not.toBeInTheDocument();
-      await tool.getByRole("button", { name: "All initiatives (2)", exact: true }).click();
-      const search = tool.getByRole("searchbox", { name: "Search initiatives" });
+      await scope.click();
+      await page.getByRole("option", { name: "All initiatives (2)" }).click();
+      const search = tool.getByRole("searchbox", { name: "Search initiatives and goals" });
       await search.fill("related");
       await expect
         .element(tool.getByRole("button", { name: /Improve navigation/ }))
         .not.toBeInTheDocument();
-      await tool.getByRole("button", { name: /Related work/ }).click();
+      await tool.getByRole("button", { name: "Open details for Related work" }).click();
       await expect.element(tool.getByRole("heading", { name: "Related work" })).toBeVisible();
       await expect
         .element(tool.getByRole("button", { name: "Back to all initiatives (2)" }))
@@ -936,7 +966,7 @@ it.effect("opens initiatives beside the mounted timeline and keeps the thread on
         .element(
           tool
             .getByRole("list", { name: "Initiatives" })
-            .getByRole("button", { name: /Related work/ }),
+            .getByRole("button", { name: "Related work", exact: true }),
         )
         .toHaveAttribute("aria-current", "true");
       await expect.element(tool.getByRole("heading", { name: "Related work" })).toBeVisible();
@@ -960,8 +990,101 @@ it.effect("opens the initiative catalogue with an empty projection", () =>
         }),
       );
       const tool = page.getByRole("region", { name: "Initiative", exact: true });
-      await expect.element(tool.getByRole("button", { name: "All initiatives (0)" })).toBeVisible();
+      await expect
+        .element(tool.getByRole("combobox", { name: "Initiative scope" }))
+        .toHaveTextContent("All initiatives (0)");
       await expect.element(tool.getByText("No initiatives yet.")).toBeVisible();
+      await expect
+        .element(tool.getByRole("button", { name: "New thread", exact: true }))
+        .not.toBeInTheDocument();
+    });
+  }),
+);
+
+it.effect("browses finished initiatives and attributes live sessions only to assigned goals", () =>
+  Effect.gen(function* () {
+    using fixture = yield* setup({
+      catalogue: true,
+      tickets: true,
+      assigned: [{ goal: "first", status: "running" }],
+    });
+    yield* Effect.promise(async () => {
+      await using _app = await openApp(`/${ENVIRONMENT_ID}/${fixture.lead.id}`);
+      await goalsButton().click();
+      const goals = page.getByRole("region", { name: "Initiative goals" });
+      const finished = goals.getByRole("region", { name: "Plan the release" });
+      await expect
+        .element(finished.getByText("1 done · 1 dropped", { exact: false }))
+        .toBeVisible();
+      await expect
+        .element(
+          goals
+            .getByRole("region", { name: "Improve navigation" })
+            .getByText("1 working", { exact: true }),
+        )
+        .toBeVisible();
+      await expect
+        .element(goals.getByRole("region", { name: "Write release notes" }).getByText(/working/))
+        .not.toBeInTheDocument();
+      const status = goals.getByRole("combobox", { name: "Filter by status" });
+      await status.click();
+      await page.getByRole("option", { name: "Working", exact: true }).click();
+      await expect.element(finished).not.toBeInTheDocument();
+      await status.click();
+      await page.getByRole("option", { name: "All statuses", exact: true }).click();
+      await goals.getByRole("button", { name: "Recent goals", exact: true }).click();
+      const recent = goals.getByRole("list", { name: "Recent goals" });
+      await expect.element(recent.getByText(/^Write release notes · /)).toBeVisible();
+      await expect.element(recent.getByText(/^Plan the release · /).first()).toBeVisible();
+      const names = [...recent.element().querySelectorAll("button[aria-expanded]")].map(
+        (button) => button.getAttribute("aria-label")?.split(",")[0],
+      );
+      expect(names.slice(0, 2)).toEqual(["Review the draft", "Choose a date"]);
+      await recent.getByRole("button", { name: /^First goal/ }).click();
+      await expect
+        .element(recent.getByRole("link", { name: "BW-2" }))
+        .toHaveAttribute("href", "https://tracker.example/BW-2");
+      await recent.getByRole("button", { name: "Goal history", exact: true }).click();
+      await expect
+        .element(
+          recent.getByRole("region", { name: "Goal history" }).getByText(/Goal added · First goal/),
+        )
+        .toBeVisible();
+      await goals.getByRole("button", { name: "Open in panel" }).click();
+      const tool = page.getByRole("region", { name: "Initiative", exact: true });
+      await tool.getByRole("button", { name: "Back to all initiatives (3)" }).click();
+      const navigation = tool.getByRole("region", { name: "Improve navigation" });
+      const disclosure = navigation.getByRole("button", {
+        name: "Improve navigation",
+        exact: true,
+      });
+      await expect.element(disclosure).toHaveAttribute("aria-expanded", "false");
+      await disclosure.click();
+      await navigation.getByRole("button", { name: /^First goal/ }).click();
+      await expect
+        .element(navigation.getByText("The first draft is ready.", { exact: true }))
+        .toBeVisible();
+      await expect
+        .element(navigation.getByRole("link", { name: "BW-2" }))
+        .toHaveAttribute("href", "https://tracker.example/BW-2");
+      await navigation.getByRole("button", { name: "Goal history", exact: true }).click();
+      const goalHistory = navigation.getByRole("region", { name: "Goal history" });
+      await expect
+        .element(goalHistory.getByText("Goal added · First goal", { exact: false }))
+        .toBeVisible();
+      await expect.element(goalHistory.getByText(/Other goal/)).not.toBeInTheDocument();
+
+      const workFinished = tool.getByRole("region", { name: "Plan the release" });
+      await workFinished.getByRole("button", { name: "Plan the release", exact: true }).click();
+      await workFinished.getByRole("button", { name: /^Choose a date/ }).click();
+      await expect
+        .element(workFinished.getByRole("button", { name: "Completion report" }))
+        .toBeVisible();
+      await workFinished.getByRole("button", { name: "Open details for Plan the release" }).click();
+      await expect.element(tool.getByRole("heading", { name: "Plan the release" })).toBeVisible();
+      await expect
+        .element(tool.getByRole("button", { name: "New thread", exact: true }))
+        .not.toBeInTheDocument();
     });
   }),
 );
@@ -1281,27 +1404,6 @@ it.effect("shows threads, the lead, questions waiting on you and related initiat
   }),
 );
 
-it.effect("starts New thread from the initiative tool in the initiative", () =>
-  Effect.gen(function* () {
-    using fixture = yield* setup();
-    yield* Effect.promise(async () => {
-      await using _app = await openApp(fixture.pageUrl);
-      const tool = page.getByRole("region", { name: "Initiative", exact: true });
-      await expect
-        .element(tool.getByRole("heading", { name: "Improve navigation", level: 2 }))
-        .toBeVisible();
-      await page
-        .elementLocator(tool.element().querySelector("header")!)
-        .getByRole("button", { name: "New thread", exact: true })
-        .click();
-      expect(newThread).toHaveBeenLastCalledWith(
-        { environmentId: ENVIRONMENT_ID, projectId: PROJECT_ID },
-        { groupSource: { groupId: fixture.initiativeId } },
-      );
-    });
-  }),
-);
-
 it.effect("keeps confirmation behind Details and confirms a stale goal from there", () =>
   Effect.gen(function* () {
     using fixture = yield* setup({ confirmed: true });
@@ -1505,7 +1607,7 @@ it.effect("switches the area above the composer between goals and this thread's 
       const goals = page.getByRole("region", { name: "Initiative goals" });
       const questions = page.getByRole("button", { name: "Questions: 1 question" });
       await expect.element(questions).toBeVisible();
-      expect(goalsButton().element().closest('[data-composer-row-item="goals"]')).not.toBeNull();
+      expect(goalsButton().element().closest("[data-composer-local-controls]")).not.toBeNull();
       expect(questions.element().closest("[data-composer-local-controls]")).not.toBeNull();
 
       await goalsButton().click();
@@ -1870,9 +1972,11 @@ it.effect(
         await expect.element(strip.getByText("1 session working", { exact: true })).toBeVisible();
         await expect.element(strip.getByText("2 open goals", { exact: true })).toBeVisible();
         const names = () =>
-          [...strip.element().querySelectorAll("button[aria-label][aria-expanded]")].map(
-            (line) => line.getAttribute("aria-label")!.split(",")[0],
-          );
+          [
+            ...strip
+              .element()
+              .querySelectorAll("ul ul li > div > button[aria-label][aria-expanded]"),
+          ].map((line) => line.getAttribute("aria-label")!.split(",")[0]);
         // Other goal is second by recorded order, but its helper runs now.
         expect(names()).toEqual(["Other goal", "First goal"]);
         await expect

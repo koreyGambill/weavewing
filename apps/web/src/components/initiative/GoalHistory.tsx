@@ -11,10 +11,12 @@ import { groupHistory, useGroupProjection } from "./state";
 export function GoalHistory({
   environmentId,
   initiativeId,
+  goalId,
   threads,
 }: {
   environmentId: EnvironmentId;
   initiativeId: GroupId;
+  goalId?: GroupId;
   threads: ReadonlyArray<{ environmentId: EnvironmentId; id: string; title: string }>;
 }) {
   const [cursors, setCursors] = useState<readonly number[]>([]);
@@ -34,6 +36,15 @@ export function GoalHistory({
       .map((thread) => [thread.id, thread.title]),
   );
   const next = query.data?.nextBeforeSequence;
+  const entries = query.data?.entries.flatMap((entry) => {
+    if (goalId === undefined) return [entry];
+    const changes = entry.changes.filter((change) =>
+      change.entity === "group"
+        ? (change.after ?? change.before)?.id === goalId
+        : (change.after ?? change.before)?.groupId === goalId,
+    );
+    return changes.length > 0 ? [{ ...entry, changes }] : [];
+  });
   if (!canRead)
     return <p className="p-3 text-xs text-muted-foreground">History requires read access.</p>;
   return (
@@ -52,9 +63,11 @@ export function GoalHistory({
         </div>
       )}
       {query.data === null && !query.error && <p role="status">Loading history…</p>}
-      {query.data?.entries.length === 0 && <p>No history yet.</p>}
+      {entries?.length === 0 && (
+        <p>{goalId === undefined ? "No history yet." : "No changes for this goal on this page."}</p>
+      )}
       <ol className="divide-y divide-border">
-        {query.data?.entries.map((entry) => {
+        {entries?.map((entry) => {
           const date = new Date(entry.occurredAt);
           const actor =
             entry.actor.kind === "user"

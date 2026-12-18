@@ -1,0 +1,461 @@
+import { ChevronDownIcon, HistoryIcon, PanelRightOpenIcon, PlusIcon } from "lucide-react";
+import type { EnvironmentId, GroupId } from "@weave/contracts";
+import { prioritizeGoalRows } from "@weave/client-runtime/goal-runtime";
+import {
+  goalFinished,
+  goalLinkedThreads,
+  goalStatusLabel,
+  visibleGoalRows,
+} from "@weave/client-runtime/goals";
+import type { GoalRequestScope } from "@weave/client-runtime/goal-requests";
+import type { EnvironmentThreadShell } from "@weave/client-runtime/state/models";
+import { useId, useState, type ReactNode, type Ref } from "react";
+import { cn } from "../../lib/utils";
+import { RelativeTime } from "../RelativeTime";
+import { GoalFlagList } from "../flags/GoalFlagList";
+import { SideToolEmpty } from "../SideToolFrame";
+import { Button } from "../ui/button";
+import { Input } from "../ui/input";
+import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
+import { Toggle } from "../ui/toggle";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { GoalHistory } from "./GoalHistory";
+import { GoalEditor, GoalRow } from "./GoalRows";
+import {
+  filterInitiatives,
+  initiativeKey,
+  recentInitiativeGoals,
+  type InitiativeFilter,
+  type InitiativeSection,
+} from "./initiativeBrowser.logic";
+import { useCanEditGoals, useLinkedThreadFamilies } from "./state";
+
+const filters = [
+  { value: "all", label: "All statuses" },
+  { value: "working", label: "Working" },
+  { value: "finished", label: "Finished" },
+] as const;
+
+export function InitiativeBrowser({
+  sections,
+  threads,
+  scope,
+  scoped,
+  selectedKey,
+  initialKey,
+  focusedGoal,
+  onSelect,
+  searchRef,
+  empty,
+}: {
+  sections: readonly InitiativeSection[];
+  threads: readonly EnvironmentThreadShell[];
+  scope: GoalRequestScope;
+  scoped: boolean;
+  selectedKey?: string | undefined;
+  initialKey?: string | undefined;
+  focusedGoal?: string | undefined;
+  onSelect: (environmentId: EnvironmentId, groupId: GroupId) => void;
+  searchRef?: Ref<HTMLInputElement>;
+  empty: ReactNode;
+}) {
+  const [mode, setMode] = useState<"grouped" | "recent">("grouped");
+  const [onlyThread, setOnlyThread] = useState(false);
+  const [filter, setFilter] = useState<InitiativeFilter>("all");
+  const [search, setSearch] = useState("");
+  const [disclosures, setDisclosures] = useState(new Map<string, boolean>());
+  const [recentGoal, setRecentGoal] = useState<string>();
+  const query = search.trim().toLowerCase();
+  const matches = filterInitiatives(sections, scoped && onlyThread, filter, query);
+  const defaultExpanded = query !== "" || filter !== "all";
+  const grouped = matches.map(({ section, rows }) => ({
+    section,
+    rows,
+    expanded: disclosures.get(section.key) ?? (defaultExpanded || section.key === initialKey),
+    loadThreads: disclosures.get(section.key) ?? section.key === initialKey,
+  }));
+  const recent = mode === "recent" ? recentInitiativeGoals(matches) : [];
+  const revealed = recent.find(
+    ({ section, row }) => initiativeKey(section.environmentId, row.goal) === recentGoal,
+  );
+  useLinkedThreadFamilies(
+    mode === "grouped"
+      ? grouped.flatMap(({ section, loadThreads }) =>
+          loadThreads ? goalLinkedThreads(section.projection, section.initiative) : [],
+        )
+      : (revealed?.row.assignments.map(({ link }) => link.thread) ?? []),
+    threads,
+    scope.live,
+  );
+  const scopes = [
+    { value: "all", label: `All initiatives (${sections.length})` },
+    {
+      value: "thread",
+      label: `This thread (${sections.filter(({ relation }) => relation !== null).length})`,
+    },
+  ] as const;
+
+  return (
+    <>
+      <div className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b px-2 py-1.5">
+        <div role="group" aria-label="Goal view" className="flex flex-wrap items-center gap-0.5">
+          <Toggle
+            size="segmented"
+            variant="segmented"
+            pressed={mode === "grouped"}
+            onPressedChange={() => setMode("grouped")}
+          >
+            By initiative
+          </Toggle>
+          <Toggle
+            size="segmented"
+            variant="segmented"
+            pressed={mode === "recent"}
+            onPressedChange={() => setMode("recent")}
+          >
+            Recent goals
+          </Toggle>
+        </div>
+        {scoped && (
+          <Select
+            items={scopes}
+            value={onlyThread ? "thread" : "all"}
+            onValueChange={(value) => setOnlyThread(value === "thread")}
+          >
+            <SelectTrigger size="xs" variant="ghost" aria-label="Initiative scope">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectPopup>
+              {scopes.map(({ value, label }) => (
+                <SelectItem key={value} value={value}>
+                  {label}
+                </SelectItem>
+              ))}
+            </SelectPopup>
+          </Select>
+        )}
+        <Select
+          items={filters}
+          value={filter}
+          onValueChange={(value) => {
+            if (value === null) return;
+            setFilter(value);
+            setDisclosures(new Map());
+          }}
+        >
+          <SelectTrigger size="xs" variant="ghost" aria-label="Filter by status">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectPopup>
+            {filters.map(({ value, label }) => (
+              <SelectItem key={value} value={value}>
+                {label}
+              </SelectItem>
+            ))}
+          </SelectPopup>
+        </Select>
+        <div className="min-w-28 max-w-56 flex-1">
+          <Input
+            ref={searchRef}
+            type="search"
+            size="compact"
+            aria-label="Search initiatives and goals"
+            placeholder="Search initiatives and goals"
+            maxLength={512}
+            value={search}
+            onChange={(event) => {
+              setSearch(event.currentTarget.value);
+              setDisclosures(new Map());
+            }}
+          />
+        </div>
+      </div>
+      <div className="@container/browser min-h-0 flex-1 overflow-y-auto pb-2">
+        {sections.length === 0 ? (
+          <SideToolEmpty>{empty}</SideToolEmpty>
+        ) : mode === "recent" ? (
+          recent.length === 0 ? (
+            <SideToolEmpty>No matching goals.</SideToolEmpty>
+          ) : (
+            <ul aria-label="Recent goals" className="divide-y divide-border">
+              {recent.map(({ section, row }) => {
+                const key = initiativeKey(section.environmentId, row.goal);
+                return (
+                  <GoalRow
+                    key={key}
+                    row={row}
+                    initiative={section.initiative}
+                    environmentId={section.environmentId}
+                    threads={threads}
+                    line={{
+                      expanded: recentGoal === key,
+                      onToggle: () => setRecentGoal(recentGoal === key ? undefined : key),
+                      attribution: (
+                        <>
+                          {section.initiative.name}
+                          {section.environmentLabel && <> · {section.environmentLabel}</>}
+                          {" · "}
+                          <RelativeTime timestamp={row.goal.updatedAt} />
+                        </>
+                      ),
+                    }}
+                  />
+                );
+              })}
+            </ul>
+          )
+        ) : grouped.length === 0 ? (
+          <SideToolEmpty>
+            {onlyThread && !query && filter === "all"
+              ? "This thread has no linked initiatives."
+              : "No matching initiatives."}
+          </SideToolEmpty>
+        ) : (
+          <ul aria-label="Initiatives" className="divide-y divide-border">
+            {grouped.map(({ section, rows, expanded, loadThreads }) => (
+              <li key={section.key}>
+                <section aria-label={section.initiative.name}>
+                  <InitiativeSummary
+                    section={section}
+                    expanded={expanded}
+                    selected={section.key === selectedKey}
+                    onToggle={() =>
+                      setDisclosures(new Map(disclosures).set(section.key, !expanded))
+                    }
+                    onSelect={() => onSelect(section.environmentId, section.initiative.id)}
+                  />
+                  {expanded && (
+                    <GroupedGoals
+                      section={section}
+                      rows={rows}
+                      threads={threads}
+                      focusedGoal={section.key === initialKey ? focusedGoal : undefined}
+                      showMatches={defaultExpanded}
+                      live={scope.live}
+                      loadThreads={!loadThreads}
+                    />
+                  )}
+                </section>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+    </>
+  );
+}
+
+function InitiativeSummary({
+  section,
+  expanded,
+  selected,
+  onToggle,
+  onSelect,
+}: {
+  section: InitiativeSection;
+  expanded: boolean;
+  selected: boolean;
+  onToggle: () => void;
+  onSelect: () => void;
+}) {
+  const { initiative, rows, counts, done, dropped, relation, working, activity, environmentLabel } =
+    section;
+  const description = useId();
+  return (
+    <div className="flex items-start gap-1 px-2 py-1">
+      <button
+        type="button"
+        aria-label={initiative.name}
+        aria-describedby={description}
+        aria-expanded={expanded}
+        aria-current={selected || undefined}
+        className="flex min-w-0 flex-1 items-start gap-1.5 rounded-md px-1.5 py-1 text-start hover:bg-accent/60 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring aria-[current=true]:bg-accent"
+        onClick={onToggle}
+      >
+        <ChevronDownIcon
+          aria-hidden
+          className={cn("mt-0.5 size-3.5 shrink-0", !expanded && "-rotate-90")}
+        />
+        <span className="min-w-0 flex-1">
+          <span className="block wrap-anywhere text-xs font-medium">{initiative.name}</span>
+          <span
+            id={description}
+            className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-2xs text-muted-foreground"
+          >
+            {rows.length > 0 && (
+              <span aria-hidden className="flex h-1 w-10 overflow-hidden rounded-full bg-muted">
+                <span className="bg-success" style={{ width: `${(100 * done) / rows.length}%` }} />
+                <span
+                  className="bg-muted-foreground"
+                  style={{ width: `${(100 * dropped) / rows.length}%` }}
+                />
+              </span>
+            )}
+            <span>
+              {counts.open} open · {done} done{dropped > 0 && ` · ${dropped} dropped`}
+            </span>
+            <span className="capitalize">{goalStatusLabel(initiative.status) ?? "Active"}</span>
+            {relation && <span>{relation}</span>}
+            {environmentLabel && <span className="wrap-anywhere">{environmentLabel}</span>}
+            {working > 0 && (
+              <span className="font-medium text-info-foreground">{working} working</span>
+            )}
+            {activity && <span>{activity}</span>}
+          </span>
+        </span>
+      </button>
+      <Tooltip>
+        <TooltipTrigger
+          render={
+            <Button
+              size="icon-xs"
+              variant="ghost-muted"
+              aria-label={`Open details for ${initiative.name}`}
+              onClick={onSelect}
+            />
+          }
+        >
+          <PanelRightOpenIcon />
+        </TooltipTrigger>
+        <TooltipPopup>Open initiative details</TooltipPopup>
+      </Tooltip>
+    </div>
+  );
+}
+
+function GroupedGoals({
+  section,
+  rows,
+  threads,
+  focusedGoal,
+  showMatches,
+  live,
+  loadThreads,
+}: {
+  section: InitiativeSection;
+  rows: InitiativeSection["rows"];
+  threads: readonly EnvironmentThreadShell[];
+  focusedGoal: string | undefined;
+  showMatches: boolean;
+  live: ReadonlySet<EnvironmentId>;
+  loadThreads: boolean;
+}) {
+  const { initiative, environmentId } = section;
+  const [expanded, setExpanded] = useState(focusedGoal);
+  const finished = rows.filter(({ goal }) => goalFinished(goal.status));
+  const [showFinished, setShowFinished] = useState(
+    section.counts.open === 0 || finished.some(({ goal }) => goal.id === focusedGoal),
+  );
+  const visible = visibleGoalRows(rows, showMatches || showFinished);
+  const context = new Set(visible.filter((item) => item.context).map((item) => item.row));
+  const prioritized = prioritizeGoalRows(visible.map(({ row }) => row));
+  const [history, setHistory] = useState(false);
+  const [adding, setAdding] = useState(false);
+  const canEdit = useCanEditGoals(environmentId);
+  const revealed =
+    loadThreads && !history ? prioritized.find(({ goal }) => goal.id === expanded) : undefined;
+  useLinkedThreadFamilies(
+    revealed?.assignments.map(({ link }) => link.thread) ?? [],
+    threads,
+    live,
+  );
+
+  return (
+    <div className="@container mb-1.5 @min-[28rem]/browser:ms-3 @min-[28rem]/browser:border-s @min-[28rem]/browser:ps-1">
+      {history ? (
+        <GoalHistory environmentId={environmentId} initiativeId={initiative.id} threads={threads} />
+      ) : (
+        <>
+          <ul className="m-0 p-0">
+            {prioritized.map((row) => (
+              <GoalRow
+                key={row.goal.id}
+                {...{ row, initiative, environmentId, threads }}
+                context={context.has(row)}
+                line={{
+                  expanded: expanded === row.goal.id,
+                  onToggle: () => setExpanded(expanded === row.goal.id ? undefined : row.goal.id),
+                }}
+              />
+            ))}
+          </ul>
+          {rows.length === 0 && (
+            <p className="px-2 py-1 text-xs text-muted-foreground">No goals to show.</p>
+          )}
+          <div className="px-2.5 empty:hidden">
+            <GoalFlagList
+              environmentId={environmentId}
+              groupId={initiative.id}
+              goalThreadIds={[
+                ...(initiative.leadThread?.environmentId === environmentId
+                  ? [initiative.leadThread.threadId]
+                  : []),
+                ...section.rows.flatMap((row) =>
+                  row.assignments
+                    .filter(({ link }) => link.thread.environmentId === environmentId)
+                    .map(({ link }) => link.thread.threadId),
+                ),
+              ]}
+            />
+          </div>
+        </>
+      )}
+      <div className="flex flex-wrap items-center gap-1 px-1 pt-1">
+        {!history && !showMatches && finished.length > 0 && (
+          <Toggle
+            size="segmented"
+            variant="segmented"
+            pressed={showFinished}
+            onPressedChange={setShowFinished}
+          >
+            {finished.length} {finished.length === 1 ? "finished goal" : "finished goals"}
+          </Toggle>
+        )}
+        <span className="flex-1" />
+        {canEdit && (
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <Button
+                  size="icon-xs"
+                  variant="ghost-muted"
+                  aria-label={`Add goal to ${initiative.name}`}
+                  onClick={() => setAdding(true)}
+                />
+              }
+            >
+              <PlusIcon />
+            </TooltipTrigger>
+            <TooltipPopup>Add goal</TooltipPopup>
+          </Tooltip>
+        )}
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <Button
+                size="icon-xs"
+                variant="ghost-toggle"
+                aria-pressed={history}
+                aria-label={`History of ${initiative.name}`}
+                onClick={() => setHistory(!history)}
+              />
+            }
+          >
+            <HistoryIcon />
+          </TooltipTrigger>
+          <TooltipPopup>Initiative history</TooltipPopup>
+        </Tooltip>
+      </div>
+      {adding && (
+        <GoalEditor
+          environmentId={environmentId}
+          initiative={initiative}
+          onClose={() => {
+            setAdding(false);
+            setHistory(false);
+          }}
+        />
+      )}
+    </div>
+  );
+}

@@ -1,0 +1,120 @@
+import type { EnvironmentId, Group, GroupProjection, ScopedThreadRef } from "@weave/contracts";
+import { assignmentIsLive } from "@weave/client-runtime/goal-runtime";
+import type { GoalRequestScope } from "@weave/client-runtime/goal-requests";
+import {
+  goalFinished,
+  goalStripCounts,
+  initiativeGoals,
+  sameThread,
+  type InitiativeGoalRow,
+} from "@weave/client-runtime/goals";
+import type { EnvironmentThreadShell } from "@weave/client-runtime/state/models";
+
+export function initiativeKey(environmentId: EnvironmentId, group: Group) {
+  return JSON.stringify([environmentId, group.id]);
+}
+
+export function initiativeSections<T extends Parameters<typeof initiativeGoals>[3][number]>(
+  environmentId: EnvironmentId,
+  projection: GroupProjection,
+  threads: readonly T[],
+  scope: GoalRequestScope,
+  thread: ScopedThreadRef | null,
+  environmentLabel: string | undefined,
+) {
+  const linked = new Map(
+    projection.memberships
+      .filter((membership) => sameThread(thread, membership.thread))
+      .toSorted((a, b) => Number(a.relation === "member") - Number(b.relation === "member"))
+      .map(({ groupId, relation }) => [groupId, relation]),
+  );
+  return projection.groups
+    .filter((initiative) => initiative.kind === "initiative")
+    .toSorted((a, b) => a.order - b.order)
+    .map((initiative) => {
+      const rows = initiativeGoals(projection, environmentId, initiative, threads, scope);
+      const relations = [linked.get(initiative.id), ...rows.map(({ goal }) => linked.get(goal.id))];
+      const relation =
+        thread !== null && sameThread(initiative.leadThread, thread)
+          ? "Lead here"
+          : relations.includes("member")
+            ? "Linked"
+            : relations.includes("watches")
+              ? "Watching"
+              : null;
+      const counts = goalStripCounts(rows);
+      const done = rows.filter(({ goal }) => goal.status === "done").length;
+      const dropped = rows.length - counts.open - done;
+      const closed = goalFinished(initiative.status);
+      const members = rows
+        .filter(({ goal }) => !goalFinished(goal.status))
+        .flatMap(({ assignments }) => assignments.filter(({ relation }) => relation === "member"));
+      const activity = closed
+        ? null
+        : !scope.live.has(environmentId) ||
+            members.some(({ link }) => !scope.live.has(link.thread.environmentId))
+          ? "Activity offline"
+          : members.some(({ state }) => state === "unknown")
+            ? "Activity unconfirmed"
+            : counts.working > 0
+              ? null
+              : members.some(({ state }) => assignmentIsLive(state))
+                ? "Queued or waiting"
+                : members.length > 0
+                  ? "Idle"
+                  : "No sessions assigned";
+      return {
+        key: initiativeKey(environmentId, initiative),
+        initiative,
+        environmentId,
+        environmentLabel,
+        relation,
+        projection,
+        rows,
+        counts,
+        done,
+        dropped,
+        closed,
+        working: closed ? 0 : counts.working,
+        activity,
+      };
+    });
+}
+
+export type InitiativeSection = ReturnType<
+  typeof initiativeSections<EnvironmentThreadShell>
+>[number];
+export type InitiativeFilter = "all" | "working" | "finished";
+
+export function filterInitiatives(
+  sections: readonly InitiativeSection[],
+  onlyThread: boolean,
+  filter: InitiativeFilter,
+  query: string,
+) {
+  return sections.flatMap((section) => {
+    if (onlyThread && section.relation === null) return [];
+    if (filter === "working" && section.working === 0) return [];
+    const nameMatches = [section.initiative.name, section.environmentLabel].some((name) =>
+      name?.toLowerCase().includes(query),
+    );
+    const rows = section.rows.filter(({ goal, runtime }) => {
+      if (!nameMatches && !goal.name.toLowerCase().includes(query)) return false;
+      if (filter === "finished") return section.closed || goalFinished(goal.status);
+      if (filter === "working")
+        return !goalFinished(goal.status) && runtime.running + runtime.starting > 0;
+      return true;
+    });
+    if (rows.length === 0 && (!nameMatches || (filter === "finished" && !section.closed)))
+      return [];
+    return [{ section, rows }];
+  });
+}
+
+export function recentInitiativeGoals(
+  matches: readonly { section: InitiativeSection; rows: readonly InitiativeGoalRow[] }[],
+) {
+  return matches
+    .flatMap(({ section, rows }) => rows.map((row) => ({ section, row })))
+    .sort((a, b) => Date.parse(b.row.goal.updatedAt) - Date.parse(a.row.goal.updatedAt));
+}

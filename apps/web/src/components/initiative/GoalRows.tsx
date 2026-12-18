@@ -40,6 +40,7 @@ import { GoalRequestList, GoalRequestSummary } from "./GoalRequestList";
 import { goalRuntimeSentence } from "@weave/client-runtime/goal-runtime";
 import { GoalAssignments, LiveElapsed, ThreadLink } from "./GoalAssignments";
 import { GoalCompletion } from "./GoalCompletion";
+import { GoalHistory } from "./GoalHistory";
 import { Spinner } from "../ui/spinner";
 import { useGoalMutation } from "./state";
 import { GoalReasonDialog, GoalStatusReason } from "./GoalStatusReason";
@@ -313,7 +314,7 @@ export function GoalRow({
   /** Recorded orders of the neighbours, offered only where rows show in recorded order. */
   move?: { previousOrder: number | undefined; nextOrder: number | undefined };
   /** Renders one line that opens the goal's details in place. */
-  line?: { expanded: boolean; onToggle: () => void };
+  line?: { expanded: boolean; onToggle: () => void; attribution?: ReactNode };
   /** A finished goal shown dimmed only because an open subgoal sits beneath it. */
   context?: boolean;
 }) {
@@ -327,6 +328,7 @@ export function GoalRow({
   const [linking, setLinking] = useState(false);
   const [reasonFor, setReasonFor] = useState<ReasonStatus | null>(null);
   const [showDetails, setShowDetails] = useState(false);
+  const [showHistory, setShowHistory] = useState(false);
   const { copyToClipboard } = useCopyToClipboard({
     target: "goal name",
     onCopy: () => toastManager.add({ type: "success", title: "Copied goal name" }),
@@ -774,6 +776,11 @@ export function GoalRow({
                   <TooltipPopup>{`${current.live ? "Started" : "At"} ${new Date(current.at).toLocaleString()}`}</TooltipPopup>
                 </Tooltip>
               )}
+              {line.attribution && (
+                <span className="basis-full wrap-anywhere text-2xs text-muted-foreground">
+                  {line.attribution}
+                </span>
+              )}
             </span>
           </span>
           <Button
@@ -803,6 +810,24 @@ export function GoalRow({
             {requestList}
             {disclosure}
             {completion}
+            <Button
+              size="xs"
+              variant="ghost"
+              aria-expanded={showHistory}
+              onClick={() => setShowHistory(!showHistory)}
+            >
+              Goal history
+            </Button>
+            {showHistory && (
+              <section aria-label="Goal history">
+                <GoalHistory
+                  environmentId={environmentId}
+                  initiativeId={initiative.id}
+                  goalId={groupId}
+                  threads={threads}
+                />
+              </section>
+            )}
             {assignments}
             {details}
           </div>
