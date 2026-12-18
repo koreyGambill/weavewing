@@ -20,7 +20,11 @@ import { sourceControlClients } from "@weave/client-runtime/source-control-clien
 import { resolveNewThreadModelSelection } from "@weave/shared/usageLimits";
 import { queuedRunEditBlockedReason } from "@weave/client-runtime/queued-run-edit";
 import { ComposerChangesControl } from "./chat/ComposerChangesControl";
-import { ScrollToEndButton, WorkspaceFileDropOverlay } from "./chat/TimelineOverlays";
+import {
+  ScrollToEndButton,
+  TimelineNavigationControls,
+  WorkspaceFileDropOverlay,
+} from "./chat/TimelineOverlays";
 import { usePasteToFocusComposer } from "./chat/usePasteToFocusComposer";
 import { useFocusComposerOnThreadOpen } from "./chat/useFocusComposerOnThreadOpen";
 import { configuredHostedAppUrl } from "../hostedPairing";
@@ -401,7 +405,6 @@ import { useThreadLinkedPullRequest } from "./pullRequest/useThreadLinkedPullReq
 import { useProactivePanels } from "../hooks/useProactivePanels";
 import { useIncrementalTimelineEntries } from "../hooks/useIncrementalTimelineEntries";
 import { useRightPanelSurfaceClose } from "../hooks/useRightPanelSurfaceClose";
-import { useCommentUpdatedBanner } from "./chat/comments/useCommentUpdatedBanner";
 import { ComposerBannerStack, type ComposerBannerStackItem } from "./chat/ComposerBannerStack";
 import { useExpiredLinkBanner } from "./chat/ExpiredLinkBanner";
 import {
@@ -461,6 +464,8 @@ import { ThreadNow } from "./chat/ThreadNow";
 import type { ThreadStructure } from "@weave/client-runtime/state/shell";
 import { useDelayedStatus } from "../hooks/useDelayedStatus";
 import { useTimelineFollow } from "./chat/useTimelineFollow";
+import type { TimelineViewport } from "./chat/timelineViewport";
+import { useTimelinePromptNavigation } from "./chat/useTimelinePromptNavigation";
 import {
   type EnvironmentUnavailableState,
   useSystemComposerBanners,
@@ -2349,6 +2354,29 @@ export default function ChatView(props: ChatViewProps) {
     setTimelineAnchor,
   });
 
+  const showComposerTimelineNavigation =
+    composerMounted && isServerThread && activeThreadRef !== null && !inlineSideChat;
+  const promptNavigation = useTimelinePromptNavigation({
+    listRef: legendListRef,
+    threadKey: displayedTimelineKey,
+    userTurns,
+    composerInset: composerTimelineInset,
+    enabled: showComposerTimelineNavigation,
+    revealUserTurn,
+  });
+  const attachTimelineViewportStable = useStableCallback((viewport: TimelineViewport) => {
+    const detachFollow = attachTimelineViewport(viewport);
+    const detachNavigation = promptNavigation.attach(viewport);
+    return () => {
+      detachNavigation();
+      detachFollow();
+    };
+  });
+  const scrollToEndFromComposer = useStableCallback(() => {
+    promptNavigation.reset();
+    scrollToEnd(true);
+  });
+
   useFocusComposerOnThreadOpen(
     activeThreadRef,
     workspaceLayoutElement,
@@ -2801,7 +2829,6 @@ export default function ChatView(props: ChatViewProps) {
     activeThread !== undefined &&
     isListedThreadLineage(activeThread.lineage) &&
     delegatedFrom === null;
-  const commentUpdatedBanner = useCommentUpdatedBanner(commentsEnabled ? activeThreadRef : null);
   const composerBannerItems = (() => {
     const fallbackSelection = draftFallback?.selection;
     const defaultSelection =
@@ -2886,7 +2913,6 @@ export default function ChatView(props: ChatViewProps) {
         ...freshSessionItems,
         ...pendingRuntimeModeItems,
         ...systemComposerBannerItems,
-        ...(commentUpdatedBanner === null ? [] : [commentUpdatedBanner]),
       ];
     }
     return [
@@ -2900,7 +2926,6 @@ export default function ChatView(props: ChatViewProps) {
       ...freshSessionItems,
       ...pendingRuntimeModeItems,
       ...systemComposerBannerItems,
-      ...(commentUpdatedBanner === null ? [] : [commentUpdatedBanner]),
       branchMismatchBannerItem({
         mismatchKey: activeBranchMismatchKey,
         mismatch: localCheckoutBranchMismatch,
@@ -4164,7 +4189,7 @@ export default function ChatView(props: ChatViewProps) {
                 contentInsetEndAdjustment={composerTimelineInset}
                 liveFollowEnabled={timelineLiveFollowEnabled}
                 onIsAtEndChange={onIsAtEndChangeStable}
-                onViewportAttach={attachTimelineViewport}
+                onViewportAttach={attachTimelineViewportStable}
                 onFooterGrow={onTimelineFooterGrowStable}
                 hideEmptyPlaceholder={isDraftHeroState || threadDetailLoading}
                 emptyPlaceholderInset={composerReservedHeight}
@@ -4177,13 +4202,16 @@ export default function ChatView(props: ChatViewProps) {
               />
             </WorkspaceMutationIdContext>
 
-            {!inlineSideChat && showScrollToBottom && !isThreadFindActive && (
-              <ScrollToEndButton
-                bottom={scrollToEndClearance + 4}
-                summary={scrollToEndSummary}
-                onScrollToEnd={() => scrollToEnd(true)}
-              />
-            )}
+            {!inlineSideChat &&
+              !showComposerTimelineNavigation &&
+              showScrollToBottom &&
+              !isThreadFindActive && (
+                <ScrollToEndButton
+                  bottom={scrollToEndClearance + 4}
+                  summary={scrollToEndSummary}
+                  onScrollToEnd={() => scrollToEnd(true)}
+                />
+              )}
           </div>
 
           <div
@@ -4256,6 +4284,20 @@ export default function ChatView(props: ChatViewProps) {
                       threadRef={activeThreadRef}
                       waiting={threadWaiting}
                       stepAside={composerRequestOpen}
+                      commentsEnabled={commentsEnabled}
+                      navigation={
+                        showComposerTimelineNavigation ? (
+                          <TimelineNavigationControls
+                            previous={promptNavigation.previous}
+                            next={promptNavigation.next}
+                            awayFromEnd={showScrollToBottom}
+                            summary={scrollToEndSummary}
+                            onPrevious={() => promptNavigation.go("previous")}
+                            onNext={() => promptNavigation.go("next")}
+                            onEnd={scrollToEndFromComposer}
+                          />
+                        ) : undefined
+                      }
                     />
                   ) : null}
                   <div className="relative">

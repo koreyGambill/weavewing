@@ -40,29 +40,31 @@ function QuickLookHarness(props: {
   const tab = open?.tab ?? "first";
   const stack = (
     <div data-chat-composer-stack className="relative">
-      {open === null ? null : (
-        <ComposerLocalArea
-          threadRef={threadRef}
-          id="quick-look"
-          label="Peek"
-          regionLabel="Peek in this thread"
-          icon={null}
-          {...(props.tabbed && {
-            tabs: {
-              label: "Peek views",
-              value: tab,
-              items: [
-                { value: "first", label: "First" },
-                { value: "second", label: "Second" },
-              ],
-            },
-          })}
-          onOpenInPanel={props.onOpenInPanel}
-        >
-          <p>{tab === "first" ? "First content" : "Second content"}</p>
-          {props.shortTab === tab ? null : <div className="h-[900px]" />}
-        </ComposerLocalArea>
-      )}
+      <div data-composer-quick-look-outlet className="relative">
+        {open === null ? null : (
+          <ComposerLocalArea
+            threadRef={threadRef}
+            id="quick-look"
+            label="Peek"
+            regionLabel="Peek in this thread"
+            icon={null}
+            {...(props.tabbed && {
+              tabs: {
+                label: "Peek views",
+                value: tab,
+                items: [
+                  { value: "first", label: "First" },
+                  { value: "second", label: "Second" },
+                ],
+              },
+            })}
+            onOpenInPanel={props.onOpenInPanel}
+          >
+            <p>{tab === "first" ? "First content" : "Second content"}</p>
+            {props.shortTab === tab ? null : <div className="h-[900px]" />}
+          </ComposerLocalArea>
+        )}
+      </div>
       <div data-slot="composer-shell">
         <textarea
           aria-label="Draft"
@@ -149,21 +151,16 @@ it("restores an expanded quick look on the first Escape and closes it on the sec
   await expect.element(toggleButton()).toHaveFocus();
 });
 
-it("covers the draft while expanded and gives it back with its text", async () => {
+it("keeps the draft editable while expanded and retains the text on restore", async () => {
   const { screen } = await renderHarness();
   await using _screen = screen;
   const draft = page.getByRole("textbox", { name: "Draft" });
   await draft.fill("half a thought");
   await toggleButton().click();
   await quickLook().getByRole("button", { name: "Expand" }).click();
-  const shell = document.querySelector<HTMLElement>('[data-slot="composer-shell"]')!;
-  expect(shell.inert).toBe(true);
-  // The controls it covers leave the tab order with the draft.
-  expect((toggleButton().element() as HTMLElement).inert).toBe(true);
+  await draft.fill("half a thought, finished");
   await quickLook().getByRole("button", { name: "Restore" }).click();
-  expect(shell.inert).toBe(false);
-  expect((toggleButton().element() as HTMLElement).inert).toBe(false);
-  await expect.element(draft).toHaveValue("half a thought");
+  await expect.element(draft).toHaveValue("half a thought, finished");
   await expect.element(quickLook().getByRole("button", { name: "Expand" })).toHaveFocus();
 });
 

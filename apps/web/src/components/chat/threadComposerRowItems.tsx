@@ -1,5 +1,5 @@
 import type { OrchestrationV2Subagent, ScopedThreadRef, VcsStatusResult } from "@weave/contracts";
-import { BotIcon, FlagIcon, HourglassIcon } from "lucide-react";
+import { BotIcon, HourglassIcon } from "lucide-react";
 import { threadWaitingAttention } from "@weave/client-runtime/waiting-attention";
 import { useAtomValue } from "@effect/atom-react";
 import { useId, type ReactNode } from "react";
@@ -7,13 +7,11 @@ import { useId, type ReactNode } from "react";
 import { cn } from "~/lib/utils";
 import { useQuietThreadShell, useThreadRelationshipShells } from "~/state/entities";
 import { waitingCardsEnvironmentIdsAtom } from "~/state/threadQuestions";
-import { useThreadGoals } from "../initiative/GoalsStrip";
 import { MenuItem, MenuItemDetail } from "../ui/menu";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { ComposerControl } from "./ComposerControl";
 import { useComposerToolsRowItem } from "./ComposerToolsControl";
 import {
-  COMPOSER_ROW_PRIORITY,
   type ComposerRowAgentsSummary,
   type ComposerRowItem,
   type ComposerRowMenuRow,
@@ -132,21 +130,6 @@ function CollaborationToggle({ threadRef }: { threadRef: ScopedThreadRef }) {
   );
 }
 
-/** Opens or closes the thread's goals in the quick look. */
-function GoalsToggle({ threadRef }: { threadRef: ScopedThreadRef }) {
-  const { open, toggle } = useComposerLocalArea(threadRef);
-  return (
-    <ComposerControl
-      size="xs"
-      aria-expanded={open?.kind === "goals"}
-      onClick={(event) => toggle("goals", event.currentTarget)}
-    >
-      <FlagIcon />
-      <span className="@max-[44rem]/composer-surface:sr-only">Goals</span>
-    </ComposerControl>
-  );
-}
-
 /** A ⋯ row that opens or closes a quick look, for a control that left the row. */
 function QuickLookMenuRow({
   threadRef,
@@ -174,7 +157,7 @@ function QuickLookMenuRow({
 }
 
 /**
- * The thread's own row items: Agents, Collaboration, Goals, Tools, then the pull request,
+ * The thread's own row items: Agents, Collaboration, Tools, then the pull request,
  * automation and wake chips. Every value comes from data the thread view already holds and the app-level
  * scheduled-task list.
  */
@@ -195,7 +178,6 @@ export function useThreadComposerRowItems(input: {
     gitStatus: input.gitStatus,
   });
   const { threadRef } = input;
-  const hasGoals = useThreadGoals(threadRef) !== null;
   const relationshipShells = useThreadRelationshipShells(threadRef);
   if (threadRef === null) return chips;
   const agents = summarizeComposerRowAgents(input.agents);
@@ -228,21 +210,6 @@ export function useThreadComposerRowItems(input: {
       id: "collaboration",
       priority: null,
       renderRowItem: () => <CollaborationToggle threadRef={threadRef} />,
-    },
-    {
-      id: "goals",
-      priority: COMPOSER_ROW_PRIORITY.goals,
-      hidden: !hasGoals,
-      renderRowItem: () => <GoalsToggle threadRef={threadRef} />,
-      renderMenuRow: (menu) => (
-        <QuickLookMenuRow
-          menu={menu}
-          threadRef={threadRef}
-          kind="goals"
-          icon={<FlagIcon />}
-          label="Goals"
-        />
-      ),
     },
     tools,
     ...chips,

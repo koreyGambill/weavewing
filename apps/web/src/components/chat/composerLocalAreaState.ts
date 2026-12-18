@@ -9,7 +9,13 @@ import type { LocalAreaKind } from "../waiting/waitingStrip.logic";
  * What the quick look above a thread's composer can show: a button above the composer, or a
  * control in the row below it.
  */
-export type QuickLookKind = LocalAreaKind | "collaboration" | "agents" | "automations" | "context";
+export type QuickLookKind =
+  | LocalAreaKind
+  | "updates"
+  | "collaboration"
+  | "agents"
+  | "automations"
+  | "context";
 
 interface OpenArea {
   readonly kind: QuickLookKind;
@@ -24,7 +30,7 @@ interface OpenArea {
   readonly focusRequest: number;
   /** A pinned quick look stays open when the user clicks elsewhere in the chat. */
   readonly pinned: boolean;
-  /** Covers the composer, which stays mounted with its draft, until restored. */
+  /** Expands the quick look into the chat until restored. */
   readonly expanded: boolean;
   /** The goal the URL revealed Goals on, dropped from the URL when the user leaves Goals. */
   readonly revealedGoal: string | null;

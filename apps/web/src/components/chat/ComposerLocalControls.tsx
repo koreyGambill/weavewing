@@ -1,8 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
+import type { CommentView } from "@weave/client-runtime/comments";
 import { scopedThreadKey } from "@weave/client-runtime/environment";
 import { threadQuestionHasDraft } from "@weave/client-runtime/state/thread-questions";
 import type { MessageFollowUp, ScopedThreadRef } from "@weave/contracts";
-import { FlagIcon, HistoryIcon, HourglassIcon } from "lucide-react";
+import { FlagIcon, HistoryIcon, HourglassIcon, RefreshCwIcon, TargetIcon } from "lucide-react";
 import { useEffect, useId, useState, type ReactNode } from "react";
 
 import { useQuietThreadShell } from "../../state/entities";
@@ -26,9 +27,9 @@ import {
   collaborationHistory,
   localControlTabs,
   trackedAnswerCountLabel,
-  type LocalControlKind,
 } from "../waiting/waitingStrip.logic";
 import { cn } from "~/lib/utils";
+import { CommentUpdates, useCommentUpdates } from "./comments/CommentUpdates";
 import { ComposerLocalArea } from "./ComposerLocalArea";
 import {
   dropComposerLocalArea,
@@ -41,8 +42,10 @@ import {
   type QuickLookKind,
 } from "./composerLocalAreaState";
 
-const TAB_ICON: Record<LocalControlKind, ReactNode> = {
+const TAB_ICON = {
   questions: <WAITING_KIND_ICON.question />,
+  updates: <RefreshCwIcon />,
+  goals: <TargetIcon />,
   answers: <WaitingAnswerIcon />,
   tasks: <WAITING_KIND_ICON.task />,
   marks: <FlagIcon />,
@@ -51,6 +54,7 @@ const TAB_ICON: Record<LocalControlKind, ReactNode> = {
 /** The kinds this row renders itself; the row below the composer renders the others here. */
 const LOCAL_KINDS: ReadonlyArray<QuickLookKind> = [
   "questions",
+  "updates",
   "answers",
   "tasks",
   "marks",
@@ -58,33 +62,31 @@ const LOCAL_KINDS: ReadonlyArray<QuickLookKind> = [
   "collaboration",
 ];
 
-/**
- * The quick look above the composer, with buttons for what this thread asks the user to act on:
- * questions, answers to read, tasks and Marks. Each button, and each quick-look control in the
- * row below the composer, opens one quick look here. With nothing to act on and nothing open, the
- * row takes no space.
- */
-export function ComposerLocalControls(props: {
+interface LocalControlsProps {
   readonly threadRef: ScopedThreadRef;
   readonly waiting: ThreadWaiting | null;
-  /** While the composer holds the agent's question, the buttons step aside for it. */
+  readonly commentsEnabled?: boolean;
+  readonly navigation?: ReactNode;
+  /** While the composer holds the agent's question, its Questions button steps aside. */
   readonly stepAside?: boolean;
-}) {
+}
+
+/** Thread items and timeline controls share one row under the quick-look outlet. */
+export function ComposerLocalControls(props: LocalControlsProps) {
   return <LocalControls key={scopedThreadKey(props.threadRef)} {...props} />;
 }
 
 function LocalControls({
   threadRef,
   waiting,
+  commentsEnabled = false,
+  navigation,
   stepAside = false,
-}: {
-  readonly threadRef: ScopedThreadRef;
-  readonly waiting: ThreadWaiting | null;
-  readonly stepAside?: boolean;
-}) {
+}: LocalControlsProps) {
   const goals = useThreadGoals(threadRef);
   const focusedGoal = goals?.kind === "lead" ? goals.focusedGoal : undefined;
   const marks = useActiveMarks(threadRef);
+  const updates = useCommentUpdates(commentsEnabled ? threadRef : null);
   const { open, toggle, close } = useComposerLocalArea(threadRef);
   const areaId = useId();
   // Registered once per mount, which the key ties to one thread, not on every render.
@@ -98,25 +100,44 @@ function LocalControls({
   }, [threadRef, focusedGoal]);
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- the open quick look lives in a store the row below the composer shares, so leaving the thread closes it rather than reopening it on return, unless the user pinned it
   useEffect(() => () => dropComposerLocalArea(threadRef, { keepPinned: true }), [threadRef]);
-  const tabs = stepAside
-    ? []
-    : localControlTabs({ summary: waiting?.summary ?? null, marks: marks.length });
+  const waitingTabs = localControlTabs({ summary: waiting?.summary ?? null, marks: marks.length });
+  const goalCount = goals?.kind === "lead" ? goals.goals.length : goals === null ? 0 : 1;
+  const tabs = [
+    ...(stepAside ? [] : waitingTabs.filter((tab) => tab.kind === "questions")),
+    ...(updates.length === 0
+      ? []
+      : [
+          {
+            kind: "updates" as const,
+            label: "Updates",
+            count: updates.length,
+            spoken: `${updates.length} ${updates.length === 1 ? "update" : "updates"}`,
+          },
+        ]),
+    ...(goals === null
+      ? []
+      : [
+          {
+            kind: "goals" as const,
+            label: "Goals",
+            count: goalCount,
+            spoken: `${goalCount} ${goalCount === 1 ? "goal" : "goals"}`,
+          },
+        ]),
+    ...waitingTabs.filter((tab) => tab.kind !== "questions"),
+  ];
   const available = (kind: QuickLookKind) =>
-    kind === "goals"
-      ? goals !== null
-      : kind === "collaboration" || tabs.some((tab) => tab.kind === kind);
+    kind === "collaboration" || tabs.some((tab) => tab.kind === kind);
   const local = open !== null && LOCAL_KINDS.includes(open.kind) ? open : null;
   const shown = local !== null && available(local.kind) ? local : null;
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- the open quick look lives in a shared store; a kind whose content left is closed there, so it stays closed when the content returns
   useEffect(() => {
     if (local !== null && shown === null) dropComposerLocalArea(threadRef);
   }, [local, shown, threadRef]);
-  // Four or more buttons in a narrow composer keep only icon and count, so the row stays one line.
-  const compact = tabs.length > 3;
+  const compact = tabs.length + (navigation === undefined ? 0 : 1) > 3;
   return (
     // Escape from a button restores or closes the open quick look too, as from inside it; the quick
-    // look's own handler runs first and marks the event handled. No container query here: one
-    // would anchor an expanded quick look to this row instead of the composer.
+    // look's own handler runs first and marks the event handled.
     <div
       data-composer-local-controls
       className="flex flex-col gap-1.5 has-[>*:not(:empty)]:mb-1.5"
@@ -129,7 +150,11 @@ function LocalControls({
       }}
     >
       {/* The row below the composer renders its quick looks into this element. */}
-      <div ref={outletRef} data-composer-quick-look-outlet className="flex flex-col empty:hidden">
+      <div
+        ref={outletRef}
+        data-composer-quick-look-outlet
+        className="relative flex flex-col empty:hidden"
+      >
         {shown === null ? null : (
           // Keyed by kind, so each kind's list takes focus as it opens, and Goals by its revealed goal,
           // so a new reveal opens on that goal.
@@ -141,33 +166,45 @@ function LocalControls({
             tab={shown.tab}
             waiting={waiting}
             goals={goals}
+            updates={updates}
             marks={marks}
           />
         )}
       </div>
-      {tabs.length === 0 ? null : (
-        <div
-          role="group"
-          aria-label="This thread's items"
-          className="@container flex flex-wrap gap-1"
-        >
-          {tabs.map((tab) => (
-            <Button
-              key={tab.kind}
-              size="xs"
-              variant="glass"
-              aria-expanded={shown?.kind === tab.kind}
-              aria-controls={shown?.kind === tab.kind ? areaId : undefined}
-              aria-label={`${tab.label}: ${tab.spoken}`}
-              data-selected={shown?.kind === tab.kind || undefined}
-              title={compact ? tab.label : undefined}
-              onClick={(event) => toggle(tab.kind, event.currentTarget)}
+      {tabs.length === 0 && navigation === undefined ? null : (
+        <div className="@container flex min-w-0 items-center justify-between gap-1">
+          {tabs.length === 0 ? null : (
+            <div
+              role="group"
+              aria-label="This thread's items"
+              className="flex min-w-0 gap-1 overflow-x-auto px-0.5 py-0.5 [scrollbar-width:none]"
             >
-              {TAB_ICON[tab.kind]}
-              <span className={cn(compact && "hidden @min-[30rem]:inline")}>{tab.label}</span>
-              <span className="font-semibold tabular-nums">{tab.count}</span>
-            </Button>
-          ))}
+              {tabs.map((tab) => (
+                <Button
+                  key={tab.kind}
+                  size="xs"
+                  variant="glass"
+                  aria-expanded={shown?.kind === tab.kind}
+                  aria-controls={shown?.kind === tab.kind ? areaId : undefined}
+                  aria-label={`${tab.label}: ${tab.spoken}`}
+                  data-selected={shown?.kind === tab.kind || undefined}
+                  title={tab.label}
+                  onClick={(event) => toggle(tab.kind, event.currentTarget)}
+                >
+                  {TAB_ICON[tab.kind]}
+                  <span
+                    className={cn(
+                      compact ? "hidden @min-[36rem]:inline" : "hidden @min-[19rem]:inline",
+                    )}
+                  >
+                    {tab.label}
+                  </span>
+                  <span className="font-semibold tabular-nums">{tab.count}</span>
+                </Button>
+              ))}
+            </div>
+          )}
+          {navigation}
         </div>
       )}
     </div>
@@ -181,6 +218,7 @@ function LocalArea({
   tab,
   waiting,
   goals,
+  updates,
   marks,
 }: {
   readonly id: string;
@@ -189,6 +227,7 @@ function LocalArea({
   readonly tab: string | null;
   readonly waiting: ThreadWaiting | null;
   readonly goals: ThreadGoals | null;
+  readonly updates: ReadonlyArray<CommentView>;
   readonly marks: ReadonlyArray<MessageFollowUp>;
 }) {
   switch (kind) {
@@ -205,6 +244,18 @@ function LocalArea({
           onOpenInPanel={() => openThreadQuestions(threadRef, false, { tab: "questions" })}
         >
           <QuestionsList waiting={waiting} />
+        </ComposerLocalArea>
+      );
+    case "updates":
+      return (
+        <ComposerLocalArea
+          threadRef={threadRef}
+          id={id}
+          label="Updates"
+          regionLabel="Updates in this thread"
+          icon={TAB_ICON.updates}
+        >
+          <CommentUpdates threadRef={threadRef} updates={updates} />
         </ComposerLocalArea>
       );
     case "answers":

@@ -1,4 +1,6 @@
-import { ChevronDownIcon, PaperclipIcon } from "lucide-react";
+import { ChevronDownIcon, ChevronUpIcon, ChevronsDownIcon, PaperclipIcon } from "lucide-react";
+
+import type { ReactNode } from "react";
 
 import { Button } from "../ui/button";
 
@@ -51,5 +53,81 @@ export function ScrollToEndButton(props: {
         )}
       </Button>
     </div>
+  );
+}
+
+/** Prompt jumps and the live end stay together along the composer row. */
+export function TimelineNavigationControls({
+  previous,
+  next,
+  awayFromEnd,
+  summary,
+  onPrevious,
+  onNext,
+  onEnd,
+}: {
+  readonly previous: boolean;
+  readonly next: boolean;
+  readonly awayFromEnd: boolean;
+  readonly summary: string | null;
+  readonly onPrevious: () => void;
+  readonly onNext: () => void;
+  readonly onEnd: () => void;
+}) {
+  const endSummary = awayFromEnd ? summary : null;
+  return (
+    <div
+      role="group"
+      aria-label="Timeline navigation"
+      className="ms-auto flex shrink-0 items-center gap-1"
+    >
+      {endSummary === null ? null : (
+        <span
+          aria-hidden
+          className="me-1 hidden max-w-40 truncate text-xs text-muted-foreground @min-[44rem]:inline"
+        >
+          {endSummary}
+        </span>
+      )}
+      <TimelineNavigationButton label="Previous prompt" disabled={!previous} onClick={onPrevious}>
+        <ChevronUpIcon />
+      </TimelineNavigationButton>
+      <TimelineNavigationButton label="Next prompt" disabled={!next} onClick={onNext}>
+        <ChevronDownIcon />
+      </TimelineNavigationButton>
+      <TimelineNavigationButton
+        label={endSummary === null ? "Scroll to end" : `Scroll to end · ${endSummary}`}
+        disabled={!awayFromEnd}
+        onClick={onEnd}
+      >
+        <ChevronsDownIcon />
+      </TimelineNavigationButton>
+    </div>
+  );
+}
+
+function TimelineNavigationButton({
+  label,
+  disabled,
+  onClick,
+  children,
+}: {
+  readonly label: string;
+  readonly disabled: boolean;
+  readonly onClick: () => void;
+  readonly children: ReactNode;
+}) {
+  return (
+    <Button
+      size="icon-xs"
+      variant="glass"
+      aria-label={label}
+      title={label}
+      aria-disabled={disabled}
+      onPointerDown={(event) => event.preventDefault()}
+      onClick={disabled ? undefined : onClick}
+    >
+      {children}
+    </Button>
   );
 }

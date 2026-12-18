@@ -1,6 +1,8 @@
 import { createMemoryHistory } from "@tanstack/react-router";
+import type { CommentView } from "@weave/client-runtime/comments";
 import { scopeThreadRef } from "@weave/client-runtime/environment";
 import {
+  CommentId,
   THREAD_FLAG_ROWS_LIMIT,
   type DecisionList,
   type MessageFollowUp,
@@ -27,6 +29,7 @@ import { page, userEvent } from "vite-plus/test/browser";
 import { AppRoot } from "~/AppRoot";
 import "~/components/ChatView";
 import "~/index.css";
+import { messageRevealFromLocation } from "~/lib/assistantCitationNavigation";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { getRouter } from "~/router";
 import { useComposerDraftStore } from "../../composerDraftStore";
@@ -35,6 +38,7 @@ import { useRightPanelStore } from "../../rightPanelStore";
 import { useToolSidebarStore } from "../../toolSidebarStore";
 import { useWaitingToolStore } from "../questions/waitingToolState";
 import { openThreadInstructions } from "../decisions/decisionReveal";
+import { ComposerLocalControls } from "./ComposerLocalControls";
 import type { ThreadGoals } from "../initiative/GoalsStrip";
 import {
   ENVIRONMENT_ID,
@@ -68,6 +72,18 @@ vi.mock(import("../initiative/GoalsStrip"), async (original) => {
     useThreadGoals: (ref) => {
       const real = actual.useThreadGoals(ref);
       return goalsFixture.value ?? real;
+    },
+  };
+});
+
+const commentFixture = vi.hoisted(() => ({ views: null as ReadonlyArray<CommentView> | null }));
+vi.mock(import("~/state/comments"), async (original) => {
+  const actual = await original();
+  return {
+    ...actual,
+    useThreadCommentViews: (ref) => {
+      const live = actual.useThreadCommentViews(ref);
+      return ref === null ? live : (commentFixture.views ?? live);
     },
   };
 });
@@ -305,7 +321,7 @@ it("keeps every button on screen and usable in a narrow composer", async () => {
 });
 
 const answers = () => page.getByRole("button", { name: /^Answers:/ });
-const goalsButton = () => page.getByRole("button", { name: "Goals", exact: true });
+const goalsButton = () => page.getByRole("button", { name: "Goals: 1 goal", exact: true });
 
 const marksButton = () => page.getByRole("button", { name: /^Marks:/ });
 const mark = (
@@ -353,9 +369,7 @@ it("counts answers ready on Answers alone and lists them apart from questions", 
   await expect.element(questions()).toHaveTextContent("Questions1");
   await expect.element(answers()).toHaveAccessibleName("Answers: 1 answer to read");
   await expect.element(answers()).toHaveTextContent("Answers1");
-  const order = [
-    ...document.querySelectorAll("[data-composer-local-controls] [role=group] button"),
-  ];
+  const order = [...document.querySelectorAll(`${ITEMS_ROW} button`)];
   expect(order.map((button) => button.textContent?.replace(/\d+$/, ""))).toEqual([
     "Questions",
     "Answers",
@@ -520,11 +534,11 @@ it("moves focus into each kind's list and closes on Escape from the list or the 
     await expect.element(area("Questions in this thread")).not.toBeInTheDocument();
     expect(document.activeElement).toBe(questions().element());
 
-    // Goals sits below the composer and has no list, so opening it from the keyboard hands the
-    // area above the composer the keyboard.
-    expect(
-      document.querySelector("[data-composer-local-controls]")?.contains(goalsButton().element()),
-    ).toBe(false);
+    await expect.element(goalsButton()).toBeVisible();
+    expect(document.querySelector(ITEMS_ROW)?.contains(goalsButton().element())).toBe(true);
+    await expect
+      .element(page.getByRole("button", { name: "Goals", exact: true }))
+      .not.toBeInTheDocument();
     goalsButton().element().focus();
     await userEvent.keyboard("{Enter}");
     await expect.element(area("Initiative goals")).toHaveFocus();
@@ -536,13 +550,21 @@ it("moves focus into each kind's list and closes on Escape from the list or the 
   }
 });
 
-it("fits all four buttons on one line in a 390 px window", async () => {
+it("fits all four pills and the navigation on one line in a 390 px window", async () => {
   using _environment = installFakeEnvironment([everything, busy], { messageBookmarks: true });
   using _decisions = answerRpc(WS_METHODS.decisionsList, () => Effect.succeed(NO_DECISIONS));
   using _marks = answerRpc(WS_METHODS.messageFollowUpsList, () => Effect.succeed([mark("m1")]));
   await using _app = await mountApp();
   await page.viewport(390, 760);
-  const buttons = [questions(), answers(), tasks(), marksButton()];
+  const buttons = [
+    questions(),
+    answers(),
+    tasks(),
+    marksButton(),
+    ...["Previous prompt", "Next prompt", "Scroll to end"].map((name) =>
+      page.getByRole("button", { name, exact: true }),
+    ),
+  ];
   for (const button of buttons) await expect.element(button).toBeVisible();
   await vi.waitFor(() => {
     const rects = buttons.map((button) => button.element().getBoundingClientRect());
@@ -570,7 +592,7 @@ it("fits all four buttons on one line in a 390 px window", async () => {
   });
 });
 
-it("steps aside while the composer asks the agent's question", async () => {
+it("keeps Tasks and navigation when the composer asks the agent's question", async () => {
   const asking: FakeThread = {
     ...threadWithQuestion("local-current", "Which branch?"),
     title: "Current thread",
@@ -582,7 +604,8 @@ it("steps aside while the composer asks the agent's question", async () => {
 
   await expect.element(page.getByText("Which branch?").first()).toBeVisible();
   await expect.element(questions()).not.toBeInTheDocument();
-  expect(document.querySelector(ITEMS_ROW)).toBeNull();
+  await expect.element(tasks()).toBeVisible();
+  await expect.element(page.getByRole("group", { name: "Timeline navigation" })).toBeVisible();
 });
 
 it("opens Collaboration on Answers with no question held open, so Escape closes it", async () => {
@@ -965,26 +988,54 @@ it("keeps a thread's side chats under Agents' Related tab, apart from its agent 
   await expect.element(page.getByText(/^Answer 0 for local-side/)).toBeVisible();
 });
 
-it("covers the composer when expanded, keeping its header in the chat and the buttons out of reach", async () => {
-  using _environment = installFakeEnvironment([current, busy]);
+it("keeps prompt navigation and the draft usable while a quick look is expanded", async () => {
+  const long = { ...current, ...threadWithHistory("local-current", 20) };
+  using _environment = installFakeEnvironment([long, busy]);
   using _decisions = answerRpc(WS_METHODS.decisionsList, () => Effect.succeed(NO_DECISIONS));
   await using _app = await mountApp();
+  await expect.element(questions()).toBeVisible();
+  const editor = page.getByTestId("composer-editor");
+  act(() => useComposerDraftStore.getState().setPrompt(threadRef, "Keep this draft"));
   await questions().click();
   const questionArea = area("Questions in this thread");
+  const previous = page.getByRole("button", { name: "Previous prompt" });
+  const next = page.getByRole("button", { name: "Next prompt" });
+  const end = page.getByRole("button", { name: "Scroll to end" });
+  const initialButtonTop = end.element().getBoundingClientRect().top;
   await questionArea.getByRole("button", { name: "Expand" }).click();
   await expect.element(questionArea.getByRole("button", { name: "Restore" })).toBeVisible();
-  const stack = document.querySelector<HTMLElement>('[data-chat-composer-stack="true"]')!;
   const canvas = document.querySelector<HTMLElement>("[data-chat-canvas]")!;
   await vi.waitFor(() => {
     const rect = questionArea.element().getBoundingClientRect();
-    // It reaches the composer's bottom, not the buttons' row above the composer.
-    expect(Math.abs(rect.bottom - stack.getBoundingClientRect().bottom)).toBeLessThanOrEqual(1);
+    expect(rect.bottom).toBeLessThanOrEqual(end.element().getBoundingClientRect().top);
     expect(rect.top).toBeGreaterThanOrEqual(canvas.getBoundingClientRect().top);
+    expect(end.element().getBoundingClientRect().top).toBeCloseTo(initialButtonTop, 0);
   });
-  expect(document.querySelector<HTMLElement>(ITEMS_ROW)!.closest("[inert]")).not.toBeNull();
-  await userEvent.keyboard("{Escape}");
+
+  const scroller = document.querySelector<HTMLElement>(".messages-timeline-scroll")!;
+  await vi.waitFor(() => expect(scroller.scrollTop).toBeGreaterThan(0));
+  const before = scroller.scrollTop;
+  await editor.click();
+  await expect.element(previous).toHaveAttribute("aria-disabled", "false");
+  await previous.click();
+  await vi.waitFor(() => expect(scroller.scrollTop).toBeLessThan(before));
+  await expect.element(editor).toHaveFocus();
+  await expect.element(editor).toHaveTextContent("Keep this draft");
+  await expect.element(questionArea).toBeVisible();
+  const afterPrevious = scroller.scrollTop;
+  await expect.element(next).toHaveAttribute("aria-disabled", "false");
+  await next.click();
+  await vi.waitFor(() => expect(scroller.scrollTop).toBeGreaterThan(afterPrevious));
+  await previous.click();
+  await expect.element(end).toHaveAttribute("aria-disabled", "false");
+  await end.click();
+  await expect.element(end).toHaveAttribute("aria-disabled", "true");
+  await expect.element(next).toHaveAttribute("aria-disabled", "true");
+  expect(document.querySelector("[data-scroll-to-end]")).toBeNull();
+  await expect.element(questionArea).toBeVisible();
+  await expect.element(editor).toHaveFocus();
+  await questionArea.getByRole("button", { name: "Restore" }).click();
   await expect.element(questionArea.getByRole("button", { name: "Expand" })).toBeVisible();
-  expect(document.querySelector<HTMLElement>(ITEMS_ROW)!.closest("[inert]")).toBeNull();
 });
 
 it.each([
@@ -1104,4 +1155,92 @@ it("keeps a pinned quick look through leaving the thread and coming back", async
   await act(() => app.router.history.push(`/${ENVIRONMENT_ID}/${current.id}`));
   await expect.element(tasks()).toBeVisible();
   expect(document.querySelector("[data-composer-local-area]")).toBeNull();
+});
+
+it("reveals an older server prompt outside the loaded timeline window", async () => {
+  const thread = threadWithHistory("prompt-index-test", 1);
+  const older = MessageId.make("unloaded-user-prompt");
+  using _environment = installFakeEnvironment([thread]);
+  using _turns = answerRpc(WS_METHODS.threadUserTurnsGet, () =>
+    Effect.succeed({
+      turns: [
+        {
+          messageId: older,
+          createdAt: "2026-01-01T00:00:00.000Z",
+          text: "Earlier prompt",
+          replyText: null,
+        },
+        {
+          messageId: MessageId.make("prompt-index-test-user-0"),
+          createdAt: "2026-03-17T00:00:00.000Z",
+          text: "Loaded prompt",
+          replyText: null,
+        },
+      ],
+    }),
+  );
+  await using app = await mountApp(thread.id);
+  const previous = page.getByRole("button", { name: "Previous prompt" });
+  await expect.element(previous).toHaveAttribute("aria-disabled", "false");
+  await previous.click();
+  await vi.waitFor(() =>
+    expect(messageRevealFromLocation(app.router.state.location.href)).toEqual({
+      threadId: thread.id,
+      messageId: older,
+    }),
+  );
+});
+
+it("keeps comment revisions unseen until each update is dismissed or viewed", async () => {
+  const revision = (number: number, revisedAt: string): CommentView => ({
+    number,
+    exchanges: [],
+    comment: {
+      id: CommentId.make(`C${500 + number}`),
+      threadId: current.id,
+      anchor: {
+        kind: "diff",
+        target: { type: "workspace", scope: "branch" },
+        path: "src/app.ts",
+        side: "new",
+        start: 1,
+        end: 1,
+        lines: "const branch = 'main';",
+        before: "",
+        after: "",
+      },
+      state: "open",
+      check: { state: "off", forkThreadId: null, updatedAt: revisedAt },
+      note: null,
+      revisedAt,
+      createdAt: revisedAt,
+      updatedAt: revisedAt,
+    },
+  });
+  using _environment = installFakeEnvironment([current, busy]);
+  commentFixture.views = [
+    revision(1, "2026-12-18T10:00:00.000Z"),
+    revision(2, "2026-12-18T11:00:00.000Z"),
+  ];
+  try {
+    await using _app = await render(
+      <div data-chat-composer-stack>
+        <ComposerLocalControls threadRef={threadRef} waiting={null} commentsEnabled />
+      </div>,
+    );
+    const updates = page.getByRole("button", { name: /^Updates:/ });
+    const panel = area("Updates in this thread");
+    await updates.click();
+    await expect.element(panel.getByText("Updated comment #2")).toBeVisible();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(updates).toHaveAccessibleName("Updates: 2 updates");
+    await updates.click();
+    await panel.getByRole("button", { name: "Dismiss updated comment #2" }).click();
+    await expect.element(updates).toHaveAccessibleName("Updates: 1 update");
+    await expect.element(panel.getByText("Updated comment #2")).not.toBeInTheDocument();
+    await panel.getByRole("button", { name: "View updated comment #1" }).click();
+    await expect.element(updates).not.toBeInTheDocument();
+  } finally {
+    commentFixture.views = null;
+  }
 });
