@@ -33,6 +33,7 @@ export function GroupDocuments({
   const source = { ...group.homeProject, kind: "project", path: path.trim() } as const;
   const canEdit = mutation.allowed && group.homeProject.environmentId === environmentId;
   const canAttach = canEdit && links.length < MAX_GROUP_DOCUMENT_LINKS;
+  const Heading = initiative ? "h3" : "h4";
 
   if (!canAttach && links.length === 0) return null;
   return (
@@ -45,7 +46,7 @@ export function GroupDocuments({
       }
     >
       <div className="flex flex-wrap items-center justify-between gap-x-2">
-        <h3 className="text-xs font-semibold">Documents</h3>
+        <Heading className="text-xs font-semibold">Documents</Heading>
         {canAttach && (
           <Button
             size="xs"
