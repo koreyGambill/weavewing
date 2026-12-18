@@ -45,8 +45,8 @@ export function startChecklistDraft(key: string, target: ChecklistDraftTarget) {
   if (drafts.has(key)) return;
   const fields: ChecklistDraftFields =
     target.kind === "edit"
-      ? { text: target.item.text, details: target.item.details, owner: target.item.owner }
-      : { text: "", details: "", owner: target.parent?.owner ?? "you" };
+      ? { text: target.item.text, details: target.item.details }
+      : { text: "", details: "" };
   write(key, { target, ...fields, saving: false, error: null });
 }
 

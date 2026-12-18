@@ -101,6 +101,7 @@ vi.mock("../../../state/thread-questions", () => ({
 vi.mock("../../../state/user-turn-ages", () => ({
   useThreadUserTurnAges: () => harness.turnAges,
 }));
+vi.mock("../checklist/ThreadChecklistSheet", () => ({ ThreadChecklistSheet: () => null }));
 vi.mock("../ThreadFollowUps", () => ({
   useActiveThreadFollowUps: () => harness.marks,
   ThreadFollowUpsSheet: (props: { marks?: boolean; onClose: () => void }) => (

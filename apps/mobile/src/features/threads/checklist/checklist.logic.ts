@@ -10,18 +10,6 @@ import * as Schema from "effect/Schema";
 
 type ListItemChange = ThreadListUpdateInput["changes"][number];
 
-export type ChecklistOwnerFilter = "all" | "mine" | "agents";
-
-export const CHECKLIST_FILTERS: ReadonlyArray<{
-  readonly value: ChecklistOwnerFilter;
-  readonly label: string;
-  readonly accessibilityLabel: string;
-}> = [
-  { value: "all", label: "All", accessibilityLabel: "Show every item" },
-  { value: "mine", label: "Mine", accessibilityLabel: "Show items you're responsible for" },
-  { value: "agents", label: "Agents", accessibilityLabel: "Show items agents are responsible for" },
-];
-
 export interface ChecklistRowData {
   readonly item: ListItem;
   readonly depth: number;
@@ -39,19 +27,16 @@ export const CHECKLIST_STATE_LABEL: Record<ListItem["state"], string> = {
   handed_off: "Handed off",
 };
 
-export const checklistOwnerLabel = (owner: ListItem["owner"]) =>
-  owner === "you" ? "You" : "Agent";
-
 /** True when another level fits below an item at `depth`, counting roots as depth 0. */
 export const canNestUnder = (depth: number) => depth < LIST_MAX_DEPTH - 1;
 
 /**
- * The items as a tree in list order, keeping each item that passes the owner and closed filters
+ * The items as a tree in list order, keeping each item that passes the closed filter
  * plus the ancestors that lead to one. An item whose parent is missing shows as a root.
  */
 export function checklistRows(
   items: ReadonlyArray<ListItem>,
-  options: { readonly filter: ChecklistOwnerFilter; readonly showClosed: boolean },
+  options: { readonly showClosed: boolean },
 ): ReadonlyArray<ChecklistRowData> {
   const ids = new Set(items.map((item) => item.id));
   const childrenOf = new Map<string | null, ListItem[]>();
@@ -65,8 +50,7 @@ export function checklistRows(
     else childrenOf.set(parentId, [item]);
   }
   const matches = (item: ListItem) =>
-    (options.showClosed || !isClosedChecklistItem(item)) &&
-    (options.filter === "all" || (options.filter === "mine") === (item.owner === "you"));
+    options.showClosed || !isClosedChecklistItem(item);
   const build = (
     parentId: string | null,
     depth: number,
@@ -138,7 +122,6 @@ export type ChecklistDraftTarget =
 export interface ChecklistDraftFields {
   readonly text: string;
   readonly details: string;
-  readonly owner: ListItem["owner"];
 }
 
 /** The change a draft writes, or null when an edit changes nothing. */
@@ -150,7 +133,7 @@ export function checklistDraftChange(
   if (target.kind === "add")
     return {
       text,
-      owner: fields.owner,
+      owner: "you",
       parentId: target.parent?.id ?? null,
       ...(fields.details.trim() === "" ? {} : { details: fields.details }),
     };
@@ -159,7 +142,6 @@ export function checklistDraftChange(
     id: item.id,
     ...(text === item.text ? {} : { text }),
     ...(fields.details === item.details ? {} : { details: fields.details }),
-    ...(fields.owner === item.owner ? {} : { owner: fields.owner }),
   };
   return Object.keys(change).length > 1 ? change : null;
 }
@@ -176,10 +158,11 @@ export function checklistDraftBlocked(
   if (target.kind === "add") {
     if (target.parent === null) return null;
     const parentId = target.parent.id;
-    const parent = checklistRows(latest, { filter: "all", showClosed: true }).find(
+    const parent = checklistRows(latest, { showClosed: true }).find(
       (row) => row.item.id === parentId,
     );
     if (!parent) return "The item you were adding under was removed elsewhere.";
+    if (parent.item.owner !== "you") return "The parent is no longer a personal to-do.";
     return canNestUnder(parent.depth) ? null : "The parent moved too deep to add a sub-item.";
   }
   const { item } = target;

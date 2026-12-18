@@ -15,7 +15,6 @@ import * as Dialog from "../../../components/ui/Dialog";
 import { FitSheet } from "../../../components/ui/FitSheet";
 import { Menu } from "../../../components/ui/Menu";
 import { Notice } from "../../../components/ui/Notice";
-import { SegmentedControl } from "../../../components/ui/SegmentedControl";
 import { Sheet } from "../../../components/ui/Sheet";
 import { copyTextWithHaptic, tryCopyTextWithHaptic } from "../../../lib/copyTextWithHaptic";
 import { NativeScrollView } from "../../../native/NativeScrollViewMarker";
@@ -29,11 +28,9 @@ import {
 } from "../../../state/thread-checklist";
 import { answerArtifactView, type AnswerArtifactView } from "../waiting/answerArtifact.logic";
 import {
-  CHECKLIST_FILTERS,
   CHECKLIST_STATE_LABEL,
   canNestUnder,
   checklistDraftBlocked,
-  checklistOwnerLabel,
   checklistProgressLabel,
   checklistRows,
   checklistToggle,
@@ -42,7 +39,6 @@ import {
   singleLineText,
   type ChecklistRowData,
   type ChecklistSaveError,
-  type ChecklistOwnerFilter,
 } from "./checklist.logic";
 import {
   checklistDraftChanged,
@@ -55,23 +51,19 @@ import {
   type ChecklistDraft,
 } from "./checklistDraft";
 
-const OWNER_OPTIONS = [
-  { value: "you", label: "You", accessibilityLabel: "You're responsible" },
-  { value: "agent", label: "Agent", accessibilityLabel: "An agent is responsible" },
-] as const;
-
-/**
- * One thread's checklist: items in their hierarchy with owner and state, filtered by who is
- * responsible, with adding, editing and closing items where the connection can write.
- */
 export function ThreadChecklistSheet(props: {
   readonly threadRef: ScopedThreadRef;
   readonly onClose: () => void;
+  readonly onBack?: () => void;
 }) {
   const { environmentId, threadId } = props.threadRef;
   const canRead = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
   return (
-    <Sheet title="Checklist" onClose={props.onClose}>
+    <Sheet
+      title="Personal to-dos"
+      onClose={props.onClose}
+      {...(props.onBack ? { onBack: props.onBack } : {})}
+    >
       {canRead ? (
         <ChecklistContent
           key={scopedThreadKey(environmentId, threadId)}
@@ -141,16 +133,19 @@ function ChecklistList(props: {
   readonly verifying: boolean;
 }) {
   const { checklist, canWrite } = props;
-  const [filter, setFilter] = useState<ChecklistOwnerFilter>("all");
   const [showClosed, setShowClosed] = useState(false);
   const [expanded, setExpanded] = useState<string | null>(null);
   const [pendingId, setPendingId] = useState<string | null>(null);
   const [error, setError] = useState<ChecklistSaveError | null>(null);
   const writing = useRef(false);
   const insets = useSafeAreaInsets();
-  const rows = checklistRows(checklist.items, { filter, showClosed });
-  const closedCount = checklist.items.filter(isClosedChecklistItem).length;
-  const progress = checklistProgressLabel(checklist.items);
+  const personalItems = checklist.items.filter((item) => item.owner === "you");
+  const rows = checklistRows(personalItems, { showClosed });
+  const storedDepths = new Map(
+    checklistRows(checklist.items, { showClosed: true }).map(({ item, depth }) => [item.id, depth]),
+  );
+  const closedCount = personalItems.filter(isClosedChecklistItem).length;
+  const progress = checklistProgressLabel(personalItems);
   const canMutate =
     canWrite &&
     !props.refreshing &&
@@ -196,13 +191,6 @@ function ChecklistList(props: {
       }}
       ListHeaderComponent={
         <View className="gap-3 pb-3">
-          <SegmentedControl
-            role="tab"
-            size="compact"
-            selected={filter}
-            onSelect={setFilter}
-            options={CHECKLIST_FILTERS}
-          />
           <View className="flex-row flex-wrap items-center gap-2">
             <Text className="flex-1 text-xs text-foreground-muted" textRole="footnote">
               {progress ?? ""}
@@ -245,14 +233,13 @@ function ChecklistList(props: {
       }
       ListEmptyComponent={
         <Text className="px-1 py-2 text-sm text-foreground-muted">
-          {checklist.items.length === 0
-            ? "No checklist items yet. Agents add items as they plan their work."
-            : "Nothing matches this filter."}
+          {personalItems.length === 0 ? "No personal to-dos yet." : "No open personal to-dos."}
         </Text>
       }
       renderItem={({ item }) => (
         <ChecklistRow
           node={item}
+          canAddChild={canNestUnder(storedDepths.get(item.item.id) ?? item.depth)}
           canWrite={canWrite}
           canMutate={canMutate}
           expanded={expanded}
@@ -272,6 +259,7 @@ type RowActions = {
 
 function ChecklistRow(props: {
   readonly node: ChecklistRowData;
+  readonly canAddChild: boolean;
   readonly canWrite: boolean;
   readonly canMutate: boolean;
   readonly expanded: string | null;
@@ -282,7 +270,6 @@ function ChecklistRow(props: {
   const closed = isClosedChecklistItem(item);
   const open = props.expanded === item.id;
   const toggle = checklistToggle(item);
-  const ownerLabel = checklistOwnerLabel(item.owner);
   const menuActions: MenuAction[] = [
     ...(props.canWrite
       ? [
@@ -298,7 +285,7 @@ function ChecklistRow(props: {
             image: "square.and.pencil",
             attributes: { disabled: !props.canMutate },
           },
-          ...(canNestUnder(depth)
+          ...(props.canAddChild
             ? [
                 {
                   id: "add-child",
@@ -340,7 +327,7 @@ function ChecklistRow(props: {
         <Pressable
           accessibilityRole="button"
           accessibilityState={{ expanded: open }}
-          accessibilityLabel={`${item.text}, ${ownerLabel}, ${CHECKLIST_STATE_LABEL[item.state]}`}
+          accessibilityLabel={`${item.text}, ${CHECKLIST_STATE_LABEL[item.state]}`}
           accessibilityHint={open ? "Hides details" : "Shows details"}
           onPress={() => props.onExpand(item.id)}
           className="min-h-11 min-w-0 flex-1 justify-center gap-0.5 py-2 active:opacity-60"
@@ -355,11 +342,12 @@ function ChecklistRow(props: {
             {item.ref ? `${item.ref} · ` : ""}
             {item.text}
           </Text>
-          <Text className="font-sans text-xs text-foreground-muted">
-            {checklistOwnerLabel(item.owner)}
-            {item.state === "open" ? "" : ` · ${CHECKLIST_STATE_LABEL[item.state]}`}
-            {item.details.trim() === "" ? "" : " · Has details"}
-          </Text>
+          {item.state !== "open" || item.details.trim() !== "" ? (
+            <Text className="font-sans text-xs text-foreground-muted">
+              {item.state === "open" ? "Has details" : CHECKLIST_STATE_LABEL[item.state]}
+              {item.state !== "open" && item.details.trim() !== "" ? " · Has details" : ""}
+            </Text>
+          ) : null}
         </Pressable>
         <Menu
           accessible
@@ -401,7 +389,7 @@ function ChecklistItemDetails(props: { readonly item: ListItem }) {
         </Text>
       ) : null}
       <Text className="text-xs text-foreground-muted">
-        {checklistOwnerLabel(item.owner)} · {CHECKLIST_STATE_LABEL[item.state]} · Added{" "}
+        {CHECKLIST_STATE_LABEL[item.state]} · Added{" "}
         <RelativeTime timestamp={item.createdAt} />
         {item.doneAt ? (
           <>
@@ -556,17 +544,6 @@ function ChecklistEditor(props: {
         textAlignVertical="top"
         className="min-h-28"
       />
-      <View className="gap-1">
-        <Text className="text-xs text-foreground-muted" textRole="footnote">
-          Who is responsible
-        </Text>
-        <SegmentedControl
-          size="compact"
-          selected={draft.owner}
-          onSelect={(owner) => editChecklistDraft(draftKey, { owner })}
-          options={OWNER_OPTIONS}
-        />
-      </View>
     </FitSheet>
   );
 }

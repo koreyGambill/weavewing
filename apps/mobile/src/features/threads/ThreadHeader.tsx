@@ -164,7 +164,7 @@ export function ThreadHeader(props: {
     if (props.hasSavedThread) {
       items.push({
         id: "checklist",
-        title: "Checklist",
+        title: "Personal to-dos",
         icon: "checkmark.circle",
         onPress: () => setOpenSheet("checklist"),
       });
