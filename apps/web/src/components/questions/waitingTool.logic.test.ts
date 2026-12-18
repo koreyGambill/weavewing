@@ -55,6 +55,23 @@ const refs = (rows: ReadonlyArray<{ readonly threadKey: string; readonly ref: st
   rows.map((row) => `${row.threadKey.split(":")[1]}/${row.ref}`);
 
 describe("waitingToolLists", () => {
+  it("lists only the open successor of a reopened correction", () => {
+    const lists = waitingToolLists(
+      [
+        thread("corrections", 1, {
+          waiting: [
+            item("question", "Q1", "replaced"),
+            item("question", "Q2", "replaced"),
+            item("question", "Q3"),
+          ],
+        }),
+      ],
+      [ENV],
+    );
+    expect(refs(lists.questions)).toEqual(["corrections/Q3"]);
+    expect(lists.deferred).toEqual([]);
+  });
+
   it("skips empty threads before sorting and keeps threads with only answers", () => {
     let timestampReads = 0;
     const empty = {
