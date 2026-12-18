@@ -23,7 +23,7 @@ import { HANDOFF_SUMMARY_INPUT_LIMIT } from "@weave/provider-core/server/textGen
 import * as ThreadRecord from "../threadRecord/ThreadRecord.ts";
 import * as ThreadWorkspace from "../threadWorkspace/ThreadWorkspace.ts";
 import { GroupService } from "./groups/GroupService.ts";
-import { briefContextMap, quietGoalIds } from "../threadWorkspace/briefContextMap.ts";
+import { briefContextMap, sourceGroupContext } from "../threadWorkspace/briefContextMap.ts";
 import * as ContextHandoffService from "./ContextHandoffService.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectStore from "./ProjectStore.ts";
@@ -270,12 +270,17 @@ const make = Effect.fn("MessageSummaryService.make")(function* (dailyLimit: numb
               "workspace index",
             )
           : null;
-      const goalProjection =
+      const groupContext =
         boundary === undefined && Option.isSome(groups)
-          ? yield* orNull(groups.value.list(thread.id), "goal references")
+          ? yield* groups.value.list().pipe(
+              Effect.flatMap((snapshot) =>
+                groups.value
+                  .scopeThread(thread.id)
+                  .pipe(Effect.map((source) => sourceGroupContext(snapshot, source))),
+              ),
+              Effect.orElseSucceed(() => null),
+            )
           : null;
-      const goals = goalProjection?.groups ?? [];
-      const quiet = quietGoalIds(goals);
       const record = yield* orNull(threadRecord.overview(thread.id), "standing instructions");
       const messages: SavedContextMessage[] = [];
       let leftOutMessages = 0;
@@ -328,10 +333,8 @@ const make = Effect.fn("MessageSummaryService.make")(function* (dailyLimit: numb
         earlierMessages: read.hasEarlier,
         leftOutMessages,
         brief: saved?.brief ?? null,
-        questions:
-          saved?.questions.filter(
-            ({ targetGroupId }) => targetGroupId === undefined || !quiet.has(targetGroupId),
-          ) ?? [],
+        questions: saved?.questions ?? [],
+        groupContext,
         olderQuestions: saved?.more ?? 0,
         record: record?.inForce ?? [],
         unreadable,
@@ -342,7 +345,7 @@ const make = Effect.fn("MessageSummaryService.make")(function* (dailyLimit: numb
             : {
                 revision: workspace.revision,
                 updatedAt: workspace.updatedAt,
-                map: briefContextMap(workspace, { includeQuestions: false, goals }),
+                map: briefContextMap(workspace, { includeQuestions: false, groups: groupContext }),
               },
       });
       return { kind: "saved_context", ...rendered } as const;

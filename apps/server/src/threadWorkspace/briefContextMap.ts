@@ -1,10 +1,15 @@
 import {
   THREAD_QUESTION_LIST_LIMIT,
+  GroupMembershipRelation,
   ListLink,
   type Group,
   type GroupTrackerLink,
+  type GroupId,
+  type GroupProjection,
+  type ScopedThreadRef,
   type ThreadWorkspace,
 } from "@weave/contracts";
+import { questionTargetIsInactive } from "../waitingItems/waitingContext.ts";
 import * as Schema from "effect/Schema";
 
 /** The most UTF-8 bytes the serialized map may take, so a long list cannot crowd out the brief. */
@@ -71,6 +76,9 @@ const QuestionEntry = Schema.Struct({
 const GoalEntry = Schema.Struct({
   id: Schema.String,
   name: Schema.String,
+  kind: Schema.Literals(["goal", "initiative"]),
+  lead: Schema.Boolean,
+  relation: Schema.optional(GroupMembershipRelation),
   status: Schema.NullOr(Schema.String),
   detail: Schema.optional(Schema.String),
   tickets: Schema.Array(
@@ -81,21 +89,58 @@ const GoalEntry = Schema.Struct({
     }),
   ),
 });
-type SourceGoal = Pick<Group, "id" | "kind" | "name" | "status" | "statusReason" | "notes"> & {
+type SourceGoal = Pick<Group, "id" | "name" | "status" | "statusReason" | "notes"> & {
+  readonly kind: "goal" | "initiative";
   readonly trackerLinks: ReadonlyArray<
     Pick<GroupTrackerLink, "tracker" | "target" | "key" | "url">
   >;
 };
 
-export const quietGoalIds = (goals: ReadonlyArray<SourceGoal>) =>
-  new Set(
-    goals
-      .filter(
-        ({ kind, status }) =>
-          kind === "goal" && (status === "paused" || status === "done" || status === "dropped"),
-      )
-      .map(({ id }) => id),
+type SourceRelationship = SourceGoal & {
+  readonly lead: boolean;
+  readonly relation?: GroupMembershipRelation;
+};
+
+export function sourceGroupContext(projection: GroupProjection, source: ScopedThreadRef) {
+  const matches = (thread: ScopedThreadRef) =>
+    thread.threadId === source.threadId && thread.environmentId === source.environmentId;
+  const memberships = new Map(
+    projection.memberships
+      .filter(({ thread }) => matches(thread))
+      .map(({ groupId, relation }) => [groupId, relation]),
   );
+  const index = new Map(projection.groups.map((group) => [group.id, group]));
+  const relationships: SourceRelationship[] = [];
+  for (const group of projection.groups) {
+    const lead = group.leadThread !== null && matches(group.leadThread);
+    const relation = memberships.get(group.id);
+    if (group.kind !== "group" && (lead || relation !== undefined)) {
+      const { id, kind, name, status, statusReason, notes, trackerLinks } = group;
+      relationships.push({
+        id,
+        kind,
+        name,
+        status,
+        ...(statusReason === undefined ? {} : { statusReason }),
+        notes,
+        trackerLinks,
+        lead,
+        ...(relation === undefined ? {} : { relation }),
+      });
+    }
+  }
+  return {
+    relationships,
+    questionTargetIsActive: (id: GroupId) => {
+      const target = index.get(id);
+      return (
+        target !== undefined && target.kind !== "group" && !questionTargetIsInactive(target, index)
+      );
+    },
+  };
+}
+
+export type SourceGroupContext = ReturnType<typeof sourceGroupContext>;
 
 const Omitted = Schema.Struct({
   openWork: Schema.Int,
@@ -157,15 +202,16 @@ export const briefContextMap = (
   workspace: Pick<ThreadWorkspace, "items" | "artifacts" | "questions">,
   {
     includeQuestions,
-    goals = [],
-  }: { readonly includeQuestions: boolean; readonly goals?: ReadonlyArray<SourceGoal> },
+    groups = null,
+  }: { readonly includeQuestions: boolean; readonly groups?: SourceGroupContext | null },
 ): BriefContextMap => {
   const basis = [
     includeQuestions ? BASIS : BASIS_WITHOUT_QUESTIONS,
-    ...(goals.some(({ kind }) => kind === "goal")
-      ? [
-          "Goals come from the source thread’s saved memberships. Goal statuses are recorded values. Goal tickets are saved references and are not checked.",
-        ]
+    groups === null
+      ? "Initiative and goal information could not be read."
+      : "Initiative and goal relationships and statuses are saved values. Member and watches describe membership. Lead is recorded separately. Tickets are saved references.",
+    ...(includeQuestions
+      ? ["Questions with paused, closed, missing or unavailable targets are omitted."]
       : []),
   ].join(" ");
   let budget =
@@ -173,10 +219,11 @@ export const briefContextMap = (
     bytes({ basis, openWork: [], links: [], artifacts: [], openQuestions: [] }) -
     OMITTED_RESERVE_BYTES;
 
-  const goalEntries = goals
-    .filter(({ kind }) => kind === "goal")
+  const relationships = groups?.relationships ?? [];
+  const goalEntries = relationships
+    .filter(({ id }) => listable(id))
     .toSorted((a, b) => a.id.localeCompare(b.id))
-    .map(({ id, name, status, statusReason, notes, trackerLinks }) => {
+    .map(({ id, name, status, statusReason, notes, trackerLinks, kind, lead, relation }) => {
       const detail =
         status === "paused" || status === "blocked"
           ? statusReason
@@ -186,6 +233,9 @@ export const briefContextMap = (
       return {
         id,
         name: clip(name),
+        kind,
+        lead,
+        ...(relation === undefined ? {} : { relation }),
         status,
         ...(detail ? { detail: clip(detail) } : {}),
         tickets: trackerLinks.flatMap(({ target, tracker, key, url }) =>
@@ -197,13 +247,13 @@ export const briefContextMap = (
     });
   const indexedGoals = fill(goalEntries, MAX_LINKS, BRIEF_CONTEXT_MAP_MAX_BYTES / 4);
   budget -= indexedGoals.used + bytes({ goals: [] });
-  const quiet = quietGoalIds(goals);
   const waiting = includeQuestions
     ? workspace.questions
         .filter(
           (question) =>
             question.state === "open" &&
-            (question.targetGroupId === undefined || !quiet.has(question.targetGroupId)),
+            (question.targetGroupId === undefined ||
+              groups?.questionTargetIsActive(question.targetGroupId) === true),
         )
         .toReversed()
     : [];
@@ -351,7 +401,7 @@ export const briefContextMap = (
     artifacts: artifactEntries.length - artifacts.kept.length + unlistedArtifacts,
     openQuestions: waiting.length - questions.kept.length,
   };
-  const omittedGoals = goalEntries.length - indexedGoals.kept.length;
+  const omittedGoals = relationships.length - indexedGoals.kept.length;
   const readWith = [
     ...(omittedGoals > 0 ? ["weave_thread_read"] : []),
     ...(counts.openWork > 0 || counts.links > 0 || work.some((entry) => entry.moreLinks)

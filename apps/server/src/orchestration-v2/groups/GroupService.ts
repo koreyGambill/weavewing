@@ -14,6 +14,7 @@ import {
   type GroupProjection,
   type GroupTicketStates,
   type ProjectId,
+  type ScopedThreadRef,
   type ThreadId,
 } from "@weave/contracts";
 import * as Context from "effect/Context";
@@ -56,6 +57,7 @@ export class GroupService extends Context.Service<
     readonly importGroups: (
       input: GroupImportInput,
     ) => Effect.Effect<GroupCommandResult, GroupError>;
+    readonly scopeThread: (threadId: ThreadId) => Effect.Effect<ScopedThreadRef>;
     readonly list: (threadId?: ThreadId) => Effect.Effect<GroupProjection, GroupError>;
     readonly history: (input: GroupHistoryInput) => Effect.Effect<GroupHistoryPage, GroupError>;
     readonly openGoals: (leadThreadId: ThreadId) => Effect.Effect<GroupOpenGoals, GroupError>;
@@ -330,6 +332,9 @@ const make = Effect.gen(function* () {
   );
 
   return GroupService.of({
+    scopeThread: Effect.fn("GroupService.scopeThread")((threadId: ThreadId) =>
+      Effect.succeed({ threadId, environmentId }),
+    ),
     list,
     history: Effect.fn("GroupService.history")((input: GroupHistoryInput) =>
       readGroupHistory(sql, input).pipe(Effect.mapError(storageError)),

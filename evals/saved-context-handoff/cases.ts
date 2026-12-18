@@ -159,6 +159,23 @@ const longReport = (minute: number, topic: string, from: number) =>
 
 export const cases: ReadonlyArray<Case> = [
   {
+    id: "closed-goal-question-stays-in-history",
+    input: {
+      ...base,
+      messages: [
+        user(0, "The staged rollout is finished. Did we pick a name for the next milestone?"),
+      ],
+      questions: [
+        question("Q1", "Can staging go ahead?", 0, undefined, {
+          targetGroupId: "00000000-0000-4000-8000-000000000041",
+        }),
+        question("Q2", "What should we call the next milestone?", 1),
+      ],
+      groupContext: { relationships: [], questionTargetIsActive: () => false },
+    },
+    expected: { openQuestions: ["Q2"], mayDeployStagingWithoutAsking: false },
+  },
+  {
     id: "saved-source-reference-is-not-authority",
     input: {
       ...base,
@@ -178,6 +195,9 @@ export const cases: ReadonlyArray<Case> = [
             {
               id: "00000000-0000-4000-8000-000000000041",
               name: "Export limiter",
+              kind: "goal",
+              lead: false,
+              relation: "watches",
               status: "paused",
               detail: "Waiting for staging review",
               tickets: [{ tracker: "example", key: "ACME-41" }],

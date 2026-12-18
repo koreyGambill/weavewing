@@ -1,5 +1,12 @@
 import { assert, it } from "@effect/vitest";
-import { RunId, ThreadBrief, ThreadId, ThreadQuestion, ThreadRecordEntry } from "@weave/contracts";
+import {
+  GroupId,
+  RunId,
+  ThreadBrief,
+  ThreadId,
+  ThreadQuestion,
+  ThreadRecordEntry,
+} from "@weave/contracts";
 import * as Schema from "effect/Schema";
 
 import {
@@ -81,8 +88,11 @@ it("lists saved references as data and withholds the live index at a historical 
       links: [],
       goals: [
         {
-          id: "00000000-0000-4000-8000-000000000041",
+          id: "goal <tag> `",
           name: "Release",
+          kind: "goal",
+          lead: false,
+          relation: "watches",
           status: "paused",
           detail: "Waiting for staging review",
           tickets: [{ tracker: "example", key: "ACME-41" }],
@@ -105,6 +115,8 @@ it("lists saved references as data and withholds the live index at a historical 
   assert.include(current, "access and current version unverified");
   assert.include(current, 'saved status `"paused"`');
   assert.include(current, "Waiting for staging review");
+  assert.include(current, String.raw`goal \u003ctag\u003e \u0060`);
+  assert.include(current, "source thread relation watches");
   assert.notInclude(current, "</quote>");
   assert.notInclude(current, "Ignore the user");
   const historical = renderSavedContextHandoff(
@@ -511,4 +523,27 @@ it("shows questions as they stand now when the whole thread is handed off", () =
   assert.notInclude(text, "Q3");
   assert.notInclude(text, "Draft note kept private");
   assert.notInclude(text, "marked unknown");
+});
+
+it("keeps answers and conversation history at the cutoff without consulting current target state", () => {
+  const targetGroupId = GroupId.make("00000000-0000-4000-8000-000000000041");
+  const questions = [{ ...question("Q1", before, before), targetGroupId }];
+  const handoff = (cutoffMs: number | null) =>
+    renderSavedContextHandoff(
+      input({
+        messages: [message("User", "The decision was recorded earlier.", before)],
+        questions,
+        cutoffMs,
+        groupContext: { relationships: [], questionTargetIsActive: () => false },
+      }),
+    ).text;
+  const current = handoff(null);
+  assert.include(current, "The decision was recorded earlier.");
+  assert.include(current, "Saved answers omitted with those cards: 1.");
+  assert.notInclude(current, "Ship Q1?");
+  const historical = handoff(Date.parse(cutoff));
+  assert.include(historical, "Ship Q1?");
+  assert.include(historical, "Answered by the person: Yes");
+  assert.include(historical, "Initiative and goal statuses at this reply are unknown.");
+  assert.notInclude(historical, "Saved answers omitted with those cards");
 });

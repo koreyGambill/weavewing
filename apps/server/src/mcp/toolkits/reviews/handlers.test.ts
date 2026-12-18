@@ -1,6 +1,7 @@
 import { expect, it } from "@effect/vitest";
 import {
   EnvironmentId,
+  GroupError,
   ProviderInstanceId,
   ThreadId,
   ThreadWorkspaceError,
@@ -13,6 +14,8 @@ import { McpSchema, McpServer } from "effect/ai";
 import { ThreadWorkspace, emptyWorkspace } from "../../../threadWorkspace/ThreadWorkspace.ts";
 import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as McpHttpServer from "../../McpHttpServer.ts";
+import { GroupService } from "../../../orchestration-v2/groups/GroupService.ts";
+import { sourceGroupFixture } from "../../../threadWorkspace/sourceGroups.testkit.ts";
 import * as Invocation from "../../McpInvocationContext.ts";
 import type { BriefContextMap } from "../../../threadWorkspace/briefContextMap.ts";
 import { idleThreadProjection, liveThreadShell } from "../../McpToolAccess.testkit.ts";
@@ -108,6 +111,7 @@ const scope: Invocation.McpInvocationScope = {
   },
   client: undefined,
 };
+const groups = sourceGroupFixture({ environmentId: scope.environmentId, threadId });
 const client = McpSchema.McpServerClient.of({
   clientId: 1,
   protocolVersion: "2025-06-18",
@@ -141,6 +145,7 @@ const call = (
   args: Record<string, unknown>,
   invocation = scope,
   missingOwner = false,
+  groupLookup: "success" | "failure" | "absent" = "absent",
 ) =>
   Effect.gen(function* () {
     const server = yield* McpServer.McpServer;
@@ -155,10 +160,35 @@ const call = (
       McpHttpServer.layerReviewToolkit.pipe(
         Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
         Layer.provide(
+          groupLookup === "absent"
+            ? Layer.empty
+            : Layer.mock(GroupService)({
+                list: (filter) => {
+                  expect(filter).toBeUndefined();
+                  return groupLookup === "success"
+                    ? Effect.succeed(groups.snapshot)
+                    : Effect.fail(
+                        new GroupError({ reason: "storage", cause: "private storage error" }),
+                      );
+                },
+              }),
+        ),
+        Layer.provide(
           Layer.mock(ThreadWorkspace)({
             get: (input) => {
               workspaceReads.push(input);
-              return Effect.succeed(workspace);
+              return Effect.succeed({
+                ...workspace,
+                questions: [
+                  ...workspace.questions,
+                  { ...question("Q3", "Paused child?", "open"), targetGroupId: groups.child.id },
+                  { ...question("Q4", "Missing goal?", "open"), targetGroupId: groups.missing },
+                  {
+                    ...question("Q5", "Initiative decision?", "open"),
+                    targetGroupId: groups.initiative.id,
+                  },
+                ],
+              });
             },
             updateBrief: ({ expectedRevision, text }, caller) =>
               expectedRevision === 0
@@ -496,4 +526,38 @@ it.effect("names the user tasks a call filed so their cards go at the call", () 
     });
     expect(edit.structuredContent).not.toHaveProperty("filedTasks");
   }),
+);
+
+it.effect.each(["success", "failure", "absent"] as const)(
+  "scopes initiative references and keeps the brief readable when group lookup is %s",
+  (lookup) =>
+    Effect.gen(function* () {
+      const result = yield* call(
+        "thread_brief_read",
+        {},
+        {
+          ...scope,
+          capabilities: new Set(["orchestration", "questions"]),
+        },
+        false,
+        lookup,
+      );
+      expect(result.isError).toBeFalsy();
+      const { contextMap } = result.structuredContent as { contextMap: BriefContextMap };
+      expect(contextMap.openQuestions.map(({ id }) => id)).toEqual(
+        lookup === "success" ? ["Q5", "Q1"] : ["Q1"],
+      );
+      if (lookup === "success") {
+        expect(contextMap.goals).toEqual([
+          expect.objectContaining({ kind: "initiative", lead: true }),
+          expect.objectContaining({ name: "Watched child", relation: "watches", lead: false }),
+          expect.objectContaining({ name: "Closed goal", relation: "member", lead: false }),
+        ]);
+      } else {
+        expect(contextMap.basis).toContain("could not be read");
+        expect(contextMap.goals).toBeUndefined();
+      }
+      expect(JSON.stringify(result)).not.toContain("Private foreign");
+      expect(JSON.stringify(result)).not.toContain("Private paused ancestor");
+    }),
 );

@@ -7,7 +7,7 @@ import type {
 } from "@weave/contracts";
 import { HANDOFF_SUMMARY_INPUT_LIMIT } from "@weave/provider-core/server/textGenerationPrompts";
 import * as DateTime from "effect/DateTime";
-import type { BriefContextMap } from "../threadWorkspace/briefContextMap.ts";
+import type { BriefContextMap, SourceGroupContext } from "../threadWorkspace/briefContextMap.ts";
 
 /** One saved message from the person or the agent, oldest first. */
 export interface SavedContextMessage {
@@ -31,6 +31,7 @@ export interface SavedContextInput {
   readonly leftOutMessages: number;
   readonly brief: ThreadBrief | null;
   readonly questions: ReadonlyArray<ThreadQuestion>;
+  readonly groupContext?: SourceGroupContext | null;
   readonly olderQuestions: number;
   /** The record in force for the source thread now, including entries that reach it from elsewhere. */
   readonly record: ReadonlyArray<ThreadRecordEntry>;
@@ -80,11 +81,11 @@ function sourceRows(input: SavedContextInput): string[] {
   if (input.cutoffMs !== null || !input.sourceIndex) return [];
   const { map } = input.sourceIndex;
   return [
-    ...(map.goals ?? []).flatMap(({ id, name, status, detail, tickets }) => [
-      `- Goal ${reference(id)} ${reference(name)}${status === null ? "" : ` · saved status ${reference(status)}`}${detail === undefined ? "" : ` · ${reference(detail)}`}.`,
+    ...(map.goals ?? []).flatMap(({ id, kind, name, lead, relation, status, detail, tickets }) => [
+      `- ${kind === "initiative" ? "Initiative" : "Goal"} ${reference(id)} ${reference(name)}${lead ? " · source thread is lead" : ""}${relation === undefined ? "" : ` · source thread relation ${relation}`}${status === null ? "" : ` · saved status ${reference(status)}`}${detail === undefined ? "" : ` · ${reference(detail)}`}.`,
       ...tickets.map(
         ({ tracker, key, url }) =>
-          `- Goal ${reference(id)} ticket ${reference(tracker)} ${reference(key)}${url === undefined ? "" : ` ${reference(url)}`} · saved reference; access and current version unverified.`,
+          `- ${kind === "initiative" ? "Initiative" : "Goal"} ${reference(id)} ticket ${reference(tracker)} ${reference(key)}${url === undefined ? "" : ` ${reference(url)}`} · saved reference; access and current version unverified.`,
       ),
     ]),
     ...map.links
@@ -358,14 +359,33 @@ export function renderSavedContextHandoff(input: SavedContextInput): {
     );
   }
 
+  if (cutoffMs === null && input.groupContext === null) {
+    limits.push("Initiative and goal relationships and statuses could not be read.");
+  }
+  let omittedTargetedCards = 0;
+  let omittedTargetedAnswers = 0;
   let unknownQuestions = 0;
   const questionLines = input.questions.flatMap((question) => {
     const at = questionAt(question, cutoffMs);
-    if (at === null) return [];
+    if (at === null || at === "closed") return [];
+    if (
+      cutoffMs === null &&
+      question.targetGroupId !== undefined &&
+      input.groupContext?.questionTargetIsActive(question.targetGroupId) !== true
+    ) {
+      omittedTargetedCards += 1;
+      if (at === "answered") omittedTargetedAnswers += 1;
+      return [];
+    }
     if (at === "unknown") unknownQuestions += 1;
     const line = questionLine(question, at, cutoffMs !== null);
     return line === null ? [] : [{ id: question.id, line: quote(line) }];
   });
+  if (omittedTargetedCards > 0) {
+    limits.push(
+      `Question cards omitted because their initiative or goal was inactive or could not be verified: ${omittedTargetedCards}. Saved answers omitted with those cards: ${omittedTargetedAnswers}.`,
+    );
+  }
   const questionOutcome = keepWhole(
     questionLines.map(({ line }) => line.length + 1),
     questionLines
@@ -390,7 +410,7 @@ export function renderSavedContextHandoff(input: SavedContextInput): {
   }
   if (cutoffMs !== null && shownQuestions.length > 0) {
     limits.push(
-      "Questions show their state at this reply; later answers, drafts and changes are left out.",
+      "Questions show their state at this reply; later answers, drafts and changes are left out. Initiative and goal statuses at this reply are unknown.",
     );
   }
   if (unknownQuestions > 0) {

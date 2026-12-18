@@ -97,40 +97,36 @@ describe("briefContextMap", () => {
       { ...workspace, questions: [] },
       {
         includeQuestions: false,
-        goals: [
-          {
-            id,
-            kind: "goal",
-            name: "Export",
-            status: "paused",
-            statusReason: "Waiting for QA",
-            notes: "Old progress",
-            trackerLinks: [{ target: "ticket", tracker: "example", key: "ACME-41" }],
-          },
-        ],
+        groups: {
+          questionTargetIsActive: () => false,
+          relationships: [
+            {
+              id,
+              kind: "goal",
+              lead: false,
+              relation: "watches",
+              name: "Export",
+              status: "paused",
+              statusReason: "Waiting for QA",
+              notes: "Old progress",
+              trackerLinks: [{ target: "ticket", tracker: "example", key: "ACME-41" }],
+            },
+          ],
+        },
       },
     );
     expect(map.goals).toEqual([
       {
         id,
         name: "Export",
+        kind: "goal",
+        lead: false,
+        relation: "watches",
         status: "paused",
         detail: "Waiting for QA",
         tickets: [{ tracker: "example", key: "ACME-41" }],
       },
     ]);
-  });
-
-  it("omits waiting cards for paused and completed goals", () => {
-    const id = GroupId.make("00000000-0000-4000-8000-000000000001");
-    const saved = { ...workspace, questions: [{ ...workspace.questions[0]!, targetGroupId: id }] };
-    for (const status of ["paused", "done", "dropped"] as const) {
-      const map = briefContextMap(saved, {
-        ...own,
-        goals: [{ id, kind: "goal", name: "Export", status, notes: "", trackerLinks: [] }],
-      });
-      expect(map.openQuestions).toEqual([]);
-    }
   });
 
   it("maps open work to its links, artifact versions and open questions", () => {
@@ -349,7 +345,13 @@ describe("briefContextMap", () => {
         targetGroupId: GroupId.make("00000000-0000-4000-8000-000000000001"),
       },
     ];
-    const ownMap = briefContextMap({ ...workspace, questions }, own);
+    const ownMap = briefContextMap(
+      { ...workspace, questions },
+      {
+        ...own,
+        groups: { relationships: [], questionTargetIsActive: () => true },
+      },
+    );
     expect(ownMap.openQuestions).toEqual([
       {
         id: "Q1",

@@ -6,6 +6,7 @@ import {
   CommandId,
   EnvironmentId,
   EventId,
+  GroupError,
   MessageId,
   ProjectId,
   ProviderDriverKind,
@@ -14,6 +15,7 @@ import {
   ThreadId,
   TurnItemId,
   type ThreadBrief,
+  type ThreadQuestion,
   type TurnOrigin,
 } from "@weave/contracts";
 import * as DateTime from "effect/DateTime";
@@ -26,6 +28,8 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import * as ThreadRecord from "../threadRecord/ThreadRecord.ts";
 import * as ThreadWorkspace from "../threadWorkspace/ThreadWorkspace.ts";
+import { sourceGroupFixture } from "../threadWorkspace/sourceGroups.testkit.ts";
+import { GroupService } from "./groups/GroupService.ts";
 import { ThreadWorktreeRestore } from "../workspace/restoreMissingWorktree.ts";
 import {
   makeClaudeRestartReplayHarness,
@@ -70,6 +74,8 @@ function makeHarness(options: {
     TextGeneration.TextGeneration["Service"]["generateMessageSummary"]
   >;
   readonly brief?: ThreadBrief;
+  readonly questions?: ReadonlyArray<ThreadQuestion>;
+  readonly groups?: Layer.Layer<GroupService>;
   /** Hydrates pre-upgrade transcripts with the real importer instead of the no-op. */
   readonly legacyImporter?: boolean;
 }) {
@@ -109,7 +115,8 @@ function makeHarness(options: {
           layerSettings,
           ProjectStore.layer.pipe(Layer.provide(layerDatabase)),
           Layer.mock(TextGeneration.TextGeneration)({ generateMessageSummary }),
-          savedRecords({ brief: options.brief ?? null }),
+          savedRecords({ brief: options.brief ?? null, questions: options.questions }),
+          ...(options.groups ? [options.groups] : []),
           layerOrchestrator,
         ),
       ),
@@ -128,10 +135,14 @@ function makeHarness(options: {
   };
 }
 
-const savedRecords = (records: { readonly brief: ThreadBrief | null }) =>
+const savedRecords = (records: {
+  readonly brief: ThreadBrief | null;
+  readonly questions?: ReadonlyArray<ThreadQuestion> | undefined;
+}) =>
   Layer.mergeAll(
     Layer.mock(ThreadWorkspace.ThreadWorkspace)({
-      readSaved: () => Effect.succeed({ brief: records.brief, questions: [], more: 0 }),
+      readSaved: () =>
+        Effect.succeed({ brief: records.brief, questions: records.questions ?? [], more: 0 }),
       get: ({ threadId, briefOnly }) => {
         assert.isTrue(briefOnly);
         return Effect.succeed(ThreadWorkspace.emptyWorkspace(threadId));
@@ -751,3 +762,75 @@ it.effect("drops a summary whose message was edited while it was generated", () 
     assert.strictEqual(harness.generateMessageSummary.mock.calls.length, 1);
   }).pipe(Effect.provide(harness.layer));
 });
+
+it.effect.each(["success", "failure", "absent"] as const)(
+  "prepares source relationships and question limits with group lookup %s",
+  (lookup) => {
+    const environmentId = EnvironmentId.make("example-environment");
+    const source = { environmentId, threadId: ThreadId.make("thread:message-summary:groups") };
+    const { snapshot, child, closed, initiative, missing } = sourceGroupFixture(source);
+    const at = "2026-01-01T00:00:00.000Z";
+    const card = (id: string, prompt: string): ThreadQuestion => ({
+      id,
+      prompt,
+      state: "open",
+      options: [],
+      recommendedOptionIds: [],
+      multiSelect: false,
+      createdAt: at,
+      closedAt: null,
+      answer: null,
+      answeredBy: null,
+      replacedBy: null,
+    });
+    const groups = Layer.mock(GroupService)({
+      scopeThread: (threadId) => Effect.succeed({ threadId, environmentId }),
+      list: (filter) => {
+        assert.isUndefined(filter);
+        return lookup === "success"
+          ? Effect.succeed(snapshot)
+          : Effect.fail(new GroupError({ reason: "storage", cause: "private storage error" }));
+      },
+    });
+    const harness = makeHarness({
+      ...(lookup === "absent" ? {} : { groups }),
+      questions: [
+        card("Q1", "Unassigned question?"),
+        { ...card("Q2", "Paused child question?"), targetGroupId: child.id },
+        { ...card("Q3", "Missing target question?"), targetGroupId: missing },
+        { ...card("Q4", "Initiative question?"), targetGroupId: initiative.id },
+        {
+          ...card("Q5", "Closed goal question?"),
+          targetGroupId: closed.id,
+          state: "answered",
+          closedAt: at,
+          answeredBy: "user",
+          answer: { chosenOptionIds: [], notes: "Closed card answer", submittedAt: at },
+        },
+      ],
+    });
+    return Effect.gen(function* () {
+      const service = yield* MessageSummary.MessageSummaryService;
+      const threadId = yield* createThread("groups");
+      const result = yield* service.prepareHandoff({ threadId, strategy: "saved_context" });
+      if (result.kind !== "saved_context") return assert.fail(result.kind);
+      assert.include(result.text, "Unassigned question?");
+      assert.include(result.text, "Saved answers omitted with those cards: 1.");
+      assert.notInclude(result.text, "Closed card answer");
+      assert.notInclude(result.text, "Closed goal question?");
+      assert.notInclude(result.text, "Paused child question?");
+      assert.notInclude(result.text, "Missing target question?");
+      assert.notInclude(result.text, "Private foreign");
+      assert.notInclude(result.text, "Private paused ancestor");
+      if (lookup === "success") {
+        assert.include(result.text, "Initiative question?");
+        assert.include(result.text, "source thread is lead");
+        assert.include(result.text, "source thread relation watches");
+        assert.include(result.text, "source thread relation member");
+      } else {
+        assert.notInclude(result.text, "Initiative question?");
+        assert.include(result.text, "relationships and statuses could not be read");
+      }
+    }).pipe(Effect.provide(harness.layer));
+  },
+);
