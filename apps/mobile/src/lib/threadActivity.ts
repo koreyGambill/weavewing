@@ -64,6 +64,8 @@ import type {
   OrchestrationV2UserMessageInputIntent,
   RunAttemptId,
   ScheduledTaskId,
+  TrackedAnswer,
+  TrackedAsk,
   TurnItemId,
 } from "@weave/contracts";
 import { idleCompactionOf, isCompactionCommandMessage, RunId, ThreadId } from "@weave/contracts";
@@ -87,6 +89,7 @@ import {
   sentMessageFromToolItem,
   mcpAppFromToolItem,
   questionIdsFromToolItem,
+  trackedAnswerFromToolItem,
 } from "@weave/shared/toolOutput";
 import * as DateTime from "effect/DateTime";
 import { IDLE_COMPACTION_TITLES, IDLE_COMPACTING_LABELS } from "@weave/client-runtime/user-message";
@@ -261,6 +264,14 @@ export function isLegacyArchivedFeedEntry(input: {
 
 type ThreadFeedEntryContent =
   | Extract<RawThreadFeedEntry, { type: "message" | "html-render" | "sent-message" | "mcp-app" }>
+  | {
+      readonly type: "tracked-answer";
+      readonly id: string;
+      readonly createdAt: string;
+      readonly runId: RunId | null;
+      readonly ask: TrackedAsk;
+      readonly answer: TrackedAnswer;
+    }
   | {
       readonly type: "activity-group";
       readonly id: string;
@@ -490,6 +501,10 @@ function itemQuestionIds(item: OrchestrationV2TurnItem): ReadonlyArray<string> {
   return item.type === "dynamic_tool" && item.status === "completed"
     ? questionIdsFromToolItem(item)
     : [];
+}
+
+function itemTrackedAnswer(item: OrchestrationV2TurnItem) {
+  return item.type === "dynamic_tool" ? trackedAnswerFromToolItem(item) : undefined;
 }
 
 /** The questions a lone `question_ask` or `design_ask` call created, whose rows take its place. */
@@ -1053,6 +1068,7 @@ function groupAdjacentActivities(
 
     const isStandaloneActivity =
       entry.activity.workEntry.questionAnswer !== undefined ||
+      itemTrackedAnswer(entry.activity.projectedItem.item) !== undefined ||
       entry.activity.projectedItem.item.type === "compaction" ||
       entry.activity.projectedItem.item.type === "handoff" ||
       entry.activity.projectedItem.item.type === "notification";
@@ -1656,6 +1672,7 @@ function presentationRestart(
     previous.runlessWorkActive !== runlessWorkActive ||
     previous.display.toolCallVisibility !== display.toolCallVisibility ||
     previous.display.revealedMessageId !== display.revealedMessageId ||
+    previous.display.trackedAnswers !== display.trackedAnswers ||
     !setsEqual(
       previous.display.questionCardIds ?? NO_QUESTION_CARD_IDS,
       display.questionCardIds ?? NO_QUESTION_CARD_IDS,
@@ -1809,6 +1826,37 @@ export interface ThreadFeedDisplay {
   readonly toolCallVisibility: ToolCallVisibility;
   readonly revealedMessageId: string | null;
   readonly questionCardIds?: ReadonlySet<string>;
+  readonly trackedAnswers?: {
+    readonly threadId: ThreadId;
+    readonly asks: ReadonlyMap<string, TrackedAsk>;
+  };
+}
+
+function savedAnswerReply(
+  entry: ThreadFeedActivityGroup,
+  records: NonNullable<ThreadFeedDisplay["trackedAnswers"]>,
+): Extract<ThreadFeedEntry, { type: "tracked-answer" }> | undefined {
+  const [activity] = entry.activities;
+  if (entry.activities.length !== 1 || activity?.projectedItem.sourceThreadId !== records.threadId)
+    return undefined;
+  const ref = itemTrackedAnswer(activity.projectedItem.item);
+  if (ref === undefined) return undefined;
+  const ask = records.asks.get(ref.id);
+  // A rollback can free a revision number for reuse in a different run.
+  const answer = ask?.answers.find(
+    (candidate) =>
+      candidate.n === ref.n &&
+      (candidate.runId === null || entry.runId === null || candidate.runId === entry.runId),
+  );
+  if (ask && answer)
+    return {
+      type: "tracked-answer",
+      id: entry.id,
+      createdAt: entry.createdAt,
+      runId: entry.runId,
+      ask,
+      answer,
+    };
 }
 
 const NO_QUESTION_CARD_IDS: ReadonlySet<string> = new Set();
@@ -1851,6 +1899,9 @@ export function deriveThreadFeedPresentation(
   }
   const tailStart = result.length;
   const lastEntryByRun = new Map<RunId, number>();
+  const seenAnswers = new Set(
+    result.flatMap((row) => (row.type === "tracked-answer" ? [row.answer] : [])),
+  );
 
   const retainedFeed: Array<
     Exclude<
@@ -1880,6 +1931,14 @@ export function deriveThreadFeedPresentation(
     if (runId !== null) {
       if (!firstEntryByRun.has(runId)) firstEntryByRun.set(runId, index);
       lastEntryByRun.set(runId, index);
+    }
+    if (entry.type === "activity-group" && display.trackedAnswers !== undefined) {
+      const reply = savedAnswerReply(entry, display.trackedAnswers);
+      if (reply !== undefined) {
+        if (seenAnswers.has(reply.answer)) continue;
+        seenAnswers.add(reply.answer);
+        entry = reply;
+      }
     }
     if (entry.type === "activity-group" && toolCallVisibility !== "showAll") {
       const shown = activityGroupForVisibility(entry, toolCallVisibility);

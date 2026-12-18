@@ -12,7 +12,7 @@ import { AsyncResult, Atom } from "effect/reactivity";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { useEnvironmentQuery } from "./query";
 import { useReadScopedQuery } from "./read-scoped-query";
-import { environmentSession, useEnvironmentScope } from "./session";
+import { sessionStateAtomFor, useEnvironmentScope } from "./session";
 import { environmentThreads } from "./threads";
 
 const answersRevision = Atom.family((key: string) => {
@@ -22,6 +22,7 @@ const answersRevision = Atom.family((key: string) => {
     return Option.getOrUndefined(state.data)?.thread.trackedAnswersRevision;
   });
 });
+const noAnswersRevision = Atom.make(undefined);
 
 const readThreadAsks = createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime, {
   label: "mobile:answer:read",
@@ -34,20 +35,21 @@ const readThreadAsks = createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime
       : undefined,
 });
 
-export function useTrackedAnswers(ref: ScopedThreadRef, hasWaitingAnswers: boolean) {
-  const revision = useAtomValue(answersRevision(threadKey(ref)));
-  const canRead = useEnvironmentScope(ref.environmentId, AuthOrchestrationReadScope);
+export function useTrackedAnswers(ref: ScopedThreadRef | null, hasWaitingAnswers: boolean) {
+  const revision = useAtomValue(ref === null ? noAnswersRevision : answersRevision(threadKey(ref)));
+  const environmentId = ref?.environmentId ?? null;
+  const canRead = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
   const sessionUnknown = useAtomValue(
-    environmentSession.sessionStateAtom(ref.environmentId),
+    sessionStateAtomFor(environmentId),
     (result) => result._tag === "Initial",
   );
   const query = useEnvironmentQuery(
-    canRead && (revision !== undefined || hasWaitingAnswers)
+    ref !== null && canRead && (revision !== undefined || hasWaitingAnswers)
       ? readThreadAsks({ environmentId: ref.environmentId, input: { threadId: ref.threadId } })
       : null,
   );
   // The read scope may still be granted, so the read has not been ruled out yet.
-  return !canRead && sessionUnknown ? { ...query, isPending: true } : query;
+  return ref !== null && !canRead && sessionUnknown ? { ...query, isPending: true } : query;
 }
 
 export const threadUpdateAsk = createEnvironmentRpcCommand(connectionAtomRuntime, {

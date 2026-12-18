@@ -43,36 +43,7 @@ export function TrackedAnswerCard(props: {
   readonly onOpenArtifact: (artifactId: string) => void;
 }) {
   const { ask, threadRef } = props;
-  const canUpdate = useAtomValue(threadUpdateAsk.permissionAtom(threadRef.environmentId));
-  const update = useAtomCommand(threadUpdateAsk, { reportFailure: false });
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
   const answer = ask.answers.at(-1);
-  const more = answer?.more?.trim();
-  const artifactId = trackedAnswerArtifactId(more);
-  const action = ask.state === "answered" ? "close" : ask.state === "closed" ? "reopen" : null;
-
-  const write = async (next: "close" | "reopen") => {
-    setBusy(true);
-    setError(null);
-    const result = await update({
-      environmentId: threadRef.environmentId,
-      input: { threadId: threadRef.threadId, id: ask.id, action: next },
-    });
-    setBusy(false);
-    if (result._tag === "Success") props.onChanged(result.value);
-    else if (!isAtomCommandInterrupted(result))
-      setError(`Could not save: ${String(squashAtomCommandFailure(result))}`);
-  };
-  const text = (markdown: string) => (
-    <QuestionText
-      markdown={markdown}
-      environmentId={threadRef.environmentId}
-      threadId={threadRef.threadId}
-      workspaceRoot={props.workspaceRoot}
-      setDirection={undefined}
-    />
-  );
 
   return (
     <View className="gap-3 rounded-2xl border border-border-subtle bg-card px-3.5 py-3">
@@ -88,29 +59,91 @@ export function TrackedAnswerCard(props: {
       )}
       {answer === undefined ? null : (
         <Detail label={ask.state === "owed" ? "Earlier answer" : "Answer"}>
-          {text(answer.text)}
+          <QuestionText
+            markdown={answer.text}
+            environmentId={threadRef.environmentId}
+            threadId={threadRef.threadId}
+            workspaceRoot={props.workspaceRoot}
+            setDirection={undefined}
+          />
         </Detail>
       )}
-      {more ? (
-        <Detail label="More">
-          {artifactId !== null ? (
-            <View className="items-start gap-1">
-              <Button
-                label="Open artifact"
-                icon="doc.text"
-                size="compact"
-                accessibilityLabel={`Open artifact ${artifactId}`}
-                onPress={() => props.onOpenArtifact(artifactId)}
-              />
-              <Text selectable className="font-mono text-xs text-foreground-muted">
-                {artifactId}
-              </Text>
-            </View>
-          ) : (
-            text(more)
-          )}
-        </Detail>
-      ) : null}
+      <TrackedAnswerMore
+        more={answer?.more}
+        threadRef={threadRef}
+        workspaceRoot={props.workspaceRoot}
+        onOpenArtifact={props.onOpenArtifact}
+      />
+      <TrackedAnswerActions threadRef={threadRef} ask={ask} onChanged={props.onChanged} />
+    </View>
+  );
+}
+
+/** Renders supplemental Markdown or opens the artifact named by a saved answer revision. */
+export function TrackedAnswerMore(props: {
+  readonly more: string | undefined;
+  readonly threadRef: ScopedThreadRef;
+  readonly workspaceRoot: string | null;
+  readonly onOpenArtifact: (artifactId: string) => void;
+}) {
+  const more = props.more?.trim();
+  if (!more) return null;
+  const artifactId = trackedAnswerArtifactId(more);
+  return (
+    <Detail label="More">
+      {artifactId !== null ? (
+        <View className="items-start gap-1">
+          <Button
+            label="Open artifact"
+            icon="doc.text"
+            size="compact"
+            accessibilityLabel={`Open artifact ${artifactId}`}
+            onPress={() => props.onOpenArtifact(artifactId)}
+          />
+          <Text selectable className="font-mono text-xs text-foreground-muted">
+            {artifactId}
+          </Text>
+        </View>
+      ) : (
+        <QuestionText
+          markdown={more}
+          environmentId={props.threadRef.environmentId}
+          threadId={props.threadRef.threadId}
+          workspaceRoot={props.workspaceRoot}
+          setDirection={undefined}
+        />
+      )}
+    </Detail>
+  );
+}
+
+/** Offers the explicit close or reopen action when the ask and device allow it. */
+export function TrackedAnswerActions(props: {
+  readonly threadRef: ScopedThreadRef;
+  readonly ask: TrackedAsk;
+  readonly onChanged?: (ask: TrackedAsk) => void;
+}) {
+  const { ask, threadRef } = props;
+  const canUpdate = useAtomValue(threadUpdateAsk.permissionAtom(threadRef.environmentId));
+  const update = useAtomCommand(threadUpdateAsk, { reportFailure: false });
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const action = ask.state === "answered" ? "close" : ask.state === "closed" ? "reopen" : null;
+
+  const write = async (next: "close" | "reopen") => {
+    setBusy(true);
+    setError(null);
+    const result = await update({
+      environmentId: threadRef.environmentId,
+      input: { threadId: threadRef.threadId, id: ask.id, action: next },
+    });
+    setBusy(false);
+    if (result._tag === "Success") props.onChanged?.(result.value);
+    else if (!isAtomCommandInterrupted(result))
+      setError(`Could not save: ${String(squashAtomCommandFailure(result))}`);
+  };
+  return (
+    <>
       {error === null ? null : (
         <Text selectable className="font-sans text-sm text-danger-foreground">
           {error}
@@ -142,6 +175,6 @@ export function TrackedAnswerCard(props: {
           )}
         </View>
       )}
-    </View>
+    </>
   );
 }

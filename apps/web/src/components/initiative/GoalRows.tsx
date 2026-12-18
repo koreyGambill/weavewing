@@ -39,6 +39,7 @@ import { GoalFlagList } from "../flags/GoalFlagList";
 import { GoalRequestList, GoalRequestSummary } from "./GoalRequestList";
 import { goalRuntimeSentence } from "@weave/client-runtime/goal-runtime";
 import { GoalAssignments, LiveElapsed, ThreadLink } from "./GoalAssignments";
+import { GoalCompletion } from "./GoalCompletion";
 import { Spinner } from "../ui/spinner";
 import { useGoalMutation } from "./state";
 import { GoalReasonDialog, GoalStatusReason } from "./GoalStatusReason";
@@ -624,6 +625,13 @@ export function GoalRow({
       }
     />
   );
+  const completion = (
+    <GoalCompletion
+      environmentId={environmentId}
+      initiativeId={initiative.id}
+      {...{ goal, threads }}
+    />
+  );
   const details = (
     <>
       {mutation.error && <p role="alert">{mutation.error}</p>}
@@ -794,6 +802,7 @@ export function GoalRow({
             {reason}
             {requestList}
             {disclosure}
+            {completion}
             {assignments}
             {details}
           </div>
@@ -839,6 +848,7 @@ export function GoalRow({
       {reason}
       {requestList}
       {disclosure}
+      {completion}
       {assignments}
       <SubgoalFinishOffer environmentId={environmentId} row={row} />
       {details}

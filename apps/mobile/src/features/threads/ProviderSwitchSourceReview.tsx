@@ -28,6 +28,7 @@ import {
 export function ProviderSwitchSourceReview(props: {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
+  readonly showCoverage: boolean;
   readonly preview: OrchestrationV2ProviderSwitchPreview;
 }) {
   const { preview } = props;
@@ -51,16 +52,18 @@ export function ProviderSwitchSourceReview(props: {
 
   return (
     <View className="gap-1.5">
-      {sourceCountRows(preview.coverage).map((row) => (
-        <View key={row.label} className="flex-row gap-2">
-          <AppText textRole="footnote" className="w-16 text-foreground-muted">
-            {row.label}
-          </AppText>
-          <AppText selectable textRole="footnote" className="min-w-0 flex-1 text-foreground">
-            {row.value}
-          </AppText>
-        </View>
-      ))}
+      {props.showCoverage
+        ? sourceCountRows(preview.coverage).map((row) => (
+            <View key={row.label} className="flex-row gap-2">
+              <AppText textRole="footnote" className="w-16 text-foreground-muted">
+                {row.label}
+              </AppText>
+              <AppText selectable textRole="footnote" className="min-w-0 flex-1 text-foreground">
+                {row.value}
+              </AppText>
+            </View>
+          ))
+        : null}
       {rows.length === 0 ? null : (
         <>
           <Pressable

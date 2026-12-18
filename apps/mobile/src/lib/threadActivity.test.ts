@@ -198,6 +198,74 @@ it("gives a recorded decision its own row that stays out of the settled run's fo
   ]);
 });
 
+it.each(["showAll", "zen"] as const)(
+  "shows each matched saved answer once, outside work folds in %s",
+  (toolCallVisibility) => {
+    const at = "2026-06-20T00:00:02.000Z";
+    const call = (ordinal: number, n: number, status: "completed" | "failed" = "completed") => ({
+      ...base(`answer-${ordinal}`, at, ordinal),
+      type: "dynamic_tool" as const,
+      toolName: "mcp__weave__answer_give",
+      status,
+      input: {},
+      output: { trackedAnswer: { id: "A3", n } },
+    });
+    const prompt = userMessage();
+    const earlier = { n: 1, text: "Saved first", answeredAt: at, runId };
+    const latest = { n: 2, text: "Saved second", answeredAt: at, runId, more: "See the plan." };
+    const ask = {
+      id: "A3",
+      question: "Is the plan ready?",
+      askedInMessageId: prompt.messageId,
+      state: "closed" as const,
+      createdAt: at,
+      closedAt: at,
+      answers: [earlier, latest],
+      followUps: [],
+    };
+    const assistant = {
+      ...assistantMessage(),
+      phase: "final_answer" as const,
+      text: "A distinct reply about the checks.",
+    };
+    const feed = buildThreadFeed([
+      projected(prompt, 0),
+      projected(command(), 1),
+      projected(call(2, 1), 2),
+      projected(call(3, 1), 3),
+      projected(call(4, 2, "failed"), 4),
+      projected(call(5, 2), 5, "inherited"),
+      projected(call(6, 2), 6),
+      projected(call(7, 3), 7),
+      projected(assistant, 8),
+    ]);
+    const saved = { threadId, asks: new Map([[ask.id, ask]]) };
+    const present = (trackedAnswers?: typeof saved, expandedRunIds = new Set<RunId>()) =>
+      deriveThreadFeedPresentation(feed, null, expandedRunIds, new Set(), null, false, undefined, {
+        toolCallVisibility,
+        revealedMessageId: null,
+        ...(trackedAnswers === undefined ? {} : { trackedAnswers }),
+      });
+    const rows = present(saved);
+    expect(rows.filter(({ type }) => type === "tracked-answer")).toMatchObject([
+      { ask, answer: earlier },
+      { ask, answer: latest },
+    ]);
+    expect(rows.at(-1)).toMatchObject({ type: "message", message: { text: assistant.text } });
+    expect(present().some(({ type }) => type === "tracked-answer")).toBe(false);
+    if (toolCallVisibility === "showAll") {
+      const expanded = present(saved, new Set([runId]));
+      expect(
+        expanded.flatMap((entry) =>
+          entry.type === "activity-group"
+            ? entry.activities.map(({ projectedItem }) => projectedItem.sourceItemId)
+            : [],
+        ),
+      ).toEqual([command().id, call(4, 2).id, call(5, 2).id, call(7, 3).id]);
+    }
+  },
+);
+
 it("shows a compact command as one mobile divider before, during, and after compaction", () => {
   const startedAt = "2026-06-20T00:00:01.000Z";
   const prompt = projected({ ...userMessage(), text: "/compact", idleCompaction: "onReturn" }, 0);

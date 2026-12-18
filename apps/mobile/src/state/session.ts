@@ -28,7 +28,8 @@ export function sessionHasScope(
   return result._tag !== "Failure" && session !== null && sessionGrantsScope(session, scope);
 }
 
-function sessionStateAtomFor(environmentId: EnvironmentId | null) {
+/** Selects the session state, or an idle atom when there is no environment. */
+export function sessionStateAtomFor(environmentId: EnvironmentId | null) {
   return environmentId === null
     ? EMPTY_SESSION_STATE_ATOM
     : environmentSession.sessionStateAtom(environmentId);

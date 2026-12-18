@@ -1,10 +1,15 @@
 import {
+  type ModelSelection,
+  type OrchestrationV2ContextHandoff,
+  type OrchestrationV2Run,
+  type ServerProvider,
   type OrchestrationV2ProviderTurn,
   type OrchestrationV2ProviderTurnTokenUsage,
   type OrchestrationV2ProviderThread,
   type ProviderTurnContextBreakdown,
   type ThreadTokenUsageSnapshot,
 } from "@weave/contracts";
+import { formatModelSlugName } from "@weave/shared/model";
 import { formatContextWindowTokens, formatCount } from "@weave/shared/usageFormat";
 import * as DateTime from "effect/DateTime";
 
@@ -67,6 +72,84 @@ export function latestProviderTurnTokenUsage(
     ...usage
   } = inheritedUsage;
   return usage;
+}
+
+export function composerContextReading(
+  usage: ContextWindowSnapshot | null,
+  activeReport: OrchestrationV2ProviderTurnTokenUsage | null,
+  turns: ReadonlyArray<
+    Pick<OrchestrationV2ProviderTurn, "providerThreadId" | "tokenUsage" | "model">
+  >,
+  providerThreads: ReadonlyArray<Pick<OrchestrationV2ProviderThread, "id" | "providerInstanceId">>,
+  projection?: {
+    readonly thread: Pick<ThreadStructure["thread"], "activeProviderThreadId" | "contextRewind">;
+    readonly runs: ReadonlyArray<
+      Pick<OrchestrationV2Run, "id" | "ordinal" | "providerThreadId" | "freshContext">
+    >;
+    readonly contextHandoffs: ReadonlyArray<
+      Pick<
+        OrchestrationV2ContextHandoff,
+        "targetRunId" | "toProviderThreadId" | "fromProviderThreadIds" | "status" | "history"
+      >
+    >;
+  } | null,
+) {
+  let report = activeReport;
+  if (usage === null && projection?.thread.activeProviderThreadId != null) {
+    const activeId = projection.thread.activeProviderThreadId;
+    const latestRun = projection.runs.findLast((run) => run.providerThreadId === activeId);
+    const handoff =
+      latestRun !== undefined &&
+      !latestRun.freshContext &&
+      latestRun.ordinal > (projection.thread.contextRewind?.runOrdinal ?? 0)
+        ? projection.contextHandoffs.findLast(
+            (record) =>
+              record.targetRunId === latestRun.id &&
+              record.toProviderThreadId === activeId &&
+              record.status === "ready" &&
+              record.history?.carry !== undefined,
+          )
+        : undefined;
+    if (handoff !== undefined) {
+      report = latestProviderTurnTokenUsage(
+        turns.filter(
+          (turn) =>
+            turn.providerThreadId !== activeId &&
+            handoff.fromProviderThreadIds.includes(turn.providerThreadId),
+        ),
+      );
+    }
+  }
+  const turn = report === null ? undefined : turns.findLast((turn) => turn.tokenUsage === report);
+  const instanceId = providerThreads.find(
+    (thread) => thread.id === turn?.providerThreadId,
+  )?.providerInstanceId;
+  return {
+    usage: usage ?? deriveLatestContextWindowSnapshot([], report),
+    model: turn?.model,
+    instanceId,
+    previous: usage === null && report !== null,
+  };
+}
+
+export function contextReadingAttribution(
+  reading: ReturnType<typeof composerContextReading>,
+  selection: Pick<ModelSelection, "model" | "instanceId">,
+  providers: ReadonlyArray<Pick<ServerProvider, "instanceId" | "models">>,
+  switchPending = false,
+): string | null {
+  if (reading.usage === null) return null;
+  if (
+    !switchPending &&
+    !reading.previous &&
+    (reading.model === undefined || reading.model === selection.model) &&
+    (reading.instanceId === undefined || reading.instanceId === selection.instanceId)
+  )
+    return null;
+  if (reading.model === undefined) return "Reporting model unknown";
+  const provider = providers.find((entry) => entry.instanceId === reading.instanceId);
+  const name = provider?.models.find((model) => model.slug === reading.model)?.name;
+  return `Last reported by ${name ?? formatModelSlugName(reading.model)}`;
 }
 
 /**

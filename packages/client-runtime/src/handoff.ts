@@ -393,34 +393,50 @@ function countOf(count: number, noun: string): string {
 
 type ProviderSwitchPreview = OrchestrationV2ProviderSwitchPreview;
 
-/**
- * What a previewed switch carries and leaves out, in parts clients join with " · ".
- * @example describeProviderSwitchCoverage(preview).join(" · ");
- * // "Whole conversation · 44 of 215 messages · 135 of 2767 tool results"
- */
 export function describeProviderSwitchCoverage(
   preview: Pick<ProviderSwitchPreview, "carry" | "coverage">,
 ): ReadonlyArray<string> {
   const { coverage, carry } = preview;
-  const messages = coverage.carriedMessages + coverage.omittedMessages;
-  const tools = coverage.carriedToolItems + coverage.omittedToolItems;
-  const label =
-    carry.mode === "recent"
-      ? carry.recentTokens === undefined
-        ? "Recent conversation"
-        : `Last ${formatContextWindowTokens(carry.recentTokens)} tokens`
-      : contextCarryLabel({ mode: carry.mode });
+  const carried = [
+    ...(coverage.carriedMessages === 0 ? [] : [countOf(coverage.carriedMessages, "message")]),
+    ...(coverage.carriedToolItems === 0 ? [] : [countOf(coverage.carriedToolItems, "tool result")]),
+  ].join(" and ");
+  const complete =
+    carry.mode === "whole" && !carry.fellBack && !providerSwitchOmitsHistory(preview);
+  if (complete && carried !== "") {
+    return [
+      coverage.carriedMessages + coverage.carriedToolItems === 1
+        ? `${carried} fits.`
+        : `All ${carried} fit.`,
+    ];
+  }
+  const omitted = [
+    ...(coverage.omittedMessages === 0 ? [] : [countOf(coverage.omittedMessages, "message")]),
+    ...(coverage.omittedToolItems === 0 ? [] : [countOf(coverage.omittedToolItems, "tool result")]),
+  ];
   return [
-    ...(carry.fellBack === true ? [`${label} didn't fit`, "messages first"] : [label]),
-    `${coverage.carriedMessages} of ${countOf(messages, "message")}`,
-    ...(tools === 0 ? [] : [`${coverage.carriedToolItems} of ${countOf(tools, "tool result")}`]),
+    ...(carry.fellBack ? ["The requested history did not fit. Using Messages first."] : []),
+    carried === "" ? "No saved messages or tool results will be carried." : `Carries ${carried}.`,
+    ...(omitted.length === 0 ? [] : [`Leaves out ${omitted.join(" and ")}.`]),
     ...(coverage.unavailableItems === 0
       ? []
-      : [`${countOf(coverage.unavailableItems, "item")} unreadable`]),
-    ...(carry.estimatedTokens === undefined
-      ? []
-      : [`~${formatContextWindowTokens(carry.estimatedTokens)} tokens`]),
+      : [`${countOf(coverage.unavailableItems, "item")} could not be read.`]),
   ];
+}
+
+export function describeProviderSwitchHistorySize(
+  preview: Pick<ProviderSwitchPreview, "carry" | "historyBudgetTokens">,
+): string {
+  const estimate = preview.carry.estimatedTokens;
+  const budget = preview.historyBudgetTokens;
+  return [
+    estimate === undefined
+      ? "History transfer estimate unavailable"
+      : `Estimated history transfer: ${formatContextWindowTokens(estimate)} tokens`,
+    budget === undefined
+      ? "History capacity unavailable"
+      : `Available for history: ${formatContextWindowTokens(budget)} tokens`,
+  ].join(" · ");
 }
 
 /**
@@ -493,8 +509,7 @@ const WINDOW_SOURCE_LABELS = {
 export function describeProviderSwitchWindow(input: {
   readonly sizing: OrchestrationV2ProviderSwitchSizing;
   readonly provisional?: ReadonlyArray<OrchestrationV2ProviderSwitchProvisional> | undefined;
-  /** The route's own budget when the prompt's length, not the window, limited history. */
-  readonly historyBudgetTokens?: number | undefined;
+  readonly showHistoryBudget?: boolean;
 }) {
   const { sizing } = input;
   const provisional = input.provisional?.includes("model_window") === true;
@@ -507,8 +522,10 @@ export function describeProviderSwitchWindow(input: {
     window: `${formatContextWindowTokens(sizing.windowTokens)} window, from ${source}`,
     parts: [
       `${formatContextWindowTokens(sizing.reserveTokens)} kept for work`,
-      `${formatContextWindowTokens(sizing.turnTokens + sizing.nativeTokens)} in use`,
-      `${formatContextWindowTokens(input.historyBudgetTokens ?? sizing.budgetTokens)} for history`,
+      `${formatContextWindowTokens(sizing.turnTokens + sizing.nativeTokens)} tokens accounted for outside history`,
+      ...(input.showHistoryBudget === false
+        ? []
+        : [`${formatContextWindowTokens(sizing.budgetTokens)} tokens available for history`]),
     ],
   };
 }

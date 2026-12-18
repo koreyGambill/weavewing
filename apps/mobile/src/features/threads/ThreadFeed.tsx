@@ -32,7 +32,9 @@ import { collectUnrenderedPlacedSideChats, hasVisibleMessageContent } from "./in
 import type { EnvironmentThreadShell } from "@weave/client-runtime/state/shell";
 import { DecisionCard } from "./decisions/DecisionCard";
 import { ThreadQuestionChatRows } from "./questions/ThreadQuestionChatRows";
-import { useThreadQuestionsWorkspace } from "../../state/thread-questions";
+import { useThreadQuestionsWorkspace, useWaitingCardsEnabled } from "../../state/thread-questions";
+import { useTrackedAnswers } from "../../state/tracked-answers";
+import { TrackedAnswerReplyDetails } from "./waiting/TrackedAnswerReplyDetails";
 import { LinkRequestCard } from "./LinkRequestCard";
 import { SecretRequestCard } from "./SecretRequestCard";
 import { AssistantRewindWithSummaryButton } from "./AssistantRewindWithSummaryButton";
@@ -1889,12 +1891,12 @@ function renderFeedEntry(
     );
   }
 
-  if (entry.type === "sent-message") {
+  if (entry.type === "sent-message" || entry.type === "tracked-answer") {
     return (
       <View className="mb-1 px-1">
         <MarkdownImageAvailableWidthContext value={props.markdownContentWidth}>
           <AssistantMarkdownContent
-            markdown={entry.text}
+            markdown={entry.type === "tracked-answer" ? entry.answer.text : entry.text}
             environmentId={props.environmentId}
             markdownStyles={markdownStyles.assistant}
             linkHandlers={props.markdownLinkHandlers}
@@ -1903,6 +1905,14 @@ function renderFeedEntry(
             skills={props.skills}
           />
         </MarkdownImageAvailableWidthContext>
+        {entry.type === "tracked-answer" ? (
+          <TrackedAnswerReplyDetails
+            threadRef={scopeThreadRef(props.environmentId, props.threadId)}
+            ask={entry.ask}
+            answer={entry.answer}
+            workspaceRoot={props.workspaceRoot ?? null}
+          />
+        ) : null}
       </View>
     );
   }
@@ -3009,6 +3019,20 @@ function useThreadFeedPresentation(
     () => new Set(questions?.map((question) => question.id)),
     [questions],
   );
+  const cardsOn = useWaitingCardsEnabled(props.environmentId) === true;
+  const answersRef = cardsOn ? props.detailRef : null;
+  const { data: answers } = useTrackedAnswers(answersRef, false);
+  const answersThreadId = answersRef?.threadId;
+  const trackedAnswers = useMemo(
+    () =>
+      answersThreadId === undefined || answers === null
+        ? undefined
+        : {
+            threadId: answersThreadId,
+            asks: new Map(answers.entries.map(({ ask }) => [ask.id, ask])),
+          },
+    [answersThreadId, answers],
+  );
   return appendPendingThreadMessages(
     deriveThreadFeedPresentation(
       props.feed,
@@ -3026,6 +3050,7 @@ function useThreadFeedPresentation(
         toolCallVisibility: props.toolCallVisibility ?? "showAll",
         revealedMessageId,
         questionCardIds,
+        ...(trackedAnswers === undefined ? {} : { trackedAnswers }),
       },
     ),
     props.feed,

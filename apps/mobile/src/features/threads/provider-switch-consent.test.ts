@@ -321,7 +321,7 @@ describe("approveProviderSwitch", () => {
     if (outcome.sent || outcome.next.phase !== "awaiting") return;
     const line = switchWindowLine(outcome.next);
     expect(line).toContain("32k window");
-    expect(line).toContain("9k for history");
+    expect(line).not.toContain("available for history");
     expect(line).toContain("estimate until the model starts");
   });
 

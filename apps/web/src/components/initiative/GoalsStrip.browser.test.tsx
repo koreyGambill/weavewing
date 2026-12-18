@@ -12,6 +12,8 @@ import {
   type Group,
   type GroupCommand,
   type GroupDispatchInput,
+  type GroupHistoryInput,
+  type GroupHistoryPage,
   type GroupMembership,
   type GroupProjection,
   type GroupTrackerLink,
@@ -91,6 +93,8 @@ vi.mock(import("../../rpc/requestLatencyState"), async (original) => ({
 const timestamp = "2020-01-01T00:00:00.000Z";
 // After the fake threads' last activity, so a goal confirmed then is not stale.
 const confirmedAt = "2026-03-18T00:00:00.000Z";
+const completedNote = "The new navigation is ready.\n\n  Start from the sidebar.";
+const laterNote = "Follow-up note added later.";
 
 const setup = Effect.fnUntraced(function* (
   options: {
@@ -105,6 +109,7 @@ const setup = Effect.fnUntraced(function* (
     tickets?: boolean;
     /** Records First goal as active. */
     active?: boolean;
+    completed?: boolean;
     /** Adds a second initiative the lead thread leads, with one goal. */
     secondLead?: boolean;
     /** Leaves the initiative without goals. */
@@ -367,6 +372,14 @@ const setup = Effect.fnUntraced(function* (
     initial.groups[0] = { ...initial.groups[0]!, trackerLinks: [ticket("BW-1")] };
     initial.groups[1] = { ...initial.groups[1]!, trackerLinks: [ticket("BW-2")] };
   }
+  const beforeCompletion = initial.groups[1]!;
+  const completed = {
+    ...beforeCompletion,
+    status: "done" as const,
+    statusChangedAt: confirmedAt,
+    notes: completedNote,
+  };
+  if (options.completed) initial.groups[1] = { ...completed, notes: laterNote };
   const live = yield* SubscriptionRef.make<GroupProjection | null>(options.defer ? null : initial);
   const subscribe = vi.fn(() =>
     Stream.filter(SubscriptionRef.changes(live), (value) => value !== null),
@@ -455,23 +468,43 @@ const setup = Effect.fnUntraced(function* (
       return { sequence };
     }),
   );
-  const history = answerRpc(
-    WS_METHODS.groupsHistory,
-    ({ beforeSequence }: { beforeSequence?: number }) =>
-      Effect.succeed({
-        entries: [
-          {
-            sequence: beforeSequence ? 1 : 2,
-            occurredAt: timestamp,
-            actor: beforeSequence
-              ? { kind: "system" }
-              : { kind: "thread", environmentId: ENVIRONMENT_ID, threadId: helper.id },
-            changes: [{ entity: "group", before: null, after: initial.groups[1] }],
+  const loadHistory = vi.fn(({ beforeSequence }: GroupHistoryInput) =>
+    Effect.succeed<GroupHistoryPage>(
+      options.completed
+        ? {
+            entries: [
+              beforeSequence
+                ? {
+                    sequence: 1,
+                    occurredAt: confirmedAt,
+                    actor: { kind: "thread", environmentId: ENVIRONMENT_ID, threadId: helper.id },
+                    changes: [{ entity: "group", before: beforeCompletion, after: completed }],
+                  }
+                : {
+                    sequence: 2,
+                    occurredAt: "2026-03-19T00:00:00.000Z",
+                    actor: { kind: "user" },
+                    changes: [{ entity: "group", before: completed, after: initial.groups[1]! }],
+                  },
+            ],
+            nextBeforeSequence: beforeSequence ? null : 2,
+          }
+        : {
+            entries: [
+              {
+                sequence: beforeSequence ? 1 : 2,
+                occurredAt: timestamp,
+                actor: beforeSequence
+                  ? { kind: "system" }
+                  : { kind: "thread", environmentId: ENVIRONMENT_ID, threadId: helper.id },
+                changes: [{ entity: "group", before: null, after: initial.groups[1]! }],
+              },
+            ],
+            nextBeforeSequence: beforeSequence ? null : 2,
           },
-        ],
-        nextBeforeSequence: beforeSequence ? null : 2,
-      }),
+    ),
   );
+  const history = answerRpc(WS_METHODS.groupsHistory, loadHistory);
   const doneTickets = new Set<string>();
   const ticketStates = vi.fn(() =>
     Effect.map(SubscriptionRef.get(live), (projection) =>
@@ -496,6 +529,7 @@ const setup = Effect.fnUntraced(function* (
     lead,
     helper,
     commands,
+    loadHistory,
     subscribe,
     pageUrl: `/initiatives/${initiativeId}?initiativeEnvironment=${ENVIRONMENT_ID}`,
     publish: SubscriptionRef.set(live, initial),
@@ -1076,6 +1110,45 @@ it.effect(
           .toBeVisible();
       });
     }),
+);
+
+it.effect("recovers the completion note from older history in Initiative and Goals", () =>
+  Effect.gen(function* () {
+    using fixture = yield* setup({ completed: true });
+    yield* Effect.promise(async () => {
+      await using app = await openApp(fixture.pageUrl);
+      const disclosure = page.getByRole("button", { name: "Completion report", exact: true });
+      await expect.element(disclosure).toBeVisible();
+      expect(fixture.loadHistory).not.toHaveBeenCalled();
+      await disclosure.click();
+
+      const report = page.getByRole("region", { name: "Completion report" });
+      await expect.element(report.getByText(laterNote)).not.toBeInTheDocument();
+      await report.getByRole("button", { name: "Search older history" }).click();
+      await expect.element(report.getByRole("link", { name: "Helper thread" })).toBeVisible();
+      expect(report.element().querySelector("time")?.dateTime).toBe(confirmedAt);
+      using writeText = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
+      await report.getByRole("button", { name: "Copy report", exact: true }).click();
+      await vi.waitFor(() => expect(writeText).toHaveBeenCalledWith(completedNote));
+
+      await app.appRouter.navigate({
+        to: "/$environmentId/$threadId",
+        params: { environmentId: ENVIRONMENT_ID, threadId: fixture.lead.id },
+        search: { focusGoal: fixture.firstId },
+      });
+      const strip = page.getByRole("region", { name: "Initiative goals" });
+      await strip.getByRole("button", { name: "Completion report", exact: true }).click();
+      await report.getByRole("button", { name: "Search older history" }).click();
+      await expect.element(report.getByRole("link", { name: "Helper thread" })).toBeVisible();
+      await goalAction("First goal", "Reopen");
+      await expect.element(strip.getByRole("button", { name: "Past completion" })).toBeVisible();
+      await expect
+        .element(report.getByText("The new navigation is ready.", { exact: false }))
+        .toBeVisible();
+      await report.getByRole("link", { name: "Helper thread" }).click();
+      await expect.element(page.getByRole("tab", { name: "Helper thread" })).toBeVisible();
+    });
+  }),
 );
 
 it.effect("renders read-only initiative history with the shared UTC preference and actor", () =>

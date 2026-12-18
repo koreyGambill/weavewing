@@ -105,6 +105,8 @@ function makeProjection() {
       modelSelection: { instanceId: providerInstanceId, model: "opus" },
     },
     contextTransfers: [],
+    contextHandoffs: [],
+    runs: [],
     providerThreads: [{ id: activeProviderThreadId, contextUsage: null, updatedAt: null }],
     providerTurns: [
       {
@@ -154,11 +156,14 @@ function makePreview(overrides: Partial<DefaultContextPreview> = {}): DefaultCon
   };
 }
 
-async function mountMeter(preview: DefaultContextPreview | null) {
+async function mountMeter(
+  preview: DefaultContextPreview | null,
+  projection: unknown = makeProjection(),
+) {
   const previousAct = (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean })
     .IS_REACT_ACT_ENVIRONMENT;
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-  harness.projection = makeProjection();
+  harness.projection = projection;
   harness.defaultContext = preview;
   harness.defaultContextCalls = 0;
   const container = document.createElement("div");
@@ -216,6 +221,25 @@ it("loads full turn history and Started at from useThreadDefaultContext only whi
   expect(turn3Button?.getAttribute("aria-label")).toBe(
     "Turn 3: 100,240 context (+24,100), 96,120 of 100,240 input cached (96%)",
   );
+});
+
+it("keeps the last reading visible while an undelivered switch hides the previous details", async () => {
+  await using meter = await mountMeter(makePreview(), {
+    ...makeProjection(),
+    contextHandoffs: [
+      {
+        toProviderThreadId: activeProviderThreadId,
+        status: "ready",
+        history: { carry: { mode: "messages" } },
+      },
+    ],
+  });
+  await meter.openSheet();
+  expect(meter.container.textContent).toContain("100,240 of 200,000 tokens used");
+  expect(meter.container.textContent).toContain("Showing the last reported context usage.");
+  expect(meter.container.textContent).not.toContain("No context reading yet");
+  expect(meter.container.textContent).not.toContain("By turn");
+  expect(harness.defaultContextCalls).toBe(0);
 });
 
 it("omits By turn and Started at safely when turnContext is absent or belongs to another provider thread", async () => {
