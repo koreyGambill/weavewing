@@ -2,11 +2,18 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
-import { useChannelScrollback } from "./useChannelScrollback";
+import { mergeChannelPosts, useChannelScrollback, type SourcedPost } from "./useChannelScrollback";
+import {
+  ALERTS_VIEW,
+  ChannelBrowserHeader,
+  ChannelBrowserSidebar,
+  ChannelName,
+  channelGroups,
+  channelViewKey,
+} from "./ChannelBrowser";
 import { minuteTickMs } from "@weave/client-runtime/clock";
 import { channelMarkdownPreview } from "./channelMarkdownPreview";
-import { isChannelPostSnoozed } from "./channelPostState";
-import { useAtomQueryRunner } from "../../state/use-atom-query-runner";
+import { alertReadThrough, isChannelPostSnoozed } from "./channelPostState";
 import type { ViewCountProps } from "../../views/ViewCount";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { useAtomValue } from "@effect/atom-react";
@@ -29,13 +36,18 @@ import {
   channelPost,
   channelPosts,
   channelsAtom,
+  type ChannelEntry,
 } from "../../state/channels";
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { useAtomCommand } from "../../state/use-atom-command";
 import {
-  BellOffIcon,
+  ClockIcon,
+  EyeIcon,
+  ListFilterIcon,
+  MonitorIcon,
+  SettingsIcon,
   CalendarClockIcon,
   CheckIcon,
   ChevronDownIcon,
@@ -56,13 +68,11 @@ import {
   SideToolEmpty,
   SideToolStrip,
   SideToolTime,
-  SideToolUtcToggle,
   formatSideToolDay,
   useSideToolPreferences,
 } from "../SideToolFrame";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
-import { ScrollArea } from "../ui/scroll-area";
 import { useSideAreaThreadRef } from "../threadToolsHost";
 import { useThreadShell, useThreadTitles } from "../../state/entities";
 import { scheduledTaskTitlesByEnvironmentAtom } from "../../state/scheduledTasks";
@@ -73,8 +83,6 @@ import { parseFeedDestination, type FeedDestination } from "@weave/shared/feedLi
 import {
   Menu,
   MenuCheckboxItem,
-  MenuGroup,
-  MenuGroupLabel,
   MenuItem,
   MenuItemDetail,
   MenuPopup,
@@ -87,7 +95,7 @@ import { ThreadTitle } from "../ThreadTitle";
 import { toastManager } from "../ui/toast";
 import { reportGroupMutation } from "../sidebar/useGroupMutation";
 
-type Entry = Atom.Type<typeof channelsAtom>[number];
+type Entry = ChannelEntry;
 type PostAction = Extract<ChannelDispatchInput, { type: "channel.post-action" }>["action"];
 const PAGE_SIZE = 50;
 
@@ -97,52 +105,6 @@ const EVENT_KINDS = {
   "goal-finished": { label: "Goal finished", Icon: TargetIcon },
   "initiative-done": { label: "Initiative done", Icon: MilestoneIcon },
 } as const;
-
-function alertCountLabel(count: number): string {
-  return `${count} unacknowledged ${count === 1 ? "alert" : "alerts"}`;
-}
-
-function ChannelName({ entry, qualified = false }: { entry: Entry; qualified?: boolean }) {
-  const { channel } = entry;
-  const urgent = channel.unacknowledgedAlerts?.urgent ?? 0;
-  const alerts = urgent + (channel.unacknowledgedAlerts?.important ?? 0);
-  const pending = alerts || (channel.settings.mustAcknowledge ? channel.unacknowledgedCount : 0);
-  const muted = channel.settings.unreadDot === "muted";
-  const unread = muted ? 0 : channel.unreadCount;
-  return (
-    <>
-      <span
-        className={`min-w-0 flex-1 whitespace-normal text-start wrap-anywhere ${unread ? "font-semibold" : ""}`}
-      >
-        {qualified ? entry.label : channel.name}
-      </span>
-      {muted ? (
-        <>
-          <BellOffIcon aria-hidden className="size-3 shrink-0 text-muted-foreground" />
-          <span className="sr-only">Muted</span>
-        </>
-      ) : null}
-      {unread > 0 ? (
-        <span className="shrink-0 tabular-nums text-muted-foreground">
-          {unread}
-          <span className="sr-only"> unread</span>
-        </span>
-      ) : null}
-      {pending > 0 ? (
-        <span
-          className={`shrink-0 tabular-nums ${urgent ? "text-destructive-foreground" : "text-warning-foreground"}`}
-        >
-          <span aria-hidden>{pending}</span>
-          <span className="sr-only">
-            {alerts
-              ? alertCountLabel(alerts)
-              : `${pending} unacknowledged ${pending === 1 ? "post" : "posts"}`}
-          </span>
-        </span>
-      ) : null}
-    </>
-  );
-}
 
 /** Shows eligible channel attention in the rail, picker and overflow menu. */
 export function ChannelsMark({ mark }: Pick<ViewCountProps, "mark">) {
@@ -188,17 +150,32 @@ const FeedThreadContext = createContext<ScopedThreadRef | null>(null);
 export function ChannelsView({ threadRef = null }: { threadRef?: ScopedThreadRef | null }) {
   const entries = useAtomValue(channelsAtom);
   const { key, alertEnvironment, notificationId, postId } = useChannelSelection();
-  const entry = alertEnvironment
-    ? entries.find(
-        (item) => item.channel.kind === "alerts" && item.environmentId === alertEnvironment,
-      )
-    : (entries.find((item) => item.key === key) ?? entries[0]);
+  const alertEntries = entries.filter((item) => item.channel.kind === "alerts");
+  const showingPost = notificationId !== null || postId !== null;
+  const requested = alertEnvironment
+    ? alertEntries.find((item) => item.environmentId === alertEnvironment)
+    : entries.find((item) => item.key === key);
+  const entry = requested ?? entries[0];
+  if (showingPost && !requested) {
+    return (
+      <section aria-label="Feed" className="flex min-w-0 flex-1 flex-col">
+        <div className="px-2 py-1">
+          <Button size="sm" variant="ghost" onClick={() => openChannels()}>
+            Back to feed
+          </Button>
+        </div>
+        <SideToolEmpty>The post's channel is unavailable.</SideToolEmpty>
+      </section>
+    );
+  }
   if (!entry) return <SideToolEmpty>No channels available.</SideToolEmpty>;
+  const selected = channelViewKey(entry) === ALERTS_VIEW ? alertEntries : [entry];
   return (
     <FeedThreadContext value={threadRef}>
       <ChannelFeed
-        key={entry.key}
-        entry={entry}
+        key={channelViewKey(entry)}
+        selected={selected}
+        targetEntry={showingPost ? requested : undefined}
         entries={entries}
         notificationId={notificationId}
         postId={postId}
@@ -208,89 +185,156 @@ export function ChannelsView({ threadRef = null }: { threadRef?: ScopedThreadRef
 }
 
 function ChannelFeed({
-  entry,
+  selected,
+  targetEntry,
   entries,
   notificationId,
   postId,
 }: {
-  entry: Entry;
+  selected: readonly Entry[];
+  targetEntry: Entry | undefined;
   entries: readonly Entry[];
   notificationId: string | null;
   postId: number | null;
 }) {
-  const { environmentId, channel } = entry;
-  const guidance = channel.settings.guidance;
+  const channel = selected[0]!.channel;
+  const alerts = channel.kind === "alerts";
+  const combined = alerts && selected.length > 1;
+  const [machineFilter, setMachineFilter] = useState<ReadonlySet<Entry["environmentId"]>>(
+    () => new Set(),
+  );
+  const included = selected.filter(({ environmentId }) => machineFilter.has(environmentId));
+  const allMachines = included.length === 0 || included.length === selected.length;
+  const selectedMachines = allMachines ? selected : included;
   const [filter, setFilter] = useState<Filter>("all");
-  // This thread follows the side area's thread and combines with the other filters.
   const [thisThread, setThisThread] = useState(false);
   const sideThread = useSideAreaThreadRef();
-  const besideThread = sideThread?.environmentId === environmentId ? sideThread : null;
+  const besideThread = selectedMachines.some(
+    (item) => item.environmentId === sideThread?.environmentId,
+  )
+    ? sideThread
+    : null;
   const besideTitle = useThreadShell(besideThread)?.title ?? "This thread";
-  // With no thread beside the Feed the switch has nothing to follow, so it turns off.
   if (thisThread && besideThread === null) setThisThread(false);
-  const threadFilter = thisThread && besideThread ? besideThread.threadId : null;
+  const threadFilter = thisThread ? besideThread : null;
   const narrowed = filter !== "all" || threadFilter !== null;
-  const postFilters = {
-    ...(filter === "unacknowledged"
-      ? { unacknowledged: true }
-      : filter === "flagged"
-        ? { flagged: true }
-        : {}),
-    ...(threadFilter === null ? {} : { threadId: threadFilter }),
-  };
-  const target = {
-    environmentId,
-    input: { channelId: channel.id, ...postFilters, limit: PAGE_SIZE },
-  };
-  const result = useAtomValue(channelPosts(target));
-  const readPosts = useAtomQueryRunner(channelPosts);
-  const canWrite = useAtomValue(channelDispatch.permissionAtom(environmentId));
-  const dispatch = useAtomCommand(channelDispatch, { reportFailure: false });
-  const publish = useAtomCommand(channelPost, { reportFailure: false });
-  const [publishedIds, setPublishedIds] = useState<ReadonlySet<number>>(() => new Set());
+  const [search, setSearch] = useState("");
+  const [settingsEntryKey, setSettingsEntryKey] = useState<string | null>(null);
+  const [writeDialog, setWriteDialog] = useState<
+    { mode: "create" } | { mode: "post"; key: string } | null
+  >(null);
+  const [publishedKeys, setPublishedKeys] = useState<ReadonlySet<string>>(() => new Set());
   const [posting, setPosting] = useState(false);
-  const canPost = useAtomValue(channelPost.permissionAtom(environmentId));
-  const [writeDialog, setWriteDialog] = useState<"create" | "post" | null>(null);
+  const [readThrough] = useState(
+    () => new Map(selected.map(({ key, channel }) => [key, channel.readThroughPostId ?? 0])),
+  );
+  const lastMarked = useRef(new Map<string, number>());
   const utc = useSideToolPreferences((state) => state.utc);
   const setUtc = useSideToolPreferences((state) => state.setUtc);
-  const [search, setSearch] = useState("");
-  const [settingsOpen, setSettingsOpen] = useState(false);
-  const [readThrough] = useState(channel.readThroughPostId ?? null);
-  const lastMarkedPostId = useRef(readThrough ?? 0);
-  const latest = AsyncResult.getOrElse(result, () => null);
-  const latestId = latest?.posts[0]?.id;
-  const mutate = async (input: ChannelDispatchInput) => {
-    const answer = await dispatch({ environmentId, input });
-    reportGroupMutation(answer, "Could not update channel");
-    return answer._tag === "Success";
-  };
+  const now = minuteTickMs(useNowMinute());
 
-  const markRead = useStableCallback((target: number | undefined) => {
+  const machines = [...new Map(entries.map((item) => [item.environmentId, item])).values()];
+  const access = useAtomValue(
+    Atom.make(
+      (get) =>
+        new Map(
+          machines.map(({ environmentId }) => [
+            environmentId,
+            {
+              write: get(channelDispatch.permissionAtom(environmentId)),
+              post: get(channelPost.permissionAtom(environmentId)),
+            },
+          ]),
+        ),
+    ),
+  );
+  const creatable = machines
+    .filter(({ environmentId }) => access.get(environmentId)?.write)
+    .map(({ environmentId, machineLabel }) => ({ environmentId, label: machineLabel }));
+  const settingsEntry = entries.find(
+    (item) => item.key === settingsEntryKey && access.get(item.environmentId)?.write,
+  );
+  const publishEntry =
+    writeDialog?.mode === "post"
+      ? entries.find((item) => item.key === writeDialog.key && access.get(item.environmentId)?.post)
+      : undefined;
+  const activeEntries = targetEntry ? [targetEntry] : selectedMachines;
+  const readable = activeEntries.filter(
+    (item) => threadFilter === null || item.environmentId === threadFilter.environmentId,
+  );
+  const targets = targetEntry
+    ? []
+    : readable.map((item) => ({
+        key: item.key,
+        target: {
+          environmentId: item.environmentId,
+          input: {
+            channelId: item.channel.id,
+            ...(filter === "unacknowledged" ? { unacknowledged: true } : {}),
+            ...(filter === "flagged" ? { flagged: true } : {}),
+            ...(threadFilter ? { threadId: threadFilter.threadId } : {}),
+            limit: PAGE_SIZE,
+          },
+        },
+        revision: item.channel.postsRevision ?? item.channel.latestPostAt,
+      }));
+  const results = useAtomValue(
+    Atom.make((get) =>
+      targets.map((source) => ({
+        ...source,
+        result: get(channelPosts(source.target)),
+      })),
+    ),
+  );
+  const sources = results.map(({ result, ...source }) => ({
+    ...source,
+    latest: AsyncResult.getOrElse(result, () => null),
+  }));
+  const dispatch = useAtomCommand(channelDispatch, { reportFailure: false });
+  const publish = useAtomCommand(channelPost, { reportFailure: false });
+
+  const mutate = useStableCallback(
+    async (environmentId: Entry["environmentId"], input: ChannelDispatchInput) => {
+      const answer = await dispatch({ environmentId, input });
+      reportGroupMutation(answer, "Could not update channel");
+      return answer._tag === "Success";
+    },
+  );
+
+  const markRead = useStableCallback((entry: Entry, postId: number | undefined) => {
+    const { environmentId, channel, key } = entry;
+    const previous = lastMarked.current.get(key) ?? 0;
     if (
-      !canWrite ||
-      target === undefined ||
-      target <= Math.max(lastMarkedPostId.current, channel.readThroughPostId ?? 0)
+      !access.get(environmentId)?.write ||
+      postId === undefined ||
+      postId <= Math.max(previous, channel.readThroughPostId ?? 0)
     )
       return;
-    const previous = lastMarkedPostId.current;
-    lastMarkedPostId.current = target;
-    void mutate({ type: "channel.mark-read", channelId: channel.id, postId: target }).then((ok) => {
-      if (!ok && lastMarkedPostId.current === target) lastMarkedPostId.current = previous;
-    });
+    lastMarked.current.set(key, postId);
+    void mutate(environmentId, { type: "channel.mark-read", channelId: channel.id, postId }).then(
+      (ok) => {
+        if (!ok && lastMarked.current.get(key) === postId) lastMarked.current.set(key, previous);
+      },
+    );
   });
 
-  const markAllRead = async () => {
-    if (!narrowed) {
-      markRead(latestId);
-      return;
-    }
-    const page = await readPosts({ environmentId, input: { channelId: channel.id, limit: 1 } });
-    if (page._tag === "Success") markRead(page.value.posts[0]?.id);
+  const soleEntry = activeEntries.length === 1 ? activeEntries[0] : undefined;
+  const soleHead = soleEntry ? sources[0]?.latest : null;
+  // Alerts hidden by snooze or dismissal can sit behind the same read cursor.
+  const alertReadId =
+    soleHead && soleEntry
+      ? alertReadThrough(soleHead, soleEntry.channel.readThroughPostId ?? 0, now)
+      : undefined;
+  const markTargetRead = (item: Entry, id: number | undefined) => {
+    const previous = Math.max(
+      item.channel.readThroughPostId ?? 0,
+      lastMarked.current.get(item.key) ?? 0,
+    );
+    if (id === previous + 1) markRead(item, id);
   };
-
-  const showingPost = notificationId !== null || postId !== null;
   const onRead = useStableCallback((id: number | undefined) => {
-    if (latest && !narrowed && !search.trim()) markRead(id);
+    if (!soleEntry || !soleHead || combined || narrowed || search.trim()) return;
+    markRead(soleEntry, alerts ? alertReadId : id);
   });
   const {
     posts,
@@ -303,21 +347,19 @@ function ChannelFeed({
     isLoading,
     loadFailed,
   } = useChannelScrollback({
-    target,
-    latest,
-    active: !showingPost,
+    sources,
+    active: !targetEntry,
     searching: Boolean(search.trim()),
-    revision: channel.postsRevision ?? channel.latestPostAt,
     onRead,
   });
 
-  const submitChannel = async (name: string) => {
+  const submitChannel = async (name: string, environmentId: Entry["environmentId"]) => {
     const result = await dispatch({ environmentId, input: { type: "channel.create", name } });
     if (result._tag === "Success") {
       const created = await Effect.runPromise(
         AtomRegistry.toStream(appAtomRegistry, channelsAtom).pipe(
-          Stream.map((entries) =>
-            entries.find(
+          Stream.map((items) =>
+            items.find(
               (item) => item.environmentId === environmentId && item.channel.name === name,
             ),
           ),
@@ -327,40 +369,33 @@ function ChannelFeed({
           Effect.map(Option.flatten),
         ),
       );
-      if (Option.isSome(created)) {
-        useChannelSelection.setState({
-          key: created.value.key,
-          alertEnvironment: null,
-          notificationId: null,
-          postId: null,
-        });
-      }
+      if (Option.isSome(created)) selectChannel(created.value.key);
     }
     return result;
   };
 
   const submitPost = async (
+    item: Entry,
     title: string,
     body: string,
     importance: ChannelPostInput["importance"],
   ) => {
     setPosting(true);
     const result = await publish({
-      environmentId,
-      input: { name: channel.name, title, body, ...(importance ? { importance } : {}) },
+      environmentId: item.environmentId,
+      input: { name: item.channel.name, title, body, ...(importance ? { importance } : {}) },
     });
     if (result._tag === "Success") {
-      const id = result.value.id;
-      setPublishedIds((current) => new Set([...current, id]));
+      const key = `${item.key}:${result.value.id}`;
+      setPublishedKeys((current) => new Set([...current, key]));
     }
     setPosting(false);
     return result;
   };
 
-  // Without required acknowledgment every post is unacknowledged, so the filter selects nothing.
   const filters = [
     { value: "all", label: "All posts" },
-    ...(channel.settings.mustAcknowledge || filter === "unacknowledged"
+    ...(alerts || channel.settings.mustAcknowledge || filter === "unacknowledged"
       ? ([{ value: "unacknowledged", label: "Unacknowledged" }] as const)
       : []),
     { value: "flagged", label: "Flagged" },
@@ -372,205 +407,175 @@ function ChannelFeed({
       : []),
   ] as const;
 
-  const machines = new Map<Entry["environmentId"], Entry[]>();
-  for (const item of entries) {
-    const group = machines.get(item.environmentId);
-    if (group) group.push(item);
-    else machines.set(item.environmentId, [item]);
-  }
-  const selectChannel = (item: Entry) =>
+  const selectChannel = (key: string) =>
     useChannelSelection.setState({
-      key: item.key,
+      key,
       alertEnvironment: null,
       notificationId: null,
       postId: null,
     });
+  const create = creatable.length ? () => setWriteDialog({ mode: "create" }) : undefined;
+  const browser = { entries, selected, select: selectChannel, create };
+  const guidance = soleEntry?.channel.settings.guidance;
+  const markable =
+    soleEntry &&
+    access.get(soleEntry.environmentId)?.write &&
+    !targetEntry &&
+    !narrowed &&
+    !search.trim()
+      ? soleEntry
+      : undefined;
+  const markThrough = alerts ? alertReadId : soleHead?.posts[0]?.id;
+  const writable = activeEntries.filter((item) => access.get(item.environmentId)?.write);
+  const postable = activeEntries.filter((item) => access.get(item.environmentId)?.post);
+  const startPost = (item: Entry) => setWriteDialog({ mode: "post", key: item.key });
 
   return (
     <section aria-label="Feed" className="@container/side-tool flex min-h-0 min-w-0 flex-1">
-      <nav
-        aria-label="Channel list"
-        className="hidden w-36 shrink-0 border-r @min-[480px]/side-tool:block"
-      >
-        <ScrollArea scrollFade scrollFadePadding={false} viewportTabIndex={-1}>
-          <div className="p-1">
-            {[...machines].map(([machine, items]) => (
-              <div key={machine} className="grid grid-cols-[minmax(0,1fr)]">
-                {items[0]?.machineLabel ? (
-                  <div className="px-2 pt-2 pb-1 text-xs text-muted-foreground wrap-anywhere">
-                    {items[0].machineLabel}
-                  </div>
-                ) : null}
-                {items.map((item) => (
-                  <Button
-                    key={item.key}
-                    size="sm-multiline"
-                    variant="ghost-toggle"
-                    aria-pressed={item.key === entry.key}
-                    onClick={() => selectChannel(item)}
-                  >
-                    <ChannelName entry={item} />
-                  </Button>
-                ))}
-              </div>
-            ))}
-          </div>
-        </ScrollArea>
-      </nav>
+      <ChannelBrowserSidebar {...browser} />
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-        <div className="grid shrink-0 grid-cols-[minmax(0,1fr)] border-b px-2 py-1 @min-[480px]/side-tool:hidden">
-          <Menu>
-            <MenuTrigger render={<Button variant="ghost" size="sm-multiline" />}>
-              <span className="sr-only">Switch channel: </span>
-              <ChannelName entry={entry} qualified />
-              <ChevronDownIcon aria-hidden />
-            </MenuTrigger>
-            <MenuPopup align="start">
-              {[...machines].map(([machine, items]) => (
-                <MenuGroup key={machine}>
-                  {items[0]?.machineLabel ? (
-                    <MenuGroupLabel className="wrap-anywhere">
-                      {items[0].machineLabel}
-                    </MenuGroupLabel>
-                  ) : null}
-                  {items.map((item) => (
-                    <MenuItem
-                      key={item.key}
-                      aria-current={item.key === entry.key ? "true" : undefined}
-                      onClick={() => selectChannel(item)}
-                    >
-                      <ChannelName entry={item} />
-                      {item.key === entry.key ? <CheckIcon aria-hidden /> : null}
-                    </MenuItem>
-                  ))}
-                </MenuGroup>
-              ))}
-            </MenuPopup>
-          </Menu>
-        </div>
+        <ChannelBrowserHeader {...browser} />
         <SideToolStrip
           name="Feed"
           search={{ value: search, onChange: setSearch, label: "Search posts" }}
           filter={
-            <Menu>
-              <MenuTrigger
-                render={
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    aria-label="Filter posts"
-                    aria-description={filters.find(({ value }) => value === filter)?.label}
-                  />
-                }
-              >
-                Filter
-                {narrowed ? (
-                  <span aria-hidden className="size-1.5 rounded-full bg-primary" />
-                ) : null}
-              </MenuTrigger>
-              <MenuPopup>
-                <MenuRadioGroup
-                  value={filter}
-                  onValueChange={(value) => {
-                    const next = filters.find((item) => item.value === value);
-                    if (!next) return;
-                    if (next.value === filter) return;
-                    setFilter(next.value);
-                  }}
-                >
-                  {filters.map(({ value, label }) => (
-                    <MenuRadioItem key={value} value={value} closeOnClick>
-                      {label}
-                    </MenuRadioItem>
-                  ))}
-                </MenuRadioGroup>
-                <MenuSeparator />
-                <MenuCheckboxItem
-                  checked={threadFilter !== null}
-                  disabled={besideThread === null}
-                  closeOnClick
-                  onCheckedChange={(checked) => {
-                    setThisThread(checked);
-                  }}
-                >
-                  Only this thread
-                  {besideThread ? (
-                    <MenuItemDetail>
-                      <ThreadTitle thread={besideThread}>{besideTitle}</ThreadTitle>
-                    </MenuItemDetail>
-                  ) : null}
-                </MenuCheckboxItem>
-              </MenuPopup>
-            </Menu>
-          }
-          actions={
-            <>
-              <SideToolUtcToggle utc={utc} onChange={setUtc} />
-              {canWrite || canPost ? (
+            <div className="flex shrink-0 items-center gap-0.5">
+              <Menu>
+                <FeedMenuTrigger label="Filter posts" Icon={ListFilterIcon} active={narrowed} />
+                <MenuPopup>
+                  <MenuRadioGroup
+                    value={filter}
+                    onValueChange={(value) => {
+                      const next = filters.find((item) => item.value === value);
+                      if (!next) return;
+                      if (next.value === filter) return;
+                      setFilter(next.value);
+                    }}
+                  >
+                    {filters.map(({ value, label }) => (
+                      <MenuRadioItem key={value} value={value} closeOnClick>
+                        {label}
+                      </MenuRadioItem>
+                    ))}
+                  </MenuRadioGroup>
+                  <MenuSeparator />
+                  <MenuCheckboxItem
+                    checked={threadFilter !== null}
+                    disabled={besideThread === null}
+                    closeOnClick
+                    onCheckedChange={(checked) => {
+                      setThisThread(checked);
+                    }}
+                  >
+                    Only this thread
+                    {besideThread ? (
+                      <MenuItemDetail>
+                        <ThreadTitle thread={besideThread}>{besideTitle}</ThreadTitle>
+                      </MenuItemDetail>
+                    ) : null}
+                  </MenuCheckboxItem>
+                </MenuPopup>
+              </Menu>
+              <Menu>
+                <FeedMenuTrigger label="Display" Icon={EyeIcon} active={utc} />
+                <MenuPopup align="end">
+                  <MenuCheckboxItem checked={utc} onCheckedChange={setUtc} closeOnClick>
+                    Show UTC
+                  </MenuCheckboxItem>
+                </MenuPopup>
+              </Menu>
+              {writable.length || postable.length ? (
                 <Menu>
-                  <MenuTrigger render={<Button size="sm" variant="ghost" />}>Actions</MenuTrigger>
-                  <MenuPopup>
-                    {canWrite ? (
+                  <FeedMenuTrigger label="Channel settings" Icon={SettingsIcon} />
+                  <MenuPopup align="end">
+                    {writable.map((item) => (
+                      <MenuItem key={item.key} onClick={() => setSettingsEntryKey(item.key)}>
+                        {combined ? `Settings · ${item.machineLabel}` : "Settings"}
+                      </MenuItem>
+                    ))}
+                    {markable ? (
                       <MenuItem
-                        disabled={!narrowed && !latestId}
-                        onClick={() => void markAllRead()}
+                        disabled={markThrough === undefined}
+                        onClick={() => markRead(markable, markThrough)}
                       >
-                        Mark all read
+                        {combined ? `Mark all read · ${markable.machineLabel}` : "Mark all read"}
                       </MenuItem>
                     ) : null}
-                    {canWrite ? (
-                      <MenuItem onClick={() => setWriteDialog("create")}>New channel</MenuItem>
-                    ) : null}
-                    {canPost ? (
-                      <MenuItem onClick={() => setWriteDialog("post")}>New post</MenuItem>
-                    ) : null}
+                    {postable.map((item) => (
+                      <MenuItem key={item.key} onClick={() => startPost(item)}>
+                        {combined ? `New post · ${item.machineLabel}` : "New post"}
+                      </MenuItem>
+                    ))}
                   </MenuPopup>
                 </Menu>
               ) : null}
-              {canWrite ? (
-                <Button size="sm" variant="ghost" onClick={() => setSettingsOpen(true)}>
-                  Settings
-                </Button>
-              ) : null}
-            </>
+            </div>
           }
-          overflowActions={
-            <>
-              {canWrite ? (
-                <MenuItem disabled={!narrowed && !latestId} onClick={() => void markAllRead()}>
-                  Mark all read
-                </MenuItem>
-              ) : null}
-              {canWrite ? (
-                <MenuItem onClick={() => setSettingsOpen(true)}>Settings</MenuItem>
-              ) : null}
-              {canWrite ? (
-                <MenuItem onClick={() => setWriteDialog("create")}>New channel</MenuItem>
-              ) : null}
-              {canPost ? (
-                <MenuItem onClick={() => setWriteDialog("post")}>New post</MenuItem>
-              ) : null}
-              <MenuItem onClick={() => setUtc(!utc)}>
-                {utc ? "Show local time" : "Show UTC"}
-              </MenuItem>
-            </>
-          }
+          actions={null}
+          overflowActions={null}
         />
-        {threadFilter !== null ? (
-          <div className="flex min-w-0 shrink-0 border-b px-2 py-1">
-            <Badge
-              variant="info-outline"
-              size="control"
-              className="max-w-full min-w-0"
-              aria-label={`Showing only ${besideTitle}. Show all threads`}
-              render={<button type="button" />}
-              onClick={() => {
-                setThisThread(false);
-              }}
+        {combined && !targetEntry ? (
+          <div
+            role="group"
+            aria-label="Alert machines"
+            className="flex shrink-0 flex-wrap gap-1 border-b px-2 py-1.5"
+          >
+            <Button
+              variant="contrast-outline"
+              size="sm-pill"
+              aria-pressed={allMachines}
+              onClick={() => setMachineFilter(new Set())}
             >
-              <ThreadTitle thread={besideThread}>This thread: {besideTitle}</ThreadTitle>
-              <XIcon aria-hidden />
-            </Badge>
+              All machines
+            </Button>
+            {selected.map(({ environmentId, machineLabel }) => (
+              <Button
+                key={environmentId}
+                variant="contrast-outline"
+                size="sm-pill"
+                className="max-w-full"
+                aria-pressed={!allMachines && machineFilter.has(environmentId)}
+                onClick={() => {
+                  const next = new Set(included.map((entry) => entry.environmentId));
+                  if (allMachines) next.clear();
+                  if (next.has(environmentId)) next.delete(environmentId);
+                  else next.add(environmentId);
+                  setMachineFilter(next.size === selected.length ? new Set() : next);
+                }}
+              >
+                <MonitorIcon aria-hidden />
+                <span className="min-w-0 truncate">{machineLabel}</span>
+              </Button>
+            ))}
+          </div>
+        ) : null}
+        {narrowed && !targetEntry ? (
+          <div className="flex min-w-0 shrink-0 flex-wrap gap-1 border-b px-2 py-1">
+            {filter !== "all" ? (
+              <Badge
+                variant="info-outline"
+                size="control"
+                render={<button type="button" />}
+                aria-label={`Clear ${filters.find(({ value }) => value === filter)?.label} filter`}
+                onClick={() => setFilter("all")}
+              >
+                {filters.find(({ value }) => value === filter)?.label}
+                <XIcon aria-hidden />
+              </Badge>
+            ) : null}
+            {threadFilter ? (
+              <Badge
+                variant="info-outline"
+                size="control"
+                className="max-w-full min-w-0"
+                aria-label={`Showing only ${besideTitle}. Show all threads`}
+                render={<button type="button" />}
+                onClick={() => setThisThread(false)}
+              >
+                <ThreadTitle thread={threadFilter}>This thread: {besideTitle}</ThreadTitle>
+                <XIcon aria-hidden />
+              </Badge>
+            ) : null}
           </div>
         ) : null}
         {guidance ? (
@@ -581,13 +586,13 @@ function ChannelFeed({
             {guidance}
           </p>
         ) : null}
-        {showingPost ? (
+        {targetEntry ? (
           <ChannelPostTarget
-            entry={entry}
+            entry={targetEntry}
             notificationId={notificationId}
             postId={postId}
-            canWrite={canWrite}
-            markRead={markRead}
+            canWrite={access.get(targetEntry.environmentId)?.write === true}
+            markRead={(id) => markTargetRead(targetEntry, id)}
             mutate={mutate}
             utc={utc}
           />
@@ -599,8 +604,7 @@ function ChannelFeed({
               className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto [overflow-anchor:none]"
               onScroll={(event) => onScroll(event.currentTarget)}
             >
-              {/* Loading keeps the button's slot so the rows the reader is anchored to stay put. */}
-              {isLoading || (latest && hasOlder && !search.trim()) ? (
+              {isLoading || (hasOlder && !search.trim()) ? (
                 <Button size="sm" variant="ghost" disabled={isLoading} onClick={loadOlder}>
                   {isLoading
                     ? "Loading older posts…"
@@ -609,58 +613,61 @@ function ChannelFeed({
                       : "Load older posts"}
                 </Button>
               ) : null}
-              {latest ? (
-                posts.length === 0 ? (
-                  <>
-                    <SideToolEmpty>
-                      {threadFilter !== null && filter === "all" && !search.trim()
-                        ? `Nothing about ${besideTitle} in ${channel.name}.`
-                        : narrowed || search.trim()
-                          ? "No posts match this view."
-                          : channel.kind === "alerts"
-                            ? "No alerts in this view."
-                            : "No posts in this channel yet."}
-                    </SideToolEmpty>
-                    {threadFilter !== null ? (
-                      <div className="flex justify-center px-2">
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          onClick={() => {
-                            setThisThread(false);
-                          }}
-                        >
-                          Show all threads
-                        </Button>
-                      </div>
-                    ) : canPost && filter === "all" && !search.trim() ? (
-                      <div className="flex justify-center px-2">
-                        <Button size="sm" variant="outline" onClick={() => setWriteDialog("post")}>
-                          New post
-                        </Button>
-                      </div>
-                    ) : null}
-                  </>
-                ) : (
-                  <PostList
-                    entry={entry}
-                    posts={posts}
-                    filter={filter}
-                    utc={utc}
-                    search={search}
-                    readThrough={readThrough}
-                    publishedIds={publishedIds}
-                    showNew={!posting}
-                    hasOlder={hasOlder || isLoading}
-                    canWrite={canWrite}
-                    mutate={mutate}
-                  />
-                )
-              ) : (
+              {posts.length > 0 ? (
+                <PostList
+                  entries={readable}
+                  posts={posts}
+                  filter={filter}
+                  utc={utc}
+                  search={search}
+                  readThrough={readThrough}
+                  publishedKeys={publishedKeys}
+                  showNew={!posting}
+                  hasOlder={hasOlder || isLoading}
+                  access={access}
+                  mutate={mutate}
+                />
+              ) : sources.every(({ latest }) => latest === null) ? (
                 <SideToolEmpty>
-                  {AsyncResult.isFailure(result) ? "Could not load posts." : "Loading posts…"}
+                  {results.some(({ result }) => AsyncResult.isFailure(result))
+                    ? "Could not load posts."
+                    : "Loading posts…"}
                 </SideToolEmpty>
+              ) : (
+                <>
+                  <SideToolEmpty>
+                    {threadFilter && filter === "all" && !search.trim()
+                      ? `Nothing about ${besideTitle} in ${channel.name}.`
+                      : narrowed || search.trim()
+                        ? "No posts match this view."
+                        : alerts
+                          ? "No alerts in this view."
+                          : "No posts in this channel yet."}
+                  </SideToolEmpty>
+                  {threadFilter ? (
+                    <div className="flex justify-center px-2">
+                      <Button size="sm" variant="outline" onClick={() => setThisThread(false)}>
+                        Show all threads
+                      </Button>
+                    </div>
+                  ) : soleEntry && postable.length === 1 && filter === "all" && !search.trim() ? (
+                    <div className="flex justify-center px-2">
+                      <Button size="sm" variant="outline" onClick={() => startPost(soleEntry)}>
+                        New post
+                      </Button>
+                    </div>
+                  ) : null}
+                </>
               )}
+              {sources.length > 1 &&
+              sources.some(({ latest }) => latest === null) &&
+              sources.some(({ latest }) => latest !== null) ? (
+                <div role="status" className="px-3 py-2 text-xs text-muted-foreground">
+                  {results.some(({ result }) => AsyncResult.isFailure(result))
+                    ? "Some machines could not load posts."
+                    : "Loading posts from other machines…"}
+                </div>
+              ) : null}
             </div>
             {gap ? (
               <div className="shrink-0 border-t px-2 py-1">
@@ -672,88 +679,143 @@ function ChannelFeed({
           </>
         )}
       </div>
-      {writeDialog ? (
+      {writeDialog?.mode === "create" ? (
         <ChannelWriteDialog
-          mode={writeDialog}
-          alerts={channel.kind === "alerts"}
+          mode="create"
+          alerts={false}
+          machines={creatable}
+          preferredMachine={soleEntry?.environmentId}
           close={() => setWriteDialog(null)}
-          submit={(title, body, importance) =>
-            writeDialog === "create" ? submitChannel(title) : submitPost(title, body, importance)
-          }
+          submit={submitChannel}
+        />
+      ) : publishEntry ? (
+        <ChannelWriteDialog
+          mode="post"
+          alerts={alerts}
+          close={() => setWriteDialog(null)}
+          submit={(title, body, importance) => submitPost(publishEntry, title, body, importance)}
         />
       ) : null}
-      {settingsOpen ? (
+      {settingsEntry ? (
         <ChannelSettings
-          environmentId={environmentId}
-          channel={channel}
-          mutate={mutate}
-          close={() => setSettingsOpen(false)}
+          environmentId={settingsEntry.environmentId}
+          channel={settingsEntry.channel}
+          mutate={(input) => mutate(settingsEntry.environmentId, input)}
+          close={() => setSettingsEntryKey(null)}
         />
       ) : null}
     </section>
   );
 }
 
+function FeedMenuTrigger({
+  label,
+  Icon,
+  active = false,
+}: {
+  label: string;
+  Icon: typeof EyeIcon;
+  active?: boolean;
+}) {
+  return (
+    <Tooltip>
+      <MenuTrigger
+        render={
+          <TooltipTrigger
+            render={
+              <Button size="icon-sm" variant={active ? "secondary" : "ghost"} aria-label={label} />
+            }
+          />
+        }
+      >
+        <Icon aria-hidden />
+      </MenuTrigger>
+      <TooltipPopup>{label}</TooltipPopup>
+    </Tooltip>
+  );
+}
+
 type PostListProps = {
-  entry: Entry;
+  entries: readonly Entry[];
+  posts: readonly SourcedPost[];
   filter: Filter;
   utc: boolean;
   search: string;
-  canWrite: boolean;
-  mutate: (input: ChannelDispatchInput) => Promise<boolean>;
+  access: ReadonlyMap<Entry["environmentId"], { write: boolean }>;
+  mutate: (environmentId: Entry["environmentId"], input: ChannelDispatchInput) => Promise<boolean>;
 };
 
 function PostList({
   posts,
   readThrough,
   hasOlder = false,
-  publishedIds,
+  publishedKeys,
   showNew = true,
-  ...props
+  entries,
+  access,
+  filter,
+  utc,
+  search,
+  mutate,
 }: PostListProps & {
-  posts: readonly ChannelPost[];
-  readThrough?: number | null;
+  readThrough?: ReadonlyMap<string, number>;
   hasOlder?: boolean;
-  publishedIds?: ReadonlySet<number>;
+  publishedKeys?: ReadonlySet<string>;
   showNew?: boolean;
 }) {
-  const query = props.search.trim().toLowerCase();
+  const byKey = new Map(entries.map((item) => [item.key, item]));
+  const query = search.trim().toLowerCase();
   const now = minuteTickMs(useNowMinute());
   const visible = posts
-    .filter((post) => {
+    .filter(({ sourceKey, post }) => {
       if (query && !`${post.title}\n${post.body}`.toLowerCase().includes(query)) return false;
-      if (props.filter === "dismissed") return !!post.alert?.dismissedAt;
+      if (filter === "dismissed") return !!post.alert?.dismissedAt;
       if (post.alert?.dismissedAt) return false;
       const snoozed = isChannelPostSnoozed(post, now);
-      if (props.filter === "snoozed") return snoozed;
+      if (filter === "snoozed") return snoozed;
       if (snoozed) return false;
-      if (props.filter === "flagged") return post.flagged;
-      if (props.filter === "unacknowledged")
-        return props.entry.channel.settings.mustAcknowledge && post.acknowledgedAt === null;
+      if (filter === "flagged") return post.flagged;
+      if (filter === "unacknowledged") {
+        return (
+          (byKey.get(sourceKey)?.channel.settings.mustAcknowledge ||
+            post.alert?.requiresAcknowledgment) &&
+          post.acknowledgedAt === null
+        );
+      }
       return true;
     })
     .toReversed();
-  const environmentId = props.entry.environmentId;
-  const senderThreads = visible.flatMap((post) => {
-    const thread = channelSenderThread(post.author, environmentId);
+  const senderThreads = visible.flatMap(({ sourceKey, post }) => {
+    const thread = channelSenderThread(post.author, byKey.get(sourceKey)!.environmentId);
     return thread ? [thread] : [];
   });
   const threadTitles = useThreadTitles(senderThreads);
   const taskTitles = useAtomValue(scheduledTaskTitlesByEnvironmentAtom);
   if (visible.length === 0) return <SideToolEmpty>No posts match this view.</SideToolEmpty>;
-  const days = visible.map((post) => {
+  const days = visible.map(({ post }) => {
     const date = new Date(post.createdAt);
-    const label = formatSideToolDay(date, props.utc);
-    const key = !label ? "" : props.utc ? date.toISOString().slice(0, 10) : date.toDateString();
+    const label = formatSideToolDay(date, utc);
+    const key = !label ? "" : utc ? date.toISOString().slice(0, 10) : date.toDateString();
     return { label, key };
   });
-  const newId =
-    showNew &&
-    readThrough !== undefined &&
-    (!hasOlder || posts.some((post) => post.id <= (readThrough ?? 0)))
-      ? visible.find((post) => post.id > (readThrough ?? 0) && !publishedIds?.has(post.id))?.id
+  const reachedReadCursor = new Set(
+    hasOlder && readThrough
+      ? posts
+          .filter(({ post, sourceKey }) => post.id <= (readThrough.get(sourceKey) ?? 0))
+          .map(({ sourceKey }) => sourceKey)
+      : [],
+  );
+  const newKey =
+    showNew && readThrough
+      ? visible.find(
+          ({ key, sourceKey, post }) =>
+            post.id > (readThrough.get(sourceKey) ?? 0) &&
+            !publishedKeys?.has(key) &&
+            (!hasOlder || reachedReadCursor.has(sourceKey)),
+        )?.key
       : undefined;
-  return visible.map((post, index) => {
+  return visible.map(({ key, sourceKey, post }, index) => {
+    const { environmentId, channel, machineLabel } = byKey.get(sourceKey)!;
     const sender = channelSender(
       post.author,
       environmentId,
@@ -762,19 +824,20 @@ function PostList({
       post.postedThrough,
     );
     return (
-      <div key={post.id} data-channel-post={post.id} className="min-w-0">
+      <div key={key} data-channel-post={post.id} data-channel-post-key={key} className="min-w-0">
         {days[index]?.label && days[index]?.key !== days[index - 1]?.key ? (
           <div className="border-b px-3 py-1 text-xs text-muted-foreground">
             {days[index]?.label}
           </div>
         ) : null}
-        {post.id === newId ? <NewLine /> : null}
+        {key === newKey ? <NewLine /> : null}
         <PostMessage
-          environmentId={props.entry.environmentId}
-          channelId={props.entry.channel.id}
-          mustAcknowledge={props.entry.channel.settings.mustAcknowledge}
-          canWrite={props.canWrite}
-          mutate={props.mutate}
+          environmentId={environmentId}
+          machineLabel={channel.kind === "alerts" ? machineLabel : undefined}
+          channelId={channel.id}
+          mustAcknowledge={channel.settings.mustAcknowledge}
+          canWrite={access.get(environmentId)?.write === true}
+          mutate={mutate}
           post={post}
           senderName={sender.name}
           senderKind={sender.kind}
@@ -798,7 +861,9 @@ function ChannelPostTarget({
   markRead,
   mutate,
   utc,
-}: Pick<PostListProps, "entry" | "canWrite" | "mutate" | "utc"> & {
+}: Pick<PostListProps, "mutate" | "utc"> & {
+  entry: Entry;
+  canWrite: boolean;
   notificationId: string | null;
   postId: number | null;
   markRead: (id: number | undefined) => void;
@@ -828,8 +893,8 @@ function ChannelPostTarget({
       </Button>
       {post ? (
         <PostList
-          entry={entry}
-          posts={[post]}
+          entries={[entry]}
+          posts={mergeChannelPosts([{ key: entry.key, posts: [post] }])}
           filter={
             post.alert?.dismissedAt
               ? "dismissed"
@@ -839,7 +904,7 @@ function ChannelPostTarget({
           }
           search=""
           utc={utc}
-          canWrite={canWrite}
+          access={new Map([[entry.environmentId, { write: canWrite }]])}
           mutate={mutate}
         />
       ) : (
@@ -858,6 +923,7 @@ function ChannelPostTarget({
 // Takes channel fields rather than the entry, which each channel list update replaces.
 const PostMessage = memo(function PostMessage({
   environmentId,
+  machineLabel,
   channelId,
   mustAcknowledge,
   post,
@@ -867,7 +933,9 @@ const PostMessage = memo(function PostMessage({
   snoozed,
   canWrite,
   mutate,
-}: Pick<PostListProps, "canWrite" | "mutate"> & {
+}: Pick<PostListProps, "mutate"> & {
+  canWrite: boolean;
+  machineLabel?: string | undefined;
   environmentId: Entry["environmentId"];
   channelId: Entry["channel"]["id"];
   mustAcknowledge: boolean;
@@ -904,7 +972,12 @@ const PostMessage = memo(function PostMessage({
   // The post's own link asks first like body links: its label is the poster's to write.
   const link = parseFeedDestination(post.link);
   const action = (value: PostAction) =>
-    mutate({ type: "channel.post-action", channelId, postId: post.id, action: value });
+    mutate(environmentId, {
+      type: "channel.post-action",
+      channelId,
+      postId: post.id,
+      action: value,
+    });
   const outcome = post.alert
     ? post.alert.importance === "urgent"
       ? "P0"
@@ -950,6 +1023,7 @@ const PostMessage = memo(function PostMessage({
   const repeat = post.repeat;
   return (
     <article
+      aria-label={post.title}
       className={`group/post grid min-w-0 grid-cols-[26px_minmax(0,1fr)] items-start gap-2 border-b border-l-2 px-2 py-2 wrap-anywhere hover:bg-muted/30 ${needsAck ? "border-l-warning" : "border-l-transparent"}`}
     >
       <span
@@ -998,6 +1072,12 @@ const PostMessage = memo(function PostMessage({
                 </TooltipPopup>
               </Tooltip>
             ) : null}
+            {machineLabel ? (
+              <span className="inline-flex min-w-0 items-center gap-1">
+                <MonitorIcon aria-hidden className="size-3 shrink-0" />
+                <span className="break-all">{machineLabel}</span>
+              </span>
+            ) : null}
             <SideToolTime value={post.createdAt} utc={utc} />
           </div>
           <div className="flex shrink-0 items-center">
@@ -1035,11 +1115,7 @@ const PostMessage = memo(function PostMessage({
                 </Tooltip>
               ) : null}
             </div>
-            <Menu
-              onOpenChange={(open) => {
-                if (open && post.alert) refreshPresets();
-              }}
-            >
+            <Menu>
               <Tooltip>
                 <MenuTrigger
                   render={
@@ -1074,24 +1150,23 @@ const PostMessage = memo(function PostMessage({
                   <MenuItem onClick={() => openThread(thread)}>Open thread</MenuItem>
                 ) : null}
                 {link ? <MenuItem onClick={() => setLinkPrompt(link)}>Open link</MenuItem> : null}
-                {canWrite && overrideAlert && needsAck ? (
-                  <MenuItem onClick={() => void action({ type: "acknowledge" })}>
-                    Acknowledge
-                  </MenuItem>
-                ) : null}
                 {canWrite && !overrideAlert ? (
                   <>
-                    <MenuItem
-                      onClick={() =>
-                        void action({ type: post.acknowledgedAt ? "unacknowledge" : "acknowledge" })
-                      }
-                    >
-                      {post.acknowledgedAt
-                        ? post.alert
-                          ? "Mark unread"
-                          : "Unacknowledge"
-                        : "Acknowledge"}
-                    </MenuItem>
+                    {!post.alert || post.acknowledgedAt ? (
+                      <MenuItem
+                        onClick={() =>
+                          void action({
+                            type: post.acknowledgedAt ? "unacknowledge" : "acknowledge",
+                          })
+                        }
+                      >
+                        {post.acknowledgedAt
+                          ? post.alert
+                            ? "Mark unread"
+                            : "Unacknowledge"
+                          : "Acknowledge"}
+                      </MenuItem>
+                    ) : null}
                     <MenuItem onClick={toggleFlag}>{post.flagged ? "Unflag" : "Flag"}</MenuItem>
                     {post.alert ? (
                       <>
@@ -1099,9 +1174,7 @@ const PostMessage = memo(function PostMessage({
                           <MenuItem onClick={() => void action({ type: "unsnooze" })}>
                             Unsnooze
                           </MenuItem>
-                        ) : (
-                          snoozeItems
-                        )}
+                        ) : null}
                         <MenuItem
                           onClick={() =>
                             void action({ type: post.alert?.dismissedAt ? "restore" : "dismiss" })
@@ -1153,13 +1226,14 @@ const PostMessage = memo(function PostMessage({
           </div>
         ) : null}
         {inlineAlertActions ? (
-          <div className="-ms-2 flex gap-1">
+          <div className="my-1 flex flex-wrap gap-1">
             {needsAck ? (
               <Button
-                size="xs"
-                variant="ghost"
+                size="sm-pill"
+                variant="contrast-outline"
                 onClick={() => void action({ type: "acknowledge" })}
               >
+                <CheckIcon aria-hidden />
                 Acknowledge
               </Button>
             ) : null}
@@ -1169,7 +1243,8 @@ const PostMessage = memo(function PostMessage({
                   if (open) refreshPresets();
                 }}
               >
-                <MenuTrigger render={<Button size="xs" variant="ghost" />}>
+                <MenuTrigger render={<Button size="sm-pill" variant="outline" />}>
+                  <ClockIcon aria-hidden />
                   Snooze
                   <ChevronDownIcon aria-hidden />
                 </MenuTrigger>
@@ -1270,23 +1345,30 @@ export function ChannelRailEntries() {
   const expanded = useChannelRail((state) => state.expanded);
   const { key } = useChannelSelection();
   if (!expanded || entries.length === 0) return null;
+  const selected = entries.find((item) => item.key === key);
+  const selectedKey = selected ? channelViewKey(selected) : (key ?? ALERTS_VIEW);
   return (
     <div className="flex min-h-0 flex-col overflow-auto">
-      {entries.map((entry) => (
-        <div key={entry.key} className="grid grid-cols-[minmax(0,1fr)]">
-          <Button
-            size="sm-multiline"
-            variant="ghost-toggle"
-            aria-pressed={key === entry.key}
-            onClick={() => openChannels(entry.key)}
-          >
-            <ChevronDownIcon aria-hidden className="invisible" />
-            <span className="flex min-w-0 flex-1 items-center gap-1 text-left">
-              <ChannelName entry={entry} qualified />
-            </span>
-          </Button>
-        </div>
-      ))}
+      {channelGroups(entries)
+        .flatMap(({ rows }) => rows)
+        .map((row) => {
+          const key = channelViewKey(row[0]!);
+          return (
+            <div key={key} className="grid grid-cols-[minmax(0,1fr)]">
+              <Button
+                size="sm-multiline"
+                variant="ghost-toggle"
+                aria-pressed={selectedKey === key}
+                onClick={() => openChannels(key)}
+              >
+                <ChevronDownIcon aria-hidden className="invisible" />
+                <span className="flex min-w-0 flex-1 items-center gap-1 text-left">
+                  <ChannelName entries={row} qualified />
+                </span>
+              </Button>
+            </div>
+          );
+        })}
     </div>
   );
 }

@@ -25,15 +25,12 @@ const channelList = createEnvironmentRpcSubscriptionAtomFamily(connectionAtomRun
 /** The channel list for connected environments with read access. */
 export const channelsAtom = Atom.make((get) => {
   const connected = get(environmentSummaries.connectedEnvironmentIdsAtom);
-  const machines =
-    connected.length > 1
-      ? new Map(
-          get(environmentSummaries.environmentsAtom).map((entry) => [
-            entry.environmentId,
-            entry.environmentLabel,
-          ]),
-        )
-      : null;
+  const machines = new Map(
+    get(environmentSummaries.environmentsAtom).map((entry) => [
+      entry.environmentId,
+      entry.environmentLabel,
+    ]),
+  );
   return connected
     .flatMap((environmentId) => {
       const session = get(environmentSession.sessionStateAtom(environmentId));
@@ -42,10 +39,11 @@ export const channelsAtom = Atom.make((get) => {
       return AsyncResult.getOrElse(result, () => []).map((channel) => ({
         channel,
         environmentId,
-        machineLabel: machines ? (machines.get(environmentId) ?? environmentId) : null,
-        label: machines
-          ? `${channel.name} · ${machines.get(environmentId) ?? environmentId}`
-          : channel.name,
+        machineLabel: machines.get(environmentId) ?? environmentId,
+        label:
+          connected.length > 1
+            ? `${channel.name} · ${machines.get(environmentId) ?? environmentId}`
+            : channel.name,
         key: `${environmentId}:${channel.id}`,
       }));
     })
@@ -54,6 +52,8 @@ export const channelsAtom = Atom.make((get) => {
         Number(right.channel.kind === "alerts") - Number(left.channel.kind === "alerts"),
     );
 });
+
+export type ChannelEntry = Atom.Type<typeof channelsAtom>[number];
 
 /** Folds eligible channel attention for every host of the bell. */
 export const channelBellAttentionAtom = Atom.make((get) =>

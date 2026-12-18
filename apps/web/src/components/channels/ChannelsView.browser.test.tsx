@@ -339,6 +339,36 @@ it("acknowledges and snoozes an alert from inline buttons", async () => {
   });
 });
 
+it("keeps the channel switcher compact and exposes creation and display in a narrow Feed", async () => {
+  const mounted = await mountFeed([feed], [post(1)]);
+  await using _app = mounted.stack;
+  await expect
+    .element(
+      mounted.feed
+        .getByRole("navigation", { name: "Channel list" })
+        .getByRole("button", { name: "Create channel" }),
+    )
+    .toBeVisible();
+  await act(() => useToolSidebarStore.getState().dispatch({ type: "resize", width: 330 }));
+  const picker = mounted.feed.getByRole("button", { name: /^Switch channel:/ });
+  expect(picker.element().getBoundingClientRect().width).toBeLessThan(180);
+  await picker.click();
+  await expect.element(page.getByRole("menuitem", { name: "Backups" })).toBeVisible();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(picker).toHaveFocus();
+  await mounted.feed.getByRole("button", { name: "Create channel" }).click();
+  await expect.element(page.getByRole("dialog", { name: "New channel" })).toBeVisible();
+  await userEvent.keyboard("{Escape}");
+  await mounted.feed.getByRole("button", { name: "Display" }).click();
+  await expect.element(page.getByRole("menuitemcheckbox", { name: "Show UTC" })).toBeVisible();
+  await userEvent.keyboard("{Escape}");
+  await mounted.feed.getByRole("button", { name: "Filter posts" }).click();
+  await page.getByRole("menuitemradio", { name: "Flagged" }).click();
+  await expect.element(mounted.feed.getByText("No posts match this view.")).toBeVisible();
+  await mounted.feed.getByRole("button", { name: "Clear Flagged filter" }).click();
+  await expect.element(mounted.feed.getByText("Backup report 1", { exact: true })).toBeVisible();
+});
+
 it("shows how often a folded report was posted and when it was last seen", async () => {
   const lastSeenAt = "2026-12-15T12:30:00.000Z";
   const mounted = await mountFeed(
@@ -900,24 +930,16 @@ it("turns Only this thread off when no thread sits beside the Feed", async () =>
   expect(older?.threadId).toBeUndefined();
 });
 
-it("marks a channel read from a thread view that shows none of its posts", async () => {
+it("does not offer mark all read while a thread filter hides posts", async () => {
   const mounted = await mountFeed([feed], [post(1, { title: "Unrelated report" })]);
   await using _app = mounted.stack;
   await expect.element(mounted.feed.getByText("Unrelated report")).toBeVisible();
   await mounted.feed.getByRole("button", { name: "Filter posts" }).click();
   await page.getByRole("menuitemcheckbox", { name: /Only this thread/ }).click();
   await expect.element(mounted.feed.getByText("Unrelated report")).not.toBeInTheDocument();
-  await mounted.feed.getByRole("button", { name: "Actions", exact: true }).click();
-  const markAllRead = page.getByRole("menuitem", { name: "Mark all read" });
-  await expect.element(markAllRead).toBeEnabled();
-  await markAllRead.click();
-  await vi.waitFor(() =>
-    expect(mounted.dispatched).toContainEqual({
-      type: "channel.mark-read",
-      channelId: feed.id,
-      postId: 1,
-    }),
-  );
+  await mounted.feed.getByRole("button", { name: "Channel settings", exact: true }).click();
+  await expect.element(page.getByRole("menuitem", { name: "Settings", exact: true })).toBeVisible();
+  expect(page.getByRole("menuitem", { name: "Mark all read" }).query()).toBeNull();
 });
 
 it("edits a channel's event subscriptions and saves them with its settings", async () => {
@@ -927,7 +949,8 @@ it("edits a channel's event subscriptions and saves them with its settings", asy
   };
   const mounted = await mountFeed([subscribed], [post(1)]);
   await using _app = mounted.stack;
-  await mounted.feed.getByRole("button", { name: "Settings", exact: true }).click();
+  await mounted.feed.getByRole("button", { name: "Channel settings", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Settings", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Channel settings" });
   const list = dialog.getByRole("list", { name: "Subscriptions" });
   await expect.element(list.getByText("Initiative done")).toBeVisible();
@@ -952,7 +975,8 @@ it("edits a channel's event subscriptions and saves them with its settings", asy
 it("locks an open subscription chooser while the settings save", async () => {
   const mounted = await mountFeed([feed], [post(1)]);
   await using _app = mounted.stack;
-  await mounted.feed.getByRole("button", { name: "Settings", exact: true }).click();
+  await mounted.feed.getByRole("button", { name: "Channel settings", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Settings", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Channel settings" });
   await dialog.getByRole("button", { name: "Add subscription" }).click();
   const chooser = dialog.getByRole("group", { name: "Add subscription" });

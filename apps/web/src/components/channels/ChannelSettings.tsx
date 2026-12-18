@@ -376,21 +376,37 @@ export function ChannelSettings({
 }
 
 /** Creates an empty channel or publishes a post and displays the server's validation errors. */
-export function ChannelWriteDialog({
-  mode,
-  alerts,
-  close,
-  submit,
-}: {
-  mode: "create" | "post";
-  alerts: boolean;
-  close: () => void;
-  submit: (
-    title: string,
-    body: string,
-    importance?: "urgent" | "important",
-  ) => Promise<AtomCommandResult<unknown, unknown>>;
-}) {
+export function ChannelWriteDialog(
+  props: { alerts: boolean; close: () => void } & (
+    | {
+        mode: "create";
+        machines: readonly { environmentId: EnvironmentId; label: string }[];
+        preferredMachine?: EnvironmentId | undefined;
+        submit: (
+          name: string,
+          environmentId: EnvironmentId,
+        ) => Promise<AtomCommandResult<unknown, unknown>>;
+      }
+    | {
+        mode: "post";
+        submit: (
+          title: string,
+          body: string,
+          importance?: "urgent" | "important",
+        ) => Promise<AtomCommandResult<unknown, unknown>>;
+      }
+  ),
+) {
+  const { mode, alerts, close } = props;
+  const machineLabel = useId();
+  const [machine, setMachine] = useState(() =>
+    props.mode === "create" ? props.preferredMachine : undefined,
+  );
+  const machines = props.mode === "create" ? props.machines : [];
+  const environmentId =
+    machines.length === 1
+      ? machines[0]?.environmentId
+      : machines.find((item) => item.environmentId === machine)?.environmentId;
   const creating = mode === "create";
   const heading = creating ? "New channel" : "New post";
   const [title, setTitle] = useState("");
@@ -415,14 +431,17 @@ export function ChannelWriteDialog({
             className="grid gap-3"
             onSubmit={async (event) => {
               event.preventDefault();
-              if (!title.trim() || pending || bodyTooLong) return;
+              if (!title.trim() || pending || bodyTooLong || (creating && !environmentId)) return;
               setPending(true);
               setError(null);
-              const result = await submit(
-                title.trim(),
-                body,
-                !creating && alerts ? (urgent ? "urgent" : "important") : undefined,
-              );
+              const result =
+                props.mode === "create"
+                  ? await props.submit(title.trim(), environmentId!)
+                  : await props.submit(
+                      title.trim(),
+                      body,
+                      alerts ? (urgent ? "urgent" : "important") : undefined,
+                    );
               if (result._tag === "Success") {
                 close();
                 return;
@@ -445,6 +464,31 @@ export function ChannelWriteDialog({
                 }}
               />
             </label>
+            {creating && machines.length > 1 ? (
+              <div>
+                <div id={machineLabel}>Machine</div>
+                <Select
+                  value={environmentId ?? null}
+                  items={machines.map(({ label, environmentId }) => ({
+                    label,
+                    value: environmentId,
+                  }))}
+                  onValueChange={(value) => setMachine(value ?? undefined)}
+                  disabled={pending}
+                >
+                  <SelectTrigger aria-labelledby={machineLabel}>
+                    <SelectValue placeholder="Choose a machine" />
+                  </SelectTrigger>
+                  <SelectPopup>
+                    {machines.map(({ label, environmentId }) => (
+                      <SelectItem key={environmentId} value={environmentId}>
+                        {label}
+                      </SelectItem>
+                    ))}
+                  </SelectPopup>
+                </Select>
+              </div>
+            ) : null}
             {!creating ? (
               <label>
                 Body
@@ -471,7 +515,10 @@ export function ChannelWriteDialog({
                 {error}
               </p>
             ) : null}
-            <Button type="submit" disabled={pending || !title.trim() || bodyTooLong}>
+            <Button
+              type="submit"
+              disabled={pending || !title.trim() || bodyTooLong || (creating && !environmentId)}
+            >
               {creating ? "Create channel" : "Publish post"}
             </Button>
           </form>
