@@ -1,4 +1,10 @@
-import { THREAD_QUESTION_LIST_LIMIT, ListLink, type ThreadWorkspace } from "@weave/contracts";
+import {
+  THREAD_QUESTION_LIST_LIMIT,
+  ListLink,
+  type Group,
+  type GroupTrackerLink,
+  type ThreadWorkspace,
+} from "@weave/contracts";
 import * as Schema from "effect/Schema";
 
 /** The most UTF-8 bytes the serialized map may take, so a long list cannot crowd out the brief. */
@@ -62,11 +68,41 @@ const QuestionEntry = Schema.Struct({
   prompt: Schema.String,
   targetGroupId: Schema.optional(Schema.String),
 });
+const GoalEntry = Schema.Struct({
+  id: Schema.String,
+  name: Schema.String,
+  status: Schema.NullOr(Schema.String),
+  detail: Schema.optional(Schema.String),
+  tickets: Schema.Array(
+    Schema.Struct({
+      tracker: Schema.String,
+      key: Schema.String,
+      url: Schema.optional(Schema.String),
+    }),
+  ),
+});
+type SourceGoal = Pick<Group, "id" | "kind" | "name" | "status" | "statusReason" | "notes"> & {
+  readonly trackerLinks: ReadonlyArray<
+    Pick<GroupTrackerLink, "tracker" | "target" | "key" | "url">
+  >;
+};
+
+export const quietGoalIds = (goals: ReadonlyArray<SourceGoal>) =>
+  new Set(
+    goals
+      .filter(
+        ({ kind, status }) =>
+          kind === "goal" && (status === "paused" || status === "done" || status === "dropped"),
+      )
+      .map(({ id }) => id),
+  );
+
 const Omitted = Schema.Struct({
   openWork: Schema.Int,
   links: Schema.Int,
   artifacts: Schema.Int,
   openQuestions: Schema.Int,
+  goals: Schema.optional(Schema.Int),
   readWith: Schema.Array(Schema.String),
 }).annotate({
   description:
@@ -83,6 +119,7 @@ export const BriefContextMap = Schema.Struct({
   links: Schema.Array(LinkEntry),
   artifacts: Schema.Array(ArtifactEntry),
   openQuestions: Schema.Array(QuestionEntry),
+  goals: Schema.optional(Schema.Array(GoalEntry)),
   omitted: Schema.optional(Omitted),
 });
 export type BriefContextMap = typeof BriefContextMap.Type;
@@ -118,16 +155,57 @@ const fill = <A>(entries: ReadonlyArray<A>, max: number, budget: number) => {
  */
 export const briefContextMap = (
   workspace: Pick<ThreadWorkspace, "items" | "artifacts" | "questions">,
-  { includeQuestions }: { readonly includeQuestions: boolean },
+  {
+    includeQuestions,
+    goals = [],
+  }: { readonly includeQuestions: boolean; readonly goals?: ReadonlyArray<SourceGoal> },
 ): BriefContextMap => {
-  const basis = includeQuestions ? BASIS : BASIS_WITHOUT_QUESTIONS;
+  const basis = [
+    includeQuestions ? BASIS : BASIS_WITHOUT_QUESTIONS,
+    ...(goals.some(({ kind }) => kind === "goal")
+      ? [
+          "Goals come from the source thread’s saved memberships. Goal statuses are recorded values. Goal tickets are saved references and are not checked.",
+        ]
+      : []),
+  ].join(" ");
   let budget =
     BRIEF_CONTEXT_MAP_MAX_BYTES -
     bytes({ basis, openWork: [], links: [], artifacts: [], openQuestions: [] }) -
     OMITTED_RESERVE_BYTES;
 
+  const goalEntries = goals
+    .filter(({ kind }) => kind === "goal")
+    .toSorted((a, b) => a.id.localeCompare(b.id))
+    .map(({ id, name, status, statusReason, notes, trackerLinks }) => {
+      const detail =
+        status === "paused" || status === "blocked"
+          ? statusReason
+          : status === "done"
+            ? notes.trim()
+            : undefined;
+      return {
+        id,
+        name: clip(name),
+        status,
+        ...(detail ? { detail: clip(detail) } : {}),
+        tickets: trackerLinks.flatMap(({ target, tracker, key, url }) =>
+          target === "ticket" && listable(key) && listable(tracker)
+            ? [{ tracker, key, ...(url !== undefined && listable(url) ? { url } : {}) }]
+            : [],
+        ),
+      };
+    });
+  const indexedGoals = fill(goalEntries, MAX_LINKS, BRIEF_CONTEXT_MAP_MAX_BYTES / 4);
+  budget -= indexedGoals.used + bytes({ goals: [] });
+  const quiet = quietGoalIds(goals);
   const waiting = includeQuestions
-    ? workspace.questions.filter((question) => question.state === "open").toReversed()
+    ? workspace.questions
+        .filter(
+          (question) =>
+            question.state === "open" &&
+            (question.targetGroupId === undefined || !quiet.has(question.targetGroupId)),
+        )
+        .toReversed()
     : [];
   const questions = fill(
     waiting.flatMap((question) =>
@@ -273,7 +351,9 @@ export const briefContextMap = (
     artifacts: artifactEntries.length - artifacts.kept.length + unlistedArtifacts,
     openQuestions: waiting.length - questions.kept.length,
   };
+  const omittedGoals = goalEntries.length - indexedGoals.kept.length;
   const readWith = [
+    ...(omittedGoals > 0 ? ["weave_thread_read"] : []),
     ...(counts.openWork > 0 || counts.links > 0 || work.some((entry) => entry.moreLinks)
       ? ["list_read"]
       : []),
@@ -286,6 +366,9 @@ export const briefContextMap = (
     links: [...links.values()],
     artifacts: artifacts.kept,
     openQuestions: questions.kept,
-    ...(readWith.length > 0 ? { omitted: { ...counts, readWith } } : {}),
+    ...(indexedGoals.kept.length > 0 ? { goals: indexedGoals.kept } : {}),
+    ...(readWith.length > 0
+      ? { omitted: { ...counts, ...(omittedGoals > 0 ? { goals: omittedGoals } : {}), readWith } }
+      : {}),
   };
 };

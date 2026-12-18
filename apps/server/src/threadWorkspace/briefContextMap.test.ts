@@ -91,6 +91,48 @@ const workspace: ThreadWorkspace = {
 };
 
 describe("briefContextMap", () => {
+  it("indexes stored goal tickets after the last question closes", () => {
+    const id = GroupId.make("00000000-0000-4000-8000-000000000001");
+    const map = briefContextMap(
+      { ...workspace, questions: [] },
+      {
+        includeQuestions: false,
+        goals: [
+          {
+            id,
+            kind: "goal",
+            name: "Export",
+            status: "paused",
+            statusReason: "Waiting for QA",
+            notes: "Old progress",
+            trackerLinks: [{ target: "ticket", tracker: "example", key: "ACME-41" }],
+          },
+        ],
+      },
+    );
+    expect(map.goals).toEqual([
+      {
+        id,
+        name: "Export",
+        status: "paused",
+        detail: "Waiting for QA",
+        tickets: [{ tracker: "example", key: "ACME-41" }],
+      },
+    ]);
+  });
+
+  it("omits waiting cards for paused and completed goals", () => {
+    const id = GroupId.make("00000000-0000-4000-8000-000000000001");
+    const saved = { ...workspace, questions: [{ ...workspace.questions[0]!, targetGroupId: id }] };
+    for (const status of ["paused", "done", "dropped"] as const) {
+      const map = briefContextMap(saved, {
+        ...own,
+        goals: [{ id, kind: "goal", name: "Export", status, notes: "", trackerLinks: [] }],
+      });
+      expect(map.openQuestions).toEqual([]);
+    }
+  });
+
   it("maps open work to its links, artifact versions and open questions", () => {
     const map = briefContextMap(workspace, own);
     expect(map.openWork.map((work) => [work.id, work.state, work.links])).toEqual([
