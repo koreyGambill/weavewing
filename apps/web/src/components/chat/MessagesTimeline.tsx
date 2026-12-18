@@ -140,7 +140,7 @@ import {
 } from "../questions/questionReveal";
 import { scopedThreadKey } from "@weave/client-runtime/environment";
 import { useThreadContextSidebarStore } from "../../threadContextSidebarStore";
-import { ThreadAnswerCard } from "../answers/ThreadAnswerCard";
+import { ThreadAnswerReply } from "../answers/ThreadAnswerCard";
 import { useTrackedAsks } from "../answers/trackedAnswers-web-state";
 import { useQuietThreadVisibleTurnItems } from "~/state/entities";
 import { toggleAnswerDiscussion, useTrackedAnswerDraft } from "../answers/trackedAnswerDraft";
@@ -2176,16 +2176,13 @@ function ThreadAnswerRow({ answerRef }: { answerRef: { id: string; n: number } }
   const answer = ask?.answers.find((entry) => entry.n === answerRef.n);
   if (!ask || !answer)
     return (
-      <p
-        className="rounded-lg border border-border px-3 py-2 text-xs text-muted-foreground"
-        role="status"
-      >
+      <p className="px-1 py-0.5 text-xs text-muted-foreground" role="status">
         {answerRef.id}'s answer is no longer available.
       </p>
     );
   const discuss = draft.discuss.some((entry) => entry.id === ask.id);
   return (
-    <ThreadAnswerCard
+    <ThreadAnswerReply
       ask={ask}
       answer={answer}
       threadRef={threadRef}
@@ -2201,11 +2198,18 @@ function ThreadAnswerRow({ answerRef }: { answerRef: { id: string; n: number } }
         if (!discuss) focusNearestComposer(from);
       }}
       goTo={[
-        {
-          label: "Go to message",
-          onSelect: () =>
-            revealItemReference(threadRef, { label: ask.id, messageId: ask.askedInMessageId }),
-        },
+        ...(ask.withdrawnBecause === "rollback"
+          ? []
+          : [
+              {
+                label: "Go to question",
+                onSelect: () =>
+                  revealItemReference(threadRef, {
+                    label: ask.id,
+                    messageId: ask.askedInMessageId,
+                  }),
+              },
+            ]),
         ...(ask.about === undefined ? [] : [aboutGoTo(threadRef, key, ask.about)]),
       ]}
     />

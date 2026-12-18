@@ -208,10 +208,12 @@ function Panel(props: {
 it("shows what the switch leaves out and keeps the draft when the user cancels", async () => {
   const { routeThreadKey, cancel, prompt, consent } = setup("cancel");
   await using _screen = await render(<Panel routeThreadKey={routeThreadKey} />);
-  await expect.element(page.getByText("6 of 7 messages", { exact: false })).toBeVisible();
+  await expect
+    .element(page.getByText("Leaves out 1 message and 3 tool results", { exact: false }))
+    .toBeVisible();
   await expect
     .element(page.getByText("estimate until the model starts", { exact: false }))
-    .toBeVisible();
+    .not.toBeVisible();
   await page.getByRole("button", { name: "Cancel" }).click();
   await vi.waitFor(() => expect(consent()).toBeNull());
   expect(cancel).toHaveBeenCalledWith({
@@ -239,7 +241,7 @@ it("pauses on revised coverage instead of sending, keeping the draft", async () 
   await expect
     .element(page.getByText("different history than you approved", { exact: false }))
     .toBeVisible();
-  await expect.element(page.getByText("3 of 7 messages", { exact: false })).toBeVisible();
+  await expect.element(page.getByText("Carries 3 messages.", { exact: false })).toBeVisible();
   expect(consent()).toMatchObject({ phase: "awaiting", preview: { planId: "plan-b" } });
   expect(prompt()).toBe("Continue on Codex");
 });
@@ -342,8 +344,42 @@ it("shows the estimated history size and the prompt-limited budget", async () =>
     },
   });
   await using _screen = await render(<Panel routeThreadKey={routeThreadKey} />);
-  await expect.element(page.getByText("~18k tokens", { exact: false })).toBeVisible();
-  await expect.element(page.getByText("20k for history", { exact: false })).toBeVisible();
+  await expect
+    .element(page.getByText("Leaves out 1 message and 3 tool results", { exact: false }))
+    .toBeVisible();
+  const estimate = page.getByText("Estimated history transfer: 18k tokens", { exact: false });
+  await expect.element(estimate).not.toBeVisible();
+  await page.getByText("Details", { exact: true }).click();
+  await expect.element(estimate).toBeVisible();
+  await expect
+    .element(page.getByText("Available for history: 20k tokens", { exact: false }))
+    .toBeVisible();
+  await page.getByText("Details", { exact: true }).click();
+  await expect.element(estimate).not.toBeVisible();
+});
+
+it("shows a complete native carry without requiring token math", async () => {
+  const { routeThreadKey } = setup("whole-native", {
+    preview: {
+      ...preview,
+      route: "native",
+      carry: { mode: "whole", coveredItems: 42, estimatedTokens: 29_000 },
+      historyBudgetTokens: 356_000,
+      coverage: {
+        carriedMessages: 19,
+        carriedToolItems: 23,
+        omittedMessages: 0,
+        omittedToolItems: 0,
+        unavailableItems: 0,
+      },
+    },
+  });
+  await using _screen = await render(<Panel routeThreadKey={routeThreadKey} />);
+  await expect.element(page.getByText("All 19 messages and 23 tool results fit.")).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "Send", exact: true })).toBeVisible();
+  await expect
+    .element(page.getByText("Available for history: 356k tokens", { exact: false }))
+    .not.toBeVisible();
 });
 
 it("drops the first preview's window once a revision re-plans coverage", async () => {
@@ -353,11 +389,13 @@ it("drops the first preview's window once a revision re-plans coverage", async (
     value: { type: "revised", preview: { ...preview, planId: "plan-b" } },
   } as never);
   await using _screen = await render(<Panel routeThreadKey={routeThreadKey} />);
+  await page.getByText("Details", { exact: true }).click();
   await expect.element(page.getByText("128k window", { exact: false })).toBeVisible();
   await page.getByRole("button", { name: "Send with this history" }).click();
   await expect
     .element(page.getByText("different history than you approved", { exact: false }))
     .toBeVisible();
+  await page.getByText("Details", { exact: true }).click();
   await expect.element(page.getByText("128k window", { exact: false })).not.toBeInTheDocument();
 });
 

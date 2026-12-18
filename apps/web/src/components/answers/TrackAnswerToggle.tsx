@@ -26,7 +26,7 @@ export function TrackAnswerToggle({
       help={
         unavailable
           ? "This agent can't give tracked answers. Turn tracking off or choose another agent."
-          : `${pressed ? "Tracking the answer" : "Track the answer"}${shortcut ? ` (${shortcut})` : ""}. You get a card when the agent answers, and it stays in this thread's Marks.`
+          : `${pressed ? "Tracking the answer" : "Track the answer"}${shortcut ? ` (${shortcut})` : ""}. The answer appears in chat and stays in this thread's Marks.`
       }
       onClick={onToggle}
     >

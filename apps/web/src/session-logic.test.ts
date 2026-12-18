@@ -1553,14 +1553,35 @@ describe("HTML renders in the timeline", () => {
     expect(turn(answer, true, new Set(["A3/1"])).find((entry) => entry.id === "render")?.kind).toBe(
       "work",
     );
-    expect(turn(answer, true, ready).find((entry) => entry.id === "render")).toMatchObject({
+    const entries = turn(answer, true, ready);
+    const saved = entries.find((entry) => entry.kind === "thread-answer")!;
+    expect(saved).toMatchObject({
       kind: "thread-answer",
       answerRef: { id: "A3", n: 2 },
     });
+    expect(rowsFor(entries, false)).toEqual(["message", "turn-fold", "thread-answer", "message"]);
+    expect(rowsFor([...entries, { ...saved, id: "replayed-call" }], false)).toEqual(
+      rowsFor(entries, false),
+    );
     expect(
       turn({ ...answer, status: "failed", output: { isError: true } }, true, ready).find(
         (entry) => entry.id === "render",
       )?.kind,
+    ).toBe("work");
+    const parent = ThreadId.make("parent-thread");
+    expect(
+      deriveTimelineEntriesFromVisibleTurnItems({
+        visibleTurnItems: [
+          {
+            ...visible({ ...answer, threadId: parent }),
+            visibility: "inherited",
+            sourceThreadId: parent,
+          },
+        ],
+        optimisticMessages: [],
+        waitingCards: true,
+        trackedAnswerRefs: ready,
+      }).find((entry) => entry.id === "render")?.kind,
     ).toBe("work");
   });
 

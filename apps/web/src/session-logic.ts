@@ -782,7 +782,7 @@ export function deriveTimelineEntriesFromVisibleTurnItems(
     }
 
     const answerRef =
-      input.waitingCards === true && item.type === "dynamic_tool"
+      input.waitingCards === true && row.visibility !== "inherited" && item.type === "dynamic_tool"
         ? trackedAnswerFromToolItem(item)
         : undefined;
     if (answerRef && input.trackedAnswerRefs?.has(`${answerRef.id}/${answerRef.n}`)) {

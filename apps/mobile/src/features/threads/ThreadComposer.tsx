@@ -299,6 +299,7 @@ export interface ThreadComposerProps {
   readonly renderCollaboration?: ((size: "regular" | "large") => ReactNode) | null;
   readonly reportedModelSelection?: ModelSelection | null;
   readonly contextThreadRef: ScopedThreadRef | null;
+  readonly contextSwitchPending?: boolean;
   readonly hasCompactableConversation: boolean;
   /** The context sheet's Compact action; null where this composer cannot compact its thread. */
   readonly compactContext?: { readonly disabled: boolean; readonly onCompact: () => void } | null;
@@ -957,6 +958,8 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
             <ContextUsageContent
               threadRef={props.contextThreadRef}
               providerInstanceId={currentModelSelection.instanceId}
+              selection={currentModelSelection}
+              switchPending={props.contextSwitchPending}
               providers={contextProviders}
               working={props.activeThreadBusy}
               compact={contextCompact}
@@ -1049,6 +1052,8 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
           )}
           threadRef={props.contextThreadRef}
           providerInstanceId={currentModelSelection.instanceId}
+          selection={currentModelSelection}
+          switchPending={props.contextSwitchPending}
           providers={contextProviders}
           working={props.activeThreadBusy}
           compact={contextCompact}

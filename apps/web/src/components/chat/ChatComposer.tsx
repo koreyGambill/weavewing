@@ -317,7 +317,10 @@ import {
 import { ComposerControlsBar } from "./ComposerControlsBar";
 import { ComposerContextRing } from "./ComposerContextRing";
 import type { ThreadApiCost } from "@weave/client-runtime/state/thread-cost";
-import type { ContextWindowSnapshot } from "@weave/client-runtime/state/context-window";
+import {
+  contextReadingAttribution,
+  type composerContextReading,
+} from "@weave/client-runtime/state/context-window";
 import { composerCommandKeyHandler } from "./composerCommandKey";
 import { usePromptSuggestion } from "./usePromptSuggestion";
 import { useFreshSessionArmed } from "./freshSessionArms";
@@ -475,7 +478,8 @@ export interface ChatComposerProps {
 
   compactThreadUnavailable: boolean;
   compactDisabledReason: string | null;
-  contextWindow: ContextWindowSnapshot | null;
+  contextReading: ReturnType<typeof composerContextReading>;
+  contextSwitchPending: boolean;
   contextBreakdown: ProviderTurnContextBreakdown | null;
   threadCost: ThreadApiCost | null;
 
@@ -597,7 +601,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     projectName,
     compactThreadUnavailable,
     compactDisabledReason,
-    contextWindow,
+    contextReading,
+    contextSwitchPending,
     contextBreakdown,
     threadCost,
     resolvedTheme,
@@ -4178,7 +4183,14 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                   {activeThreadId && !dictationTakesFooter ? (
                     <ComposerContextRing
                       threadRef={scopeThreadRef(environmentId, activeThreadId)}
-                      usage={contextWindow}
+                      usage={contextReading.usage}
+                      previousReading={contextReading.previous}
+                      attribution={contextReadingAttribution(
+                        contextReading,
+                        selectedModelSelection,
+                        providerStatuses,
+                        contextSwitchPending,
+                      )}
                       measured={contextBreakdown}
                       running={phase === "running" || phase === "connecting"}
                       cost={threadCost}

@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
   describeProviderSwitchCoverage,
+  describeProviderSwitchHistorySize,
   describeProviderSwitchWindow,
   providerSwitchOmitsHistory,
   providerSwitchRefusalMessage,
@@ -64,13 +65,13 @@ function releaseHeldSwitch(input: {
 function WindowLine(props: {
   readonly sizing: OrchestrationV2ProviderSwitchSizing | undefined;
   readonly provisional: ReadonlyArray<OrchestrationV2ProviderSwitchProvisional>;
-  readonly historyBudgetTokens?: number | undefined;
+  readonly showHistoryBudget?: boolean;
 }) {
   if (props.sizing === undefined) return null;
   const window = describeProviderSwitchWindow({
     sizing: props.sizing,
     provisional: props.provisional,
-    historyBudgetTokens: props.historyBudgetTokens,
+    showHistoryBudget: props.showHistoryBudget ?? true,
   });
   return (
     <p className="text-muted-foreground">
@@ -164,7 +165,12 @@ export function ProviderSwitchConsentPanel(props: {
     return (
       <div className="flex max-w-xl flex-col gap-1.5 text-left text-xs" role="status">
         <p className="text-foreground">{consent.message}</p>
-        <WindowLine sizing={consent.sizing} provisional={consent.provisional} />
+        {consent.sizing === undefined ? null : (
+          <details>
+            <summary className="cursor-pointer">Details</summary>
+            <WindowLine sizing={consent.sizing} provisional={consent.provisional} />
+          </details>
+        )}
         <div className="flex flex-wrap items-center gap-1.5">
           {cancelAndStay}
           <Button size="xs" variant="outline" onClick={dismiss}>
@@ -271,16 +277,9 @@ export function ProviderSwitchConsentPanel(props: {
         </p>
       ) : null}
       <p className={omits ? "text-warning-foreground" : "text-foreground"}>
-        {describeProviderSwitchCoverage(consent.preview).join(" · ")}
-        {consent.preview.inlineLimitApplied ? " · limited by the prompt size" : null}
+        {describeProviderSwitchCoverage(consent.preview).join(" ")}
       </p>
-      <WindowLine
-        sizing={consent.sizing}
-        provisional={consent.provisional}
-        historyBudgetTokens={
-          consent.preview.inlineLimitApplied ? consent.preview.historyBudgetTokens : undefined
-        }
-      />
+
       <div className="flex flex-wrap items-center gap-1.5">
         <Button size="xs" disabled={!canSend || consent.sending} onClick={() => void approve()}>
           {omits ? "Send with this history" : "Send"}
@@ -297,6 +296,18 @@ export function ProviderSwitchConsentPanel(props: {
           </span>
         ) : null}
       </div>
+      <details key={`switch-details-${consent.preview.planId}`}>
+        <summary className="cursor-pointer">Details</summary>
+        <p className="text-muted-foreground">
+          {describeProviderSwitchHistorySize(consent.preview)}
+          {consent.preview.inlineLimitApplied ? " · limited by the prompt size" : null}
+        </p>
+        <WindowLine
+          sizing={consent.sizing}
+          provisional={consent.provisional}
+          showHistoryBudget={false}
+        />
+      </details>
       <ProviderSwitchSources
         key={consent.preview.planId}
         environmentId={props.environmentId}

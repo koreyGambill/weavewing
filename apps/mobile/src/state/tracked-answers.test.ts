@@ -33,6 +33,7 @@ vi.mock("../connection/runtime", () => ({ connectionAtomRuntime: {} }));
 vi.mock("./threads", () => ({ environmentThreads: { stateAtom: () => "thread" } }));
 vi.mock("./session", () => ({
   environmentSession: { sessionStateAtom: () => "session" },
+  sessionStateAtomFor: () => "session",
   useEnvironmentScope: () => harness.canRead,
   useEnvironmentScopeDenied: () => harness.denied,
 }));
@@ -86,6 +87,8 @@ it("reads an answer revision even without waiting rows", () => {
   expect(harness.mounted).toEqual([
     { environmentId: ref.environmentId, input: { threadId: ref.threadId } },
   ]);
+  expect(useTrackedAnswers(null, false).isPending).toBe(false);
+  expect(harness.mounted.at(-1)).toBeNull();
 });
 
 it("resumes reading answers when the session recovers from a transient failure", () => {
