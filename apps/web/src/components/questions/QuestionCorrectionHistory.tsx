@@ -31,12 +31,13 @@ export function QuestionCorrectionHistory({
       </InlineButton>
     );
   const { latest, prior } = correction;
+  const latestLabel = latest.answeredBy === "user" ? "Show your answer" : "Show your correction";
   const latestSource = latest.settledFromMessageId ?? latest.sentInMessageId;
   return (
     <div className="space-y-2 text-xs">
       {latest.state === "answered" && latestSource !== undefined ? (
         <p className="flex flex-wrap items-baseline gap-2">
-          {source(latest, "Show your correction", latestSource)}
+          {source(latest, latestLabel, latestSource)}
         </p>
       ) : null}
       <details>

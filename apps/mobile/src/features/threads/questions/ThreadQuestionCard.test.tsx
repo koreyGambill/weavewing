@@ -484,6 +484,6 @@ it("acts on the latest correction while showing answer history on Q1", async () 
     ],
   };
   await card.rerender();
-  await act(async () => card.button("Show your correction")!.click());
+  await act(async () => card.button("Show your answer")!.click());
   expect(harness.jump).toHaveBeenLastCalledWith(expect.any(String), "resubmitted");
 });
