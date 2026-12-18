@@ -1,4 +1,4 @@
-import type { ChannelPostsPage } from "@weave/contracts";
+import type { ChannelPost, ChannelPostsPage } from "@weave/contracts";
 import { useLayoutEffect, useRef, useState } from "react";
 
 import { useStableCallback } from "../../hooks/useStableCallback";
@@ -79,8 +79,25 @@ export function scrollbackPosts(scrollback: Scrollback): ChannelPostsPage["posts
   return [...merged.values()].toSorted((a, b) => b.id - a.id);
 }
 
+export type SourcedPost = { sourceKey: string; key: string; post: ChannelPost };
+
+export function mergeChannelPosts(
+  sources: readonly { key: string; posts: readonly ChannelPost[] }[],
+): SourcedPost[] {
+  const rows = sources.flatMap(({ key, posts }) =>
+    posts.map((post) => ({ sourceKey: key, key: `${key}:${post.id}`, post })),
+  );
+  if (sources.length <= 1) return rows;
+  return rows.sort(
+    (a, b) =>
+      Date.parse(b.post.createdAt) - Date.parse(a.post.createdAt) ||
+      a.sourceKey.localeCompare(b.sourceKey) ||
+      b.post.id - a.post.id,
+  );
+}
+
 function postRows(viewport: HTMLElement): HTMLElement[] {
-  return [...viewport.querySelectorAll<HTMLElement>("[data-channel-post]")];
+  return [...viewport.querySelectorAll<HTMLElement>("[data-channel-post-key]")];
 }
 
 /** Rows stack in document order, so bisection finds the first one ending below `top`. */
@@ -104,73 +121,98 @@ function positionInViewport(row: HTMLElement, viewport: HTMLElement): number {
   return row.getBoundingClientRect().top - viewport.getBoundingClientRect().top;
 }
 
-function visiblePostIds(viewport: HTMLElement): Set<number> {
+function visiblePostKeys(viewport: HTMLElement): Set<string> {
   const { top, bottom } = viewport.getBoundingClientRect();
   const rows = postRows(viewport);
-  const visible = new Set<number>();
+  const visible = new Set<string>();
   for (let index = firstRowEndingBelow(rows, top); index < rows.length; index++) {
     const row = rows[index]!;
     if (row.getBoundingClientRect().top >= bottom) break;
-    visible.add(Number(row.dataset.channelPost));
+    visible.add(row.dataset.channelPostKey!);
   }
   return visible;
 }
 
-/** Keeps paged history beside the live head and synchronizes scroll position after rows commit. */
+export type ScrollbackSource = {
+  key: string;
+  target: Query;
+  latest: ChannelPostsPage | null;
+  revision: Revision;
+};
+
+function pageCursor(scrollback: Scrollback) {
+  return (scrollback.history.at(-1)?.page ?? scrollback.head)?.nextCursor;
+}
+
+/** Keeps each source's history beside its live head and anchors the merged viewport. */
 export function useChannelScrollback({
-  target,
-  latest,
-  revision,
+  sources,
   onRead,
   active,
   searching,
 }: {
-  target: Query;
-  latest: ChannelPostsPage | null;
-  revision: Revision;
+  sources: readonly ScrollbackSource[];
   onRead: (postId: number | undefined) => void;
   active: boolean;
   searching: boolean;
 }) {
   const readPage = useAtomQueryRunner(channelPosts, { reportFailure: false });
-  const [window, setWindow] = useState(EMPTY_SCROLLBACK);
+  const [windows, setWindows] = useState<ReadonlyMap<string, Scrollback>>(() => new Map());
   const [pinned, setPinned] = useState(true);
-  const [olderRequest, setOlderRequest] = useState<{ before: number; failed: boolean } | null>(
-    null,
-  );
-  const pending = useRef(new Map<number, symbol>());
+  const [olderRequests, setOlderRequests] = useState<ReadonlyMap<string, boolean>>(() => new Map());
+  const pending = useRef(new Map<string, symbol>());
   const viewport = useRef<HTMLDivElement>(null);
-  const anchor = useRef<{ id: string; top: number } | null>(null);
+  const anchor = useRef<{ key: string; top: number } | null>(null);
 
-  if (latest && latest !== window.received) {
-    setWindow(reconcile(window, latest, pinned, revision));
+  if (sources.some(({ key, latest }) => latest && latest !== windows.get(key)?.received)) {
+    const updated = new Map(windows);
+    for (const { key, latest, revision } of sources) {
+      const current = windows.get(key) ?? EMPTY_SCROLLBACK;
+      if (latest && latest !== current.received)
+        updated.set(key, reconcile(current, latest, pinned, revision));
+    }
+    setWindows(updated);
   }
 
-  const posts = scrollbackPosts(window);
-  const newestId = posts[0]?.id;
-  const oldestId = posts.at(-1)?.id;
-  const windowBoundary = newestId === undefined ? null : `${oldestId}:${newestId}:${posts.length}`;
-  const cursor = (window.history.at(-1)?.page ?? window.head)?.nextCursor;
-  const isLoading = olderRequest !== null && !olderRequest.failed;
+  const posts = mergeChannelPosts(
+    sources.map(({ key }) => ({
+      key,
+      posts: scrollbackPosts(windows.get(key) ?? EMPTY_SCROLLBACK),
+    })),
+  );
+  const newest = posts[0];
+  const revisions = JSON.stringify(sources.map(({ revision }) => revision));
+  const windowBoundary = newest
+    ? `${posts.at(-1)?.key}:${newest.key}:${posts.length}:${revisions}`
+    : null;
+  const gap = sources.some(({ key }) => windows.get(key)?.gap);
+  const hasOlder = sources.some(
+    ({ key }) => pageCursor(windows.get(key) ?? EMPTY_SCROLLBACK) != null,
+  );
+  const isLoading = [...olderRequests.values()].includes(false);
+  const loadFailed = [...olderRequests.values()].includes(true);
 
-  const resetHistory = (head: ChannelPostsPage | null = null) => {
+  const resetHistory = () => {
     pending.current.clear();
     anchor.current = null;
-    setOlderRequest(null);
+    setOlderRequests(new Map());
     setPinned(true);
-    setWindow(
-      head
-        ? { ...EMPTY_SCROLLBACK, received: head, head, headRevision: revision }
-        : EMPTY_SCROLLBACK,
+    setWindows(
+      new Map(
+        sources.map(({ key, latest, revision }) => [
+          key,
+          latest
+            ? { ...EMPTY_SCROLLBACK, received: latest, head: latest, headRevision: revision }
+            : EMPTY_SCROLLBACK,
+        ]),
+      ),
     );
   };
-  const returnToLatest = () => resetHistory(latest);
 
-  const { before: _before, limit: _limit, ...filters } = target.input;
-  const queryKey = JSON.stringify([target.environmentId, filters]);
-  const startOver = useStableCallback(() => resetHistory());
+  const queryKey = JSON.stringify(sources.map(({ target }) => target));
+  const startOver = useStableCallback(resetHistory);
   const firstQuery = useRef(queryKey);
-  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- Another channel or filter starts its own history, so pages and anchors read for the old query are dropped before paint.
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- A new selection or filter starts its own paging and anchors before paint.
   useLayoutEffect(() => {
     if (firstQuery.current === queryKey) return;
     firstQuery.current = queryKey;
@@ -179,108 +221,130 @@ export function useChannelScrollback({
 
   const rememberAnchor = useStableCallback((node: HTMLElement) => {
     const row = firstVisiblePost(node);
-    anchor.current = row?.dataset.channelPost
-      ? { id: row.dataset.channelPost, top: positionInViewport(row, node) }
+    anchor.current = row?.dataset.channelPostKey
+      ? { key: row.dataset.channelPostKey, top: positionInViewport(row, node) }
       : null;
   });
 
-  const fetchPage = async (before: number, append: boolean) => {
-    if (pending.current.has(before)) return;
+  function updateOlderRequest(key: string, failed: boolean | null) {
+    setOlderRequests((current) => {
+      const next = new Map(current);
+      if (failed === null) next.delete(key);
+      else next.set(key, failed);
+      return next;
+    });
+  }
+
+  const fetchPage = async (
+    { key, target, revision }: ScrollbackSource,
+    before: number,
+    append: boolean,
+  ) => {
+    const requestKey = `${key}:${before}`;
+    if (pending.current.has(requestKey)) return;
     const token = Symbol();
-    pending.current.set(before, token);
-    if (append) setOlderRequest({ before, failed: false });
+    pending.current.set(requestKey, token);
+    if (append) updateOlderRequest(key, false);
     const answer = await readPage({ ...target, input: { ...target.input, before } });
-    if (pending.current.get(before) !== token) return;
-    pending.current.delete(before);
-    if (answer._tag !== "Success") {
-      if (append) setOlderRequest({ before, failed: true });
-      return;
-    }
-    if (append) setOlderRequest(null);
+    if (pending.current.get(requestKey) !== token) return;
+    pending.current.delete(requestKey);
+    if (append) updateOlderRequest(key, answer._tag === "Success" ? null : true);
+    if (answer._tag !== "Success") return;
     const page = { before, page: answer.value, revision };
-    setWindow((current) => {
-      if (!append) {
-        return {
-          ...current,
-          history: current.history.map((old) => (old.before === before ? page : old)),
-        };
-      }
-      const oldest = current.history.at(-1)?.page ?? current.head;
-      if (oldest?.nextCursor !== before || !current.head) return current;
-      return { ...current, history: [...current.history, page] };
+    setWindows((current) => {
+      const source = current.get(key);
+      if (!source?.head || (append && pageCursor(source) !== before)) return current;
+      const history = append
+        ? [...source.history, page]
+        : source.history.map((old) => (old.before === before ? page : old));
+      return new Map(current).set(key, { ...source, history });
     });
   };
 
-  const refreshVisibleHistory = useStableCallback(
-    (node: HTMLElement, currentRevision: Revision) => {
-      if (window.gap) return;
+  const refreshVisibleHistory = useStableCallback((node: HTMLElement) => {
+    if (gap) return;
+    let visible: Set<string> | undefined;
+    for (const source of sources) {
+      const { key, revision } = source;
+      const window = windows.get(key);
+      if (!window) continue;
       const stale = window.history.filter(
-        (page) => page.revision !== currentRevision && !pending.current.has(page.before),
+        (page) => page.revision !== revision && !pending.current.has(`${key}:${page.before}`),
       );
-      if (stale.length === 0) return;
-      const visible = visiblePostIds(node);
-      for (const post of window.head?.posts ?? []) visible.delete(post.id);
+      if (stale.length === 0) continue;
+      visible ??= visiblePostKeys(node);
+      for (const post of window.head?.posts ?? []) visible.delete(`${key}:${post.id}`);
       for (const page of stale) {
-        if (page.page.posts.some((post) => visible.has(post.id)))
-          void fetchPage(page.before, false);
+        if (page.page.posts.some((post) => visible!.has(`${key}:${post.id}`))) {
+          void fetchPage(source, page.before, false);
+        }
       }
-    },
-  );
+    }
+  });
 
   const loadOlder = () => {
     const node = viewport.current;
-    if (!node || searching || cursor == null || isLoading) return;
+    if (!node || searching || !hasOlder || isLoading) return;
     rememberAnchor(node);
     setPinned(false);
-    const head = window.head?.posts[0]?.id;
-    const livePage = window.head;
-    const liveRevision = window.headRevision;
-    // Keep the request's boundary while live posts advance the head.
-    if (livePage && head !== undefined && window.history.length === 0) {
-      setWindow((current) =>
-        current.history.length === 0
-          ? { ...current, history: [{ before: head + 1, page: livePage, revision: liveRevision }] }
-          : current,
-      );
+    for (const source of sources) {
+      const { key } = source;
+      const window = windows.get(key);
+      const cursor = window && pageCursor(window);
+      if (!window || cursor == null || (loadFailed && !olderRequests.get(key))) continue;
+      // Keep this source's request boundary while its live head advances.
+      const livePage = window.head;
+      const head = livePage?.posts[0]?.id;
+      if (livePage && head !== undefined && window.history.length === 0) {
+        setWindows((current) => {
+          const entry = current.get(key);
+          if (!entry || entry.history.length > 0) return current;
+          return new Map(current).set(key, {
+            ...entry,
+            history: [{ before: head + 1, page: livePage, revision: window.headRevision }],
+          });
+        });
+      }
+      void fetchPage(source, cursor, true);
     }
-    void fetchPage(cursor, true);
   };
 
   const onScroll = (node: HTMLElement) => {
-    if (searching) return;
+    if (!active || searching) return;
     const atBottom = node.scrollHeight - node.clientHeight - node.scrollTop <= 32;
-    setPinned(atBottom && !window.gap);
-    if (atBottom && !window.gap) onRead(newestId);
+    setPinned(atBottom && !gap);
+    if (atBottom && !gap) onRead(newest?.post.id);
     else rememberAnchor(node);
-    refreshVisibleHistory(node, revision);
-    if (!atBottom && node.scrollTop <= 16 && !olderRequest) loadOlder();
+    refreshVisibleHistory(node);
+    if (!atBottom && node.scrollTop <= 16 && olderRequests.size === 0) loadOlder();
   };
 
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- Restores the viewport anchor and bottom position after the rendered posts commit.
   useLayoutEffect(() => {
     const node = viewport.current;
     if (!active || searching || !node || windowBoundary === null) return;
-    if (pinned && !window.gap) {
+    if (pinned && !gap) {
       node.scrollTop = node.scrollHeight;
       anchor.current = null;
-      onRead(newestId);
+      onRead(newest?.post.id);
     } else if (anchor.current && !isLoading) {
-      const row = node.querySelector<HTMLElement>(`[data-channel-post="${anchor.current.id}"]`);
+      const row = node.querySelector<HTMLElement>(
+        `[data-channel-post-key="${CSS.escape(anchor.current.key)}"]`,
+      );
       if (row) node.scrollTop += positionInViewport(row, node) - anchor.current.top;
       rememberAnchor(node);
     }
-    refreshVisibleHistory(node, revision);
+    refreshVisibleHistory(node);
   }, [
     active,
+    gap,
     isLoading,
-    newestId,
+    newest?.post.id,
     onRead,
     pinned,
     refreshVisibleHistory,
     rememberAnchor,
-    revision,
     searching,
-    window.gap,
     windowBoundary,
   ]);
 
@@ -289,10 +353,10 @@ export function useChannelScrollback({
     viewport,
     onScroll,
     loadOlder,
-    returnToLatest,
-    gap: window.gap,
-    hasOlder: cursor != null,
+    returnToLatest: resetHistory,
+    gap,
+    hasOlder,
     isLoading,
-    loadFailed: olderRequest?.failed === true,
+    loadFailed,
   };
 }

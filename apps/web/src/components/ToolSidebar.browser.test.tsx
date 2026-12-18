@@ -2760,7 +2760,7 @@ it("marks the opened feed read while its alert still needs acknowledgment", asyn
     }),
   );
   await expect.element(screen.getByText("Needs acknowledgment")).toBeVisible();
-  await action("Acknowledge");
+  await feed.getByRole("button", { name: "Acknowledge", exact: true }).click();
   await expect.element(screen.getByText("Needs acknowledgment")).not.toBeInTheDocument();
   await action("Mark unread");
   await expect.element(screen.getByText("Needs acknowledgment")).toBeVisible();
@@ -2801,7 +2801,8 @@ it("snoozes, dismisses, restores, and deletes a Feed alert", async () => {
     await feed.getByRole("button", { name: "Filter posts" }).click();
     await page.getByRole("menuitemradio", { name, exact: true }).click();
   };
-  await action(/^Snooze .*hour/);
+  await feed.getByRole("button", { name: "Snooze", exact: true }).click();
+  await page.getByRole("menuitem", { name: /^Snooze .*hour/ }).click();
   await expect
     .element(screen.getByRole("button", { name: "Actions for Backup failed" }))
     .not.toBeInTheDocument();
@@ -2878,8 +2879,9 @@ it("shows feed attention marks and saves channel settings to the owning environm
     .not.toBeInTheDocument();
   await screen
     .getByRole("region", { name: "Feed" })
-    .getByRole("button", { name: "Settings", exact: true })
+    .getByRole("button", { name: "Channel settings", exact: true })
     .click();
+  await page.getByRole("menuitem", { name: "Settings", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Channel settings" });
   await dialog.getByRole("checkbox", { name: "Must acknowledge" }).click();
   await dialog.getByRole("checkbox", { name: "Raise the bell" }).click();
@@ -3061,8 +3063,7 @@ it("creates an empty channel and shows typed creation failures and list-only def
   await list.emit([alertChannel]);
   await act(() => openChannels(`${ENVIRONMENT_ID}:${alertChannel.id}`));
   const panel = screen.getByRole("region", { name: "Feed" });
-  await panel.getByRole("button", { name: "Feed actions" }).click();
-  await page.getByRole("menuitem", { name: "New channel" }).click();
+  await panel.getByRole("button", { name: "Create channel" }).click();
   const dialog = page.getByRole("dialog", { name: "New channel" });
   const name = dialog.getByRole("textbox", { name: "Name" });
   const create = dialog.getByRole("button", { name: "Create channel" });
@@ -3081,7 +3082,7 @@ it("creates an empty channel and shows typed creation failures and list-only def
   await expect.element(dialog).not.toBeInTheDocument();
   await expect.element(panel.getByText("No posts in this channel yet.")).toBeVisible();
   const settings = async () => {
-    await panel.getByRole("button", { name: "Feed actions" }).click();
+    await panel.getByRole("button", { name: "Channel settings" }).click();
     await page.getByRole("menuitem", { name: "Settings" }).click();
     return page.getByRole("dialog", { name: "Channel settings" });
   };
@@ -3116,7 +3117,7 @@ it("shows the channel's hourly limit without discarding a channel draft", async 
   await using _app = stack;
   await list.emit([alertChannel]);
   await act(() => openChannels(`${ENVIRONMENT_ID}:${alertChannel.id}`));
-  await screen.getByRole("button", { name: "Feed actions" }).click();
+  await screen.getByRole("button", { name: "Channel settings" }).click();
   await page.getByRole("menuitem", { name: "New post" }).click();
   const dialog = page.getByRole("dialog", { name: "New post" });
   const title = dialog.getByRole("textbox", { name: "Title" });
@@ -3229,7 +3230,7 @@ it("rejects multiline and oversized guidance and shows saved guidance in the cha
   await using _app = stack;
   await list.emit([channel]);
   await act(() => openChannels(`${ENVIRONMENT_ID}:${channel.id}`));
-  await screen.getByRole("button", { name: "Feed actions" }).click();
+  await screen.getByRole("button", { name: "Channel settings" }).click();
   await page.getByRole("menuitem", { name: "Settings" }).click();
   const dialog = page.getByRole("dialog", { name: "Channel settings" });
   const input = dialog.getByRole("textbox", { name: "Guidance for agents" });
@@ -3275,7 +3276,7 @@ it("validates the Alerts posting limit and keeps acknowledgment required", async
   await using _app = stack;
   await act(() => openInbox());
   const panel = screen.getByRole("region", { name: "Feed" });
-  await panel.getByRole("button", { name: "Feed actions" }).click();
+  await panel.getByRole("button", { name: "Channel settings" }).click();
   await page.getByRole("menuitem", { name: "Settings" }).click();
   const dialog = page.getByRole("dialog", { name: "Channel settings" });
   const limit = dialog.getByRole("spinbutton", { name: "Posts per hour" });
@@ -3456,7 +3457,7 @@ it("marks live posts read at the bottom and leaves arrivals unread while browsin
     .element(screen.getByRole("button", { name: "Actions for Live post 22", exact: true }))
     .toBeInTheDocument();
   expect(reads).not.toHaveBeenCalledWith(marked(22));
-  await screen.getByRole("button", { name: "Feed actions" }).click();
+  await screen.getByRole("button", { name: "Channel settings" }).click();
   await page.getByRole("menuitem", { name: "Mark all read" }).click();
   await vi.waitFor(() => expect(reads).toHaveBeenCalledWith(marked(22)));
   rows = [post(23), ...rows];
@@ -3591,11 +3592,10 @@ it("lets a read-only connection browse channels without dispatching mutations", 
   await expect.element(page.getByRole("menuitem", { name: "Copy", exact: true })).toBeVisible();
   expect(page.getByRole("menuitem", { name: "Acknowledge", exact: true }).query()).toBeNull();
   await userEvent.keyboard("{Escape}");
-  await feed.getByRole("button", { name: "Feed actions" }).click();
-  await expect.element(page.getByRole("menuitem", { name: "Show UTC" })).toBeVisible();
-  for (const name of ["Settings", "Mark all read", "New channel", "New post"]) {
-    expect(page.getByRole("menuitem", { name, exact: true }).query()).toBeNull();
-  }
+  expect(feed.getByRole("button", { name: "Channel settings" }).query()).toBeNull();
+  expect(feed.getByRole("button", { name: "Create channel" }).query()).toBeNull();
+  await feed.getByRole("button", { name: "Display" }).click();
+  await expect.element(page.getByRole("menuitemcheckbox", { name: "Show UTC" })).toBeVisible();
   expect(dispatch).not.toHaveBeenCalled();
 });
 
@@ -3626,7 +3626,7 @@ it("reports rename errors and returns to Alerts after deleting the selected feed
   await list.emit([alertChannel, feed]);
   await act(() => openChannels(`${ENVIRONMENT_ID}:${feed.id}`));
   const settings = async () => {
-    await screen.getByRole("button", { name: "Feed actions" }).click();
+    await screen.getByRole("button", { name: "Channel settings" }).click();
     await page.getByRole("menuitem", { name: "Settings", exact: true }).click();
     return page.getByRole("dialog", { name: "Channel settings" });
   };
