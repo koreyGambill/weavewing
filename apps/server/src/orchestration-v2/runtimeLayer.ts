@@ -383,8 +383,6 @@ const layerProviderTurnStartServiceProvided = ProviderTurnStartService.layer.pip
       TurnItemPositionStore.layer,
       // Read for the lines naming what waits on the user ahead of a turn.
       layerThreadWorkspaceProvided,
-      layerGroupServiceProvided,
-      AttachedDocuments.layer.pipe(Layer.provide(layerThreadWorkspaceProvided)),
       layerTextGenerationProvided,
     ),
   ),
@@ -572,6 +570,8 @@ export const layerProduction = Layer.mergeAll(
     Layer.provide(Layer.merge(layerThreadManagementProvided, ProjectionStore.layer)),
   ),
   layer.pipe(
+    // Turn start captures AttachedDocuments here and GroupService from the production layer below.
+    Layer.provide(AttachedDocuments.layer.pipe(Layer.provide(layerThreadWorkspaceProvided))),
     Layer.provide(layerProjectService),
     Layer.provide(layerManagedProjectFoldersProvided),
     Layer.provide(layerDevelopmentEnvironmentDiscoveryProvided),

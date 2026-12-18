@@ -4314,7 +4314,8 @@ export const layer: Layer.Layer<
           (afterCompaction ?? sizing.nativeTokens) -
           (shape.injectedHistoryTokens ?? 0);
         const inlineRoom = yield* shape.inlineRoom;
-        const bytes = Math.floor(Math.min(8192, room, inlineRoom)) - 32;
+        const availableBytes = Math.floor(Math.min(room, inlineRoom)) - 32;
+        const bytes = Math.min(8192 - 32, availableBytes);
         if (bytes <= 0) return "";
         const root = input.documentCheckout;
         const project =
@@ -4328,7 +4329,7 @@ export const layer: Layer.Layer<
           project === undefined
             ? undefined
             : (projection.thread.worktreePath ?? project.workspaceRoot);
-        const selected = yield* documents.select({
+        const selection = {
           projection: documentProjection,
           thread: documentThread,
           links: documentLinks,
@@ -4338,12 +4339,47 @@ export const layer: Layer.Layer<
           path.resolve(root) !== path.resolve(checkout)
             ? {}
             : { project: { id: projection.thread.projectId, root: checkout } }),
-          summaries: new Map(),
           retained: [],
-          bodyBudgetBytes: bytes,
           recovery: true,
+        };
+        const selected = yield* documents.select({
+          ...selection,
+          summaries: new Map(),
+          bodyBudgetBytes: bytes,
         });
-        return Documents.renderRecovery(selected, bytes);
+        const pinnedLinks = documentLinks.filter(({ userPinned }) => userPinned === true);
+        if (
+          availableBytes <= bytes ||
+          pinnedLinks.length === 0 ||
+          !selected.some((entry) => entry.gap === "oversized")
+        )
+          return Documents.renderRecovery(selected, bytes);
+
+        const pinBytes = Math.min(32 * 1024 - 32, availableBytes);
+        const pins = yield* documents.select({
+          ...selection,
+          links: pinnedLinks,
+          summaries: new Map(),
+          bodyBudgetBytes: pinBytes,
+        });
+        const recovered = new Map(
+          pins.flatMap((entry) =>
+            entry.text !== undefined &&
+            Documents.renderRecovery([entry], pinBytes).includes("<document>")
+              ? [[entry.documentId, entry] as const]
+              : [],
+          ),
+        );
+        const expanded = selected.map((entry) => {
+          const pin = recovered.get(entry.documentId);
+          return entry.gap === "oversized" && pin !== undefined
+            ? { ...pin, groups: entry.groups }
+            : entry;
+        });
+        return Documents.renderRecovery(
+          expanded,
+          expanded.some((entry, index) => entry !== selected[index]) ? pinBytes : bytes,
+        );
       });
       // A one-character history stands in so the separators history brings are measured too.
       const measuredPrompt = (input: Omit<Parameters<typeof promptFor>[0], "history">) =>
