@@ -363,6 +363,7 @@ export interface GitHubPullRequestDetail extends GitHubPullRequestListItem {
   readonly headRepositoryOwner: string | null;
   readonly headRepositoryNameWithOwner?: string | null;
   readonly headSha?: string | null;
+  readonly baseSha?: string;
   readonly body: string;
   readonly changedFiles: number;
   readonly mergedAt: string | null;
@@ -1086,6 +1087,7 @@ export function toPullRequestCore(result: PullRequestCore.Result): GitHubPullReq
       statusCheckRollup: toCheckContexts(nodesOf(contexts)),
     }),
     headRepositoryNameWithOwner: trimmed(pr.headRepository?.nameWithOwner),
+    baseSha: pr.baseRefOid,
     maintainerCanModify: pr.maintainerCanModify,
     canEditMaintainerEdits:
       pr.state === "OPEN" &&
