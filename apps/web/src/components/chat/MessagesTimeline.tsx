@@ -438,6 +438,11 @@ export function MessagesTimeline(props: MessagesTimelineProps) {
 
 const NO_TURN_TIMES: ReadonlyArray<number | null> = [];
 
+function useTimelineQuestions(threadRef: ScopedThreadRef | null, enabled: boolean) {
+  const { workspace } = useThreadQuestionsWorkspace(threadRef, enabled);
+  return { workspace, corrections: questionCorrectionChains(workspace?.questions ?? []) };
+}
+
 const ConversationTimeline = memo(function ConversationTimeline({
   pendingApprovals = EMPTY_PENDING_APPROVALS,
   approvalStatuses = NO_APPROVAL_STATUSES,
@@ -939,11 +944,10 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const pendingApprovalRequestIds = new Set(
     pendingApprovals.filter(isVisiblePendingApproval).map((approval) => approval.requestId),
   );
-  const { workspace: questionsWorkspace } = useThreadQuestionsWorkspace(
+  const { workspace: questionsWorkspace, corrections } = useTimelineQuestions(
     citationThreadRef,
     timelineEntries.some((entry) => entry.kind === "thread-questions"),
   );
-  const corrections = questionCorrectionChains(questionsWorkspace?.questions ?? []);
   const wokenQuestionAt = new Map(
     (questionsWorkspace?.questions ?? []).flatMap((question) =>
       // A woken card snoozed again stays where it woke.

@@ -87,10 +87,9 @@ export function QuestionAnswerChip({
 function StagedQuestionChip(props: {
   readonly record: ArtifactAnswerContextRecord;
   readonly answer: ComposerQuestionAnswer | null;
-  readonly displayRef?: string;
 }) {
   const { record } = props;
-  const label = threadQuestionChipLabel(record, props.answer, props.displayRef);
+  const label = threadQuestionChipLabel(record, props.answer);
   if (label === null)
     return (
       <ContextChipShell
@@ -153,9 +152,9 @@ function LiveQuestionAnswerChip(props: {
   const { record, threadRef } = props;
   const { workspace } = useThreadQuestionsWorkspace(threadRef, true);
   const answer = composerQuestionAnswer(threadRef.threadId, record, workspace?.questions ?? null);
-  const displayRef = questionComposerDisplayRef(record.questionId, workspace?.questions ?? []);
   if (answer === null || answer.status === "unknown" || answer.question === null)
-    return <StagedQuestionChip record={record} answer={answer} displayRef={displayRef} />;
+    return <StagedQuestionChip record={record} answer={answer} />;
+  const displayRef = questionComposerDisplayRef(record.questionId, workspace?.questions ?? []);
   return (
     <EditableQuestionAnswerChip
       record={record}
@@ -208,7 +207,7 @@ function SentQuestionAnswerChip(props: {
       </QuestionChipPopover>
       <NoteImageGlyphs
         images={sent.noteImages ?? []}
-        owner={record.questionId}
+        owner={displayRef}
         kind={kind}
         onOpen={(imageId) => sent.onOpenImage?.(imageId)}
       />
@@ -272,10 +271,10 @@ function EditableQuestionAnswerChip(props: {
   const noteImages = useComposerQuestionNoteImages(composerTarget, question.id);
   const goTo = useQuestionGoTo(threadRef, question.id, displayRef);
   const canAct = useAtomValue(threadQuestionDraft.permissionAtom(threadRef.environmentId));
-  const draft = useQuestionDraftEdits(threadRef, question, (id, reason) =>
+  const draft = useQuestionDraftEdits(threadRef, question, (_id, reason) =>
     toastManager.add({
       type: "error",
-      title: `${id}'s draft did not save`,
+      title: `${displayRef}'s draft did not save`,
       description: `${reason} What you typed stays in the composer.`,
     }),
   );
@@ -376,7 +375,7 @@ function EditableQuestionAnswerChip(props: {
       </QuestionChipPopover>
       <NoteImageGlyphs
         images={noteImages}
-        owner={question.id}
+        owner={displayRef}
         kind="question"
         composerLayer
         onOpen={actions.expandImage}
@@ -535,10 +534,10 @@ function EditableQuestionDiscussChip(props: {
   const composerTarget = use(ComposerContextActionsContext).composerTarget ?? threadRef;
   const canAct = useAtomValue(threadQuestionDraft.permissionAtom(threadRef.environmentId));
   const goTo = useQuestionGoTo(threadRef, question.id, displayRef);
-  const draft = useQuestionDraftEdits(threadRef, question, (id, reason) =>
+  const draft = useQuestionDraftEdits(threadRef, question, (_id, reason) =>
     toastManager.add({
       type: "error",
-      title: `${id}'s draft did not save`,
+      title: `${displayRef}'s draft did not save`,
       description: `${reason} What you typed stays in the composer.`,
     }),
   );
