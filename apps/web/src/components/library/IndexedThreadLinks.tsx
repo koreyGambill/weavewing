@@ -837,7 +837,9 @@ function indexedLinkRow(
       )}
     </div>
   ) : ticket ? (
-    <span className="font-mono">{label}</span>
+    <span className="block font-mono">
+      <MiddleTruncate value={label} />
+    </span>
   ) : inWorkspace ? (
     <PullRequestToolLink href={entry.target} threadRef={threadRef}>
       {label}

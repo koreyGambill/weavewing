@@ -69,9 +69,23 @@ async function mountTools(
   }
 }
 
+function expectLinkRowGeometry(row: Element, menu: Element, width: number) {
+  const bounds = row.getBoundingClientRect();
+  const title = row.querySelector('[data-column="title"]')!.getBoundingClientRect();
+  const state = row.querySelector('[data-column="state"]')!.getBoundingClientRect();
+  expect(bounds.width).toBeCloseTo(width, 0);
+  expect(title.width).toBeGreaterThan(width * (width < 340 ? 0.2 : 0.3));
+  expect(state.width).toBeGreaterThan(0);
+  expect(state.left).toBeCloseTo(title.right, 0);
+  expect(bounds.right - menu.getBoundingClientRect().right).toBeLessThan(20);
+  expect(menu.getBoundingClientRect().right).toBeLessThan(bounds.right);
+}
+
 it("reads Links from the index a page at a time, with annotations, scope, kind and sources", async () => {
   const thread = threadWithHistory("indexed-links", 1);
   const source = threadWithHistory("link-source", 1);
+  const name = "Design doc for the next rendering pipeline and migration";
+  const title = "The agreed design for migrating long-running jobs to the new renderer";
   const entry = (key: string, target: string, label: string, lastSeenAt: string) => ({
     key,
     kind: "web" as const,
@@ -119,9 +133,9 @@ it("reads Links from the index a page at a time, with annotations, scope, kind a
     Effect.succeed([
       {
         url: "https://example.test/a",
-        name: "Design doc",
+        name,
         service: "Web",
-        description: "The agreed design",
+        description: title,
         timestamp: "2026-12-08T00:00:00.000Z",
       },
     ]),
@@ -155,8 +169,8 @@ it("reads Links from the index a page at a time, with annotations, scope, kind a
   const panel = page.getByRole("complementary", { name: "Side panel" });
   const table = panel.getByRole("table", { name: "Thread links" });
   // The thread's annotation names the indexed link.
-  await expect.element(table.getByRole("link", { name: "Design doc" })).toBeVisible();
-  await expect.element(table.getByRole("cell", { name: "The agreed design" })).toBeVisible();
+  await expect.element(table.getByRole("link", { name })).toBeVisible();
+  await expect.element(table.getByRole("cell", { name: title })).toBeVisible();
   await expect
     .element(panel.getByText("Still indexing older messages, so some links may be missing."))
     .toBeVisible();
@@ -174,6 +188,12 @@ it("reads Links from the index a page at a time, with annotations, scope, kind a
   );
   await userEvent.keyboard("{Escape}");
   const everyThread = panel.getByRole("table", { name: "Links in all threads" });
+  const row = everyThread.getByRole("row").filter({ has: page.getByRole("link", { name }) });
+  const menu = row.getByRole("button", { name: `Actions for ${name}` });
+  for (const width of [450, 340]) {
+    await act(() => useToolSidebarStore.getState().dispatch({ type: "resize", width }));
+    await vi.waitFor(() => expectLinkRowGeometry(row.element(), menu.element(), width));
+  }
   await userEvent.click(
     everyThread.getByRole("button", { name: "Show sources: 2 mentions" }).first(),
   );
@@ -248,6 +268,7 @@ it("keeps link controls and rows within the host and groups references from mess
   const source = threadWithHistory("links-source", 1);
   const url = "https://github.com/ExampleOrg/Long-Project-Name/pull/439";
   const inheritedUrl = "https://github.com/ExampleOrg/Long-Project-Name/pull/440";
+  const title = "Preserve file links across long nested paths and inherited conversations";
   const thread = {
     ...threadWithHistory("compact-links", 1),
     worktreePath: "/repo/worktree",
@@ -262,7 +283,7 @@ it("keeps link controls and rows within the host and groups references from mess
   };
   const marks = vi.fn(() =>
     Effect.succeed([
-      { url, service: "GitHub", description: "", timestamp: "2026-12-08T18:27:00.000Z" },
+      { url, service: "GitHub", description: title, timestamp: "2026-12-08T18:27:00.000Z" },
     ]),
   );
   using _marks = answerRpc(WS_METHODS.threadMarksGet, marks);
@@ -274,7 +295,9 @@ it("keeps link controls and rows within the host and groups references from mess
   const strip = panel.getByRole("group", { name: "Links controls" });
   const table = panel.getByRole("table", { name: "Thread links" });
 
-  for (const width of [300, 364, 560]) {
+  const row = table.getByRole("row").filter({ has: page.getByRole("link", { name: url }) });
+  const menu = row.getByRole("button", { name: `Actions for ${url}` });
+  for (const width of [280, 340, 450, 560]) {
     await act(() => useToolSidebarStore.getState().dispatch({ type: "resize", width }));
     await vi.waitFor(() => {
       const bounds = strip.element().getBoundingClientRect();
@@ -307,6 +330,15 @@ it("keeps link controls and rows within the host and groups references from mess
       expect(title.getBoundingClientRect().width).toBeGreaterThan(
         linkHeading.getBoundingClientRect().width,
       );
+    } else {
+      await vi.waitFor(() => expectLinkRowGeometry(row.element(), menu.element(), width));
+    }
+    if (width === 280) {
+      const titleContent = row.getByText(title, { exact: true }).element();
+      expect(titleContent.getBoundingClientRect().height).toBeGreaterThan(
+        parseFloat(getComputedStyle(titleContent).lineHeight),
+      );
+      expect(titleContent.scrollWidth).toBeLessThanOrEqual(titleContent.clientWidth);
     }
     const link = table.getByRole("link", { name: url }).element();
     expect(getComputedStyle(link).whiteSpace).toBe("nowrap");
@@ -331,9 +363,7 @@ it("keeps link controls and rows within the host and groups references from mess
   const selector = strip.getByRole("button", { name: /^Link types: All / });
   await selector.click();
   await page.getByRole("menuitemradio", { name: "Pull requests 2" }).click();
-  await expect
-    .element(table.getByRole("cell", { name: /exampleorg\/long-project-name #439/ }))
-    .toBeVisible();
+  await expect.element(table.getByRole("cell", { name: title })).toBeVisible();
   await expect.element(table.getByRole("link", { name: inheritedUrl })).toBeVisible();
   expect(table.getByRole("link", { name: url }).elements()).toHaveLength(1);
   const prs = strip.getByRole("button", { name: "Link types: Pull requests 2" });

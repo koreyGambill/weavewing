@@ -1063,7 +1063,7 @@ export function LinkRowsTable({
   return (
     <SideToolTable
       label={label}
-      className="@max-[500px]/side-tool:table-fixed [&_[data-column=state]]:hidden [&_[data-column=added]]:hidden [&_[data-column=title]]:hidden @min-[500px]/side-tool:[&_[data-column=state]]:table-cell @min-[500px]/side-tool:[&_[data-column=added]]:table-cell @min-[500px]/side-tool:[&_[data-column=title]]:table-cell @min-[500px]/side-tool:[&_[data-column=link]]:w-px [&_[data-column=state]]:w-px [&_[data-column=added]]:w-px [&_[data-column=actions]]:w-20"
+      className="[&_[data-column=link]]:w-px [&_[data-column=state]]:w-px [&_[data-column=added]]:w-px [&_[data-column=actions]]:w-px @max-[500px]/side-tool:[&_[data-column=added]]:hidden @min-[500px]/side-tool:[&_[data-column=actions]]:w-20 @max-[340px]/side-tool:[&_td]:px-1 @max-[340px]/side-tool:[&_th]:px-1"
       headings={{
         link: "Link",
         title: "Title",
@@ -1089,30 +1089,39 @@ export function LinkTableRow({
   copied: boolean;
   copy: (value: string, key?: string) => void;
 }) {
+  const titleClassName =
+    "truncate [contain:inline-size] @max-[340px]/side-tool:whitespace-normal @max-[340px]/side-tool:wrap-anywhere";
   return (
     <>
       <tr>
         <td data-column="link">
-          <div className="@min-[500px]/side-tool:w-max @min-[500px]/side-tool:max-w-[clamp(6rem,20cqw,15rem)]">
+          <div className="w-max max-w-[clamp(4.5rem,22cqw,8rem)] @min-[500px]/side-tool:max-w-[clamp(6rem,20cqw,15rem)]">
             {row.link}
           </div>
-          <div className="flex min-w-0 items-center gap-1 @min-[500px]/side-tool:hidden">
-            <div className="min-w-0 flex-1 truncate text-muted-foreground">{row.title}</div>
-            <div className="max-w-24 shrink-0 truncate">{row.state}</div>
-          </div>
         </td>
-        <td data-column="title" className="text-muted-foreground">
-          <div className="truncate [contain:inline-size]">{row.title}</div>
+        <td data-column="title" className="@min-[500px]/side-tool:text-muted-foreground">
+          {typeof row.title === "string" ? (
+            <Tooltip>
+              <TooltipTrigger render={<div className={titleClassName} />}>
+                {row.title}
+              </TooltipTrigger>
+              <TooltipPopup>{row.title}</TooltipPopup>
+            </Tooltip>
+          ) : (
+            <div className={titleClassName}>{row.title}</div>
+          )}
         </td>
         <td data-column="state">
-          <div className="max-w-24 truncate">{row.state ?? "–"}</div>
+          <div className="max-w-24 truncate">
+            {row.state ?? <span className="hidden @min-[500px]/side-tool:inline">–</span>}
+          </div>
         </td>
         <td data-column="added" className="text-muted-foreground">
           <div className="max-w-24 truncate">
             {row.added ? <SideToolTime value={row.added} utc={utc} /> : "–"}
           </div>
         </td>
-        <td>
+        <td data-column="actions" className="@max-[500px]/side-tool:[&>div]:justify-end">
           <RowActions
             visible
             label={row.label}
