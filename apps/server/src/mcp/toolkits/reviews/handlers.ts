@@ -95,17 +95,6 @@ export const layer = McpToolAccess.toLayer(ReviewToolkit, {
           .pipe(Effect.map(listResult), Effect.mapError(failure));
       }),
   ),
-  list_rewrite: McpToolAccess.writesThreads(
-    (input) => [input.threadId],
-    (input) =>
-      Effect.gen(function* () {
-        const { projection } = yield* readThread(input.threadId);
-        const workspace = yield* ThreadWorkspace;
-        return yield* workspace
-          .rewrite({ ...input, threadId: projection.thread.id }, yield* agentCaller)
-          .pipe(Effect.map(listResult), Effect.mapError(failure));
-      }),
-  ),
   artifact_write: McpToolAccess.writesThreads(
     (input) => [input.threadId],
     (input) =>

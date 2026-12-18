@@ -2906,7 +2906,6 @@ export const CLAUDE_READ_ONLY_WEAVE_MCP_ALLOWED_TOOLS: ReadonlyArray<string> = [
   "mcp__weave__thread_brief_read",
   "mcp__weave__list_read",
   "mcp__weave__list_update",
-  "mcp__weave__list_rewrite",
   "mcp__weave__artifact_write",
   "mcp__weave__artifact_read",
   "mcp__weave__artifact_list",

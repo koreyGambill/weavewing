@@ -191,7 +191,6 @@ const call = (
                 : Effect.fail(
                     new ThreadWorkspaceError({ code: "conflict", message: "Read again." }),
                   ),
-            rewrite: ({ items }) => Effect.succeed(listWrite(items)),
             artifactWrite: () => Effect.succeed({ ...workspace, revision: 4 }),
             artifactList: () =>
               Effect.succeed([
@@ -337,7 +336,7 @@ it.effect("checks cross-thread write mode limits and read-only access", () =>
   Effect.gen(function* () {
     expect(
       failureCode(
-        yield* call("list_rewrite", { threadId: targetId, expectedRevision: 3, items: [] }),
+        yield* call("list_update", { threadId: targetId, expectedRevision: 3, changes: [] }),
       ),
     ).toBe("runtime_mode_escalation_denied");
     const invocation: Invocation.McpInvocationScope = {
@@ -373,7 +372,6 @@ it.effect("exposes the list, brief and artifact schemas", () =>
       "artifact_read",
       "artifact_write",
       "list_read",
-      "list_rewrite",
       "list_update",
       "thread_brief_read",
       "thread_brief_write",
@@ -401,7 +399,7 @@ it.effect("exposes the list, brief and artifact schemas", () =>
   ),
 );
 
-it.effect.each(["list_update", "list_rewrite", "artifact_write"])(
+it.effect.each(["list_update", "artifact_write"])(
   "%s omits artifact contents and answer history",
   (name) =>
     Effect.gen(function* () {
@@ -409,9 +407,7 @@ it.effect.each(["list_update", "list_rewrite", "artifact_write"])(
         expectedRevision: 3,
         ...(name === "list_update"
           ? { changes: [] }
-          : name === "list_rewrite"
-            ? { items: [] }
-            : { title: "Design", format: "markdown", content: "Saved" }),
+          : { title: "Design", format: "markdown", content: "Saved" }),
       });
       expect(result.isError).not.toBe(true);
       expect(result.structuredContent).not.toHaveProperty("artifacts");
@@ -433,49 +429,47 @@ it.effect.each(["list_update", "list_rewrite", "artifact_write"])(
     }),
 );
 
-it.effect.each(["list_update", "list_rewrite"])(
-  "%s returns compact changed items in a 40-item list",
-  (name) =>
-    Effect.gen(function* () {
-      const changes = [{ id: "item-39", text: "Task 39" }];
-      const result = yield* call(name, {
-        expectedRevision: 3,
-        ...(name === "list_update" ? { changes } : { items: changes }),
-      });
-      expect(result.structuredContent).toEqual({
-        revision: 4,
-        items: [
-          {
-            id: "item-39",
-            text: "Task 39",
-            state: "open",
-            owner: "agent",
-            links: [],
-            doneAt: null,
-          },
-        ],
-      });
-      expect(JSON.stringify(result.structuredContent).length).toBe(114);
-      const batch = Array.from({ length: 11 }, (_, index) => ({
-        id: `item-${index + 29}`,
-        text: `Task ${index + 29}`,
-      }));
-      const updated = yield* call(name, {
-        expectedRevision: 3,
-        ...(name === "list_update" ? { changes: batch } : { items: batch }),
-      });
-      expect(JSON.stringify(updated.structuredContent).length).toBe(1014);
-      const additions = [{ text: "New item" }];
-      const created = yield* call(name, {
-        expectedRevision: 3,
-        ...(name === "list_update" ? { changes: additions } : { items: additions }),
-      });
-      expect(created.structuredContent).toMatchObject({
-        revision: 4,
-        items: [{ id: "created-0", text: "New item" }],
-      });
-      expect(JSON.stringify(created.structuredContent)).not.toContain("details");
-    }),
+it.effect("list_update returns compact changed items in a 40-item list", () =>
+  Effect.gen(function* () {
+    const changes = [{ id: "item-39", text: "Task 39" }];
+    const result = yield* call("list_update", {
+      expectedRevision: 3,
+      changes,
+    });
+    expect(result.structuredContent).toEqual({
+      revision: 4,
+      items: [
+        {
+          id: "item-39",
+          text: "Task 39",
+          state: "open",
+          owner: "agent",
+          links: [],
+          doneAt: null,
+        },
+      ],
+    });
+    expect(JSON.stringify(result.structuredContent).length).toBe(114);
+    const batch = Array.from({ length: 11 }, (_, index) => ({
+      id: `item-${index + 29}`,
+      text: `Task ${index + 29}`,
+    }));
+    const updated = yield* call("list_update", {
+      expectedRevision: 3,
+      changes: batch,
+    });
+    expect(JSON.stringify(updated.structuredContent).length).toBe(1014);
+    const additions = [{ text: "New item" }];
+    const created = yield* call("list_update", {
+      expectedRevision: 3,
+      changes: additions,
+    });
+    expect(created.structuredContent).toMatchObject({
+      revision: 4,
+      items: [{ id: "created-0", text: "New item" }],
+    });
+    expect(JSON.stringify(created.structuredContent)).not.toContain("details");
+  }),
 );
 
 it.effect("passes the calling thread to the service, which reads that turn's user message", () =>

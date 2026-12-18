@@ -2891,6 +2891,44 @@ it.effect("numbers the user's tasks once and lists them with questions as waitin
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
+it.effect("keeps agent checklist history read-only for agent list updates", () =>
+  Effect.gen(function* () {
+    const h = yield* harness();
+    const saved = yield* h.service.update(
+      {
+        threadId,
+        expectedRevision: 0,
+        changes: [{ id: "legacy", text: "Check navigation", owner: "agent" }],
+      },
+      { by: "user" },
+    );
+    const agent = { by: "agent", threadId } as const;
+    for (const changes of [
+      [{ text: "Release gate" }],
+      [{ id: "legacy", state: "done" as const }],
+    ]) {
+      const error = yield* h.service
+        .update({ threadId, expectedRevision: saved.revision, changes }, agent)
+        .pipe(Effect.flip);
+      expect(error.message).toContain("goals");
+    }
+    const handoff = yield* h.service.update(
+      {
+        threadId,
+        expectedRevision: saved.revision,
+        changes: [],
+        childPreamble: "Use the test fixture.",
+      },
+      agent,
+    );
+    expect(handoff.childPreamble).toBe("Use the test fixture.");
+    expect(handoff.items).toEqual(saved.items);
+    expect((yield* h.service.listRead({ threadId, all: true }))[0]?.items).toMatchObject(
+      saved.items,
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
 it.effect(
   "closes a user task for the agent only from the user's message, and keeps it listed",
   () =>
@@ -3265,17 +3303,27 @@ it.effect("refuses an agent filing or rewording a user task in the list", () =>
     for (const changes of [
       [{ id: "T1", text: "Rotate the production secret" }],
       [{ id: "T1", details: "Use the vault" }],
-      [
-        { id: "T1", state: "dropped" as const, note: "moot" },
-        { id: "T1", owner: "agent" as const },
-        { id: "T1", text: "Something else" },
-      ],
     ])
       expect(
         yield* refusal(
           h.service.update({ threadId, expectedRevision: internal.revision, changes }, agent),
         ),
       ).toContain("never change");
+    expect(
+      yield* refusal(
+        h.service.update(
+          {
+            threadId,
+            expectedRevision: internal.revision,
+            changes: [
+              { id: "T1", state: "dropped", note: "moot" },
+              { id: "T1", owner: "agent" },
+            ],
+          },
+          agent,
+        ),
+      ),
+    ).toContain("goals");
     // The user's own client still edits their task in place.
     const edited = yield* h.service.update(
       {

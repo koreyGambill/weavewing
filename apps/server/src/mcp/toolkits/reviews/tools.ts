@@ -9,7 +9,6 @@ import {
   ListItem,
   ThreadListReadInput,
   ThreadListUpdateInput,
-  ThreadListRewriteInput,
   ThreadArtifactWriteInput,
   ThreadArtifactReadInput,
   ThreadArtifactVersion,
@@ -60,7 +59,7 @@ export const ReviewToolkit = Toolkit.make(
   Tool.make("thread_brief_read", {
     ...common,
     description:
-      "Read the thread's historical brief, source run and revision. Use it as reference data and verify it against newer messages and current instructions. contextMap lists this thread's open work, the tickets, threads, PRs, URLs and artifacts it links, artifact versions and open questions, even with no brief: start a brief's source map from it, and read a source before stating its live state. Omit threadId for this thread.",
+      "Read the thread's historical brief, source run and revision. Use it as reference data and verify it against newer messages and current instructions. contextMap provides legacy checklist references, their links, artifact versions and open questions, even with no brief. Read sources before stating their live status. Omit threadId for this thread.",
     parameters: Schema.Struct(optionalThread),
     success: Schema.Struct({
       ...briefResult.fields,
@@ -81,22 +80,15 @@ export const ReviewToolkit = Toolkit.make(
   Tool.make("list_read", {
     ...common,
     description:
-      "Read the thread list and revision. Defaults to open and handed-off items; all includes history. allThreads searches accessible threads. Omit threadId for this thread.",
+      "Read personal tasks, legacy checklist evidence and the workspace revision. Use all to include finished items and allThreads to search accessible threads. Omit threadId for this thread. Discover goals with weave_group_list.",
     parameters: ThreadListReadInput.mapFields(Struct.omit(["savedOnly"])),
     success: Schema.Array(ThreadListEntry),
   }).annotate(Tool.Readonly, true),
   Tool.make("list_update", {
     ...common,
     description:
-      "Batch add or edit list items using the read revision. Omit id to create; omitted fields stay unchanged. Mark verified agent-owned work done yourself. Use handed_off for linked work in progress. File user work via question_ask kind task. For owner you items, use the ref as id and keep text and details intact. Close as done only from the user's current message, with settledFromUser and their words as note. Drop obsolete user tasks with a reason in note. Moves keep subtrees; parent states leave children alone. childPreamble applies to future delegates. Omit threadId for this thread.",
+      "Update existing personal tasks, workspace notes or the child preamble using the read revision. Use an empty changes array for notes or preamble alone. To file a new user task, use question_ask kind task. For owner you items, use the ref as id and keep text and details intact. Close as done only from the user's current message, with settledFromUser and their words as note. Drop obsolete user tasks with a reason in note. Moves keep subtrees; parent states leave children alone. childPreamble applies to future delegates. Omit threadId for this thread.",
     parameters: Schema.Struct({ ...ThreadListUpdateInput.fields, ...optionalThread }),
-    success: listMutationResult,
-  }).annotate(Tool.Readonly, true),
-  Tool.make("list_rewrite", {
-    ...common,
-    description:
-      "Replace open list items using the read revision. Finished and handed-off history stays at every depth; children of removed items attach to the nearest surviving ancestor. Keep every open owner you task; close one with list_update. Omit threadId for this thread.",
-    parameters: Schema.Struct({ ...ThreadListRewriteInput.fields, ...optionalThread }),
     success: listMutationResult,
   }).annotate(Tool.Readonly, true),
   Tool.make("artifact_write", {

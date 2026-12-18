@@ -2521,7 +2521,6 @@ export const weaveDefault = (
         },
       ];
     case "list_update":
-    case "list_rewrite":
     case "artifact_write":
       return {
         threadId: input.threadId ?? "current-thread",
