@@ -47,6 +47,8 @@ const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
 export function ComposerContextRing({
   threadRef,
   usage,
+  attribution = null,
+  previousReading = false,
   measured = null,
   running = false,
   cost,
@@ -59,6 +61,8 @@ export function ComposerContextRing({
 }: {
   readonly threadRef: ScopedThreadRef;
   readonly usage: ContextWindowSnapshot | null;
+  readonly attribution?: string | null;
+  readonly previousReading?: boolean;
   /** Claude's own measurement; without it the popup shows Weave's estimate. */
   readonly measured?: ProviderTurnContextBreakdown | null;
   readonly running?: boolean;
@@ -106,7 +110,7 @@ export function ComposerContextRing({
       <ComposerControl
         size="xs"
         className="gap-1.5"
-        aria-label={label}
+        aria-label={attribution === null ? label : `${label}. ${attribution}`}
         aria-expanded={expanded}
         aria-controls={expanded ? areaId : undefined}
         data-composer-context-ring=""
@@ -136,6 +140,11 @@ export function ComposerContextRing({
             />
           )}
         </svg>
+        {attribution === null ? null : (
+          <span className="hidden max-w-28 truncate @lg/composer-surface:inline">
+            {attribution.replace("Last reported by ", "")}
+          </span>
+        )}
         {amount === null ? null : (
           <span
             className={cn(
@@ -153,11 +162,13 @@ export function ComposerContextRing({
             id={areaId}
             threadRef={threadRef}
             tab={tab}
+            previousReading={previousReading || attribution !== null}
             usage={usage}
             meter={meter}
             amount={amount}
+            attribution={attribution}
             tone={tone}
-            measured={measured}
+            measured={previousReading || attribution !== null ? null : measured}
             running={running}
             cost={cost}
             compactDisabledReason={compactDisabledReason}
@@ -187,6 +198,8 @@ function ContextQuickLook({
   threadRef,
   tab,
   usage,
+  attribution,
+  previousReading,
   meter,
   amount,
   tone,
@@ -203,6 +216,8 @@ function ContextQuickLook({
   readonly id: string;
   readonly threadRef: ScopedThreadRef;
   readonly tab: string | null;
+  readonly attribution: string | null;
+  readonly previousReading: boolean;
   readonly usage: ContextWindowSnapshot | null;
   readonly meter: ReturnType<typeof contextBreakdown> | null;
   readonly amount: string | null;
@@ -221,7 +236,8 @@ function ContextQuickLook({
   // Usage views need a report; without one, Overview says so and the rest wait for it.
   const tabs: ReadonlyArray<ContextTab> = [
     ...CONTEXT_TABS.filter(
-      (entry) => usage !== null || entry === "Overview" || entry === "Handoff",
+      (entry) =>
+        (usage !== null && !previousReading) || entry === "Overview" || entry === "Handoff",
     ),
     ...(tools === null ? [] : ([CONTEXT_TOOLS_TAB] as const)),
   ];
@@ -246,7 +262,9 @@ function ContextQuickLook({
       icon={<GaugeIcon />}
       note={
         amount === null ? null : (
-          <span className="text-muted-foreground tabular-nums">{amount}</span>
+          <span className="text-muted-foreground tabular-nums">
+            {attribution === null ? amount : `${attribution} · ${amount}`}
+          </span>
         )
       }
       tabs={{
@@ -268,24 +286,28 @@ function ContextQuickLook({
             />
           </div>
         ) : null}
-        <ContextTabContent
-          tab={current}
-          threadRef={threadRef}
-          usage={usage}
-          meter={meter}
-          measured={measured}
-          running={running}
-          cost={cost}
-          compactDisabledReason={compactDisabledReason}
-          providerInstanceId={providerInstanceId}
-          reportingInstanceId={reportingInstanceId}
-          settings={settings}
-          compactionOverrides={compactionOverrides}
-          onCompact={onCompact}
-          tools={tools}
-          onApplied={close}
-          onLeave={() => select(null)}
-        />
+        {previousReading && current === "Overview" ? (
+          <p className="text-xs text-muted-foreground">Showing the last reported context usage.</p>
+        ) : (
+          <ContextTabContent
+            tab={current}
+            threadRef={threadRef}
+            usage={usage}
+            meter={meter}
+            measured={measured}
+            running={running}
+            cost={cost}
+            compactDisabledReason={compactDisabledReason}
+            providerInstanceId={providerInstanceId}
+            reportingInstanceId={reportingInstanceId}
+            settings={settings}
+            compactionOverrides={compactionOverrides}
+            onCompact={onCompact}
+            tools={tools}
+            onApplied={close}
+            onLeave={() => select(null)}
+          />
+        )}
       </div>
     </ComposerLocalArea>
   );

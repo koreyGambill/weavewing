@@ -74,10 +74,7 @@ export function switchWindowLine(
   const window = describeProviderSwitchWindow({
     sizing,
     provisional,
-    historyBudgetTokens:
-      consent.phase === "awaiting" && consent.preview.inlineLimitApplied
-        ? consent.preview.historyBudgetTokens
-        : undefined,
+    showHistoryBudget: consent.phase === "blocked",
   });
   return [
     window.window,

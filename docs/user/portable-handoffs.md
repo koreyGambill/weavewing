@@ -138,6 +138,11 @@ conversation. Compact the target conversation or select a larger-context model, 
 
 Recovery leaves running background work intact. Let it finish or stop it before retrying the handoff.
 
+When a switch asks you to review the handoff, it shows which saved messages and tool results fit and
+what would be left out. Open **Details** to see the estimated transfer size and available history
+capacity. The target window can be an estimate until the model starts. The context meter attributes
+an earlier reading to its reporting model until the selected model reports usage.
+
 Weavewing uses available capacity information for your selected model and options, together with
 provider context telemetry. Starting a fresh provider conversation clears prior usage, while keeping
 known model capacity. Changing models or context-window options discards stale usage and compaction
