@@ -423,7 +423,7 @@ it("points what each area leaves out to that kind's own view", async () => {
   await tasks().click();
   const taskArea = area("Tasks in this thread");
   await expect.element(taskArea.getByText("1 more not listed here. See them in")).toBeVisible();
-  await expect.element(taskArea.getByRole("button", { name: "Marks", exact: true })).toBeVisible();
+  await expect.element(taskArea.getByRole("button", { name: "Tasks", exact: true })).toBeVisible();
   await expect
     .element(taskArea.getByRole("button", { name: "Questions", exact: true }))
     .not.toBeInTheDocument();
@@ -624,7 +624,7 @@ it("opens Collaboration on Answers with no question held open, so Escape closes 
   await vi.waitFor(() => expect(waiting()).toBeNull());
 });
 
-it("points the answers it leaves out to Marks, which lists owed ones too", async () => {
+it("opens omitted answers in Collaboration", async () => {
   // Three answers to read, but only one row listed.
   const capped: FakeThread = {
     ...everything,
@@ -642,9 +642,8 @@ it("points the answers it leaves out to Marks, which lists owed ones too", async
   await expect.element(answerArea.getByText("2 more not listed here. See them in")).toBeVisible();
   await answerArea.getByRole("button", { name: "Answers", exact: true }).click();
   await vi.waitFor(() =>
-    expect(useToolSidebarStore.getState()).toMatchObject({ open: true, view: "checklist" }),
+    expect(useToolSidebarStore.getState()).toMatchObject({ open: true, view: "questions" }),
   );
-  // No Waiting tile, which would list only answers to read.
   expect(useRightPanelStore.getState().byThreadKey).toEqual({});
 });
 
