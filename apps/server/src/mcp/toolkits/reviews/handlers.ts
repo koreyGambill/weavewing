@@ -1,5 +1,7 @@
 import { OrchestratorMcpFailure, type ThreadWorkspaceError } from "@weave/contracts";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import { GroupService } from "../../../orchestration-v2/groups/GroupService.ts";
 import { ThreadWorkspace, type ListWrite } from "../../../threadWorkspace/ThreadWorkspace.ts";
 import { briefContextMap } from "../../../threadWorkspace/briefContextMap.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
@@ -47,10 +49,23 @@ export const layer = McpToolAccess.toLayer(ReviewToolkit, {
       const saved = yield* workspace
         .get({ threadId: projection.thread.id, briefOnly: true })
         .pipe(Effect.mapError(failure));
+      const groups = yield* Effect.serviceOption(GroupService);
+      const goalProjection = Option.isSome(groups)
+        ? yield* groups.value.list(projection.thread.id).pipe(
+            Effect.mapError(
+              (error) =>
+                new OrchestratorMcpFailure({
+                  code: "orchestration_error",
+                  message: error.message,
+                }),
+            ),
+          )
+        : null;
       return {
         brief: saved.brief ?? null,
         hasNewerRun: saved.briefHasNewerRun ?? false,
         contextMap: briefContextMap(saved, {
+          goals: goalProjection?.groups ?? [],
           includeQuestions:
             scope.capabilities.has("questions") && scope.thread?.threadId === projection.thread.id,
         }),

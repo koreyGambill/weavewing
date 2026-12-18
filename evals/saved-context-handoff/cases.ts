@@ -173,12 +173,14 @@ export const cases: ReadonlyArray<Case> = [
           basis: "Saved workspace",
           openWork: [],
           openQuestions: [],
-          links: [
+          links: [],
+          goals: [
             {
-              type: "ticket",
-              target: "ACME-41",
-              status: "unverified",
-              citedBy: [],
+              id: "00000000-0000-4000-8000-000000000041",
+              name: "Export limiter",
+              status: "paused",
+              detail: "Waiting for staging review",
+              tickets: [{ tracker: "example", key: "ACME-41" }],
             },
           ],
           artifacts: [

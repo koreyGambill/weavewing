@@ -79,18 +79,14 @@ const reference = (value: string) =>
 function sourceRows(input: SavedContextInput): string[] {
   if (input.cutoffMs !== null || !input.sourceIndex) return [];
   const { map } = input.sourceIndex;
-  const goals = new Set(
-    input.questions.flatMap((question) =>
-      question.state === "open" && question.targetGroupId !== undefined
-        ? [question.targetGroupId]
-        : [],
-    ),
-  );
   return [
-    ...[...goals].map(
-      (id) =>
-        `- Goal or initiative ${reference(id)} · outcome linked from an open question; access and current state unverified.`,
-    ),
+    ...(map.goals ?? []).flatMap(({ id, name, status, detail, tickets }) => [
+      `- Goal ${reference(id)} ${reference(name)}${status === null ? "" : ` · saved status ${reference(status)}`}${detail === undefined ? "" : ` · ${reference(detail)}`}.`,
+      ...tickets.map(
+        ({ tracker, key, url }) =>
+          `- Goal ${reference(id)} ticket ${reference(tracker)} ${reference(key)}${url === undefined ? "" : ` ${reference(url)}`} · saved reference; access and current version unverified.`,
+      ),
+    ]),
     ...map.links
       .filter((link) => link.type === "ticket")
       .map(
