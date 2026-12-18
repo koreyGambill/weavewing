@@ -7,7 +7,11 @@ import { FlagIcon, HistoryIcon, HourglassIcon, RefreshCwIcon, TargetIcon } from 
 import { useEffect, useId, useState, type ReactNode } from "react";
 
 import { useQuietThreadShell } from "../../state/entities";
-import { useSaveQuestionDraft, waitingCardsEnvironmentIdsAtom } from "../../state/threadQuestions";
+import {
+  useSaveQuestionDraft,
+  useThreadQuestionsWorkspace,
+  waitingCardsEnvironmentIdsAtom,
+} from "../../state/threadQuestions";
 import { useThreadContextSidebarStore } from "../../threadContextSidebarStore";
 import { ThreadFlagList } from "../flags/GoalFlagList";
 import { ThreadGoalsArea, useThreadGoals, type ThreadGoals } from "../initiative/GoalsStrip";
@@ -25,6 +29,7 @@ import { WAITING_KIND_ICON, WaitingAnswerIcon } from "../waiting/waitingKindIcon
 import {
   actionableWaitingGroups,
   collaborationHistory,
+  earlierQuestions,
   localControlTabs,
   trackedAnswerCountLabel,
 } from "../waiting/waitingStrip.logic";
@@ -354,10 +359,14 @@ function CollaborationArea({
     (count("flags") > 0 && WAITING_TABS.every((kind) => kind === "flags" || count(kind) === 0)
       ? "flags"
       : "questions");
+  const showQuestions = current === "questions" && shown && history;
+  const { workspace, error } = useThreadQuestionsWorkspace(threadRef, showQuestions);
   const earlier =
     current === "flags" || !shown || !history
       ? []
-      : collaborationHistory(current, shell?.waiting, shell?.waitingAnswers);
+      : current === "questions" && workspace
+        ? earlierQuestions(workspace.questions)
+        : collaborationHistory(current, shell?.waiting, shell?.waitingAnswers);
   return (
     <ComposerLocalArea
       threadRef={threadRef}
@@ -443,6 +452,13 @@ function CollaborationArea({
             <CollaborationHistory
               label={`Earlier ${COLLABORATION_TAB_LABEL[current].toLowerCase()}`}
               rows={earlier}
+              pending={
+                showQuestions && !workspace
+                  ? error
+                    ? "Could not load earlier questions."
+                    : "Loading earlier questions…"
+                  : null
+              }
             />
           ) : null}
         </>
@@ -454,16 +470,22 @@ function CollaborationArea({
 /** What no longer waits here, under what does; read-only, since the panel holds each card. */
 function CollaborationHistory({
   label,
+  pending,
   rows,
 }: {
   readonly label: string;
   readonly rows: ReturnType<typeof collaborationHistory>;
+  readonly pending: string | null;
 }) {
   return (
     <section aria-label={label} className="px-2 py-1.5">
-      <h3 className="text-xs font-semibold text-muted-foreground">Earlier</h3>
+      <h3 className="text-xs font-semibold text-muted-foreground">
+        Earlier{pending ? null : ` (${rows.length})`}
+      </h3>
       {rows.length === 0 ? (
-        <p className="py-1 text-xs text-muted-foreground">Nothing earlier in this thread.</p>
+        <p className="py-1 text-xs text-muted-foreground">
+          {pending ?? "Nothing earlier in this thread."}
+        </p>
       ) : (
         <ul className="flex flex-col">
           {rows.map((row) => (
@@ -471,7 +493,7 @@ function CollaborationHistory({
               <span className="shrink-0 font-semibold tabular-nums text-muted-foreground">
                 {row.ref}
               </span>
-              <span className="min-w-0 flex-1 truncate">{row.title}</span>
+              <span className="min-w-0 flex-1 wrap-anywhere">{row.title}</span>
               <span className="shrink-0 text-xs text-muted-foreground">
                 {row.status}
                 {row.snooze === undefined ? null : (

@@ -12,6 +12,7 @@ import {
   ProviderSessionId,
   RuntimeRequestId,
   type ThreadFlag,
+  type ThreadWorkspace,
   type ThreadFlagWaitingRow,
   type ThreadUpdateFlagInput,
   TurnItemId,
@@ -1148,6 +1149,70 @@ it("counts every Collaboration tab, zero included, and adds history only on requ
   historyToggle.element().focus();
   await userEvent.keyboard(" ");
   await expect.element(historyToggle).toHaveAttribute("aria-pressed", "false");
+});
+
+it("shows earlier questions from the workspace after the last waiting row leaves", async () => {
+  const thread = threadWithHistory("history-only", 1);
+  const at = "2026-03-17T19:12:28.000Z";
+  const workspace: ThreadWorkspace = {
+    threadId: thread.id,
+    revision: 1,
+    questions: [
+      {
+        id: "Q1",
+        prompt: "Which build should ship?",
+        options: [],
+        recommendedOptionIds: [],
+        multiSelect: false,
+        state: "answered",
+        createdAt: at,
+        closedAt: at,
+        answer: { chosenOptionIds: [], notes: "The latest build", submittedAt: at },
+        answeredBy: "user",
+        replacedBy: null,
+      },
+      {
+        id: "Q2",
+        prompt: "Should we wait?",
+        options: [],
+        recommendedOptionIds: [],
+        multiSelect: false,
+        state: "withdrawn",
+        createdAt: at,
+        closedAt: at,
+        answer: null,
+        answeredBy: null,
+        replacedBy: null,
+      },
+    ],
+    items: [],
+    artifacts: [],
+    summaryNotes: "",
+    childPreamble: "",
+    updatedAt: at,
+  };
+  using _environment = installFakeEnvironment([thread]);
+  using _workspace = answerRpc(WS_METHODS.threadWorkspaceGet, () => Effect.succeed(workspace));
+  using _decisions = answerRpc(WS_METHODS.decisionsList, () => Effect.succeed(NO_DECISIONS));
+  await using _app = await mountApp(thread.id);
+  const composer = page.getByTestId("composer-editor");
+  await expect.element(composer).toBeVisible();
+  const stack = page.elementLocator(
+    composer.element().closest<HTMLElement>("[data-chat-composer-stack]")!,
+  );
+  const opener = stack.getByRole("button", { name: "Collaboration", exact: true });
+  await expect.element(opener).toBeVisible();
+  await opener.click();
+  const popup = area("Collaboration in this thread");
+  const history = popup.getByRole("button", { name: "History" });
+  await expect.element(history).toBeVisible();
+  await history.click();
+  const earlier = popup.getByRole("region", { name: "Earlier questions" });
+  await expect.element(earlier.getByText("Which build should ship?")).toBeVisible();
+  await expect.element(earlier.getByText("Answered")).toBeVisible();
+  await expect.element(earlier.getByText("Withdrawn")).toBeVisible();
+  await expect.element(earlier.getByRole("heading")).toHaveTextContent("Earlier (2)");
+  await expect.element(popup.getByRole("tab", { name: /^Questions\s*0$/ })).toBeVisible();
 });
 
 it("keeps a pinned quick look through leaving the thread and coming back", async () => {
