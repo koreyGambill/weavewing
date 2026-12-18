@@ -1,4 +1,4 @@
-import type { WaitingItemSummary } from "@weave/contracts";
+import type { ThreadQuestion, WaitingItemSummary } from "@weave/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import type { TimelineEntry } from "../../session-logic";
@@ -75,6 +75,37 @@ describe("waitingQuestionIds", () => {
 });
 
 describe("withUnplacedQuestionCards", () => {
+  it("anchors a reopened handoff at the original question and leaves ordinary replacements alone", () => {
+    const original: ThreadQuestion = {
+      id: "Q1",
+      prompt: "Make a choice",
+      options: [],
+      recommendedOptionIds: [],
+      multiSelect: false,
+      state: "replaced",
+      createdAt: CREATED_AT,
+      closedAt: LATER_AT,
+      answer: { chosenOptionIds: [], notes: "First answer", submittedAt: LATER_AT },
+      answeredBy: "user",
+      replacedBy: "Q2",
+    };
+    const workspace = [
+      original,
+      { ...original, id: "Q2", replacedBy: "Q3" },
+      { ...original, id: "Q3", state: "open", replacedBy: null, answer: null },
+      { ...original, id: "Q4", replacedBy: "Q5" },
+      { ...original, id: "Q5", prompt: "A different choice", state: "open", replacedBy: null },
+    ] satisfies ThreadQuestion[];
+    const notice = handoffNotice("t1");
+    expect(
+      withUnplacedQuestionCards([notice], ["Q3", "Q5"], false, THREAD_KEY, workspace),
+    ).toMatchObject([notice, { questionIds: ["Q1"] }, { questionIds: ["Q5"] }]);
+    const anchored = [notice, questions("asked", ["Q1"])];
+    expect(withUnplacedQuestionCards(anchored, ["Q3"], false, THREAD_KEY, workspace)).toBe(
+      anchored,
+    );
+  });
+
   it("places carried-over questions right after the handoff boundary", () => {
     const imported = message("t1:000000", "thread-handoff:turn-item:t1:000000", CREATED_AT);
     const notice = handoffNotice("t1", CREATED_AT);

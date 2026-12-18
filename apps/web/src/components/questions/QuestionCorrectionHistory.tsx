@@ -1,17 +1,20 @@
 import { questionAnswerLine } from "@weave/client-runtime/state/thread-question-card";
 import type { QuestionCorrectionChain } from "@weave/client-runtime/state/thread-questions";
-import type { ScopedThreadRef, ThreadQuestion } from "@weave/contracts";
+import type { ScopedThreadRef, ThreadQuestion, ThreadQuestionSentNote } from "@weave/contracts";
 
 import { revealItemReference } from "../chat/questionReferenceReveal";
+import { QuestionSentNotes } from "./QuestionSentNotes";
 import { InlineButton } from "../ui/button";
 
 export function QuestionCorrectionHistory({
   correction,
   threadRef,
+  sentNotes,
   openInThread,
 }: {
   readonly correction: QuestionCorrectionChain;
   readonly threadRef: ScopedThreadRef;
+  readonly sentNotes: readonly ThreadQuestionSentNote[];
   readonly openInThread: ((reveal: () => void) => void) | undefined;
 }) {
   const source = (question: ThreadQuestion, label: string, messageId: string | undefined) =>
@@ -51,6 +54,12 @@ export function QuestionCorrectionHistory({
                 "Show source message",
                 question.settledFromMessageId ?? question.sentInMessageId,
               )}
+              <QuestionSentNotes
+                threadRef={threadRef}
+                questionId={question.id}
+                notes={sentNotes.filter((entry) => entry.questionId === question.id)}
+                openInThread={openInThread}
+              />
             </li>
           ))}
         </ol>

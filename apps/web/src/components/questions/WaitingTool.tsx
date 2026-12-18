@@ -805,6 +805,7 @@ function WorkspaceRowDetail({
             questions={design.questions}
             focusRequest={openChoice}
             sentNotes={sentNotes}
+            openCorrectionSourceInThread={(reveal) => openInThread(row, reveal)}
             elsewhereTitle={onScreen ? null : row.threadTitle}
             onQueued={(announced) => queued(`${design.group.id}'s answers are`, announced)}
             actions={openButton(() => revealQuestionInChat(key, row.itemKey))}
@@ -819,7 +820,7 @@ function WorkspaceRowDetail({
           question={question}
           allQuestions={workspace.questions}
           openCorrectionSourceInThread={(reveal) => openInThread(row, reveal)}
-          sentNotes={sentNotes.filter((entry) => entry.questionId === question.id)}
+          sentNotes={sentNotes}
           detailKeys={detailKeys}
           onQueued={() => queued(`${question.id}'s answer is`)}
           actions={openButton(() => revealQuestionInChat(key, question.id))}
@@ -931,13 +932,14 @@ function QuestionDetail({
     });
     return () => detailKeys(null);
   });
+  const correction = questionCorrectionChains(allQuestions).get(question.id);
   return (
     <ThreadQuestionCard
       question={question}
       threadRef={row.thread}
-      correction={questionCorrectionChains(allQuestions).get(question.id)}
+      correction={correction}
       openCorrectionSourceInThread={openCorrectionSourceInThread}
-      replaces={threadQuestionReplaced(allQuestions, question.id)}
+      replaces={threadQuestionReplaced(allQuestions, correction?.prior[0]?.id ?? question.id)}
       sentNotes={sentNotes}
       onQueued={onQueued}
       actions={actions}

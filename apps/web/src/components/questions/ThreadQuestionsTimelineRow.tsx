@@ -47,7 +47,7 @@ export function ThreadQuestionsTimelineRow({
               threadRef={threadRef}
               correction={unit.correction}
               replaces={threadQuestionReplaced(workspace?.questions ?? [], unit.id)}
-              sentNotes={sentNotes.filter((entry) => entry.questionId === unit.question.id)}
+              sentNotes={sentNotes}
               inTimeline
             />
           ) : (

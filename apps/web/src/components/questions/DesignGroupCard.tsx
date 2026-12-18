@@ -1,6 +1,7 @@
 import { Tabs } from "@base-ui/react/tabs";
 import { scopedThreadKey } from "@weave/client-runtime/environment";
 import {
+  questionCorrectionChains,
   threadQuestionHasDraft,
   threadQuestionReplaced,
 } from "@weave/client-runtime/state/thread-questions";
@@ -62,6 +63,7 @@ export function DesignGroupCard({
   inTimeline = false,
   actions,
   onQueued,
+  openCorrectionSourceInThread,
   elsewhereTitle = null,
 }: {
   readonly threadRef: ScopedThreadRef;
@@ -77,6 +79,7 @@ export function DesignGroupCard({
   readonly actions?: ReactNode;
   /** Called once answers are in the composer; `announced` when the card already said where. */
   readonly onQueued?: (announced?: boolean) => void;
+  readonly openCorrectionSourceInThread?: (reveal: () => void) => void;
   /** The composer's thread when it is not on screen, so Answer all says where the answers went. */
   readonly elsewhereTitle?: string | null;
 }) {
@@ -98,6 +101,10 @@ export function DesignGroupCard({
   }
   const step = designStep(questions.length, stepIndex);
   const current = questions[step.index];
+  const correction =
+    current === undefined
+      ? undefined
+      : questionCorrectionChains(workspace.questions).get(current.id);
   const waiting = questions.some((question) => threadQuestionAnswerable(question));
   const toAdd = questions.filter(
     (question) => threadQuestionHasDraft(question) && !inComposer.has(question.id),
@@ -262,8 +269,13 @@ export function DesignGroupCard({
           key={current.id}
           question={current}
           threadRef={threadRef}
-          replaces={threadQuestionReplaced(workspace.questions, current.id)}
-          sentNotes={sentNotes.filter((entry) => entry.questionId === current.id)}
+          correction={correction}
+          {...(openCorrectionSourceInThread === undefined ? {} : { openCorrectionSourceInThread })}
+          replaces={threadQuestionReplaced(
+            workspace.questions,
+            correction?.prior[0]?.id ?? current.id,
+          )}
+          sentNotes={sentNotes}
           inTimeline={inTimeline}
           renderOptions={renderOptions}
           {...(onQueued === undefined ? {} : { onQueued })}
