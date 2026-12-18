@@ -75,7 +75,7 @@ function emit() {
   for (const listener of listeners) listener();
 }
 
-/** Ends the current fight, including when the feature is turned off. */
+/** Clears the current fight and its queue when the feature is turned off. */
 export function dismissCacheFight() {
   clearTimeout(timer);
   queued.length = 0;
@@ -84,14 +84,19 @@ export function dismissCacheFight() {
   emit();
 }
 
+/** Ends this round and plays the next one if a fight is waiting. */
+export function closeCacheFight() {
+  if (current === null) return;
+  clearTimeout(timer);
+  current = null;
+  const next = queued.shift();
+  if (next === undefined) emit();
+  else showCacheFight(next);
+}
+
 function scheduleDismissal(ms: number) {
   deadline = Date.now() + ms;
-  timer = setTimeout(() => {
-    current = null;
-    const next = queued.shift();
-    if (next === undefined) emit();
-    else showCacheFight(next);
-  }, ms);
+  timer = setTimeout(closeCacheFight, ms);
 }
 
 /** Presents a round after any fight already on screen. */

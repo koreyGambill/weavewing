@@ -9,7 +9,7 @@ import { readBrowserClientSettings } from "../clientPersistenceStorage";
 import { __setClientSettingsForTests, getClientSettings } from "../hooks/useSettings";
 import { CacheFightOverlay } from "./CacheFightOverlay";
 
-it("renders both winners and pauses dismissal while confirming whether to turn fights off", async () => {
+it("lets clicks through, closes one fight, and pauses dismissal while confirming whether to turn fights off", async () => {
   const previous = getClientSettings();
   using _settings = { [Symbol.dispose]: () => __setClientSettingsForTests(previous) };
   __setClientSettingsForTests({ ...previous, cacheFightEnabled: true });
@@ -51,6 +51,19 @@ it("renders both winners and pauses dismissal while confirming whether to turn f
     return act(() => hit.click());
   };
 
+  // CSS animations run on real time, so jump the result panel's reveal to its end.
+  const revealResult = () =>
+    act(() => {
+      for (const animation of document.getAnimations()) {
+        if (
+          animation instanceof CSSAnimation &&
+          animation.animationName === "cache-fight-caption"
+        ) {
+          animation.finish();
+        }
+      }
+    });
+
   const startedAt = vi.getMockedSystemTime()!.getTime();
   await show(0.84);
   await expect.element(page.getByText("You win the cache")).toBeInTheDocument();
@@ -60,6 +73,8 @@ it("renders both winners and pauses dismissal while confirming whether to turn f
 
   await act(() => vi.advanceTimersByTime(6_000));
   const turnOff = page.getByRole("button", { name: "Turn off" });
+  expect(turnOff.query()).toBeNull();
+  await revealResult();
   const pausedAt = vi.getMockedSystemTime()!.getTime();
   await clickVisibleButton(turnOff);
   await expect.element(page.getByRole("group", { name: "Turn off cache fights?" })).toBeVisible();
@@ -77,11 +92,19 @@ it("renders both winners and pauses dismissal while confirming whether to turn f
   await act(() => vi.advanceTimersByTime(1));
   expect(page.getByText("You win the cache").query()).toBeNull();
 
+  await show(0.84);
+  const close = page.getByRole("button", { name: "Close", exact: true });
+  await clickVisibleButton(close);
+  expect(close.query()).toBeNull();
+  expect(page.getByText("You win the cache").query()).toBeNull();
+  expect(getClientSettings().cacheFightEnabled).toBe(true);
+
   await show(0.11);
   await expect.element(page.getByText("Claude takes the cache")).toBeInTheDocument();
   expect(document.querySelector('[data-fighter="provider"]')?.getAttribute("data-won")).toBe(
     "true",
   );
+  await revealResult();
   await clickVisibleButton(page.getByRole("button", { name: "Turn off" }));
   await clickVisibleButton(keep);
   expect(getClientSettings().cacheFightEnabled).toBe(true);

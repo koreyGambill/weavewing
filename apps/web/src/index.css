@@ -3325,7 +3325,7 @@ body:has([data-sidebar-state="collapsed"] [data-sidebar-control] .workspace-wind
   pointer-events: none;
 }
 
-.cache-fight-card {
+.cache-fight-round {
   --cache-fight-glow: drop-shadow(0 0 1.5px currentColor) drop-shadow(0 0 6px currentColor);
   animation: cache-fight-fade var(--cache-fight-finish) var(--cache-fight-duration) both;
 }
@@ -3340,17 +3340,13 @@ body:has([data-sidebar-state="collapsed"] [data-sidebar-control] .workspace-wind
   stroke-linejoin: round;
 }
 
-.cache-fight-ground {
-  stroke: var(--border);
-  stroke-width: 1;
-}
-
 .cache-fight-label {
   fill: var(--muted-foreground);
   font: 10px var(--font-sans);
   text-anchor: middle;
 }
 
+.cache-fight-close-glyph,
 .cache-fight-figure {
   stroke: currentColor;
   filter: var(--cache-fight-glow);
@@ -3425,12 +3421,12 @@ body:has([data-sidebar-state="collapsed"] [data-sidebar-control] .workspace-wind
   animation: cache-fight-caption var(--cache-fight-finish) var(--cache-fight-duration) both;
 }
 
-.cache-fight-card[data-confirming="true"],
-.cache-fight-card[data-confirming="true"] * {
+.cache-fight-round[data-confirming="true"],
+.cache-fight-round[data-confirming="true"] * {
   animation-play-state: paused;
 }
 
-.cache-fight-card[data-confirming="true"] {
+.cache-fight-round[data-confirming="true"] {
   --cache-fight-fade-end: 1;
 }
 
@@ -3578,10 +3574,12 @@ body:has([data-sidebar-state="collapsed"] [data-sidebar-control] .workspace-wind
   0%,
   12% {
     opacity: 0;
+    visibility: hidden;
   }
   25%,
   to {
     opacity: 1;
+    visibility: visible;
   }
 }
 
@@ -3596,8 +3594,8 @@ body:has([data-sidebar-state="collapsed"] [data-sidebar-control] .workspace-wind
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .cache-fight-card,
-  .cache-fight-card * {
+  .cache-fight-round,
+  .cache-fight-round * {
     animation: none !important;
   }
 

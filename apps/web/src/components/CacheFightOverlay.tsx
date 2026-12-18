@@ -2,6 +2,7 @@ import { type CSSProperties, useEffect, useRef, useSyncExternalStore } from "rea
 import { createPortal } from "react-dom";
 
 import {
+  closeCacheFight,
   confirmCacheFightDismissal,
   dismissCacheFight,
   keepCacheFight,
@@ -83,12 +84,28 @@ export function CacheFightOverlay() {
     <div className="cache-fight-overlay">
       <div
         key={fight.sequence}
-        className="cache-fight-card grid w-[min(22rem,calc(100vw_-_2rem))] justify-items-center rounded-lg border border-border bg-card p-3 text-center text-card-foreground"
+        className="cache-fight-round grid w-[min(22rem,calc(100vw_-_2rem))] justify-items-center gap-1 text-foreground"
         style={style}
         data-confirming={confirming}
       >
+        <button
+          type="button"
+          aria-label="Close"
+          className="pointer-events-auto grid size-11 cursor-pointer place-items-center rounded-full text-destructive-foreground outline-none hover:text-destructive focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+          onClick={closeCacheFight}
+        >
+          <svg
+            aria-hidden="true"
+            viewBox="0 0 24 24"
+            fill="none"
+            strokeWidth="1.6"
+            strokeLinecap="round"
+            className="cache-fight-close-glyph size-6"
+          >
+            <path d="m6 6 12 12M18 6 6 18" />
+          </svg>
+        </button>
         <svg className="cache-fight-scene" viewBox="40 10 220 140" aria-hidden="true">
-          <path className="cache-fight-ground" d="M55 131H245" />
           <g className="cache-fight-cylinder">
             <ellipse cx="0" cy="-4" rx="8" ry="3" />
             <path d="M-8 -4V4A8 3 0 0 0 8 4V-4M-8 0A8 3 0 0 0 8 0" />
@@ -109,36 +126,38 @@ export function CacheFightOverlay() {
             {fight.provider}
           </text>
         </svg>
-        <div className="cache-fight-caption my-1 grid gap-0.5" role="status">
-          <strong>{fight.title}</strong>
-          <span className="text-xs text-muted-foreground">{fight.detail}</span>
-        </div>
-        {confirming ? (
-          <div
-            className="mt-1 grid gap-1 border-t border-border pt-2 text-sm"
-            role="group"
-            aria-label="Turn off cache fights?"
-          >
-            <p>Turn off cache fights?</p>
-            <p className="text-xs text-muted-foreground">
-              You can turn them back on in Settings → General → Notifications → Cache fights.
-            </p>
+        <div className="cache-fight-caption grid w-full justify-items-center rounded-lg border border-border bg-card p-3 text-center text-card-foreground">
+          <div className="my-1 grid gap-0.5" role="status">
+            <strong>{fight.title}</strong>
+            <span className="text-xs text-muted-foreground">{fight.detail}</span>
+          </div>
+          {confirming ? (
+            <div
+              className="mt-1 grid gap-1 border-t border-border pt-2 text-sm"
+              role="group"
+              aria-label="Turn off cache fights?"
+            >
+              <p>Turn off cache fights?</p>
+              <p className="text-xs text-muted-foreground">
+                You can turn them back on in Settings → General → Notifications → Cache fights.
+              </p>
+              <div className="mt-1 flex justify-center gap-1 [&_button]:pointer-events-auto">
+                <Button variant="outline" size="xs" onClick={turnOff}>
+                  Turn off
+                </Button>
+                <Button variant="ghost" size="xs" ref={keepButton} onClick={keepCacheFight}>
+                  Keep
+                </Button>
+              </div>
+            </div>
+          ) : (
             <div className="mt-1 flex justify-center gap-1 [&_button]:pointer-events-auto">
-              <Button variant="outline" size="xs" onClick={turnOff}>
+              <Button variant="ghost" size="xs" onClick={confirmCacheFightDismissal}>
                 Turn off
               </Button>
-              <Button variant="ghost" size="xs" ref={keepButton} onClick={keepCacheFight}>
-                Keep
-              </Button>
             </div>
-          </div>
-        ) : (
-          <div className="mt-1 flex justify-center gap-1 [&_button]:pointer-events-auto">
-            <Button variant="ghost" size="xs" onClick={confirmCacheFightDismissal}>
-              Turn off
-            </Button>
-          </div>
-        )}
+          )}
+        </div>
       </div>
     </div>,
     document.body,
