@@ -1,6 +1,12 @@
-import { EnvironmentId, GroupId, ProjectId, type Group } from "@weave/contracts";
+import {
+  EnvironmentId,
+  GroupId,
+  ProjectId,
+  type Group,
+  type GroupHistoryPage,
+} from "@weave/contracts";
 import { describe, expect, it } from "vite-plus/test";
-import { describeHistoryChange } from "./goalHistory.logic";
+import { describeHistoryChange, findGoalCompletion } from "./goalHistory.logic";
 
 const at = "2026-01-01T00:00:00.000Z";
 const goal: Group = {
@@ -41,5 +47,49 @@ describe("describeHistoryChange", () => {
   it("describes a resume without repeating the cleared reason", () => {
     const paused = { ...goal, status: "paused" as const, statusReason: "Release freeze" };
     expect(lines(paused, goal)).toEqual(["Migrate data · Marked active"]);
+  });
+});
+
+describe("findGoalCompletion", () => {
+  const later = "2026-01-02T00:00:00.000Z";
+  const done: Group = { ...goal, status: "done", statusChangedAt: at, notes: "Original note" };
+  const change = (
+    sequence: number,
+    before: Group | null,
+    after: Group,
+  ): GroupHistoryPage["entries"][number] => ({
+    sequence,
+    occurredAt: after.updatedAt,
+    actor: { kind: "user" },
+    changes: [{ entity: "group", before, after }],
+  });
+
+  it("recovers the latest real completion for the goal after it reopens", () => {
+    const revised = { ...done, notes: "Revised note", updatedAt: later };
+    const reopened = { ...revised, status: "active" as const, statusChangedAt: later };
+    const sibling = { ...goal, id: goal.parentId! };
+    const completion = change(2, goal, done);
+    expect(
+      findGoalCompletion(
+        [
+          change(5, sibling, { ...sibling, status: "done" }),
+          change(4, revised, reopened),
+          change(3, done, revised),
+          completion,
+          change(1, goal, { ...done, notes: "An earlier completion" }),
+        ],
+        reopened,
+      ),
+    ).toEqual({ actor: completion.actor, occurredAt: at, notes: "Original note" });
+  });
+
+  it("does not substitute an earlier completion or an initial done snapshot", () => {
+    const current = { ...done, statusChangedAt: later, updatedAt: later };
+    expect(
+      findGoalCompletion(
+        [change(3, done, current), change(2, null, current), change(1, goal, done)],
+        current,
+      ),
+    ).toBeNull();
   });
 });
