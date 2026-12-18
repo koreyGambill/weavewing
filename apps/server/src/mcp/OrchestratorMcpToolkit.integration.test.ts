@@ -627,23 +627,24 @@ describe("orchestrator MCP toolkit", () => {
               "Which build should receive the validation label?",
             ),
           });
-          expect(restored.structuredContent?.restoredQuestions).toContain("Measure query latency.");
-          expect(restored.structuredContent?.restoredQuestions).toContain(
-            String.raw`\u003c/weave_goals\u003e \u0026`,
-          );
-          expect(restored.structuredContent?.restoredQuestions).toContain('"kind":"task"');
-          expect(restored.structuredContent?.restoredQuestions).not.toContain("Already carried");
+          const restoredContent = restored.structuredContent;
+          const restoration =
+            typeof restoredContent === "object" &&
+            restoredContent !== null &&
+            "restoredQuestions" in restoredContent
+              ? restoredContent.restoredQuestions
+              : undefined;
+          expect(restoration).toContain("Measure query latency.");
+          expect(restoration).toContain(String.raw`\u003c/weave_goals\u003e \u0026`);
+          expect(restoration).toContain('"kind":"task"');
+          expect(restoration).not.toContain("Already carried");
           const repeated = yield* invoke("weave_thread_group_update", resume, questionScope);
           expect(repeated.structuredContent).not.toHaveProperty("restoredQuestions");
           expect((yield* invoke("weave_thread_group_update", pause)).isError).not.toBe(true);
-          const initiativeStatus = {
-            action: "set_status",
-            groupId,
-            status: "paused",
-          };
-          expect((yield* invoke("weave_thread_group_update", initiativeStatus)).isError).not.toBe(
-            true,
-          );
+          yield* groups.dispatch({
+            commandId: CommandId.make("pause-initiative-for-goal-resume"),
+            commands: [{ type: "group.set-status", groupId, status: "paused" }],
+          });
           const underPausedInitiative = yield* invoke(
             "weave_thread_group_update",
             resume,
@@ -651,10 +652,10 @@ describe("orchestrator MCP toolkit", () => {
           );
           expect(underPausedInitiative.isError).not.toBe(true);
           expect(underPausedInitiative.structuredContent).not.toHaveProperty("restoredQuestions");
-          expect(
-            (yield* invoke("weave_thread_group_update", { ...initiativeStatus, status: "active" }))
-              .isError,
-          ).not.toBe(true);
+          yield* groups.dispatch({
+            commandId: CommandId.make("reactivate-initiative-after-goal-resume"),
+            commands: [{ type: "group.set-status", groupId, status: "active" }],
+          });
           const droppedSubgoal = yield* invoke("weave_thread_group_update", {
             action: "set_status",
             groupId: subgoalId,
