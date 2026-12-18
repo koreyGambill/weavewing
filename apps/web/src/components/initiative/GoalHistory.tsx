@@ -1,11 +1,12 @@
-import type { EnvironmentId, GroupId } from "@weave/contracts";
+import type { EnvironmentId, GroupId, ScopedThreadRef } from "@weave/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { useState } from "react";
 import { useEnvironmentQuery } from "../../state/query";
 import { Button } from "../ui/button";
 import { Tooltip, TooltipTrigger, TooltipPopup } from "../ui/tooltip";
 import { useSideToolPreferences } from "../SideToolFrame";
-import { describeHistoryChange } from "./goalHistory.logic";
+import { ThreadLink } from "./GoalAssignments";
+import { describeGoalActivity } from "./goalActivity.logic";
 import { groupHistory, useGroupProjection } from "./state";
 
 export function GoalHistory({
@@ -30,11 +31,38 @@ export function GoalHistory({
   const query = useEnvironmentQuery(canRead ? groupHistory(options) : null);
   const groups = useGroupProjection(canRead ? environmentId : null).data?.groups ?? [];
   const names = new Map(groups.map((group) => [group.id, group.name]));
-  const threadNames = new Map(
-    threads
-      .filter((thread) => thread.environmentId === environmentId)
-      .map((thread) => [thread.id, thread.title]),
-  );
+  function renderThread(thread: ScopedThreadRef) {
+    const title = threads.find(
+      (candidate) =>
+        candidate.environmentId === thread.environmentId && candidate.id === thread.threadId,
+    )?.title;
+    return title ? <ThreadLink thread={thread} title={title} /> : "Agent thread";
+  }
+
+  function renderValue(value: ReturnType<typeof describeGoalActivity>["details"][number]["after"]) {
+    if (value === null) return "None";
+    if (typeof value === "string") return value;
+    if ("threadId" in value) return renderThread(value);
+    if (value.length === 0) return "None";
+    return (
+      <ul>
+        {value.map((link) => (
+          <li key={link.id}>
+            {link.url ? (
+              <a className="underline" href={link.url} target="_blank" rel="noreferrer">
+                {link.key}
+              </a>
+            ) : (
+              link.key
+            )}
+            {" · "}
+            {link.tracker} {link.target}
+            {link.title && ` · ${link.title}`}
+          </li>
+        ))}
+      </ul>
+    );
+  }
   const next = query.data?.nextBeforeSequence;
   const entries = query.data?.entries.flatMap((entry) => {
     if (goalId === undefined) return [entry];
@@ -71,49 +99,78 @@ export function GoalHistory({
           const date = new Date(entry.occurredAt);
           const actor =
             entry.actor.kind === "user"
-              ? "You"
+              ? "A user"
               : entry.actor.kind === "system"
                 ? "System"
-                : (entry.actor.environmentId === environmentId &&
-                    threadNames.get(entry.actor.threadId)) ||
-                  "Agent thread";
-          const descriptions = entry.changes.flatMap((change) =>
-            describeHistoryChange(change, names, threadNames),
-          );
+                : renderThread(entry.actor);
+          const activity = entry.changes.map((change) => describeGoalActivity(change, names));
+          const descriptions = activity.flatMap(({ summaries }) => summaries);
           return (
-            <li key={entry.sequence} className="flex flex-wrap justify-between gap-x-4 py-2">
-              <span>
+            <li key={entry.sequence} className="py-2">
+              <p className="break-words">
                 {descriptions.length ? descriptions.join(" · ") : "Group details changed"}
-                <span className="block text-muted-foreground">{actor}</span>
-              </span>
-              <Tooltip>
-                <TooltipTrigger
-                  render={
-                    <time className="text-muted-foreground" dateTime={entry.occurredAt}>
-                      {date.toLocaleString(
-                        undefined,
-                        utc ? { timeZone: "UTC", timeZoneName: "short" } : undefined,
-                      )}
-                    </time>
-                  }
-                />
-                <TooltipPopup>{date.toISOString()}</TooltipPopup>
-              </Tooltip>
+              </p>
+              <div className="flex flex-wrap items-baseline justify-between gap-x-4 text-muted-foreground">
+                <span>{actor}</span>
+                <Tooltip>
+                  <TooltipTrigger
+                    render={
+                      <time className="text-muted-foreground" dateTime={entry.occurredAt}>
+                        {date.toLocaleString(
+                          undefined,
+                          utc ? { timeZone: "UTC", timeZoneName: "short" } : undefined,
+                        )}
+                      </time>
+                    }
+                  />
+                  <TooltipPopup>{date.toISOString()}</TooltipPopup>
+                </Tooltip>
+              </div>
+              {activity.some(({ details }) => details.length > 0) && (
+                <details className="mt-1">
+                  <summary className="w-fit cursor-pointer text-muted-foreground">
+                    Change details
+                  </summary>
+                  {activity.flatMap(({ details }, index) =>
+                    details.map(({ label, before, after }) => (
+                      <dl key={`${index}-${label}`} className="space-y-1 py-1">
+                        <dt className="font-medium">{label}</dt>
+                        <dd className="whitespace-pre-wrap break-words">
+                          <span className="text-muted-foreground">Before · </span>
+                          {renderValue(before)}
+                        </dd>
+                        <dd className="whitespace-pre-wrap break-words">
+                          <span className="text-muted-foreground">After · </span>
+                          {renderValue(after)}
+                        </dd>
+                      </dl>
+                    )),
+                  )}
+                </details>
+              )}
             </li>
           );
         })}
       </ol>
       <div className="flex gap-2">
-        {cursors.length > 0 && (
-          <Button size="xs" variant="outline" onClick={() => setCursors(cursors.slice(0, -1))}>
-            Newer
-          </Button>
-        )}
-        {next != null && (
-          <Button size="xs" variant="outline" onClick={() => setCursors([...cursors, next])}>
-            Older
-          </Button>
-        )}
+        <Button
+          size="xs"
+          variant="outline"
+          aria-disabled={cursors.length === 0}
+          onClick={() => setCursors((previous) => previous.slice(0, -1))}
+        >
+          Newer
+        </Button>
+        <Button
+          size="xs"
+          variant="outline"
+          aria-disabled={next == null}
+          onClick={() => {
+            if (next != null) setCursors((previous) => [...previous, next]);
+          }}
+        >
+          Older
+        </Button>
       </div>
     </div>
   );
