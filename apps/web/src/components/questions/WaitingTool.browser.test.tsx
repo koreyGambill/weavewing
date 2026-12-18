@@ -28,6 +28,7 @@ import {
 import { useComposerDraftStore } from "../../composerDraftStore";
 import { toastManager } from "../ui/toast";
 import { questionDraftWriter } from "./questionDraftWriter";
+import { servePendingQuestionReveal } from "./questionReveal";
 import { WaitingTool } from "./WaitingTool";
 import { turnAgeKey } from "../../state/userTurnAges.logic";
 import { focusWaitingThread, useWaitingToolStore } from "./waitingToolState";
@@ -219,7 +220,7 @@ vi.mock(import("./waitingToolState"), async (original) => {
       { ...row(here, "Q1", "Keep the retry cap?"), since: "2026-12-09T10:00:00.000Z" },
       { ...row(here, "Q2", "Toast on every retry?"), since: "2026-12-09T11:00:00.000Z" },
       row(elsewhere, "Q3", "Back off exponentially?"),
-      row(elsewhere, "Q4", "Cap the delay?"),
+      { ...row(elsewhere, "Q4", "Cap the delay?"), itemKey: "Q40" },
     ],
     deferred: [row(here, "Q5", "Log each retry?")],
     answers: [],
@@ -285,7 +286,7 @@ function setup() {
         ...question("Q3", "Back off exponentially?"),
         answer: { chosenOptionIds: ["yes"], notes: "", submittedAt: null },
       },
-      question("Q4", "Cap the delay?"),
+      question("Q40", "Cap the delay?"),
     ]),
   );
   const choice = (id: string, prompt: string): ThreadQuestion => ({
@@ -326,7 +327,7 @@ it("keeps a keystroke in an open card's note from re-rendering the other rows", 
   await vi.waitFor(() => expect(commands).toHaveBeenCalled());
 });
 
-it("shows an open row's age once, in its question card's header", async () => {
+it("shows the prompt once when an open question has its own heading", async () => {
   setup();
   await using screen = await render(
     <WaitingTool threadRef={here} active={false} onClose={() => {}} />,
@@ -335,11 +336,26 @@ it("shows an open row's age once, in its question card's header", async () => {
   await screen.getByRole("button", { name: /^Q1 Keep the retry cap/ }).click();
   const card = screen.getByRole("region", { name: /^Q1:/ });
   await expect.element(card).toBeVisible();
+  const row = screen.getByRole("button", { name: /^Q1 Keep the retry cap/ });
+  expect(card.element().textContent).toContain("Keep the retry cap?");
+  expect(row.element().textContent).not.toContain("Keep the retry cap?");
   const ages = document.querySelectorAll(
     '[data-waiting-detail] time[datetime="2026-12-09T10:00:00.000Z"]',
   );
   expect(ages).toHaveLength(1);
   expect(card.element().contains(ages[0] ?? null)).toBe(true);
+});
+
+it("keeps the summary when the expanded question is missing from its workspace", async () => {
+  setup();
+  await using screen = await render(
+    <WaitingTool threadRef={here} active={false} onClose={() => {}} />,
+    { router: "/env-1/thread-a" },
+  );
+  await screen.getByRole("button", { name: /^Set aside/ }).click();
+  await screen.getByRole("button", { name: /^Q5 Log each retry/ }).click();
+  await expect.element(screen.getByText("This question has closed.")).toBeVisible();
+  await expect.element(screen.getByText("Log each retry?")).toBeVisible();
 });
 
 it("shows each row's turn age in wide and narrow tools", async () => {
@@ -447,7 +463,10 @@ it("keeps another thread's open row and tab when it opens that thread", async ()
     { router: "/env-1/thread-a" },
   );
   await screen.getByRole("button", { name: /^Q4 Cap the delay/ }).click();
-  await screen.getByRole("button", { name: "Open in thread" }).click();
+  await screen.getByRole("button", { name: "Show Q4 in chat" }).click();
+  const reveal = vi.fn<(target: string) => boolean>(() => true);
+  expect(servePendingQuestionReveal("env-1:thread-b", reveal)).toBe(true);
+  expect(reveal.mock.calls.map(([target]) => target)).toEqual(["Q40"]);
   await vi.waitFor(() => expect(screen.router?.state.location.pathname).toBe("/env-1/thread-b"));
   await expect
     .element(screen.getByRole("button", { name: /^Q4 Cap the delay/ }))

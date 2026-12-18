@@ -662,7 +662,7 @@ const WaitingRowLine = memo(function WaitingRowLine({
             open && row.tab === "flags" ? "wrap-anywhere" : "truncate",
           )}
         >
-          {row.title}
+          {open && row.tab === "questions" ? null : row.title}
         </span>
         {row.since ? (
           <CardAge
@@ -768,19 +768,27 @@ function WorkspaceRowDetail({
       {children}
     </div>
   );
+  const questionSummary = row.tab === "questions" ? <p className="text-sm">{row.title}</p> : null;
   if (workspace == null)
     return frame(
-      <p role="status" className="text-xs text-muted-foreground">
-        {error ?? "Loading…"}
-      </p>,
+      <>
+        {questionSummary}
+        <p role="status" className="text-xs text-muted-foreground">
+          {error ?? "Loading…"}
+        </p>
+      </>,
     );
-  const openButton = (reveal: () => void) => (
+  const openButton = (reveal: () => void, label = "Open in thread") => (
     <Button size="xs" variant="contrast-outline" onClick={() => openInThread(row, reveal)}>
-      Open in thread
+      {label}
     </Button>
   );
   switch (row.tab) {
     case "questions": {
+      const showQuestion = openButton(
+        () => revealQuestionInChat(key, row.itemKey),
+        `Show ${row.ref} in chat`,
+      );
       const queued = (title: string, announced = false) => {
         // The composer that holds it is that thread's, so show it there.
         if (!onScreen) {
@@ -806,12 +814,17 @@ function WorkspaceRowDetail({
             sentNotes={sentNotes}
             elsewhereTitle={onScreen ? null : row.threadTitle}
             onQueued={(announced) => queued(`${design.group.id}'s answers are`, announced)}
-            actions={openButton(() => revealQuestionInChat(key, row.itemKey))}
+            actions={showQuestion}
           />,
         );
       const question = workspace.questions.find((entry) => entry.id === row.itemKey);
       if (question === undefined)
-        return frame(<p className="text-xs text-muted-foreground">This question has closed.</p>);
+        return frame(
+          <>
+            {questionSummary}
+            <p className="text-xs text-muted-foreground">This question has closed.</p>
+          </>,
+        );
       return frame(
         <QuestionDetail
           row={row}
@@ -820,7 +833,7 @@ function WorkspaceRowDetail({
           sentNotes={sentNotes.filter((entry) => entry.questionId === question.id)}
           detailKeys={detailKeys}
           onQueued={() => queued(`${question.id}'s answer is`)}
-          actions={openButton(() => revealQuestionInChat(key, question.id))}
+          actions={showQuestion}
         />,
       );
     }
