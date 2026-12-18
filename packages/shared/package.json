@@ -331,6 +331,10 @@
       "types": "./src/composerInlineTokens.ts",
       "import": "./src/composerInlineTokens.ts"
     },
+    "./answerPassages": {
+      "types": "./src/answerPassages.ts",
+      "import": "./src/answerPassages.ts"
+    },
     "./assistantCitations": {
       "types": "./src/assistantCitations.ts",
       "import": "./src/assistantCitations.ts"
