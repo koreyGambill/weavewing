@@ -1017,14 +1017,30 @@ it("keeps prompt navigation and the draft usable while a quick look is expanded"
   await editor.click();
   await expect.element(previous).toHaveAttribute("aria-disabled", "false");
   await previous.click();
-  await vi.waitFor(() => expect(scroller.scrollTop).toBeLessThan(before));
+  const promptAtTop = () =>
+    [...scroller.querySelectorAll<HTMLElement>('[data-message-role="user"]')].find((row) => {
+      const top = row.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
+      return top >= 0 && top < 60;
+    })?.dataset.messageId;
+  await vi.waitFor(() => {
+    expect(scroller.scrollTop).toBeLessThan(before);
+    expect(promptAtTop()).toBeDefined();
+  });
   await expect.element(editor).toHaveFocus();
   await expect.element(editor).toHaveTextContent("Keep this draft");
   await expect.element(questionArea).toBeVisible();
+  const previousId = promptAtTop();
   const afterPrevious = scroller.scrollTop;
   await expect.element(next).toHaveAttribute("aria-disabled", "false");
   await next.click();
-  await vi.waitFor(() => expect(scroller.scrollTop).toBeGreaterThan(afterPrevious));
+  await vi.waitFor(() => {
+    expect(scroller.scrollTop).toBeGreaterThan(afterPrevious);
+    expect(
+      promptAtTop() !== undefined ||
+        scroller.scrollTop >= scroller.scrollHeight - scroller.clientHeight - 1,
+    ).toBe(true);
+    expect(promptAtTop()).not.toBe(previousId);
+  });
   await previous.click();
   await expect.element(end).toHaveAttribute("aria-disabled", "false");
   await end.click();
