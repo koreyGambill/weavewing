@@ -51,7 +51,12 @@ off **Settings → General → Use last project** to choose a project every time
 When you pick a project that is on more than one machine, the thread starts on
 a connected one if any is connected.
 
-After the first message, select the project name below the composer to open **Location**.
+On a phone, tap the project below the message to see the full working folder, machine
+and branch. In a new draft, tap **Project** or **Machine** in that sheet to change where
+the thread will start. Swipe the toolbar between the attachment and send buttons to
+reach more controls.
+
+On desktop, after the first message, select the project name below the composer to open **Location**.
 Outside a project, select the folder name instead. The paper-airplane menu has the same
 **Location** submenu. Both show the full path and offer **Change folder**, worktree and
 Xwing actions, and **Add to another machine** when available.
@@ -350,9 +355,12 @@ short names and wrap onto a second row.
 The **Workmap** tab groups threads by initiative and goal. Choose **Open in Workmap**
 from a thread to locate it on the canvas.
 
-The **Initiative** tab shows the initiative the thread belongs to: its objective, threads,
-goals and open questions, with a menu to switch when the thread belongs to several. An
-initiative chip, goal or command palette action opens its initiative here.
+Open **Work → Initiative** to browse initiatives across your connected machines, even
+when the current thread has none. Search by initiative or machine name, or choose
+**This thread** to see just the initiatives this thread leads, belongs to or watches.
+Select an initiative to see its objective, threads, goals and open questions. In a
+narrow panel, **All initiatives** takes you back to the list. Opening a goal or
+initiative link takes you straight to its details.
 
 The **Bitwing** tab shows the Bitwing tickets on the environment's computer: the tickets the
 thread links or mentions, the group tree, search across every ticket, and each ticket's
