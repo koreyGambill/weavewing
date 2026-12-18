@@ -665,6 +665,24 @@ describe("listThreadPullRequests", () => {
 });
 
 describe("pull request guide tools", () => {
+  it.effect("reports that a historical guide requires confirmation in the app", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({
+        generate: () =>
+          Effect.succeed({
+            ...NO_GUIDE,
+            confirmHistoricalHeadSha: "head-1",
+            started: false,
+          }),
+      });
+      const result = yield* harness.call("write_pull_request_guides", {
+        pullRequests: [{ repository: "t3tools/t3code", number: 7 }],
+      });
+      expect(result.guides[0]?.outcome).toBe("failed");
+      expect(result.guides[0]?.detail).toContain("confirm writing a guide");
+    }),
+  );
+
   it.effect(
     "writes guides through the project whose checkout is each pull request's repository",
     () =>

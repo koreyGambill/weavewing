@@ -265,7 +265,9 @@ the app. On web, you are told when the guide is ready; on mobile, return to the 
 its progress. Claude and Codex can write guides. The guide is
 kept for everyone using this server. To write it again, for example after a push or after changing
 the model or instructions, choose **Rewrite guide** from the pull request's **⋯** menu.
-For a closed or merged pull request, confirm that you want a guide for its historical diff before the model runs.
+For a closed or merged pull request, confirm that you want a guide for its historical diff before
+the model runs. GitHub can supply the original base commit. Other hosts can use the current base
+branch when its history still identifies the original comparison.
 
 On web, while reading a stop, select lines in an excerpt to add a comment to your review or ask an agent
 about them; comments wait with the ones from the **Code** tab until you send the review. Choose a
@@ -278,7 +280,7 @@ them for you. Each is read through the project whose checkout has that repositor
 In the desktop or web **Diff** panel, choose **Review guide** to tour the selected commit, uncommitted
 changes, or the whole worktree against its comparison branch. Enter a **Head ref** to guide one
 commit, or enter both refs to compare their trees. The guide uses the captured patch and is available
-while that Diff view stays open.
+while that Diff view stays open. If the diff exceeds the patch limit, choose a smaller comparison.
 
 To shape guides to your taste, write **Review guide instructions** in Settings → Source control,
 such as what to show first or what to skip; projects can override them. They change emphasis and

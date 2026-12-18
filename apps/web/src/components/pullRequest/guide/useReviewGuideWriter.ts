@@ -1,7 +1,7 @@
 import type { EnvironmentId, PullRequestRef, ThreadId } from "@weave/contracts";
 import { squashAtomCommandFailure } from "@weave/client-runtime/state/runtime";
 import { useAtomValue } from "@effect/atom-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 import { ensureLocalApi } from "~/localApi";
 import { pullRequestEnvironment } from "~/state/pullRequests";
@@ -33,28 +33,33 @@ export function useReviewGuideWriter({
   const generate = useAtomCommand(pullRequestEnvironment.generateReviewGuide, {
     reportFailure: false,
   });
+  const pending = useRef(false);
   const [starting, setStarting] = useState(false);
   const data = query.data;
   const running = starting || data?.run?._tag === "Running";
 
   // A run reported by the server is watched where its answer lands (state/pullRequests.ts).
   const write = async () => {
-    if (running) return;
+    if (running || pending.current) return;
+    pending.current = true;
     setStarting(true);
     const input = threadId ? { ...reference, threadId } : reference;
     let result = await generate({ environmentId, input });
     if (result._tag === "Success" && result.value.confirmHistoricalHeadSha !== undefined) {
+      setStarting(false);
       const confirmedHistoricalHeadSha = result.value.confirmHistoricalHeadSha;
       const confirmed = await ensureLocalApi().dialogs.confirm(
-        "This pull request is closed. Write a guide for its original diff?",
+        "This pull request is closed or merged. Write a guide for its original diff?",
         { initialFocus: "cancel" },
       );
       if (!confirmed) {
-        setStarting(false);
+        pending.current = false;
         return;
       }
+      setStarting(true);
       result = await generate({ environmentId, input: { ...input, confirmedHistoricalHeadSha } });
     }
+    pending.current = false;
     setStarting(false);
     if (result._tag === "Failure") {
       toastManager.add({

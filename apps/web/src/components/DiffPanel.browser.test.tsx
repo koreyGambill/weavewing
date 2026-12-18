@@ -57,6 +57,7 @@ vi.mock("~/state/review", () => ({
     branchCommits: () => state.commits,
     diffFilePatch: () => state.patch,
     diffFileContents: {},
+    generateDiffGuide: { permissionAtom: () => Atom.make(true) },
   },
 }));
 vi.mock("~/state/vcs", () => ({
@@ -85,6 +86,7 @@ vi.mock("~/hooks/useThreadRouteTarget", () => ({
 vi.mock("~/hooks/useSettings", () => ({
   useClientSettings: (select: (settings: ClientSettings) => unknown) =>
     select({ ...DEFAULT_CLIENT_SETTINGS, diffFilesCollapsed: state.diffFilesCollapsed }),
+  useEnvironmentSettings: () => true,
   updateClientSettings: async () => {},
 }));
 vi.mock("~/hooks/useTheme", () => ({
@@ -500,4 +502,28 @@ it("closes a comment opened from the menu with Escape and returns focus to the m
   await userEvent.keyboard("{Escape}");
   await expect.element(card).not.toBeInTheDocument();
   await expect.element(menu).toHaveFocus();
+});
+
+it("clears the guide comparison when the Diff panel switches threads", async () => {
+  using context = setup("origin/orphan");
+  useDiffPanelStore.getState().selectBranchBaseRef(context.threadRef, null);
+  const panel = (threadRef: ScopedThreadRef) => (
+    <RegistryContext.Provider value={context.registry}>
+      <div className="flex h-[600px] flex-col">
+        <DiffPanel composerDraftTarget={threadRef} workspaceMutationId={null} visible />
+      </div>
+    </RegistryContext.Provider>
+  );
+  await using screen = await render(panel(context.threadRef));
+  const openGuide = () => userEvent.click(page.getByRole("button", { name: "Review guide" }));
+  const head = page.getByRole("textbox", { name: "Head ref" });
+  await openGuide();
+  await head.fill("HEAD~2");
+  await userEvent.keyboard("{Escape}");
+  const next = { ...context.threadRef, threadId: ThreadId.make("another-thread") };
+  state.threadRef = next;
+  state.thread = { ...state.thread!, id: next.threadId };
+  await screen.rerender(panel(next));
+  await openGuide();
+  await expect.element(head).toHaveValue("");
 });

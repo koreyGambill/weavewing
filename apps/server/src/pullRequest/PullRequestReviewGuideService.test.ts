@@ -429,7 +429,7 @@ it.layer(layerBase, { excludeTestServices: true })("PullRequestReviewGuideServic
       );
       const commit = yield* service.generateDiff({
         threadId,
-        source: { _tag: "Commit", commitSha: headSha },
+        source: { _tag: "Commit", commitSha: "HEAD" },
       });
       assert.include(commit.patch, "feature.txt");
       assert.notInclude(commit.patch, "draft.txt");
@@ -455,13 +455,19 @@ it.layer(layerBase, { excludeTestServices: true })("PullRequestReviewGuideServic
 
   it.effect.each([
     { mergeMode: "--no-ff", recordedBase: true, canTour: true, state: "merged" as const },
-    { mergeMode: "--no-ff", recordedBase: true, canTour: true, state: "closed" as const },
+    {
+      mergeMode: "--no-ff",
+      recordedBase: true,
+      canTour: true,
+      state: "closed" as const,
+      deleteBase: true,
+    },
     { mergeMode: "--ff-only", recordedBase: true, canTour: true, state: "merged" as const },
     { mergeMode: "--squash", recordedBase: false, canTour: true, state: "merged" as const },
     { mergeMode: "--ff-only", recordedBase: false, canTour: false, state: "merged" as const },
   ])(
     "confirms a $state guide after git merge $mergeMode with recorded base $recordedBase",
-    ({ mergeMode, recordedBase, canTour, state }) =>
+    ({ mergeMode, recordedBase, canTour, state, deleteBase }) =>
       Effect.gen(function* () {
         const repositories = yield* makeRepositories;
         const { remote, upperSha } = repositories;
@@ -474,6 +480,10 @@ it.layer(layerBase, { excludeTestServices: true })("PullRequestReviewGuideServic
         yield* fs.writeFileString(`${remote}/post-merge.txt`, "later base branch changes\n");
         yield* git(remote, ["add", "post-merge.txt"]);
         yield* git(remote, ["commit", "-m", "Advance base after merge"]);
+        if (deleteBase) {
+          yield* git(remote, ["checkout", "--quiet", "main"]);
+          yield* git(remote, ["branch", "-D", "stack-base"]);
+        }
         const driver = yield* GitVcsDriver.GitVcsDriver;
         const guideInputFiles = yield* Deferred.make<string>();
         const context = yield* Layer.build(

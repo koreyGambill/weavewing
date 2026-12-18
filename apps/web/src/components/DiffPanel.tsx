@@ -1229,7 +1229,7 @@ export default function DiffPanel({
         )}
         {routeThreadRef && branchDiffPreviewInput ? (
           <DiffGuideButton
-            key={`${reviewSectionId}:${selectedBaseRef ?? ""}`}
+            key={`${collapseScopeKey}:${selectedBaseRef ?? ""}`}
             thread={routeThreadRef}
             source={
               selectedCommitSha !== null

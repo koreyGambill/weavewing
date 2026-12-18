@@ -49,11 +49,12 @@ export function useReviewGuide(params: PullRequestParams, visible = true) {
     setError(null);
     let result = await generate(target);
     if (AsyncResult.isSuccess(result) && result.value.confirmHistoricalHeadSha !== undefined) {
+      setStarting(false);
       const confirmedHistoricalHeadSha = result.value.confirmHistoricalHeadSha;
       const confirmed = await new Promise<boolean>((resolve) => {
         Alert.alert(
           "Write a historical guide?",
-          "This pull request is closed. The guide will cover its original diff.",
+          "This pull request is closed or merged. The guide will cover its original diff.",
           [
             { text: "Cancel", style: "cancel", onPress: () => resolve(false) },
             { text: "Write guide", onPress: () => resolve(true) },
@@ -62,6 +63,7 @@ export function useReviewGuide(params: PullRequestParams, visible = true) {
         );
       });
       if (confirmed) {
+        setStarting(true);
         result = await generate({
           ...target,
           input: { ...target.input, confirmedHistoricalHeadSha },

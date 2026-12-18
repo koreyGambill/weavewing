@@ -40,7 +40,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import { readWorktreeProvider } from "../git/worktreeProvider.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
-import { PATCH_RENDER_PREFIX_ARGS } from "../vcs/GitVcsDriverCore.ts";
+import { REVIEW_DIFF_ARGS, REVIEW_DIFF_PATCH_MAX_OUTPUT_BYTES } from "../vcs/GitVcsDriverCore.ts";
 import * as PullRequestService from "./PullRequestService.ts";
 import { pullRequestSyncKey } from "./pullRequestSyncKey.ts";
 import { reviewGuideInputFromPullRequest } from "./pullRequestReviewGuideInput.ts";
@@ -227,7 +227,6 @@ const make = Effect.gen(function* () {
       );
     // FETCH_HEAD is workspace-global; isolate this run's base from concurrent fetches.
     const baseRef = `refs/weave/review-guide/${runId}/base`;
-    yield* fetch([`+refs/heads/${detail.baseBranch}:${baseRef}`]);
     yield* Effect.addFinalizer(() =>
       git
         .execute({
@@ -237,7 +236,10 @@ const make = Effect.gen(function* () {
         })
         .pipe(Effect.ignore({ log: true })),
     );
-    const baseTip = yield* git.resolveCommit({ cwd: workspaceRoot, revision: baseRef });
+    const fetchBase = (source: string) =>
+      fetch([`+${source}:${baseRef}`]).pipe(
+        Effect.andThen(git.resolveCommit({ cwd: workspaceRoot, revision: baseRef })),
+      );
     const fetchHead = Effect.fn("PullRequestReviewGuideService.fetchHead")(function* (
       number: number,
       reportedSha: string,
@@ -351,12 +353,19 @@ const make = Effect.gen(function* () {
     const recordedBase = detail.state === "open" ? undefined : detail.baseSha?.toLowerCase();
     const historicalBase =
       recordedBase !== undefined && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(recordedBase)
-        ? yield* mergeBase(recordedBase).pipe(Effect.orElseSucceed(() => undefined))
+        ? yield* mergeBase(recordedBase).pipe(
+            Effect.catch(() =>
+              fetchBase(recordedBase).pipe(Effect.flatMap(({ commitSha }) => mergeBase(commitSha))),
+            ),
+            Effect.orElseSucceed(() => undefined),
+          )
         : undefined;
     const baseCommit =
       historicalBase !== undefined && historicalBase !== resolvedHead.commitSha
         ? historicalBase
-        : yield* mergeBase(baseTip.commitSha);
+        : yield* fetchBase(`refs/heads/${detail.baseBranch}`).pipe(
+            Effect.flatMap(({ commitSha }) => mergeBase(commitSha)),
+          );
     if (
       detail.state !== "open" &&
       detail.changedFiles > 0 &&
@@ -374,34 +383,26 @@ const make = Effect.gen(function* () {
   const readChange = Effect.fn("PullRequestReviewGuideService.readChange")(function* (
     cwd: string,
     revision: string,
+    comparison = false,
   ) {
     const diff = (args: ReadonlyArray<string>) =>
-      git
-        .execute({
-          operation: "PullRequestReviewGuideService.readChange",
-          cwd,
-          // Override user diff prefixes so the parser can find headers.
-          args: [
-            "-c",
-            "core.quotePath=false",
-            "diff",
-            ...PATCH_RENDER_PREFIX_ARGS,
-            ...args,
-            revision,
-            "--",
-          ],
-          timeoutMs: 60_000,
-          maxOutputBytes: 64 * 1024 * 1024,
-        })
-        .pipe(Effect.map((result) => result.stdout));
-    const [nameOnly, patch] = yield* Effect.all(
-      [
-        diff(["--name-only", "-z"]),
-        diff(["--unified=0", "--no-color", "--no-ext-diff", "--no-textconv"]),
-      ],
+      git.execute({
+        operation: "PullRequestReviewGuideService.readChange",
+        cwd,
+        // Override user diff prefixes so the parser can find headers.
+        args: ["-c", "core.quotePath=false", ...REVIEW_DIFF_ARGS, ...args, revision, "--"],
+        timeoutMs: 60_000,
+        maxOutputBytes: comparison ? REVIEW_DIFF_PATCH_MAX_OUTPUT_BYTES : 64 * 1024 * 1024,
+      });
+    const [names, diffPatch] = yield* Effect.all(
+      [diff(["--name-only", "-z"]), diff([comparison ? "--unified=3" : "--unified=0"])],
       { concurrency: "unbounded" },
     );
-    return { change: parseReviewGuideChange(nameOnly, patch), patch };
+    return {
+      change: parseReviewGuideChange(names.stdout, diffPatch.stdout),
+      patch: diffPatch.stdout,
+      truncated: names.stdoutTruncated || diffPatch.stdoutTruncated,
+    };
   });
 
   const write = Effect.fn("PullRequestReviewGuideService.write")(function* (
@@ -667,38 +668,48 @@ const make = Effect.gen(function* () {
     }
     const cwd = thread.worktreePath ?? project.value.workspaceRoot;
     const captureChange = Effect.gen(function* () {
+      const tooLarge = () =>
+        new PullRequestOperationError({
+          operation,
+          detail: "The diff is too large to write a complete guide. Choose a smaller comparison.",
+        });
       if (source._tag === "CommitRange") {
         const [base, head] = yield* Effect.all([
           git.resolveCommit({ cwd, revision: source.baseRef }),
           git.resolveCommit({ cwd, revision: source.headRef }),
         ]);
-        const { change, patch } = yield* readChange(cwd, `${base.commitSha}..${head.commitSha}`);
+        const { change, patch, truncated } = yield* readChange(
+          cwd,
+          `${base.commitSha}..${head.commitSha}`,
+          true,
+        );
+        if (truncated) return yield* tooLarge();
         return {
           title: `${base.commitSha.slice(0, 7)} to ${head.commitSha.slice(0, 7)}`,
           change,
           patch,
         };
       }
+      const commit =
+        source._tag === "Commit"
+          ? yield* git.resolveCommit({ cwd, revision: source.commitSha })
+          : null;
       const preview = yield* git.getReviewDiffPreview({
         cwd,
-        ...(source._tag === "Commit"
-          ? { commitSha: source.commitSha }
+        ...(commit !== null
+          ? { commitSha: commit.commitSha }
           : source._tag === "Uncommitted"
             ? { sourceKind: "working-tree" as const }
             : {
                 sourceKind: "branch-range" as const,
-                ...(source.baseRef === undefined ? {} : { baseRef: source.baseRef }),
+                ...(source._tag !== "Worktree" || source.baseRef === undefined
+                  ? {}
+                  : { baseRef: source.baseRef }),
               }),
       });
       const diff = preview.sources[0];
       if (diff === undefined) return null;
-      if (diff.truncated || diff.files === undefined) {
-        return yield* new PullRequestOperationError({
-          operation,
-          detail:
-            "The comparison is too large to write a complete guide. Try selecting a single commit.",
-        });
-      }
+      if (diff.truncated || diff.files === undefined) return yield* tooLarge();
       const change = parseReviewGuideChange(
         diff.files.map(({ path }) => path).join("\0"),
         diff.diff,
@@ -720,13 +731,6 @@ const make = Effect.gen(function* () {
       return yield* new PullRequestOperationError({
         operation,
         detail: "This comparison has no changes to guide.",
-      });
-    }
-    if (captured.patch.length > 180_000) {
-      return yield* new PullRequestOperationError({
-        operation,
-        detail:
-          "The comparison is too large to write a complete guide. Try selecting a single commit.",
       });
     }
     const projectSettings = settingsForThread(
