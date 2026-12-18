@@ -283,7 +283,7 @@ export function useChannelScrollback({
         (page) => page.revision !== revision && !pending.current.has(`${key}:${page.before}`),
       );
       if (stale.length === 0) continue;
-      visible ??= visiblePostKeys(node);
+      if (visible === undefined) visible = visiblePostKeys(node);
       for (const post of window.head?.posts ?? []) visible.delete(`${key}:${post.id}`);
       for (const page of stale) {
         if (page.page.posts.some((post) => visible!.has(`${key}:${post.id}`))) {
