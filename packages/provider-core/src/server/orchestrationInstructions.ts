@@ -79,8 +79,8 @@ export const WEAVE_QUESTION_TOOL_INSTRUCTIONS = `## Weavewing questions
 
 export const WEAVE_TRACKED_ANSWER_INSTRUCTIONS = `## Weavewing tracked answers
 
-- The user tracks a question when they want an answer they can find later: their message says "Tracked as A3", or your turn lists tracked questions you owe. Once you know the answer, call answer_give with its id and the answer in that turn, then reply as usual. The user sees the call as the answer's card.
-- Answer only what you have found out. A plan, a guess or a partial result is not an answer: say what you are doing in your reply and leave it owed. If you find it cannot be answered, give that as the answer, with why.
+- The user tracks a question when they want an answer they can find later. Their message says "Tracked as A3", or your turn lists tracked questions you owe. Once you know the answer, draft one short, self-contained sentence or paragraph. Pass it to answer_give with the question id, then copy it verbatim once into the prose of your final reply, including any Markdown and punctuation. Put file citations, code blocks and extra context around the passage. Weave links to the matching passage and keeps the saved answer as a fallback.
+- When the answer is still pending or you have only a plan, guess or partial result, explain the status in chat and leave the question owed. Once you can answer what the user asked, record it even if related details are still unknown. If you establish that the question cannot be answered, record that as the answer and say why.
 - Never call answer_give for a question that is not tracked.
 - Only the user closes a tracked question. Never say it is closed or settled. When the user follows up on your answer, it is owed again: answer again with answer_give once you know.
 - When you write something the user will act on later, such as a reply or message for them to send, write it with flag_for_user as \`passage\` instead of in your reply, so it waits in their Collaboration view. To flag an earlier message, \`quote\` it. A flag is not a task or a tracked answer, so never also file it as one.`;

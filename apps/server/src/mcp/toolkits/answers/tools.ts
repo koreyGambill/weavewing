@@ -14,11 +14,12 @@ import * as McpInvocationContext from "../../McpInvocationContext.ts";
 export const AnswerToolkit = Toolkit.make(
   Tool.make("answer_give", {
     description:
-      "Answer a question the user tracked (A1, ...) once you know the answer. The user sees this call as the answer's card and closes it themselves. Not for untracked questions, guesses or plans. Still reply as usual. Answering again replaces your earlier answer.",
+      "Save a confirmed answer to a tracked question (A1, ...). Wait for the result. Copy the answer verbatim once into final reply prose. Weave links the passage or shows the saved answer. The user closes it. A new answer replaces the old.",
     parameters: Schema.Struct({
       id: TrackedAskId.annotate({ description: "The tracked question, such as A3." }),
       answer: TrackedAnswerText.annotate({
-        description: "Markdown. The answer itself first. At most 4000 characters.",
+        description:
+          "One short, self-contained Markdown sentence or paragraph. Up to 4000 characters.",
       }),
       more: Schema.optional(
         TrackedAnswerMore.annotate({
