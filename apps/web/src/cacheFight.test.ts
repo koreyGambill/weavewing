@@ -28,7 +28,7 @@ describe("cacheFightPresentation", () => {
     ).toMatchObject({
       userWon: false,
       title: "Antigravity takes the cache",
-      detail: "0% cached on the first request · cache miss",
+      detail: "0% cached on the first request · new conversation",
     });
   });
 

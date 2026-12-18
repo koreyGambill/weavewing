@@ -37,9 +37,11 @@ export function cacheFightPresentation(outcome: OrchestrationV2CacheOutcome) {
       : null
     : outcome.missReason === "expired" && remaining !== undefined && remaining < 0
       ? `cache expired ${duration(-remaining)} before the request`
-      : outcome.missReason === undefined
-        ? "cache miss"
-        : missed[outcome.missReason];
+      : outcome.missReason !== undefined
+        ? missed[outcome.missReason]
+        : outcome.firstTurn
+          ? "new conversation"
+          : "cache miss";
   return {
     userWon,
     provider,

@@ -3382,14 +3382,14 @@ body:has([data-sidebar-state="collapsed"] [data-sidebar-control] .workspace-wind
   --cache-fight-windup: -25deg;
   --cache-fight-fist-one: -100deg;
   --cache-fight-fist-two: -35deg;
-  --cache-fight-arm-final: -155deg;
+  --cache-fight-arm-final: -125deg;
 }
 
 .cache-fight-arm-back {
   --cache-fight-windup: -40deg;
   --cache-fight-fist-one: -40deg;
   --cache-fight-fist-two: -100deg;
-  --cache-fight-arm-final: -205deg;
+  --cache-fight-arm-final: -235deg;
 }
 
 [data-won="false"] .cache-fight-arm-front {
