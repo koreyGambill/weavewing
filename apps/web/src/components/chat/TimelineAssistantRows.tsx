@@ -97,7 +97,15 @@ function InlineSideChatGroup({ chats }: { chats: ReadonlyArray<InlineSideChatEnt
   );
 }
 
-export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" }> }) {
+export function AssistantTimelineRow({
+  row,
+  preparedBlocks,
+  inlineReferences,
+}: {
+  row: Extract<TimelineRow, { kind: "message" }>;
+  preparedBlocks?: React.ComponentProps<typeof ChatMarkdown>["preparedBlocks"];
+  inlineReferences?: React.ComponentProps<typeof ChatMarkdown>["inlineReferences"];
+}) {
   const ctx = use(TimelineRowCtx);
   // The timeline holds a streaming message's row while only its text grows.
   const liveText = useAssistantMessageText(
@@ -140,6 +148,8 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
 
   const markdownProps = {
     renderInsights: true,
+    preparedBlocks,
+    inlineReferences,
     previewCodeFences: true,
     cwd: ctx.markdownCwd,
     threadRef: ctx.threadRef ?? undefined,

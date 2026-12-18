@@ -31,6 +31,7 @@ import {
   deriveMessagesTimelineRows,
   timelineTurnFoldRunIdsByEntryId,
   liveAnswerPreview,
+  matchVisibleAnswerPassages,
   liveWorkEntryLabel,
   deriveMessagesTimelineRowsWithState,
   isTimelineMinimapTurnVisible,
@@ -61,6 +62,85 @@ describe("resolveAssistantMessageCopyState", () => {
     });
   });
 });
+
+it.each(["streaming", "superseded", "inherited", "absent", "other tool run"] as const)(
+  "keeps the saved answer when its apparent reply is %s",
+  (condition) => {
+    const fixture = makeStreamingTimelineFixture("The reconnect handler resets it.");
+    const response = fixture.visibleTurnItems[5];
+    if (response?.item.type !== "assistant_message") throw new Error("Expected an assistant reply");
+    const [reply] = deriveTimelineEntriesFromVisibleTurnItems({
+      visibleTurnItems: [
+        {
+          ...response,
+          ...(condition === "inherited" ? { visibility: "inherited" as const } : {}),
+          item: {
+            ...response.item,
+            status: "completed",
+            phase: "final_answer",
+            streaming: condition === "streaming",
+          },
+        },
+      ],
+      optimisticMessages: [],
+    });
+    if (reply?.kind !== "message") throw new Error("Expected a message entry");
+    const at = fixture.time(6);
+    const rows = deriveMessagesTimelineRows({
+      timelineEntries: [
+        {
+          kind: "thread-answer",
+          id: "answer-tool",
+          createdAt: at,
+          runId: condition === "other tool run" ? fixture.historyRunId : fixture.runId,
+          answerRef: { id: "A1", n: 1 },
+        },
+        ...(condition === "absent"
+          ? []
+          : [
+              {
+                ...reply,
+                ...(condition === "superseded"
+                  ? {
+                      attempt: {
+                        id: RunAttemptId.make("attempt"),
+                        runId: fixture.runId,
+                        attemptOrdinal: 0,
+                        rootNodeId: NodeId.make("node"),
+                        status: "superseded" as const,
+                        completedAt: null,
+                      },
+                    }
+                  : {}),
+              },
+            ]),
+      ],
+      isWorking: false,
+      turnDiffSummaries: [],
+      supportsConversationRollback: false,
+    });
+
+    expect(
+      matchVisibleAnswerPassages(
+        rows,
+        [
+          {
+            id: "A1",
+            state: "answered",
+            question: "What resets it?",
+            askedInMessageId: MessageId.make("live-user"),
+            createdAt: at,
+            closedAt: null,
+            answers: [{ n: 1, text: response.item.text, answeredAt: at, runId: fixture.runId }],
+            followUps: [],
+          },
+        ],
+        fixture.threadId,
+      ),
+    ).toEqual([]);
+    expect(rows.some((row) => row.kind === "thread-answer")).toBe(true);
+  },
+);
 
 describe("deriveMessagesTimelineRows", () => {
   it.each([

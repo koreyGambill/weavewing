@@ -48,7 +48,9 @@ import { ContextArchiveRow } from "./ContextArchiveRow";
 import { createWorkspaceFocusController, workspaceAreaProps } from "../../lib/workspaceFocus";
 import { resolveTimelineIsAtEnd } from "./MessagesTimeline.logic";
 import { makeStreamingTimelineFixture, makeThreadFixture } from "../../test-fixtures";
-import { revealTaskInChat } from "../questions/questionReveal";
+import { revealAnswerInChat, revealTaskInChat } from "../questions/questionReveal";
+import { captureAssistantMessageOpening } from "../../lib/assistantTextSelection";
+import { chatMarkdownClipboardPayload } from "../../markdown-clipboard";
 import {
   type PendingApproval,
   deriveTimelineEntriesFromVisibleTurnItems,
@@ -309,115 +311,168 @@ function setup({
 const TASK_ID = ScheduledTaskId.make("task-1");
 const AUTOMATION_PROMPT = "Triage the inbox\n\nLabel every new issue and close duplicates.";
 
-it("renders the saved revision at its tool call and links to the original user message", async () => {
-  setup();
-  const fixture = makeStreamingTimelineFixture("Distinct assistant commentary.");
-  const [original, , , followUp, call, commentary] = fixture.visibleTurnItems;
-  if (
-    original?.item.type !== "user_message" ||
-    followUp?.item.type !== "user_message" ||
-    call?.item.type !== "dynamic_tool" ||
-    commentary?.item.type !== "assistant_message"
-  ) {
-    throw new Error("Expected a question, follow-up, tool call, and commentary");
-  }
-  const originalText = "Which handler resets the counter?";
-  const originalMessageId = original.item.messageId;
-  const earlierCall = fixture.base("earlier-answer-call", fixture.historyRunId, 3);
-  const visibleTurnItems = [
-    { ...original, item: { ...original.item, text: originalText } },
-    {
-      ...call,
-      position: original.position + 1,
-      sourceItemId: earlierCall.id,
-      item: {
-        ...call.item,
-        ...earlierCall,
-        toolName: "mcp__weave__answer_give",
-        output: { trackedAnswer: { id: "A3", n: 1 } },
-      },
-    },
-    { ...followUp, item: { ...followUp.item, text: originalText } },
-    {
-      ...call,
-      item: {
-        ...call.item,
-        toolName: "mcp__weave__answer_give",
-        input: { id: "A3", answer: "Raw tool input." },
-        output: { trackedAnswer: { id: "A3", n: 2 } },
-      },
-    },
-    {
-      ...commentary,
-      item: { ...commentary.item, status: "completed" as const, streaming: false },
-    },
-  ];
-  const ask: TrackedAsk = {
-    id: "A3",
-    state: "answered",
-    question: originalText,
-    askedInMessageId: originalMessageId,
-    createdAt: fixture.time(0),
-    closedAt: null,
-    followUps: [{ messageId: followUp.item.messageId, at: fixture.time(5) }],
-    answers: [
-      { n: 1, text: "Earlier revision.", answeredAt: fixture.time(3), runId: fixture.historyRunId },
+it.each(["saved reply", "inline passage"])(
+  "shows the %s and links to the original user message",
+  async (placement) => {
+    const inline = placement === "inline passage";
+    setup();
+    const fixture = makeStreamingTimelineFixture("Distinct assistant commentary.");
+    const [original, , , followUp, call, commentary] = fixture.visibleTurnItems;
+    if (
+      original?.item.type !== "user_message" ||
+      followUp?.item.type !== "user_message" ||
+      call?.item.type !== "dynamic_tool" ||
+      commentary?.item.type !== "assistant_message"
+    ) {
+      throw new Error("Expected a question, follow-up, tool call, and commentary");
+    }
+    const originalText = "Which handler resets the counter?";
+    const originalMessageId = original.item.messageId;
+    const earlierCall = fixture.base("earlier-answer-call", fixture.historyRunId, 3);
+    const answerText = "The **reconnect** handler resets it.";
+    const finalText = `Here is how it works. ${answerText} It runs after authentication.`;
+    const visibleTurnItems = [
+      { ...original, item: { ...original.item, text: originalText } },
       {
-        n: 2,
-        text: "The **reconnect** handler.\n\nIt runs after authentication.",
-        more: "The [handler notes](https://example.com/notes) explain the timing.",
-        answeredAt: fixture.time(6),
-        runId: fixture.runId,
+        ...call,
+        position: original.position + 1,
+        sourceItemId: earlierCall.id,
+        item: {
+          ...call.item,
+          ...earlierCall,
+          toolName: "mcp__weave__answer_give",
+          output: { trackedAnswer: { id: "A3", n: 1 } },
+        },
       },
-    ],
-  };
-  using _asks = vi.spyOn(trackedAnswers, "useTrackedAsks").mockReturnValue([ask]);
-  using _visible = vi
-    .spyOn(environmentThreadDetails, "quietVisibleTurnItemsAtom")
-    .mockReturnValue(Atom.make(visibleTurnItems));
-  const threadKey = `environment-local:${fixture.threadId}`;
-  await using screen = await renderTimeline(
-    deriveTimelineEntriesFromVisibleTurnItems({
-      visibleTurnItems,
-      optimisticMessages: [],
-      waitingCards: true,
-      trackedAnswerRefs: new Set(["A3/1", "A3/2"]),
-    }),
-    { routeThreadKey: threadKey },
-  );
-  const reply = screen.getByText("It runs after authentication.");
-  await expect.element(reply).toBeVisible();
-  await expect.element(screen.getByRole("link", { name: "handler notes" })).toBeVisible();
-  await expect.element(screen.getByText("Distinct assistant commentary.")).toBeVisible();
-  expect(reply.element().closest("[data-assistant-citation-source]")).toHaveAttribute(
-    "data-assistant-citation-source",
-    "tracked-answer:A3:2",
-  );
-  expect(screen.getByText(originalText, { exact: true }).elements()).toHaveLength(2);
-  await expect.element(screen.getByText("Earlier revision.")).not.toBeInTheDocument();
-  await expect.element(screen.getByText("Raw tool input.")).not.toBeInTheDocument();
-  await screen.getByRole("button", { name: "Show answer 1" }).click();
-  const earlierReply = screen.getByText("Earlier revision.");
-  await expect.element(earlierReply).toBeVisible();
-  expect(earlierReply.element().closest("[data-assistant-citation-source]")).toHaveAttribute(
-    "data-assistant-citation-source",
-    "tracked-answer:A3:1",
-  );
-
-  await screen
-    .getByRole("button", { name: "What you asked for A3. Show details", exact: true })
-    .click();
-  const preview = page.getByRole("dialog", { name: "What you asked for A3" });
-  await expect.element(preview.getByText(originalText)).toBeVisible();
-  await preview.getByRole("button", { name: "Go to question" }).click();
-  await vi.waitFor(() => {
-    const marked = screen.container.querySelector("[data-reference-marked]");
-    expect(marked?.closest("[data-message-id]")).toHaveAttribute(
-      "data-message-id",
-      originalMessageId,
+      { ...followUp, item: { ...followUp.item, text: originalText } },
+      {
+        ...call,
+        item: {
+          ...call.item,
+          toolName: "mcp__weave__answer_give",
+          input: { id: "A3", answer: "Raw tool input." },
+          output: { trackedAnswer: { id: "A3", n: 2 } },
+        },
+      },
+      {
+        ...commentary,
+        item: {
+          ...commentary.item,
+          status: "completed" as const,
+          streaming: false,
+          ...(inline ? { text: finalText, phase: "final_answer" as const } : {}),
+        },
+      },
+    ];
+    const ask: TrackedAsk = {
+      id: "A3",
+      state: "answered",
+      question: originalText,
+      askedInMessageId: originalMessageId,
+      createdAt: fixture.time(0),
+      closedAt: null,
+      followUps: [{ messageId: followUp.item.messageId, at: fixture.time(5) }],
+      answers: [
+        {
+          n: 1,
+          text: "Earlier revision.",
+          answeredAt: fixture.time(3),
+          runId: fixture.historyRunId,
+        },
+        {
+          n: 2,
+          text: inline ? answerText : "The **reconnect** handler.\n\nIt runs after authentication.",
+          more: "The [handler notes](https://example.com/notes) explain the timing.",
+          answeredAt: fixture.time(6),
+          runId: fixture.runId,
+        },
+      ],
+    };
+    using _asks = vi.spyOn(trackedAnswers, "useTrackedAsks").mockReturnValue([ask]);
+    using _visible = vi
+      .spyOn(environmentThreadDetails, "quietVisibleTurnItemsAtom")
+      .mockReturnValue(Atom.make(visibleTurnItems));
+    const threadKey = `environment-local:${fixture.threadId}`;
+    const listRef = createRef<LegendListRef>();
+    await using screen = await renderTimeline(
+      deriveTimelineEntriesFromVisibleTurnItems({
+        visibleTurnItems,
+        optimisticMessages: [],
+        waitingCards: true,
+        trackedAnswerRefs: new Set(["A3/1", "A3/2"]),
+      }),
+      { routeThreadKey: threadKey, listRef },
     );
-  });
-});
+    const reference = screen.getByRole("button", {
+      name: "What you asked for A3. Show details",
+      exact: true,
+    });
+    if (inline) {
+      await expect.element(reference).toBeVisible();
+      const paragraph = reference.element().closest("p");
+      if (!paragraph) throw new Error("Expected the reference inside the answer paragraph");
+      expect(paragraph.textContent).toBe(
+        "Here is how it works. The reconnect handler resets it.A3 It runs after authentication.",
+      );
+      expect(screen.getByText("reconnect", { exact: true }).elements()).toHaveLength(1);
+      const source = paragraph.closest<HTMLElement>("[data-assistant-citation-source]");
+      expect(captureAssistantMessageOpening(source, "")?.text).toBe(finalText.replaceAll("**", ""));
+      const selection = document.getSelection()!;
+      const range = document.createRange();
+      range.selectNodeContents(paragraph);
+      selection.addRange(range);
+      try {
+        expect(chatMarkdownClipboardPayload(selection)?.text).toBe(finalText);
+      } finally {
+        selection.removeAllRanges();
+      }
+      const list = listRef.current;
+      if (!list) throw new Error("Expected a mounted timeline");
+      using scroll = vi.spyOn(list, "scrollToIndex").mockResolvedValue(undefined);
+      revealAnswerInChat(threadKey, "A3", 2);
+      const index = scroll.mock.calls[0]?.[0].index;
+      expect(index).toBeTypeOf("number");
+      expect(list.getState().data[index!]).toMatchObject({
+        kind: "message",
+        message: { id: commentary.item.messageId },
+      });
+    } else {
+      const reply = screen.getByText("It runs after authentication.");
+      await expect.element(reply).toBeVisible();
+      await expect.element(screen.getByRole("link", { name: "handler notes" })).toBeVisible();
+      await expect.element(screen.getByText("Distinct assistant commentary.")).toBeVisible();
+      expect(reply.element().closest("[data-assistant-citation-source]")).toHaveAttribute(
+        "data-assistant-citation-source",
+        "tracked-answer:A3:2",
+      );
+    }
+    expect(screen.getByText(originalText, { exact: true }).elements()).toHaveLength(2);
+    await expect.element(screen.getByText("Earlier revision.")).not.toBeInTheDocument();
+    await expect.element(screen.getByText("Raw tool input.")).not.toBeInTheDocument();
+    await click(screen.button("Show answer 1"));
+    const earlierReply = screen.getByText("Earlier revision.");
+    await expect.element(earlierReply).toBeVisible();
+    expect(earlierReply.element().closest("[data-assistant-citation-source]")).toHaveAttribute(
+      "data-assistant-citation-source",
+      "tracked-answer:A3:1",
+    );
+
+    await click(screen.button("What you asked for A3. Show details"));
+    const preview = page.getByRole("dialog", { name: "What you asked for A3" });
+    await expect.element(preview.getByText(originalText)).toBeVisible();
+    if (inline) {
+      await expect.element(preview.getByRole("link", { name: "handler notes" })).toBeVisible();
+    }
+    await click(preview.getByRole("button", { name: "Go to question" }).element() as HTMLElement);
+    await vi.waitFor(() => {
+      const marked = screen.container.querySelector("[data-reference-marked]");
+      expect(marked?.closest("[data-message-id]")).toHaveAttribute(
+        "data-message-id",
+        originalMessageId,
+      );
+    });
+  },
+);
 
 it("keeps the selected reply and its rewind summary above the expandable Earlier conversation", async () => {
   const fixture = makeStreamingTimelineFixture();

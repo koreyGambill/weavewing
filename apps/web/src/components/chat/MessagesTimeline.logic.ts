@@ -53,6 +53,7 @@ import {
   idleCompactionOf,
   isCompactionCommandMessage,
   type MessageId,
+  type TrackedAsk,
   type OrchestrationV2IdleCompaction,
   type WorktreeSetupSnapshot,
   type OrchestrationV2ProjectedTurnItem,
@@ -75,7 +76,38 @@ import {
   formatReadToolLabel,
   formatSearchToolLabel,
 } from "@weave/shared/toolActivity";
+import { matchAnswerPassages, type AnswerPassage } from "@weave/shared/answerPassages";
+import type { ReactElement } from "react";
+import { parseAssistantReactions } from "@weave/shared/messageReactions";
 import { isWindowsAbsolutePath } from "@weave/shared/path";
+
+/** Matches only rows that survived the timeline's visibility and fold rules. */
+export function matchVisibleAnswerPassages(
+  rows: ReadonlyArray<MessagesTimelineRow>,
+  asks: ReadonlyArray<TrackedAsk>,
+  threadId: ThreadId,
+) {
+  if (!asks.length) return [];
+  const byId = new Map(asks.map((ask) => [ask.id, ask]));
+  const answers = rows.flatMap((row) => {
+    if (row.kind !== "thread-answer" || row.runId === null) return [];
+    const { id, n } = row.answerRef;
+    const answer = byId.get(id)?.answers.find((revision) => revision.n === n);
+    return answer?.runId === row.runId ? [{ id, ...answer }] : [];
+  });
+  if (!answers.length) return [];
+  return matchAnswerPassages(
+    rows.flatMap((row) =>
+      row.kind === "message" &&
+      row.answerPassageCandidate &&
+      row.projectedItem?.sourceThreadId === threadId &&
+      row.projectedItem.visibility === "local"
+        ? [{ ...row.message, text: parseAssistantReactions(row.message.text).body }]
+        : [],
+    ),
+    answers,
+  );
+}
 
 export function timelineEntryRunId(entry: TimelineEntry): RunId | null {
   if (entry.kind === "message") {
@@ -618,6 +650,11 @@ type MessagesTimelineRowContent =
       message: ChatMessage;
       projectedItem?: OrchestrationV2ProjectedTurnItem;
       showAssistantMeta: boolean;
+      answerPassageCandidate?: true;
+      inlineAnswers?: {
+        readonly blocks: ReadonlyMap<number, ReactElement>;
+        readonly passages: ReadonlyArray<AnswerPassage>;
+      };
       /** Assistant text that more of its turn follows, set apart from the turn's answer. */
       whileWorking?: true;
       suppressEmptyResponse?: boolean;
@@ -688,6 +725,7 @@ type MessagesTimelineRowContent =
       kind: "thread-answer";
       id: string;
       createdAt: string;
+      runId: RunId | null;
       answerRef: { readonly id: string; readonly n: number };
     }
   | {
@@ -2449,6 +2487,7 @@ export function deriveMessagesTimelineRows(input: {
         id: timelineEntry.id,
         createdAt: timelineEntry.createdAt,
         answerRef: timelineEntry.answerRef,
+        runId: timelineEntry.attempt?.status === "superseded" ? null : timelineEntry.runId,
       });
       continue;
     }
@@ -2547,6 +2586,17 @@ export function deriveMessagesTimelineRows(input: {
       terminalAssistantMessageIds.has(timelineEntry.message.id) &&
       !assistantResponseStillInProgress;
 
+    const item = timelineEntry.projectedItem?.item;
+    const answerPassageCandidate =
+      timelineEntry.message.role === "assistant" &&
+      timelineEntry.message.runId !== null &&
+      !timelineEntry.message.streaming &&
+      !assistantResponseStillInProgress &&
+      timelineEntry.attempt?.status !== "superseded" &&
+      item?.type === "assistant_message" &&
+      item.status === "completed" &&
+      (item.phase === "final_answer" || (item.phase === undefined && showAssistantMeta));
+
     nextRows.push({
       kind: "message",
       id: timelineEntry.id,
@@ -2556,6 +2606,7 @@ export function deriveMessagesTimelineRows(input: {
         ? {}
         : { projectedItem: timelineEntry.projectedItem }),
       showAssistantMeta,
+      ...(answerPassageCandidate ? { answerPassageCandidate: true as const } : {}),
       ...(whileWorkingEntryIds.has(timelineEntry.id) ? { whileWorking: true as const } : {}),
       suppressEmptyResponse:
         timelineEntry.message.role === "assistant" &&
@@ -3232,6 +3283,7 @@ function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean
       const other = b as typeof a;
       return (
         a.createdAt === other.createdAt &&
+        a.runId === other.runId &&
         a.answerRef.id === other.answerRef.id &&
         a.answerRef.n === other.answerRef.n
       );
@@ -3306,6 +3358,7 @@ function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean
         a.message === bm.message &&
         a.projectedItem === bm.projectedItem &&
         a.showAssistantMeta === bm.showAssistantMeta &&
+        a.answerPassageCandidate === bm.answerPassageCandidate &&
         a.whileWorking === bm.whileWorking &&
         a.suppressEmptyResponse === bm.suppressEmptyResponse &&
         a.showAssistantCopyButton === bm.showAssistantCopyButton &&

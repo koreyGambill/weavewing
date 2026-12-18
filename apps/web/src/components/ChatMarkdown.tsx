@@ -76,6 +76,8 @@ import { AsyncResult, Atom } from "effect/reactivity";
 import React, {
   Fragment,
   Suspense,
+  createContext,
+  type ReactElement,
   type ComponentProps,
   type ClipboardEvent as ReactClipboardEvent,
   use,
@@ -188,6 +190,10 @@ import { MarkdownCodeBlock, SuspenseShikiCodeBlock } from "./chat/MarkdownCodeBl
 import DocumentPages from "./files/DocumentPages";
 import { maskMarkdownFrontmatter } from "@weave/shared/markdownFrontmatter";
 import { chatMarkdownUrlTransform, createMarkdownRenderer } from "./chat/markdownRenderer";
+import {
+  insertMarkdownInlineReferences,
+  type MarkdownInlineReference,
+} from "./chat/markdownInlineReferences";
 import { splitMarkdownBlocks } from "./chat/markdownStreamBlocks";
 import { MarkdownMermaidCodeBlock } from "./chat/MarkdownMermaidCodeBlock";
 import { MarkdownTable } from "./chat/MarkdownTable";
@@ -227,6 +233,8 @@ import { reportMarkdownActionFailure } from "./chat/markdownActionFailure";
 const isAssetNotFoundError = Schema.is(AssetWorkspaceAssetNotFoundError);
 
 interface ChatMarkdownProps {
+  preparedBlocks?: ReadonlyMap<number, ReactElement> | undefined;
+  inlineReferences?: ReadonlyMap<number, ReactNode> | undefined;
   previewCodeFences?: boolean;
   offlinePreview?: boolean;
   /** Accepts only web links and requires consent for each remote media load. */
@@ -1029,7 +1037,18 @@ function markdownHeadingRenderer(level: 1 | 2 | 3 | 4 | 5 | 6) {
   };
 }
 
+const MarkdownInlineReferencesContext = createContext<ReadonlyMap<number, ReactNode> | undefined>(
+  undefined,
+);
+
 const CHAT_MARKDOWN_COMPONENTS = {
+  "weave-inline-reference": function MarkdownInlineReferenceSlot({
+    node,
+  }: ReactMarkdownExtraProps) {
+    const references = use(MarkdownInlineReferencesContext);
+    const key = node?.properties.dataReferenceKey;
+    return typeof key === "number" ? references?.get(key) : null;
+  },
   h1: markdownHeadingRenderer(1),
   h2: markdownHeadingRenderer(2),
   h3: markdownHeadingRenderer(3),
@@ -1863,7 +1882,9 @@ const CHAT_MARKDOWN_COMPONENTS = {
       </MarkdownCodeBlock>
     );
   },
-} satisfies Components;
+} satisfies Components & {
+  "weave-inline-reference": React.ComponentType<ReactMarkdownExtraProps>;
+};
 
 function PreviewableCodeFence(props: {
   code: string;
@@ -1977,6 +1998,38 @@ function markdownRenderer(remarkPlugins: PluggableList, rehypePlugins: Pluggable
   return renderer;
 }
 
+function markdownRemarkPlugins(
+  text: string,
+  mathEnabled: boolean,
+  lineBreaks: boolean,
+  renderInsights: boolean,
+) {
+  const shared =
+    CHAT_MARKDOWN_REMARK_PLUGIN_SETS[
+      mathEnabled ? (lineBreaks ? "mathBreaks" : "math") : lineBreaks ? "breaks" : "plain"
+    ];
+  return renderInsights && text.includes("★ Insight")
+    ? withExtraPlugins(INSIGHT_REMARK_PLUGINS, shared)
+    : shared;
+}
+
+/** Uses the finished assistant reply's renderer to place slots beyond its Markdown syntax. */
+export function prepareAssistantMarkdownReferences(
+  text: string,
+  references: ReadonlyArray<MarkdownInlineReference>,
+  options: { mathEnabled: boolean; lineBreaks: boolean; renderInsights: boolean },
+) {
+  const render = markdownRenderer(
+    markdownRemarkPlugins(text, options.mathEnabled, options.lineBreaks, options.renderInsights),
+    CHAT_MARKDOWN_RENDER_REHYPE_PLUGINS,
+  );
+  let placed: ReadonlySet<number> = new Set();
+  const element = render.decorate(text, (tree) => {
+    placed = insertMarkdownInlineReferences(tree, text, references);
+  });
+  return { element, placed };
+}
+
 const MarkdownSource = memo(function MarkdownSource({
   text,
   remarkPlugins,
@@ -2018,6 +2071,8 @@ function ChatMarkdown({
   extraRemarkPlugins = EMPTY_REMARK_PLUGINS,
   renderInsights = false,
   firstBlockIndex,
+  preparedBlocks,
+  inlineReferences,
   ...props
 }: ChatMarkdownProps) {
   const { componentState, handleCopy, markdownRef, localMediaPreview, closeLocalMediaPreview } =
@@ -2042,26 +2097,15 @@ function ChatMarkdown({
   const bindMarkdownRef = (node: HTMLElement | null) => {
     markdownRef.current = node;
   };
-  const sharedRemarkPlugins =
-    CHAT_MARKDOWN_REMARK_PLUGIN_SETS[
-      componentState.mathEnabled
-        ? lineBreaks
-          ? "mathBreaks"
-          : "math"
-        : lineBreaks
-          ? "breaks"
-          : "plain"
-    ];
-  // The incremental parser keeps per-instance state, so its output is not shared.
-  const uncachedPlugins = incrementalParsing;
+  const sharedRemarkPlugins = markdownRemarkPlugins(
+    text,
+    componentState.mathEnabled,
+    lineBreaks,
+    renderInsights,
+  );
   const remarkPlugins = incrementalParsing
     ? [...sharedRemarkPlugins, ...extraRemarkPlugins, createIncrementalMarkdownPlugin()]
-    : withExtraPlugins(
-        hasInsights
-          ? withExtraPlugins(INSIGHT_REMARK_PLUGINS, sharedRemarkPlugins)
-          : sharedRemarkPlugins,
-        extraRemarkPlugins,
-      );
+    : withExtraPlugins(sharedRemarkPlugins, extraRemarkPlugins);
   const blocks = streamingBlocks ?? [text];
 
   return (
@@ -2078,26 +2122,35 @@ function ChatMarkdown({
     >
       <UntrustedMediaContext value={props.untrustedContent === true}>
         <ChatMarkdownRendererContext value={componentState}>
-          {blocks.map((source, index) => (
-            // oxlint-disable-next-line react/no-array-index-key -- streamed blocks only change at the end
-            <Fragment key={index}>
-              {markBlocks && index > 0 ? (
-                <span hidden data-markdown-block={firstBlockIndex + index} />
-              ) : null}
-              <MarkdownSource
-                text={source}
-                remarkPlugins={remarkPlugins}
-                rehypePlugins={
-                  parseRawHtml && !props.untrustedContent
-                    ? CHAT_MARKDOWN_RENDER_REHYPE_PLUGINS
-                    : CHAT_MARKDOWN_LITERAL_HTML_REHYPE_PLUGINS
-                }
-                shared={!uncachedPlugins}
-                // Every block before the last is finished, so its parse can be reused.
-                cache={!props.isStreaming || index < blocks.length - 1}
-              />
-            </Fragment>
-          ))}
+          <MarkdownInlineReferencesContext value={inlineReferences}>
+            {blocks.map((source, index) => {
+              const prepared = preparedBlocks?.get((firstBlockIndex ?? 0) + index);
+              return (
+                // oxlint-disable-next-line react/no-array-index-key -- streamed blocks only change at the end
+                <Fragment key={index}>
+                  {markBlocks && index > 0 ? (
+                    <span hidden data-markdown-block={firstBlockIndex + index} />
+                  ) : null}
+                  {prepared ? (
+                    <ChatMarkdownTextContext value={source}>{prepared}</ChatMarkdownTextContext>
+                  ) : (
+                    <MarkdownSource
+                      text={source}
+                      remarkPlugins={remarkPlugins}
+                      rehypePlugins={
+                        parseRawHtml && !props.untrustedContent
+                          ? CHAT_MARKDOWN_RENDER_REHYPE_PLUGINS
+                          : CHAT_MARKDOWN_LITERAL_HTML_REHYPE_PLUGINS
+                      }
+                      shared={!incrementalParsing}
+                      // Every block before the last is finished, so its parse can be reused.
+                      cache={!props.isStreaming || index < blocks.length - 1}
+                    />
+                  )}
+                </Fragment>
+              );
+            })}
+          </MarkdownInlineReferencesContext>
         </ChatMarkdownRendererContext>
         {localMediaPreview ? (
           <ExpandedImageDialog preview={localMediaPreview} onClose={closeLocalMediaPreview} />

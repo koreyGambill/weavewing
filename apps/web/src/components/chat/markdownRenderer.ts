@@ -100,18 +100,11 @@ export function createMarkdownRenderer({
     }
   };
 
-  const render = (text: string): ReactElement => {
-    const key = keyPrefix + text;
-    const cached = rendered.get(key);
-    if (cached !== undefined) {
-      // Refresh its place in the eviction order.
-      rendered.delete(key);
-      rendered.set(key, cached);
-      return cached;
-    }
+  const renderTree = (text: string, decorate?: (tree: Root) => void): ReactElement => {
     const file = new VFile(text);
     const tree = processor.runSync(processor.parse(file), file) as Root;
     prepare(tree);
+    decorate?.(tree);
     return toJsxRuntime(tree, {
       Fragment,
       components,
@@ -123,7 +116,20 @@ export function createMarkdownRenderer({
     });
   };
 
+  const render = (text: string): ReactElement => {
+    const key = keyPrefix + text;
+    const cached = rendered.get(key);
+    if (cached !== undefined) {
+      // Refresh its place in the eviction order.
+      rendered.delete(key);
+      rendered.set(key, cached);
+      return cached;
+    }
+    return renderTree(text);
+  };
+
   return Object.assign(render, {
+    decorate: renderTree,
     remember(text: string, element: ReactElement) {
       const key = keyPrefix + text;
       if (!rendered.has(key)) remember(key, element);

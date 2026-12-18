@@ -32,6 +32,7 @@ import {
   ThreadId,
   type ThreadUserTurn,
   type TrackedAsk,
+  trackedAnswerCitationSource,
 } from "@weave/contracts";
 import type { ContextChipGoToTarget } from "../contextChipParts";
 import { parseScopedThreadKey } from "@weave/client-runtime/environment";
@@ -62,6 +63,7 @@ import {
   useEffectEvent,
   useRef,
   useState,
+  type ReactElement,
   type ReactNode,
   type SyntheticEvent,
 } from "react";
@@ -108,6 +110,7 @@ import {
   TIMELINE_MINIMAP_TARGET_OFFSET,
   timelineTurnFoldRunIdsByEntryId,
   timelineWaitingReferences,
+  matchVisibleAnswerPassages,
   liveAnswerPreview,
   type MessagesTimelineRow,
   type TimelineLatestRun,
@@ -140,6 +143,11 @@ import {
 } from "../questions/questionReveal";
 import { scopedThreadKey } from "@weave/client-runtime/environment";
 import { useThreadContextSidebarStore } from "../../threadContextSidebarStore";
+import { prepareAssistantMarkdownReferences } from "../ChatMarkdown";
+import { shouldPreserveAssistantLineBreaks } from "@weave/shared/markdownPipeline";
+import { parseAssistantReactions } from "@weave/shared/messageReactions";
+import { splitMarkdownBlocks } from "./markdownStreamBlocks";
+import type { AnswerPassage } from "@weave/shared/answerPassages";
 import { ThreadAnswerReply } from "../answers/ThreadAnswerCard";
 import { useTrackedAsks } from "../answers/trackedAnswers-web-state";
 import { useQuietThreadVisibleTurnItems } from "~/state/entities";
@@ -964,7 +972,21 @@ const ConversationTimeline = memo(function ConversationTimeline({
     revealedMessageId,
     wokenQuestionAt,
   });
-  const rows = useStableRows(rawRows, listIdentityKey);
+  const visibleRows = useStableRows(rawRows, listIdentityKey);
+  const trackedAsks = useTrackedAsks(citationThreadRef);
+  const mathEnabled = useClientSettings((settings) => settings.mathRenderingEnabled);
+  const answerPassages = citationThreadRef
+    ? matchVisibleAnswerPassages(visibleRows, trackedAsks, citationThreadRef.threadId)
+    : [];
+  const rows = citationThreadRef
+    ? placeTimelineAnswers(
+        visibleRows,
+        answerPassages,
+        citationThreadRef.threadId,
+        inlineSideChats,
+        mathEnabled,
+      )
+    : visibleRows;
   // A list read before its questions loaded is a different list, so their first placement on
   // opening a thread is not taken for a move.
   useRecordRelocatedRows(
@@ -1033,13 +1055,16 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const navigateTimeline = () => viewportRef.current?.navigate({ releasesFollow: true });
   const revealRow = (index: number, afterScroll?: () => void) => {
     if (index < 0) return false;
-    if (inFlow)
-      return revealInFlowRow(
+    if (inFlow) {
+      const shown = revealInFlowRow(
         inFlowTranscriptRef.current,
         rows[index]!.id,
         null,
         TIMELINE_MINIMAP_TARGET_OFFSET,
       );
+      if (shown) afterScroll?.();
+      return shown;
+    }
     // A list that is not mounted cannot show the row, so the reveal reports failure.
     const list = listRef.current;
     if (!list) return false;
@@ -1074,15 +1099,31 @@ const ConversationTimeline = memo(function ConversationTimeline({
           answer?.kind === "page"
             ? row.kind === "html-render" && row.htmlRender.attachmentId === answer.id
             : answer?.kind === "answer"
-              ? row.kind === "thread-answer" &&
-                row.answerRef.id === answer.id &&
-                row.answerRef.n === answer.n
+              ? row.kind === "thread-answer"
+                ? row.answerRef.id === answer.id && row.answerRef.n === answer.n
+                : row.kind === "message" &&
+                  row.inlineAnswers?.passages.some(
+                    (passage) => passage.id === answer.id && passage.n === answer.n,
+                  ) === true
               : answer?.kind === "message"
                 ? row.kind === "message" && row.message.id === answer.id
                 : taskRef !== null
                   ? row.kind === "thread-tasks" && row.taskRefs.includes(taskRef)
                   : row.kind === "thread-questions" && row.questionIds.includes(target),
         ),
+      ...(answer?.kind === "answer"
+        ? {
+            afterScroll: () => {
+              const source = trackedAnswerCitationSource(answer.id, answer.n);
+              const root = inFlowTranscriptRef.current ?? listRef.current?.getScrollableNode();
+              root
+                ?.querySelector(
+                  `[data-tracked-answer-reference="${CSS.escape(source)}"][data-answer-thread="${CSS.escape(routeThreadKey)}"]`,
+                )
+                ?.scrollIntoView({ block: "nearest", inline: "nearest" });
+            },
+          }
+        : {}),
     });
   });
   useQuestionReferenceReveal(routeThreadKey, rows.length, (target, notFound) => {
@@ -2163,7 +2204,13 @@ function aboutGoTo(
   };
 }
 
-function ThreadAnswerRow({ answerRef }: { answerRef: { id: string; n: number } }) {
+function ThreadAnswerRow({
+  answerRef,
+  inline = false,
+}: {
+  answerRef: { id: string; n: number };
+  inline?: boolean;
+}) {
   const ctx = use(TimelineRowCtx);
   const { threadRef } = ctx;
   const key = threadRef ? scopedThreadKey(threadRef) : "";
@@ -2192,6 +2239,7 @@ function ThreadAnswerRow({ answerRef }: { answerRef: { id: string; n: number } }
           : null
       }
       {...(ctx.markdownCwd === undefined ? {} : { cwd: ctx.markdownCwd })}
+      inline={inline}
       discussInComposer={discuss}
       onDiscuss={(from) => {
         toggleAnswerDiscussion(threadRef, ask);
@@ -2216,6 +2264,74 @@ function ThreadAnswerRow({ answerRef }: { answerRef: { id: string; n: number } }
   );
 }
 
+function placeTimelineAnswers(
+  rows: ReadonlyArray<MessagesTimelineRow>,
+  passages: ReadonlyArray<AnswerPassage>,
+  threadId: ThreadId,
+  inlineSideChats: TimelineRowSharedState["inlineSideChats"],
+  mathEnabled: boolean,
+) {
+  if (passages.length === 0) return rows;
+
+  const annotatedRows = new Map<string, MessagesTimelineRow>();
+  const placedAnswers = new Set<string>();
+  for (const row of rows) {
+    if (
+      row.kind !== "message" ||
+      !row.answerPassageCandidate ||
+      row.projectedItem?.sourceThreadId !== threadId ||
+      row.projectedItem.visibility !== "local"
+    )
+      continue;
+    const matches = passages.filter((passage) => passage.messageId === row.message.id);
+    if (matches.length === 0) continue;
+    const text = parseAssistantReactions(row.message.text).body;
+    const split = inlineSideChats?.(row.message.id).some((chat) => chat.anchor)
+      ? splitMarkdownBlocks(text)
+      : null;
+    const preparedBlocks = new Map<number, ReactElement>();
+    const placedPassages: AnswerPassage[] = [];
+    let offset = 0;
+    for (const [index, source] of (split ?? [text]).entries()) {
+      const start = offset;
+      offset += source.length;
+      const references = matches
+        .filter((passage) => passage.start >= start && passage.end <= offset)
+        .map((passage) => ({
+          start: passage.start - start,
+          end: passage.end - start,
+          key: passage.end,
+        }));
+      if (references.length === 0) continue;
+      const { element, placed } = prepareAssistantMarkdownReferences(source, references, {
+        mathEnabled,
+        lineBreaks: shouldPreserveAssistantLineBreaks(text),
+        renderInsights: true,
+      });
+      if (!placed.size) continue;
+      preparedBlocks.set(index, element);
+      for (const passage of matches) {
+        if (!placed.has(passage.end)) continue;
+        placedPassages.push(passage);
+        placedAnswers.add(trackedAnswerCitationSource(passage.id, passage.n));
+      }
+    }
+    if (placedPassages.length > 0) {
+      annotatedRows.set(row.id, {
+        ...row,
+        inlineAnswers: { blocks: preparedBlocks, passages: placedPassages },
+      });
+    }
+  }
+  if (placedAnswers.size === 0) return rows;
+  return rows.flatMap((row) =>
+    row.kind === "thread-answer" &&
+    placedAnswers.has(trackedAnswerCitationSource(row.answerRef.id, row.answerRef.n))
+      ? []
+      : [annotatedRows.get(row.id) ?? row],
+  );
+}
+
 function keyExtractor(item: MessagesTimelineRow) {
   return item.id;
 }
@@ -2231,6 +2347,7 @@ function getItemType(item: MessagesTimelineRow) {
 }
 
 const TimelineRowContent = memo(function TimelineRowContent({ row }: { row: TimelineRow }) {
+  const inlineAnswers = row.kind === "message" ? row.inlineAnswers : undefined;
   const isExpandedToolGroup = row.kind === "work" && row.isExpandedToolGroup;
   const isSubagentGroup = row.kind === "event" && row.projectedItem.item.type === "subagent";
   const isWorkLogRow =
@@ -2307,7 +2424,24 @@ const TimelineRowContent = memo(function TimelineRowContent({ row }: { row: Time
       {row.kind === "context-compaction" ? <ContextCompactionTimelineRow row={row} /> : null}
       {row.kind === "message" && row.message.role === "user" ? <UserMessageRow row={row} /> : null}
       {row.kind === "message" && row.message.role === "assistant" ? (
-        <AssistantTimelineRow row={row} />
+        <AssistantTimelineRow
+          row={row}
+          preparedBlocks={inlineAnswers?.blocks}
+          inlineReferences={
+            inlineAnswers
+              ? new Map(
+                  inlineAnswers.passages.map((passage) => [
+                    passage.end,
+                    <ThreadAnswerRow
+                      key={trackedAnswerCitationSource(passage.id, passage.n)}
+                      answerRef={passage}
+                      inline
+                    />,
+                  ]),
+                )
+              : undefined
+          }
+        />
       ) : null}
       {row.kind === "assistant-meta" ? <AssistantMetaTimelineRow row={row} /> : null}
       {row.kind === "proposed-plan" ? <ProposedPlanTimelineRow row={row} /> : null}
