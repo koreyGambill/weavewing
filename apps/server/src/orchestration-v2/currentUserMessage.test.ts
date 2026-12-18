@@ -1,6 +1,7 @@
-import { MessageId, ThreadId } from "@weave/contracts";
+import { IDLE_COMPACTION_TEXT, MessageId, ThreadId } from "@weave/contracts";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as Sqlite from "../persistence/Sqlite.ts";
@@ -49,5 +50,41 @@ it.effect("binds a correction to the sole current prompt typed in its thread", (
       payload: { senderThreadId: "other-thread" },
     });
     expect(yield* currentUserMessage(automated, explicit)).toBeNull();
+  }).pipe(Effect.provide(Sqlite.layerMemory)),
+);
+
+it.effect("requires one client prompt and excludes idle compaction", () =>
+  Effect.gen(function* () {
+    const options = { strictCurrentPrompt: true };
+    const sql = yield* SqlClient.SqlClient;
+    for (const creationSource of ["web", "mobile", "server"]) {
+      const threadId = ThreadId.make(`correction-${creationSource}`);
+      const message = MessageId.make(`prompt-${creationSource}`);
+      yield* storeUserMessage(threadId, message, "Only administrators can export.", {
+        payload: { creationSource },
+      });
+      expect(yield* currentUserMessage(threadId, options)).toBe(
+        creationSource === "server" ? null : message,
+      );
+    }
+
+    const mergedThread = ThreadId.make("merged-correction");
+    const primary = MessageId.make("primary-prompt");
+    const companion = MessageId.make("companion-prompt");
+    yield* storeUserMessage(mergedThread, companion, "Include auditors.", { runStatus: "queued" });
+    yield* storeUserMessage(mergedThread, primary, "Only administrators can export.");
+    yield* sql`
+      UPDATE orchestration_v2_projection_runs
+      SET payload_json = json_set(payload_json, '$.inputMessageIds', json_array(${primary}, ${companion}))
+      WHERE thread_id = ${mergedThread} AND run_id = ${`run-${primary}`}
+    `;
+    expect(yield* currentUserMessage(mergedThread, options)).toBeNull();
+
+    const compactionThread = ThreadId.make("compaction-correction");
+    const compaction = MessageId.make("compaction-prompt");
+    yield* storeUserMessage(compactionThread, compaction, IDLE_COMPACTION_TEXT, {
+      payload: { idleCompaction: "onReturn" },
+    });
+    expect(yield* currentUserMessage(compactionThread, options)).toBeNull();
   }).pipe(Effect.provide(Sqlite.layerMemory)),
 );
