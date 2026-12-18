@@ -16,6 +16,7 @@ import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { channelsAtom, type ChannelEntry } from "~/state/channels";
 import { act, render } from "../../../test/render";
 import { ChannelsView } from "./ChannelsView";
+import { ALERTS_VIEW } from "./ChannelBrowser";
 import { openChannels, useChannelSelection } from "./channelNavigation";
 
 const fixture = vi.hoisted(() => ({
@@ -34,11 +35,11 @@ vi.mock(import("~/state/channels"), async (original) => {
     import("effect/reactivity"),
   ]);
   const pages = Atom.family((key: string) =>
-    Atom.make(
+    Atom.make(() =>
       AsyncResult.success(
         fixture.posts(JSON.parse(key) as Parameters<typeof actual.channelPosts>[0]),
       ),
-    ),
+    ).pipe(Atom.setIdleTTL(0)),
   );
   const writable = Atom.make(true);
   return {
@@ -154,6 +155,15 @@ it("browses one Alerts feed and scopes paging, filtering, actions and notificati
     </RegistryContext.Provider>,
     { container },
   );
+  await expect.element(screen.getByRole("article", { name: "Studio alert" })).toBeVisible();
+  const fetches = fixture.posts.mock.calls.length;
+  await screen.rerender(
+    <RegistryContext.Provider value={appAtomRegistry}>
+      <ChannelsView />
+    </RegistryContext.Provider>,
+  );
+  expect(fixture.posts).toHaveBeenCalledTimes(fetches);
+
   const picker = screen.getByRole("button", { name: /^Switch channel: Alerts/ });
   await picker.click();
   await expect.element(page.getByRole("menuitem", { name: /^Alerts/ })).toBeVisible();
@@ -189,15 +199,21 @@ it("browses one Alerts feed and scopes paging, filtering, actions and notificati
   await machines.getByRole("button", { name: "Laptop", exact: true }).click();
   await expect.element(studioRow).not.toBeInTheDocument();
   await laptopRow.getByRole("button", { name: "Acknowledge" }).click();
-  expect(fixture.dispatch).toHaveBeenCalledExactlyOnceWith({
-    environmentId: laptop,
-    input: {
-      channelId: channel.id,
-      type: "channel.post-action",
-      postId: 7,
-      action: { type: "acknowledge" },
+  expect(
+    fixture.dispatch.mock.calls
+      .map(([target]) => target)
+      .filter(({ input }) => input.type === "channel.post-action"),
+  ).toEqual([
+    {
+      environmentId: laptop,
+      input: {
+        channelId: channel.id,
+        type: "channel.post-action",
+        postId: 7,
+        action: { type: "acknowledge" },
+      },
     },
-  });
+  ]);
   await machines.getByRole("button", { name: "All machines" }).click();
   await expect.element(studioRow).toBeVisible();
 
@@ -217,4 +233,52 @@ it("browses one Alerts feed and scopes paging, filtering, actions and notificati
     environmentId: laptop,
     input: { channelId: channel.id, notificationId: "laptop-notification", limit: 1 },
   });
+});
+
+it("keeps active post queries mounted and marks visible alerts on their own machine", async () => {
+  fixture.dispatch.mockReset();
+  fixture.posts.mockReset();
+  const writable = channelsAtom as unknown as Atom.Writable<ChannelEntry[]>;
+  appAtomRegistry.set(writable, [
+    entry(studio, "Studio", { ...channel, kind: "feed" }),
+    entry(laptop, "Laptop", channel),
+  ]);
+  useChannelSelection.setState({ ...useChannelSelection.getInitialState(), key: ALERTS_VIEW });
+  fixture.posts.mockImplementation(({ environmentId }) => ({
+    posts: [
+      post(environmentId === laptop ? "Laptop unread" : "Studio unread", channel.latestPostAt!),
+    ],
+    nextCursor: null,
+  }));
+  const container = document.createElement("div");
+  container.style.cssText = "display:flex;width:600px;height:600px";
+  await using screen = await render(
+    <RegistryContext.Provider value={appAtomRegistry}>
+      <ChannelsView />
+    </RegistryContext.Provider>,
+    { container },
+  );
+  await expect.element(screen.getByRole("article", { name: "Laptop unread" })).toBeVisible();
+  expect(fixture.dispatch).toHaveBeenCalledExactlyOnceWith({
+    environmentId: laptop,
+    input: { type: "channel.mark-read", channelId: channel.id, postId: 7 },
+  });
+  await act(() =>
+    appAtomRegistry.set(writable, [
+      entry(studio, "Studio", channel),
+      entry(laptop, "Laptop", { ...channel, readThroughPostId: 7 }),
+    ]),
+  );
+  await expect.element(screen.getByRole("article", { name: "Studio unread" })).toBeVisible();
+  expect(fixture.dispatch).toHaveBeenLastCalledWith({
+    environmentId: studio,
+    input: { type: "channel.mark-read", channelId: channel.id, postId: 7 },
+  });
+  const fetches = fixture.posts.mock.calls.length;
+  await screen.rerender(
+    <RegistryContext.Provider value={appAtomRegistry}>
+      <ChannelsView />
+    </RegistryContext.Provider>,
+  );
+  expect(fixture.posts).toHaveBeenCalledTimes(fetches);
 });

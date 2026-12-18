@@ -48,6 +48,14 @@ it("never advances the read cursor over an unloaded, snoozed or dismissed alert"
       Date.parse(hidden.alert!.snoozedUntil!),
     ),
   ).toBe(3);
+  expect(
+    alertReadThrough(
+      { posts: [latest, oldest], nextCursor: null },
+      0,
+      now,
+      (post) => post === latest,
+    ),
+  ).toBeUndefined();
   const dismissed = {
     ...hidden,
     alert: { ...hidden.alert!, snoozedUntil: null, dismissedAt: "2026-01-01T15:00:00Z" },

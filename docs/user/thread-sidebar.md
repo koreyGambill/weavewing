@@ -246,7 +246,9 @@ an unanswered question or an unread alert.
 Open **Feed** and choose **Alerts** to read alerts from all connected machines you
 can access. Each alert names its source. Filter by machine to narrow the list.
 **Acknowledge** and **Snooze** apply only to the selected alert on its source
-machine. Select one machine before using **Mark all read**.
+machine. **Mark all read** applies to the selected machines where you have write
+access and the loaded posts allow the read position to advance. Acknowledgment
+is a separate action.
 
 Use the channel picker in a narrow panel or the channel list in a wider one.
 Choose **Create channel** to add a channel where you have permission. Channels

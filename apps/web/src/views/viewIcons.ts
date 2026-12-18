@@ -1,5 +1,5 @@
 import {
-  NewspaperIcon,
+  RssIcon,
   CalendarIcon,
   ChartNoAxesColumnIcon,
   SettingsIcon,
@@ -23,7 +23,7 @@ export const VIEW_ICONS: { readonly [Id in ViewId]: LucideIcon } = {
   questions: HourglassIcon,
   links: LibraryBigIcon,
   details: IdCardIcon,
-  inbox: NewspaperIcon,
+  inbox: RssIcon,
   automations: ZapIcon,
   calendar: CalendarIcon,
   throughput: GaugeIcon,

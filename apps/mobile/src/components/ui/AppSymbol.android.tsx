@@ -22,7 +22,7 @@ import IconArrowsLeftRight from "@tabler/icons-react-native/IconArrowsLeftRight"
 import IconArrowsDiagonal2 from "@tabler/icons-react-native/IconArrowsDiagonal2";
 import IconArrowsMinimize from "@tabler/icons-react-native/IconArrowsMinimize";
 import IconBan from "@tabler/icons-react-native/IconBan";
-import IconNews from "@tabler/icons-react-native/IconNews";
+import IconRss from "@tabler/icons-react-native/IconRss";
 import IconBell from "@tabler/icons-react-native/IconBell";
 import IconBellRinging from "@tabler/icons-react-native/IconBellRinging";
 import IconBolt from "@tabler/icons-react-native/IconBolt";
@@ -179,7 +179,7 @@ const ANDROID_ICON_BY_SF_SYMBOL = {
   "arrow.uturn.forward": IconArrowForwardUp,
   archivebox: IconArchive,
   "archivebox.fill": IconArchive,
-  newspaper: IconNews,
+  "dot.radiowaves.up.forward": IconRss,
   bell: IconBell,
   "bell.badge": IconBellRinging,
   bookmark: IconBookmark,

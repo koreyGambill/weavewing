@@ -2,7 +2,12 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
-import { mergeChannelPosts, useChannelScrollback, type SourcedPost } from "./useChannelScrollback";
+import {
+  mergeChannelPosts,
+  useChannelScrollback,
+  type SourcedPost,
+  type ScrollbackReadHandler,
+} from "./useChannelScrollback";
 import {
   ALERTS_VIEW,
   ChannelBrowserHeader,
@@ -99,6 +104,26 @@ type Entry = ChannelEntry;
 type PostAction = Extract<ChannelDispatchInput, { type: "channel.post-action" }>["action"];
 const PAGE_SIZE = 50;
 
+type PostsQuery = Parameters<typeof channelPosts>[0];
+const feedAccess = Atom.family((key: string) =>
+  Atom.make(
+    (get) =>
+      new Map(
+        (JSON.parse(key) as Entry["environmentId"][]).map((environmentId) => [
+          environmentId,
+          {
+            write: get(channelDispatch.permissionAtom(environmentId)),
+            post: get(channelPost.permissionAtom(environmentId)),
+          },
+        ]),
+      ),
+  ),
+);
+
+const feedHeads = Atom.family((key: string) =>
+  Atom.make((get) => (JSON.parse(key) as PostsQuery[]).map((target) => get(channelPosts(target)))),
+);
+
 type Filter = "all" | "unacknowledged" | "flagged" | "snoozed" | "dismissed";
 
 const EVENT_KINDS = {
@@ -154,7 +179,9 @@ export function ChannelsView({ threadRef = null }: { threadRef?: ScopedThreadRef
   const showingPost = notificationId !== null || postId !== null;
   const requested = alertEnvironment
     ? alertEntries.find((item) => item.environmentId === alertEnvironment)
-    : entries.find((item) => item.key === key);
+    : key === ALERTS_VIEW
+      ? alertEntries[0]
+      : entries.find((item) => item.key === key);
   const entry = requested ?? entries[0];
   if (showingPost && !requested) {
     return (
@@ -225,9 +252,15 @@ function ChannelFeed({
   >(null);
   const [publishedKeys, setPublishedKeys] = useState<ReadonlySet<string>>(() => new Set());
   const [posting, setPosting] = useState(false);
-  const [readThrough] = useState(
-    () => new Map(selected.map(({ key, channel }) => [key, channel.readThroughPostId ?? 0])),
-  );
+  const [readThrough, setReadThrough] = useState<ReadonlyMap<string, number>>(() => new Map());
+  if (selected.some(({ key }) => !readThrough.has(key))) {
+    const next = new Map(readThrough);
+    for (const { key, channel } of selected) {
+      if (!next.has(key)) next.set(key, channel.readThroughPostId ?? 0);
+    }
+    setReadThrough(next);
+  }
+  const seenAlerts = useRef(new Set<string>());
   const lastMarked = useRef(new Map<string, number>());
   const utc = useSideToolPreferences((state) => state.utc);
   const setUtc = useSideToolPreferences((state) => state.setUtc);
@@ -235,18 +268,7 @@ function ChannelFeed({
 
   const machines = [...new Map(entries.map((item) => [item.environmentId, item])).values()];
   const access = useAtomValue(
-    Atom.make(
-      (get) =>
-        new Map(
-          machines.map(({ environmentId }) => [
-            environmentId,
-            {
-              write: get(channelDispatch.permissionAtom(environmentId)),
-              post: get(channelPost.permissionAtom(environmentId)),
-            },
-          ]),
-        ),
-    ),
+    feedAccess(JSON.stringify(machines.map(({ environmentId }) => environmentId).sort())),
   );
   const creatable = machines
     .filter(({ environmentId }) => access.get(environmentId)?.write)
@@ -278,13 +300,12 @@ function ChannelFeed({
         },
         revision: item.channel.postsRevision ?? item.channel.latestPostAt,
       }));
-  const results = useAtomValue(
-    Atom.make((get) =>
-      targets.map((source) => ({
-        ...source,
-        result: get(channelPosts(source.target)),
-      })),
-    ),
+  const heads = useAtomValue(feedHeads(JSON.stringify(targets.map(({ target }) => target))));
+  const results = targets.map((source, index) => ({ ...source, result: heads[index]! }));
+  const ready = new Set(
+    results
+      .filter(({ result }) => AsyncResult.isSuccess(result) && !result.waiting)
+      .map(({ key }) => key),
   );
   const sources = results.map(({ result, ...source }) => ({
     ...source,
@@ -319,12 +340,6 @@ function ChannelFeed({
   });
 
   const soleEntry = activeEntries.length === 1 ? activeEntries[0] : undefined;
-  const soleHead = soleEntry ? sources[0]?.latest : null;
-  // Alerts hidden by snooze or dismissal can sit behind the same read cursor.
-  const alertReadId =
-    soleHead && soleEntry
-      ? alertReadThrough(soleHead, soleEntry.channel.readThroughPostId ?? 0, now)
-      : undefined;
   const markTargetRead = (item: Entry, id: number | undefined) => {
     const previous = Math.max(
       item.channel.readThroughPostId ?? 0,
@@ -332,16 +347,39 @@ function ChannelFeed({
     );
     if (id === previous + 1) markRead(item, id);
   };
-  const onRead = useStableCallback((id: number | undefined) => {
-    if (!soleEntry || !soleHead || combined || narrowed || search.trim()) return;
-    markRead(soleEntry, alerts ? alertReadId : id);
-  });
+  const canRead = !targetEntry && !narrowed && !search.trim();
+  const onRead = useStableCallback<Parameters<ScrollbackReadHandler>, void>(
+    (reading, getReadPages) => {
+      if (!canRead) return;
+      if (!alerts) {
+        if (soleEntry && ready.has(soleEntry.key) && reading.atBottom)
+          markRead(soleEntry, reading.newestId);
+        return;
+      }
+      for (const key of reading.visibleKeys) seenAlerts.current.add(key);
+      for (const { key, page } of getReadPages()) {
+        const item = readable.find((entry) => entry.key === key);
+        if (!item || !ready.has(key)) continue;
+        const cursor = Math.max(
+          item.channel.readThroughPostId ?? 0,
+          lastMarked.current.get(key) ?? 0,
+        );
+        markRead(
+          item,
+          alertReadThrough(page, cursor, now, (post) =>
+            seenAlerts.current.has(`${key}:${post.id}`),
+          ),
+        );
+      }
+    },
+  );
   const {
     posts,
     viewport,
     onScroll,
     loadOlder,
     returnToLatest,
+    getReadPages,
     gap,
     hasOlder,
     isLoading,
@@ -417,15 +455,18 @@ function ChannelFeed({
   const create = creatable.length ? () => setWriteDialog({ mode: "create" }) : undefined;
   const browser = { entries, selected, select: selectChannel, create };
   const guidance = soleEntry?.channel.settings.guidance;
-  const markable =
-    soleEntry &&
-    access.get(soleEntry.environmentId)?.write &&
-    !targetEntry &&
-    !narrowed &&
-    !search.trim()
-      ? soleEntry
-      : undefined;
-  const markThrough = alerts ? alertReadId : soleHead?.posts[0]?.id;
+  const readPages =
+    canRead && alerts ? getReadPages() : sources.map(({ key, latest }) => ({ key, page: latest }));
+  const markable = canRead
+    ? readable.flatMap((item) => {
+        const page = readPages.find(({ key }) => key === item.key)?.page;
+        if (!page || !ready.has(item.key) || !access.get(item.environmentId)?.write) return [];
+        const id = alerts
+          ? alertReadThrough(page, item.channel.readThroughPostId ?? 0, now)
+          : page.posts[0]?.id;
+        return id === undefined ? [] : [{ item, id }];
+      })
+    : [];
   const writable = activeEntries.filter((item) => access.get(item.environmentId)?.write);
   const postable = activeEntries.filter((item) => access.get(item.environmentId)?.post);
   const startPost = (item: Entry) => setWriteDialog({ mode: "post", key: item.key });
@@ -493,12 +534,11 @@ function ChannelFeed({
                         {combined ? `Settings · ${item.machineLabel}` : "Settings"}
                       </MenuItem>
                     ))}
-                    {markable ? (
+                    {markable.length > 0 ? (
                       <MenuItem
-                        disabled={markThrough === undefined}
-                        onClick={() => markRead(markable, markThrough)}
+                        onClick={() => markable.forEach(({ item, id }) => markRead(item, id))}
                       >
-                        {combined ? `Mark all read · ${markable.machineLabel}` : "Mark all read"}
+                        Mark all read
                       </MenuItem>
                     ) : null}
                     {postable.map((item) => (
