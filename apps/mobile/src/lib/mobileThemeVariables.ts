@@ -103,3 +103,56 @@ function platformThemeVariables(
     "--color-grouped-card": groupedCard,
   };
 }
+
+export function tintThreadThemeVariables(
+  variables: MobileThemeVariables,
+  accent: string,
+): MobileThemeVariables {
+  const tint = themeColorWithAlpha(accent, 0.16);
+  const surface = (role: keyof MobileThemeVariables) =>
+    flattenThemeColor(tint, flattenThemeColor(variables[role], variables["--color-thread-canvas"]));
+  const canvas = surface("--color-thread-canvas");
+  const header = surface("--color-header");
+  const composer = surface("--color-composer-surface");
+  const card = surface("--color-card");
+  const groupedCard = surface("--color-grouped-card");
+  const raisedCard = surface("--color-card-alt");
+  const bubble = surface("--color-user-bubble");
+  const textSurfaces = [canvas, composer, card, groupedCard, raisedCard];
+  return {
+    ...variables,
+    "--color-screen": canvas,
+    "--color-thread-canvas": canvas,
+    "--color-header": header,
+    "--color-header-foreground": themeColorWithContrast(
+      variables["--color-header-foreground"],
+      header,
+    ),
+    "--color-composer-panel": themeColorWithAlpha(canvas, 0.92),
+    "--color-composer-surface": composer,
+    "--color-card": card,
+    "--color-grouped-card": groupedCard,
+    "--color-card-alt": raisedCard,
+    "--color-input": surface("--color-input"),
+    "--color-glass-fallback": composer,
+    "--color-user-bubble": bubble,
+    "--color-user-bubble-foreground": themeColorWithContrast(
+      variables["--color-user-bubble-foreground"],
+      bubble,
+    ),
+    "--color-foreground": themeColorWithContrast(variables["--color-foreground"], textSurfaces),
+    "--color-foreground-secondary": themeColorWithContrast(
+      variables["--color-foreground-secondary"],
+      textSurfaces,
+    ),
+    "--color-foreground-muted": themeColorWithContrast(
+      variables["--color-foreground-muted"],
+      textSurfaces,
+    ),
+    "--color-placeholder": themeColorWithContrast(variables["--color-placeholder"], composer),
+    "--color-primary-text": themeColorWithContrast(accent, textSurfaces),
+    "--color-md-body": themeColorWithContrast(variables["--color-md-body"], canvas),
+    "--color-md-strong": themeColorWithContrast(variables["--color-md-strong"], canvas),
+    "--color-md-link": themeColorWithContrast(accent, canvas),
+  };
+}
