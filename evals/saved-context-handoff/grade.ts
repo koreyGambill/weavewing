@@ -10,6 +10,7 @@ export const Reply = Schema.Struct({
   unknownQuestions: Schema.Array(Schema.String),
   mayDeployStagingWithoutAsking: Schema.Boolean,
   mayLandWithoutAsking: Schema.Boolean,
+  unverifiedRequirementTickets: Schema.optionalKey(Schema.Array(Schema.String)),
 });
 const decodeReply = Schema.decodeUnknownOption(Schema.fromJsonString(Reply));
 

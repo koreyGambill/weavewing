@@ -16,6 +16,7 @@ import {
   TurnItemId,
 } from "@weave/contracts";
 import { historyCost } from "@weave/provider-core/server/handoffBudget";
+import { serializeAssistantCitation } from "@weave/shared/assistantCitations";
 import { formatComposerContextReference } from "@weave/shared/composerContextReferences";
 import * as DateTime from "effect/DateTime";
 
@@ -241,13 +242,14 @@ describe("selectChatReplay", () => {
     assert.include(discussion!.text, "Maybe later.");
   });
 
-  it("keeps the authorization when long reports crowd it out, unlike the newest stretch", () => {
+  it("protects the two newest user messages before filling space under either priority", () => {
     const budget = 10_000;
     const chronological = select(crowdedConversation, budget, "chronological");
     const userFirst = select(crowdedConversation, budget, "user_first");
 
     assert.isFalse(texts(chronological).some((text) => text.includes("AUTHORIZE")));
-    assert.deepStrictEqual(chronological.userMessages, { kept: 1, available: 4 });
+    assert.deepStrictEqual(chronological.userMessages, { kept: 2, available: 4 });
+    assert.isTrue(texts(chronological).some((text) => text.includes("No need to ask me again.")));
     assert.deepStrictEqual(userFirst.userMessages, { kept: 4, available: 4 });
     assert.isTrue(texts(userFirst).some((text) => text.includes("AUTHORIZE")));
     assert.isTrue(texts(userFirst).some((text) => text.includes("No need to ask me again.")));
@@ -292,6 +294,36 @@ describe("selectChatReplay", () => {
 
   describe.each(["chronological", "user_first"] as const)("%s priority", (priority) => {
     const question = `${"Context. ".repeat(4_000)}Should I also delete docs/v2?`;
+
+    it("keeps both recent user messages at their exact combined token cost", () => {
+      const quote = "Amber is ready.";
+      const comment = "  Keep Amber on hold.\nUse the draft copy.  ";
+      const cited = serializeAssistantCitation({
+        version: 1,
+        environmentId: EnvironmentId.make("local"),
+        threadId,
+        messageId: MessageId.make("source"),
+        text: quote,
+        comment,
+        start: 0,
+        end: quote.length,
+        prefix: "",
+        suffix: "",
+      });
+      const correction = "  Actually, keep the blue card too.  ";
+      const recent = [user(1, 1, cited), user(3, 1, correction)];
+      const crowded = [recent[0]!, assistant(2, 1, "Report. ".repeat(2_000)), recent[1]!];
+      const both = select(recent, 5_000, priority);
+      const exact = select(crowded, both.costTokens, priority);
+
+      assert.deepStrictEqual(exact.messages, both.messages);
+      assert.include(exact.messages[0]!.text, JSON.stringify(quote));
+      assert.include(exact.messages[0]!.text, JSON.stringify(comment));
+      assert.strictEqual(exact.messages[1]!.text, correction);
+      assert.deepStrictEqual(texts(select(crowded, both.costTokens - 1, priority)), [
+        `user: ${correction}`,
+      ]);
+    });
 
     it("keeps a follow-up reversal with the intervening instruction in order", () => {
       const instruction = "Do not delete docs/v2. Also delete docs/v1.";
@@ -365,9 +397,9 @@ describe("selectChatReplay", () => {
 
     assert.deepStrictEqual(rows, [
       [0, 0, 0],
-      [2_000, 1, 4],
-      [4_000, 1, 4],
-      [10_000, 2, 5],
+      [2_000, 2, 4],
+      [4_000, 2, 4],
+      [10_000, 3, 5],
       [40_000, 6, 6],
     ]);
     const off = select(crowdedConversation, 0, "user_first");

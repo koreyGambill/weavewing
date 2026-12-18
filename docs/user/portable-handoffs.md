@@ -61,6 +61,15 @@ handoff again. From **Hand off from here**, it leaves out anything saved after t
 including a brief changed later, and marks a question card unknown when its saved record
 cannot show whether it was answered by then. Servers without this choice do not show it.
 
+The **Sources** index points to the original conversation and gives the saved brief revision.
+For a whole-thread handoff it also lists available references from the source workspace,
+including artifact versions, saved ticket references, and goal or initiative references from
+open question cards. Weavewing marks external references as unverified and skips artifact
+contents. Use your existing access to inspect the source. An artifact version identifies
+saved output, and evidence of execution or delivery lives in the corresponding receipt.
+For **Hand off from here**, the index marks workspace links and artifact versions unknown
+because their state at that reply may differ from the current workspace.
+
 ## What a portable handoff carries
 
 A handoff carries the whole conversation it covers: your requests, the agents' answers and plans,
