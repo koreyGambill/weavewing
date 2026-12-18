@@ -45,16 +45,16 @@ const frame = (priority: ChatReplayPriority) => `${OPEN}\n${header(priority)}\n$
 // A message quoting the closing tag must not end the block early.
 const escapeClose = (text: string) => text.replaceAll(CLOSE, "<\\/weave_chat_replay>");
 
+const inlineMessages = (messages: ChatReplaySelection["messages"]) =>
+  messages.map((message) => ({ ...message, text: escapeClose(message.text) }));
+
 /** The block a turn carries for a selection, or "" when it kept nothing. */
 function renderChatReplay(
   selection: Pick<ChatReplaySelection, "messages">,
   priority: ChatReplayPriority,
 ): string {
   if (selection.messages.length === 0) return "";
-  const messages = selection.messages.map((message) => ({
-    ...message,
-    text: escapeClose(message.text),
-  }));
+  const messages = inlineMessages(selection.messages);
   return `${OPEN}\n${renderHistory(messages, header(priority))}\n${CLOSE}`;
 }
 
@@ -154,6 +154,7 @@ export function chatReplayBudget(input: {
     Pick<OrchestrationV2ProviderTurn, "providerThreadId" | "startedAt" | "tokenUsage">
   >;
   readonly compaction: { readonly at: number; readonly afterTokenCount?: number | undefined };
+  readonly injectedHistoryTokens?: number;
 }): number {
   const usage = input.target.contextUsage ?? undefined;
   const sizing = (usedTokens: number) =>
@@ -163,19 +164,31 @@ export function chatReplayBudget(input: {
       providerThread: { ...input.target, contextUsage: { ...usage, usedTokens } },
       nativeContextEstimate: 0,
     });
-  let fresh: { readonly at: number; readonly usedTokens: number } | undefined;
-  for (const turn of input.providerTurns) {
-    if (turn.providerThreadId !== input.target.id || turn.startedAt === null) continue;
-    if (turn.tokenUsage === undefined) continue;
-    const startedAt = DateTime.toEpochMillis(turn.startedAt);
-    if (startedAt < input.compaction.at || (fresh !== undefined && startedAt < fresh.at)) continue;
-    fresh = { at: startedAt, usedTokens: turn.tokenUsage.usedTokens };
-  }
   const occupancy =
-    fresh?.usedTokens ??
+    chatReplayFreshUsage(input.providerTurns, input.target.id, input.compaction.at)?.usage
+      .usedTokens ??
     input.compaction.afterTokenCount ??
     Math.min(usage?.usedTokens ?? Infinity, Math.ceil(sizing(0).windowTokens / 4));
-  return Math.min(input.settingTokens, sizing(occupancy).budgetTokens);
+  return Math.min(
+    input.settingTokens,
+    sizing(occupancy + (input.injectedHistoryTokens ?? 0)).budgetTokens,
+  );
+}
+
+export function chatReplayFreshUsage(
+  turns: Parameters<typeof chatReplayBudget>[0]["providerTurns"],
+  targetId: OrchestrationV2ProviderThread["id"],
+  compactedAt: number,
+) {
+  let fresh;
+  for (const turn of turns) {
+    if (turn.providerThreadId !== targetId || turn.startedAt === null) continue;
+    if (turn.tokenUsage === undefined) continue;
+    const startedAt = DateTime.toEpochMillis(turn.startedAt);
+    if (startedAt < compactedAt || (fresh !== undefined && startedAt < fresh.at)) continue;
+    fresh = { at: startedAt, usage: turn.tokenUsage };
+  }
+  return fresh;
 }
 
 /**
@@ -193,17 +206,27 @@ export function chatReplayForTurn(input: {
   readonly compactedAt: number;
   readonly receivingEnvironmentId: EnvironmentId | null;
   readonly budgetTokens: number;
+  readonly maxInlineChars?: number;
   readonly priority: ChatReplayPriority;
 }): { readonly context: string; readonly selection: ChatReplaySelection } | null {
   if (input.budgetTokens <= 0) return null;
+  const contextFrame = frame(input.priority);
   const selection = selectChatReplay({
     items: localItems(input.rows).filter((item) => finishedAt(item) <= input.compactedAt),
     runs: liveRuns(input.runs),
     fromRunOrdinal: input.fromRunOrdinal,
     beforeRunOrdinal: input.run.ordinal,
     receivingEnvironmentId: input.receivingEnvironmentId,
-    context: frame(input.priority),
+    context: contextFrame,
     budgetTokens: input.budgetTokens,
+    ...(input.maxInlineChars === undefined
+      ? {}
+      : {
+          inlineLimit: {
+            remainingChars: input.maxInlineChars - contextFrame.length,
+            messageChars: (messages) => renderHistory(inlineMessages(messages), "").length,
+          },
+        }),
     priority: input.priority,
   });
   const context = renderChatReplay(selection, input.priority);
