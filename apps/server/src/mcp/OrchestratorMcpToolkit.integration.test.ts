@@ -69,7 +69,43 @@ import * as PeerLinkRequests from "../peer/PeerLinkRequests.ts";
 import * as PeerLinks from "../peer/PeerLinks.ts";
 
 const layerOrchestratorToolkit = McpHttpServer.layerOrchestratorToolkit.pipe(
-  Layer.provide(Layer.merge(ThreadWorkspace.layerTest, ThreadMarks.layerTest)),
+  Layer.provide(
+    Layer.merge(
+      Layer.effect(
+        ThreadWorkspace.ThreadWorkspace,
+        Effect.gen(function* () {
+          const workspace = yield* ThreadWorkspace.ThreadWorkspace;
+          return {
+            ...workspace,
+            waitingWork: (threadId: ThreadId) =>
+              Effect.succeed({
+                questions:
+                  threadId === parentThreadId
+                    ? [
+                        {
+                          id: "Q1",
+                          targetGroupId: resumeGoalId,
+                          prompt: "Which build should receive the validation label?",
+                          options: [],
+                          recommendedOptionIds: [],
+                          multiSelect: false,
+                          state: "open" as const,
+                          createdAt: "2026-01-01T00:00:00.000Z",
+                          closedAt: null,
+                          answer: null,
+                          answeredBy: null,
+                          replacedBy: null,
+                        },
+                      ]
+                    : [],
+                tasks: [],
+              }),
+          };
+        }),
+      ).pipe(Layer.provide(ThreadWorkspace.layerTest)),
+      ThreadMarks.layerTest,
+    ),
+  ),
 
   Layer.provide(Layer.mock(ThreadLaunchService.ThreadLaunchService)({})),
   Layer.provide(
@@ -94,6 +130,7 @@ const localChild = (childThreadId: ThreadId | null): ThreadId => {
 const SHELL_REWIND_TRANSFER_READ = "-- shell-fork-rewind-ordinal:";
 const SHELL_REWIND_CASE_GUARD =
   /CASE WHEN json_extract\(t\.payload_json, '\$\.forkedFrom\.type'\) = 'run'\s+AND json_extract\(t\.payload_json, '\$\.lineage\.sideChat'\) IS NOT 1 THEN \(\s+-- shell-fork-rewind-ordinal:[^\n]*\n\s+SELECT[\s\S]*?FROM orchestration_v2_projection_threads AS source\s+WHERE source\.thread_id = json_extract\(t\.payload_json, '\$\.forkedFrom\.threadId'\)\s+AND json_extract\(source\.payload_json, '\$\.contextRewind'\) IS NOT NULL/;
+const resumeGoalId = GroupId.make("1f156f51-92c9-4acc-9966-79601d9c2b03");
 const parentThreadId = ThreadId.make("thread:mcp-orchestrator-parent");
 const projectId = ProjectId.make("project:mcp-orchestrator");
 const codexInstanceId = ProviderInstanceId.make("codex");
@@ -423,7 +460,7 @@ describe("orchestrator MCP toolkit", () => {
               Effect.provideService(McpSchema.McpServerClient, client),
             );
 
-        const goalId = GroupId.make("1f156f51-92c9-4acc-9966-79601d9c2b03");
+        const goalId = resumeGoalId;
         if (label === "distinct") {
           const groups = yield* Groups.GroupService;
           const sink = yield* EventSinkV2;
@@ -552,6 +589,29 @@ describe("orchestrator MCP toolkit", () => {
               { goal: { id: subgoalId, parentId: goalId }, memberships: [] },
             ],
           });
+          const pause = {
+            action: "set_status",
+            groupId: goalId,
+            status: "paused",
+            reason: "Release freeze",
+          };
+          const resume = { action: "set_status", groupId: goalId, status: "active" };
+          expect((yield* invoke("weave_thread_group_update", pause)).isError).not.toBe(true);
+          const withoutQuestions = yield* invoke("weave_thread_group_update", resume);
+          expect(withoutQuestions.structuredContent).not.toHaveProperty("restoredQuestions");
+          expect((yield* invoke("weave_thread_group_update", pause)).isError).not.toBe(true);
+          const questionScope: McpInvocationContext.McpInvocationScope = {
+            ...invocation,
+            capabilities: new Set(["orchestration", "questions"]),
+          };
+          const restored = yield* invoke("weave_thread_group_update", resume, questionScope);
+          expect(restored.structuredContent).toMatchObject({
+            restoredQuestions: expect.stringContaining(
+              "Which build should receive the validation label?",
+            ),
+          });
+          const repeated = yield* invoke("weave_thread_group_update", resume, questionScope);
+          expect(repeated.structuredContent).not.toHaveProperty("restoredQuestions");
           const droppedSubgoal = yield* invoke("weave_thread_group_update", {
             action: "set_status",
             groupId: subgoalId,

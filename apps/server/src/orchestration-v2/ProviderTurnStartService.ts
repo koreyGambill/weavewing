@@ -16,7 +16,12 @@ import { NotificationService } from "../notifications/NotificationService.ts";
 import { channelGuidanceDigest, readChannelGuidance } from "../provider/ChannelGuidance.ts";
 import { withTrackedAnswerContext } from "../threadWorkspace/trackedAsks.ts";
 import { GroupService } from "./groups/GroupService.ts";
-import { waitingContextInput, type WaitingKindsAvailable } from "../waitingItems/waitingContext.ts";
+import {
+  goalQuestionContext,
+  renderRestoredQuestions,
+  waitingContextInput,
+  type WaitingKindsAvailable,
+} from "../waitingItems/waitingContext.ts";
 import { numberedTurnOrigins } from "@weave/shared/messageReactions";
 import { modelSelectionsEqual } from "@weave/shared/model";
 import { projectComposerContextForProvider } from "@weave/shared/composerContextReferences";
@@ -650,18 +655,64 @@ export const layer: Layer.Layer<
             ? yield* workspaces.waitingWork(threadId)
             : { questions: [], tasks: [], asks: [] });
         const sinceMs = since && DateTime.toEpochMillis(since);
-        return weaveWaitingContext(
-          waitingContextInput({
-            ...work,
-            asks: (work.asks ?? []).filter((ask) => !currentMessageIds.has(ask.askedInMessageId)),
-            userTurn,
-            sinceMs,
-            available,
-          }),
-        );
+        const snapshot =
+          groups !== undefined &&
+          available.questions &&
+          work.questions.some((question) => question.targetGroupId !== undefined)
+            ? yield* groups.list().pipe(
+                Effect.map(({ groups }) => groups),
+                Effect.catch((error) =>
+                  Effect.logWarning("Could not read question targets", error).pipe(Effect.as([])),
+                ),
+              )
+            : undefined;
+        const goals =
+          snapshot === undefined
+            ? undefined
+            : new Map(
+                snapshot.map((goal) => [
+                  goal.id,
+                  {
+                    status: goal.status,
+                    userResumedAt:
+                      goal.kind === "goal" &&
+                      goal.status === "active" &&
+                      goal.userResumedAt === goal.statusChangedAt
+                        ? goal.statusChangedAt
+                        : null,
+                  },
+                ]),
+              );
+        if (
+          work.questions.length === 0 &&
+          work.tasks.length === 0 &&
+          (work.asks ?? []).length === 0
+        )
+          return undefined;
+        return (recovering: boolean, lastPromptAt: number) => {
+          const { routine, restored } = goalQuestionContext(
+            available.questions ? work.questions : [],
+            goals,
+            recovering,
+            lastPromptAt,
+          );
+          const waiting = weaveWaitingContext(
+            waitingContextInput({
+              ...work,
+              questions: routine,
+              asks: (work.asks ?? []).filter((ask) => !currentMessageIds.has(ask.askedInMessageId)),
+              userTurn,
+              sinceMs,
+              available,
+            }),
+          );
+          return [renderRestoredQuestions(restored), waiting].filter(Boolean).join("\n");
+        };
       },
       Effect.catch((error) =>
-        Effect.logWarning("Could not read the waiting items for a turn", error).pipe(Effect.as("")),
+        Effect.logWarning("Could not read the waiting items for a turn", error).pipe(
+          Effect.as(undefined),
+        ),
       ),
     );
     const restoreMissingWorktree = yield* makeRestoreMissingWorktree;
@@ -3583,7 +3634,7 @@ export const layer: Layer.Layer<
               new Set(inputMessages.map((message) => message.id)),
               workspacePreview?.waitingWork,
             )
-          : "";
+          : undefined;
       const noGoals = { checkpoint: "", changes: "" };
       // Curation asks for goal writes, which a plan or read-only turn cannot make.
       const sandboxPolicy = input.policy.sandboxPolicy;
@@ -3682,7 +3733,8 @@ export const layer: Layer.Layer<
           brief,
           share: upkeepShare,
         });
-      const readsHistory = resetContext || upkeepWatch || replayWanted;
+      const readsHistory =
+        resetContext || upkeepWatch || replayWanted || waitingContext !== undefined;
       const compactItems = readsHistory
         ? yield* projectionStore
             .getThreadRecords(projection.thread.id, ["turnItems"], {
@@ -3905,7 +3957,6 @@ export const layer: Layer.Layer<
         // The block rides ordinary prompted turns only. A compaction or goal command must reach
         // the provider as its exact text, and a resume continues the provider's own turn with
         // no new input; an answer still owed reaches the next ordinary turn.
-        const questions = deferred || input.resume ? "" : waitingContext;
         const sameConversation =
           input.target.id === providerThread.id &&
           input.target.nativeThreadRef?.nativeId === providerThread.nativeThreadRef?.nativeId;
@@ -3934,7 +3985,10 @@ export const layer: Layer.Layer<
               handoff.delivery.status === "pending",
           ) ||
           input.retryingHandoff === true;
-        const contextReset = resetSince(acceptedPromptAt.get(input.target.id) ?? -Infinity);
+        const lastPromptAt = acceptedPromptAt.get(input.target.id) ?? -Infinity;
+        const contextReset = resetSince(lastPromptAt);
+        const questions =
+          deferred || input.resume ? "" : (waitingContext?.(contextReset, lastPromptAt) ?? "");
         const historicalBrief = deferred || input.resume || !contextReset ? "" : briefContext;
         // An earlier native conversation's compactions say nothing about this one.
         const targetConversationStart = conversationStartedAt(projection, input.target) ?? Infinity;

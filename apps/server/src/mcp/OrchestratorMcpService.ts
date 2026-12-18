@@ -181,6 +181,7 @@ import { resolveThreadReplyTo } from "./threadReplyTo.ts";
 import * as RemoteDelegation from "../peer/RemoteDelegation.ts";
 import { summarizeThreadProgress } from "../peer/threadProgress.ts";
 import * as ThreadMarks from "../threadWorkspace/ThreadMarks.ts";
+import { renderRestoredQuestions } from "../waitingItems/waitingContext.ts";
 import * as ThreadWorkspace from "../threadWorkspace/ThreadWorkspace.ts";
 import {
   describeCheckpointDrift,
@@ -4460,7 +4461,18 @@ const make = Effect.gen(function* () {
                 threadId: scope.thread.threadId,
                 environmentId: scope.environmentId,
               };
-        return yield* service
+        const resumeThreadId =
+          input.action === "set_status" &&
+          input.status === "active" &&
+          scope.capabilities.has("questions")
+            ? actor?.threadId
+            : undefined;
+        const wasPaused =
+          resumeThreadId !== undefined &&
+          (yield* service.list().pipe(Effect.mapError(threadManagementFailure))).groups.some(
+            (group) => group.id === groupId && group.kind === "goal" && group.status === "paused",
+          );
+        const result = yield* service
           .dispatch({ commandId, commands }, actor)
           .pipe(
             Effect.mapError((cause) =>
@@ -4470,6 +4482,22 @@ const make = Effect.gen(function* () {
               ),
             ),
           );
+        if (!wasPaused || resumeThreadId === undefined) return result;
+        const restoredQuestions = yield* threadWorkspace.waitingWork(resumeThreadId).pipe(
+          Effect.map(({ questions }) =>
+            renderRestoredQuestions(
+              questions.filter(
+                (question) => question.state === "open" && question.targetGroupId === groupId,
+              ),
+            ),
+          ),
+          Effect.catch((cause) =>
+            Effect.logWarning("Could not restore questions after resuming a goal", { cause }).pipe(
+              Effect.as(""),
+            ),
+          ),
+        );
+        return restoredQuestions === "" ? result : { ...result, restoredQuestions };
       },
     ),
     readThread: Effect.fn("OrchestratorMcpService.readThread")(function* (scope, input) {

@@ -964,6 +964,8 @@ it.effect("keeps a paused or blocked goal open with its reason until it resumes"
     });
     const resumed = yield* goal;
     assert.equal(resumed?.status, "active");
+    assert.isString(resumed?.userResumedAt);
+    assert.equal(resumed?.userResumedAt, resumed?.statusChangedAt);
     assert.notProperty(resumed, "statusReason");
     assert.equal(
       yield* reject("initiative-pause-with-reason", {
