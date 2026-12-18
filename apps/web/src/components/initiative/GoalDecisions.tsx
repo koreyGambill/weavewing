@@ -14,30 +14,101 @@ import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Textarea } from "../ui/textarea";
+import { useSideToolPreferences } from "../SideToolFrame";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { ThreadLink } from "./GoalAssignments";
 import { recordGoalDecision } from "./GoalDecisions.logic";
 import { useGoalMutation } from "./state";
 
 const kinds = { product: "Product", design: "Design", engineering: "Engineering" };
-const attribution = { user: "User choice (reported)", agent: "Agent interpretation or choice" };
+const attribution = { user: "User", agent: "Agent" };
 const fields = [
   ["rationale", "Reason"],
   ["alternative", "Rejected alternative (optional)"],
   ["reconsiderWhen", "Revisit when (optional)"],
 ] as const;
 
-function DecisionThread({
-  thread,
-  threads,
-}: {
-  thread: ScopedThreadRef;
-  threads: readonly EnvironmentThreadShell[];
-}) {
+type ThreadNames = readonly Pick<EnvironmentThreadShell, "environmentId" | "id" | "title">[];
+
+function DecisionThread({ thread, threads }: { thread: ScopedThreadRef; threads: ThreadNames }) {
   const title = threads.find(
     (candidate) =>
       candidate.environmentId === thread.environmentId && candidate.id === thread.threadId,
   )?.title;
   return title === undefined ? "Thread unavailable" : <ThreadLink thread={thread} title={title} />;
+}
+
+export function GoalDecisionRecord({
+  record,
+  threads,
+}: {
+  record: GoalDecision;
+  threads: ThreadNames;
+}) {
+  const utc = useSideToolPreferences((state) => state.utc);
+  const date = new Date(record.recordedAt);
+  return (
+    <div className="min-w-0 space-y-1 wrap-anywhere text-xs text-foreground">
+      <p className="text-muted-foreground">
+        {kinds[record.kind]} · Version {record.version}
+        {record.withdrawn && " · Withdrawn"} ·{" "}
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <time dateTime={record.recordedAt}>
+                {date.toLocaleString(
+                  undefined,
+                  utc ? { timeZone: "UTC", timeZoneName: "short" } : undefined,
+                )}
+              </time>
+            }
+          />
+          <TooltipPopup>{date.toISOString()}</TooltipPopup>
+        </Tooltip>
+      </p>
+      <p className="font-medium whitespace-pre-wrap">{record.choice}</p>
+      <dl className="space-y-1">
+        {fields.map(
+          ([key, label]) =>
+            record[key] && (
+              <div key={key}>
+                <dt className="font-medium">{label.replace(" (optional)", "")}</dt>
+                <dd className="whitespace-pre-wrap">{record[key]}</dd>
+              </div>
+            ),
+        )}
+        <div className="text-muted-foreground">
+          <dt className="inline">Decided by · </dt>
+          <dd className="inline">
+            {attribution[record.decidedBy]}
+            {record.decidedBy === "user" && record.recordedBy.kind === "thread"
+              ? " (reported by agent)"
+              : null}
+          </dd>
+        </div>
+        <div className="text-muted-foreground">
+          <dt className="inline">Recorded by · </dt>
+          <dd className="inline">
+            {record.recordedBy.kind === "user" ? (
+              "A user"
+            ) : (
+              <DecisionThread thread={record.recordedBy} threads={threads} />
+            )}
+          </dd>
+        </div>
+        {record.source && (
+          <div className="text-muted-foreground">
+            <dt className="inline">Source · </dt>
+            <dd className="inline">
+              <DecisionThread thread={record.source} threads={threads} />
+              {record.source.questionRef && ` · ${record.source.questionRef}`}
+              {record.source.messageId && ` · Message ${record.source.messageId}`}
+            </dd>
+          </div>
+        )}
+      </dl>
+    </div>
+  );
 }
 
 export function GoalDecisions({
@@ -47,7 +118,7 @@ export function GoalDecisions({
 }: {
   goal: Group;
   environmentId: EnvironmentId;
-  threads: readonly EnvironmentThreadShell[];
+  threads: ThreadNames;
 }) {
   const mutation = useGoalMutation(environmentId);
   const [draft, setDraft] = useState<{
@@ -63,6 +134,7 @@ export function GoalDecisions({
   const canAdd = mutation.allowed && records.length < MAX_GOAL_DECISIONS;
 
   function edit(record?: GoalDecision) {
+    mutation.clearError();
     setDraft({
       id: record?.id ?? GoalDecisionId.make(randomUUID()),
       version: record?.version ?? 0,
@@ -87,46 +159,7 @@ export function GoalDecisions({
         <ul className="divide-y divide-border empty:hidden">
           {records.map((record) => (
             <li key={record.id} className="space-y-1 py-2 wrap-anywhere">
-              <p className="text-muted-foreground">
-                {kinds[record.kind]} · Version {record.version}
-                {record.withdrawn && " · Withdrawn"}
-              </p>
-              <p className="font-medium whitespace-pre-wrap">{record.choice}</p>
-              <dl className="space-y-1">
-                {fields.map(
-                  ([key, label]) =>
-                    record[key] && (
-                      <div key={key}>
-                        <dt className="font-medium">{label.replace(" (optional)", "")}</dt>
-                        <dd className="whitespace-pre-wrap">{record[key]}</dd>
-                      </div>
-                    ),
-                )}
-                <div className="text-muted-foreground">
-                  <dt className="inline">Decided by · </dt>
-                  <dd className="inline">{attribution[record.decidedBy]}</dd>
-                </div>
-                <div className="text-muted-foreground">
-                  <dt className="inline">Recorded by · </dt>
-                  <dd className="inline">
-                    {record.recordedBy.kind === "user" ? (
-                      "A user"
-                    ) : (
-                      <DecisionThread thread={record.recordedBy} threads={threads} />
-                    )}
-                  </dd>
-                </div>
-                {record.source && (
-                  <div className="text-muted-foreground">
-                    <dt className="inline">Source · </dt>
-                    <dd className="inline">
-                      <DecisionThread thread={record.source} threads={threads} />
-                      {record.source.questionRef && ` · ${record.source.questionRef}`}
-                      {record.source.messageId && ` · Message ${record.source.messageId}`}
-                    </dd>
-                  </div>
-                )}
-              </dl>
+              <GoalDecisionRecord record={record} threads={threads} />
               {mutation.allowed && !draft && (
                 <div className="flex gap-1">
                   <Button
@@ -242,6 +275,7 @@ export function GoalDecisions({
                     variant="outline"
                     disabled={!mutation.allowed || mutation.pending}
                     onClick={() => {
+                      mutation.clearError();
                       const { source: _previousSource, ...decision } = draft.decision;
                       setDraft({
                         ...draft,
@@ -274,7 +308,10 @@ export function GoalDecisions({
                   size="xs"
                   variant="ghost"
                   disabled={mutation.pending}
-                  onClick={() => setDraft(null)}
+                  onClick={() => {
+                    mutation.clearError();
+                    setDraft(null);
+                  }}
                 >
                   Cancel
                 </Button>

@@ -2185,6 +2185,7 @@ it.effect(
         "decision-conflict",
       );
       const revised = (yield* read)?.decisions?.[0];
+      assert.isDefined(revised);
       assert.equal(revised?.version, 2);
 
       const withdraw = {
@@ -2209,6 +2210,7 @@ it.effect(
       yield* TestClock.adjust("1 second");
       const withdrawn = yield* run("decision-withdraw", [withdraw], actor);
       const withdrawnVersion = (yield* read)?.decisions?.[0];
+      assert.isDefined(withdrawnVersion);
       assert.deepEqual(withdrawnVersion, {
         ...revised,
         version: 3,
@@ -2216,6 +2218,11 @@ it.effect(
         recordedBy: actor,
         recordedAt: DateTime.formatIso(yield* DateTime.now),
       });
+      assert.equal(
+        (yield* Effect.flip(run("decision-withdraw-again", [{ ...withdraw, expectedVersion: 3 }])))
+          .reason,
+        "decision-conflict",
+      );
       yield* run("decision-restore", [{ ...record, expectedVersion: 3 }]);
       const restored = (yield* read)?.decisions?.[0];
       assert.equal(restored?.version, 4);

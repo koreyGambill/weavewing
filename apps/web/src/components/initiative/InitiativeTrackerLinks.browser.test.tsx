@@ -18,6 +18,7 @@ vi.mock(import("./state"), async (original) => ({
     pending: false,
     error: null,
     change: async () => true,
+    clearError: vi.fn(),
   }),
 }));
 

@@ -382,7 +382,11 @@ export class GroupDecision {
         const previous = decisions.find(({ id }) => id === decisionId);
         const changes =
           this.decisionChanges.get(current.id) ?? new Map<GoalDecisionId, GoalDecision>();
-        if (changes.has(decisionId) || expectedVersion !== (previous?.version ?? 0)) {
+        if (
+          changes.has(decisionId) ||
+          expectedVersion !== (previous?.version ?? 0) ||
+          (command.type === "group.withdraw-decision" && previous?.withdrawn)
+        ) {
           return new GroupError({ reason: "decision-conflict" });
         }
         const content = command.type === "group.record-decision" ? command.decision : previous;

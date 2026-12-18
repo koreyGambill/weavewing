@@ -4,12 +4,14 @@ import { parseScopedThreadKey, scopedThreadKey } from "@weave/client-runtime/env
 import { createEnvironmentGuardedRpcQueryAtomFamily } from "@weave/client-runtime/state/runtime";
 import {
   CommandId,
+  GroupError,
   WS_METHODS,
   type EnvironmentId,
   type GroupCommand,
   type ScopedThreadRef,
   type ThreadId,
 } from "@weave/contracts";
+import { Cause, Option, Schema } from "effect";
 import { useEffect, useState } from "react";
 import { connectionAtomRuntime } from "../../connection/runtime";
 import { useClientSettings } from "../../hooks/useSettings";
@@ -114,6 +116,8 @@ export function useCanEditGoals(environmentId: EnvironmentId | null) {
   return useAtomValue(groupEnvironment.dispatch.permissionAtom(environmentId));
 }
 
+const isGroupError = Schema.is(GroupError);
+
 export function useGoalMutation(environmentId: EnvironmentId) {
   const allowed = useCanEditGoals(environmentId);
   const dispatch = useAtomCommand(groupEnvironment.dispatch);
@@ -128,9 +132,10 @@ export function useGoalMutation(environmentId: EnvironmentId) {
     const result = await dispatch({ environmentId, input: { commandId, commands } });
     setPending(false);
     if (result._tag === "Success") return true;
-    setError("Could not save the change.");
+    const failure = Option.getOrNull(Cause.findErrorOption(result.cause));
+    setError(isGroupError(failure) ? failure.message : "Could not save the change.");
     return false;
   }
 
-  return { allowed, pending, error, change };
+  return { allowed, pending, error, change, clearError: () => setError(null) };
 }
