@@ -56,6 +56,7 @@ import { useToolSidebarStore } from "../../toolSidebarStore";
 import { useComposerDraftStore } from "../../composerDraftStore";
 import { goalContextRecord } from "@weave/shared/composerContextReferences";
 import { useWaitingToolStore } from "../questions/waitingToolState";
+import { openInitiative } from "./openInitiative";
 
 vi.mock("../../../../../packages/client-runtime/src/connection/driver.ts", async (original) => {
   const [actual, { fakeDriver }, Layer] = await Promise.all([
@@ -108,6 +109,9 @@ const setup = Effect.fnUntraced(function* (
     secondLead?: boolean;
     /** Leaves the initiative without goals. */
     bare?: boolean;
+    empty?: boolean;
+    firstName?: string;
+    helping?: boolean;
     /**
      * Links the helper to First goal (recorded active) with a question and a task waiting, gives
      * the lead its own question, and marks Other goal needs you with nothing linked waiting.
@@ -192,6 +196,7 @@ const setup = Effect.fnUntraced(function* (
   const helper = {
     ...threadWithHistory("helper", 1),
     title: "Helper thread",
+    ...(options.helping ? { subagentOf: lead.id } : {}),
     ...(options.requests
       ? waitingOn(
           tagged("Q1", "Which callback host?", firstId),
@@ -245,7 +250,7 @@ const setup = Effect.fnUntraced(function* (
         leadThread: { environmentId: ENVIRONMENT_ID, threadId: lead.id },
       },
       {
-        ...group(firstId, "First goal"),
+        ...group(firstId, options.firstName ?? "First goal"),
         notes: "The first draft is ready.",
         notesEditedAt: timestamp,
         ...(options.active || options.requests ? { status: "active" as const } : {}),
@@ -278,7 +283,7 @@ const setup = Effect.fnUntraced(function* (
       }),
     ),
   };
-  if (options.requests)
+  if (options.requests || options.helping)
     initial.memberships.push({
       ...initial.memberships[1]!,
       id: GroupMembershipId.make(randomUUID()),
@@ -339,13 +344,17 @@ const setup = Effect.fnUntraced(function* (
     let parent = firstId;
     for (let level = 1; level <= 5; level++)
       parent = subgoal(
-        level === 5 ? "Deepest open subgoal with a long name that must truncate" : `Level ${level}`,
+        level === 5 ? "Deepest open subgoal with a long name" : `Level ${level}`,
         parent,
         0,
         level === 5 ? null : "done",
       );
   }
   if (options.bare) initial.groups = initial.groups.filter((record) => record.kind !== "goal");
+  if (options.empty) {
+    initial.groups = [];
+    initial.memberships = [];
+  }
   if (options.tickets) {
     const ticket = (key: string): GroupTrackerLink => ({
       id: GroupTrackerLinkId.make(randomUUID()),
@@ -852,7 +861,7 @@ it.effect("offers Cite in chat only once a thread is open", () =>
 
 it.effect("opens initiatives beside the mounted timeline and keeps the thread on screen", () =>
   Effect.gen(function* () {
-    using fixture = yield* setup({ secondLead: true, active: true });
+    using fixture = yield* setup({ wider: true, active: true });
     yield* Effect.promise(async () => {
       const threadUrl = `/${ENVIRONMENT_ID}/${fixture.lead.id}`;
       await using app = await openApp(threadUrl);
@@ -863,17 +872,100 @@ it.effect("opens initiatives beside the mounted timeline and keeps the thread on
       await goals.getByRole("button", { name: "Improve navigation", exact: true }).click();
 
       const tool = page.getByRole("region", { name: "Initiative", exact: true });
-      const picker = tool.getByRole("combobox", { name: "Choose initiative" });
-      await expect.element(picker).toHaveTextContent("Improve navigation");
+      await expect.element(tool.getByRole("heading", { name: "Improve navigation" })).toBeVisible();
       expect(document.querySelector("[data-timeline-root]")).toBe(timeline);
       expect(app.appRouter.state.location.pathname).toBe(threadUrl);
 
-      await picker.click();
-      await page.getByRole("option", { name: "Related work", exact: true }).click();
-      await expect.element(tool.getByText("Third goal", { exact: true })).toBeVisible();
+      await tool.getByRole("button", { name: "Back to all initiatives (2)" }).click();
+      const linked = tool.getByRole("button", { name: "This thread (1)" });
+      await linked.click();
+      await expect.element(linked).toHaveAttribute("aria-pressed", "true");
+      await expect
+        .element(tool.getByRole("button", { name: /Improve navigation.*Lead/ }))
+        .toBeVisible();
+      await expect
+        .element(tool.getByRole("button", { name: /Related work/ }))
+        .not.toBeInTheDocument();
+      await tool.getByRole("button", { name: "All initiatives (2)", exact: true }).click();
+      const search = tool.getByRole("searchbox", { name: "Search initiatives" });
+      await search.fill("related");
+      await expect
+        .element(tool.getByRole("button", { name: /Improve navigation/ }))
+        .not.toBeInTheDocument();
+      await tool.getByRole("button", { name: /Related work/ }).click();
+      await expect.element(tool.getByRole("heading", { name: "Related work" })).toBeVisible();
+      await expect
+        .element(tool.getByRole("button", { name: "Back to all initiatives (2)" }))
+        .toHaveFocus();
+      await act(() => useToolSidebarStore.getState().dispatch({ type: "maximize" }));
+      await expect
+        .element(
+          tool
+            .getByRole("list", { name: "Initiatives" })
+            .getByRole("button", { name: /Related work/ }),
+        )
+        .toHaveAttribute("aria-current", "true");
+      await expect.element(tool.getByRole("heading", { name: "Related work" })).toBeVisible();
       expect(tool.getByRole("link", { name: "Open as page" }).query()).toBeNull();
       expect(document.querySelector("[data-timeline-root]")).toBe(timeline);
       expect(app.appRouter.state.location.pathname).toBe(threadUrl);
+    });
+  }),
+);
+
+it.effect("opens the initiative catalogue with an empty projection", () =>
+  Effect.gen(function* () {
+    using fixture = yield* setup({ empty: true });
+    yield* Effect.promise(async () => {
+      await using _app = await openApp(`/${ENVIRONMENT_ID}/${fixture.lead.id}`);
+      await act(() =>
+        useToolSidebarStore.getState().dispatch({
+          type: "show",
+          view: "work-map",
+          section: "work-map:initiative",
+        }),
+      );
+      const tool = page.getByRole("region", { name: "Initiative", exact: true });
+      await expect.element(tool.getByRole("button", { name: "All initiatives (0)" })).toBeVisible();
+      await expect.element(tool.getByText("No initiatives yet.")).toBeVisible();
+    });
+  }),
+);
+
+it.effect("wraps the full goal title in the lead and helping quick looks", () =>
+  Effect.gen(function* () {
+    const title = `Verify every release target before enabling ${"LongIdentifier".repeat(9)}`;
+    using fixture = yield* setup({ firstName: title, helping: true, requests: true });
+    yield* Effect.promise(async () => {
+      await using app = await openApp(`/${ENVIRONMENT_ID}/${fixture.lead.id}`);
+      await page.viewport(420, 800);
+      await goalsButton().click();
+      const strip = page.getByRole("region", { name: "Initiative goals" });
+      const expectWrapped = async (locator: ReturnType<typeof strip.getByText>) => {
+        await expect.element(locator).toBeVisible();
+        const range = document.createRange();
+        range.selectNodeContents(locator.element());
+        const lines = Array.from(range.getClientRects());
+        const bounds = strip.element().getBoundingClientRect();
+        expect(lines.length).toBeGreaterThan(2);
+        expect(lines.every(({ left, right }) => left >= bounds.left && right <= bounds.right)).toBe(
+          true,
+        );
+      };
+      await expectWrapped(strip.getByText(title, { exact: true }));
+      await act(() =>
+        app.appRouter.navigate({
+          to: "/$environmentId/$threadId",
+          params: { environmentId: ENVIRONMENT_ID, threadId: fixture.helper.id },
+        }),
+      );
+      await goalsButton().click();
+      const link = strip.getByRole("link", { name: title, exact: true });
+      await expectWrapped(link);
+      await link.click();
+      await expect
+        .element(goalLine("Verify every release target"))
+        .toHaveAttribute("aria-expanded", "true");
     });
   }),
 );
@@ -909,6 +1001,12 @@ it.effect(
         const heading = page.getByRole("heading", { name: "Improve navigation", level: 2 });
         await expect.element(heading, { timeout: 3500 }).toBeVisible();
         expect(heading.element().closest("[data-side-area]")).not.toBeNull();
+        await act(() => openInitiative(ENVIRONMENT_ID, fixture.initiativeId, true));
+        const addDialog = page.getByRole("dialog", { name: "Add goal", exact: true });
+        await expect.element(addDialog).toBeVisible();
+        await userEvent.keyboard("{Escape}");
+        await expect.element(addDialog).not.toBeInTheDocument();
+        await expect.element(heading).toBeVisible();
         const addGoal = page.getByRole("button", { name: "Add goal" });
         await expect.element(addGoal).toBeVisible();
         expect(getComputedStyle(addGoal.element()).backgroundColor).not.toBe("rgba(0, 0, 0, 0)");

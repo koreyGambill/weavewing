@@ -83,7 +83,7 @@ export function ThreadGoalsArea({
         icon={<FlagIcon />}
         onOpenInPanel={() => openInitiative(environmentId, initiative.id)}
       >
-        <p className="px-2 pb-1 text-xs text-muted-foreground">
+        <p className="wrap-anywhere px-2 pb-1 text-xs text-muted-foreground">
           Helping:{" "}
           <Link
             className="hover:underline"

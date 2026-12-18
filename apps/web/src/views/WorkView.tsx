@@ -209,7 +209,14 @@ export function WorkView({
         {tab === "work-map:initiative" ? (
           <Suspense fallback={<TabLoading />}>
             {host === "panel" ? (
-              <InitiativeTool thread={thread} section={panelSection} />
+              <InitiativeTool
+                thread={thread}
+                section={panelSection}
+                onBrowse={() => {
+                  if (panelSection)
+                    useToolSidebarStore.getState().consumeRevealSection(panelSection);
+                }}
+              />
             ) : (
               <InitiativeTool
                 thread={thread}

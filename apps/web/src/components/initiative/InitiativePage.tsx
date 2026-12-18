@@ -8,27 +8,26 @@ import {
   type ScopedThreadRef,
 } from "@weave/contracts";
 import * as Schema from "effect/Schema";
+import { safeDecodeURIComponent } from "@weave/shared/markdownLinks";
 import type { EnvironmentThreadShell } from "@weave/client-runtime/state/models";
 import { openInitiative } from "./openInitiative";
 import { AsyncResult, Atom } from "effect/reactivity";
 import {
+  ChevronLeftIcon,
   ChevronRightIcon,
   FlagIcon,
   MessageCircleQuestionIcon,
   MoreHorizontalIcon,
   PlusIcon,
 } from "lucide-react";
-import { useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { useNewThreadHandler } from "../../hooks/useHandleNewThread";
 import { cn } from "../../lib/utils";
-import {
-  connectedGroupReadStatesAtom,
-  groupReadStateAtom,
-  groupProjectionsAtom,
-} from "../../state/groups";
+import { environmentsAtom } from "../../state/environments";
+import { connectedGroupReadStatesAtom, groupReadStateAtom } from "../../state/groups";
 import { useProjects, useThreadShells } from "../../state/entities";
 import { ThreadOpenLink } from "../ThreadOpenLink";
-import { SideToolStrip } from "../SideToolFrame";
+import { SideToolEmpty, SideToolStrip } from "../SideToolFrame";
 import { RelativeTime } from "../RelativeTime";
 import { resolveThreadStatusPill } from "../Sidebar.logic";
 import { Badge } from "../ui/badge";
@@ -45,6 +44,7 @@ import { Input } from "../ui/input";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Textarea } from "../ui/textarea";
+import { Toggle } from "../ui/toggle";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { GoalHistory } from "./GoalHistory";
 import { GoalEditor } from "./GoalRows";
@@ -58,6 +58,7 @@ import {
   canLeadInitiative,
   goalLinkedThreads,
   initiativeGoals,
+  initiativeGoalTree,
   initiativeRequests,
   sameThread,
 } from "@weave/client-runtime/goals";
@@ -86,154 +87,270 @@ const noConnections = Atom.make<never[]>([]);
 const isGroupId = Schema.is(GroupId);
 const isEnvironmentId = Schema.is(EnvironmentId);
 
-/**
- * The initiative `section` asks for, else the first one `thread` belongs to. Choosing another one
- * calls `onSelect`, so a tile keeps the choice to itself; without it the side panel shows it.
- */
+/** Browses readable initiatives or opens the scoped initiative requested by the host. */
 export function InitiativeTool({
   thread,
   section,
   onSelect = openInitiative,
+  onBrowse,
 }: {
   thread: ScopedThreadRef | null;
   section: string | null;
   onSelect?: (environmentId: EnvironmentId, groupId: GroupId) => void;
+  onBrowse?: () => void;
 }) {
-  const projections = useAtomValue(groupProjectionsAtom);
   const enabled = useInitiativesEnabled();
-  const [kind, encodedEnvironment, encodedGroup, add] = section?.split(":") ?? [];
-  const choices = [...projections].flatMap(([environmentId, projection]) => {
-    const memberships = new Set(
-      projection.memberships
-        .filter(
-          ({ thread: member, relation }) =>
-            thread && relation === "member" && sameThread(member, thread),
-        )
-        .map(({ groupId }) => groupId),
-    );
-    return projection.groups
-      .filter(
-        (group) =>
-          group.kind === "initiative" &&
-          (memberships.has(group.id) || (thread && sameThread(group.leadThread, thread))),
-      )
-      .map((group) => ({ environmentId, group, value: JSON.stringify([environmentId, group.id]) }));
-  });
-  const requested =
-    kind === "initiative" && encodedGroup
-      ? [...projections].flatMap(([environmentId, projection]) =>
-          !encodedEnvironment || encodeURIComponent(environmentId) === encodedEnvironment
-            ? projection.groups
-                .filter(
-                  (group) =>
-                    group.kind === "initiative" && encodeURIComponent(group.id) === encodedGroup,
-                )
-                .map((group) => ({
-                  environmentId,
-                  group,
-                  value: JSON.stringify([environmentId, group.id]),
-                }))
-            : [],
-        )[0]
-      : undefined;
-  // A requested initiative not yet shown says why: loading, no read access, or not found.
-  if (enabled && !requested && kind === "initiative" && encodedGroup) {
-    const groupId = decodeURIComponent(encodedGroup);
-    const environmentId = decodeURIComponent(encodedEnvironment ?? "");
-    return (
-      <InitiativeDetails
-        groupId={isGroupId(groupId) ? groupId : null}
-        environmentId={isEnvironmentId(environmentId) ? environmentId : undefined}
-      />
-    );
-  }
-  const selected = requested ?? choices[0];
-  if (!enabled || !selected) {
+  const connected = useAtomValue(enabled ? connectedGroupReadStatesAtom : noConnections);
+  const environments = useAtomValue(environmentsAtom);
+  const [onlyThread, setOnlyThread] = useState(false);
+  const [search, setSearch] = useState("");
+  const [browsingSection, setBrowsingSection] = useState<string | null>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
+  const backRef = useRef<HTMLButtonElement>(null);
+  const moveFocus = useRef<"list" | "detail" | null>(null);
+  const detailSection = section === browsingSection ? null : section;
+  const [kind, encodedEnvironment, encodedGroup, add] = detailSection?.split(":") ?? [];
+  const showDetail = kind === "initiative";
+  const groupId = safeDecodeURIComponent(encodedGroup ?? "");
+  const environmentId = safeDecodeURIComponent(encodedEnvironment ?? "");
+
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- Move focus when navigation hides the focused pane.
+  useEffect(() => {
+    if (!showDetail && moveFocus.current === "list") searchRef.current?.focus();
+    if (showDetail && moveFocus.current === "detail") backRef.current?.focus();
+    moveFocus.current = null;
+  }, [showDetail]);
+
+  if (!enabled)
     return (
       <p role="status" className="p-3 text-sm text-muted-foreground">
-        {enabled ? "This thread has no initiatives." : "Initiatives are turned off."}
+        Initiatives are turned off.
       </p>
     );
+
+  const choices = connected.flatMap(({ environmentId, state }) => {
+    if (state.kind !== "readable") return [];
+    const projection = AsyncResult.getOrElse(state.result, () => null);
+    if (!projection) return [];
+    const linked = new Set<GroupId>();
+    const watched = new Set<GroupId>();
+    for (const membership of projection.memberships) {
+      if (thread && sameThread(membership.thread, thread))
+        (membership.relation === "member" ? linked : watched).add(membership.groupId);
+    }
+    const environment =
+      connected.length > 1
+        ? environments.find((candidate) => candidate.environmentId === environmentId)?.label
+        : undefined;
+    return projection.groups.flatMap((group) => {
+      if (group.kind !== "initiative") return [];
+      const goals = initiativeGoalTree(projection.groups, group);
+      const relation =
+        thread && sameThread(group.leadThread, thread)
+          ? "Lead"
+          : linked.has(group.id) || goals.some(({ goal }) => linked.has(goal.id))
+            ? "Linked"
+            : watched.has(group.id) || goals.some(({ goal }) => watched.has(goal.id))
+              ? "Watching"
+              : null;
+      const status = initiativeStatuses.find(({ value }) => value === (group.status ?? "active"));
+      return [
+        {
+          environmentId,
+          group,
+          relation,
+          environment,
+          status: status?.label ?? "Dropped",
+          count: goals.length,
+        },
+      ];
+    });
+  });
+  const linkedChoices = choices.filter(({ relation }) => relation !== null);
+  const query = search.trim().toLowerCase();
+  const visible = (thread && onlyThread ? linkedChoices : choices).filter(
+    ({ group, environment }) =>
+      !query ||
+      group.name.toLowerCase().includes(query) ||
+      environment?.toLowerCase().includes(query),
+  );
+  const selected = showDetail
+    ? choices.find(
+        ({ group, environmentId: candidate }) =>
+          group.id === groupId && (!encodedEnvironment || candidate === environmentId),
+      )
+    : undefined;
+  const allLabel = `All initiatives (${choices.length})`;
+
+  function browse() {
+    setOnlyThread(false);
+    setSearch("");
+    moveFocus.current = "list";
+    if (onBrowse) onBrowse();
+    else setBrowsingSection(section);
   }
-  const items = choices.some(({ value }) => value === selected.value)
-    ? choices
-    : [selected, ...choices];
-  const { environmentId, group } = selected;
+
+  function select(environmentId: EnvironmentId, groupId: GroupId) {
+    if (!showDetail) moveFocus.current = "detail";
+    setBrowsingSection(null);
+    onSelect(environmentId, groupId);
+  }
+
   return (
-    <section aria-label="Initiative" className="flex min-h-0 min-w-0 flex-1 flex-col">
-      <SideToolStrip
-        name="Initiative"
-        search={null}
-        filter={null}
-        actions={null}
-        overflowActions={null}
-        views={
-          <div className="flex w-full min-w-0 flex-wrap items-center gap-2">
-            {items.length > 1 ? (
-              <div className="grid min-w-0 flex-1">
-                <Select<string>
-                  items={items.map(({ value, group }) => ({ value, label: group.name }))}
-                  value={selected.value}
-                  onValueChange={(value) => {
-                    const next = items.find((item) => item.value === value);
-                    if (next) onSelect(next.environmentId, next.group.id);
-                  }}
+    <section aria-label="Initiative" className="@container/initiative flex min-h-0 min-w-0 flex-1">
+      <div
+        className={cn(
+          "min-h-0 min-w-0 flex-1 flex-col",
+          showDetail
+            ? "hidden @min-[680px]/initiative:flex @min-[680px]/initiative:max-w-64 @min-[680px]/initiative:border-e"
+            : "flex",
+        )}
+      >
+        <SideToolStrip
+          name="Initiatives"
+          views={
+            <div
+              role="group"
+              aria-label="Initiative scope"
+              className="flex flex-wrap items-center gap-1"
+            >
+              <Toggle
+                size="compact"
+                variant="ghost"
+                pressed={!thread || !onlyThread}
+                onPressedChange={() => setOnlyThread(false)}
+              >
+                {allLabel}
+              </Toggle>
+              {thread && (
+                <Toggle
+                  size="compact"
+                  variant="ghost"
+                  pressed={onlyThread}
+                  onPressedChange={() => setOnlyThread(true)}
                 >
-                  <SelectTrigger size="xs" variant="ghost" aria-label="Choose initiative">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectPopup>
-                    {items.map(({ value, group }) => (
-                      <SelectItem key={value} value={value}>
-                        {group.name}
-                      </SelectItem>
-                    ))}
-                  </SelectPopup>
-                </Select>
-              </div>
-            ) : (
-              <Tooltip>
-                <TooltipTrigger
-                  render={<h2 className="min-w-0 flex-1 truncate text-sm font-semibold" />}
-                >
-                  {group.name}
-                </TooltipTrigger>
-                <TooltipPopup>{group.name}</TooltipPopup>
-              </Tooltip>
-            )}
+                  This thread ({linkedChoices.length})
+                </Toggle>
+              )}
+            </div>
+          }
+          search={null}
+          filter={null}
+          actions={null}
+          overflowActions={null}
+        />
+        <div className="w-full max-w-xs shrink-0 px-2 py-2">
+          <Input
+            ref={searchRef}
+            type="search"
+            size="compact"
+            aria-label="Search initiatives"
+            placeholder="Search initiatives"
+            maxLength={512}
+            value={search}
+            onChange={(event) => setSearch(event.currentTarget.value)}
+          />
+        </div>
+        {visible.length ? (
+          <ul aria-label="Initiatives" className="min-h-0 flex-1 overflow-y-auto px-2 pb-2">
+            {visible.map(({ group, environmentId, relation, environment, status, count }) => {
+              const current =
+                group.id === selected?.group.id && environmentId === selected.environmentId;
+              return (
+                <li key={JSON.stringify([environmentId, group.id])}>
+                  <button
+                    type="button"
+                    aria-current={current || undefined}
+                    className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-start hover:bg-accent/60 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring aria-[current=true]:bg-accent"
+                    onClick={() => select(environmentId, group.id)}
+                  >
+                    <span className="min-w-0 flex-1">
+                      <span className="block wrap-anywhere text-sm font-medium">{group.name}</span>
+                      <span className="block wrap-anywhere text-xs text-muted-foreground">
+                        {status} · {count} {count === 1 ? "goal" : "goals"}
+                        {relation && <> · {relation}</>}
+                        {environment && <> · {environment}</>}
+                      </span>
+                    </span>
+                    <ChevronRightIcon
+                      aria-hidden
+                      className="size-3.5 shrink-0 text-muted-foreground"
+                    />
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        ) : (
+          <SideToolEmpty>
+            {choices.length === 0
+              ? catalogueEmptyMessage(connected)
+              : query
+                ? "No matching initiatives."
+                : "This thread has no linked initiatives."}
+          </SideToolEmpty>
+        )}
+      </div>
+      {showDetail && (
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+          <div className="shrink-0 px-2 pt-1 @min-[680px]/initiative:hidden">
+            <Button
+              ref={backRef}
+              size="sm"
+              variant="ghost"
+              aria-label={`Back to ${allLabel.toLowerCase()}`}
+              onClick={browse}
+            >
+              <ChevronLeftIcon />
+              {allLabel}
+            </Button>
           </div>
-        }
-      />
-      <InitiativeDetails
-        groupId={group.id}
-        environmentId={environmentId}
-        add={requested !== undefined && add === "true"}
-        onCloseAdd={() => openInitiative(environmentId, group.id)}
-        onSelect={onSelect}
-      />
+          <InitiativeDetails
+            groupId={
+              isGroupId(groupId) && (!encodedEnvironment || isEnvironmentId(environmentId))
+                ? groupId
+                : null
+            }
+            environmentId={isEnvironmentId(environmentId) ? environmentId : undefined}
+            add={add === "true"}
+            onSelect={select}
+          />
+        </div>
+      )}
     </section>
   );
+}
+
+function catalogueEmptyMessage(connected: Atom.Type<typeof connectedGroupReadStatesAtom>) {
+  if (connected.length === 0) return "No connected environments.";
+  if (
+    connected.some(
+      ({ state }) =>
+        state.kind === "loading" || (state.kind === "readable" && state.result._tag === "Initial"),
+    )
+  )
+    return "Loading initiatives…";
+  if (connected.some(({ state }) => state.kind === "readable" && state.result._tag === "Success"))
+    return "No initiatives yet.";
+  if (connected.some(({ state }) => state.kind === "readable"))
+    return "Could not load initiatives.";
+  return "You need read access to view initiatives.";
 }
 
 function InitiativeDetails({
   groupId,
   environmentId,
-  add = false,
-  onCloseAdd,
-  onSelect = openInitiative,
+  add,
+  onSelect,
 }: {
   groupId: GroupId | null;
   environmentId: EnvironmentId | undefined;
-  add?: boolean;
-  onCloseAdd?: () => void;
-  onSelect?: (environmentId: EnvironmentId, groupId: GroupId) => void;
+  add: boolean;
+  onSelect: (environmentId: EnvironmentId, groupId: GroupId) => void;
 }) {
-  const enabled = useInitiativesEnabled();
-  const explicit = useAtomValue(
-    groupReadStateAtom(enabled && groupId ? (environmentId ?? null) : null),
-  );
+  const explicit = useAtomValue(groupReadStateAtom(groupId ? (environmentId ?? null) : null));
   const connected = useAtomValue(
-    enabled && groupId && !environmentId ? connectedGroupReadStatesAtom : noConnections,
+    groupId && !environmentId ? connectedGroupReadStatesAtom : noConnections,
   );
   const candidates = environmentId ? [{ environmentId, state: explicit }] : connected;
   const match = candidates.flatMap(({ environmentId: id, state }) => {
@@ -254,17 +371,15 @@ function InitiativeDetails({
   const failed = candidates.some(
     ({ state }) => state.kind === "readable" && state.result._tag === "Failure",
   );
-  const message = !enabled
-    ? "Initiatives are turned off."
-    : !groupId
-      ? "Initiative not found."
-      : loading
-        ? "Loading initiative…"
-        : !readable
-          ? "You need read access to view this initiative."
-          : failed
-            ? "Could not load the initiative."
-            : "Initiative not found.";
+  const message = !groupId
+    ? "Initiative not found."
+    : loading
+      ? "Loading initiative…"
+      : !readable
+        ? "You need read access to view this initiative."
+        : failed
+          ? "Could not load the initiative."
+          : "Initiative not found.";
 
   return (
     <>
@@ -272,7 +387,7 @@ function InitiativeDetails({
         <InitiativeContent
           key={`${match.environmentId}:${match.initiative.id}`}
           {...match}
-          {...{ add, onCloseAdd, onSelect }}
+          {...{ add, onSelect }}
         />
       ) : (
         <p role="status" className="mx-auto max-w-4xl px-4 py-6 text-sm text-muted-foreground">
@@ -288,14 +403,12 @@ function InitiativeContent({
   initiative,
   projection,
   add,
-  onCloseAdd,
   onSelect,
 }: {
   environmentId: EnvironmentId;
   initiative: Parameters<typeof initiativeGoals>[2];
   projection: Parameters<typeof initiativeGoals>[0];
   add: boolean;
-  onCloseAdd: (() => void) | undefined;
   onSelect: (environmentId: EnvironmentId, groupId: GroupId) => void;
 }) {
   const threads = useThreadShells();
@@ -339,6 +452,7 @@ function InitiativeContent({
 
   return (
     <>
+      <h2 className="shrink-0 wrap-anywhere px-3 pt-2 text-sm font-semibold">{initiative.name}</h2>
       <header className="flex shrink-0 flex-wrap items-center gap-1.5 border-b px-3 py-2">
         {(!canEdit || status === "done") && (
           <Badge variant="outline" size="sm">
@@ -645,7 +759,7 @@ function InitiativeContent({
           initiative={initiative}
           onClose={() => {
             setAdding(false);
-            if (add) onCloseAdd?.();
+            if (add) onSelect(environmentId, initiative.id);
           }}
         />
       )}

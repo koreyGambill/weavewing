@@ -681,22 +681,22 @@ export function GoalRow({
             line.onToggle();
           }}
           className={cn(
-            "flex h-8 w-full cursor-pointer items-center gap-2.5 rounded-lg ps-2.5 pe-1 hover:bg-accent/60",
+            "flex min-h-8 w-full cursor-pointer items-start gap-2.5 rounded-lg ps-2.5 pe-1 hover:bg-accent/60",
             context && "opacity-60",
           )}
         >
           <Tooltip>
             <TooltipTrigger
-              render={<span className="flex size-3 shrink-0 items-center justify-center" />}
+              render={<span className="mt-2.5 flex size-3 shrink-0 items-center justify-center" />}
             >
               <GoalMarker row={row} />
             </TooltipTrigger>
             <TooltipPopup>{`Goal: ${goalStatusSentence(row)} · ${goalRuntimeSentence(row.runtime)}`}</TooltipPopup>
           </Tooltip>
-          <span className="flex min-w-0 flex-1 items-baseline gap-2">
+          <span className="flex min-h-8 min-w-0 flex-1 flex-wrap content-center items-baseline gap-x-2 gap-y-0.5 py-1">
             <span
               className={cn(
-                "min-w-0 max-w-[55%] shrink-0 truncate font-medium select-text",
+                "max-w-full shrink-0 wrap-anywhere font-medium select-text",
                 closed ? "text-muted-foreground" : "text-foreground/85",
               )}
             >
@@ -724,51 +724,54 @@ export function GoalRow({
                   </TooltipPopup>
                 </Tooltip>
               )}
+              <SubgoalProgress subgoals={row.subgoals} />
+              {statusLabel &&
+                !UNBADGED_STATUSES.has(recordedStatus) &&
+                current.kind !== recordedStatus && (
+                  <Tooltip>
+                    <TooltipTrigger render={<span className="inline-flex shrink-0" />}>
+                      <GoalStatusBadge status={recordedStatus}>{statusLabel}</GoalStatusBadge>
+                    </TooltipTrigger>
+                    <TooltipPopup className="max-w-80 break-words">
+                      {halted ? `${halted.label}: ${halted.reason}` : `Recorded ${statusLabel}`}
+                    </TooltipPopup>
+                  </Tooltip>
+                )}
+              {stale && (
+                <Tooltip>
+                  <TooltipTrigger
+                    render={<span className="inline-flex shrink-0 text-warning-foreground" />}
+                  >
+                    <ClockIcon aria-label="Stale goal" className="size-3" />
+                  </TooltipTrigger>
+                  <TooltipPopup>{`Lead note last checked ${new Date(goalCheckedAt(goal)).toLocaleString()}, not confirmed for 24 hours while the initiative had activity.`}</TooltipPopup>
+                </Tooltip>
+              )}
+              {current.at && (
+                <Tooltip>
+                  <TooltipTrigger
+                    render={
+                      <span className="ms-auto text-2xs tabular-nums text-muted-foreground" />
+                    }
+                  >
+                    {current.live ? (
+                      <LiveElapsed
+                        environmentId={current.environmentId ?? environmentId}
+                        at={current.at}
+                      />
+                    ) : (
+                      <RelativeTime timestamp={current.at} />
+                    )}
+                  </TooltipTrigger>
+                  <TooltipPopup>{`${current.live ? "Started" : "At"} ${new Date(current.at).toLocaleString()}`}</TooltipPopup>
+                </Tooltip>
+              )}
             </span>
-          </span>
-          <SubgoalProgress subgoals={row.subgoals} />
-          {statusLabel &&
-            !UNBADGED_STATUSES.has(recordedStatus) &&
-            current.kind !== recordedStatus && (
-              <Tooltip>
-                <TooltipTrigger render={<span className="inline-flex shrink-0" />}>
-                  <GoalStatusBadge status={recordedStatus}>{statusLabel}</GoalStatusBadge>
-                </TooltipTrigger>
-                <TooltipPopup className="max-w-80 break-words">
-                  {halted ? `${halted.label}: ${halted.reason}` : `Recorded ${statusLabel}`}
-                </TooltipPopup>
-              </Tooltip>
-            )}
-          {stale && (
-            <Tooltip>
-              <TooltipTrigger
-                render={<span className="inline-flex shrink-0 text-warning-foreground" />}
-              >
-                <ClockIcon aria-label="Stale goal" className="size-3" />
-              </TooltipTrigger>
-              <TooltipPopup>{`Lead note last checked ${new Date(goalCheckedAt(goal)).toLocaleString()}, not confirmed for 24 hours while the initiative had activity.`}</TooltipPopup>
-            </Tooltip>
-          )}
-          <span className="flex min-w-12 shrink-0 justify-end text-2xs tabular-nums text-muted-foreground">
-            {current.at && (
-              <Tooltip>
-                <TooltipTrigger render={<span />}>
-                  {current.live ? (
-                    <LiveElapsed
-                      environmentId={current.environmentId ?? environmentId}
-                      at={current.at}
-                    />
-                  ) : (
-                    <RelativeTime timestamp={current.at} />
-                  )}
-                </TooltipTrigger>
-                <TooltipPopup>{`${current.live ? "Started" : "At"} ${new Date(current.at).toLocaleString()}`}</TooltipPopup>
-              </Tooltip>
-            )}
           </span>
           <Button
             size="icon-xs"
             variant="ghost-muted"
+            className="mt-0.5 sm:mt-1"
             aria-expanded={line.expanded}
             aria-label={`${goal.name}, ${context ? "finished, shown for its open subgoals" : `${goalStatusSentence(row)}, ${goalRuntimeSentence(row.runtime)}`}${halted ? `, ${halted.status}: ${halted.reason}` : ""}`}
             onClick={line.onToggle}

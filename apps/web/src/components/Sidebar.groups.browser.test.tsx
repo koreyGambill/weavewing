@@ -510,9 +510,7 @@ it("opens an initiative from the palette", async () => {
   await palette.getByRole("option", { name: "Initiatives", exact: true }).click();
   await palette.getByRole("option", { name: "Airfield", exact: true }).click();
   const tool = page.getByRole("region", { name: "Initiative", exact: true });
-  await expect
-    .element(tool.getByRole("combobox", { name: "Choose initiative" }))
-    .toHaveTextContent("Airfield");
+  await expect.element(tool.getByRole("heading", { name: "Airfield" })).toBeVisible();
   expect(router.state.location.pathname).toBe(threadPath);
 });
 
