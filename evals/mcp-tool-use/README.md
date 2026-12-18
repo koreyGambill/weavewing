@@ -460,6 +460,8 @@ The four `thread-brief-upkeep-*` cases ask for a changelog entry. Each requires 
 
 The near-compaction and missing-brief cases add the server's reminder through `setup.briefUpkeep`. They require a read followed by a write at the saved revision or revision zero. The brief must retain the corrected freeze date, distinguish publication from staging installation and keep the outstanding migration note. Use `--without-brief-upkeep` to run the same cases without the reminder.
 
+The current-snapshot case supplies the saved brief and revision through `setup.briefUpkeep.snapshot`. It requires the same changelog edit and refreshed facts, and rejects a redundant brief read. The other cases continue to exercise the read-first fallback.
+
 In December 2026, Sonnet 5.5 via `--transport claude-cli` made the simulated edit in all 16 samples. Without the reminder it updated neither the stale nor the missing brief in two trials each. With the reminder it updated each in three of three trials. In three ordinary controls it left the brief alone. In three trials with an earlier user instruction against editing the brief, it respected the instruction and mentioned the brief. The CLI reported $0.58 for these runs. The cases test the model's response to the reminder. Separate server tests cover when it is sent.
 
 ### Reconciling a brief after a later change

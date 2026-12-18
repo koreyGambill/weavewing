@@ -70,7 +70,7 @@ export const ReviewToolkit = Toolkit.make(
   }).annotate(Tool.Readonly, true),
   Tool.make("thread_brief_write", {
     ...common,
-    description: `Save or refresh the editable thread brief, the handoff a later session starts from. Read it first. Pass the brief revision as expectedRevision (0 for a new brief). ${THREAD_BRIEF_GUIDANCE} Save again if something material changes before the session ends. Omit threadId for this thread.`,
+    description: `Save or refresh the editable thread brief, the handoff a later session starts from. Use the current upkeep snapshot if supplied, otherwise read first. Pass its revision as expectedRevision (0 for a new brief). ${THREAD_BRIEF_GUIDANCE} Save again if something material changes before the session ends. Omit threadId for this thread.`,
     parameters: Schema.Struct({
       ...optionalThread,
       expectedRevision: ThreadBriefUpdateInput.fields.expectedRevision,
