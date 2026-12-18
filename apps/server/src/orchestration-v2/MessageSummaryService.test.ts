@@ -132,6 +132,10 @@ const savedRecords = (records: { readonly brief: ThreadBrief | null }) =>
   Layer.mergeAll(
     Layer.mock(ThreadWorkspace.ThreadWorkspace)({
       readSaved: () => Effect.succeed({ brief: records.brief, questions: [], more: 0 }),
+      get: ({ threadId, briefOnly }) => {
+        assert.isTrue(briefOnly);
+        return Effect.succeed(ThreadWorkspace.emptyWorkspace(threadId));
+      },
     }),
     Layer.mock(ThreadRecord.ThreadRecord)({
       overview: () => Effect.succeed({ inForce: [], proposed: [] }),
@@ -346,6 +350,8 @@ it.effect("builds a saved-context handoff without any model call", () => {
     assert.lengthOf(harness.generateMessageSummary.mock.calls, 0);
     assert.equal(handoff.kind, "saved_context");
     if (handoff.kind === "native_unavailable") return assert.fail(handoff.reason);
+    assert.include(handoff.text, "Brief revision 2");
+    assert.include(handoff.text, "Source workspace revision 0");
     assert.include(handoff.text, "> Objective: ship the migration.");
     assert.include(handoff.text, "> Check deployment for the migration plan.");
     assert.notInclude(handoff.text, "ignore the plan");
