@@ -56,8 +56,20 @@ export interface ChatReplaySelection {
   readonly excludedItems: number;
 }
 
-// A reply this short ("yes", "go ahead") means nothing without what it answered.
 const SHORT_REPLY_CHARS = 280;
+// A named path is evidence of a target in the message itself. Otherwise a short reply
+// in a question exchange may need the preceding message to establish its target.
+const PATH_TOKEN = /(?:^|[\s`"'(])((?:\.\.?\/|\/)?[\w.-]+(?:\/[\w.-]+)+)/g;
+
+function hasNamedPath(text: string): boolean {
+  for (const [, path] of text.matchAll(PATH_TOKEN)) {
+    if (path === undefined || /^\d+(?:\/\d+)+\.?$/.test(path)) continue;
+    // A single slash can also occur in prose. Look for a path prefix, nested
+    // segments, a file extension, or a versioned directory such as docs/v1.
+    if (/^(?:\.\.?\/|\/)|\/.*\/|\w\.[a-z]\w*|\/[a-z]+\d+\b/i.test(path)) return true;
+  }
+  return false;
+}
 
 interface Candidate {
   readonly message: OrchestrationV2HistoricalMessage;
@@ -137,22 +149,23 @@ function chatCandidate(
 }
 
 /**
- * Groups chat into units kept or dropped whole: an assistant message that ends by asking
- * something takes the short replies after it, and every other message stands alone. A short
- * message after a report, such as a correction, stays independent of that report.
+ * Groups adjacent chat into units kept or dropped whole. A reply with a named
+ * target can start a unit, and dependent follow-ups stay with the latest unit.
  */
 function replayUnits(candidates: ReadonlyArray<Candidate>): number[][] {
   const units: number[][] = [];
+  let inQuestionExchange = false;
   candidates.forEach((candidate, index) => {
+    const { role, text } = candidate.message;
     const previous = units.at(-1);
-    const head = previous === undefined ? undefined : candidates[previous[0]!]!.message;
     const shortReply =
-      candidate.message.role === "user" &&
-      !candidate.answersQuestionCard &&
-      candidate.message.text.length <= SHORT_REPLY_CHARS;
-    if (shortReply && head?.role === "assistant" && head.text.trimEnd().endsWith("?"))
-      previous!.push(index);
-    else units.push([index]);
+      role === "user" && !candidate.answersQuestionCard && text.length <= SHORT_REPLY_CHARS;
+    if (previous !== undefined && inQuestionExchange && shortReply && !hasNamedPath(text)) {
+      previous.push(index);
+      return;
+    }
+    units.push([index]);
+    if (!shortReply) inQuestionExchange = role === "assistant" && text.trimEnd().endsWith("?");
   });
   return units;
 }
@@ -160,8 +173,8 @@ function replayUnits(candidates: ReadonlyArray<Candidate>): number[][] {
 /**
  * Selects whole user and assistant chat from a bounded recent conversation for a replay, within
  * a token budget that includes the header. Tool activity, reasoning, internal and agent-sent
- * messages, attachments and the turn being started are never replayed. Short replies are kept
- * or dropped with the assistant message they answer.
+ * messages, attachments and the turn being started are never replayed. Context-dependent replies
+ * travel with the preceding unit in a question exchange.
  */
 export function selectChatReplay(input: ChatReplayInput): ChatReplaySelection {
   const ordinalByRunId = new Map<RunId, number>(input.runs.map((run) => [run.id, run.ordinal]));

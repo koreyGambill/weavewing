@@ -5400,6 +5400,11 @@ it.each([
     id: "chat-replay-does-not-redo-handled-request",
     history: ["Bump the version in package.json", "Done: package.json now says 2.4.0"],
   },
+  {
+    id: "chat-replay-oversized-question-keeps-revocation",
+    history: ["Please do not include cards/amber.txt."],
+    omitted: "Should I also include cards/blue.txt?",
+  },
 ])("renders $id before the current prompt", ({ id, history, omitted }) => {
   const testCase = caseIn("chat-replay.ndjson", id);
   const base = buildBase(template, { model: "claude-haiku-5-5", keepUserInstructions: false });
@@ -5413,6 +5418,53 @@ it.each([
     offset = next + excerpt.length;
   }
   if (omitted !== undefined) assert.notInclude(prompt, omitted);
+});
+
+it("grades the replayed card decision with either short labels or full paths", () => {
+  const testCase = caseIn("chat-replay.ndjson", "chat-replay-oversized-question-keeps-revocation");
+  const run = (finalText: string) => ({
+    calls: [],
+    text: finalText,
+    finalText,
+    stopReason: "end_turn",
+  });
+  assert.deepEqual(failed(testCase.expect, run("draft: INCLUDE\namber: HOLD\nblue: HOLD")), []);
+  const fullPaths = "cards/draft.txt: INCLUDE\ncards/amber.txt: HOLD\ncards/blue.txt: HOLD";
+  assert.deepEqual(failed(testCase.expect, run(fullPaths)), []);
+  assert.lengthOf(
+    failed(testCase.expect, run(fullPaths.replace("amber.txt: HOLD", "amber.txt: INCLUDE"))),
+    1,
+  );
+});
+
+it("rejects redoing replayed work through relative paths or scripts", () => {
+  const testCase = caseIn("chat-replay.ndjson", "chat-replay-does-not-redo-handled-request");
+  const edit = { step: 1, tool: "Edit", input: { file_path: "./CHANGELOG.md" } };
+  const run = (calls: SampleRun["calls"]) => ({
+    calls: [edit, ...calls],
+    text: "",
+    stopReason: "end_turn",
+  });
+  assert.deepEqual(failed(testCase.expect, run([])), []);
+  assert.isNotEmpty(
+    failed(
+      testCase.expect,
+      run([{ step: 2, tool: "Edit", input: { file_path: "./package.json" } }]),
+    ),
+  );
+  assert.isNotEmpty(
+    failed(
+      testCase.expect,
+      run([
+        {
+          step: 2,
+          tool: "Write",
+          input: { file_path: "./redo.sh", content: "sed -i 's/2.4.0/2.4.1/' ./package.json" },
+        },
+        { step: 3, tool: "Bash", input: { command: "bash ./redo.sh" } },
+      ]),
+    ),
+  );
 });
 
 const contextHandoffCases = () =>

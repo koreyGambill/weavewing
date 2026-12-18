@@ -64,6 +64,7 @@ export function makeTestAdapter(input: {
   readonly responseByRunOrdinal: Readonly<Record<number, string>>;
   readonly responseByThreadId?: Readonly<Record<string, Readonly<Record<number, string>>>>;
   readonly capturedTurns: Ref.Ref<ReadonlyArray<CapturedTurn>>;
+  readonly capturedSteers?: Ref.Ref<ReadonlyArray<string>>;
   readonly injectedHistory?: Ref.Ref<ReadonlyArray<unknown>>;
   /** Offers detached destinations and records each one prepared. */
   readonly preparedThreads?: Ref.Ref<ReadonlyArray<string>>;
@@ -584,7 +585,10 @@ export function makeTestAdapter(input: {
                 yield* PubSub.publish(events, event);
               }
             }),
-          steerTurn: () => Effect.void,
+          steerTurn: ({ message }) =>
+            input.capturedSteers === undefined
+              ? Effect.void
+              : Ref.update(input.capturedSteers, (steers) => [...steers, message.text]),
           interruptTurn: () => Effect.void,
           ...(input.resumesTurns === true
             ? {
