@@ -282,6 +282,8 @@ const make = Effect.gen(function* () {
             if (failure !== undefined) return yield* failure;
           }
 
+          const decisionFailure = decision.validateDecisionChanges();
+          if (decisionFailure !== undefined) return yield* decisionFailure;
           const after = decision.snapshot();
           const untitled = finishedEvents(before, after, environmentId, new Map());
           const leadIds = [

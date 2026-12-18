@@ -1,0 +1,326 @@
+import {
+  GoalDecisionId,
+  MAX_GOAL_DECISIONS,
+  type EnvironmentId,
+  type GoalDecision,
+  type GoalDecisionInput,
+  type Group,
+  type ScopedThreadRef,
+} from "@weave/contracts";
+import type { EnvironmentThreadShell } from "@weave/client-runtime/state/models";
+import { useState } from "react";
+import { randomUUID } from "../../lib/utils";
+import { Button } from "../ui/button";
+import { Input } from "../ui/input";
+import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
+import { Textarea } from "../ui/textarea";
+import { useSideToolPreferences } from "../SideToolFrame";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { ThreadLink } from "./GoalAssignments";
+import { recordGoalDecision } from "./GoalDecisions.logic";
+import { useGoalMutation } from "./state";
+
+const kinds = { product: "Product", design: "Design", engineering: "Engineering" };
+const attribution = { user: "User", agent: "Agent" };
+const fields = [
+  ["rationale", "Reason"],
+  ["alternative", "Rejected alternative (optional)"],
+  ["reconsiderWhen", "Revisit when (optional)"],
+] as const;
+
+type ThreadNames = readonly Pick<EnvironmentThreadShell, "environmentId" | "id" | "title">[];
+
+function DecisionThread({ thread, threads }: { thread: ScopedThreadRef; threads: ThreadNames }) {
+  const title = threads.find(
+    (candidate) =>
+      candidate.environmentId === thread.environmentId && candidate.id === thread.threadId,
+  )?.title;
+  return title === undefined ? "Thread unavailable" : <ThreadLink thread={thread} title={title} />;
+}
+
+export function GoalDecisionRecord({
+  record,
+  threads,
+}: {
+  record: GoalDecision;
+  threads: ThreadNames;
+}) {
+  const utc = useSideToolPreferences((state) => state.utc);
+  const date = new Date(record.recordedAt);
+  return (
+    <div className="min-w-0 space-y-1 wrap-anywhere text-xs text-foreground">
+      <p className="text-muted-foreground">
+        {kinds[record.kind]} · Version {record.version}
+        {record.withdrawn && " · Withdrawn"} ·{" "}
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <time dateTime={record.recordedAt}>
+                {date.toLocaleString(
+                  undefined,
+                  utc ? { timeZone: "UTC", timeZoneName: "short" } : undefined,
+                )}
+              </time>
+            }
+          />
+          <TooltipPopup>{date.toISOString()}</TooltipPopup>
+        </Tooltip>
+      </p>
+      <p className="font-medium whitespace-pre-wrap">{record.choice}</p>
+      <dl className="space-y-1">
+        {fields.map(
+          ([key, label]) =>
+            record[key] && (
+              <div key={key}>
+                <dt className="font-medium">{label.replace(" (optional)", "")}</dt>
+                <dd className="whitespace-pre-wrap">{record[key]}</dd>
+              </div>
+            ),
+        )}
+        <div className="text-muted-foreground">
+          <dt className="inline">Decided by · </dt>
+          <dd className="inline">
+            {attribution[record.decidedBy]}
+            {record.decidedBy === "user" && record.recordedBy.kind === "thread"
+              ? " (reported by agent)"
+              : null}
+          </dd>
+        </div>
+        <div className="text-muted-foreground">
+          <dt className="inline">Recorded by · </dt>
+          <dd className="inline">
+            {record.recordedBy.kind === "user" ? (
+              "A user"
+            ) : (
+              <DecisionThread thread={record.recordedBy} threads={threads} />
+            )}
+          </dd>
+        </div>
+        {record.source && (
+          <div className="text-muted-foreground">
+            <dt className="inline">Source · </dt>
+            <dd className="inline">
+              <DecisionThread thread={record.source} threads={threads} />
+              {record.source.questionRef && ` · ${record.source.questionRef}`}
+              {record.source.messageId && ` · Message ${record.source.messageId}`}
+            </dd>
+          </div>
+        )}
+      </dl>
+    </div>
+  );
+}
+
+export function GoalDecisions({
+  goal,
+  environmentId,
+  threads,
+}: {
+  goal: Group;
+  environmentId: EnvironmentId;
+  threads: ThreadNames;
+}) {
+  const mutation = useGoalMutation(environmentId);
+  const [draft, setDraft] = useState<{
+    id: GoalDecisionId;
+    version: number;
+    decision: GoalDecisionInput;
+  } | null>(null);
+  const records = goal.decisions ?? [];
+  const activeCount = records.filter((record) => !record.withdrawn).length;
+  const latest = records.find((record) => record.id === draft?.id);
+  const latestVersion = latest?.version ?? 0;
+  const stale = draft !== null && latestVersion !== draft.version;
+  const canAdd = mutation.allowed && records.length < MAX_GOAL_DECISIONS;
+
+  function edit(record?: GoalDecision) {
+    mutation.clearError();
+    setDraft({
+      id: record?.id ?? GoalDecisionId.make(randomUUID()),
+      version: record?.version ?? 0,
+      decision: record ?? { kind: "product", choice: "", rationale: "", decidedBy: "user" },
+    });
+  }
+
+  function update(patch: Partial<GoalDecisionInput>) {
+    setDraft(
+      (previous) => previous && { ...previous, decision: { ...previous.decision, ...patch } },
+    );
+  }
+
+  if (records.length === 0 && !canAdd && !draft) return null;
+
+  return (
+    <details className="text-xs">
+      <summary className="w-fit cursor-pointer text-muted-foreground">
+        Decisions{activeCount > 0 && ` (${activeCount})`}
+      </summary>
+      <div className="space-y-2 py-2">
+        <ul className="divide-y divide-border empty:hidden">
+          {records.map((record) => (
+            <li key={record.id} className="space-y-1 py-2 wrap-anywhere">
+              <GoalDecisionRecord record={record} threads={threads} />
+              {mutation.allowed && !draft && (
+                <div className="flex gap-1">
+                  <Button
+                    size="xs"
+                    variant="ghost"
+                    disabled={mutation.pending}
+                    onClick={() => edit(record)}
+                  >
+                    {record.withdrawn ? "Restore" : "Edit"}
+                  </Button>
+                  {!record.withdrawn && (
+                    <Button
+                      size="xs"
+                      variant="ghost"
+                      disabled={mutation.pending}
+                      onClick={() =>
+                        void mutation.change({
+                          type: "group.withdraw-decision",
+                          groupId: goal.id,
+                          decisionId: record.id,
+                          expectedVersion: record.version,
+                        })
+                      }
+                    >
+                      Withdraw
+                    </Button>
+                  )}
+                </div>
+              )}
+            </li>
+          ))}
+        </ul>
+        {canAdd && !draft && (
+          <Button size="xs" variant="ghost" disabled={mutation.pending} onClick={() => edit()}>
+            Add decision
+          </Button>
+        )}
+        {draft && (
+          <form
+            onSubmit={async (event) => {
+              event.preventDefault();
+              const command = recordGoalDecision(goal.id, draft, latestVersion, draft.decision);
+              if (command && (await mutation.change(command))) setDraft(null);
+            }}
+          >
+            <fieldset className="space-y-2" disabled={mutation.pending}>
+              <div className="flex flex-wrap gap-2">
+                <Select
+                  items={kinds}
+                  value={draft.decision.kind}
+                  onValueChange={(kind) => kind && update({ kind })}
+                >
+                  <SelectTrigger aria-label="Category">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectPopup>
+                    {Object.entries(kinds).map(([value, label]) => (
+                      <SelectItem key={value} value={value}>
+                        {label}
+                      </SelectItem>
+                    ))}
+                  </SelectPopup>
+                </Select>
+                <Select
+                  items={attribution}
+                  value={draft.decision.decidedBy}
+                  onValueChange={(decidedBy) => decidedBy && update({ decidedBy })}
+                >
+                  <SelectTrigger aria-label="Attribution">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectPopup>
+                    {Object.entries(attribution).map(([value, label]) => (
+                      <SelectItem key={value} value={value}>
+                        {label}
+                      </SelectItem>
+                    ))}
+                  </SelectPopup>
+                </Select>
+              </div>
+              <label className="block">
+                Choice
+                <Input
+                  required
+                  maxLength={512}
+                  value={draft.decision.choice}
+                  onChange={(event) => update({ choice: event.target.value })}
+                />
+              </label>
+              {fields.map(([key, label]) => (
+                <label key={key} className="block">
+                  {label}
+                  <Textarea
+                    required={key === "rationale"}
+                    maxLength={1000}
+                    rows={2}
+                    value={draft.decision[key] ?? ""}
+                    onChange={(event) => update({ [key]: event.target.value })}
+                  />
+                </label>
+              ))}
+              {stale && (
+                <p role="alert">
+                  This decision changed while you were editing. Your draft is still here. Review the
+                  latest version above before applying your draft to it.
+                </p>
+              )}
+              <div className="flex flex-wrap gap-2">
+                {stale && latest && (
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="outline"
+                    disabled={!mutation.allowed || mutation.pending}
+                    onClick={() => {
+                      mutation.clearError();
+                      const { source: _previousSource, ...decision } = draft.decision;
+                      setDraft({
+                        ...draft,
+                        version: latest.version,
+                        decision: {
+                          ...decision,
+                          ...(latest.source ? { source: latest.source } : {}),
+                        },
+                      });
+                    }}
+                  >
+                    Use version {latest.version} as base
+                  </Button>
+                )}
+                <Button
+                  type="submit"
+                  size="xs"
+                  disabled={
+                    stale ||
+                    !mutation.allowed ||
+                    mutation.pending ||
+                    !draft.decision.choice.trim() ||
+                    !draft.decision.rationale.trim()
+                  }
+                >
+                  {latest?.withdrawn ? "Restore decision" : "Save decision"}
+                </Button>
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="ghost"
+                  disabled={mutation.pending}
+                  onClick={() => {
+                    mutation.clearError();
+                    setDraft(null);
+                  }}
+                >
+                  Cancel
+                </Button>
+              </div>
+            </fieldset>
+          </form>
+        )}
+        {mutation.error && <p role="alert">{mutation.error}</p>}
+      </div>
+    </details>
+  );
+}

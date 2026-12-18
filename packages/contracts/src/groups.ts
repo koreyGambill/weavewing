@@ -3,7 +3,9 @@ import {
   CommandId,
   ForwardCompatibleNullable,
   IsoDateTime,
+  MessageId,
   NonNegativeInt,
+  PositiveInt,
   ProjectId,
   ThreadId,
   TrimmedNonEmptyString,
@@ -91,6 +93,40 @@ export const GroupMembershipActor = Schema.Union([
 ]);
 export type GroupMembershipActor = typeof GroupMembershipActor.Type;
 
+export const GoalDecisionId = Schema.String.check(Schema.isUUID()).pipe(
+  Schema.brand("GoalDecisionId"),
+);
+export type GoalDecisionId = typeof GoalDecisionId.Type;
+export const MAX_GOAL_DECISIONS = 32;
+export const GoalDecisionSource = Schema.Struct({
+  ...ScopedThreadRef.fields,
+  messageId: Schema.optionalKey(MessageId),
+  questionRef: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^Q[1-9][0-9]{0,29}$/))),
+});
+export type GoalDecisionSource = typeof GoalDecisionSource.Type;
+const DecisionDetail = TrimmedNonEmptyString.check(Schema.isMaxLength(1000));
+export const GoalDecisionInput = Schema.Struct({
+  kind: Schema.Literals(["product", "design", "engineering"]),
+  choice: TrimmedNonEmptyString.check(Schema.isMaxLength(512)),
+  rationale: DecisionDetail,
+  alternative: Schema.optionalKey(DecisionDetail),
+  reconsiderWhen: Schema.optionalKey(DecisionDetail),
+  decidedBy: Schema.Literals(["user", "agent"]),
+  source: Schema.optionalKey(GoalDecisionSource),
+});
+export type GoalDecisionInput = typeof GoalDecisionInput.Type;
+
+/** The actor is authoritative for who recorded this version. Attribution is a report, never an authorization. */
+export const GoalDecision = Schema.Struct({
+  ...GoalDecisionInput.fields,
+  id: GoalDecisionId,
+  version: PositiveInt,
+  recordedBy: GroupMembershipActor,
+  recordedAt: IsoDateTime,
+  withdrawn: Schema.Boolean,
+});
+export type GoalDecision = typeof GoalDecision.Type;
+
 export const GroupConfirmation = Schema.Struct({ at: IsoDateTime, by: GroupMembershipActor });
 export type GroupConfirmation = typeof GroupConfirmation.Type;
 
@@ -111,6 +147,10 @@ export const Group = Schema.Struct({
   statusReason: Schema.optionalKey(GoalStatusReason),
   leadThread: Schema.NullOr(ScopedThreadRef),
   briefRef: Schema.NullOr(BriefRef),
+  /** Latest version per decision. Previous versions live in initiative history. */
+  decisions: Schema.optionalKey(
+    Schema.Array(GoalDecision).check(Schema.isMaxLength(MAX_GOAL_DECISIONS)),
+  ),
   trackerLinks: Schema.Array(GroupTrackerLink).check(Schema.isMaxLength(MAX_GROUP_TRACKER_LINKS)),
   /** When and by whom a goal was last confirmed or updated. Absent until the first one. */
   confirmed: Schema.optionalKey(GroupConfirmation),
@@ -169,6 +209,19 @@ export const GroupCommand = Schema.Union([
     name: GroupName,
   }),
   Schema.Struct({ type: Schema.Literal("group.set-notes"), ...GroupTarget, notes: GroupNotes }),
+  Schema.Struct({
+    type: Schema.Literal("group.record-decision"),
+    ...GroupTarget,
+    decisionId: GoalDecisionId,
+    expectedVersion: NonNegativeInt,
+    decision: GoalDecisionInput,
+  }),
+  Schema.Struct({
+    type: Schema.Literal("group.withdraw-decision"),
+    ...GroupTarget,
+    decisionId: GoalDecisionId,
+    expectedVersion: PositiveInt,
+  }),
   /** Record that a goal is still right without changing it. Setting notes also confirms. */
   Schema.Struct({ type: Schema.Literal("group.confirm"), ...GroupTarget }),
   Schema.Struct({ type: Schema.Literal("group.set-kind"), ...GroupTarget, kind: GroupKind }),
@@ -333,6 +386,8 @@ export class GroupError extends Schema.TaggedError<GroupError>()("GroupError", {
     "group-exists",
     "link-exists",
     "tracker-link-limit",
+    "decision-conflict",
+    "decision-limit",
     "membership-not-found",
     "lead-must-be-member",
     "lead-must-be-top-level",
@@ -358,6 +413,10 @@ export class GroupError extends Schema.TaggedError<GroupError>()("GroupError", {
         return "The thread no longer exists in this environment.";
       case "group-exists":
         return "A group already has this id.";
+      case "decision-conflict":
+        return "The decision has changed. Check the latest version before saving.";
+      case "decision-limit":
+        return `A goal can hold at most ${MAX_GOAL_DECISIONS} decisions.`;
       case "tracker-link-limit":
         return `A group can have up to ${MAX_GROUP_TRACKER_LINKS} tracker links.`;
       case "link-exists":

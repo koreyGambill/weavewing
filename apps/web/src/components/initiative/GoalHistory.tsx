@@ -1,4 +1,4 @@
-import type { EnvironmentId, GroupId, ScopedThreadRef } from "@weave/contracts";
+import type { EnvironmentId, GroupId, ScopedThreadRef, ThreadId } from "@weave/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { useState } from "react";
 import { useEnvironmentQuery } from "../../state/query";
@@ -6,6 +6,7 @@ import { Button } from "../ui/button";
 import { Tooltip, TooltipTrigger, TooltipPopup } from "../ui/tooltip";
 import { useSideToolPreferences } from "../SideToolFrame";
 import { TrackerLink } from "./TrackerLink";
+import { GoalDecisionRecord } from "./GoalDecisions";
 import { ThreadLink } from "./GoalAssignments";
 import { describeGoalActivity } from "./goalHistory.logic";
 import { groupHistory, useGroupProjection } from "./state";
@@ -19,7 +20,7 @@ export function GoalHistory({
   environmentId: EnvironmentId;
   initiativeId: GroupId;
   goalId?: GroupId;
-  threads: ReadonlyArray<{ environmentId: EnvironmentId; id: string; title: string }>;
+  threads: ReadonlyArray<{ environmentId: EnvironmentId; id: ThreadId; title: string }>;
 }) {
   const [cursors, setCursors] = useState<readonly number[]>([]);
   const { utc, setUtc } = useSideToolPreferences();
@@ -43,6 +44,7 @@ export function GoalHistory({
   function renderValue(value: ReturnType<typeof describeGoalActivity>["details"][number]["after"]) {
     if (value === null) return "None";
     if (typeof value === "string") return value;
+    if ("choice" in value) return <GoalDecisionRecord record={value} threads={threads} />;
     if ("threadId" in value) return renderThread(value);
     if (value.length === 0) return "None";
     return (
@@ -127,19 +129,29 @@ export function GoalHistory({
                     Change details
                   </summary>
                   {activity.flatMap(({ details }, index) =>
-                    details.map(({ label, before, after }) => (
-                      <dl key={`${index}-${label}`} className="space-y-1 py-1">
-                        <dt className="font-medium">{label}</dt>
-                        <dd className="whitespace-pre-wrap break-words">
-                          <span className="text-muted-foreground">Before · </span>
-                          {renderValue(before)}
-                        </dd>
-                        <dd className="whitespace-pre-wrap break-words">
-                          <span className="text-muted-foreground">After · </span>
-                          {renderValue(after)}
-                        </dd>
-                      </dl>
-                    )),
+                    details.map(({ label, before, after }) => {
+                      const value = after ?? before;
+                      const decision =
+                        value && typeof value === "object" && "choice" in value ? value : null;
+                      const field = decision?.id ?? label;
+                      return (
+                        <dl key={`${index}-${field}`} className="space-y-1 py-1">
+                          <dt className="font-medium">{label}</dt>
+                          <dd className="whitespace-pre-wrap break-words">
+                            <span className="text-muted-foreground">
+                              Before{decision ? null : " · "}
+                            </span>
+                            {renderValue(before)}
+                          </dd>
+                          <dd className="whitespace-pre-wrap break-words">
+                            <span className="text-muted-foreground">
+                              After{decision ? null : " · "}
+                            </span>
+                            {renderValue(after)}
+                          </dd>
+                        </dl>
+                      );
+                    }),
                   )}
                 </details>
               )}

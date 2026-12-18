@@ -1,6 +1,11 @@
-import type { GroupHistoryChange, GroupTrackerLink, ScopedThreadRef } from "@weave/contracts";
+import type {
+  GoalDecision,
+  GroupHistoryChange,
+  GroupTrackerLink,
+  ScopedThreadRef,
+} from "@weave/contracts";
 
-type ActivityValue = string | ScopedThreadRef | readonly GroupTrackerLink[] | null;
+type ActivityValue = GoalDecision | string | ScopedThreadRef | readonly GroupTrackerLink[] | null;
 type ActivityDetail = { label: string; before: ActivityValue; after: ActivityValue };
 
 function sameThread(before: ScopedThreadRef | null, after: ScopedThreadRef | null) {
@@ -68,7 +73,7 @@ export function describeGoalActivity(
   }
 
   function record(label: string, summary: string, previous: ActivityValue, next: ActivityValue) {
-    if (before && after) updates.push(summary);
+    if (before && after && !updates.includes(summary)) updates.push(summary);
     details.push({ label, before: previous, after: next });
   }
 
@@ -99,6 +104,24 @@ export function describeGoalActivity(
     );
   }
 
+  const previousDecisions = before?.decisions ?? [];
+  const nextDecisions = after?.decisions ?? [];
+  for (const decision of nextDecisions) {
+    const prior = previousDecisions.find((entry) => entry.id === decision.id);
+    if (prior?.version === decision.version) continue;
+    const action = !prior
+      ? "Decision recorded"
+      : decision.withdrawn
+        ? "Decision withdrawn"
+        : prior.withdrawn
+          ? "Decision restored"
+          : "Decision revised";
+    record(action, action, prior ?? null, decision);
+  }
+  for (const decision of previousDecisions) {
+    if (!nextDecisions.some((entry) => entry.id === decision.id))
+      record("Decision removed", "Decision removed", decision, null);
+  }
   const previousLinks = before?.trackerLinks ?? [];
   const nextLinks = after?.trackerLinks ?? [];
   if (

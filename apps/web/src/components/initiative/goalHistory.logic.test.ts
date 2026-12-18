@@ -1,6 +1,8 @@
 import {
   EnvironmentId,
   GroupId,
+  GoalDecisionId,
+  type GoalDecision,
   GroupTrackerLinkId,
   ProjectId,
   type Group,
@@ -81,6 +83,52 @@ describe("findGoalCompletion", () => {
     changes: [{ entity: "group", before, after }],
   });
 
+  it("keeps the decision in force at completion even after a later correction", () => {
+    const original: GoalDecision = {
+      id: GoalDecisionId.make("10000000-0000-4000-8000-000000000001"),
+      kind: "design",
+      choice: "Keep the drawer open",
+      rationale: "Protect the draft",
+      decidedBy: "user",
+      recordedBy: { kind: "user" },
+      recordedAt: at,
+      version: 1,
+      withdrawn: false,
+    };
+    const withdrawn = {
+      ...original,
+      id: GoalDecisionId.make("10000000-0000-4000-8000-000000000002"),
+      withdrawn: true,
+    };
+    const first = { ...done, decisions: [original, withdrawn] };
+    const revised = { ...original, choice: "Close only on Escape", version: 2, recordedAt: later };
+    const latest = { ...first, decisions: [revised, withdrawn] };
+    const result = findGoalCompletion(
+      [change(2, first, latest), change(1, goal, first)],
+      initiativeId,
+      latest,
+    );
+    expect(result?.decisions).toEqual([original]);
+    const edit = describeGoalActivity({ entity: "group", before: first, after: latest }, new Map());
+    expect(edit.details).toEqual([{ label: "Decision revised", before: original, after: revised }]);
+    expect(edit.summaries.join(" ")).toContain("Decision revised");
+    for (const [before, after, label] of [
+      [goal, first, "Decision recorded"],
+      [
+        first,
+        { ...first, decisions: [{ ...original, version: 2, withdrawn: true }] },
+        "Decision withdrawn",
+      ],
+      [{ ...first, decisions: [{ ...original, withdrawn: true }] }, latest, "Decision restored"],
+    ] as const) {
+      expect(
+        describeGoalActivity({ entity: "group", before, after }, new Map()).details.map(
+          (item) => item.label,
+        ),
+      ).toContain(label);
+    }
+  });
+
   it("recovers the latest real completion for the goal after it reopens", () => {
     const revised = { ...done, notes: "Revised note", trackerLinks: [], updatedAt: later };
     const reopened = { ...revised, status: "active" as const, statusChangedAt: later };
@@ -115,6 +163,7 @@ describe("findGoalCompletion", () => {
       occurredAt: at,
       notes: "Original note",
       tickets: [ticket],
+      decisions: [],
     });
   });
 
@@ -134,6 +183,16 @@ describe("findGoalCompletion", () => {
     const older = change(1, moved, { ...done, parentId: initiativeId });
     const latest = change(2, goal, { ...done, notes: "New outcome" });
     expect(findGoalCompletion([latest, older], initiativeId, moved)?.notes).toBe("New outcome");
+  });
+
+  it("uses the event sequence to look back even when completion timestamps coincide", () => {
+    const entries = [
+      change(3, goal, done),
+      change(2, done, goal),
+      change(1, goal, { ...done, notes: "First result" }),
+    ];
+    expect(findGoalCompletion(entries, initiativeId, done, 3)?.notes).toBe("First result");
+    expect(findGoalCompletion(entries, initiativeId, done, 1)).toBeNull();
   });
 
   it("does not substitute an earlier completion or an initial done snapshot", () => {
