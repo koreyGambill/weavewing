@@ -3,6 +3,7 @@ import { useFocusEffect } from "@react-navigation/native";
 import { squashAtomCommandFailure } from "@weave/client-runtime/state/runtime";
 import { AsyncResult } from "effect/reactivity";
 import { useRef, useState } from "react";
+import { Alert } from "react-native";
 import { usePullRequestConnected } from "../usePullRequestConnected";
 import { composerPullRequests } from "../../../state/pull-requests";
 import { useEnvironmentQuery } from "../../../state/query";
@@ -46,7 +47,30 @@ export function useReviewGuide(params: PullRequestParams, visible = true) {
     pending.current = true;
     setStarting(true);
     setError(null);
-    const result = await generate(target);
+    let result = await generate(target);
+    if (AsyncResult.isSuccess(result) && result.value.confirmHistoricalHeadSha !== undefined) {
+      const confirmedHistoricalHeadSha = result.value.confirmHistoricalHeadSha;
+      const confirmed = await new Promise<boolean>((resolve) => {
+        Alert.alert(
+          "Write a historical guide?",
+          "This pull request is closed. The guide will cover its original diff.",
+          [
+            { text: "Cancel", style: "cancel", onPress: () => resolve(false) },
+            { text: "Write guide", onPress: () => resolve(true) },
+          ],
+          { cancelable: true, onDismiss: () => resolve(false) },
+        );
+      });
+      if (confirmed) {
+        result = await generate({
+          ...target,
+          input: { ...target.input, confirmedHistoricalHeadSha },
+        });
+        if (AsyncResult.isSuccess(result) && result.value.confirmHistoricalHeadSha !== undefined) {
+          setError("The pull request changed. Try writing the guide again.");
+        }
+      }
+    }
     pending.current = false;
     setStarting(false);
     if (AsyncResult.isFailure(result)) {

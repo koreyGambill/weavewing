@@ -79,6 +79,7 @@ import { diffFileTreeEntries } from "./diffs/diffFileTree.logic";
 import { getDiffHeaderClickAction } from "./diffs/diffHeaderClick";
 import { Button } from "./ui/button";
 import { Toggle } from "./ui/toggle-group";
+import { DiffGuideButton } from "./diffs/DiffGuideButton";
 import { DiffLayoutToggle } from "./diffs/DiffLayoutToggle";
 import { Switch } from "./ui/switch";
 import {
@@ -1226,6 +1227,19 @@ export default function DiffPanel({
             </TooltipPopup>
           </Tooltip>
         )}
+        {routeThreadRef && branchDiffPreviewInput ? (
+          <DiffGuideButton
+            key={`${reviewSectionId}:${selectedBaseRef ?? ""}`}
+            thread={routeThreadRef}
+            source={
+              selectedCommitSha !== null
+                ? { _tag: "Commit", commitSha: selectedCommitSha }
+                : selectedGitScope === "unstaged"
+                  ? { _tag: "Uncommitted" }
+                  : { _tag: "Worktree", ...(selectedBaseRef ? { baseRef: selectedBaseRef } : {}) }
+            }
+          />
+        ) : null}
         <DiffLayoutToggle />
         <Tooltip>
           <TooltipTrigger

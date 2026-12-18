@@ -119,6 +119,13 @@ describe("RPC authorization scopes", () => {
     }
   });
 
+  it("requires file access and permission to operate agents to generate a diff guide", () => {
+    expect(clientRpcRequiredScopes(WS_METHODS.reviewGenerateDiffGuide, {})).toEqual([
+      AuthFilesystemReadScope,
+      AuthOrchestrationOperateScope,
+    ]);
+  });
+
   it("never asks less of a thread.create dispatch than of any other dispatch", () => {
     const dispatch = ORCHESTRATION_V2_WS_METHODS.dispatchCommand;
     expect(requiredScopeForRpcMethod(dispatch)).toBe(AuthOrchestrationOperateScope);

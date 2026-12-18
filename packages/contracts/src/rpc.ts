@@ -330,6 +330,8 @@ import {
 } from "./providerInstance.ts";
 import {
   PullRequestGenerateReviewGuideInput,
+  DiffReviewGuide,
+  GenerateDiffReviewGuideInput,
   PullRequestReviewGuideResult,
 } from "./pullRequestReviewGuide.ts";
 import {
@@ -803,6 +805,7 @@ export const WS_METHODS = {
 
   reviewGetBranchCommits: "review.getBranchCommits",
   reviewGetDiffPreview: "review.getDiffPreview",
+  reviewGenerateDiffGuide: "review.generateDiffGuide",
   reviewGetDiffFileContents: "review.getDiffFileContents",
 
   terminalOpen: "terminal.open",
@@ -2525,6 +2528,12 @@ const WsReviewGetBranchCommitsRpc = Rpc.make(WS_METHODS.reviewGetBranchCommits, 
   error: Schema.Union([ReviewDiffPreviewError, EnvironmentAuthorizationError]),
 });
 
+const WsReviewGenerateDiffGuideRpc = Rpc.make(WS_METHODS.reviewGenerateDiffGuide, {
+  payload: GenerateDiffReviewGuideInput,
+  success: DiffReviewGuide,
+  error: PullRequestRpcError,
+});
+
 const WsReviewGetDiffPreviewRpc = Rpc.make(WS_METHODS.reviewGetDiffPreview, {
   payload: ReviewDiffPreviewInput,
   success: ReviewDiffPreviewResult,
@@ -3448,6 +3457,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsVcsInitRpc,
   WsReviewGetBranchCommitsRpc,
   WsReviewGetDiffPreviewRpc,
+  WsReviewGenerateDiffGuideRpc,
   WsReviewGetDiffFileContentsRpc,
   WsTerminalOpenRpc,
   WsTerminalAttachRpc,

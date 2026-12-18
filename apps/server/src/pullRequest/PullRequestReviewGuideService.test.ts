@@ -99,6 +99,7 @@ const makeRepositories = Effect.gen(function* () {
 const detail = (workspaceRoot: string, headSha: string): PullRequestDetail =>
   ({
     provider: "github",
+    state: "open",
     number: 7,
     title: "Add the feature",
     body: "Adds the feature.",
@@ -278,7 +279,9 @@ const watchRuns = Effect.gen(function* () {
   return {
     generate: (
       service: PullRequestReviewGuideService.PullRequestReviewGuideService["Service"],
-      input: PullRequestRef,
+      input: Parameters<
+        PullRequestReviewGuideService.PullRequestReviewGuideService["Service"]["generate"]
+      >[0],
     ) => service.generate(input).pipe(Effect.withTracer(tracer)),
     settled: (
       service: PullRequestReviewGuideService.PullRequestReviewGuideService["Service"],
@@ -363,6 +366,7 @@ const startSingleBranchRun = (input: {
         },
         generate: (generation) =>
           Effect.gen(function* () {
+            if (!("baseCommit" in generation)) return yield* Effect.die("Expected a PR guide");
             observed.push({
               cwd: generation.cwd,
               head: yield* readCheckout(generation.cwd, ["rev-parse", "HEAD"]),
@@ -396,14 +400,68 @@ const startSingleBranchRun = (input: {
   });
 
 it.layer(layerBase, { excludeTestServices: true })("PullRequestReviewGuideService", (it) => {
+  it.effect("guides a single commit, a commit range, and the whole worktree", () =>
+    Effect.gen(function* () {
+      const repositories = yield* makeRepositories;
+      const { workspace, lowerSha, headSha, upperSha } = repositories;
+      yield* git(workspace, ["checkout", "--quiet", "--detach", headSha]);
+      const fs = yield* FileSystem.FileSystem;
+      yield* fs.writeFileString(`${workspace}/draft.txt`, "unsaved work");
+      yield* fs.writeFileString(`${workspace}/.git/info/exclude`, "ignored.txt\n");
+      yield* fs.writeFileString(`${workspace}/ignored.txt`, "ignored content");
+      const threadId = ThreadId.make("thread:git-guide");
+      const context = yield* Layer.build(
+        makeLayer({
+          ...repositories,
+          stored: yield* Deferred.make<void>(),
+          threadModel: { threadId, instanceId: "codex", model: "gpt-6-astra" },
+          generate: (input) =>
+            Effect.sync(() => {
+              assert.notEqual(input.cwd, workspace);
+              assert.isTrue("patch" in input);
+              return { stops: [] };
+            }),
+        }),
+      );
+      const service = Context.get(
+        context,
+        PullRequestReviewGuideService.PullRequestReviewGuideService,
+      );
+      const commit = yield* service.generateDiff({
+        threadId,
+        source: { _tag: "Commit", commitSha: headSha },
+      });
+      assert.include(commit.patch, "feature.txt");
+      assert.notInclude(commit.patch, "draft.txt");
+      const range = yield* service.generateDiff({
+        threadId,
+        source: { _tag: "CommitRange", baseRef: lowerSha, headRef: upperSha },
+      });
+      assert.include(range.patch, "feature.txt");
+      assert.include(range.patch, "upper.txt");
+      assert.notInclude(range.patch, "draft.txt");
+      const worktree = yield* service.generateDiff({
+        threadId,
+        source: { _tag: "Worktree", baseRef: lowerSha },
+      });
+      assert.include(worktree.patch, "feature.txt");
+      assert.include(worktree.patch, "draft.txt");
+      assert.notInclude(worktree.patch, "ignored.txt");
+      const dirty = yield* service.generateDiff({ threadId, source: { _tag: "Uncommitted" } });
+      assert.include(dirty.patch, "draft.txt");
+      assert.notInclude(dirty.patch, "feature.txt");
+    }),
+  );
+
   it.effect.each([
-    { mergeMode: "--no-ff", recordedBase: true, canTour: true },
-    { mergeMode: "--ff-only", recordedBase: true, canTour: true },
-    { mergeMode: "--squash", recordedBase: false, canTour: true },
-    { mergeMode: "--ff-only", recordedBase: false, canTour: false },
+    { mergeMode: "--no-ff", recordedBase: true, canTour: true, state: "merged" as const },
+    { mergeMode: "--no-ff", recordedBase: true, canTour: true, state: "closed" as const },
+    { mergeMode: "--ff-only", recordedBase: true, canTour: true, state: "merged" as const },
+    { mergeMode: "--squash", recordedBase: false, canTour: true, state: "merged" as const },
+    { mergeMode: "--ff-only", recordedBase: false, canTour: false, state: "merged" as const },
   ])(
-    "handles git merge $mergeMode with recorded base $recordedBase",
-    ({ mergeMode, recordedBase, canTour }) =>
+    "confirms a $state guide after git merge $mergeMode with recorded base $recordedBase",
+    ({ mergeMode, recordedBase, canTour, state }) =>
       Effect.gen(function* () {
         const repositories = yield* makeRepositories;
         const { remote, upperSha } = repositories;
@@ -423,18 +481,20 @@ it.layer(layerBase, { excludeTestServices: true })("PullRequestReviewGuideServic
             ...repositories,
             headSha: upperSha,
             detailFields: {
-              state: "merged",
+              state,
               changedFiles: 2,
               ...(recordedBase ? { baseSha } : {}),
             },
             stored: yield* Deferred.make<void>(),
-            generate: ({ cwd, baseCommit }) =>
-              git(cwd, ["diff", "--name-only", `${baseCommit}...HEAD`]).pipe(
-                Effect.provideService(GitVcsDriver.GitVcsDriver, driver),
-                Effect.orDie,
-                Effect.tap((files) => Deferred.succeed(guideInputFiles, files)),
-                Effect.as({ stops: [] }),
-              ),
+            generate: (input) =>
+              !("baseCommit" in input)
+                ? Effect.die("Expected a PR guide")
+                : git(input.cwd, ["diff", "--name-only", `${input.baseCommit}...HEAD`]).pipe(
+                    Effect.provideService(GitVcsDriver.GitVcsDriver, driver),
+                    Effect.orDie,
+                    Effect.tap((files) => Deferred.succeed(guideInputFiles, files)),
+                    Effect.as({ stops: [] }),
+                  ),
           }),
         );
         const service = Context.get(
@@ -450,7 +510,18 @@ it.layer(layerBase, { excludeTestServices: true })("PullRequestReviewGuideServic
         });
         const cached = yield* service.get(reference);
         const runs = yield* watchRuns;
-        yield* runs.generate(service, reference);
+        const pending = yield* service.generate(reference);
+        assert.isFalse(pending.started);
+        assert.isNull(pending.run);
+        assert.strictEqual(pending.confirmHistoricalHeadSha, upperSha);
+        const staleApproval = yield* service.generate({
+          ...reference,
+          confirmedHistoricalHeadSha: baseSha,
+        });
+        assert.isFalse(staleApproval.started);
+        assert.strictEqual(staleApproval.confirmHistoricalHeadSha, upperSha);
+        assert.isFalse(yield* Deferred.isDone(guideInputFiles));
+        yield* runs.generate(service, { ...reference, confirmedHistoricalHeadSha: upperSha });
         const result = yield* runs.settled(service, reference);
         assert.isNull(cached.guide);
         if (!canTour) {
@@ -695,12 +766,14 @@ it.layer(layerBase, { excludeTestServices: true })("PullRequestReviewGuideServic
           ...repositories,
           stored,
           generate: (input) =>
-            git(input.cwd, ["diff", "--name-only", `${input.baseCommit}...HEAD`]).pipe(
-              Effect.provideService(GitVcsDriver.GitVcsDriver, driver),
-              Effect.orDie,
-              Effect.flatMap((names) => Deferred.succeed(changed, names)),
-              Effect.as({ stops: [] }),
-            ),
+            !("baseCommit" in input)
+              ? Effect.die("Expected a PR guide")
+              : git(input.cwd, ["diff", "--name-only", `${input.baseCommit}...HEAD`]).pipe(
+                  Effect.provideService(GitVcsDriver.GitVcsDriver, driver),
+                  Effect.orDie,
+                  Effect.flatMap((names) => Deferred.succeed(changed, names)),
+                  Effect.as({ stops: [] }),
+                ),
         }),
       );
       const service = Context.get(

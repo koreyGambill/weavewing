@@ -3,13 +3,14 @@ import { squashAtomCommandFailure } from "@weave/client-runtime/state/runtime";
 import { useAtomValue } from "@effect/atom-react";
 import { useState } from "react";
 
+import { ensureLocalApi } from "~/localApi";
 import { pullRequestEnvironment } from "~/state/pullRequests";
 import { useEnvironmentQuery } from "~/state/query";
 import { useAtomCommand } from "~/state/use-atom-command";
 
 import { toastManager } from "../../ui/toast";
 import { readableFailure } from "../pullRequestDetail.logic";
-import { guideRunKey, useGuideRunStore } from "./guideRunStore";
+import { useGuideRunStore } from "./guideRunStore";
 
 export function useReviewGuideWriter({
   environmentId,
@@ -40,21 +41,22 @@ export function useReviewGuideWriter({
   const write = async () => {
     if (running) return;
     setStarting(true);
-    useGuideRunStore.getState().watch({
-      environmentId,
-      reference,
-      title,
-      previousGuideAt: data?.guide?.generatedAt ?? null,
-      previousFailedAt: data?.run?._tag === "Failed" ? data.run.failedAt : null,
-      since: Date.now(),
-    });
-    const result = await generate({
-      environmentId,
-      input: threadId ? { ...reference, threadId } : reference,
-    });
+    const input = threadId ? { ...reference, threadId } : reference;
+    let result = await generate({ environmentId, input });
+    if (result._tag === "Success" && result.value.confirmHistoricalHeadSha !== undefined) {
+      const confirmedHistoricalHeadSha = result.value.confirmHistoricalHeadSha;
+      const confirmed = await ensureLocalApi().dialogs.confirm(
+        "This pull request is closed. Write a guide for its original diff?",
+        { initialFocus: "cancel" },
+      );
+      if (!confirmed) {
+        setStarting(false);
+        return;
+      }
+      result = await generate({ environmentId, input: { ...input, confirmedHistoricalHeadSha } });
+    }
     setStarting(false);
     if (result._tag === "Failure") {
-      useGuideRunStore.getState().settle(guideRunKey(environmentId, reference));
       toastManager.add({
         type: "error",
         title: "Could not start a review guide",
@@ -62,6 +64,22 @@ export function useReviewGuideWriter({
           squashAtomCommandFailure(result),
           "Check the review guide model in Settings → Source control.",
         ),
+      });
+    } else if (result._tag === "Success") {
+      if (result.value.confirmHistoricalHeadSha !== undefined) {
+        toastManager.add({
+          type: "error",
+          title: "The pull request changed. Try writing the guide again.",
+        });
+        return;
+      }
+      useGuideRunStore.getState().watch({
+        environmentId,
+        reference,
+        title,
+        previousGuideAt: data?.guide?.generatedAt ?? null,
+        previousFailedAt: data?.run?._tag === "Failed" ? data.run.failedAt : null,
+        since: Date.now(),
       });
     }
   };

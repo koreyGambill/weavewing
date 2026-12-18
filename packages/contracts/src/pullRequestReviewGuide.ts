@@ -9,6 +9,7 @@ import { PullRequestRef } from "./pullRequest.ts";
 export const PullRequestGenerateReviewGuideInput = Schema.Struct({
   ...PullRequestRef.fields,
   threadId: Schema.optional(ThreadId),
+  confirmedHistoricalHeadSha: Schema.optionalKey(TrimmedNonEmptyString),
 });
 export type PullRequestGenerateReviewGuideInput = typeof PullRequestGenerateReviewGuideInput.Type;
 
@@ -70,6 +71,27 @@ export const PullRequestReviewGuide = Schema.Struct({
 });
 export type PullRequestReviewGuide = typeof PullRequestReviewGuide.Type;
 
+export const GenerateDiffReviewGuideInput = Schema.Struct({
+  threadId: ThreadId,
+  source: Schema.Union([
+    Schema.TaggedStruct("Commit", { commitSha: TrimmedNonEmptyString }),
+    Schema.TaggedStruct("CommitRange", {
+      baseRef: TrimmedNonEmptyString,
+      headRef: TrimmedNonEmptyString,
+    }),
+    Schema.TaggedStruct("Worktree", { baseRef: Schema.optionalKey(TrimmedNonEmptyString) }),
+    Schema.TaggedStruct("Uncommitted", {}),
+  ]),
+});
+export type GenerateDiffReviewGuideInput = typeof GenerateDiffReviewGuideInput.Type;
+
+export const DiffReviewGuide = Schema.Struct({
+  title: TrimmedNonEmptyString,
+  patch: Schema.String,
+  stops: Schema.Array(PullRequestReviewGuideStop),
+});
+export type DiffReviewGuide = typeof DiffReviewGuide.Type;
+
 export const PullRequestReviewGuideRun = Schema.Union([
   Schema.TaggedStruct("Running", {
     headSha: TrimmedNonEmptyString,
@@ -87,5 +109,6 @@ export const PullRequestReviewGuideResult = Schema.Struct({
   guide: Schema.NullOr(PullRequestReviewGuide),
   run: Schema.NullOr(PullRequestReviewGuideRun),
   currentHeadSha: Schema.NullOr(TrimmedNonEmptyString),
+  confirmHistoricalHeadSha: Schema.optionalKey(TrimmedNonEmptyString),
 });
 export type PullRequestReviewGuideResult = typeof PullRequestReviewGuideResult.Type;

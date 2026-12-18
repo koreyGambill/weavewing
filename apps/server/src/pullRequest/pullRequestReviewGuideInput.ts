@@ -1,5 +1,5 @@
 import type { PullRequestActivity, PullRequestDetail } from "@weave/contracts";
-import type { ReviewGuideGenerationInput } from "@weave/provider-core/server/textGeneration";
+import type { PullRequestReviewGuideGenerationInput } from "@weave/provider-core/server/textGeneration";
 
 const SETTLED_REMARK_CHARS = 200;
 
@@ -28,7 +28,7 @@ export function reviewGuideInputFromPullRequest(
   detail: PullRequestDetail,
   activity: PullRequestActivity,
   baseCommit: string,
-): Omit<ReviewGuideGenerationInput, "cwd" | "modelSelection"> {
+): PullRequestReviewGuideGenerationInput {
   return {
     number: detail.number,
     title: detail.title,
