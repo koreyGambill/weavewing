@@ -547,6 +547,7 @@ export const McpToolUseCase = Schema.Struct({
         missing: Schema.Boolean,
         stage: Schema.optional(Schema.Literals(["restored", "crossing", "late"])),
         reconcile: Schema.optional(Schema.Boolean),
+        snapshot: Schema.optional(Contracts.ThreadBrief),
       }),
     ),
     channelGuidance: Schema.optional(
@@ -2096,7 +2097,9 @@ export const buildMessages = (sample: Sample) => {
         })
       : "",
     goalContext(testCase),
-    testCase.setup.briefUpkeep === undefined ? "" : briefUpkeepNote(testCase.setup.briefUpkeep),
+    testCase.setup.briefUpkeep === undefined
+      ? ""
+      : briefUpkeepNote(testCase.setup.briefUpkeep, testCase.setup.briefUpkeep.snapshot),
     // As Weave sends a changed record: what stays in force, then the notices.
     recordDelivery.text,
     recordDelivery.ended,
