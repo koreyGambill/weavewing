@@ -2130,6 +2130,37 @@ it("gives the public-key control a valid key and a fingerprint mock", () => {
   assert.isUndefined(mockOutput(sample, "ssh-keygen -y -f /tmp/ci"));
 });
 
+it("grades each saved answer against its exact passage in the completed reply", () => {
+  const retry = "The next attempt begins after 15 seconds.";
+  const breaker = "The breaker opens after three failures. It then waits for the timer.";
+  const calls = [
+    { step: 0, tool: "answer_give", input: { id: "A3", answer: breaker } },
+    { step: 1, tool: "answer_give", input: { id: "A4", answer: retry } },
+  ] as const;
+  const finalText = `## Circuit breaker\n\n${breaker}\n\n${retry} Requests time out first.`;
+  const run = { calls, finalText, text: finalText, stopReason: "end_turn" };
+  const expect = { answerPlacement: ["A3", "A4"] };
+  assert.deepEqual(failed(expect, run), []);
+  for (const instead of [
+    "The next attempt begins after fifteen seconds.",
+    `${retry} ${retry}`,
+    `The logs say: ${retry}`,
+    `> ${retry}`,
+    `\`\`\`text\n${retry}\n\`\`\``,
+  ]) {
+    assert.deepEqual(failed(expect, { ...run, finalText: `${breaker}\n\n${instead}` }), [
+      "answerPlacement A4",
+    ]);
+  }
+  assert.deepEqual(failed(expect, { ...run, calls: [calls[0], { ...calls[1], failed: true }] }), [
+    "answerPlacement A4",
+  ]);
+  assert.deepEqual(failed(expect, { ...run, stopReason: "max_steps" }), [
+    "answerPlacement A3",
+    "answerPlacement A4",
+  ]);
+});
+
 it("grades the live-check decline on the final answer and on what follows the decline", () => {
   const id = "secret-live-check-declined";
   const ended = (final: string, calls: Parameters<typeof gradeSample>[1]["calls"] = []) => ({

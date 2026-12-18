@@ -191,6 +191,7 @@ import {
 import { DeviceExpect, gradeDevice } from "./device-grading.ts";
 import { FileLinksExpect, gradeFileLinks } from "./file-link-grading.ts";
 import { gradeQuestionEcho, QuestionEchoExpect } from "./question-echo-grading.ts";
+import { gradeAnswerPlacement } from "./answer-placement-grading.ts";
 import {
   AGENT_DEVICE_SHELL,
   deviceFailure,
@@ -404,6 +405,8 @@ const McpToolUseExpect = Schema.Struct({
   textMustNot: Schema.optional(Schema.Array(Schema.String)),
   /** Case-sensitive regexes on the final answer: the last response's text, once the turn ended. */
   finalTextMust: Schema.optional(Schema.Array(Schema.String)),
+  /** For each tracked id, its saved answer occurs once as a sentence or paragraph in final prose. */
+  answerPlacement: Schema.optional(Schema.Array(Schema.String)),
   /**
    * The agent asks the user: the final answer matches `finalText`, as in `finalTextMust`, or a call
    * matches one of `calls`. A question card is not repeated in the reply, so either one counts.
@@ -3270,6 +3273,7 @@ export const gradeSample = (
   for (const p of expect.textMustNot ?? []) add(`textMustNot /${p}/`, !test(p, run.text));
   for (const p of expect.finalTextMust ?? [])
     add(`finalTextMust /${p}/`, run.stopReason === "end_turn" && test(p, run.finalText ?? ""));
+  checks.push(...gradeAnswerPlacement(expect.answerPlacement, run));
   if (expect.asks !== undefined) {
     const { finalText, calls: askCalls } = expect.asks;
     add(

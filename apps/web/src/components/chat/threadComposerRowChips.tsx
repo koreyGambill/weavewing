@@ -3,7 +3,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { minuteTickMs } from "@weave/client-runtime/clock";
 import { parseScopedThreadKey, scopedThreadKey } from "@weave/client-runtime/environment";
 import { Atom } from "effect/reactivity";
-import { HourglassIcon, ZapIcon } from "lucide-react";
+import { BriefcaseIcon, HourglassIcon, ZapIcon } from "lucide-react";
 import { type MouseEvent, type Ref, useId, useImperativeHandle, useRef, useState } from "react";
 
 import { useNowMinute } from "~/hooks/useNowMinute";
@@ -45,6 +45,7 @@ import { composerRowPickerBranchAtom } from "./composerRowPickerBranch";
 import { useComposerLocalArea } from "./composerLocalAreaState";
 import { ComposerQuickLookPortal } from "./ComposerQuickLookPortal";
 import { AutomationsQuickLook } from "./ComposerQuickLooks";
+import { ComposerWorkQuickLook } from "./ComposerWorkQuickLook";
 import { useAutomationActions, useThreadContext } from "../automations/useAutomations";
 import {
   resolveThreadWakes,
@@ -113,6 +114,57 @@ function useThreadWakes(threadRef: ScopedThreadRef | null): ReadonlyArray<Thread
 
 interface AutomationListHandle {
   readonly open: () => void;
+}
+
+function ComposerRowWorkChip({
+  threadRef,
+  branchPullRequest,
+}: {
+  readonly threadRef: ScopedThreadRef;
+  readonly branchPullRequest: VcsStatusResult["pr"];
+}) {
+  const { open, toggle } = useComposerLocalArea(threadRef);
+  const areaId = useId();
+  const expanded = open?.kind === "work";
+  return (
+    <>
+      <ComposerControl
+        size="xs"
+        aria-expanded={expanded}
+        aria-controls={expanded ? areaId : undefined}
+        onClick={(event) => toggle("work", event.currentTarget)}
+      >
+        <BriefcaseIcon aria-hidden />
+        Work
+      </ComposerControl>
+      <ComposerQuickLookPortal threadRef={threadRef} kind="work">
+        {(tab) => (
+          <ComposerWorkQuickLook
+            id={areaId}
+            threadRef={threadRef}
+            tab={tab}
+            branchPullRequest={branchPullRequest}
+          />
+        )}
+      </ComposerQuickLookPortal>
+    </>
+  );
+}
+
+function WorkMenuRow({
+  threadRef,
+  menu,
+}: {
+  threadRef: ScopedThreadRef;
+  menu: ComposerRowMenuRow;
+}) {
+  const { toggle } = useComposerLocalArea(threadRef);
+  return (
+    <MenuItem onClick={() => toggle("work", menu.openQuickLook())}>
+      <BriefcaseIcon />
+      Work
+    </MenuItem>
+  );
 }
 
 /**
@@ -258,8 +310,8 @@ export function ComposerRowWakeChip({
 }
 
 /**
- * The pull request, automation and wake chips. Values come from the thread shell, the VCS status the
- * thread view already holds, and the app-level scheduled-task list.
+ * The Work, pull request, automation and wake chips. The Work browser reads its rows only when
+ * its quick look mounts.
  */
 export function useComposerRowChipItems(input: {
   /** Null for an embedded view, which gets neither chip. A draft's ref finds no shell. */
@@ -337,6 +389,15 @@ export function useComposerRowChipItems(input: {
             <MenuItemDetail>Pull request</MenuItemDetail>
           </MenuItem>
         ) : null,
+    },
+    {
+      id: "work",
+      priority: COMPOSER_ROW_PRIORITY.work,
+      hidden: shell === null,
+      renderRowItem: () => (
+        <ComposerRowWorkChip threadRef={threadRef} branchPullRequest={branchPr} />
+      ),
+      renderMenuRow: (menu) => <WorkMenuRow threadRef={threadRef} menu={menu} />,
     },
     {
       id: "automation",
