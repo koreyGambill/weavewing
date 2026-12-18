@@ -44,3 +44,8 @@ app:
   ports:
     server: { preferred: 13773, env: WEAVE_PORT }
     web: { preferred: 5733, env: WEAVE_WEB_PORT }
+
+landing:
+  branch: main
+  verify: test
+  push: true
