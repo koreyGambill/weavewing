@@ -1,3 +1,4 @@
+import { GroupDocuments } from "./GroupDocuments";
 import { useAtomValue } from "@effect/atom-react";
 import {
   EnvironmentId,
@@ -586,6 +587,12 @@ function InitiativeContent({
               />
             </Block>
             <InitiativeTrackerLinks {...{ environmentId, initiative }} />
+            <GroupDocuments
+              key={initiative.id}
+              environmentId={environmentId}
+              group={initiative}
+              initiative
+            />
             {related.length > 0 && (
               <Block title="Related" className="order-7">
                 <ul className="space-y-1 text-sm">

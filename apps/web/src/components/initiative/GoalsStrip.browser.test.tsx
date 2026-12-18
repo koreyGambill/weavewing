@@ -459,6 +459,41 @@ const setup = Effect.fnUntraced(function* (
                 ...record,
                 confirmed: { at: confirmedAt, by: { kind: "user" as const } },
               };
+            case "group.attach-document":
+              return {
+                ...record,
+                documentLinks: [
+                  ...(record.documentLinks ?? []),
+                  {
+                    id: command.linkId,
+                    source: command.source,
+                    revision: 1,
+                    choice: command.choice,
+                    userChoice: command.choice,
+                  },
+                ],
+              };
+            case "group.set-document-loading":
+              return {
+                ...record,
+                documentLinks: (record.documentLinks ?? []).map((link) =>
+                  link.id === command.linkId
+                    ? {
+                        ...link,
+                        revision: link.revision + 1,
+                        userChoice: command.choice,
+                        userPinned: command.userPinned ?? link.userPinned ?? false,
+                      }
+                    : link,
+                ),
+              };
+            case "group.detach-document":
+              return {
+                ...record,
+                documentLinks: (record.documentLinks ?? []).filter(
+                  (link) => link.id !== command.linkId,
+                ),
+              };
             case "group.add-tracker-link":
               return {
                 ...record,
@@ -1363,6 +1398,47 @@ it.effect("renders read-only initiative history with the shared UTC preference a
       expect(useSideToolPreferences.getState().utc).toBe(true);
       await history.getByRole("button", { name: "Older" }).click();
       await expect.element(history.getByText("System", { exact: true })).toBeVisible();
+    });
+  }),
+);
+
+it.effect("attaches a project document and detaches its link", () =>
+  Effect.gen(function* () {
+    using fixture = yield* setup();
+    yield* Effect.promise(async () => {
+      await using _app = await openApp(fixture.pageUrl);
+      const documents = page.getByRole("region", { name: "Documents" });
+      await documents.getByRole("button", { name: "Add document" }).click();
+      const path = documents.getByRole("textbox", { name: "Project-relative Markdown path" });
+      await path.fill("/docs/design.md");
+      await expect.element(documents.getByRole("button", { name: "Attach" })).toBeDisabled();
+      await path.fill("docs/design.md");
+      await documents.getByRole("button", { name: "Attach" }).click();
+      const document = documents.getByText("docs/design.md", { exact: true });
+      await expect.element(document).toBeVisible();
+      await documents.getByRole("button", { name: "Manage docs/design.md" }).click();
+      await page.getByRole("menuitem", { name: "Pin full text for docs/design.md" }).click();
+      await documents.getByRole("button", { name: "Manage docs/design.md" }).click();
+      await page.getByRole("menuitem", { name: "Unpin full text for docs/design.md" }).click();
+      await documents.getByRole("button", { name: "Manage docs/design.md" }).click();
+      await page.getByRole("menuitem", { name: "Full text", exact: true }).click();
+      await expect.element(documents.getByText(/Your choice · Full text/)).toBeVisible();
+      await documents.getByRole("button", { name: "Manage docs/design.md" }).click();
+      await page.getByRole("menuitem", { name: "Detach docs/design.md" }).click();
+      await expect.element(document).not.toBeInTheDocument();
+      expect(fixture.commands.map(({ type }) => type)).toEqual([
+        "group.attach-document",
+        "group.set-document-loading",
+        "group.set-document-loading",
+        "group.set-document-loading",
+        "group.detach-document",
+      ]);
+      expect(fixture.commands.slice(1)).toMatchObject([
+        { expectedRevision: 1, choice: "reference", userPinned: true },
+        { expectedRevision: 2, choice: "reference", userPinned: false },
+        { expectedRevision: 3, choice: "full" },
+        { expectedRevision: 4 },
+      ]);
     });
   }),
 );
