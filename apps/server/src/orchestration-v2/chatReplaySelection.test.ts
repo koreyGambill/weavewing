@@ -290,21 +290,49 @@ describe("selectChatReplay", () => {
     assert.deepStrictEqual(texts(roomy).slice(0, 2), [`assistant: ${longQuestion}`, "user: yes"]);
   });
 
-  it.each(["chronological", "user_first"] as const)(
-    "keeps an explicit revocation after an oversized question with %s priority",
-    (priority) => {
-      const question = `${"Context. ".repeat(4_000)}Should I also remove docs/v2?`;
-      const correction = "Do not remove docs/v1. Keep it for the migration guide.";
-      const items = [assistant(1, 1, question), user(2, 0, correction), user(3, 0, "yes")];
+  describe.each(["chronological", "user_first"] as const)("%s priority", (priority) => {
+    const question = `${"Context. ".repeat(4_000)}Should I also delete docs/v2?`;
 
-      assert.deepStrictEqual(texts(select(items, 2_000, priority)), [`user: ${correction}`]);
+    it("keeps a follow-up reversal with the intervening instruction in order", () => {
+      const instruction = "Do not delete docs/v2. Also delete docs/v1.";
+      const reversal = "No, actually keep docs/v1 too!";
+      const items = [assistant(1, 1, question), user(2, 0, instruction), user(3, 0, reversal)];
+
+      assert.deepStrictEqual(texts(select(items, 2_000, priority)), [
+        `user: ${instruction}`,
+        `user: ${reversal}`,
+      ]);
       assert.deepStrictEqual(texts(select(items, 40_000, priority)), [
         `assistant: ${question}`,
-        `user: ${correction}`,
-        "user: yes",
+        `user: ${instruction}`,
+        `user: ${reversal}`,
       ]);
-    },
-  );
+    });
+
+    it.each([
+      "Please do not delete docs/v1/index.md.",
+      "Actually, don’t delete docs/v1/index.md.",
+      "Keep docs/v1/index.md.",
+      "Do not remove docs/v1. Keep it for the migration guide.",
+    ])("keeps the standalone instruction %s", (instruction) => {
+      const items = [assistant(1, 1, question), user(2, 0, instruction)];
+      assert.deepStrictEqual(texts(select(items, 2_000, priority)), [`user: ${instruction}`]);
+    });
+
+    it.each([
+      "yes",
+      "Please don’t go ahead with it.",
+      "Don’t do any of those.",
+      "Do not proceed with either.",
+    ])("keeps the context-dependent reply %s with its question", (reply) => {
+      const items = [assistant(1, 1, question), user(2, 0, reply)];
+      assert.deepStrictEqual(texts(select(items, 2_000, priority)), []);
+      assert.deepStrictEqual(texts(select(items, 40_000, priority)), [
+        `assistant: ${question}`,
+        `user: ${reply}`,
+      ]);
+    });
+  });
 
   it("replays nothing when off and represents more turns as the budget grows", () => {
     const rows = [0, 2_000, 4_000, 10_000, 40_000].map((budget) => {
