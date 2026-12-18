@@ -189,10 +189,14 @@ const make = Effect.gen(function* () {
         ? delivery
         : { ...delivery, source: sources.get(delivery.documentId)! },
     );
+    const attempted = new Set(batch.map(({ documentId }) => documentId));
+    const settled = new Set(input.retained.map(({ documentId }) => documentId));
     return {
       deliveries,
       pinned: new Set(batch.filter((entry) => entry.pinned).map((entry) => entry.documentId)),
-      hasOmissions: batch.length < candidates.length,
+      hasOmissions: candidates.some(
+        ({ documentId }) => !attempted.has(documentId) && !settled.has(documentId),
+      ),
       nextOffset: (offset + batch.length) % (candidates.length || 1),
     };
   });
@@ -205,7 +209,10 @@ const make = Effect.gen(function* () {
   });
 
   const recover = Effect.fn("AttachedDocuments.recover")(function* (input: SelectInput) {
-    const { deliveries, pinned, hasOmissions, nextOffset } = yield* load({ ...input, recovery: true });
+    const { deliveries, pinned, hasOmissions, nextOffset } = yield* load({
+      ...input,
+      recovery: true,
+    });
     const ordinary = packRecovery(deliveries, input.bodyBudgetBytes, hasOmissions);
     const pinBudget = input.pinBudgetBytes ?? input.bodyBudgetBytes;
     let packed = ordinary;
@@ -223,7 +230,8 @@ const make = Effect.gen(function* () {
       );
       if (
         candidate.receipts.some(
-          ({ documentId }) => pinned.has(documentId) && ordinaryRows.get(documentId)?.delivery !== "full",
+          ({ documentId }) =>
+            pinned.has(documentId) && ordinaryRows.get(documentId)?.delivery !== "full",
         )
       )
         packed = candidate;
@@ -273,7 +281,8 @@ function packRecovery(entries: readonly Delivery[], budget: number, hasOmissions
   const receipts: RetainedDelivery[] = [];
   const omittedIds: string[] = [];
   for (let entry of entries) {
-    if (entry.delivery === "retained") continue;
+    const mode = entry.delivery;
+    if (mode === "retained") continue;
     let row =
       entry.text !== undefined && Buffer.byteLength(entry.text) > remaining
         ? undefined
@@ -290,8 +299,8 @@ function packRecovery(entries: readonly Delivery[], budget: number, hasOmissions
     body += row;
     remaining -= Buffer.byteLength(row);
     deliveries.push(entry);
-    if (entry.delivery !== undefined && entry.revision !== undefined) {
-      receipts.push({ documentId: entry.documentId, revision: entry.revision, mode: entry.delivery });
+    if (mode !== undefined && entry.delivery === mode && entry.revision !== undefined) {
+      receipts.push({ documentId: entry.documentId, revision: entry.revision, mode });
     }
   }
   if ((hasOmissions || omittedIds.length > 0) && Buffer.byteLength(omitted) <= remaining)

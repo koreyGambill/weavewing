@@ -143,6 +143,10 @@ it.effect("recovers a complete pinned Markdown file with expanded headroom", () 
     const edited = yield* recover({ ...referenceInput, retained: first.receipts });
     expect(edited.receipts[0]?.revision).toBeDefined();
     expect(edited.receipts[0]?.revision).not.toBe(revision);
+    yield* fs.writeFileString(path.join(root, filename), "t".repeat(1024 * 1024 + 1));
+    const truncated = yield* recover(referenceInput);
+    expect(truncated.content).toContain('"status":"oversized"');
+    expect(truncated.receipts).toEqual([]);
   }).pipe(Effect.provide(layer)),
 );
 
@@ -171,12 +175,12 @@ it("labels an escaped row that exceeds the envelope and keeps later rows", () =>
         text: "Final correction",
       },
     ],
-    650,
+    450,
   );
   expect(rendered).not.toContain('"source":"retained"');
   expect(rendered).toContain('"source":"large"');
   expect(rendered).toContain('"status":"oversized"');
   expect(rendered).toContain("Final correction");
   expect(rendered).not.toContain("é&amp;");
-  expect(Buffer.byteLength(rendered)).toBeLessThanOrEqual(650);
+  expect(Buffer.byteLength(rendered)).toBeLessThanOrEqual(450);
 });

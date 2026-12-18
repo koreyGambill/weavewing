@@ -126,38 +126,33 @@ export function deliverDocuments(
 ): Selection[] {
   let budget = Math.max(0, input.bodyBudgetBytes || 0);
   return candidates.map(({ pinned: _pinned, ...base }): Selection => {
-      const { documentId, requested: mode } = base;
-      const document = input.documents.get(documentId);
-      if (!document) return { ...base, gap: "missing" };
-      if (document === "oversized") return { ...base, gap: "oversized" };
-      const current = { ...base, revision: document.revision };
-      if (
-        input.retained.some(
-          (receipt) =>
-            receipt.documentId === documentId &&
-            receipt.revision === document.revision &&
-            strength[receipt.mode] >= strength[mode],
-        )
-      ) {
-        return { ...current, delivery: "retained" };
-      }
-      if (mode === "reference") return { ...current, delivery: mode };
-      if (
-        mode === "summary" &&
-        document.summary &&
-        document.summary.revision !== document.revision
-      ) {
-        return { ...current, gap: "stale" };
-      }
-      const body = mode === "full" ? document.text : document.summary?.text;
-      if (body === undefined) return { ...current, gap: "missing" };
-      const bytes = Buffer.byteLength(body);
-      if (bytes > budget) return { ...current, gap: "oversized" };
-      budget -= bytes;
-      return { ...current, delivery: mode, text: body };
-    });
+    const { documentId, requested: mode } = base;
+    const document = input.documents.get(documentId);
+    if (!document) return { ...base, gap: "missing" };
+    if (document === "oversized") return { ...base, gap: "oversized" };
+    const current = { ...base, revision: document.revision };
+    if (
+      input.retained.some(
+        (receipt) =>
+          receipt.documentId === documentId &&
+          receipt.revision === document.revision &&
+          strength[receipt.mode] >= strength[mode],
+      )
+    ) {
+      return { ...current, delivery: "retained" };
+    }
+    if (mode === "reference") return { ...current, delivery: mode };
+    if (mode === "summary" && document.summary && document.summary.revision !== document.revision) {
+      return { ...current, gap: "stale" };
+    }
+    const body = mode === "full" ? document.text : document.summary?.text;
+    if (body === undefined) return { ...current, gap: "missing" };
+    const bytes = Buffer.byteLength(body);
+    if (bytes > budget) return { ...current, gap: "oversized" };
+    budget -= bytes;
+    return { ...current, delivery: mode, text: body };
+  });
 }
-
 
 /** Select deliveries from authorized inputs. Supply receipts only for context retained by this session. */
 export function selectDocuments(

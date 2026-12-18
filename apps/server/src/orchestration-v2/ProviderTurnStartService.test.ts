@@ -3168,12 +3168,13 @@ const upkeepProjection = (
 };
 
 effectIt.effect.each([
+  { name: "inherited backlog", large: true, pinned: true, room: Infinity, backlog: true },
   { name: "ordinary recovery", large: false, pinned: true, room: Infinity },
   { name: "large explicit pin", large: true, pinned: true, room: Infinity },
   { name: "tight inline budget", large: true, pinned: true, room: 19_000 },
   { name: "tight rendered budget", large: true, pinned: true, room: 19_700 },
   { name: "ordinary full link", large: true, pinned: false, room: Infinity },
-])("recovers scoped documents after compaction with $name", ({ large, pinned, room }) =>
+])("recovers scoped documents after compaction with $name", ({ large, pinned, room, backlog }) =>
   Effect.gen(function* () {
     const environmentId = EnvironmentId.make("environment:test");
     const thread = { environmentId, threadId: ThreadId.make("thread-native-account-command") };
@@ -3187,7 +3188,9 @@ effectIt.effect.each([
       choice: "reference" | "summary" | "full",
       sourceThread = thread,
     ) => ({
-      id: GroupDocumentLinkId.make(`00000000-0000-4000-8000-00000000000${index}`),
+      id: GroupDocumentLinkId.make(
+        `00000000-0000-4000-8000-0000000000${String(index).padStart(2, "0")}`,
+      ),
       revision: 1,
       source: { kind: "artifact" as const, thread: sourceThread, id },
       choice,
@@ -3241,7 +3244,15 @@ effectIt.effect.each([
             answers: {},
           }),
     );
-    const groups = [goal, { ...goal, id: siblingId, documentLinks: [link(6, "sibling", "full")] }];
+    const inherited = Array.from({ length: 32 }, (_, index) =>
+      link(index + 10, `inherited-${index}`, "reference"),
+    );
+    const groups: Group[] = backlog
+      ? [
+          { ...goal, id: siblingId, kind: "initiative", documentLinks: inherited },
+          { ...goal, parentId: siblingId },
+        ]
+      : [goal, { ...goal, id: siblingId, documentLinks: [link(6, "sibling", "full")] }];
     const harness = makeLocalCommandHarness({
       text: "Continue the release.",
       threadRecord: "",
@@ -3272,7 +3283,9 @@ effectIt.effect.each([
       ) {
         harness.setProjection(upkeepProjection(initial, turns, attempt, compactedAt));
         harness.startTurn.mockClear();
+        artifactRead.mockClear();
         yield* service.start({ threadId: thread.threadId, runId: initial.runs[0]!.id });
+        expect(artifactRead.mock.calls.length).toBeLessThanOrEqual(16);
         return harness.startTurn.mock.calls[0]?.[0].message.text;
       });
       const turns = [{ ordinal: 1, attempt: 1, at: "2026-12-01T11:00:00Z", usedTokens: 400 }];
@@ -3301,6 +3314,23 @@ effectIt.effect.each([
       const next = yield* start(4, turns);
       expect(next).not.toContain("Hold deployment.");
       if (!fits) expect(next).toContain('"status":"oversized"');
+      if (backlog) {
+        expect(first).toContain("Additional attached document content was omitted.");
+        expect(first?.match(/"status":"missing"/g)).toHaveLength(2);
+        expect(next).toContain('"source":"inherited-');
+        const third = yield* start(5, turns);
+        const fourth = yield* start(6, turns);
+        const delivered = [first, next, third, fourth].flatMap(
+          (prompt) => prompt?.match(/"source":"inherited-\d+"/g) ?? [],
+        );
+        expect(delivered).toHaveLength(32);
+        expect(new Set(delivered).size).toBe(32);
+        expect(yield* start(7, turns)).not.toContain('"source":"inherited-');
+        revision = 3;
+        const edited = yield* start(8, turns);
+        expect(edited).toContain('"revision":"artifact:3:');
+        return;
+      }
       if (!large) {
         revision = 3;
         expect(yield* start(5, turns)).toContain("Hold deployment until Friday.");
