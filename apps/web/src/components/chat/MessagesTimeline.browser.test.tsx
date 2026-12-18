@@ -50,7 +50,7 @@ import { ContextArchiveRow } from "./ContextArchiveRow";
 import { createWorkspaceFocusController, workspaceAreaProps } from "../../lib/workspaceFocus";
 import { resolveTimelineIsAtEnd } from "./MessagesTimeline.logic";
 import { makeStreamingTimelineFixture, makeThreadFixture } from "../../test-fixtures";
-import { revealAnswerInChat, revealTaskInChat } from "../questions/questionReveal";
+import { revealAnswerInChat, revealQuestionInChat, revealTaskInChat } from "../questions/questionReveal";
 import { captureAssistantMessageOpening } from "../../lib/assistantTextSelection";
 import { chatMarkdownClipboardPayload } from "../../markdown-clipboard";
 import {
@@ -3990,6 +3990,63 @@ describe("question cards of a turn", () => {
     isWorking: false,
     latestRun: { runId, status: "completed", startedAt: CREATED_AT, completedAt: CREATED_AT },
   } as const;
+
+  it.each(["loaded", "paged"])("jumps to an older %s question", async (history) => {
+    const question = { ...askedQuestion, id: "Q201" };
+    setup({ questions: [question] });
+    const props = baseProps();
+    const framedEntries = entries("The agent continued working.").map((entry) =>
+      entry.kind === "thread-questions" ? { ...entry, questionIds: [question.id] } : entry,
+    );
+    const filler = Array.from({ length: 160 }, (_, index) =>
+      message(
+        `Agent result ${index}\n\n${"More output from this turn. ".repeat(90)}`,
+        { role: "assistant" },
+        `result-${index}`,
+      ),
+    );
+    const page = pendingHistoryLoad();
+    const onLoadEarlier = vi.fn(() => page.promise);
+    const timeline = (loaded: boolean) => (
+      <MessagesTimeline
+        {...props}
+        timelineEntries={
+          loaded ? [...filler.slice(0, 30), ...framedEntries, ...filler.slice(30)] : filler.slice(80)
+        }
+        historyControls={{
+          hasMoreHistory: !loaded,
+          historyCursor: loaded ? null : "earlier",
+          loading: false,
+          error: null,
+          onLoadEarlier,
+        }}
+      />
+    );
+    await using screen = await renderElement(timeline(history === "loaded"));
+    const list = props.listRef.current!;
+    await vi.waitFor(() => expect(list.getState().startBuffered).toBeGreaterThan(31));
+    const session = cdp();
+    await session.send("Emulation.setEmulatedMedia", {
+      features: [{ name: "prefers-reduced-motion", value: "no-preference" }],
+    });
+    try {
+      using scroll = vi.spyOn(list, "scrollToIndex");
+      revealQuestionInChat(props.routeThreadKey, question.id);
+      if (history === "paged") {
+        await vi.waitFor(() => expect(onLoadEarlier).toHaveBeenCalledTimes(1));
+        await screen.rerender(timeline(true));
+        page.finish();
+      }
+      await vi.waitFor(() =>
+        expect(scroll).toHaveBeenCalledWith(expect.objectContaining({ animated: false })),
+      );
+      expect(onLoadEarlier).toHaveBeenCalledTimes(history === "paged" ? 1 : 0);
+      const card = screen.getByRole("region", { name: `${question.id}: ${question.prompt}` });
+      await expect.element(card).toBeInViewport();
+    } finally {
+      await session.send("Emulation.setEmulatedMedia", { features: [] });
+    }
+  });
 
   it("keeps submitted corrections on the original card across separate timeline calls", async () => {
     const submitted = (notes: string) => ({

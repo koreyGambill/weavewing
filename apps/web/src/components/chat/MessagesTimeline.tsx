@@ -1060,7 +1060,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
   // An in-flow timeline, such as an inline side chat, has no list of its own to scroll.
   const inFlowTranscriptRef = useRef<HTMLDivElement | null>(null);
   const navigateTimeline = () => viewportRef.current?.navigate({ releasesFollow: true });
-  const revealRow = (index: number, afterScroll?: () => void) => {
+  const revealRow = (index: number, request: TimelineHistorySearchRequest<MessagesTimelineRow>) => {
+    const { afterScroll, jumpIfUnbuffered } = request;
     if (index < 0) return false;
     if (inFlow) {
       const shown = revealInFlowRow(
@@ -1075,11 +1076,13 @@ const ConversationTimeline = memo(function ConversationTimeline({
     // A list that is not mounted cannot show the row, so the reveal reports failure.
     const list = listRef.current;
     if (!list) return false;
+    const { startBuffered, endBuffered } = list.getState();
+    const jump = jumpIfUnbuffered && (index < startBuffered || index > endBuffered);
     navigateTimeline();
     void list
       .scrollToIndex({
         index,
-        animated: !window.matchMedia("(prefers-reduced-motion: reduce)").matches,
+        animated: !jump && !window.matchMedia("(prefers-reduced-motion: reduce)").matches,
         viewOffset: TIMELINE_MINIMAP_TARGET_OFFSET,
       })
       .then(afterScroll);
@@ -1093,7 +1096,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   });
   const revealOrSearch = (request: TimelineHistorySearchRequest<MessagesTimelineRow>) => {
     const index = request.locate(rows);
-    return index >= 0 ? revealRow(index, request.afterScroll) : searchHistory(request);
+    return index >= 0 ? revealRow(index, request) : searchHistory(request);
   };
   useQuestionReveal(routeThreadKey, rows.length, (target, notFound) => {
     const answer = parseAnswerReveal(target);
@@ -1101,6 +1104,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     const questionId = corrections.get(target)?.prior[0]?.id ?? target;
     return revealOrSearch({
       notFound,
+      jumpIfUnbuffered: answer === null && taskRef === null,
       throughEntryId: answer?.kind === "message" ? answer.id : undefined,
       locate: (list) =>
         list.findIndex((row) =>
