@@ -9,7 +9,7 @@ import { readBrowserClientSettings } from "../clientPersistenceStorage";
 import { __setClientSettingsForTests, getClientSettings } from "../hooks/useSettings";
 import { CacheFightOverlay } from "./CacheFightOverlay";
 
-it("renders both winners and pauses dismissal while confirming whether to turn fights off", async () => {
+it("lets clicks through, closes one fight, and pauses dismissal while confirming whether to turn fights off", async () => {
   const previous = getClientSettings();
   using _settings = { [Symbol.dispose]: () => __setClientSettingsForTests(previous) };
   __setClientSettingsForTests({ ...previous, cacheFightEnabled: true });
@@ -76,6 +76,13 @@ it("renders both winners and pauses dismissal while confirming whether to turn f
   expect(page.getByText("You win the cache").query()).not.toBeNull();
   await act(() => vi.advanceTimersByTime(1));
   expect(page.getByText("You win the cache").query()).toBeNull();
+
+  await show(0.84);
+  const close = page.getByRole("button", { name: "Close", exact: true });
+  await clickVisibleButton(close);
+  expect(close.query()).toBeNull();
+  expect(page.getByText("You win the cache").query()).toBeNull();
+  expect(getClientSettings().cacheFightEnabled).toBe(true);
 
   await show(0.11);
   await expect.element(page.getByText("Claude takes the cache")).toBeInTheDocument();
