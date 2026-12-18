@@ -4081,7 +4081,7 @@ describe("question cards of a turn", () => {
     await publish([replace(original, "Q2"), replace(recorded, "Q3"), resubmitted]);
     await screen.rerender(ui([...open, message("Use it for smoke tests.", {}, "resubmission")]));
     await assertOriginalCard();
-    await card.getByRole("button", { name: "Show your correction" }).click();
+    await card.getByRole("button", { name: "Show your answer" }).click();
     await vi.waitFor(() =>
       expect(
         screen.container.querySelector("[data-reference-marked]")?.closest("[data-message-id]"),

@@ -346,6 +346,14 @@ export function composerQuestionAnswer(
   return { status: threadQuestionHasDraft(question) ? "draft" : "empty", question };
 }
 
+export function questionComposerDisplayRef(
+  questionId: string,
+  questions: readonly ThreadQuestion[],
+  fallback = questionId,
+): string {
+  return questionCorrectionChains(questions).get(questionId)?.prior[0]?.id ?? fallback;
+}
+
 const CHIP_TITLE_MAX = 28;
 
 /** A question's title or chosen options cut to fit a chip, at a word where one is near. */
@@ -367,9 +375,10 @@ function chipText(text: string): string {
 export function threadQuestionChipLabel(
   record: ArtifactAnswerContextRecord,
   answer: ComposerQuestionAnswer | null,
+  ref = record.questionId,
 ): { readonly text: string; readonly note: boolean } | null {
   if (!isQuestionRecord(record)) return null;
-  const head = `${record.questionId} · ${chipText(record.question)}`;
+  const head = `${ref} · ${chipText(record.question)}`;
   const hasNote = (notes: string) => notes.trim() !== "";
   if (isQuestionComment(record)) return { text: `${head} · discuss`, note: hasNote(record.note) };
   if (answer === null || answer.status === "unknown") {

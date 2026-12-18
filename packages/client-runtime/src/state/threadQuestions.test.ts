@@ -6,6 +6,7 @@ import {
   nextThreadQuestionImageNumber,
   sectionThreadQuestions,
   questionCorrectionChains,
+  questionComposerDisplayRef,
   sentAnswerChosenOptionIds,
   syncComposerQuestionAnswers,
   composerQuestionAnswer,
@@ -476,6 +477,25 @@ describe("thread questions", () => {
     ).toEqual([]);
     expect(threadQuestionStatus(after, undefined)).toBe("deferred");
     expect(threadQuestionStatus(after, "discuss")).toBe("comment-in-composer");
+  });
+
+  it("labels a reopened note-only answer by its original question without changing its identity", () => {
+    const answer = { ...draft([], "Earlier answer"), submittedAt: "2026-09-04T12:00:00.000Z" };
+    const original = question("Q1", "replaced", { answer, answeredBy: "user", replacedBy: "Q2" });
+    const prior = { ...original, id: "Q2", replacedBy: "Q3" };
+    const latest = question("Q3", "open", {
+      prompt: original.prompt,
+      answer: draft([], "New answer"),
+    });
+    const questions = [latest, prior, original];
+    const record = threadQuestionAnswerRecord("t1", latest)!;
+    const ref = questionComposerDisplayRef(record.questionId, questions);
+
+    expect(ref).toBe("Q1");
+    expect(
+      threadQuestionChipLabel(record, composerQuestionAnswer("t1", record, questions), ref),
+    ).toEqual({ text: "Q1 · Prompt Q1 · note only", note: false });
+    expect(record.questionId).toBe("Q3");
   });
 
   it("labels an answer chip with its question's live picks by their text and a note glyph", () => {

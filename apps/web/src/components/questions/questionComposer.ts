@@ -1,4 +1,5 @@
 import {
+  questionComposerDisplayRef,
   syncComposerQuestionAnswers,
   withoutThreadQuestionRecords,
   threadQuestionsInComposer,
@@ -83,6 +84,7 @@ export function removeQuestionAnswerFromComposer(
 function addQuestionDiscussionToComposer(
   threadRef: ScopedThreadRef,
   question: Pick<ThreadQuestion, "id" | "prompt">,
+  ref: string,
 ) {
   removeQuestionAnswerFromComposer(threadRef, question.id);
   addWaitingItemDiscuss(
@@ -90,7 +92,7 @@ function addQuestionDiscussionToComposer(
     waitingItemDiscussRecord({
       itemKind: "question",
       key: question.id,
-      ref: question.id,
+      ref,
       title: threadQuestionTitle(question.prompt),
     }),
   );
@@ -119,7 +121,11 @@ export function addQuestionResponseToComposer(
   const latest = flushed.saved?.questions.find((question) => question.id === shown.id) ?? shown;
   const kind = questionResponseKind(latest, keepOpen);
   if (kind === "discussion") {
-    addQuestionDiscussionToComposer(threadRef, latest);
+    addQuestionDiscussionToComposer(
+      threadRef,
+      latest,
+      questionComposerDisplayRef(latest.id, flushed.saved?.questions ?? [], ref),
+    );
     return true;
   }
   const record = questionAnswerForComposer(threadRef.threadId, shown, flushed);
@@ -151,7 +157,12 @@ export function syncQuestionAnswersInComposer(
     answering,
     discussing,
   );
-  for (const question of toDiscussion) addQuestionDiscussionToComposer(threadRef, question);
+  for (const question of toDiscussion)
+    addQuestionDiscussionToComposer(
+      threadRef,
+      question,
+      questionComposerDisplayRef(question.id, workspace.questions),
+    );
   const answers = toAnswer.flatMap((question) => {
     const record = threadQuestionAnswerRecord(threadRef.threadId, question);
     return record === null ? [] : [record];
@@ -180,10 +191,11 @@ export async function addDraftedAnswersToComposer(input: {
   /** Only these questions' answers, such as a design group's choices. */
   readonly only?: ReadonlySet<string>;
 }): Promise<boolean> {
+  const flushed = await input.writer.flushAll(input.saveDraft);
   const drafted = draftedAnswersForComposer(
     input.threadRef.threadId,
     input.workspace,
-    await input.writer.flushAll(input.saveDraft),
+    flushed,
     input.only,
   );
   if (drafted === null) {
@@ -199,8 +211,12 @@ export async function addDraftedAnswersToComposer(input: {
       useComposerDraftStore.getState().getComposerDraft(input.threadRef)?.waitingItems ?? []
     ).flatMap((record) => (record.itemKind === "question" ? [record.key] : [])),
   );
+  const saved = flushed?.saved;
+  const workspace =
+    saved && saved.revision > (input.workspace?.revision ?? -1) ? saved : input.workspace;
+  const questions = workspace?.questions ?? [];
   const hasOptions = new Set(
-    (input.workspace?.questions ?? []).flatMap((question) =>
+    questions.flatMap((question) =>
       question.options.length > 0 ? [question.id] : [],
     ),
   );
@@ -212,10 +228,11 @@ export async function addDraftedAnswersToComposer(input: {
   );
   if (!addQuestionAnswersToComposer(input.threadRef, answers)) return false;
   for (const record of discussions)
-    addQuestionDiscussionToComposer(input.threadRef, {
-      id: record.questionId,
-      prompt: record.question,
-    });
+    addQuestionDiscussionToComposer(
+      input.threadRef,
+      { id: record.questionId, prompt: record.question },
+      questionComposerDisplayRef(record.questionId, questions),
+    );
   const added = answers.length + discussions.length;
   const elsewhere = input.elsewhereTitle ?? null;
   if (added > 0)
