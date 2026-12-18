@@ -33,6 +33,7 @@ import "~/index.css";
 import { messageRevealFromLocation } from "~/lib/assistantCitationNavigation";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { getRouter } from "~/router";
+import { usePromptStashStore } from "~/promptStashStore";
 import { useComposerDraftStore } from "../../composerDraftStore";
 import { useThreadContextSidebarStore } from "../../threadContextSidebarStore";
 import { useRightPanelStore } from "../../rightPanelStore";
@@ -233,6 +234,19 @@ it("counts only this thread's questions and tasks, leaving decisions and proposa
 it("switches the one open area between kinds without closing it or losing the draft", async () => {
   using _environment = installFakeEnvironment([current, busy]);
   using _decisions = answerRpc(WS_METHODS.decisionsList, () => Effect.succeed(NO_DECISIONS));
+  const stashId = "local-controls-stash";
+  usePromptStashStore.getState().stashEntry({
+    id: stashId,
+    createdAt: "2026-01-01T00:00:00.000Z",
+    prompt: "A saved prompt",
+    attachments: [],
+    files: [],
+    droppedImageNames: [],
+    records: [],
+  });
+  using _stash = {
+    [Symbol.dispose]: () => usePromptStashStore.getState().takeEntry(stashId),
+  };
   await using _app = await mountApp();
   act(() => useComposerDraftStore.getState().setPrompt(threadRef, "Keep this draft"));
   await expect.element(page.getByTestId("composer-editor")).toHaveTextContent("Keep this draft");
@@ -242,6 +256,17 @@ it("switches the one open area between kinds without closing it or losing the dr
   const questionArea = area("Questions in this thread");
   await expect.element(questionArea.getByRole("button", { name: "Q1: Item Q1" })).toBeVisible();
   await expect.element(page.getByRole("button", { name: "T1: Item T1" })).not.toBeInTheDocument();
+
+  const stashButton = page
+    .getByRole("group", { name: "This thread's items" })
+    .getByRole("button", { name: "Stashed prompts: 1" });
+  const stashMenu = page.getByRole("list", { name: "Stashed prompts" });
+  await stashButton.click();
+  await expect.element(questionArea).not.toBeInTheDocument();
+  await expect.element(stashMenu).toBeVisible();
+  await questions().click();
+  await expect.element(stashMenu).not.toBeInTheDocument();
+  await expect.element(questionArea).toBeVisible();
 
   await tasks().click();
   await expect.element(questions()).toHaveAttribute("aria-expanded", "false");
@@ -264,6 +289,16 @@ it("switches the one open area between kinds without closing it or losing the dr
   expect(useComposerDraftStore.getState().getComposerDraft(threadRef)?.prompt).toBe(
     "Keep this draft",
   );
+  await page.viewport(320, 760);
+  await expect.element(stashButton).toBeVisible();
+  await vi.waitFor(() =>
+    expect(stashButton.element().getBoundingClientRect().right).toBeLessThanOrEqual(
+      window.innerWidth,
+    ),
+  );
+  await stashButton.click();
+  await stashMenu.getByRole("button", { name: "Delete stashed prompt" }).click();
+  await expect.element(stashButton).not.toBeInTheDocument();
 });
 
 it("keeps only the buttons with something to show, and no row once nothing here waits", async () => {
