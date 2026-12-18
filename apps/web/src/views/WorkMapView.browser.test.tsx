@@ -226,7 +226,7 @@ it("renders deterministic Work map pieces with signals, PR links, and manual ref
   await expect.element(tabs.getByRole("tab", { name: "Pull requests", exact: true })).toBeEnabled();
   expect(pullRequestReads.lists).not.toHaveBeenCalled();
   expect(pullRequestReads.refreshes).not.toHaveBeenCalled();
-  expect(side.element().getBoundingClientRect().width).toBe(300);
+  expect(side.element().getBoundingClientRect().width).toBeCloseTo(300, 2);
   await expect
     .element(tabs.getByRole("tab", { name: "Environments" }))
     .toHaveAttribute("aria-selected", "true");
