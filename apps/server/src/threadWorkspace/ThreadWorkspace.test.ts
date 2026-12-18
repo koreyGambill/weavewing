@@ -2878,6 +2878,24 @@ it.effect.each([
       ).toMatchObject({
         _tag: "Failure",
       });
+      const historyIndex = h.messages.indexOf(source);
+      for (const historicalSource of [
+        { ...source, threadId: ThreadId.make("other-correction-thread") },
+        { ...source, role: "assistant" as const },
+        { ...source, createdAt: DateTime.add(at, { milliseconds: -1 }) },
+      ]) {
+        h.messages[historyIndex] = historicalSource;
+        expect(
+          yield* h.service.questionUpdate({ ...latestInput, id }, "agent").pipe(Effect.result),
+        ).toMatchObject({
+          _tag: "Failure",
+          failure: {
+            code: "invalid",
+            message: "The submitted answer's source is unavailable or out of order.",
+          },
+        });
+      }
+      h.messages[historyIndex] = source;
       const latest = yield* h.service.questionUpdate({ ...latestInput, id }, "agent");
       expect(latest.correction).toEqual({ id: "Q3", replaced: "Q2" });
       for (const id of ["Q1", "Q2", "Q3"]) {
