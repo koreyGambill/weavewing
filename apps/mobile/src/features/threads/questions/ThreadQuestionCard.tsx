@@ -8,8 +8,8 @@ import {
   withCarriedNote,
 } from "@weave/client-runtime/state/thread-question-card";
 import {
-  threadQuestionReplaced,
   threadQuestionStatus,
+  type QuestionCorrectionChain,
   type ThreadQuestionStatus,
 } from "@weave/client-runtime/state/thread-questions";
 import {
@@ -59,10 +59,7 @@ import { QuestionSentNotes } from "./QuestionSentNotes";
 import { VisualGridOptions, VisualQuestionOptions } from "./VisualQuestionOptions";
 import { useWaitingItemKeysInComposer } from "../waiting/waitingItemDiscuss";
 
-import {
-  questionCorrectionChains,
-  type QuestionCorrectionChain,
-} from "@weave/client-runtime/state/thread-questions";
+import { questionIndex } from "./questionIndex";
 import { QuestionCorrectionHistory } from "./QuestionCorrectionHistory";
 
 const NOTE_SAVE_DELAY_MS = 600;
@@ -92,10 +89,11 @@ export interface ThreadQuestionCardProps {
  */
 export function ThreadQuestionCard(props: ThreadQuestionCardProps) {
   const { workspace, sentNotes } = useThreadQuestionsWorkspace(props.threadRef);
-  const correction = questionCorrectionChains(workspace?.questions ?? []).get(props.questionId);
-  const question =
-    correction?.latest ?? workspace?.questions.find((entry) => entry.id === props.questionId);
-  if (workspace == null || question === undefined) return null;
+  if (workspace == null) return null;
+  const { corrections, byId, replacedBy } = questionIndex(workspace.questions);
+  const correction = corrections.get(props.questionId);
+  const question = correction?.latest ?? byId.get(props.questionId);
+  if (question === undefined) return null;
   return (
     <QuestionCard
       key={question.id}
@@ -107,9 +105,7 @@ export function ThreadQuestionCard(props: ThreadQuestionCardProps) {
       question={question}
       correction={correction}
       onRevealCorrectionSource={props.onRevealCorrectionSource}
-      replaces={
-        correction === undefined ? threadQuestionReplaced(workspace.questions, question.id) : null
-      }
+      replaces={correction === undefined ? (replacedBy.get(question.id) ?? null) : null}
       sentNotes={sentNotes.filter((entry) => entry.questionId === question.id)}
       revision={workspace.revision}
     />
