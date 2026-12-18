@@ -347,7 +347,7 @@ function QuestionCard(props: {
   const pictured =
     question.visual !== undefined ||
     (designs?.some((option) => option.mockAttachmentId !== null) ?? false);
-  const draftError = `${question.id}'s draft did not save. Try again once the connection is back.`;
+  const draftError = `${original.id}'s draft did not save. Try again once the connection is back.`;
   const staged = inComposer === "answer";
 
   const toggle = (optionId: string) => {
@@ -375,7 +375,7 @@ function QuestionCard(props: {
   // The saver keeps what was typed after a refused write, so only the reason needs showing.
   const refusedError = () => {
     const reason = questionDraftRefusal(threadRef, question.id);
-    return reason === null ? draftError : `${question.id}'s draft did not save: ${reason}`;
+    return reason === null ? draftError : `${original.id}'s draft did not save: ${reason}`;
   };
   const flush = async () => {
     const flushed = await draft.flush();
@@ -400,7 +400,7 @@ function QuestionCard(props: {
     });
     setBusy(false);
     if (!AsyncResult.isSuccess(result)) {
-      setError(`${question.id} did not change. Try again once the connection is back.`);
+      setError(`${original.id} did not change. Try again once the connection is back.`);
       return false;
     }
     // Set aside means not answered now, so its chip leaves the message; a refused change keeps it.

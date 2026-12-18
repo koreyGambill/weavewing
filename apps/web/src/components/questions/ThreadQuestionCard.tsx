@@ -178,6 +178,7 @@ export const ThreadQuestionCard = memo(function ThreadQuestionCard({
   renderOptions,
 }: ThreadQuestionCardProps) {
   const canAct = useAtomValue(threadQuestionDraft.permissionAtom(threadRef.environmentId));
+  const original = correction?.prior[0] ?? question;
   const {
     chosenOptionIds,
     notes,
@@ -190,10 +191,10 @@ export const ThreadQuestionCard = memo(function ThreadQuestionCard({
     flushNote,
     failed,
     retry,
-  } = useQuestionDraftEdits(threadRef, question, (id, reason) =>
+  } = useQuestionDraftEdits(threadRef, question, (_id, reason) =>
     toastManager.add({
       type: "error",
-      title: `${id}'s draft did not save`,
+      title: `${original.id}'s draft did not save`,
       description: `${reason} What you typed stays on the card.`,
     }),
   );
@@ -324,7 +325,7 @@ export const ThreadQuestionCard = memo(function ThreadQuestionCard({
     const error = squashAtomCommandFailure(result);
     toastManager.add({
       type: "error",
-      title: `${question.id}'s goal did not change`,
+      title: `${original.id}'s goal did not change`,
       description: error instanceof Error ? error.message : "The server refused it.",
     });
   };
@@ -333,7 +334,13 @@ export const ThreadQuestionCard = memo(function ThreadQuestionCard({
     // Notes still waiting or in flight are part of what the user means to queue.
     const flushed = await writer().flush(question.id, saveDraft);
     setBusy(false);
-    if (addQuestionResponseToComposer(threadRef, question, flushed, keep)) onQueued?.();
+    if (
+      addQuestionResponseToComposer(threadRef, question, flushed, {
+        keepOpen: keep,
+        ref: original.id,
+      })
+    )
+      onQueued?.();
   };
   const removeFromComposer = () => {
     removeQuestionAnswerFromComposer(threadRef, question.id);
@@ -379,7 +386,7 @@ export const ThreadQuestionCard = memo(function ThreadQuestionCard({
   const nextReference = (
     <NextReferenceButton
       item={{ kind: "question", questionId: question.id }}
-      refLabel={question.id}
+      refLabel={original.id}
       pointers={questionPointers(question)}
     />
   );
@@ -419,7 +426,6 @@ export const ThreadQuestionCard = memo(function ThreadQuestionCard({
       <QuestionStatusBadge status={status} reserveWidth={reserveWidth} />
     );
 
-  const original = correction?.prior[0] ?? question;
   const idFacts = {
     kind: "question",
     askedAt: original.createdAt,
@@ -474,7 +480,7 @@ export const ThreadQuestionCard = memo(function ThreadQuestionCard({
       meta={
         <>
           {closed ? null : failed ? (
-            <QuestionDraftNotSaved questionId={question.id} onRetry={retry} />
+            <QuestionDraftNotSaved questionId={original.id} onRetry={retry} />
           ) : editedFromComposer ? (
             <span role="status" className="text-xs text-muted-foreground">
               Updated from the composer
@@ -487,7 +493,7 @@ export const ThreadQuestionCard = memo(function ThreadQuestionCard({
           {nextReference}
           <QuestionTargetMenu
             environmentId={threadRef.environmentId}
-            questionId={question.id}
+            questionId={original.id}
             targetGroupId={question.targetGroupId}
             // The server retags only a question still waiting on the user. A pending retag
             // leaves the control enabled, so focus stays on it once the menu closes.
@@ -600,7 +606,7 @@ export const ThreadQuestionCard = memo(function ThreadQuestionCard({
               unstyled
               size="sm"
               rows={1}
-              aria-label={`Note for ${question.id}`}
+              aria-label={`Note for ${original.id}`}
               maxLength={THREAD_QUESTION_NOTE_MAX_CHARS}
               placeholder={question.options.length > 0 ? "Add a note…" : "Your answer…"}
               value={notes}
@@ -637,7 +643,7 @@ export const ThreadQuestionCard = memo(function ThreadQuestionCard({
               {agentWithdrew ? null : (
                 <HelpButton
                   help={editable ? HELP.dismiss : HELP.sent}
-                  aria-label={`Dismiss ${question.id}`}
+                  aria-label={`Dismiss ${original.id}`}
                   aria-description={editable ? HELP.dismiss : HELP.sent}
                   disabled={!usable}
                   onClick={() => void changeState("withdrawn")}
@@ -698,7 +704,7 @@ export const ThreadQuestionCard = memo(function ThreadQuestionCard({
         <p className="text-xs whitespace-pre-wrap text-muted-foreground">{snooze.note}</p>
       ) : null}
       {!closed && noteImages.length > 0 ? (
-        <ul aria-label={`Images for ${question.id}`} className="flex flex-wrap gap-1.5">
+        <ul aria-label={`Images for ${original.id}`} className="flex flex-wrap gap-1.5">
           {noteImages.map(({ image, number, marker }) => (
             <li
               key={image.id}

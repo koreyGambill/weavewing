@@ -11,10 +11,12 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 export function QuestionDismissedTimelineRow({
   threadRef,
   questionId,
+  questionRef,
   title,
 }: {
   readonly threadRef: ScopedThreadRef;
   readonly questionId: string;
+  readonly questionRef: string;
   readonly title: string;
 }) {
   const canAct = useAtomValue(threadQuestionUpdate.permissionAtom(threadRef.environmentId));
@@ -31,7 +33,7 @@ export function QuestionDismissedTimelineRow({
   return (
     <p className="flex min-w-0 items-center justify-center gap-1.5 px-1 text-xs text-muted-foreground">
       <span className="min-w-0 truncate">
-        You dismissed {questionId} · {title}
+        You dismissed {questionRef} · {title}
       </span>
       <Tooltip>
         <TooltipTrigger render={<span className="inline-flex" />}>
@@ -40,7 +42,7 @@ export function QuestionDismissedTimelineRow({
           </Button>
         </TooltipTrigger>
         <TooltipPopup side="top" className="max-w-72">
-          Reopen {questionId}. It returns to your count and starts no turn.
+          Reopen {questionRef}. It returns to your count and starts no turn.
         </TooltipPopup>
       </Tooltip>
     </p>

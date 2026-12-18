@@ -133,6 +133,7 @@ export function DesignGroupCard({
     current === undefined ? null : (
       <DesignOptionTabs
         question={current}
+        questionRef={correction?.prior[0]?.id ?? current.id}
         threadRef={threadRef}
         viewedId={viewed[current.id] ?? designDefaultOptionId(current)}
         onView={(optionId) => {
@@ -338,6 +339,7 @@ function DesignChoiceRow({
  */
 function DesignOptionTabs({
   question,
+  questionRef,
   threadRef,
   viewedId,
   onView,
@@ -348,6 +350,7 @@ function DesignOptionTabs({
   onChoose,
 }: QuestionOptionsSlot & {
   readonly question: ThreadQuestion;
+  readonly questionRef: string;
   readonly threadRef: ScopedThreadRef;
   readonly viewedId: string | null;
   readonly onView: (optionId: string) => void;
@@ -376,7 +379,7 @@ function DesignOptionTabs({
     >
       <div className="flex min-w-0 items-start gap-1">
         <Tabs.List
-          aria-label={`Options for ${question.id}`}
+          aria-label={`Options for ${questionRef}`}
           className="flex min-w-0 flex-1 flex-wrap gap-0.5"
         >
           {options.map((option) => (
@@ -417,7 +420,7 @@ function DesignOptionTabs({
       </div>
       {compared ? (
         <ul
-          aria-label={`Options for ${question.id} side by side`}
+          aria-label={`Options for ${questionRef} side by side`}
           className="grid min-w-0 gap-3 @xl/design-options:grid-cols-2 @4xl/design-options:grid-cols-3"
         >
           {options.map((option) => (

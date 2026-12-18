@@ -2147,10 +2147,10 @@ function timelineRowSpanIndices(
   return Array.from({ length: last - first + 1 }, (_, i) => first + i);
 }
 
-function QuestionDismissedRow({ questionId, title }: { questionId: string; title: string }) {
+function QuestionDismissedRow(props: { questionId: string; questionRef: string; title: string }) {
   const ctx = use(TimelineRowCtx);
   return ctx.threadRef ? (
-    <QuestionDismissedTimelineRow threadRef={ctx.threadRef} questionId={questionId} title={title} />
+    <QuestionDismissedTimelineRow threadRef={ctx.threadRef} {...props} />
   ) : null;
 }
 
@@ -2473,7 +2473,11 @@ const TimelineRowContent = memo(function TimelineRowContent({ row }: { row: Time
       {row.kind === "thread-answer" ? <ThreadAnswerRow answerRef={row.answerRef} /> : null}
       {row.kind === "thread-decision" ? <ThreadDecisionRow decisionId={row.decisionId} /> : null}
       {row.kind === "question-dismissed" ? (
-        <QuestionDismissedRow questionId={row.questionId} title={row.title} />
+        <QuestionDismissedRow
+          questionId={row.questionId}
+          questionRef={row.questionRef}
+          title={row.title}
+        />
       ) : null}
       {row.kind === "viewed-images" ? <ViewedImagesTimelineRow row={row} /> : null}
       {row.kind === "mcp-app" ? <McpAppTimelineRow row={row} /> : null}

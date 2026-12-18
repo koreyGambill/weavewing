@@ -62,13 +62,14 @@ describe("waitingToolLists", () => {
           waiting: [
             item("question", "Q1", "replaced"),
             item("question", "Q2", "replaced"),
-            item("question", "Q3"),
+            item("question", "Q1", "open", { key: "Q3" }),
           ],
         }),
       ],
       [ENV],
     );
-    expect(refs(lists.questions)).toEqual(["corrections/Q3"]);
+    expect(refs(lists.questions)).toEqual(["corrections/Q1"]);
+    expect(lists.questions[0]?.itemKey).toBe("Q3");
     expect(lists.deferred).toEqual([]);
   });
 

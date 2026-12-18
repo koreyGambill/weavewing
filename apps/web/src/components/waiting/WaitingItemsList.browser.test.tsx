@@ -1,6 +1,7 @@
 import { scopeThreadRef } from "@weave/client-runtime/environment";
 import {
   type EnvironmentId,
+  questionWaitingItems,
   ThreadId,
   type ThreadQuestion,
   type ThreadWorkspace,
@@ -145,9 +146,7 @@ it("shows the original question number when answering its reopened version", asy
   await using screen = await render(
     <WaitingItemsList
       threadRef={threadRef}
-      groups={groupWaitingItems([
-        { kind: "question", ref: open.id, key: open.id, title: open.prompt, state: "open" },
-      ])}
+      groups={groupWaitingItems(questionWaitingItems({ questions: [original, corrected, open] }))}
       workspace={{ ...workspace, questions: [original, corrected, open] }}
       unlisted={0}
       hasQuestions
