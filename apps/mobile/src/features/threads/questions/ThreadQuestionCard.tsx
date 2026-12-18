@@ -430,17 +430,20 @@ function QuestionCard(props: {
   if (outcome !== null) {
     return (
       <View className="gap-2 rounded-2xl border border-border bg-card-alt px-3.5 py-2.5">
-        <View className="flex-row items-center gap-2">
+        <View className={correction ? "gap-2" : "flex-row items-center gap-2"}>
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={`${original.id}: ${question.prompt}. ${outcome}${unsentNote ? `. Unsent note: ${unsentNote}` : ""}`}
             accessibilityHint={expanded ? "Shows one line" : "Shows the whole question"}
             accessibilityState={{ expanded }}
             onPress={() => setExpanded((current) => !current)}
-            className="min-h-11 min-w-0 flex-1 justify-center gap-0.5 active:opacity-70"
+            className={cn(
+              "min-h-11 min-w-0 justify-center gap-0.5 active:opacity-70",
+              !correction && "flex-1",
+            )}
           >
             <Text
-              numberOfLines={expanded ? undefined : 1}
+              numberOfLines={expanded || correction ? undefined : 1}
               className="font-weave-medium text-sm text-foreground-secondary"
             >
               <Text className="font-weave-bold text-foreground-muted">
@@ -458,7 +461,7 @@ function QuestionCard(props: {
             ) : null}
             {unsentNote ? (
               <Text
-                numberOfLines={expanded ? undefined : 1}
+                numberOfLines={expanded || correction ? undefined : 1}
                 className="font-sans text-xs text-foreground-secondary"
               >
                 <Text className="text-foreground-muted">Unsent note: </Text>
@@ -466,18 +469,20 @@ function QuestionCard(props: {
               </Text>
             ) : null}
           </Pressable>
-          {question.state === "answered" ? <StatusBadge status={status} /> : null}
-          {reopenable ? (
-            <Button
-              label="Reopen"
-              accessibilityLabel={`Reopen ${question.id}`}
-              disabled={!canAct || busy}
-              onPress={() => {
-                setExpanded(false);
-                void changeState("open");
-              }}
-            />
-          ) : null}
+          <View className="flex-row flex-wrap items-center justify-between gap-2">
+            {question.state === "answered" ? <StatusBadge status={status} /> : null}
+            {reopenable ? (
+              <Button
+                label="Reopen"
+                accessibilityLabel={`Reopen ${original.id}`}
+                disabled={!canAct || busy}
+                onPress={() => {
+                  setExpanded(false);
+                  void changeState("open");
+                }}
+              />
+            ) : null}
+          </View>
         </View>
         {correction === undefined ? null : (
           <QuestionCorrectionHistory
@@ -564,7 +569,7 @@ function QuestionCard(props: {
   );
   const noteField = (className?: string) => (
     <TextInput
-      accessibilityLabel={`Note for ${question.id}`}
+      accessibilityLabel={`Note for ${original.id}`}
       maxLength={THREAD_QUESTION_NOTE_MAX_CHARS}
       placeholder={question.options.length > 0 ? "Add a note…" : "Your answer…"}
       value={notes}
@@ -630,7 +635,7 @@ function QuestionCard(props: {
             fullWidth
             size="row"
             label="Reopen"
-            accessibilityLabel={`Reopen ${question.id}`}
+            accessibilityLabel={`Reopen ${original.id}`}
             disabled={!usable || agentWithdrew}
             onPress={() => void changeState("open")}
           />
@@ -647,7 +652,7 @@ function QuestionCard(props: {
           fullWidth
           size="row"
           label="Dismiss"
-          accessibilityLabel={`Dismiss ${question.id}`}
+          accessibilityLabel={`Dismiss ${original.id}`}
           accessibilityHint="Closes it without answering. The agent will see that you dismissed it when you next send a message."
           disabled={!usable || agentWithdrew}
           onPress={() => void changeState("withdrawn")}
@@ -661,8 +666,8 @@ function QuestionCard(props: {
           label={staged ? "Cancel" : "Add to message"}
           accessibilityLabel={
             staged
-              ? `Take ${question.id} out of your message`
-              : `Add ${question.id} to your message`
+              ? `Take ${original.id} out of your message`
+              : `Add ${original.id} to your message`
           }
           accessibilityHint={
             staged
