@@ -190,3 +190,28 @@ it("accepts a scoped decision and requires an explicit base revision to change i
   expect(accepts(withdraw)).toBe(true);
   expect(accepts({ ...withdraw, expectedVersion: 0 })).toBe(false);
 });
+
+it("accepts optional dated reports only against a specific completion", () => {
+  const report = {
+    kind: "install",
+    summary: "Installed on review machine",
+    revision: "v1",
+    destination: "Laptop",
+    url: "https://example.test/results",
+  };
+  const command = {
+    type: "group.add-evidence",
+    groupId,
+    initiativeId: groupId,
+    completionSequence: 8,
+    report,
+  };
+  const accepts = (patch: object) =>
+    validDispatch({ commandId: "evidence", commands: [{ ...command, ...patch }] });
+  expect(accepts({})).toBe(true);
+  expect(accepts({ completionSequence: 0 })).toBe(false);
+  expect(accepts({ report: { ...report, summary: "" } })).toBe(false);
+  expect(accepts({ report: { ...report, url: "javascript:alert(1)" } })).toBe(false);
+  expect(accepts({ report: { ...report, kind: "verified" } })).toBe(false);
+  expect(accepts({ report: { ...report, correctsSequence: 0 } })).toBe(false);
+});
