@@ -1,5 +1,8 @@
 import {
   isWaitingItemState,
+  questionWaitingItems,
+  threadQuestionRefLabel,
+  type ThreadQuestion,
   waitingTotalWithAnswers,
   type ThreadQuestionSnoozeWake,
   type TrackedAnswerWaitingRow,
@@ -244,12 +247,29 @@ const ITEM_STATUS: Record<WaitingItemKind, Record<WaitingItemSummary["state"], s
   },
 };
 
-/**
- * A thread's Collaboration history on one tab, from the rows its shell already carries: questions
- * and tasks that no longer wait on the user, with snoozed ones saying how they come back, and
- * tracked asks still waiting for an answer. Nothing here is counted on the tab, so showing history
- * never inflates what waits.
- */
+/** The shell drops closed questions and caps the rest. Use the thread workspace for history. */
+export function earlierQuestions(questions: readonly ThreadQuestion[]): CollaborationHistoryRow[] {
+  const waiting = collaborationHistory("questions", questionWaitingItems({ questions }), undefined);
+  const byId = new Map(waiting.map((row) => [row.key, row]));
+  return questions.toReversed().flatMap((question): CollaborationHistoryRow[] => {
+    const { id, prompt, state } = question;
+    const ref = threadQuestionRefLabel(question);
+    if (state === "open" || state === "deferred") {
+      const row = byId.get(id);
+      return row ? [{ ...row, ref, title: prompt }] : [];
+    }
+    const status =
+      state === "answered"
+        ? "Answered"
+        : state === "replaced"
+          ? "Replaced"
+          : question.userChangedAt
+            ? "Dismissed"
+            : "Withdrawn";
+    return [{ key: id, ref, title: prompt, status }];
+  });
+}
+
 export function collaborationHistory(
   tab: "questions" | "answers" | "tasks",
   waiting: ReadonlyArray<WaitingItemSummary> | undefined,

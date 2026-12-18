@@ -996,6 +996,21 @@ it.effect("keeps a paused or blocked goal open with its reason until it resumes"
       ),
       "invalid-status-reason",
     );
+    assert.equal(
+      yield* reject("agent-initiative-resume", {
+        type: "group.set-status",
+        groupId: first,
+        status: "active",
+      }),
+      "goal-required",
+    );
+    yield* groups.dispatch({
+      commandId: CommandId.make("resume-initiative"),
+      commands: [{ type: "group.set-status", groupId: first, status: "active" }],
+    });
+    const initiative = (yield* groups.list()).groups.find(({ id }) => id === first);
+    assert.isString(initiative?.userResumedAt);
+    assert.equal(initiative?.userResumedAt, initiative?.statusChangedAt);
     yield* groups.dispatch({
       commandId: CommandId.make("block-then-orphan"),
       commands: [
