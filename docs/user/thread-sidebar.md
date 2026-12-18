@@ -172,7 +172,7 @@ focus. A connection that cannot read the work map still opens both tabs for the 
 own workspace and related threads. **Automations** beside a thread lists the rules that
 reach it and offers it an idle work check-in at the top of **Rules**.
 
-Inbox, Automations, Calendar, Throughput and Work span threads and open in
+Feed, Automations, Calendar, Throughput and Work span threads and open in
 the same panel. The left sidebar holds only your threads. A view with several parts shows
 each under its own heading; click a heading to collapse that part, and it stays
 collapsed on this device. A part loads when you scroll to it. Open the
@@ -241,45 +241,26 @@ saved tiles and layouts of either reopen as that Work tab.
 While the left sidebar is hidden, its toggle shows when something needs you, such as
 an unanswered question or an unread alert.
 
-### Inbox
+### Feed
 
-**Inbox**, the bell, is always the first view on the right. It has four tabs:
+Open **Feed** and choose **Alerts** to read alerts from all connected machines you
+can access. Each alert names its source. Filter by machine to narrow the list.
+**Acknowledge** and **Snooze** apply only to the selected alert on its source
+machine. Select one machine before using **Mark all read**.
 
-- **Inbox**: notifications that need urgent action or are important enough that you
-  must not miss them, newest first, including alerts that belong to no thread, such as
-  a failing automation. The bell turns red while a critical notification is unread.
-- **Waiting on you**: threads with a question, a change to check or a task waiting for
-  you. Each names up to three of those items, such as `Q12 Keep the retry cap?`, and
-  says where it runs when you have multiple machines connected. Choose an item to open
-  its thread; a question opens Waiting on that thread's first question. **Waiting on the agent**
-  lists threads where you are discussing something with the agent.
-- **Snoozed** and **Dismissed**: where you can unsnooze or restore notifications.
+Use the channel picker in a narrow panel or the channel list in a wider one.
+Choose **Create channel** to add a channel where you have permission. Channels
+with the same name on different machines stay separate. **Filter posts** narrows
+the current channel. Choose **Display** and then **Show UTC** to compare timestamps.
 
-Agents must choose urgent or important when raising a notification. Routine progress,
-completions and review nitpicks stay in their threads. Scheduled tasks alert after two
-consecutive failed runs. Each failure episode raises one alert, so dismissals stick
-across server restarts. The Inbox badge counts unread notifications plus threads waiting on you, and turns red
-while a critical one is unread. Open one to read
-it; it then counts as read. Snooze one to have it come back later, or dismiss it once
-it's handled. **Open inbox** in the command palette, a
-notification's **Open inbox** button and a desktop notification open it in the side
-panel at every window width. Critical notifications also send a desktop notification
-and play a sound. Warnings do when Weavewing is in the background, following your
-settings under **Settings → General → Notifications**. While an urgent alert waits for
-acknowledgment, a headline at the top of the window says how many there are, and its
-**Open Feed** button opens the Alerts channel holding one. Dismissing the headline leaves the
-red dot lit until you acknowledge each alert. The headline returns when the number of
-urgent alerts awaiting acknowledgment increases in any channel that can raise the bell.
+Scheduled tasks alert after two consecutive failed runs. Each failure episode
+raises one alert. While an urgent alert awaits acknowledgment, **Open Feed** in
+the headline takes you to the alert. Dismissing the headline leaves the alert
+unacknowledged. The headline returns if the number awaiting acknowledgment rises.
 
-On narrow screens, tap **Waiting on you** in the thread list to open a sheet
-with both alerts and waiting threads. **Show what is waiting on me** in the command
-palette opens it too, or the Inbox's Waiting tab on wider windows. You can bind a
-shortcut under **Settings → Keybindings**. Arrow keys move through the list and Escape
-closes the panel or sheet. Turning off **Waiting-on-you cards** hides the
-narrow-screen row, the palette command and the threads in the Waiting tab.
-Snoozed threads stay out of the sheet and its count until they wake; while only
-snoozed threads hold something, the row shows no number. Choose **Show snoozed
-threads** at the bottom of the sheet to list them.
+On narrow screens, open **Waiting on you** in the thread list to see threads
+that need a reply. Snoozed threads stay out of the count until they wake.
+Choose **Show snoozed threads** to see them sooner.
 
 ### Throughput
 
@@ -684,10 +665,11 @@ Enable **Waiting-on-you cards** in **Settings → Labs**. Turn on **Track answer
 before you send a question, including when you send a follow-up from a card.
 For a message you already sent, choose **Track the answer** from its actions.
 
-When the agent answers, read the card in chat. Choose **Discuss** to write a
-follow-up or **Got it** to close the answer. You can also close it from
-**Answers** above the composer. An unanswered question stays tracked
-until you withdraw it.
+When the agent answers, select a reference such as **↩ A3** beside the answer
+to preview your question. Choose **Go to question** to see it in context. If
+the saved answer cannot be placed reliably, it appears as a separate reply.
+Following the reference leaves the answer open. Choose **Got it** to close it
+or **Reopen** to bring it back.
 
 Open **Marks** and expand **Answers** to find earlier answers. **Show
 tracked answers** in the command palette opens the same section. Use **Thread**
@@ -761,7 +743,12 @@ The context meter opens a quick look above the draft even before the thread repo
 On Windows and Linux, `Ctrl+Shift+B` also opens **Context** in the side panel. On macOS,
 `Cmd+Shift+B` toggles the right sidebar.
 
-**Agents**, **Collaboration**, **Goals**, **Tools** and **Automations** open quick looks
+Above the draft, use the arrows to move to the previous or next prompt, or the
+double arrow to jump to the end. Choose **Work** below the draft to search pull
+requests and Xwing environments associated with the conversation. If only part
+of the history is available, the list can be incomplete.
+
+**Work**, **Agents**, **Collaboration**, **Goals**, **Tools** and **Automations** open quick looks
 in the same place, one at a time. **Tools** opens Context on its Tools tab. You can search
 built-in tools, MCP servers and skills separately. **Open in panel** opens them in Context's
 **Tools** tab beside the chat, keeping the open kind, the search and any unapplied switches. Switches take effect when you select
@@ -804,7 +791,8 @@ Select text in a completed message and choose **Comment**, or press <kbd>Cmd</kb
 (<kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>M</kbd> on Windows and Linux), to ask about exactly that
 passage. A fast model answers in a few sentences within a second or two. A hidden side chat then
 checks the answer against the code with the thread's model and updates the comment when it
-learns more; **Updated comment** above the composer takes you to it.
+learns more. Open **Updates** above the composer to view or dismiss each revision
+individually. Opening the list keeps the other revisions unread.
 
 Commented text is underlined, with a marker beside the line; click either to open the comment.
 Reply to continue, **Go deeper** for a full answer, **Resolve** when you're done, or **Pop out**
