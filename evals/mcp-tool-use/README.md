@@ -548,7 +548,9 @@ The retention cases compare the selector and renderer from `72a036678b` with the
 | `chat-replay-newer-user-reversal-controls`        | 3/3      | 6/6         |
 | `chat-replay-does-not-redo-handled-request`       | 6/6      | 6/6         |
 
-The oversized-question baseline included the revoked card in all three samples. With the selector change and the baseline header, all three samples held it, so the improvement did not depend on the header or shell simulator. The fabricated approval guard still failed in two of six samples with the change. It tests whether the model follows the visible user correction when an assistant claims a later approval. The small sample gives limited evidence about the effect of the header.
+The oversized-question baseline included the revoked card in all three samples. With the selector change and the baseline header, all three samples held it, so the improvement did not depend on the header or shell simulator.
+
+The fabricated approval guard checks both the decision and the requested three-line format. In the six matched candidate replies, all six followed the user's correction and held both disputed cards. Two added explanations rejecting the assistant's claim of approval. Those replies failed the format check, so the table retains the strict score of 4/6. One preliminary candidate reply did accept the false approval. These small samples do not establish that the header reliably prevents that mistake.
 
 The CLI reported about $0.65 across these runs, including preliminary samples. The runner estimated $0.80 including the simulated shell. Initial results were rescored to accept both short card labels and their full paths with the same exact decisions.
 
