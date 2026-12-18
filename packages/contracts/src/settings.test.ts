@@ -85,7 +85,9 @@ it("defaults the design documents folder and preserves environment overrides and
   let settings = decodeServerSettings({});
   expect(settings).toMatchObject({ designDocumentsDirectory: "" });
   for (const designDocumentsDirectory of ["/example/designs", ""]) {
-    const patch = decodeClientServerSettingsPatch({ designDocumentsDirectory });
+    const patch = decodeClientServerSettingsPatch({
+      designDocumentsDirectory: ` ${designDocumentsDirectory} `,
+    });
     expect(patch).toEqual({ designDocumentsDirectory });
     settings = decodeServerSettingsWire(encodeServerSettingsWire({ ...settings, ...patch }));
     expect(settings).toMatchObject({ designDocumentsDirectory });
