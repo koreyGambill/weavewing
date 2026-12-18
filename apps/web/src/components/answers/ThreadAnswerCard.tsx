@@ -7,34 +7,25 @@ import {
   type TrackedAsk,
 } from "@weave/contracts";
 import { trackedAnswerPointers } from "@weave/client-runtime/state/waiting-item-references";
-import { trackedAskContextForMessage } from "@weave/shared/composerContextReferences";
-import { MessageSquareReplyIcon } from "lucide-react";
-import { useRef, useState } from "react";
+import { shouldPreserveAssistantLineBreaks } from "@weave/shared/markdownPipeline";
+import { CornerUpLeftIcon } from "lucide-react";
+import { useState } from "react";
+import { APP_BASE_NAME } from "~/branding";
 import { cn } from "../../lib/utils";
 import { useThreadContextSidebarStore } from "../../threadContextSidebarStore";
 import ChatMarkdown from "../ChatMarkdown";
 import { ContextChipPopover, type ContextChipGoToTarget } from "../contextChipParts";
 import { findRevealRef } from "../chat/markdownFindContext";
+import { MESSAGE_HEADING_LEVEL, MessageAuthorHeading } from "../chat/TimelineRowParts";
 import { markdownPlainText } from "../chat/timelineMinimapItems";
 import { useTallEnoughToFold } from "../chat/useTallEnoughToFold";
-import { CardStatusBadge, type CardBadgeVariant } from "../questions/QuestionStatusBadge";
-import {
-  HelpButton,
-  NextReferenceButton,
-  ThreadCard,
-  ThreadCardClosedLine,
-  ThreadCardHeading,
-} from "../questions/ThreadCardShell";
+import { HelpButton, NextReferenceButton } from "../questions/ThreadCardShell";
 import { Button } from "../ui/button";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { useClientSettings } from "../../hooks/useSettings";
 import { formatFullTimestamp, formatRelativeTimeLabel } from "../../timestampFormat";
 import { AskedMessagePreview, type AskedMessage } from "./AskedMessagePreview";
 import { useUpdateTrackedAsk } from "./trackedAnswers-web-state";
-
-function answerCardElementId(id: string) {
-  return `thread-answer-${id}`;
-}
 
 export function trackedAnswerPreview(text: string): string {
   return markdownPlainText(text.split(/\r?\n/, 1)[0] ?? "");
@@ -55,7 +46,8 @@ export function TrackedAnswerBody({
   const [expanded, setExpanded] = useState(false);
   const more = answer.more?.trim();
   const artifactId = trackedAnswerArtifactId(more);
-  const { ref: contentRef, tallEnough } = useTallEnoughToFold(true, 20);
+  const inChat = citationSource !== undefined;
+  const { ref: contentRef, tallEnough } = useTallEnoughToFold(!inChat, 20);
   const clamped = tallEnough && !expanded;
   const reveal = findRevealRef(() => setExpanded(true));
   return (
@@ -71,7 +63,18 @@ export function TrackedAnswerBody({
         )}
       >
         <div ref={contentRef} data-assistant-citation-source={citationSource}>
-          <ChatMarkdown text={answer.text} cwd={cwd} threadRef={threadRef} parseRawHtml={false} />
+          <ChatMarkdown
+            text={answer.text}
+            cwd={cwd}
+            threadRef={threadRef}
+            parseRawHtml={false}
+            {...(inChat
+              ? {
+                  lineBreaks: shouldPreserveAssistantLineBreaks(answer.text),
+                  headingLevelOffset: MESSAGE_HEADING_LEVEL,
+                }
+              : {})}
+          />
         </div>
       </div>
       {tallEnough ? (
@@ -114,7 +117,7 @@ export function TrackedAnswerBody({
   );
 }
 
-export function ThreadAnswerCard({
+export function ThreadAnswerReply({
   ask,
   answer,
   threadRef,
@@ -137,114 +140,47 @@ export function ThreadAnswerCard({
 }) {
   const [expanded, setExpanded] = useState(false);
   const [busy, setBusy] = useState(false);
-  const focusNext = useRef<"line" | "card" | null>(null);
   const { canUpdate, submit } = useUpdateTrackedAsk(threadRef);
   const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
-  const latest = ask.answers.at(-1)?.n === answer.n;
-  const waiting = latest && ask.state === "answered";
-  const discussing = latest && ask.state === "owed";
-  const closed = latest && ask.state === "closed";
-  const collapsible = !waiting && !discussing;
-  const id = latest ? answerCardElementId(ask.id) : `${answerCardElementId(ask.id)}-${answer.n}`;
-  // Asks titled before quotes were read stored a quote's raw link; the asking message retitles them.
-  const storedTitle =
-    askedMessage && ask.question.startsWith("[Assistant quote](")
-      ? trackedAskContextForMessage(askedMessage.text, askedMessage.context?.records ?? []).question
-      : ask.question;
-  const question = markdownPlainText(storedTitle) || "Tracked question";
-  const label = `${ask.id}: ${question}`;
-  const [status, variant]: [string, CardBadgeVariant] = !latest
-    ? ["Replaced", "outline"]
+  const replaced = ask.answers.at(-1)?.n !== answer.n;
+  const waiting = !replaced && ask.state === "answered";
+  const closed = !replaced && ask.state === "closed";
+  const status = replaced
+    ? "Replaced"
     : closed
-      ? ["Got it", "success-outline"]
-      : discussing
-        ? ["Discussing", "warning-outline"]
-        : ask.state === "withdrawn"
-          ? ["Withdrawn", "outline"]
-          : discussInComposer
-            ? ["In composer", "info-outline"]
-            : ["Answered", "outline"];
-  const badge = <CardStatusBadge label={status} variant={variant} help={status} />;
-  const idFacts = { kind: "answer", askedAt: ask.createdAt, state: status } as const;
-  const nextReference = (
-    <NextReferenceButton
-      item={{ kind: "answer", answerId: ask.id }}
-      refLabel={ask.id}
-      pointers={trackedAnswerPointers(ask)}
+      ? "Got it"
+      : ask.state === "withdrawn"
+        ? "Withdrawn"
+        : ask.state === "owed"
+          ? "Discussing"
+          : null;
+  const id = replaced ? `thread-answer-${ask.id}-${answer.n}` : `thread-answer-${ask.id}`;
+
+  async function update() {
+    if (!canUpdate || busy) return;
+    setBusy(true);
+    await submit({ threadId: threadRef.threadId, id: ask.id, action: closed ? "reopen" : "close" });
+    setBusy(false);
+  }
+
+  const body = (
+    <TrackedAnswerBody
+      answer={answer}
+      threadRef={threadRef}
+      {...(cwd === undefined ? {} : { cwd })}
+      citationSource={trackedAnswerCitationSource(ask.id, answer.n)}
     />
   );
-  const focus = (target: "line" | "card") => (button: HTMLButtonElement | null) => {
-    if (!button || button.disabled || focusNext.current !== target) return;
-    focusNext.current = null;
-    button.focus();
-  };
-  const write = async (action: "close" | "reopen") => {
-    focusNext.current = action === "close" ? "line" : "card";
-    setBusy(true);
-    if (await submit({ threadId: threadRef.threadId, id: ask.id, action })) setExpanded(false);
-    else focusNext.current = null;
-    setBusy(false);
-  };
-  const reopen = closed ? (
-    <HelpButton
-      help="Show this answer as new again. Starts no turn."
-      disabled={!canUpdate || busy}
-      onClick={() => void write("reopen")}
-    >
-      Reopen
-    </HelpButton>
-  ) : null;
-  if (collapsible && !expanded) {
-    return (
-      <ThreadCardClosedLine
-        id={id}
-        label={label}
-        refLabel={ask.id}
-        idFacts={idFacts}
-        title={question}
-        outcome={
-          latest
-            ? trackedAnswerPreview(answer.text) || null
-            : `Answer ${answer.n} of ${ask.answers.length}`
-        }
-        expandRef={focus("line")}
-        onExpand={() => setExpanded(true)}
-        stackOnNarrow
-      >
-        {badge}
-        {nextReference}
-        {reopen}
-      </ThreadCardClosedLine>
-    );
-  }
   return (
-    <ThreadCard
-      id={id}
-      label={label}
-      waiting={waiting}
-      heading={
-        <ThreadCardHeading
-          refLabel={ask.id}
-          idFacts={idFacts}
-          title={question}
-          editable={waiting}
-        />
-      }
-      controls={
-        <>
-          {badge}
-          {nextReference}
-        </>
-      }
-      onCollapse={collapsible ? () => setExpanded(false) : undefined}
-    >
-      <div className="flex items-baseline gap-2 px-1.5 py-1 text-xs">
-        <span className="shrink-0 text-muted-foreground">Asked</span>
+    <div id={id} className="min-w-0 px-1 py-0.5">
+      <MessageAuthorHeading>{APP_BASE_NAME}</MessageAuthorHeading>
+      {replaced ? null : body}
+      <div className="mt-1 flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
         <ContextChipPopover
           kind="neutral"
-          icon={<MessageSquareReplyIcon />}
-          label={ask.about ? `Follow-up on ${ask.about.ref}` : "In your message"}
-          accessibleLabel={`What you asked for ${ask.id}`}
+          icon={<CornerUpLeftIcon aria-hidden="true" />}
+          label={ask.id}
+          accessibleLabel={`What you asked for ${ask.id}${replaced ? `, answer ${answer.n}` : ""}`}
           goTo={goTo}
         >
           <div className="flex flex-col gap-2">
@@ -258,46 +194,65 @@ export function ThreadAnswerCard({
               </Tooltip>
             </p>
             {askedMessage ? (
-              <AskedMessagePreview
-                message={askedMessage}
-                threadRef={threadRef}
-                {...(cwd === undefined ? {} : { cwd })}
-              />
+              <AskedMessagePreview message={askedMessage} threadRef={threadRef} cwd={cwd} />
             ) : (
-              <p className="text-sm whitespace-pre-wrap wrap-break-word">{question}</p>
+              <p className="text-sm whitespace-pre-wrap wrap-break-word">
+                {markdownPlainText(ask.question) || "Tracked question"}
+              </p>
             )}
           </div>
         </ContextChipPopover>
-      </div>
-      <TrackedAnswerBody
-        answer={answer}
-        threadRef={threadRef}
-        {...(cwd === undefined ? {} : { cwd })}
-        citationSource={trackedAnswerCitationSource(ask.id, answer.n)}
-      />
-      {waiting ? (
-        <div className="flex flex-wrap justify-end gap-1">
+        {status ? <span>{status}</span> : null}
+        {replaced ? (
+          <Button
+            size="xs"
+            variant="ghost-muted"
+            aria-expanded={expanded}
+            onClick={() => setExpanded((value) => !value)}
+          >
+            {expanded ? "Hide" : "Show"} answer {answer.n}
+          </Button>
+        ) : null}
+        <NextReferenceButton
+          item={{ kind: "answer", answerId: ask.id }}
+          refLabel={ask.id}
+          pointers={trackedAnswerPointers(ask)}
+        />
+        {waiting ? (
           <HelpButton
             help={`Write a follow-up in the composer. Sending it makes ${ask.id} owed again.`}
+            variant="ghost-muted"
             aria-pressed={discussInComposer}
             disabled={!canUpdate || busy}
             onClick={(event) => onDiscuss(event.currentTarget)}
           >
             Discuss
           </HelpButton>
-          <HelpButton
-            variant="default"
-            ref={focus("card")}
-            disabled={!canUpdate || busy}
-            help="Close this answer. It stays in this thread's Marks under Answers."
-            onClick={() => void write("close")}
-          >
-            Got it
-          </HelpButton>
-        </div>
-      ) : (
-        reopen
-      )}
-    </ThreadCard>
+        ) : null}
+        {waiting || closed ? (
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <Button
+                  size="xs"
+                  variant="ghost-muted"
+                  disabled={!canUpdate}
+                  aria-disabled={busy || undefined}
+                  onClick={() => void update()}
+                />
+              }
+            >
+              {closed ? "Reopen" : "Got it"}
+            </TooltipTrigger>
+            <TooltipPopup>
+              {closed
+                ? "Show this answer as new again. Starts no turn."
+                : "Acknowledge this answer."}
+            </TooltipPopup>
+          </Tooltip>
+        ) : null}
+      </div>
+      {replaced && expanded ? body : null}
+    </div>
   );
 }

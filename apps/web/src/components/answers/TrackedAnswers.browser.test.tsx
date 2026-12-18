@@ -19,7 +19,7 @@ import { TrackAnswerToggle } from "./TrackAnswerToggle";
 import { AssistantCitationEmbed } from "../chat/AssistantCitationChip";
 import { servePendingQuestionReveal, subscribeQuestionReveal } from "../questions/questionReveal";
 import { toastManager } from "../ui/toast";
-import { ThreadAnswerCard } from "./ThreadAnswerCard";
+import { ThreadAnswerReply } from "./ThreadAnswerCard";
 
 const commands = vi.hoisted(() => ({
   update: vi.fn<(input: ThreadUpdateAskInput) => Promise<boolean>>(),
@@ -70,7 +70,7 @@ it("shows Track answer as an icon that says where the answer is kept", async () 
   await expect
     .element(
       page.getByText(
-        "Track the answer (⌘⇧Y). You get a card when the agent answers, and it stays in this thread's Marks.",
+        "Track the answer (⌘⇧Y). The answer appears in chat and stays in this thread's Marks.",
       ),
     )
     .toBeVisible();
@@ -100,7 +100,7 @@ it("reaches Track answer before Send and changes its pressed state with Space an
   await expect.element(screen.getByRole("button", { name: "Send" })).toHaveFocus();
 });
 
-it("returns focus to the collapsed answer after Got it and to Got it after Reopen", async () => {
+it("keeps the full reply and keyboard focus after Got it and Reopen", async () => {
   const at = "2026-11-01T12:00:00.000Z";
   const threadRef = scopeThreadRef(EnvironmentId.make("environment"), ThreadId.make("thread"));
   const ask: TrackedAsk = {
@@ -128,7 +128,7 @@ it("returns focus to the collapsed answer after Got it and to Got it after Reope
       return true;
     });
     return (
-      <ThreadAnswerCard
+      <ThreadAnswerReply
         ask={{ ...ask, state: closed ? "closed" : "answered" }}
         answer={ask.answers[0]!}
         threadRef={threadRef}
@@ -141,18 +141,19 @@ it("returns focus to the collapsed answer after Got it and to Got it after Reope
   }
   await using screen = await render(<Card />);
   const gotIt = screen.getByRole("button", { name: "Got it" });
+  await expect.element(screen.getByText("A second paragraph.")).toBeVisible();
   await gotIt.click();
-  const closedLine = screen.getByRole("button", { name: /What resets the counter/ });
-  await expect.element(closedLine).toHaveFocus();
-  expect(closedLine.element().textContent).toContain("The reconnect handler.");
-  expect(closedLine.element().textContent).not.toContain("**reconnect**");
-  expect(closedLine.element().textContent).not.toContain("A second paragraph.");
-  await screen.getByRole("button", { name: "Reopen" }).click();
+  const reopen = screen.getByRole("button", { name: "Reopen" });
+  await expect.element(reopen).toHaveFocus();
+  await expect.element(screen.getByText("reconnect", { exact: true })).toBeVisible();
+  await expect.element(screen.getByText("A second paragraph.")).toBeVisible();
+  await userEvent.keyboard("{Enter}");
   await expect.element(gotIt).toHaveFocus();
   expect(commands.update.mock.calls.map(([input]) => input.action)).toEqual(["close", "reopen"]);
 });
 
-it("opens what was asked from the card's Asked pill, and goes to the message from there", async () => {
+it("previews the original question by keyboard without acknowledging the reply", async () => {
+  commands.update.mockReset();
   const goToMessage = vi.fn();
   const at = "2026-11-01T12:00:00.000Z";
   const threadRef = scopeThreadRef(EnvironmentId.make("environment"), ThreadId.make("thread"));
@@ -180,32 +181,38 @@ it("opens what was asked from the card's Asked pill, and goes to the message fro
     followUps: [],
   };
   await using screen = await render(
-    <ThreadAnswerCard
+    <ThreadAnswerReply
       ask={ask}
       answer={ask.answers[0]!}
       threadRef={threadRef}
       askedMessage={{ text: quote }}
-      goTo={[{ label: "Go to message", onSelect: goToMessage }]}
+      goTo={[{ label: "Go to question", onSelect: goToMessage }]}
       onDiscuss={() => {}}
       discussInComposer={false}
     />,
   );
-  await expect.element(screen.getByText("Is this written anyway?")).toBeVisible();
-  expect(screen.container.textContent).not.toContain("[Assistant");
-  await userEvent.click(
-    screen.getByRole("button", { name: "What you asked for A1. Show details" }),
-  );
+  await expect.element(screen.getByText("Is this written anyway?")).not.toBeInTheDocument();
+  const reference = screen.getByRole("button", { name: "What you asked for A1. Show details" });
+  await userEvent.tab();
+  await expect.element(reference).toHaveFocus();
+  await userEvent.keyboard("{Enter}");
   const popup = page.getByRole("dialog");
   await expect
     .element(popup.getByRole("link", { name: /The base adds no cost of its own\./ }))
     .toBeVisible();
   await expect.element(popup.getByText("Is this written anyway?")).toBeVisible();
-  await userEvent.click(popup.getByRole("button", { name: "Go to message" }));
+  await userEvent.keyboard("{Escape}");
+  await expect.element(popup).not.toBeInTheDocument();
+  await expect.element(reference).toHaveFocus();
+  await userEvent.keyboard(" ");
+  await popup.getByRole("button", { name: "Go to question" }).click();
   expect(goToMessage).toHaveBeenCalledOnce();
   await expect.element(popup).not.toBeInTheDocument();
+  await expect.element(screen.getByRole("button", { name: "Got it" })).toBeVisible();
+  expect(commands.update).not.toHaveBeenCalled();
 });
 
-it("lets the chat quote an answer card's body and goes back to the card from the quote", async () => {
+it("lets the chat quote a saved reply and go back to it from the quote", async () => {
   const at = "2026-11-01T12:00:00.000Z";
   const threadRef = scopeThreadRef(EnvironmentId.make("environment"), ThreadId.make("thread"));
   const ask: TrackedAsk = {
@@ -224,7 +231,7 @@ it("lets the chat quote an answer card's body and goes back to the card from the
   };
   await using screen = await render(
     <>
-      <ThreadAnswerCard
+      <ThreadAnswerReply
         ask={ask}
         answer={ask.answers[0]!}
         threadRef={threadRef}

@@ -1806,8 +1806,14 @@ export function deriveMessagesTimelineRows(input: {
 }): MessagesTimelineRow[] {
   const timelineEntries = timelineRowEntries(input);
   const embeddedResultRunIds = new Set<RunId>();
+  const shownAnswerRefs = new Set<string>();
   for (const entry of timelineEntries) {
-    if ((entry.kind === "html-render" || entry.kind === "mcp-app") && entry.runId !== null) {
+    if (
+      (entry.kind === "html-render" ||
+        entry.kind === "mcp-app" ||
+        entry.kind === "thread-answer") &&
+      entry.runId !== null
+    ) {
       embeddedResultRunIds.add(entry.runId);
     }
   }
@@ -2435,6 +2441,9 @@ export function deriveMessagesTimelineRows(input: {
     }
 
     if (timelineEntry.kind === "thread-answer") {
+      const key = `${timelineEntry.answerRef.id}/${timelineEntry.answerRef.n}`;
+      if (shownAnswerRefs.has(key)) continue;
+      shownAnswerRefs.add(key);
       nextRows.push({
         kind: "thread-answer",
         id: timelineEntry.id,

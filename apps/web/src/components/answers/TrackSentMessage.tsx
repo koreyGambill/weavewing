@@ -71,9 +71,7 @@ export function TrackSentMessage({
       >
         <MessageSquareReplyIcon aria-hidden="true" />
       </TooltipTrigger>
-      <TooltipPopup side="top">
-        Track the answer to this message. You get a card when the agent answers it.
-      </TooltipPopup>
+      <TooltipPopup side="top">Track the agent's answer to this message in chat.</TooltipPopup>
     </Tooltip>
   );
 }
