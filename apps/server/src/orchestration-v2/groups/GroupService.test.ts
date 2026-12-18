@@ -2056,7 +2056,10 @@ it.effect(
   () =>
     Effect.gen(function* () {
       yield* createProject(projectId);
+      yield* createProject(anotherProjectId);
       yield* createThread(parentThread);
+      yield* createThread(memberThread);
+      yield* createThread(thirdThread, anotherProjectId);
       const service = yield* Groups.GroupService;
       const actor = { kind: "thread", environmentId, threadId: parentThread } as const;
       const decisionId = GoalDecisionId.make("00000000-0000-4000-8000-000000000001");
@@ -2091,19 +2094,21 @@ it.effect(
         { type: "group.create", groupId: goalId, parentId: first, kind: "goal", name: "Goal" },
         { type: "group.create", groupId: second, parentId: first, kind: "goal", name: "Sibling" },
         { type: "membership.add", groupId: goalId, threadId: parentThread },
+        { type: "membership.add", groupId: goalId, threadId: memberThread },
+        { type: "membership.add", groupId: goalId, threadId: thirdThread },
       ]);
       assert.isUndefined((yield* read)?.decisions);
       const created = yield* run("decision-create", [record], actor);
       assert.deepEqual(yield* run("decision-create", [record], actor), created);
-      const initial = (yield* read)?.decisions?.[0];
-      assert.deepEqual(initial, {
+      const initial = {
         ...record.decision,
         id: decisionId,
         version: 1,
         recordedBy: actor,
         recordedAt: DateTime.formatIso(yield* DateTime.now),
         withdrawn: false,
-      });
+      };
+      assert.deepEqual((yield* read)?.decisions, [initial]);
       const linkId = GroupDocumentLinkId.make("00000000-0000-4000-8000-000000000001");
       const source = { kind: "project", environmentId, projectId, path: "docs/design.md" } as const;
       const attach = {
@@ -2114,6 +2119,12 @@ it.effect(
         choice: "full",
       } as const;
       assert.isFalse(isDocumentSource({ ...source, path: "../design.md" }));
+      assert.strictEqual(
+        (yield* Effect.flip(
+          run("document-cross-project-actor", [attach], { ...actor, threadId: thirdThread }),
+        )).reason,
+        "document-link-scope",
+      );
       assert.strictEqual(
         (yield* Effect.flip(run("document-nonmember", [{ ...attach, groupId: second }], actor)))
           .reason,
@@ -2127,7 +2138,43 @@ it.effect(
         )).reason,
         "document-link-scope",
       );
+      for (const [id, rejectedSource] of [
+        ["cross-project", { ...source, projectId: anotherProjectId }],
+        [
+          "other-thread",
+          {
+            kind: "artifact",
+            thread: { environmentId, threadId: memberThread },
+            id: "design",
+          },
+        ],
+      ] as const) {
+        assert.strictEqual(
+          (yield* Effect.flip(run(id, [{ ...attach, source: rejectedSource }], actor))).reason,
+          "document-link-scope",
+        );
+      }
+      assert.strictEqual(
+        (yield* Effect.flip(run("agent-pin", [{ ...attach, userPinned: true }], actor))).reason,
+        "document-link-user-controlled",
+      );
       yield* run("document-attach", [attach], actor);
+      assert.strictEqual(
+        (yield* Effect.flip(
+          run(
+            "duplicate-source",
+            [
+              {
+                ...attach,
+                linkId: GroupDocumentLinkId.make("00000000-0000-4000-8000-000000000002"),
+              },
+            ],
+            actor,
+          ),
+        )).reason,
+        "document-link-conflict",
+      );
+      assert.strictEqual((yield* read)?.documentLinkRevision, 1);
       yield* run("document-initiative", [{ ...attach, groupId: first }]);
       const choose = {
         type: "group.set-document-loading",
@@ -2141,22 +2188,42 @@ it.effect(
         (yield* Effect.flip(run("document-stale", [choose], actor))).reason,
         "document-link-conflict",
       );
-      yield* run("document-pin", [{ ...choose, expectedRevision: 2, userPinned: true }]);
-      const pinned = (yield* read)?.documentLinks?.[0];
-      assert.deepEqual(pinned, {
+      yield* run("document-user-choice", [{ ...choose, expectedRevision: 2, choice: "reference" }]);
+      const userControlled = yield* read;
+      for (const [id, command] of [
+        ["agent-loading-user-choice", { ...choose, expectedRevision: 3, choice: "full" }],
+        [
+          "agent-detach-user-choice",
+          {
+            type: "group.detach-document",
+            groupId: goalId,
+            linkId,
+            expectedRevision: 3,
+          },
+        ],
+      ] as const) {
+        assert.strictEqual(
+          (yield* Effect.flip(run(id, [command], actor))).reason,
+          "document-link-user-controlled",
+        );
+        assert.deepEqual(yield* read, userControlled);
+      }
+      yield* run("document-pin", [{ ...choose, expectedRevision: 3, userPinned: true }]);
+      const pinned = {
         id: linkId,
         source,
-        revision: 3,
+        revision: 4,
         choice: "summary",
         userChoice: "summary",
         userPinned: true,
-      });
+      } as const;
+      assert.deepEqual((yield* read)?.documentLinks, [pinned]);
       assert.deepEqual((yield* read)?.decisions, [initial]);
       const detach = {
         type: "group.detach-document",
         groupId: goalId,
         linkId,
-        expectedRevision: 3,
+        expectedRevision: 4,
       } as const;
       assert.strictEqual(
         (yield* Effect.flip(run("document-pinned-detach", [detach], actor))).reason,
@@ -2277,7 +2344,7 @@ it.effect(
         1,
       );
       yield* run("document-reattach", [attach], actor);
-      assert.strictEqual((yield* read)?.documentLinks?.[0]?.revision, 5);
+      assert.strictEqual((yield* read)?.documentLinks?.[0]?.revision, 6);
       assert.strictEqual(
         (yield* Effect.flip(run("document-stale-detach", [detach]))).reason,
         "document-link-conflict",

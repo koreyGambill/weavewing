@@ -10,6 +10,7 @@ import {
   type GoalDecisionId,
   type Group,
   type GroupCommand,
+  type GroupDocumentSource,
   type GroupId,
   type GroupMembership,
   type GroupMembershipActor,
@@ -32,6 +33,14 @@ function groupsInOrder<A extends { readonly id: string; readonly order: number }
 
 const sameThread = (left: ScopedThreadRef | null, right: ScopedThreadRef) =>
   left?.threadId === right.threadId && left.environmentId === right.environmentId;
+
+const sameDocumentSource = (left: GroupDocumentSource, right: GroupDocumentSource) =>
+  left.kind === "project"
+    ? right.kind === "project" &&
+      left.environmentId === right.environmentId &&
+      left.projectId === right.projectId &&
+      left.path === right.path
+    : right.kind === "artifact" && sameThread(left.thread, right.thread) && left.id === right.id;
 
 type MembershipId = GroupMembership["id"];
 
@@ -322,7 +331,11 @@ export class GroupDecision {
           ) {
             return new GroupError({ reason: "document-link-scope" });
           }
-          if (previous !== undefined) return new GroupError({ reason: "document-link-conflict" });
+          if (
+            previous !== undefined ||
+            links.some((link) => sameDocumentSource(link.source, source))
+          )
+            return new GroupError({ reason: "document-link-conflict" });
           if (links.length >= MAX_GROUP_DOCUMENT_LINKS)
             return new GroupError({ reason: "document-link-limit" });
         } else if (previous?.revision !== command.expectedRevision) {
@@ -332,8 +345,8 @@ export class GroupDecision {
         if (
           actor.kind === "thread" &&
           (previous?.userPinned ||
-            (command.type !== "group.detach-document" && command.userPinned !== undefined) ||
-            (command.type === "group.detach-document" && previous?.userChoice !== undefined))
+            previous?.userChoice !== undefined ||
+            (command.type !== "group.detach-document" && command.userPinned !== undefined))
         ) {
           return new GroupError({ reason: "document-link-user-controlled" });
         }
@@ -354,9 +367,7 @@ export class GroupDecision {
                 userChoice: command.choice,
                 userPinned: command.userPinned ?? previous?.userPinned ?? false,
               }
-            : previous?.userChoice === undefined
-              ? {}
-              : { userChoice: previous.userChoice }),
+            : {}),
         };
         const link = {
           id: command.linkId,

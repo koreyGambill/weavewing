@@ -27,6 +27,7 @@ type Selection = {
 };
 
 const strength = { reference: 0, summary: 1, full: 2 };
+const preference = { agent: 0, user: 1, pin: 2 };
 const compare = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 
 export function eligibleGroups(projection: GroupProjection, source: ScopedThreadRef) {
@@ -76,19 +77,29 @@ export function selectDocuments(input: {
   bodyBudgetBytes: number;
 }): Selection[] {
   const eligible = eligibleGroups(input.projection, input.thread);
-  const candidates = new Map<string, { groups: Set<GroupId>; pinned: boolean; mode: Mode }>();
+  const candidates = new Map<string, { groups: Set<GroupId>; priority: number; mode: Mode }>();
   for (const link of input.links) {
     const choice = link.userChoice ?? link.choice;
     if (!eligible.has(link.groupId) || (choice === "detach" && !link.userPinned)) continue;
     const mode = link.userPinned || !choice || choice === "detach" ? "full" : choice;
+    const priority = link.userPinned
+      ? preference.pin
+      : link.userChoice === undefined
+        ? preference.agent
+        : preference.user;
     const entry = candidates.get(link.documentId) ?? {
       groups: new Set<GroupId>(),
-      pinned: false,
+      priority,
       mode,
     };
     entry.groups.add(link.groupId);
-    entry.pinned ||= link.userPinned === true;
-    if (strength[mode] > strength[entry.mode]) entry.mode = mode;
+    if (
+      priority > entry.priority ||
+      (priority === entry.priority && strength[mode] > strength[entry.mode])
+    ) {
+      entry.priority = priority;
+      entry.mode = mode;
+    }
     candidates.set(link.documentId, entry);
   }
 
@@ -96,7 +107,7 @@ export function selectDocuments(input: {
   return [...candidates]
     .sort(
       ([a, left], [b, right]) =>
-        Number(right.pinned) - Number(left.pinned) ||
+        Number(right.priority === preference.pin) - Number(left.priority === preference.pin) ||
         strength[right.mode] - strength[left.mode] ||
         compare(a, b),
     )

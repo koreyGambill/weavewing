@@ -160,6 +160,25 @@ test("duplicate links merge deterministically; detaching the last link leaves lo
     links.map((link) => link.groupId),
   );
   NodeAssert.deepEqual(selectDocuments({ ...input, links: links.toReversed() }), selected);
+  const userChoice = [
+    { ...links[0]!, choice: "full" },
+    { ...links[1]!, userChoice: "reference" },
+  ] as const;
+  const expected = [
+    {
+      documentId: "design",
+      groups: selected[0]!.groups,
+      revision: "2",
+      requested: "reference",
+      delivery: "reference",
+    },
+  ];
+  NodeAssert.deepEqual(selectDocuments({ ...input, links: userChoice }), expected);
+  NodeAssert.deepEqual(selectDocuments({ ...input, links: userChoice.toReversed() }), expected);
+  NodeAssert.deepEqual(
+    selectDocuments({ ...input, links: [{ ...userChoice[0], userPinned: true }, userChoice[1]] }),
+    selected,
+  );
   const detached = links.map((link) => ({ ...link, choice: "detach" as const }));
   NodeAssert.equal(selectDocuments({ ...input, links: [detached[0]!, links[1]!] }).length, 1);
   NodeAssert.deepEqual(selectDocuments({ ...input, links: detached }), []);
