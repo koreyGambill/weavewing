@@ -41,6 +41,7 @@ vi.mock("../components/chat/changeThreadFolderDialogState", () => ({
   openChangeThreadFolder: () => recordEffect("change-folder"),
 }));
 vi.mock("../components/CustomSnoozeDialog", () => ({ requestCustomSnooze: vi.fn() }));
+vi.mock("../components/questions/openThreadQuestions", () => ({ openThreadQuestions: vi.fn() }));
 vi.mock("react", () => ({
   useCallback: (callback: unknown) => callback,
   useMemo: (factory: () => unknown) => factory(),

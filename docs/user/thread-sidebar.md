@@ -133,7 +133,7 @@ The thread's views open in the side panel on the right:
 - **Library** has two tabs. **Links** collects files, web links, tickets, pull
   requests and related threads. **Artifacts** holds documents agents publish
   and the questions attached to them.
-- **Context** has five tabs. **Thread** holds the checklist summary, history and
+- **Context** has five tabs. **Thread** holds history and
   handoff controls, usage and the context window. **Brief** edits the thread brief;
   an unsaved edit stays while you switch tabs. **Overrides** lists the rare,
   temporary exceptions that apply to the thread, each with its scope and end

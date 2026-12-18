@@ -1,3 +1,4 @@
+import { personalTodos } from "@weave/shared/personalTodos";
 import {
   AuthOrchestrationOperateScope,
   EnvironmentAuthorizationError,
@@ -34,6 +35,19 @@ const outline = (nodes: ReadonlyArray<ChecklistRowData>): string[] =>
   );
 
 describe("checklistRows", () => {
+  it("keeps the personal grandchild under its visible ancestor", () => {
+    const mixed = [
+      item("root"),
+      item("legacy", { owner: "agent", parentId: "root" }),
+      item("leaf", { parentId: "legacy" }),
+    ];
+    expect(outline(checklistRows(personalTodos(mixed), { showClosed: false }))).toEqual([
+      "root",
+      "  leaf",
+    ]);
+    expect(mixed[2]?.parentId).toBe("legacy");
+  });
+
   const items = [
     item("root"),
     item("child", { parentId: "root", owner: "you" }),
@@ -69,28 +83,19 @@ describe("checklistDraftChange", () => {
 
   it("sends only the fields an edit changed", () => {
     expect(
-      checklistDraftChange(
-        { kind: "edit", item: base },
-        { text: "Ship it", details: "Updated" },
-      ),
+      checklistDraftChange({ kind: "edit", item: base }, { text: "Ship it", details: "Updated" }),
     ).toEqual({ id: "edit", details: "Updated" });
   });
 
   it("sends nothing for an edit that changes nothing", () => {
     expect(
-      checklistDraftChange(
-        { kind: "edit", item: base },
-        { text: " Ship it ", details: "Notes" },
-      ),
+      checklistDraftChange({ kind: "edit", item: base }, { text: " Ship it ", details: "Notes" }),
     ).toBeNull();
   });
 
   it("adds a new item under its parent with single-line text", () => {
     expect(
-      checklistDraftChange(
-        { kind: "add", parent: base },
-        { text: "First\nline ", details: "" },
-      ),
+      checklistDraftChange({ kind: "add", parent: base }, { text: "First\nline ", details: "" }),
     ).toEqual({ text: "First line", owner: "you", parentId: "edit" });
   });
 });

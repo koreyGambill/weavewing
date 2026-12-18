@@ -1,3 +1,4 @@
+import { personalTodos } from "@weave/shared/personalTodos";
 import type { ListItem } from "@weave/contracts";
 import { describe, expect, it } from "vite-plus/test";
 import { todoIndentMove, todoTabUpdate, todoTree, type TodoNode } from "./todoList.logic";
@@ -76,6 +77,25 @@ describe("todoIndentMove", () => {
     item("c"),
   ];
   const all = new Set(items.map((entry) => entry.id));
+
+  it("moves personal tasks relative to visible parents while retaining hidden rows in the order", () => {
+    const mixed = [
+      item("a", { owner: "you" }),
+      item("old"),
+      item("b", { owner: "you", parentId: "old" }),
+      item("child", { parentId: "a" }),
+      item("c", { owner: "you", parentId: "child" }),
+    ];
+    const personal = personalTodos(mixed);
+    expect(personal.map((task) => task.parentId)).toEqual([null, null, "a"]);
+    const visible = new Set(["a", "b", "c"]);
+    expect(todoIndentMove(mixed, "b", "out", visible, personal)).toBeUndefined();
+    expect(todoIndentMove(mixed, "b", "in", visible, personal)?.parentId).toBe("a");
+    expect(todoTabUpdate(mixed, "c", null, "out", visible, personal)?.changes).toEqual([
+      { id: "c", parentId: null },
+    ]);
+    expect(todoIndentMove(mixed, "c", "out", visible, personal)?.order).toContain("child");
+  });
 
   it("indents last under the previous sibling and outdents just below the old parent", () => {
     expect(todoIndentMove(items, "c", "in", all)).toEqual({

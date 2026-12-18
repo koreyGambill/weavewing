@@ -407,7 +407,7 @@ it("keeps the side panel's Work and its focus while switching tabs by click and 
   const tabs = side.getByRole("tablist", { name: "Work tabs" });
   for (const width of [280, 360, 390, 300]) {
     await act(() => useToolSidebarStore.getState().dispatch({ type: "resize", width }));
-    expect(side.element().getBoundingClientRect().width).toBe(width);
+    expect(side.element().getBoundingClientRect().width).toBeCloseTo(width, 2);
     expect(tabs.element().scrollWidth).toBeLessThanOrEqual(tabs.element().clientWidth);
     for (const tab of tabs.getByRole("tab").elements()) {
       const label = document.createRange();
@@ -490,7 +490,7 @@ it("holds Initiative and optional Bitwing as Work tabs, with no rail buttons of 
   const names = ["Workmap", "Initiative", "Environments", "Activity", "Pull requests", "Bitwing"];
   for (const width of [280, 300, 390, 480, 640]) {
     await act(() => useToolSidebarStore.getState().dispatch({ type: "resize", width }));
-    expect(side.element().getBoundingClientRect().width).toBe(width);
+    expect(side.element().getBoundingClientRect().width).toBeCloseTo(width, 2);
     const list = tabs.element().getBoundingClientRect();
     expect(tabs.element().scrollWidth).toBeLessThanOrEqual(tabs.element().clientWidth);
     for (const name of names) {

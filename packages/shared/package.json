@@ -23,6 +23,10 @@
       "types": "./src/messageReactions.ts",
       "import": "./src/messageReactions.ts"
     },
+    "./personalTodos": {
+      "types": "./src/personalTodos.ts",
+      "import": "./src/personalTodos.ts"
+    },
     "./workspaceMarks": {
       "types": "./src/workspaceMarks.ts",
       "import": "./src/workspaceMarks.ts"

@@ -49,8 +49,7 @@ export function checklistRows(
     if (siblings) siblings.push(item);
     else childrenOf.set(parentId, [item]);
   }
-  const matches = (item: ListItem) =>
-    options.showClosed || !isClosedChecklistItem(item);
+  const matches = (item: ListItem) => options.showClosed || !isClosedChecklistItem(item);
   const build = (
     parentId: string | null,
     depth: number,

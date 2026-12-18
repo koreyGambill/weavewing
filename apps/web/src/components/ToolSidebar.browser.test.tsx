@@ -1410,7 +1410,7 @@ it("lists bookmark to-dos in Marks All and leaves plain bookmarks out", async ()
   await using _app = stack;
   await act(() => useThreadContextSidebarStore.getState().show("checklist"));
   const checklist = screen.getByRole("region", { name: "Marks", exact: true });
-  const scope = checklist.getByRole("tablist", { name: "Checklist scope" });
+  const scope = checklist.getByRole("tablist", { name: "Marks scope" });
   await userEvent.click(scope.getByRole("tab", { name: "All", exact: true }));
   await expect
     .element(scope.getByRole("tab", { name: "All", exact: true }))

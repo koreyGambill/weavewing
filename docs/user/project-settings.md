@@ -164,7 +164,7 @@ runs when a turn ends with the thread's context window at least that full, and t
 the percentage it reached. It runs once per thread until usage drops below the percent, after
 a compaction or a new session, and then crosses it again. A thread whose provider reports no
 context window size never triggers it. With **The thread that triggered the run** as its
-destination, it tells that thread's agent itself, for example "Bring your checklist and goals up to
+destination, it tells that thread's agent itself, for example "Bring your goals and tickets up to
 date before compaction." It can't be combined with
 **Every**, and agents' scheduling tool does not offer it.
 
@@ -180,7 +180,7 @@ because it was mentioned. Agents' scheduling tool does not offer this setting.
 
 To start from these two rules, use **New from template** (the template icon beside **New** in
 Automations, also offered when there are no automations yet) and pick **Checkpoint before
-compaction** (at 80% context, the thread brings its checklist, goals and tickets up to date) or **Tool
+compaction** (at 80% context, the thread updates its goals and tickets) or **Tool
 reminder** (every 20 turns, unless `question_ask` was used). Both run in the thread that
 triggered them and watch all projects; the editor opens filled in, and nothing is created until
 you save.

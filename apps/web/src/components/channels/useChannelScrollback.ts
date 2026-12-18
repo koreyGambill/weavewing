@@ -192,7 +192,9 @@ export function useChannelScrollback({
     })),
   );
   const newest = posts[0];
-  const revisions = JSON.stringify(sources.map(({ revision }) => revision));
+  const revisions = JSON.stringify(
+    sources.map(({ key, revision }) => [key, revision, windows.get(key)?.headRevision]),
+  );
   const windowBoundary = newest
     ? `${posts.at(-1)?.key}:${newest.key}:${posts.length}:${revisions}`
     : null;

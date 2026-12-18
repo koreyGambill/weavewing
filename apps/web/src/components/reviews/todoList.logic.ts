@@ -1,3 +1,4 @@
+import { personalTodos } from "@weave/shared/personalTodos";
 import { LIST_MAX_DEPTH, type ListItem } from "@weave/contracts";
 
 export type TodoFilter = "all" | "mine" | "agents";
@@ -24,18 +25,7 @@ export function todoTree(
   items: ReadonlyArray<ListItem>,
   options: { readonly filter: TodoFilter; readonly showClosed: boolean },
 ): TodoNode[] {
-  // Preserve personal nesting across hidden agent ancestors without rewriting stored parent IDs.
-  if (options.filter === "mine") {
-    const byId = new Map(items.map((item) => [item.id, item]));
-    items = items.filter((item) => item.owner === "you").map((item) => {
-      let parent = item.parentId ? byId.get(item.parentId) : undefined;
-      while (parent?.owner === "agent") {
-        parent = parent.parentId ? byId.get(parent.parentId) : undefined;
-      }
-      const parentId = parent?.id ?? null;
-      return parentId === item.parentId ? item : { ...item, parentId };
-    });
-  }
+  if (options.filter === "mine") items = personalTodos(items);
   const ids = new Set(items.map((item) => item.id));
   const matches = (item: ListItem) =>
     (options.showClosed || !closed(item)) &&
@@ -107,8 +97,9 @@ export function todoIndentMove(
   id: string,
   direction: "in" | "out",
   visible: ReadonlySet<string>,
+  display: ReadonlyArray<ListItem> = items,
 ): TodoIndentMove | undefined {
-  const item = items.find((entry) => entry.id === id);
+  const item = display.find((entry) => entry.id === id);
   if (!item) return undefined;
   const rest = items.filter((entry) => entry.id !== id).map((entry) => entry.id);
   const insertAfter = (anchor: string) => {
@@ -118,16 +109,25 @@ export function todoIndentMove(
   };
   if (direction === "out") {
     if (!item.parentId) return undefined;
-    const parentId = items.find((entry) => entry.id === item.parentId)?.parentId ?? null;
+    const parentId = display.find((entry) => entry.id === item.parentId)?.parentId ?? null;
     return { parentId, order: insertAfter(item.parentId) };
   }
-  const siblings = items.filter(
+  const siblings = display.filter(
     (entry) =>
       (entry.parentId ?? null) === (item.parentId ?? null) &&
       (entry.id === id || visible.has(entry.id)),
   );
   const previous = siblings[siblings.indexOf(item) - 1];
-  if (!previous || todoDepth(items, previous) + 1 + subtreeHeight(items, id) >= LIST_MAX_DEPTH)
+  if (
+    !previous ||
+    todoDepth(
+      items,
+      items.find((entry) => entry.id === previous.id)!,
+    ) +
+      1 +
+      subtreeHeight(items, id) >=
+      LIST_MAX_DEPTH
+  )
     return undefined;
   const lastChild = items.findLast((entry) => entry.parentId === previous.id && entry.id !== id);
   return { parentId: previous.id, order: insertAfter(lastChild?.id ?? previous.id) };
@@ -140,8 +140,9 @@ export function todoTabUpdate(
   draftText: string | null,
   direction: "in" | "out",
   visible: ReadonlySet<string>,
+  display: ReadonlyArray<ListItem> = items,
 ) {
-  const move = todoIndentMove(items, id, direction, visible);
+  const move = todoIndentMove(items, id, direction, visible, display);
   if (!move) return undefined;
   const text = draftText?.trim();
   const current = items.find((entry) => entry.id === id)?.text;

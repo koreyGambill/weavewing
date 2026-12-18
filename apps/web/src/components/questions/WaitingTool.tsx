@@ -170,7 +170,6 @@ export function WaitingTool({
     if (active && root && !root.contains(document.activeElement))
       root.focus({ preventScroll: true });
   }, [active]);
-  const answerEnvironments = useAtomValue(waitingCardsEnvironmentIdsAtom);
   // Until every environment's settings load, waiting cards may be on, so every tab stays.
   const questionsOff = useAtomValue(waitingCardsKnownOffAtom);
   const lists = useAtomValue(waitingToolListsAtom);
@@ -461,19 +460,12 @@ export function WaitingTool({
               )}
             </EarlierFlags>
           ))}
-          {tab === "answers" &&
-          footerThread !== null &&
-          answerEnvironments.includes(footerThread.environmentId) ? (
-            <details open={threadKey !== null} className="px-2 py-2">
-              <summary className="cursor-pointer text-xs">Tracked answer history</summary>
-              <AnswersSection
-                key={`${scopedThreadKey(footerThread)}:${threadKey ?? "all"}`}
-                threadRef={footerThread}
-                scope={threadKey === null ? "all" : "thread"}
-                actions={null}
-              />
-            </details>
-          ) : null}
+          {tab === "answers" && (
+            <AnswerHistory
+              key={threadKey ?? "all"}
+              thread={threadKey === null ? null : footerThread}
+            />
+          )}
         </Tabs.Panel>
         {tab === "questions" && footerThread !== null ? (
           <AnswerFooter
@@ -486,6 +478,36 @@ export function WaitingTool({
         ) : null}
       </Tabs.Root>
     </div>
+  );
+}
+
+function AnswerHistory({ thread }: { thread: ScopedThreadRef | null }) {
+  const enabled = useAtomValue(waitingCardsEnvironmentIdsAtom);
+  const machines = useWaitingMachines();
+  const [open, setOpen] = useState(thread !== null);
+  const sources = thread ? enabled.filter((id) => id === thread.environmentId) : enabled;
+  if (sources.length === 0) return null;
+  return (
+    <details
+      open={open}
+      onToggle={(event) => setOpen(event.currentTarget.open)}
+      className="px-2 py-2"
+    >
+      <summary className="cursor-pointer text-xs">Tracked answer history</summary>
+      {open &&
+        sources.map((environmentId) => (
+          <div key={environmentId}>
+            {sources.length > 1 && (
+              <h3 className="text-xs font-medium">{machines?.get(environmentId)}</h3>
+            )}
+            <AnswersSection
+              threadRef={thread ?? { environmentId }}
+              scope={thread ? "thread" : "all"}
+              actions={null}
+            />
+          </div>
+        ))}
+    </details>
   );
 }
 

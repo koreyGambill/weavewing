@@ -101,7 +101,7 @@ export function AnswersSection({
   scope,
   actions,
 }: {
-  readonly threadRef: ScopedThreadRef;
+  readonly threadRef: ScopedThreadRef | Pick<ScopedThreadRef, "environmentId">;
   readonly scope: "thread" | "all";
   readonly actions: HTMLDivElement | null;
 }) {
@@ -117,13 +117,14 @@ export function AnswersSection({
   }>({
     previous: [],
   });
-  const asks = useThreadTrackedAsks(threadRef);
+  const thread = "threadId" in threadRef ? threadRef : null;
+  const asks = useThreadTrackedAsks(thread);
   const query = useAnswersPage(threadRef.environmentId, pages.cursor, visible && scope === "all");
   const entries =
-    scope === "thread"
+    scope === "thread" && thread
       ? (asks ?? []).map((ask) => ({
           ask,
-          threadId: threadRef.threadId,
+          threadId: thread.threadId,
           archived: false,
           threadTitle: "",
         }))
@@ -211,7 +212,7 @@ function AnswerListRow({
   onSaved,
 }: {
   readonly entry: Entry;
-  readonly current: ScopedThreadRef;
+  readonly current: Pick<ScopedThreadRef, "environmentId">;
   readonly onSaved?: (() => void) | undefined;
 }) {
   const { ask } = entry;

@@ -18,11 +18,11 @@ export interface AutomationTemplate {
 export const AUTOMATION_TEMPLATES: ReadonlyArray<AutomationTemplate> = [
   {
     label: "Checkpoint before compaction",
-    detail: "At 80% context, the thread brings its checklist, goals and tickets up to date",
+    detail: "At 80% context, the thread updates its goals and tickets",
     preset: {
       title: "Checkpoint before compaction",
       prompt:
-        "Your context is about 80% full. Before it is compacted, make sure the work you owe is on your checklist, the goals of any initiative this thread helps are still right, and the tickets you work from reflect what changed. Leave the thread record alone. Then continue what you were doing.",
+        "Your context is about 80% full. Before it is compacted, check the goals this thread helps with. Update them and any linked tickets with what changed and what remains open. Leave the thread record alone. Then continue what you were doing.",
       scheduleMode: "event",
       eventKind: "run_ended",
       eventProjectIds: null,

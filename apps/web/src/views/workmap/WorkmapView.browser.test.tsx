@@ -179,7 +179,7 @@ it("maps shared initiative leads and goal memberships, with finished goals and p
   await using screen = await render(<AppRoot router={router} />, { router: false });
   await expect.element(screen.getByText("Answer 7 for shared.", { exact: false })).toBeVisible();
   // Goals above the composer opens Work on the initiative; the Workmap is Work's first tab.
-  const goalsButton = screen.getByRole("button", { name: "Goals", exact: true });
+  const goalsButton = screen.getByRole("button", { name: /^Goals: / });
   const strip = screen.getByRole("region", { name: "Initiative goals" });
   const openWork = strip.getByRole("button", { name: "Open in panel" });
   const panel = screen.getByRole("complementary", { name: "Side panel" });
@@ -388,7 +388,7 @@ it("opens a thread in the Workmap panel from the thread menu, sidebar and palett
   await router.load();
   await using screen = await render(<AppRoot router={router} />, { router: false });
   await expect.element(screen.getByText("Answer 7 for loose.", { exact: false })).toBeVisible();
-  expect(screen.getByRole("button", { name: "Goals", exact: true }).elements()).toHaveLength(0);
+  expect(screen.getByRole("button", { name: /^Goals: / }).elements()).toHaveLength(0);
   expect(screen.getByRole("button", { name: "Open in Workmap" }).elements()).toHaveLength(0);
   const timeline = screen.container.querySelector<HTMLElement>(".messages-timeline-scroll")!;
   const editor = screen.getByTestId("composer-editor");

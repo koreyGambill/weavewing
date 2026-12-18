@@ -1,3 +1,4 @@
+import { personalTodos } from "@weave/shared/personalTodos";
 import { useAtomValue } from "@effect/atom-react";
 import { LegendList } from "@legendapp/list/react-native";
 import type { MenuAction } from "@react-native-menu/menu";
@@ -139,7 +140,7 @@ function ChecklistList(props: {
   const [error, setError] = useState<ChecklistSaveError | null>(null);
   const writing = useRef(false);
   const insets = useSafeAreaInsets();
-  const personalItems = checklist.items.filter((item) => item.owner === "you");
+  const personalItems = personalTodos(checklist.items);
   const rows = checklistRows(personalItems, { showClosed });
   const storedDepths = new Map(
     checklistRows(checklist.items, { showClosed: true }).map(({ item, depth }) => [item.id, depth]),
@@ -389,8 +390,7 @@ function ChecklistItemDetails(props: { readonly item: ListItem }) {
         </Text>
       ) : null}
       <Text className="text-xs text-foreground-muted">
-        {CHECKLIST_STATE_LABEL[item.state]} · Added{" "}
-        <RelativeTime timestamp={item.createdAt} />
+        {CHECKLIST_STATE_LABEL[item.state]} · Added <RelativeTime timestamp={item.createdAt} />
         {item.doneAt ? (
           <>
             {" "}

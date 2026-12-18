@@ -753,6 +753,20 @@ it("offers no Decisions tab, and opens Questions for a Decisions tab an older bu
   ).not.toContainEqual(expect.stringContaining("Decisions"));
 });
 
+it("keeps tracked history available from all threads without a selected chat", async () => {
+  setup();
+  setPanelThreadScope("questions", ALL_THREADS_SCOPE);
+  cards.set([ENV]);
+  useWaitingToolStore.setState({ tab: "answers" });
+  await using screen = await render(
+    <RegistryContext.Provider value={appAtomRegistry}>
+      <WaitingTool threadRef={null} active={false} onClose={() => {}} />
+    </RegistryContext.Provider>,
+    { router: "/env-1/thread-a" },
+  );
+  await expect.element(screen.getByText("Tracked answer history")).toBeVisible();
+});
+
 it("keeps every tab and the chosen one whether or not any environment has waiting cards on", async () => {
   setup();
   setPanelThreadScope("questions", ALL_THREADS_SCOPE);

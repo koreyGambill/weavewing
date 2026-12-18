@@ -1,3 +1,4 @@
+import { personalTodos } from "@weave/shared/personalTodos";
 import { Tabs } from "@base-ui/react/tabs";
 import { minuteTickMs } from "@weave/client-runtime/clock";
 import { useAtomValue } from "@effect/atom-react";
@@ -151,9 +152,9 @@ function ThreadListView({ threadRef }: { threadRef: ScopedThreadRef }) {
         {query.error ?? (missing ? "This thread is no longer on its server." : "Loading todos…")}
       </p>
     );
-  const personal = entry.items.filter((item) => item.owner === "you");
+  const personal = personalTodos(entry.items);
   const linksPending = personal.some(listItemLinksPending);
-  const tree = todoTree(entry.items, { filter: "mine", showClosed });
+  const tree = todoTree(personal, { filter: "all", showClosed });
   const done = personal.filter((item) => item.state === "done").length;
   const move = (id: string, direction: number) => {
     const order = entry.items.map((item) => item.id);
@@ -168,7 +169,7 @@ function ThreadListView({ threadRef }: { threadRef: ScopedThreadRef }) {
   const visible = visibleTodoIds(tree);
   /** `draftText` is undefined from the menu, and the editor's draft (or null) from Tab. */
   const indent = (id: string, direction: "in" | "out", draftText?: string | null) => {
-    const update = todoTabUpdate(entry.items, id, draftText ?? null, direction, visible);
+    const update = todoTabUpdate(entry.items, id, draftText ?? null, direction, visible, personal);
     if (!update) return false;
     focusTextRef.current = draftText === undefined ? null : id;
     void mutate(update);
@@ -200,7 +201,10 @@ function ThreadListView({ threadRef }: { threadRef: ScopedThreadRef }) {
           })
         }
         onAddChild={
-          todoDepth(entry.items, entry.items.find((item) => item.id === node.item.id)!) <
+          todoDepth(
+            entry.items,
+            entry.items.find((item) => item.id === node.item.id)!,
+          ) <
           LIST_MAX_DEPTH - 1
             ? () => setParent(node.item)
             : undefined
@@ -209,8 +213,10 @@ function ThreadListView({ threadRef }: { threadRef: ScopedThreadRef }) {
         disabled={!canWrite || busy}
         onChange={(change) => void mutate({ changes: [{ id: node.item.id, ...change }] })}
         onMove={(direction) => move(node.item.id, direction)}
-        canIndent={todoIndentMove(entry.items, node.item.id, "in", visible) !== undefined}
-        canOutdent={todoIndentMove(entry.items, node.item.id, "out", visible) !== undefined}
+        canIndent={todoIndentMove(entry.items, node.item.id, "in", visible, personal) !== undefined}
+        canOutdent={
+          todoIndentMove(entry.items, node.item.id, "out", visible, personal) !== undefined
+        }
         onIndent={(direction, draftText) => indent(node.item.id, direction, draftText)}
         artifactCounts={artifactCounts}
         artifactTitles={artifactTitles}
@@ -283,9 +289,7 @@ function ThreadListView({ threadRef }: { threadRef: ScopedThreadRef }) {
             <EmptyMedia variant="icon">
               <ListChecksIcon />
             </EmptyMedia>
-            <EmptyDescription>
-              No to-dos yet. Add one below.
-            </EmptyDescription>
+            <EmptyDescription>No to-dos yet. Add one below.</EmptyDescription>
           </Empty>
         )
       ) : null}
@@ -467,9 +471,7 @@ function TodoRow({
             {item.text}
           </button>
           {item.state === "dropped" ? (
-            <span className="ml-1 text-3xs text-muted-foreground">
-              dismissed
-            </span>
+            <span className="ml-1 text-3xs text-muted-foreground">dismissed</span>
           ) : item.state === "handed_off" ? (
             <span className="ml-1 text-3xs text-muted-foreground">handed off</span>
           ) : null}
@@ -718,7 +720,7 @@ export function ThreadTodosView({ threadRef }: { threadRef: ScopedThreadRef }) {
       }}
       className="@container mx-auto w-full max-w-4xl space-y-2 px-2.5 py-2.5 text-xs"
     >
-      <Tabs.List aria-label="Checklist scope" className={VIEW_TAB_LIST_CLASS}>
+      <Tabs.List aria-label="Marks scope" className={VIEW_TAB_LIST_CLASS}>
         <Tabs.Tab value="thread" className={VIEW_TAB_CLASS}>
           Thread
         </Tabs.Tab>

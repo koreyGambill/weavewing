@@ -319,7 +319,7 @@ it("saves a turn-ended automation that skips runs after a tool call", async () =
 const TEMPLATE_CASES = [
   {
     template: "Checkpoint before compaction",
-    prompt: /^Your context is about 80% full\./,
+    prompt: /^Your context is about 80% full\.(?!.*checklist).*goals.*tickets/,
     fields: [{ name: /^At context/, value: 80 }],
     schedule: { type: "event", event: "run_ended", contextPercent: 80, unlessToolUsed: "" },
   },
