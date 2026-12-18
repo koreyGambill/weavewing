@@ -320,7 +320,7 @@ describe("the controls above the composer", () => {
     harness.shell = {
       ...harness.shell,
       waiting: [
-        { kind: "question", ref: "Q1", key: "Q1", title: "Which port?", state: "open" },
+        { kind: "question", ref: "Q1", key: "Q3", title: "Which port?", state: "open" },
         { kind: "question", ref: "Q2", key: "Q2", title: "Which host?", state: "discussing" },
       ],
     };
@@ -330,8 +330,10 @@ describe("the controls above the composer", () => {
       expect(sheet(container)?.textContent).toContain("1 discussing in Collaboration");
       expect(sheet(container)?.textContent).not.toContain("Which host?");
       expect(sheet(container)?.textContent).not.toContain("Rotate the key");
-      await act(async () => findButton(container, "Which port?")?.click());
-      expect(sheet(container)?.textContent).toContain("Queue from Q1");
+      const question = findButton(container, "Which port?");
+      expect(question?.getAttribute("aria-label")).toMatch(/^Q1: Which port\?/);
+      await act(async () => question?.click());
+      expect(sheet(container)?.textContent).toContain("Queue from Q3");
       const back = findButton(container, "Back to Questions");
       expect(back).toBeDefined();
       await act(async () => back?.click());

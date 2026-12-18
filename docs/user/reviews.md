@@ -76,6 +76,11 @@ card again.
 A replaced question links to its replacement with **Replaced by Qn**, and the
 newer question links back with **Replaces Qn**.
 
+If you correct an answer in chat and the agent records it, the original card
+shows the latest interpretation under **Recorded by the agent**. Use **Show
+your correction** to read your exact message, or open **Answer history** to
+see who recorded each earlier answer.
+
 Questions also show under **Questions** above the composer, where
 **Answer all drafted** queues every draft. The hourglass under the composer opens
 a quick look above your draft, with the same tabs as the panel. Open flags add a

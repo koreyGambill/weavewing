@@ -365,8 +365,21 @@ export function renderSavedContextHandoff(input: SavedContextInput): {
   let omittedTargetedCards = 0;
   let omittedTargetedAnswers = 0;
   let unknownQuestions = 0;
+  const cardsById = new Map(input.questions.map((question) => [question.id, question]));
   const questionLines = input.questions.flatMap((question) => {
-    const at = questionAt(question, cutoffMs);
+    const successor = question.replacedBy === null ? undefined : cardsById.get(question.replacedBy);
+    const historicalCorrection =
+      cutoffMs !== null &&
+      question.state === "replaced" &&
+      question.answer?.submittedAt != null &&
+      question.answeredBy !== null &&
+      atOrBefore(question.createdAt, cutoffMs);
+    const at =
+      historicalCorrection && successor === undefined
+        ? "unknown"
+        : historicalCorrection && successor !== undefined && after(successor.createdAt, cutoffMs)
+          ? questionAt({ ...question, state: "answered" }, cutoffMs)
+          : questionAt(question, cutoffMs);
     if (at === null || at === "closed") return [];
     if (
       cutoffMs === null &&

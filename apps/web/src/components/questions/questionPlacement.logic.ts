@@ -1,4 +1,5 @@
-import { isWaitingItemState, type WaitingItemSummary } from "@weave/contracts";
+import { questionCorrectionChains } from "@weave/client-runtime/state/thread-questions";
+import { isWaitingItemState, type ThreadQuestion, type WaitingItemSummary } from "@weave/contracts";
 
 import type { TimelineEntry } from "../../session-logic";
 import { collapseWaitingGroups } from "@weave/client-runtime/design-groups";
@@ -45,12 +46,15 @@ export function withUnplacedQuestionCards(
   questionIds: ReadonlyArray<string>,
   historyComplete: boolean,
   threadKey: string,
+  questions: readonly ThreadQuestion[] = [],
 ): ReadonlyArray<TimelineEntry> {
   if (questionIds.length === 0) return entries;
   const placed = new Set(
     entries.flatMap((entry) => (entry.kind === "thread-questions" ? entry.questionIds : [])),
   );
-  const unplaced = questionIds.filter((id) => !placed.has(id));
+  const corrections = questionCorrectionChains(questions);
+  const anchors = new Set(questionIds.map((id) => corrections.get(id)?.prior[0]?.id ?? id));
+  const unplaced = [...anchors].filter((id) => !placed.has(id));
   if (unplaced.length === 0) return entries;
 
   let handoffBoundaryIndex = -1;

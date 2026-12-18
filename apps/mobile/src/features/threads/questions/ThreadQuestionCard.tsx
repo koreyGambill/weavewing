@@ -59,6 +59,12 @@ import { QuestionSentNotes } from "./QuestionSentNotes";
 import { VisualGridOptions, VisualQuestionOptions } from "./VisualQuestionOptions";
 import { useWaitingItemKeysInComposer } from "../waiting/waitingItemDiscuss";
 
+import {
+  questionCorrectionChains,
+  type QuestionCorrectionChain,
+} from "@weave/client-runtime/state/thread-questions";
+import { QuestionCorrectionHistory } from "./QuestionCorrectionHistory";
+
 const NOTE_SAVE_DELAY_MS = 600;
 
 export interface ThreadQuestionCardProps {
@@ -67,6 +73,7 @@ export interface ThreadQuestionCardProps {
   /** Resolves relative file links in the question's details. */
   readonly workspaceRoot?: string | null;
   readonly composerActionsDisabled?: boolean;
+  readonly onRevealCorrectionSource?: (() => void) | undefined;
   /**
    * Lays out an open question in place of the card, such as a queue screen: `body` scrolls, and
    * `footer` holds the note and the actions, to pin within reach. Closed questions keep their
@@ -85,17 +92,24 @@ export interface ThreadQuestionCardProps {
  */
 export function ThreadQuestionCard(props: ThreadQuestionCardProps) {
   const { workspace, sentNotes } = useThreadQuestionsWorkspace(props.threadRef);
-  const question = workspace?.questions.find((entry) => entry.id === props.questionId);
+  const correction = questionCorrectionChains(workspace?.questions ?? []).get(props.questionId);
+  const question =
+    correction?.latest ?? workspace?.questions.find((entry) => entry.id === props.questionId);
   if (workspace == null || question === undefined) return null;
   return (
     <QuestionCard
+      key={question.id}
       threadRef={props.threadRef}
       workspaceRoot={props.workspaceRoot ?? null}
       composerActionsDisabled={props.composerActionsDisabled ?? false}
       renderFrame={props.renderFrame}
       addRequiresReopen={props.addRequiresReopen ?? false}
       question={question}
-      replaces={threadQuestionReplaced(workspace.questions, question.id)}
+      correction={correction}
+      onRevealCorrectionSource={props.onRevealCorrectionSource}
+      replaces={
+        correction === undefined ? threadQuestionReplaced(workspace.questions, question.id) : null
+      }
       sentNotes={sentNotes.filter((entry) => entry.questionId === question.id)}
       revision={workspace.revision}
     />
@@ -272,6 +286,8 @@ function QuestionCard(props: {
   readonly threadRef: QuestionThreadRef;
   readonly workspaceRoot: string | null;
   readonly question: ThreadQuestion;
+  readonly correction: QuestionCorrectionChain | undefined;
+  readonly onRevealCorrectionSource: (() => void) | undefined;
   /** The question this one replaced, whose unsent note it can take over. */
   readonly replaces: ThreadQuestion | null;
   readonly sentNotes: ReadonlyArray<ThreadQuestionSentNote>;
@@ -280,7 +296,8 @@ function QuestionCard(props: {
   readonly renderFrame: ThreadQuestionCardProps["renderFrame"];
   readonly addRequiresReopen: boolean;
 }) {
-  const { threadRef, question } = props;
+  const { threadRef, question, correction } = props;
+  const original = correction?.prior[0] ?? question;
   const canAct = useAtomValue(threadQuestionDraft.permissionAtom(threadRef.environmentId));
   const draftsLoaded = useAtomValue(composerDraftsLoadedAtom);
   const canUseComposer = draftsLoaded && !props.composerActionsDisabled;
@@ -330,7 +347,7 @@ function QuestionCard(props: {
   const pictured =
     question.visual !== undefined ||
     (designs?.some((option) => option.mockAttachmentId !== null) ?? false);
-  const draftError = `${question.id}'s draft did not save. Try again once the connection is back.`;
+  const draftError = `${original.id}'s draft did not save. Try again once the connection is back.`;
   const staged = inComposer === "answer";
 
   const toggle = (optionId: string) => {
@@ -358,7 +375,7 @@ function QuestionCard(props: {
   // The saver keeps what was typed after a refused write, so only the reason needs showing.
   const refusedError = () => {
     const reason = questionDraftRefusal(threadRef, question.id);
-    return reason === null ? draftError : `${question.id}'s draft did not save: ${reason}`;
+    return reason === null ? draftError : `${original.id}'s draft did not save: ${reason}`;
   };
   const flush = async () => {
     const flushed = await draft.flush();
@@ -383,7 +400,7 @@ function QuestionCard(props: {
     });
     setBusy(false);
     if (!AsyncResult.isSuccess(result)) {
-      setError(`${question.id} did not change. Try again once the connection is back.`);
+      setError(`${original.id} did not change. Try again once the connection is back.`);
       return false;
     }
     // Set aside means not answered now, so its chip leaves the message; a refused change keeps it.
@@ -413,27 +430,30 @@ function QuestionCard(props: {
   if (outcome !== null) {
     return (
       <View className="gap-2 rounded-2xl border border-border bg-card-alt px-3.5 py-2.5">
-        <View className="flex-row items-center gap-2">
+        <View className={correction ? "gap-2" : "flex-row items-center gap-2"}>
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel={`${question.id}: ${question.prompt}. ${outcome}${unsentNote ? `. Unsent note: ${unsentNote}` : ""}`}
+            accessibilityLabel={`${original.id}: ${question.prompt}. ${outcome}${unsentNote ? `. Unsent note: ${unsentNote}` : ""}`}
             accessibilityHint={expanded ? "Shows one line" : "Shows the whole question"}
             accessibilityState={{ expanded }}
             onPress={() => setExpanded((current) => !current)}
-            className="min-h-11 min-w-0 flex-1 justify-center gap-0.5 active:opacity-70"
+            className={cn(
+              "min-h-11 min-w-0 justify-center gap-0.5 active:opacity-70",
+              !correction && "flex-1",
+            )}
           >
             <Text
-              numberOfLines={expanded ? undefined : 1}
+              numberOfLines={expanded || correction ? undefined : 1}
               className="font-weave-medium text-sm text-foreground-secondary"
             >
               <Text className="font-weave-bold text-foreground-muted">
-                {threadQuestionRefLabel(question)}{" "}
+                {threadQuestionRefLabel(original)}{" "}
               </Text>
               {question.prompt}
             </Text>
             {outcome ? (
               <Text
-                numberOfLines={expanded ? undefined : 1}
+                numberOfLines={expanded || correction !== undefined ? undefined : 1}
                 className="font-sans text-xs text-foreground-muted"
               >
                 {outcome}
@@ -441,7 +461,7 @@ function QuestionCard(props: {
             ) : null}
             {unsentNote ? (
               <Text
-                numberOfLines={expanded ? undefined : 1}
+                numberOfLines={expanded || correction ? undefined : 1}
                 className="font-sans text-xs text-foreground-secondary"
               >
                 <Text className="text-foreground-muted">Unsent note: </Text>
@@ -449,19 +469,28 @@ function QuestionCard(props: {
               </Text>
             ) : null}
           </Pressable>
-          {question.state === "answered" ? <StatusBadge status={status} /> : null}
-          {reopenable ? (
-            <Button
-              label="Reopen"
-              accessibilityLabel={`Reopen ${question.id}`}
-              disabled={!canAct || busy}
-              onPress={() => {
-                setExpanded(false);
-                void changeState("open");
-              }}
-            />
-          ) : null}
+          <View className="flex-row flex-wrap items-center justify-between gap-2">
+            {question.state === "answered" ? <StatusBadge status={status} /> : null}
+            {reopenable ? (
+              <Button
+                label="Reopen"
+                accessibilityLabel={`Reopen ${original.id}`}
+                disabled={!canAct || busy}
+                onPress={() => {
+                  setExpanded(false);
+                  void changeState("open");
+                }}
+              />
+            ) : null}
+          </View>
         </View>
+        {correction === undefined ? null : (
+          <QuestionCorrectionHistory
+            correction={correction}
+            threadRef={threadRef}
+            onRevealSource={props.onRevealCorrectionSource}
+          />
+        )}
         {expanded ? <QuestionSentNotes threadRef={threadRef} notes={props.sentNotes} /> : null}
         {errorNotice}
       </View>
@@ -471,7 +500,7 @@ function QuestionCard(props: {
   const heading = (
     <View className="flex-row items-start gap-2">
       <Text selectable className="min-w-0 flex-1 font-weave-bold text-base text-foreground">
-        <Text className="text-foreground-muted">{threadQuestionRefLabel(question)} </Text>
+        <Text className="text-foreground-muted">{threadQuestionRefLabel(original)} </Text>
         {question.prompt}
       </Text>
       <StatusBadge status={status} />
@@ -540,7 +569,7 @@ function QuestionCard(props: {
   );
   const noteField = (className?: string) => (
     <TextInput
-      accessibilityLabel={`Note for ${question.id}`}
+      accessibilityLabel={`Note for ${original.id}`}
       maxLength={THREAD_QUESTION_NOTE_MAX_CHARS}
       placeholder={question.options.length > 0 ? "Add a note…" : "Your answer…"}
       value={notes}
@@ -579,6 +608,13 @@ function QuestionCard(props: {
           This connection cannot answer questions.
         </Text>
       ) : null}
+      {correction === undefined ? null : (
+        <QuestionCorrectionHistory
+          correction={correction}
+          threadRef={threadRef}
+          onRevealSource={props.onRevealCorrectionSource}
+        />
+      )}
       <QuestionSentNotes threadRef={threadRef} notes={props.sentNotes} />
       {errorNotice}
     </>
@@ -599,13 +635,13 @@ function QuestionCard(props: {
             fullWidth
             size="row"
             label="Reopen"
-            accessibilityLabel={`Reopen ${question.id}`}
+            accessibilityLabel={`Reopen ${original.id}`}
             disabled={!usable || agentWithdrew}
             onPress={() => void changeState("open")}
           />
         ) : (
           <SnoozeButton
-            questionId={question.id}
+            questionId={original.id}
             disabled={!usable || agentWithdrew}
             onSnooze={(wake) => void changeState("deferred", { wake })}
           />
@@ -616,7 +652,7 @@ function QuestionCard(props: {
           fullWidth
           size="row"
           label="Dismiss"
-          accessibilityLabel={`Dismiss ${question.id}`}
+          accessibilityLabel={`Dismiss ${original.id}`}
           accessibilityHint="Closes it without answering. The agent will see that you dismissed it when you next send a message."
           disabled={!usable || agentWithdrew}
           onPress={() => void changeState("withdrawn")}
@@ -630,8 +666,8 @@ function QuestionCard(props: {
           label={staged ? "Cancel" : "Add to message"}
           accessibilityLabel={
             staged
-              ? `Take ${question.id} out of your message`
-              : `Add ${question.id} to your message`
+              ? `Take ${original.id} out of your message`
+              : `Add ${original.id} to your message`
           }
           accessibilityHint={
             staged

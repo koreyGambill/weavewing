@@ -1,5 +1,6 @@
 import {
   EnvironmentId,
+  MessageId,
   ThreadId,
   type OrchestrationMessageContext,
   type ThreadQuestion,
@@ -13,6 +14,7 @@ import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vite-plus/test";
 
 const harness = vi.hoisted(() => ({
+  jump: vi.fn(),
   canAct: true,
   draftsLoaded: true,
   draftLoadedAtom: Symbol(),
@@ -78,12 +80,14 @@ vi.mock("../../../components/ui/Button", () => ({
   Button: (props: {
     label: string;
     accessibilityHint?: string;
+    accessibilityLabel?: string;
     disabled?: boolean;
     onPress: () => void;
   }) => (
     <button
       type="button"
       aria-description={props.accessibilityHint}
+      aria-label={props.accessibilityLabel}
       disabled={props.disabled}
       onClick={props.onPress}
     >
@@ -110,6 +114,7 @@ vi.mock("../../../state/thread-questions", () => ({
     refresh: harness.refresh,
   }),
 }));
+vi.mock("../threadMessageJump", () => ({ requestThreadMessageJump: harness.jump }));
 vi.mock("./questionDrafts", () => ({
   holdQuestionDraft: () => () => {},
   questionDraft: () => ({
@@ -136,6 +141,7 @@ vi.mock("../../../state/use-composer-drafts", () => ({
 }));
 
 import { ThreadQuestionCard } from "./ThreadQuestionCard";
+import { ThreadQuestionChatRows } from "./ThreadQuestionChatRows";
 import { ThreadQuestionsSync } from "./ThreadQuestionsSync";
 
 const threadRef = { environmentId: EnvironmentId.make("env"), threadId: ThreadId.make("chat") };
@@ -193,22 +199,38 @@ const choices: ThreadQuestion["options"] = [
 async function renderCard(
   composerActionsDisabled = false,
   extra: Partial<Parameters<typeof ThreadQuestionCard>[0]> = {},
+  timelineIds?: ReadonlyArray<string>,
 ) {
   const container = document.createElement("div");
   const root = createRoot(container);
-  await act(async () =>
-    root.render(
-      <ThreadQuestionCard
-        threadRef={threadRef}
-        questionId="Q1"
-        composerActionsDisabled={composerActionsDisabled}
-        {...extra}
-      />,
-    ),
-  );
+  const rerender = () =>
+    act(async () =>
+      root.render(
+        timelineIds === undefined ? (
+          <ThreadQuestionCard
+            threadRef={threadRef}
+            questionId="Q1"
+            composerActionsDisabled={composerActionsDisabled}
+            {...extra}
+          />
+        ) : (
+          timelineIds.map((id) => (
+            <ThreadQuestionChatRows
+              key={id}
+              threadRef={threadRef}
+              questionIds={[id]}
+              renderToolRow={() => null}
+              onOpenQuestion={undefined}
+            />
+          ))
+        ),
+      ),
+    );
+  await rerender();
   const button = (label: string) =>
     [...container.querySelectorAll("button")].find((item) => item.textContent === label);
   return {
+    rerender,
     button,
     container,
     text: () => container.textContent ?? "",
@@ -384,3 +406,84 @@ it.each([
     expect(harness.removeResponse).toHaveBeenCalledTimes(input.unstaged);
   },
 );
+
+it("acts on the latest correction while showing answer history on Q1", async () => {
+  setup({ canAct: true, draftText: null, options: choices });
+  const initial = harness.workspace.questions[0]!;
+  const at = initial.createdAt;
+  const original: ThreadQuestion = {
+    ...initial,
+    state: "replaced",
+    replacedBy: "Q2",
+    answeredBy: "user",
+    answer: { chosenOptionIds: ["redis"], notes: "Original reasoning", submittedAt: at },
+    sentInMessageId: MessageId.make("original"),
+  };
+  const recorded: ThreadQuestion = {
+    ...initial,
+    id: "Q2",
+    state: "answered",
+    answeredBy: "agent",
+    answer: { chosenOptionIds: ["memory"], notes: "Agent interpretation", submittedAt: at },
+    settledFromMessageId: MessageId.make("exact-source"),
+  };
+  harness.workspace = { ...harness.workspace, questions: [original, recorded] };
+  harness.update.mockClear();
+  harness.jump.mockClear();
+  await using card = await renderCard(false, {}, ["Q1", "Q2", "Q3"]);
+  expect(card.text().match(/Which cache should we keep\?/g)).toHaveLength(1);
+  expect(card.button("Reopen")?.getAttribute("aria-label")).toBe("Reopen Q1");
+  await act(async () => card.button("Reopen")!.click());
+  expect(harness.update).toHaveBeenCalledWith(
+    expect.objectContaining({
+      input: expect.objectContaining({ id: "Q2", state: "open" }),
+    }),
+  );
+  const reopened = { ...initial, id: "Q3" };
+  const previous: ThreadQuestion = { ...recorded, state: "replaced", replacedBy: "Q3" };
+  harness.workspace = { ...harness.workspace, questions: [original, previous, reopened] };
+  await card.rerender();
+  expect(card.text()).toContain("Q1");
+  expect(card.text().match(/Which cache should we keep\?/g)).toHaveLength(1);
+  expect(card.button("Reopen")).toBeUndefined();
+  expect(card.button("Dismiss")?.getAttribute("aria-label")).toBe("Dismiss Q1");
+  expect(card.button("Add to message")?.getAttribute("aria-label")).toBe("Add Q1 to your message");
+  expect(card.container.querySelector('textarea[aria-label="Note for Q1"]')).not.toBeNull();
+  expect(card.button("Add to message")?.disabled).toBe(true);
+  await act(async () => card.button("Show answer history")!.click());
+  expect(card.text()).toContain("Original answer · Answered by you");
+  expect(card.text()).toContain("Previous answer · Recorded by the agent");
+  expect(card.text()).toContain("Agent interpretation");
+  const sourceButtons = [...card.container.querySelectorAll("button")].filter(
+    (button) => button.textContent === "Show source message",
+  );
+  await act(async () => sourceButtons[1]!.click());
+  expect(harness.jump).toHaveBeenLastCalledWith(expect.any(String), "exact-source");
+
+  const draft = { ...reopened, answer: { ...noteOnly, notes: "Final answer" } };
+  harness.workspace = { ...harness.workspace, questions: [original, previous, draft] };
+  await card.rerender();
+  await act(async () => card.button("Add to message")!.click());
+  expect(harness.addResponse).toHaveBeenCalledWith(
+    threadRef,
+    expect.objectContaining({ id: "Q3" }),
+  );
+
+  harness.workspace = {
+    ...harness.workspace,
+    questions: [
+      original,
+      previous,
+      {
+        ...draft,
+        state: "answered",
+        answeredBy: "user",
+        answer: { ...draft.answer, submittedAt: at },
+        sentInMessageId: MessageId.make("resubmitted"),
+      },
+    ],
+  };
+  await card.rerender();
+  await act(async () => card.button("Show your correction")!.click());
+  expect(harness.jump).toHaveBeenLastCalledWith(expect.any(String), "resubmitted");
+});

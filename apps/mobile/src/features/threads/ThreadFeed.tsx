@@ -2087,6 +2087,7 @@ function renderFeedEntry(
       <ThreadQuestionChatRows
         threadRef={scopeThreadRef(props.environmentId, props.threadId)}
         questionIds={questionIds}
+        workspaceRoot={props.workspaceRoot ?? null}
         onOpenQuestion={props.onOpenQuestion}
         renderToolRow={() => renderFeedEntry(info, { ...props, decisionToolRow: true })}
       />

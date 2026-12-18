@@ -126,7 +126,7 @@ function LiveCard() {
       threadRef={threadRef}
       workspace={workspace}
       group={group}
-      questions={workspace.questions}
+      questions={workspace.questions.filter((question) => question.state !== "replaced")}
       sentNotes={[]}
     />
   );
@@ -329,4 +329,25 @@ it("offers All choices only for a group with two or more choices", async () => {
   await using screen = await render(<LiveCard />, { router: false });
   await expect.element(screen.getByRole("button", { name: "Pick Tabs" })).toBeVisible();
   await expect.element(screen.getByRole("button", { name: "All choices" })).not.toBeInTheDocument();
+});
+
+it("shows the original question and prior answer for a reopened design choice", async () => {
+  const original = choice("Q1", "Where do actions go?");
+  resetServer([
+    {
+      ...original,
+      state: "replaced",
+      replacedBy: "Q2",
+      answeredBy: "user",
+      answer: { chosenOptionIds: ["tabs"], notes: "Prior answer", submittedAt: original.createdAt },
+    },
+    { ...original, id: "Q2" },
+  ]);
+  // router: false because opening the inline history does not navigate.
+  await using screen = await render(<LiveCard />, { router: false });
+  const history = screen.getByText("Answer history", { exact: true });
+  await expect.element(history).toBeVisible();
+  await history.click({ force: true });
+  await expect.element(screen.getByText("Prior answer", { exact: false })).toBeVisible();
+  await expect.element(screen.getByRole("button", { name: "Replaces Q1" })).not.toBeInTheDocument();
 });

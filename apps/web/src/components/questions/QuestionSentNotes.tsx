@@ -24,9 +24,11 @@ export function QuestionSentNotes({
   threadRef,
   questionId,
   notes,
+  openInThread,
 }: {
   readonly threadRef: ScopedThreadRef;
   readonly questionId: string;
+  readonly openInThread?: ((reveal: () => void) => void) | undefined;
   readonly notes: ReadonlyArray<ThreadQuestionSentNote>;
 }) {
   if (notes.length === 0) return null;
@@ -43,11 +45,15 @@ export function QuestionSentNotes({
             onShow={
               entry.delivery === "unsent"
                 ? null
-                : () =>
-                    revealItemReference(threadRef, {
-                      label: questionId,
-                      messageId: entry.messageId,
-                    })
+                : () => {
+                    const reveal = () =>
+                      revealItemReference(threadRef, {
+                        label: questionId,
+                        messageId: entry.messageId,
+                      });
+                    if (openInThread === undefined) reveal();
+                    else openInThread(reveal);
+                  }
             }
           />
         ))}

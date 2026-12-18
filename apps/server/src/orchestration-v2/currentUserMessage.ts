@@ -17,6 +17,10 @@ export interface CurrentUserMessageOptions {
   readonly soleSince?: string;
   /** A companion message in the same turn may qualify a proposed standing instruction. */
   readonly soleInTurn?: boolean;
+  /** Require the started run to have one input, a primary prompt sent from a client. */
+  readonly strictCurrentPrompt?: boolean;
+  /** An explicit correction may follow unrelated prompts, but must still be the newest input. */
+  readonly allowEarlierPrompts?: boolean;
 }
 
 /** A user message `m` the user wrote themselves, not one a thread, schedule, wake or link sent. */
@@ -89,13 +93,14 @@ export const currentUserMessage = Effect.fnUntraced(function* (
   const anchor = options.soleSince === undefined ? Option.none() : DateTime.make(options.soleSince);
   const since = Option.isSome(anchor) ? DateTime.formatIso(anchor.value) : null;
   const qualifying = userAuthored(sql);
+  const strictCurrentPrompt = options.strictCurrentPrompt ?? false;
   const [row] = yield* sql<{
     readonly current_id: string | null;
     readonly input_count: number;
     readonly since_count: number;
     readonly newest_since: string | null;
   }>`WITH run AS (
-        SELECT payload_json FROM orchestration_v2_projection_runs
+        SELECT run_id, payload_json FROM orchestration_v2_projection_runs
         WHERE thread_id = ${threadId} AND status IN ('starting', 'running', 'waiting')
         ORDER BY ordinal DESC LIMIT 1),
       input(message_id) AS (
@@ -105,12 +110,22 @@ export const currentUserMessage = Effect.fnUntraced(function* (
         SELECT m.message_id FROM orchestration_v2_projection_messages m
         WHERE m.thread_id = ${threadId} AND m.message_id IN (SELECT message_id FROM input)
           AND ${qualifying}
+          AND (NOT ${strictCurrentPrompt} OR (
+            (SELECT count(*) FROM input) = 1
+            AND m.run_id = (SELECT run_id FROM run)
+            AND m.message_id = (SELECT json_extract(payload_json, '$.userMessageId') FROM run)
+            AND json_extract((SELECT payload_json FROM run), '$.startedAt') IS NOT NULL
+            AND json_extract(m.payload_json, '$.creationSource') IN ('web', 'mobile')
+            AND NOT ${isIdleCompactionMessage(sql, "m")}
+          ))
         ORDER BY m.created_at DESC LIMIT ${options.soleInTurn ? 2 : 1}),
       since AS (
         SELECT m.message_id FROM orchestration_v2_projection_messages m
         -- With no bound the caller reads only the current message, so this matches nothing.
         WHERE m.thread_id = ${threadId} AND m.created_at >= ${since ?? "9999"} AND ${qualifying}
-        ORDER BY m.created_at DESC LIMIT 2)
+          AND (NOT ${strictCurrentPrompt} OR m.created_at > ${since ?? "9999"})
+        ORDER BY m.created_at DESC, m.message_id = (SELECT message_id FROM current LIMIT 1)
+        LIMIT 2)
       SELECT (SELECT message_id FROM current LIMIT 1) AS current_id,
         (SELECT count(*) FROM current) AS input_count,
         (SELECT count(*) FROM since) AS since_count,
@@ -119,5 +134,8 @@ export const currentUserMessage = Effect.fnUntraced(function* (
   const current = (row?.current_id ?? null) as MessageId | null;
   if (options.soleSince === undefined || current === null) return current;
   if (since === null) return null;
-  return row?.since_count === 1 && row.newest_since === current ? current : null;
+  return row?.newest_since === current &&
+    (row.since_count === 1 || (strictCurrentPrompt && options.allowEarlierPrompts))
+    ? current
+    : null;
 });

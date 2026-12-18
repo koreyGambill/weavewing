@@ -1,5 +1,6 @@
 import { scopedThreadKey } from "@weave/client-runtime/environment";
 import { goalInitiative } from "@weave/client-runtime/goals";
+import { questionCorrectionChains } from "@weave/client-runtime/state/thread-questions";
 import { type ScopedThreadRef } from "@weave/contracts";
 import { useState, type ReactNode } from "react";
 
@@ -70,6 +71,7 @@ function SourceList({ threadRef }: { threadRef: ScopedThreadRef }) {
       tickets.set(link.key, ticket);
     }
   }
+  const corrections = questionCorrectionChains(workspace?.questions ?? []);
   const hasSources =
     linked.length || tickets.size || workspace?.artifacts.length || workspace?.questions.length;
   return (
@@ -170,16 +172,19 @@ function SourceList({ threadRef }: { threadRef: ScopedThreadRef }) {
       )}
       {workspace && workspace.questions.length > 0 && (
         <SourceGroup label="Questions">
-          {workspace.questions.map((question) => {
+          {workspace.questions.map((original) => {
+            const correction = corrections.get(original.id);
+            if (correction !== undefined && correction.prior[0]?.id !== original.id) return null;
+            const question = correction?.latest ?? original;
             const goal = linked.find((group) => group.id === question.targetGroupId);
             return (
-              <li key={question.id}>
+              <li key={original.id}>
                 <SourceName
                   onOpen={() =>
-                    revealQuestionInChat(key, question.id, () => openWaitingTile(threadRef))
+                    revealQuestionInChat(key, original.id, () => openWaitingTile(threadRef))
                   }
                 >
-                  {question.id} · {question.prompt}
+                  {original.id} · {question.prompt}
                 </SourceName>
                 <p className="text-muted-foreground">
                   {question.state}

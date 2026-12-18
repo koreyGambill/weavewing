@@ -144,6 +144,31 @@ describe("questionWaitingItems", () => {
   });
   const message = MessageId.make("message-1");
 
+  it("keeps the original reference and latest action key through dismissal and reopening", () => {
+    const at = "2026-01-02T00:00:00.000Z";
+    const prompt = "Should it ship?";
+    const original = question("Q1", {
+      prompt,
+      state: "replaced",
+      replacedBy: "Q2",
+      answeredBy: "user",
+      answer: { chosenOptionIds: [], notes: "Ship", submittedAt: at },
+    });
+    const parent = { ...original, id: "Q2", replacedBy: "Q3" };
+    const latest = question("Q3", { prompt });
+    expect(questionWaitingItems({ questions: [parent, latest] })).toMatchObject([
+      { ref: "Q2", key: "Q3" },
+    ]);
+    expect(
+      questionWaitingItems({ questions: [{ ...parent, answer: null }, latest] }),
+    ).toMatchObject([{ ref: "Q3", key: "Q3" }]);
+    for (const current of [latest, { ...latest, state: "withdrawn" as const, userChangedAt: at }]) {
+      expect(questionWaitingItems({ questions: [original, parent, current] })).toMatchObject([
+        { ref: "Q1", key: "Q3" },
+      ]);
+    }
+  });
+
   it("maps each waiting question with its sent and discussing marks, and user dismissals", () => {
     expect(
       questionWaitingItems({
