@@ -27,6 +27,7 @@ import {
 } from "../../../state/thread-questions";
 import { useTrackedAnswers } from "../../../state/tracked-answers";
 import { useThreadUserTurnAges } from "../../../state/user-turn-ages";
+import { ThreadChecklistSheet } from "../checklist/ThreadChecklistSheet";
 import { ThreadFollowUpsSheet, useActiveThreadFollowUps } from "../ThreadFollowUps";
 import { useDismissThenOpenThread } from "../useDismissThenOpenThread";
 import { AnswerArtifact } from "./AnswerArtifact";
@@ -263,6 +264,7 @@ function WaitingSheet(
   // Collaboration opens another thread only once its sheet has dismissed.
   const navigation = useDismissThenOpenThread(props.onClose);
   const { view } = props;
+  const [personalTodosOpen, setPersonalTodosOpen] = useState(false);
   const [expanded, setExpanded] = useState<string | null>(null);
   // The asks Got it and Reopen returned, shown until the query catches up.
   const [returned, setReturned] = useState<ReadonlyMap<string, TrackedAsk>>(new Map());
@@ -365,6 +367,16 @@ function WaitingSheet(
   };
   const title = SHEET_TITLE[view];
 
+  if (personalTodosOpen) {
+    return (
+      <ThreadChecklistSheet
+        threadRef={props.threadRef}
+        onClose={props.onClose}
+        onBack={() => setPersonalTodosOpen(false)}
+      />
+    );
+  }
+
   if (queueFrom !== null && props.renderQuestionQueue !== undefined) {
     const back = () => setQueueFrom(null);
     return (
@@ -433,7 +445,15 @@ function WaitingSheet(
         }}
       >
         {view === "all" ? (
-          <Text className="px-1 font-weave-bold text-base text-foreground">Waiting on you</Text>
+          <View className="flex-row flex-wrap items-center justify-between gap-2">
+            <Text className="px-1 font-weave-bold text-base text-foreground">Waiting on you</Text>
+            <Button
+              label="Personal to-dos"
+              icon="checkmark.circle"
+              size="compact"
+              onPress={() => setPersonalTodosOpen(true)}
+            />
+          </View>
         ) : null}
         {note === null ? null : (
           <Text className="px-1 font-sans text-xs text-foreground-muted">{note}</Text>

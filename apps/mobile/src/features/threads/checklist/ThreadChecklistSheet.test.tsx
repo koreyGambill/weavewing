@@ -103,7 +103,6 @@ vi.mock("../../../components/ui/Sheet", () => ({
 vi.mock("../../../components/ui/Notice", () => ({
   Notice: ({ message }: { message: string }) => <p>{message}</p>,
 }));
-vi.mock("../../../components/ui/SegmentedControl", () => ({ SegmentedControl: () => null }));
 vi.mock("../../../components/ui/Menu", () => ({
   Menu: ({ children }: { children: ReactNode }) => children,
 }));
@@ -137,7 +136,7 @@ const item = (id: string, overrides: Partial<ListItem> = {}): ListItem => ({
   id,
   text: `Item ${id}`,
   state: "open",
-  owner: "agent",
+  owner: "you",
   createdAt: "2026-01-01T00:00:00.000Z",
   doneAt: null,
   details: "",
@@ -298,4 +297,18 @@ it("explains when the server is too old to read checklists", async () => {
   await using sheet = await openSheet();
 
   expect(sheet.container.textContent).toContain("server is too old");
+});
+
+it("shows and counts only personal items, including a personal child of an agent item", async () => {
+  ready([
+    item("agent", { owner: "agent" }),
+    item("finished agent", { owner: "agent", state: "done" }),
+    item("personal", { owner: "you", parentId: "agent" }),
+  ]);
+  await using sheet = await openSheet();
+
+  expect(sheet.container.textContent).toContain("Item personal");
+  expect(sheet.container.textContent).not.toContain("Item agent");
+  expect(sheet.container.textContent).toContain("0 of 1 done");
+  expect(sheet.button("Show closed (1)")).toBeUndefined();
 });

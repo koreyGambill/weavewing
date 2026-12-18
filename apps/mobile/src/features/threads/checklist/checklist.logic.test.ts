@@ -19,7 +19,7 @@ const item = (id: string, overrides: Partial<ListItem> = {}): ListItem => ({
   id,
   text: `Item ${id}`,
   state: "open",
-  owner: "agent",
+  owner: "you",
   createdAt: "2026-01-01T00:00:00.000Z",
   doneAt: null,
   details: "",
@@ -42,7 +42,7 @@ describe("checklistRows", () => {
   ];
 
   it("nests items under their parents and shows an orphan as a root", () => {
-    expect(outline(checklistRows(items, { filter: "all", showClosed: true }))).toEqual([
+    expect(outline(checklistRows(items, { showClosed: true }))).toEqual([
       "root",
       "  child",
       "    grandchild",
@@ -51,49 +51,36 @@ describe("checklistRows", () => {
   });
 
   it("hides closed items unless asked", () => {
-    expect(outline(checklistRows(items, { filter: "all", showClosed: false }))).toEqual([
+    expect(outline(checklistRows(items, { showClosed: false }))).toEqual([
       "root",
       "  child",
-      "orphan",
-    ]);
-  });
-
-  it("keeps an unmatched ancestor as context for a matching item", () => {
-    expect(outline(checklistRows(items, { filter: "mine", showClosed: false }))).toEqual([
-      "root (context)",
-      "  child",
-    ]);
-    expect(outline(checklistRows(items, { filter: "agents", showClosed: true }))).toEqual([
-      "root",
-      "  child (context)",
-      "    grandchild",
       "orphan",
     ]);
   });
 
   it("stops at a parent cycle instead of recursing forever", () => {
     const cyclic = [item("a"), item("b", { parentId: "c" }), item("c", { parentId: "b" })];
-    expect(outline(checklistRows(cyclic, { filter: "all", showClosed: true }))).toEqual(["a"]);
+    expect(outline(checklistRows(cyclic, { showClosed: true }))).toEqual(["a"]);
   });
 });
 
 describe("checklistDraftChange", () => {
-  const base = item("edit", { text: "Ship it", details: "Notes", owner: "agent" });
+  const base = item("edit", { text: "Ship it", details: "Notes" });
 
   it("sends only the fields an edit changed", () => {
     expect(
       checklistDraftChange(
         { kind: "edit", item: base },
-        { text: "Ship it", details: "Notes", owner: "you" },
+        { text: "Ship it", details: "Updated" },
       ),
-    ).toEqual({ id: "edit", owner: "you" });
+    ).toEqual({ id: "edit", details: "Updated" });
   });
 
   it("sends nothing for an edit that changes nothing", () => {
     expect(
       checklistDraftChange(
         { kind: "edit", item: base },
-        { text: " Ship it ", details: "Notes", owner: "agent" },
+        { text: " Ship it ", details: "Notes" },
       ),
     ).toBeNull();
   });
@@ -102,7 +89,7 @@ describe("checklistDraftChange", () => {
     expect(
       checklistDraftChange(
         { kind: "add", parent: base },
-        { text: "First\nline ", details: "", owner: "you" },
+        { text: "First\nline ", details: "" },
       ),
     ).toEqual({ text: "First line", owner: "you", parentId: "edit" });
   });
