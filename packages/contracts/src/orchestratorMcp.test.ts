@@ -19,6 +19,29 @@ const { parent: _parent, ...olderOriginFields } = ThreadTurnOrigin.fields;
 const decodeOlderOrigin = Schema.decodeUnknownSync(Schema.Struct(olderOriginFields));
 
 describe("orchestrator MCP contracts", () => {
+  it("requires versioned goal decision writes and strips supplied actor identity", () => {
+    const groupId = "21000000-0000-4000-8000-000000000001";
+    const decisionId = "22000000-0000-4000-8000-000000000001";
+    const decision = {
+      kind: "product",
+      choice: "Keep CSV export",
+      rationale: "Customers import it into spreadsheets.",
+      decidedBy: "user",
+    };
+    const record = { action: "record_decision", groupId, decisionId, expectedVersion: 0, decision };
+    expect(
+      decodeThreadGroupUpdate({
+        ...record,
+        actor: { kind: "user" },
+        decision: { ...decision, recordedBy: { kind: "user" } },
+      }),
+    ).toEqual(record);
+    expect(() => decodeThreadGroupUpdate({ ...record, expectedVersion: undefined })).toThrow();
+    const withdraw = { action: "withdraw_decision", groupId, decisionId, expectedVersion: 1 };
+    expect(decodeThreadGroupUpdate(withdraw)).toEqual(withdraw);
+    expect(() => decodeThreadGroupUpdate({ ...withdraw, expectedVersion: 0 })).toThrow();
+  });
+
   it("decodes cross-provider delegated task requests and durable results", () => {
     const request = decodeDelegateTaskInput({
       task: "Inspect the workspace and report the result.",

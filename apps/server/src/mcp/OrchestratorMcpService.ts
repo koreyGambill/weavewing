@@ -4282,6 +4282,17 @@ const make = Effect.gen(function* () {
     listGroups: Effect.fn("OrchestratorMcpService.listGroups")(function* (scope, input) {
       yield* loadCaller(scope, []);
       const service = yield* requireGroups;
+      if (input.goalId !== undefined) {
+        if (input.history !== undefined || input.leadThreadId !== undefined)
+          return yield* failure("invalid_request", "Use goalId on its own.");
+        const snapshot = yield* service.list().pipe(Effect.mapError(threadManagementFailure));
+        const goal = snapshot.groups.find(
+          (group) => group.id === input.goalId && group.kind === "goal",
+        );
+        if (goal === undefined)
+          return yield* failure("invalid_request", "The goal was not found in this environment.");
+        return { groups: [summarizeGroup(goal)], decisions: goal.decisions ?? [] };
+      }
       if (input.history !== undefined || input.leadThreadId !== undefined) {
         const history =
           input.history === undefined
@@ -4296,7 +4307,16 @@ const make = Effect.gen(function* () {
         return {
           groups: openGoals?.map(({ goal }) => summarizeGroup(goal)) ?? [],
           ...(history === undefined ? {} : { history }),
-          ...(openGoals === undefined ? {} : { openGoals }),
+          ...(openGoals === undefined
+            ? {}
+            : {
+                openGoals: openGoals.map(
+                  ({ goal: { decisions: _decisions, ...goal }, memberships }) => ({
+                    goal,
+                    memberships,
+                  }),
+                ),
+              }),
         };
       }
       const snapshot = yield* service.list().pipe(Effect.mapError(threadManagementFailure));
@@ -4313,6 +4333,8 @@ const make = Effect.gen(function* () {
           input.action === "rename" ||
           input.action === "set_status" ||
           input.action === "set_notes" ||
+          input.action === "record_decision" ||
+          input.action === "withdraw_decision" ||
           input.action === "confirm" ||
           input.action === "clear_lead"
         ) {
@@ -4388,6 +4410,37 @@ const make = Effect.gen(function* () {
               break;
             case "set_notes":
               commands.push({ type: "group.set-notes", groupId, notes: input.notes });
+              break;
+            case "record_decision": {
+              const { decision, decisionId, expectedVersion } = input;
+              const source = decision.source;
+              if (source !== undefined) {
+                if (source.environmentId !== scope.environmentId)
+                  return yield* failure(
+                    "invalid_request",
+                    "The decision source must be in this environment.",
+                  );
+                if (source.threadId !== parent.thread.id) {
+                  const target = yield* loadTargetThread(scope, source.threadId);
+                  yield* assertTargetWithinLimits(limits, target.thread);
+                }
+              }
+              commands.push({
+                type: "group.record-decision",
+                groupId,
+                decisionId,
+                expectedVersion,
+                decision,
+              });
+              break;
+            }
+            case "withdraw_decision":
+              commands.push({
+                type: "group.withdraw-decision",
+                groupId,
+                decisionId: input.decisionId,
+                expectedVersion: input.expectedVersion,
+              });
               break;
             case "confirm":
               commands.push({ type: "group.confirm", groupId });

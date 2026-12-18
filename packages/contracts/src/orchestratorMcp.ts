@@ -1,4 +1,6 @@
 import {
+  GoalDecisionId,
+  GoalDecisionInput,
   GoalStatus,
   GoalStatusReason,
   Group,
@@ -9,7 +11,6 @@ import {
   GroupMembershipRelation,
   GroupName,
   GroupNotes,
-  GroupOpenGoals,
   GroupTrackerLinkInput,
 } from "./groups.ts";
 import * as Effect from "effect/Effect";
@@ -653,6 +654,7 @@ const GroupSummary = Schema.Struct({
   statusReason: Group.fields.statusReason,
 });
 export const OrchestratorMcpGroupListInput = Schema.Struct({
+  goalId: Schema.optionalKey(GroupId),
   history: Schema.optionalKey(GroupHistoryInput),
   leadThreadId: Schema.optionalKey(ThreadId),
 });
@@ -661,7 +663,15 @@ export type OrchestratorMcpGroupListInput = typeof OrchestratorMcpGroupListInput
 export const OrchestratorMcpGroupListResult = Schema.Struct({
   groups: Schema.Array(GroupSummary),
   history: Schema.optionalKey(GroupHistoryPage),
-  openGoals: Schema.optionalKey(GroupOpenGoals),
+  openGoals: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        goal: Group.mapFields(({ decisions: _decisions, ...fields }) => fields),
+        memberships: Schema.Array(GroupMembership),
+      }),
+    ),
+  ),
+  decisions: Group.fields.decisions,
 });
 export type OrchestratorMcpGroupListResult = typeof OrchestratorMcpGroupListResult.Type;
 
@@ -732,6 +742,19 @@ export const OrchestratorMcpThreadGroupUpdateInput = Schema.Union([
     name: GoalName,
   }),
   Schema.Struct({ ...GroupUpdateFields, action: Schema.Literal("set_notes"), notes: GoalNotes }),
+  Schema.Struct({
+    ...GroupUpdateFields,
+    action: Schema.Literal("record_decision"),
+    decisionId: GoalDecisionId,
+    expectedVersion: NonNegativeInt,
+    decision: GoalDecisionInput,
+  }),
+  Schema.Struct({
+    ...GroupUpdateFields,
+    action: Schema.Literal("withdraw_decision"),
+    decisionId: GoalDecisionId,
+    expectedVersion: PositiveInt,
+  }),
   Schema.Struct({ ...GroupUpdateFields, action: Schema.Literal("confirm") }),
   Schema.Struct({
     ...GroupUpdateFields,
