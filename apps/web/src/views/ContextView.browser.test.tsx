@@ -1,4 +1,14 @@
-import { EnvironmentId, ThreadId, type ThreadBrief, type ThreadWorkspace } from "@weave/contracts";
+import {
+  EnvironmentId,
+  GroupId,
+  GroupMembershipId,
+  GroupTrackerLinkId,
+  ProjectId,
+  ThreadId,
+  type GroupProjection,
+  type ThreadBrief,
+  type ThreadWorkspace,
+} from "@weave/contracts";
 import { useState } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
@@ -14,6 +24,7 @@ import { ThreadViewBody } from "./ThreadViewBody";
 
 const mounts = vi.hoisted(() => ({ thread: 0, usage: 0 }));
 const state = vi.hoisted(() => ({
+  projection: null as GroupProjection | null,
   workspace: null as ThreadWorkspace | null,
   toolsAvailable: true as boolean | undefined,
 }));
@@ -83,6 +94,10 @@ vi.mock(import("../state/entities"), async (original) => ({
           },
         }) as never,
 }));
+vi.mock(import("../components/initiative/state"), () => ({
+  useInitiativesEnabled: () => true,
+  useGroupProjection: (() => ({ data: state.projection, error: null })) as never,
+}));
 vi.mock(import("../state/query"), async (original) => ({
   ...(await original()),
   useEnvironmentQuery: (() => ({ data: state.workspace, error: null, refresh: () => {} })) as never,
@@ -121,6 +136,7 @@ function ContextTile() {
 }
 
 function setup() {
+  state.projection = { sequence: 1, groups: [], memberships: [] };
   mounts.thread = 0;
   mounts.usage = 0;
   state.workspace = {
@@ -330,3 +346,95 @@ it.each([280, 300, 420])(
     }
   },
 );
+
+it("opens scoped sources without questions and clears them when the environment changes", async () => {
+  setup();
+  const groupId = GroupId.make("00000000-0000-4000-8000-000000000001");
+  const foreignId = GroupId.make("00000000-0000-4000-8000-000000000002");
+  const foreignRef = { ...threadRef, environmentId: EnvironmentId.make("other-context") };
+  const at = brief.updatedAt;
+  const linkedGoal = {
+    id: groupId,
+    kind: "goal",
+    parentId: null,
+    name: "Ship the panel",
+    order: 0,
+    homeProject: { environmentId, projectId: ProjectId.make("test-project") },
+    notes: "",
+    notesEditedAt: null,
+    status: "active",
+    statusChangedAt: null,
+    leadThread: null,
+    briefRef: null,
+    trackerLinks: [
+      {
+        id: GroupTrackerLinkId.make("00000000-0000-4000-8000-000000000004"),
+        tracker: "bitwing",
+        target: "ticket",
+        key: "DEMO-12",
+        title: "Verify export",
+        createdAt: at,
+        updatedAt: at,
+      },
+    ],
+    createdAt: at,
+    updatedAt: at,
+  } satisfies GroupProjection["groups"][number];
+  const membership = {
+    id: GroupMembershipId.make("00000000-0000-4000-8000-000000000003"),
+    groupId,
+    thread: threadRef,
+    relation: "member",
+    order: 0,
+    addedBy: { kind: "user" },
+    createdAt: at,
+    updatedAt: at,
+  } satisfies GroupProjection["memberships"][number];
+  state.projection = {
+    sequence: 1,
+    groups: [linkedGoal, { ...linkedGoal, id: foreignId, name: "Wrong environment" }],
+    memberships: [membership, { ...membership, groupId: foreignId, thread: foreignRef }],
+  };
+  const artifactVersion = {
+    version: 1,
+    title: "Design notes",
+    format: "markdown",
+    content: "",
+    questions: [],
+    answers: {},
+    createdAt: at,
+  } as const;
+  state.workspace = {
+    ...state.workspace!,
+    artifacts: [
+      {
+        id: "design",
+        title: artifactVersion.title,
+        format: "markdown",
+        versions: [artifactVersion, { ...artifactVersion, version: 2 }],
+      },
+    ],
+  };
+  await using screen = await render(
+    <ContextView threadRef={threadRef} host="tile" tab="details:brief" />,
+  );
+  expect(screen.getByText(linkedGoal.name).query()).toBeNull();
+  await userEvent.click(screen.getByText("Sources", { exact: true }));
+  await expect.element(screen.getByText(linkedGoal.name)).toBeVisible();
+  expect(screen.getByText("Wrong environment").query()).toBeNull();
+  await expect.element(screen.getByText("v1, v2")).toBeVisible();
+  await expect.element(screen.getByText("DEMO-12 · Verify export")).toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: artifactVersion.title }));
+  expect(useThreadContextSidebarStore.getState().artifactSelection).toEqual({
+    id: "design",
+    thread: threadRef,
+  });
+
+  state.workspace = null;
+  state.projection = null;
+  await screen.rerender(<ContextView threadRef={foreignRef} host="tile" tab="details:brief" />);
+  expect(screen.getByText(linkedGoal.name).query()).toBeNull();
+  await userEvent.click(screen.getByText("Sources", { exact: true }));
+  await expect.element(screen.getByText("Saved sources unavailable.")).toBeVisible();
+  expect(screen.getByText("No sources linked to this thread.").query()).toBeNull();
+});
