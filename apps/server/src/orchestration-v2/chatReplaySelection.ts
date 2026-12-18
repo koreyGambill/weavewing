@@ -56,8 +56,9 @@ export interface ChatReplaySelection {
   readonly excludedItems: number;
 }
 
-// A reply this short ("yes", "go ahead") means nothing without what it answered.
 const SHORT_REPLY_CHARS = 280;
+const EXPLICIT_CORRECTION =
+  /^(?:correction:|do not\b|don't\b|please don't\b|i revoke permission to\b)\s+\S+\s+(?!(?:it|that|this|them|so)\b)\S/i;
 
 interface Candidate {
   readonly message: OrchestrationV2HistoricalMessage;
@@ -137,22 +138,25 @@ function chatCandidate(
 }
 
 /**
- * Groups chat into units kept or dropped whole: an assistant message that ends by asking
- * something takes the short replies after it, and every other message stands alone. A short
- * message after a report, such as a correction, stays independent of that report.
+ * Groups chat into units kept or dropped whole. Short replies to an assistant question
+ * carry that question, while explicit corrections can fit on their own.
  */
 function replayUnits(candidates: ReadonlyArray<Candidate>): number[][] {
   const units: number[][] = [];
+  let question: number[] | undefined;
   candidates.forEach((candidate, index) => {
-    const previous = units.at(-1);
-    const head = previous === undefined ? undefined : candidates[previous[0]!]!.message;
+    const { role, text } = candidate.message;
+    const correction = role === "user" && EXPLICIT_CORRECTION.test(text);
     const shortReply =
-      candidate.message.role === "user" &&
-      !candidate.answersQuestionCard &&
-      candidate.message.text.length <= SHORT_REPLY_CHARS;
-    if (shortReply && head?.role === "assistant" && head.text.trimEnd().endsWith("?"))
-      previous!.push(index);
-    else units.push([index]);
+      role === "user" && !candidate.answersQuestionCard && text.length <= SHORT_REPLY_CHARS;
+    if (shortReply && !correction && question !== undefined) {
+      question.push(index);
+      return;
+    }
+    const unit = [index];
+    units.push(unit);
+    if (!correction)
+      question = role === "assistant" && text.trimEnd().endsWith("?") ? unit : undefined;
   });
   return units;
 }
@@ -160,8 +164,8 @@ function replayUnits(candidates: ReadonlyArray<Candidate>): number[][] {
 /**
  * Selects whole user and assistant chat from a bounded recent conversation for a replay, within
  * a token budget that includes the header. Tool activity, reasoning, internal and agent-sent
- * messages, attachments and the turn being started are never replayed. Short replies are kept
- * or dropped with the assistant message they answer.
+ * messages, attachments and the turn being started are never replayed. Context-dependent
+ * short replies are kept or dropped with the assistant message they answer.
  */
 export function selectChatReplay(input: ChatReplayInput): ChatReplaySelection {
   const ordinalByRunId = new Map<RunId, number>(input.runs.map((run) => [run.id, run.ordinal]));

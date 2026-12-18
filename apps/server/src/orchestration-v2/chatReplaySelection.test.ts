@@ -290,6 +290,22 @@ describe("selectChatReplay", () => {
     assert.deepStrictEqual(texts(roomy).slice(0, 2), [`assistant: ${longQuestion}`, "user: yes"]);
   });
 
+  it.each(["chronological", "user_first"] as const)(
+    "keeps an explicit revocation after an oversized question with %s priority",
+    (priority) => {
+      const question = `${"Context. ".repeat(4_000)}Should I also remove docs/v2?`;
+      const correction = "Do not remove docs/v1. Keep it for the migration guide.";
+      const items = [assistant(1, 1, question), user(2, 0, correction), user(3, 0, "yes")];
+
+      assert.deepStrictEqual(texts(select(items, 2_000, priority)), [`user: ${correction}`]);
+      assert.deepStrictEqual(texts(select(items, 40_000, priority)), [
+        `assistant: ${question}`,
+        `user: ${correction}`,
+        "user: yes",
+      ]);
+    },
+  );
+
   it("replays nothing when off and represents more turns as the budget grows", () => {
     const rows = [0, 2_000, 4_000, 10_000, 40_000].map((budget) => {
       const chronological = select(crowdedConversation, budget, "chronological");
