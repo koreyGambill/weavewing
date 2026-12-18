@@ -54,7 +54,15 @@ export function GoalCompletion(props: Props) {
 }
 
 function CompletionHistory({ environmentId, initiativeId, goal, threads }: Props) {
-  const [beforeSequence, setBeforeSequence] = useState<number>();
+  const [pages, setPages] = useState<
+    readonly { beforeSequence?: number | undefined; beforeCompletion?: number | undefined }[]
+  >([{}]);
+  const { beforeSequence, beforeCompletion } = pages.at(-1)!;
+  const back = pages.length > 1 && (
+    <Button size="xs" variant="outline" onClick={() => setPages(pages.slice(0, -1))}>
+      Newer completion
+    </Button>
+  );
   const canRead = useAtomValue(groupHistory.permissionAtom(environmentId));
   const query = useEnvironmentQuery(
     canRead
@@ -72,7 +80,7 @@ function CompletionHistory({ environmentId, initiativeId, goal, threads }: Props
   if (query.error)
     return (
       <div role="alert">
-        Could not load completion history.{" "}
+        Could not load completion history. {back}
         <Button size="xs" variant="ghost" onClick={query.refresh}>
           Retry
         </Button>
@@ -81,29 +89,55 @@ function CompletionHistory({ environmentId, initiativeId, goal, threads }: Props
   if (query.data === null || query.isPending)
     return <p role="status">Loading completion history…</p>;
 
-  const completion = findGoalCompletion(query.data.entries, initiativeId, goal);
-  if (completion)
-    return (
-      <RecordedCompletion
-        {...completion}
-        threads={threads}
-        matchesLeadNote={completion.notes === goal.notes}
-      />
-    );
-  const next = query.data.nextBeforeSequence;
-  return next === null ? (
-    <p role="status">
-      {goal.notes.trim()
-        ? "Only the current lead note is available. No completion was found in goal history."
-        : "No completion was found in goal history."}
-    </p>
-  ) : (
-    <div className="flex flex-wrap items-center gap-x-2">
-      <p role="status">No completion found on this page.</p>
-      <Button size="xs" variant="outline" onClick={() => setBeforeSequence(next)}>
-        Search older history
-      </Button>
-    </div>
+  const { entries, nextBeforeSequence: next } = query.data;
+  const completion = findGoalCompletion(entries, initiativeId, goal, beforeCompletion);
+  const older = completion && findGoalCompletion(entries, initiativeId, goal, completion.sequence);
+  const cursor = older ? beforeSequence : next;
+  return (
+    <>
+      {completion ? (
+        <RecordedCompletion
+          key={completion.sequence}
+          {...completion}
+          threads={threads}
+          earlier={beforeCompletion !== undefined}
+          matchesLeadNote={completion.notes === goal.notes}
+        />
+      ) : (
+        <p role="status">
+          {next !== null
+            ? "No completion found on this page."
+            : beforeCompletion !== undefined
+              ? "No earlier completion was found."
+              : goal.notes.trim()
+                ? "Only the current lead note is available. No completion was found in goal history."
+                : "No completion was found in goal history."}
+        </p>
+      )}
+      {(back || cursor !== null) && (
+        <div className="flex flex-wrap items-center gap-2">
+          {back}
+          {cursor !== null && (
+            <Button
+              size="xs"
+              variant="outline"
+              onClick={() => {
+                if (completion) {
+                  setPages([
+                    ...pages,
+                    { beforeSequence: cursor, beforeCompletion: completion.sequence },
+                  ]);
+                } else {
+                  setPages([...pages.slice(0, -1), { beforeSequence: cursor, beforeCompletion }]);
+                }
+              }}
+            >
+              {older ? "Earlier completion" : "Search older history"}
+            </Button>
+          )}
+        </div>
+      )}
+    </>
   );
 }
 
@@ -111,13 +145,14 @@ function RecordedCompletion({
   actor,
   occurredAt,
   sequence,
+  earlier,
   matchesLeadNote,
   decisions,
   tickets,
   notes,
   threads,
 }: NonNullable<ReturnType<typeof findGoalCompletion>> &
-  Pick<Props, "threads"> & { matchesLeadNote: boolean }) {
+  Pick<Props, "threads"> & { earlier: boolean; matchesLeadNote: boolean }) {
   const utc = useSideToolPreferences((state) => state.utc);
   const { copyToClipboard, isCopied } = useCopyToClipboard({
     target: "completion report",
@@ -129,6 +164,21 @@ function RecordedCompletion({
       }),
   });
   const date = new Date(occurredAt);
+  const timestamp = (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <time dateTime={occurredAt}>
+            {date.toLocaleString(
+              undefined,
+              utc ? { timeZone: "UTC", timeZoneName: "short" } : undefined,
+            )}
+          </time>
+        }
+      />
+      <TooltipPopup>{date.toISOString()}</TooltipPopup>
+    </Tooltip>
+  );
   const title =
     actor.kind === "thread"
       ? threads.find(
@@ -137,13 +187,14 @@ function RecordedCompletion({
       : undefined;
   return (
     <>
+      {earlier && <p className="font-medium">Earlier report · {timestamp}</p>}
       {notes.trim() ? (
         <>
           {matchesLeadNote ? (
             <p>The lead note above is the reported outcome.</p>
           ) : (
             <>
-              <p className="font-medium">Reported outcome</p>
+              {!earlier && <p className="font-medium">Reported outcome</p>}
               <p className="wrap-anywhere whitespace-pre-wrap text-foreground">{notes}</p>
             </>
           )}
@@ -173,20 +224,12 @@ function RecordedCompletion({
                 ? "Marked Done by the system"
                 : "Marked Done by a user"}
           </span>
-          <span aria-hidden>·</span>
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <time dateTime={occurredAt}>
-                  {date.toLocaleString(
-                    undefined,
-                    utc ? { timeZone: "UTC", timeZoneName: "short" } : undefined,
-                  )}
-                </time>
-              }
-            />
-            <TooltipPopup>{date.toISOString()}</TooltipPopup>
-          </Tooltip>
+          {!earlier && (
+            <>
+              <span aria-hidden>·</span>
+              {timestamp}
+            </>
+          )}
         </p>
         <p>History event {sequence}</p>
         {decisions.length > 0 && (

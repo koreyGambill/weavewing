@@ -185,6 +185,16 @@ describe("findGoalCompletion", () => {
     expect(findGoalCompletion([latest, older], initiativeId, moved)?.notes).toBe("New outcome");
   });
 
+  it("uses the event sequence to look back even when completion timestamps coincide", () => {
+    const entries = [
+      change(3, goal, done),
+      change(2, done, goal),
+      change(1, goal, { ...done, notes: "First result" }),
+    ];
+    expect(findGoalCompletion(entries, initiativeId, done, 3)?.notes).toBe("First result");
+    expect(findGoalCompletion(entries, initiativeId, done, 1)).toBeNull();
+  });
+
   it("does not substitute an earlier completion or an initial done snapshot", () => {
     const current = { ...done, statusChangedAt: later, updatedAt: later };
     expect(

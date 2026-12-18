@@ -86,6 +86,23 @@ export type InitiativeSection = ReturnType<
 >[number];
 export type InitiativeFilter = "all" | "working" | "finished";
 
+function matchesGoal({ goal, assignments }: InitiativeGoalRow, query: string) {
+  const matches = (text?: string | null) => text?.toLowerCase().includes(query);
+  return (
+    matches(goal.name) ||
+    matches(goal.notes) ||
+    matches(goal.statusReason) ||
+    goal.trackerLinks.some(
+      (link) => matches(link.key) || matches(link.title) || matches(link.url),
+    ) ||
+    assignments.some(({ relation, live }) => relation === "member" && matches(live?.title)) ||
+    goal.decisions?.some(
+      (decision) =>
+        !decision.withdrawn && (matches(decision.choice) || matches(decision.rationale)),
+    )
+  );
+}
+
 export function filterInitiatives(
   sections: readonly InitiativeSection[],
   onlyThread: boolean,
@@ -98,8 +115,9 @@ export function filterInitiatives(
     const nameMatches = [section.initiative.name, section.environmentLabel].some((name) =>
       name?.toLowerCase().includes(query),
     );
-    const rows = section.rows.filter(({ goal, runtime }) => {
-      if (!nameMatches && !goal.name.toLowerCase().includes(query)) return false;
+    const rows = section.rows.filter((row) => {
+      const { goal, runtime } = row;
+      if (!nameMatches && !matchesGoal(row, query)) return false;
       if (filter === "finished") return section.closed || goalFinished(goal.status);
       if (filter === "working")
         return !goalFinished(goal.status) && runtime.running + runtime.starting > 0;
