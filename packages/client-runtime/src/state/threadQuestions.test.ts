@@ -28,6 +28,7 @@ import {
   threadQuestionStatus,
   withQuestionsRefreshRequest,
   withComposerQuestionAnswer,
+  withScopedComposerQuestionAnswer,
   withoutComposerQuestionAnswer,
   withoutThreadQuestionRecords,
 } from "./threadQuestions.ts";
@@ -420,6 +421,13 @@ describe("thread questions", () => {
       question("Q2", "open", { answer: draft(["b"]) }),
     )!;
     const replaced = { ...first, choice: "Beta", answerRevision: 2 };
+    const forwarded = threadQuestionAnswerRecord(
+      "t2",
+      question("Q1", "open", { answer: draft(["b"]) }),
+    )!;
+    expect(withScopedComposerQuestionAnswer([forwarded], first, "t1")).toEqual([forwarded, first]);
+    expect(withoutComposerQuestionAnswer([forwarded, first], "Q1", "t1")).toEqual([forwarded]);
+    expect([...threadQuestionsInComposer([forwarded], "t1")]).toEqual([]);
     expect(withComposerQuestionAnswer([first], second)).toEqual([first, second]);
     expect(withComposerQuestionAnswer([first, second], replaced)).toEqual([replaced, second]);
     expect(withoutComposerQuestionAnswer([first, second], "Q1")).toEqual([second]);
@@ -444,6 +452,14 @@ describe("thread questions", () => {
       note: "why not b?",
     });
     expect(discuss.contextId).not.toBe(answer.contextId);
+    const forwarded = threadQuestionDiscussRecord("other", drafted)!;
+    expect(withScopedComposerQuestionAnswer([forwarded, answer], discuss, "t1")).toEqual([
+      forwarded,
+      discuss,
+    ]);
+    expect(
+      syncComposerQuestionAnswers("t1", [forwarded], { revision: 2, questions: [] }),
+    ).toBeNull();
     const withDiscuss = withComposerQuestionAnswer([answer], discuss);
     expect(withDiscuss).toEqual([discuss]);
     expect([...threadQuestionsInComposer(withDiscuss)]).toEqual([["Q1", "discuss"]]);
