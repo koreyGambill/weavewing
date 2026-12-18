@@ -4,6 +4,7 @@ import {
   GroupMembershipId,
   GroupTrackerLinkId,
   ProjectId,
+  type ScopedThreadRef,
   ThreadId,
   type GroupProjection,
   type ThreadBrief,
@@ -16,6 +17,8 @@ import "~/index.css";
 import { act, render } from "../../test/render";
 import { openPendingDecisions } from "../components/decisions/decisionReveal";
 import type { ContextTab } from "../components/ToolSidebar.logic";
+import { getTileGroups } from "../threadTileLayout";
+import { selectThreadTileLayout, useRightPanelStore } from "../rightPanelStore";
 import { DraftId } from "../composerDraftStore";
 import { useThreadContextSidebarStore } from "../threadContextSidebarStore";
 import { useToolSidebarStore } from "../toolSidebarStore";
@@ -26,6 +29,8 @@ const mounts = vi.hoisted(() => ({ thread: 0, usage: 0 }));
 const state = vi.hoisted(() => ({
   projection: null as GroupProjection | null,
   workspace: null as ThreadWorkspace | null,
+  groupsEnabled: true,
+  workspaceGet: vi.fn(),
   toolsAvailable: true as boolean | undefined,
 }));
 const measured = vi.hoisted(() => ({ totalTokens: 4321 }));
@@ -95,7 +100,7 @@ vi.mock(import("../state/entities"), async (original) => ({
         }) as never,
 }));
 vi.mock(import("../components/initiative/state"), () => ({
-  useInitiativesEnabled: () => true,
+  useInitiativesEnabled: () => state.groupsEnabled,
   useGroupProjection: (() => ({ data: state.projection, error: null })) as never,
 }));
 vi.mock(import("../state/query"), async (original) => ({
@@ -110,7 +115,7 @@ vi.mock(import("../state/threadWorkspace"), async () => {
   const { Atom } = await import("effect/reactivity");
   const allowed = Atom.make(true);
   return {
-    threadWorkspaceGet: (() => null) as never,
+    threadWorkspaceGet: state.workspaceGet as never,
     threadBriefUpdate: { permissionAtom: () => allowed } as never,
   };
 });
@@ -151,6 +156,8 @@ function setup() {
     brief,
   };
   state.toolsAvailable = true;
+  state.groupsEnabled = true;
+  state.workspaceGet.mockClear();
   useToolSidebarStore.setState(useToolSidebarStore.getInitialState());
   useThreadContextSidebarStore.setState(useThreadContextSidebarStore.getInitialState());
 }
@@ -182,6 +189,7 @@ it("releases the hidden details slot without losing an unsaved brief", async () 
   await expect.element(field).toHaveValue("Unsaved handoff notes.");
   expect(field.element()).toBe(editor);
   expect(screen.getByText("Details of context-tabs").query()).toBeNull();
+  await screen.getByRole("button", { name: "Discard edits" }).click();
   expect(mounts).toEqual({ thread: 2, usage: 1 });
   expect(useToolSidebarStore.getState().contextTab).toBe("details:brief");
 });
@@ -364,7 +372,7 @@ it("opens scoped sources without questions and clears them when the environment 
     notesEditedAt: null,
     status: "active",
     statusChangedAt: null,
-    leadThread: null,
+    leadThread: threadRef,
     briefRef: null,
     trackerLinks: [
       {
@@ -392,7 +400,10 @@ it("opens scoped sources without questions and clears them when the environment 
   } satisfies GroupProjection["memberships"][number];
   state.projection = {
     sequence: 1,
-    groups: [linkedGoal, { ...linkedGoal, id: foreignId, name: "Wrong environment" }],
+    groups: [
+      linkedGoal,
+      { ...linkedGoal, id: foreignId, name: "Wrong environment", leadThread: foreignRef },
+    ],
     memberships: [membership, { ...membership, groupId: foreignId, thread: foreignRef }],
   };
   const artifactVersion = {
@@ -422,6 +433,14 @@ it("opens scoped sources without questions and clears them when the environment 
   await userEvent.click(screen.getByText("Sources", { exact: true }));
   await expect.element(screen.getByText(linkedGoal.name)).toBeVisible();
   expect(screen.getByText("Wrong environment").query()).toBeNull();
+  await expect.element(screen.getByText(/Lead thread/)).toBeVisible();
+  expect(state.workspaceGet).toHaveBeenCalled();
+  for (const [target] of state.workspaceGet.mock.calls) {
+    expect(target).toEqual({
+      environmentId,
+      input: { threadId: threadRef.threadId, includeBriefSource: true, briefOnly: true },
+    });
+  }
   await expect.element(screen.getByText("v1, v2")).toBeVisible();
   await expect.element(screen.getByText("DEMO-12 · Verify export")).toBeVisible();
   await userEvent.click(screen.getByRole("button", { name: artifactVersion.title }));
@@ -437,4 +456,107 @@ it("opens scoped sources without questions and clears them when the environment 
   await userEvent.click(screen.getByText("Sources", { exact: true }));
   await expect.element(screen.getByText("Saved sources unavailable.")).toBeVisible();
   expect(screen.getByText("No sources linked to this thread.").query()).toBeNull();
+});
+
+function NavigatingContextPanel({ target = threadRef }: { target?: ScopedThreadRef }) {
+  const view = useToolSidebarStore((state) => state.view);
+  return (
+    <>
+      <button
+        type="button"
+        onClick={() =>
+          useThreadContextSidebarStore.getState().show("details", { section: "details:brief" })
+        }
+      >
+        Open Context
+      </button>
+      {view === "details" ? (
+        <ContextView threadRef={target} host="panel" />
+      ) : (
+        <p>Open tool: {view}</p>
+      )}
+    </>
+  );
+}
+
+it("keeps the draft and its base revision after a source opens another side tool", async () => {
+  setup();
+  state.workspace = {
+    ...state.workspace!,
+    artifacts: [{ id: "plan", title: "Saved plan", format: "markdown", versions: [] }],
+  };
+  await using screen = await render(<NavigatingContextPanel />);
+  await screen.getByRole("button", { name: "Open Context" }).click();
+  const field = screen.getByRole("textbox", { name: "Thread brief", exact: true });
+  await field.fill("Draft handoff");
+  await screen.getByText("Sources", { exact: true }).click();
+  await screen.getByRole("button", { name: "Saved plan" }).click();
+  await expect.element(screen.getByText("Open tool: links")).toBeVisible();
+  expect(field.query()).toBeNull();
+
+  for (const target of [
+    otherRef,
+    { ...threadRef, environmentId: EnvironmentId.make("remote-context") },
+  ]) {
+    state.workspace = { ...state.workspace, threadId: target.threadId };
+    await screen.rerender(<NavigatingContextPanel target={target} />);
+    await screen.getByRole("button", { name: "Open Context" }).click();
+    await expect.element(field).toHaveValue(brief.text);
+  }
+
+  state.workspace = {
+    ...state.workspace,
+    threadId: threadRef.threadId,
+    brief: { ...brief, revision: 2, text: "New saved handoff" },
+  };
+  await screen.getByRole("button", { name: "Open Context" }).click();
+  await screen.rerender(<NavigatingContextPanel />);
+  await expect.element(field).toHaveValue("Draft handoff");
+  await expect
+    .element(screen.getByRole("textbox", { name: "Latest saved brief" }))
+    .toHaveValue("New saved handoff");
+  await expect.element(screen.getByRole("button", { name: "Save brief" })).toBeDisabled();
+  await screen.getByRole("button", { name: "Discard edits" }).click();
+  await expect.element(field).toHaveValue("New saved handoff");
+});
+
+it("shows an empty Sources list when initiatives are disabled", async () => {
+  setup();
+  state.groupsEnabled = false;
+  await using screen = await render(
+    <ContextView threadRef={threadRef} host="tile" tab="details:brief" />,
+  );
+  await screen.getByText("Sources", { exact: true }).click();
+  await expect.element(screen.getByText("No sources linked to this thread.")).toBeVisible();
+  expect(screen.getByText("Linked goals unavailable.").query()).toBeNull();
+});
+
+it("opens Waiting beside the thread when the chat cannot reveal a saved question", async () => {
+  setup();
+  useRightPanelStore.setState(useRightPanelStore.getInitialState());
+  state.workspace = {
+    ...state.workspace!,
+    questions: [
+      {
+        id: "Q1",
+        prompt: "Proceed with export?",
+        options: [],
+        recommendedOptionIds: [],
+        multiSelect: false,
+        state: "open",
+        createdAt: brief.updatedAt,
+        closedAt: null,
+        answer: null,
+        answeredBy: null,
+        replacedBy: null,
+      },
+    ],
+  };
+  await using screen = await render(
+    <ContextView threadRef={threadRef} host="tile" tab="details:brief" />,
+  );
+  await screen.getByText("Sources", { exact: true }).click();
+  await screen.getByRole("button", { name: "Q1 · Proceed with export?" }).click();
+  const layout = selectThreadTileLayout(useRightPanelStore.getState().byThreadKey, threadRef);
+  expect(getTileGroups(layout)[1]?.activeTabId).toBe("questions");
 });

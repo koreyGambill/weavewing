@@ -1,6 +1,5 @@
 import { squashAtomCommandFailure } from "@weave/client-runtime/state/runtime";
 import {
-  AuthOrchestrationReadScope,
   THREAD_BRIEF_MAX_LENGTH,
   type ScopedThreadRef,
   type ThreadBrief,
@@ -8,37 +7,45 @@ import {
 } from "@weave/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { useState } from "react";
+import { create } from "zustand";
+import { scopedThreadKey } from "@weave/client-runtime/environment";
 import { useComposerDraftStore } from "../../composerDraftStore";
 import { THREAD_BRIEF_REFRESH_REQUEST } from "../automations/threadBriefTemplatePrompt";
-import { useEnvironmentQuery } from "../../state/query";
-import { useEnvironmentScope } from "../../state/session";
-import { threadBriefUpdate, threadWorkspaceGet } from "../../state/threadWorkspace";
+import { threadBriefUpdate } from "../../state/threadWorkspace";
+import { useBriefWorkspace } from "../../state/useBriefWorkspace";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useSideToolPreferences } from "../SideToolFrame";
 import { Button } from "../ui/button";
 import { Textarea } from "../ui/textarea";
 
+interface BriefDraft {
+  text: string;
+  revision: number;
+  sourceRunId?: RunId;
+  saving?: boolean;
+}
+
+// Following a source can unmount the editor before the user returns to save or discard.
+const useBriefDrafts = create<ReadonlyMap<string, BriefDraft>>(() => new Map());
+
 export function ThreadBriefEditor({ threadRef }: { threadRef: ScopedThreadRef }) {
   const { environmentId, threadId } = threadRef;
   const timeZone = useSideToolPreferences((state) => (state.utc ? "UTC" : undefined));
-  const readable = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
-  const query = useEnvironmentQuery(
-    readable
-      ? threadWorkspaceGet({
-          environmentId,
-          input: { threadId, includeBriefSource: true, briefOnly: true },
-        })
-      : null,
-  );
+  const { readable, query } = useBriefWorkspace(threadRef);
   const canWrite = useAtomValue(threadBriefUpdate.permissionAtom(environmentId));
   const update = useAtomCommand(threadBriefUpdate, { reportFailure: false });
-  const [draft, setDraft] = useState<{
-    text: string;
-    revision: number;
-    sourceRunId?: RunId;
-  } | null>(null);
+  const key = scopedThreadKey(threadRef);
+  const draft = useBriefDrafts((drafts) => drafts.get(key));
+  const busy = draft?.saving === true;
   const [saved, setSaved] = useState<ThreadBrief | null>(null);
-  const [busy, setBusy] = useState(false);
+  function setDraft(next: BriefDraft | null) {
+    useBriefDrafts.setState((current) => {
+      const drafts = new Map(current);
+      if (next) drafts.set(key, next);
+      else drafts.delete(key);
+      return drafts;
+    }, true);
+  }
   const [notice, setNotice] = useState("");
   const workspace = query.data;
   if (!readable || !workspace) {
@@ -49,10 +56,11 @@ export function ThreadBriefEditor({ threadRef }: { threadRef: ScopedThreadRef })
   const brief =
     saved && saved.revision > (workspace.brief?.revision ?? 0) ? saved : workspace.brief;
   const revision = brief?.revision ?? 0;
-  const conflicted = draft !== null && draft.revision !== revision;
+  const conflicted = draft !== undefined && draft.revision !== revision;
   const save = async () => {
-    if (!draft || conflicted || busy || !canWrite) return;
-    setBusy(true);
+    if (!draft || conflicted || !canWrite || useBriefDrafts.getState().get(key) !== draft || busy)
+      return;
+    setDraft({ ...draft, saving: true });
     const result = await update({
       environmentId,
       input: {
@@ -62,16 +70,17 @@ export function ThreadBriefEditor({ threadRef }: { threadRef: ScopedThreadRef })
         ...(draft.sourceRunId === undefined ? {} : { sourceRunId: draft.sourceRunId }),
       },
     });
-    setBusy(false);
     if (result._tag === "Success") {
       if (result.value?.revision === draft.revision + 1) {
         setSaved(result.value);
         setDraft(null);
         setNotice("Brief saved.");
       } else {
+        setDraft(draft);
         setNotice("This environment did not save the brief. Your edits are still here.");
       }
     } else {
+      setDraft(draft);
       const error = squashAtomCommandFailure(result);
       const reason = error instanceof Error ? error.message : String(error);
       setNotice(
@@ -148,6 +157,7 @@ export function ThreadBriefEditor({ threadRef }: { threadRef: ScopedThreadRef })
             <Button
               size="sm"
               variant="outline"
+              disabled={busy}
               onClick={() => {
                 setDraft(draft.text === (brief?.text ?? "") ? null : { ...draft, revision });
                 setNotice("Draft kept. Save when your edits are ready.");

@@ -1,15 +1,13 @@
 import { scopedThreadKey } from "@weave/client-runtime/environment";
 import { goalInitiative } from "@weave/client-runtime/goals";
-import { AuthOrchestrationReadScope, type ScopedThreadRef } from "@weave/contracts";
+import { type ScopedThreadRef } from "@weave/contracts";
 import { useState, type ReactNode } from "react";
 
 import { openInitiative } from "../components/initiative/openInitiative";
 import { useGroupProjection, useInitiativesEnabled } from "../components/initiative/state";
 import { openWaitingTile } from "../components/questions/openThreadQuestions";
 import { revealQuestionInChat } from "../components/questions/questionReveal";
-import { useEnvironmentQuery } from "../state/query";
-import { useEnvironmentScope } from "../state/session";
-import { threadWorkspaceGet } from "../state/threadWorkspace";
+import { useBriefWorkspace } from "../state/useBriefWorkspace";
 import { useThreadContextSidebarStore } from "../threadContextSidebarStore";
 import { threadTickets } from "../threadTickets";
 
@@ -36,12 +34,9 @@ export function ContextSources({
 
 function SourceList({ threadRef }: { threadRef: ScopedThreadRef }) {
   const { environmentId, threadId } = threadRef;
-  const readable = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
-  const query = useEnvironmentQuery(
-    readable ? threadWorkspaceGet({ environmentId, input: { threadId } }) : null,
-  );
+  const { readable, query } = useBriefWorkspace(threadRef);
   const groupsEnabled = useInitiativesEnabled();
-  const groupQuery = useGroupProjection(readable ? environmentId : null);
+  const groupQuery = useGroupProjection(readable && groupsEnabled ? environmentId : null);
   const workspace =
     readable && !query.error && query.data?.threadId === threadId ? query.data : null;
   const projection = readable && groupsEnabled && !groupQuery.error ? groupQuery.data : null;
@@ -56,16 +51,27 @@ function SourceList({ threadRef }: { threadRef: ScopedThreadRef }) {
       group.homeProject.environmentId === environmentId &&
       (attached.has(group.id) || (group.leadThread && scopedThreadKey(group.leadThread) === key)),
   );
-  const tickets = threadTickets(workspace?.items ?? [], []);
-  const groupTickets = linked.flatMap((group) =>
-    group.trackerLinks.filter((link) => link.target === "ticket").map((link) => ({ group, link })),
+  const tickets = new Map(
+    threadTickets(workspace?.items ?? [], []).map(({ key }) => [
+      key,
+      { title: undefined as string | undefined, threadLink: true, sources: new Set<string>() },
+    ]),
   );
+  for (const group of linked) {
+    for (const link of group.trackerLinks) {
+      if (link.target !== "ticket") continue;
+      const ticket = tickets.get(link.key) ?? {
+        title: link.title,
+        threadLink: false,
+        sources: new Set<string>(),
+      };
+      ticket.title ??= link.title;
+      ticket.sources.add(`${group.name} · ${link.tracker}`);
+      tickets.set(link.key, ticket);
+    }
+  }
   const hasSources =
-    linked.length ||
-    tickets.length ||
-    groupTickets.length ||
-    workspace?.artifacts.length ||
-    workspace?.questions.length;
+    linked.length || tickets.size || workspace?.artifacts.length || workspace?.questions.length;
   return (
     <div className="space-y-2 pt-1">
       {!workspace && (
@@ -73,14 +79,12 @@ function SourceList({ threadRef }: { threadRef: ScopedThreadRef }) {
           {readable && query.isPending ? "Loading saved sources…" : "Saved sources unavailable."}
         </p>
       )}
-      {!projection && (
+      {groupsEnabled && !projection && (
         <p role="status" className="text-muted-foreground">
-          {readable && groupsEnabled && groupQuery.isPending
-            ? "Loading linked goals…"
-            : "Linked goals unavailable."}
+          {readable && groupQuery.isPending ? "Loading linked goals…" : "Linked goals unavailable."}
         </p>
       )}
-      {!hasSources && workspace && projection && (
+      {!hasSources && workspace && (!groupsEnabled || projection) && (
         <p className="text-muted-foreground">No sources linked to this thread.</p>
       )}
       {projection && linked.length > 0 && (
@@ -102,38 +106,40 @@ function SourceList({ threadRef }: { threadRef: ScopedThreadRef }) {
                   {group.kind[0]?.toUpperCase()}
                   {group.kind.slice(1)}
                   {group.status ? ` · ${group.status.replaceAll("_", " ")}` : ""}
-                  {link
-                    ? ` · ${link.relation === "watches" ? "Watch added" : "Linked"} by ${link.addedBy.kind === "user" ? "a person" : "a thread"}`
-                    : " · Lead thread"}
+                  {group.leadThread && scopedThreadKey(group.leadThread) === key
+                    ? " · Lead thread"
+                    : link
+                      ? ` · ${link.relation === "watches" ? "Watch added" : "Linked"} by ${link.addedBy.kind === "user" ? "a person" : "a thread"}`
+                      : ""}
                 </p>
               </li>
             );
           })}
         </SourceGroup>
       )}
-      {(tickets.length > 0 || groupTickets.length > 0) && (
+      {tickets.size > 0 && (
         <SourceGroup label="Tickets">
-          {groupTickets.map(({ group, link }) => (
-            <li key={`${group.id}:${link.id}`}>
-              <span>{link.title ? `${link.key} · ${link.title}` : link.key}</span>
-              <p className="text-muted-foreground">
-                {group.name} · {link.tracker}
-              </p>
-            </li>
-          ))}
-          {tickets.map((ticket) => (
-            <li key={ticket.key}>
+          {[...tickets].map(([ticketKey, ticket]) => (
+            <li key={ticketKey}>
               <SourceName
-                onOpen={() =>
-                  useThreadContextSidebarStore.getState().show("links", {
-                    section: "links:links",
-                    thread: threadRef,
-                  })
+                onOpen={
+                  ticket.threadLink
+                    ? () =>
+                        useThreadContextSidebarStore.getState().show("links", {
+                          section: "links:links",
+                          thread: threadRef,
+                        })
+                    : undefined
                 }
               >
-                {ticket.key}
+                {ticket.title ? `${ticketKey} · ${ticket.title}` : ticketKey}
               </SourceName>
-              <p className="text-muted-foreground">Thread link</p>
+              {ticket.threadLink && <p className="text-muted-foreground">Thread link</p>}
+              {[...ticket.sources].map((source) => (
+                <p key={source} className="text-muted-foreground">
+                  {source}
+                </p>
+              ))}
             </li>
           ))}
         </SourceGroup>
