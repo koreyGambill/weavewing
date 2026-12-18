@@ -1,6 +1,7 @@
 import {
   GoalDecisionId,
   GoalDecisionInput,
+  GoalEvidenceReport,
   GoalStatus,
   GoalStatusReason,
   Group,
@@ -740,6 +741,13 @@ export const OrchestratorMcpThreadGroupUpdateInput = Schema.Union([
     ...GroupUpdateFields,
     action: Schema.Literal("rename"),
     name: GoalName,
+  }),
+  Schema.Struct({
+    ...GroupUpdateFields,
+    action: Schema.Literal("add_evidence"),
+    initiativeId: GroupId,
+    completionSequence: PositiveInt,
+    report: GoalEvidenceReport,
   }),
   Schema.Struct({ ...GroupUpdateFields, action: Schema.Literal("set_notes"), notes: GoalNotes }),
   Schema.Struct({

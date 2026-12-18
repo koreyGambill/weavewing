@@ -1,4 +1,4 @@
-import { EventId, GroupId } from "@weave/contracts";
+import { EventId, GroupHistoryPage, GroupId } from "@weave/contracts";
 import * as DateTime from "effect/DateTime";
 import { ServerEnvironmentIdentity } from "../environment/ServerEnvironment.ts";
 import { TicketTracker } from "../ticketTracker/TicketTracker.ts";
@@ -67,6 +67,8 @@ import * as McpInvocationContext from "./McpInvocationContext.ts";
 import * as PeerForwarding from "../peer/PeerForwarding.ts";
 import * as PeerLinkRequests from "../peer/PeerLinkRequests.ts";
 import * as PeerLinks from "../peer/PeerLinks.ts";
+
+const decodeGroupHistoryPage = Schema.decodeUnknownSync(GroupHistoryPage);
 
 const layerOrchestratorToolkit = McpHttpServer.layerOrchestratorToolkit.pipe(
   Layer.provide(
@@ -745,6 +747,65 @@ describe("orchestrator MCP toolkit", () => {
               entries: [{ changes: [{ entity: "group", after: { id: goalId, status: "done" } }] }],
             },
           });
+          const completionPage = decodeGroupHistoryPage(history.structuredContent?.history);
+          const completionSequence = completionPage.entries[0]?.sequence;
+          if (completionSequence === undefined) throw new Error("Missing completion entry");
+          const evidenceFor = { goalId, completionSequence };
+          const addEvidence = {
+            action: "add_evidence",
+            groupId: goalId,
+            initiativeId: groupId,
+            completionSequence,
+            report: { kind: "test", summary: "Query latency stayed below 100 ms." },
+          };
+          expect((yield* invoke("weave_thread_group_update", addEvidence)).isError).not.toBe(true);
+          const first = yield* invoke("weave_group_list", {
+            history: { initiativeId: groupId, evidenceFor, limit: 1 },
+          });
+          const firstPage = decodeGroupHistoryPage(first.structuredContent?.history);
+          expect(firstPage.entries).toMatchObject([
+            {
+              actor: { kind: "thread", threadId: parentThreadId },
+              evidence: { ...evidenceFor, report: addEvidence.report },
+            },
+          ]);
+          const correctsSequence = firstPage.entries[0]?.sequence;
+          if (correctsSequence === undefined) throw new Error("Missing evidence entry");
+          const correction = {
+            ...addEvidence.report,
+            summary: "Only the read query was measured.",
+            correctsSequence,
+          };
+          expect(
+            (yield* invoke("weave_thread_group_update", {
+              ...addEvidence,
+              report: correction,
+            })).isError,
+          ).not.toBe(true);
+          const latest = yield* invoke("weave_group_list", {
+            history: { initiativeId: groupId, evidenceFor, limit: 1 },
+          });
+          expect(latest.structuredContent).toMatchObject({
+            history: {
+              entries: [{ evidence: { report: correction } }],
+              nextBeforeSequence: expect.any(Number),
+            },
+          });
+          const latestPage = decodeGroupHistoryPage(latest.structuredContent?.history);
+          if (latestPage.nextBeforeSequence === null) throw new Error("Missing evidence cursor");
+          const previous = yield* invoke("weave_group_list", {
+            history: {
+              initiativeId: groupId,
+              evidenceFor,
+              beforeSequence: latestPage.nextBeforeSequence,
+            },
+          });
+          expect(previous.structuredContent).toEqual(first.structuredContent);
+          expect(
+            (yield* invoke("weave_group_list", {
+              history: { initiativeId: groupId, limit: 1 },
+            })).structuredContent,
+          ).toEqual(history.structuredContent);
           const closedAssignment = yield* invoke("delegate_task", {
             task: "Help with the completed goal",
             goalId,
