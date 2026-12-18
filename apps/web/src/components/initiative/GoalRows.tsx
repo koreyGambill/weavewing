@@ -39,6 +39,7 @@ import { GoalFlagList } from "../flags/GoalFlagList";
 import { GoalRequestList, GoalRequestSummary } from "./GoalRequestList";
 import { goalRuntimeSentence } from "@weave/client-runtime/goal-runtime";
 import { GoalAssignments, LiveElapsed, ThreadLink } from "./GoalAssignments";
+import { GoalDecisions } from "./GoalDecisions";
 import { GoalCompletion } from "./GoalCompletion";
 import { GoalHistory } from "./GoalHistory";
 import { Spinner } from "../ui/spinner";
@@ -825,6 +826,7 @@ export function GoalRow({
             {requestList}
             {disclosure}
             {completion}
+            <GoalDecisions {...{ goal, environmentId, threads }} />
             {history}
             {assignments}
             {details}
@@ -873,6 +875,7 @@ export function GoalRow({
       {requestList}
       {disclosure}
       {completion}
+      <GoalDecisions {...{ goal, environmentId, threads }} />
       {history}
       {assignments}
       <SubgoalFinishOffer environmentId={environmentId} row={row} />
