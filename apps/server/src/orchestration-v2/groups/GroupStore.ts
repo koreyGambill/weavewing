@@ -1,4 +1,5 @@
 import {
+  GoalEvidence,
   Group,
   GroupError,
   GroupHistoryActor,
@@ -14,6 +15,7 @@ import {
   NonNegativeInt,
   type CommandId,
   type EnvironmentId,
+  type GoalCompletionRef,
   type GroupHistoryInput,
   type GroupThreadSource,
   type OrchestrationV2DomainEvent,
@@ -54,12 +56,17 @@ const decodeHistory = Schema.decodeUnknownEffect(
     occurredAt: IsoDateTime,
     actor: Schema.fromJsonString(GroupHistoryActor),
     changes: Schema.fromJsonString(Schema.Array(GroupHistoryChange)),
+    evidence: Schema.optionalKey(Schema.fromJsonString(GoalEvidence)),
   }),
 );
 const decodeOpenGoals = Schema.decodeUnknownEffect(Schema.fromJsonString(GroupOpenGoals));
 
 const encodeIds = Schema.encodeEffect(Schema.fromJsonString(Schema.Array(Schema.String)));
-const encodeChange = Schema.encodeEffect(Schema.fromJsonString(GroupChange));
+const encodeChange = Schema.encodeEffect(
+  Schema.fromJsonString(
+    Schema.Struct({ ...GroupChange.fields, evidence: Schema.optionalKey(GoalEvidence) }),
+  ),
+);
 const encodeGroup = Schema.encodeEffect(Schema.fromJsonString(Group));
 const encodeMembership = Schema.encodeEffect(Schema.fromJsonString(GroupMembership));
 
@@ -89,6 +96,11 @@ export const readGroupProjection = Effect.fn("GroupStore.readProjection")(functi
   return yield* readSnapshot(snapshot);
 });
 
+const matchesCompletion = (sql: SqlClient.SqlClient, ref: GoalCompletionRef) => sql`
+  json_extract(event.payload_json, '$.evidence.goalId') = ${ref.goalId}
+  AND json_extract(event.payload_json, '$.evidence.completionSequence') = ${ref.completionSequence}
+`;
+
 /** Read the newest changes first, including after the initiative itself has been deleted. */
 export const readGroupHistory = Effect.fn("GroupStore.readHistory")(function* (
   sql: SqlClient.SqlClient,
@@ -98,17 +110,83 @@ export const readGroupHistory = Effect.fn("GroupStore.readHistory")(function* (
   const rows = yield* sql`
     SELECT event.sequence, event.occurred_at AS "occurredAt", event.actor_json AS actor,
       history.changes_json AS changes
+      ${input.evidenceFor === undefined ? sql`` : sql`, json_extract(event.payload_json, '$.evidence') AS evidence`}
     FROM orchestration_initiative_history AS history
     JOIN orchestration_group_events AS event ON event.sequence = history.sequence
     WHERE history.initiative_id = ${input.initiativeId}
       ${input.beforeSequence === undefined ? sql`` : sql`AND history.sequence < ${input.beforeSequence}`}
+      ${
+        input.evidenceFor === undefined
+          ? sql`AND json_type(event.payload_json, '$.evidence') IS NULL`
+          : sql`AND ${matchesCompletion(sql, input.evidenceFor)}`
+      }
     ORDER BY history.sequence DESC LIMIT ${limit + 1}
   `.pipe(NodeSqliteClient.readOnly);
   const entries = yield* Effect.forEach(rows.slice(0, limit), (row) => decodeHistory(row));
   return {
+    ...(input.evidenceFor === undefined ? {} : { evidenceFor: input.evidenceFor }),
     entries,
     nextBeforeSequence: rows.length > limit ? (entries.at(-1)?.sequence ?? null) : null,
   };
+});
+
+/** Validate against the completion snapshot and serialize corrections with the append. */
+export const validateGoalEvidence = Effect.fn("GroupStore.validateGoalEvidence")(function* (
+  sql: SqlClient.SqlClient,
+  initiativeId: GroupId,
+  evidence: GoalEvidence,
+  environmentId: EnvironmentId,
+) {
+  const { goalId, completionSequence, report } = evidence;
+  const [completion] = yield* sql<{ readonly parentId: GroupId | null }>`
+    SELECT json_extract(change.value, '$.after.parentId') AS parentId
+    FROM orchestration_initiative_history AS history, json_each(history.changes_json) AS change
+    WHERE history.initiative_id = ${initiativeId} AND history.sequence = ${completionSequence}
+      AND json_extract(change.value, '$.entity') = 'group'
+      AND json_extract(change.value, '$.before.id') = ${goalId}
+      AND json_extract(change.value, '$.before.status') IS NOT 'done'
+      AND json_extract(change.value, '$.after.id') = ${goalId}
+      AND json_extract(change.value, '$.after.kind') = 'goal'
+      AND json_extract(change.value, '$.after.status') = 'done'
+      AND json_extract(change.value, '$.after.homeProject.environmentId') = ${environmentId}
+    LIMIT 1
+  `;
+  // History includes both sides of a move. Resolve the initiative on the completed side.
+  let parentId = completion?.parentId ?? null;
+  while (parentId !== null) {
+    const parents = yield* sql<{ readonly kind: Group["kind"]; readonly parentId: GroupId | null }>`
+      SELECT json_extract(parent.value, '$.kind') AS kind,
+        json_extract(parent.value, '$.parentId') AS parentId
+      FROM orchestration_group_events AS event, json_each(event.payload_json, '$.groups') AS parent
+      WHERE event.sequence <= ${completionSequence}
+        AND json_extract(parent.value, '$.id') = ${parentId}
+      ORDER BY event.sequence DESC LIMIT 1
+    `;
+    const [parent] = parents;
+    if (parent?.kind === "initiative") break;
+    parentId = parent?.parentId ?? null;
+  }
+  if (parentId !== initiativeId) return yield* new GroupError({ reason: "completion-not-found" });
+
+  const { correctsSequence } = report;
+  if (correctsSequence === undefined) return;
+  const [prior] = yield* sql`
+    SELECT 1
+    FROM orchestration_initiative_history AS history
+    JOIN orchestration_group_events AS event ON event.sequence = history.sequence
+    WHERE history.initiative_id = ${initiativeId}
+      AND history.sequence = ${correctsSequence}
+      AND ${matchesCompletion(sql, evidence)}
+      AND NOT EXISTS (
+        SELECT 1
+        FROM orchestration_initiative_history AS later
+        JOIN orchestration_group_events AS correction ON correction.sequence = later.sequence
+        WHERE later.initiative_id = history.initiative_id AND later.sequence > history.sequence
+          AND json_extract(correction.payload_json, '$.evidence.report.correctsSequence')
+            = history.sequence
+      )
+  `;
+  if (prior === undefined) return yield* new GroupError({ reason: "evidence-conflict" });
 });
 
 /** Standalone forks are listed threads. Side chats, archives, and delegated work are not leads. */
@@ -279,7 +357,7 @@ export const readGoalInventory = Effect.fn("GroupStore.readGoalInventory")(funct
         SELECT json_object('actor', json(event.actor_json), 'at', event.occurred_at)
         FROM (
           SELECT sequence, changes_json FROM orchestration_initiative_history
-          WHERE initiative_id = goal.initiative_id
+          WHERE initiative_id = goal.initiative_id AND changes_json <> '[]'
           ORDER BY sequence DESC LIMIT ${HISTORY_SCAN_LIMIT}
         ) AS history
         JOIN orchestration_group_events AS event ON event.sequence = history.sequence
@@ -419,7 +497,7 @@ export const requireOpenQuestionTarget = Effect.fn("GroupStore.requireOpenQuesti
 
 function initiativeHistory(
   before: GroupProjection,
-  after: ReturnType<GroupDecision["snapshot"]>,
+  after: Pick<GroupProjection, "groups" | "memberships">,
   change: GroupChange,
 ) {
   const previousGroups = new Map(before.groups.map((group) => [group.id, group]));
@@ -460,7 +538,7 @@ function initiativeHistory(
 
 function groupChange(
   before: GroupProjection,
-  after: ReturnType<GroupDecision["snapshot"]>,
+  after: Pick<GroupProjection, "groups" | "memberships">,
 ): GroupChange {
   const previousGroups = new Set(before.groups);
   const previousMemberships = new Set(before.memberships);
@@ -533,12 +611,22 @@ export const recordGroupChange = Effect.fn("GroupStore.recordChange")(function* 
       | "memberships.thread-deleted";
     readonly command?: { readonly id: CommandId; readonly requestDigest: string };
     readonly before: GroupProjection;
-    readonly after: ReturnType<GroupDecision["snapshot"]>;
+    readonly after: Pick<GroupProjection, "groups" | "memberships">;
     readonly now: string;
     readonly actor: GroupHistoryActor;
+    readonly evidence?: { readonly initiativeId: GroupId; readonly entry: GoalEvidence };
   },
 ) {
-  const change = groupChange(input.before, input.after);
+  const change =
+    input.evidence === undefined
+      ? groupChange(input.before, input.after)
+      : {
+          groups: [],
+          memberships: [],
+          deletedGroupIds: [],
+          deletedMembershipIds: [],
+          deletedTrackerLinkIds: [],
+        };
   if (
     input.command === undefined &&
     Object.values(change).every((records) => records.length === 0)
@@ -550,16 +638,20 @@ export const recordGroupChange = Effect.fn("GroupStore.recordChange")(function* 
       (event_id, event_type, command_id, request_digest, occurred_at, actor_json, payload_json)
     VALUES (${SecureRandom.uuidV4Unsafe()}, ${input.type}, ${input.command?.id ?? null},
       ${input.command?.requestDigest ?? null}, ${input.now}, ${yield* encodeActor(input.actor)},
-      ${yield* encodeChange(change)})
+      ${yield* encodeChange(
+        input.evidence === undefined ? change : { ...change, evidence: input.evidence.entry },
+      )})
     RETURNING sequence
   `;
-  for (const [initiativeId, changes] of Object.entries(
-    initiativeHistory(input.before, input.after, change),
-  )) {
+  const history =
+    input.evidence === undefined
+      ? initiativeHistory(input.before, input.after, change)
+      : { [input.evidence.initiativeId]: [] };
+  for (const [initiativeId, changes] of Object.entries(history)) {
     yield* sql`INSERT INTO orchestration_initiative_history (initiative_id, sequence, changes_json)
       VALUES (${initiativeId}, ${row!.sequence}, ${yield* encodeHistory(changes)})`;
   }
-  yield* applyChange(sql, change);
+  if (input.evidence === undefined) yield* applyChange(sql, change);
   return row!.sequence;
 });
 
