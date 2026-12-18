@@ -1,4 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off - Directory handles and O_NOFOLLOW keep creation inside the selected directory.
+import { randomUUID } from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 
@@ -34,11 +35,11 @@ class DesignDocumentError extends Schema.TaggedError<DesignDocumentError>()("Des
       case "destination":
         return "The design documents directory must be a writable local directory without symlinks or protected paths.";
       case "unsupported":
-        return "Secure design document creation requires Linux with procNodeFSP.";
+        return "Secure design document creation requires Linux with procfs.";
       case "exists":
         return "A file with that name already exists in the design documents directory.";
       case "write":
-        return "Unable to finish writing the new design document. A partial file may exist.";
+        return "Unable to finish writing the new design document.";
     }
   }
 }
@@ -164,22 +165,36 @@ const make = Effect.gen(function* () {
       try: async () => {
         const root = await openDirectory(directory, defaultDirectory);
         try {
-          const file = await NodeFSP.open(
-            `${descriptorPath(root)}/${filename}`,
-            NodeFS.constants.O_WRONLY |
-              NodeFS.constants.O_CREAT |
-              NodeFS.constants.O_EXCL |
-              NodeFS.constants.O_NOFOLLOW,
-            0o600,
-          );
+          const prefix = descriptorPath(root);
+          const temporary = `${prefix}/.weave-design-${randomUUID()}`;
+          await NodeFSP.mkdir(temporary, { mode: 0o700 });
           try {
-            await file.writeFile(body, "utf8");
-          } catch (cause) {
-            throw new DesignDocumentError({ reason: "write", cause });
+            const staging = await NodeFSP.open(
+              temporary,
+              NodeFS.constants.O_RDONLY | NodeFS.constants.O_DIRECTORY | NodeFS.constants.O_NOFOLLOW,
+            );
+            try {
+              const staged = `${descriptorPath(staging)}/document`;
+              try {
+                await NodeFSP.writeFile(staged, body, {
+                  encoding: "utf8",
+                  flag: "wx",
+                  mode: 0o600,
+                });
+              } catch (cause) {
+                throw new DesignDocumentError({ reason: "write", cause });
+              }
+              // Linking publishes the complete file and fails if the name is already taken.
+              if ((await NodeFSP.readlink(prefix)) !== directory) {
+                throw new DesignDocumentError({ reason: "destination" });
+              }
+              await NodeFSP.link(staged, `${prefix}/${filename}`);
+            } finally {
+              await NodeFSP.unlink(`${descriptorPath(staging)}/document`).catch(() => undefined);
+              await staging.close();
+            }
           } finally {
-            await file.close().catch((cause: unknown) => {
-              throw new DesignDocumentError({ reason: "write", cause });
-            });
+            await NodeFSP.rmdir(temporary).catch(() => undefined);
           }
         } finally {
           await root.close();
