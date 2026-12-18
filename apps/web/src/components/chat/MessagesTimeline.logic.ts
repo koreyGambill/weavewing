@@ -739,6 +739,7 @@ type MessagesTimelineRowContent =
       id: string;
       createdAt: string;
       questionId: string;
+      questionRef: string;
       title: string;
     }
   | {
@@ -2508,6 +2509,7 @@ export function deriveMessagesTimelineRows(input: {
         id: timelineEntry.id,
         createdAt: timelineEntry.createdAt,
         questionId: timelineEntry.questionId,
+        questionRef: timelineEntry.questionRef,
         title: timelineEntry.title,
       });
       continue;
@@ -3296,7 +3298,9 @@ function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean
 
     case "question-dismissed": {
       const bd = b as typeof a;
-      return a.createdAt === bd.createdAt && a.title === bd.title;
+      return (
+        a.createdAt === bd.createdAt && a.questionRef === bd.questionRef && a.title === bd.title
+      );
     }
 
     case "mcp-app": {

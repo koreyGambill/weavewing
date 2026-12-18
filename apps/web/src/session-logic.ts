@@ -190,6 +190,7 @@ export type TimelineEntry = (
       readonly createdAt: string;
       readonly runId: null;
       readonly questionId: string;
+      readonly questionRef: string;
       readonly title: string;
     }
   | {

@@ -822,7 +822,7 @@ function WorkspaceRowDetail({
           openCorrectionSourceInThread={(reveal) => openInThread(row, reveal)}
           sentNotes={sentNotes}
           detailKeys={detailKeys}
-          onQueued={() => queued(`${question.id}'s answer is`)}
+          onQueued={() => queued(`${row.ref}'s answer is`)}
           actions={openButton(() => revealQuestionInChat(key, question.id))}
         />,
       );

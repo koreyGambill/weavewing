@@ -4,6 +4,7 @@ import { IsoDateTime, NonNegativeInt, RetiredKey, TrimmedNonEmptyString } from "
 import { GroupId } from "./groups.ts";
 import {
   ThreadQuestionSnoozeWake,
+  questionCorrectionChains,
   threadQuestionTitle,
   type ListItem,
   type ThreadDesignGroup,
@@ -34,9 +35,9 @@ export type WaitingItemState = typeof WaitingItemState.Type;
 
 export const WaitingItemSummary = Schema.Struct({
   kind: WaitingItemKind,
-  /** Per-thread display ref such as Q3 or T2, assigned by the owning store and never reused. */
+  /** Per-thread display ref such as Q3 or T2. A corrected question keeps its original ref. */
   ref: TrimmedNonEmptyString,
-  /** The owning store's identity: question id or list item id. */
+  /** The owning store's identity: the latest question id or list item id. */
   key: TrimmedNonEmptyString,
   title: Schema.String,
   state: WaitingItemState,
@@ -255,14 +256,15 @@ export const sameWaitingAnswers = (
 export const questionWaitingItems = (workspace: {
   readonly questions: ReadonlyArray<ThreadQuestion>;
   readonly designGroups?: ReadonlyArray<ThreadDesignGroup> | undefined;
-}): ReadonlyArray<WaitingItemSummary> =>
-  workspace.questions.flatMap((question): ReadonlyArray<WaitingItemSummary> => {
+}): ReadonlyArray<WaitingItemSummary> => {
+  const corrections = questionCorrectionChains(workspace.questions);
+  return workspace.questions.flatMap((question): ReadonlyArray<WaitingItemSummary> => {
     const groupTitle = question.design
       ? workspace.designGroups?.find((group) => group.id === question.design?.groupId)?.title
       : undefined;
     const common = {
       kind: "question" as const,
-      ref: question.id,
+      ref: corrections.get(question.id)?.prior[0]?.id ?? question.id,
       key: question.id,
       title: threadQuestionTitle(question.prompt),
       since: question.createdAt,
@@ -289,6 +291,7 @@ export const questionWaitingItems = (workspace: {
       ? [{ ...common, state: "dismissed", settledBy: "user" }]
       : [];
   });
+};
 
 /** A thread workspace's open user tasks as waiting rows, discussing while the user took one into chat. */
 export const taskWaitingItems = (workspace: {

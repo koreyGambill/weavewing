@@ -216,7 +216,7 @@ export function waitingAttentionLabel(attention: ThreadWaitingAttention): string
  * follows them.
  */
 export const waitingRefreshKey = (waiting: ReadonlyArray<WaitingItemSummary> | undefined) =>
-  (waiting ?? []).map((item) => `${item.ref}:${item.state}:${item.sent === true}`).join(",");
+  (waiting ?? []).map((item) => `${item.key}:${item.state}:${item.sent === true}`).join(",");
 
 /** A row of a thread's Collaboration history: something here that no longer waits on the user. */
 export interface CollaborationHistoryRow {

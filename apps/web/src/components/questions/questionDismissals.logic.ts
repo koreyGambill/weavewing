@@ -12,11 +12,12 @@ export function questionDismissalEntries(
     item.kind === "question" && item.state === "dismissed" && item.userChangedAt !== undefined
       ? [
           {
-            id: `question-dismissed:${item.ref}`,
+            id: `question-dismissed:${item.key}`,
             kind: "question-dismissed" as const,
             createdAt: item.userChangedAt,
             runId: null,
-            questionId: item.ref,
+            questionId: item.key,
+            questionRef: item.ref,
             title: item.title,
           },
         ]

@@ -106,12 +106,12 @@ export function addQuestionResponseToComposer(
   threadRef: ScopedThreadRef,
   shown: ThreadQuestion,
   flushed: { readonly saved: ThreadWorkspace | null } | null,
-  keepOpen = false,
+  { keepOpen = false, ref = shown.id }: { keepOpen?: boolean; ref?: string } = {},
 ): boolean {
   if (flushed === null) {
     toastManager.add({
       type: "error",
-      title: `${shown.id}'s draft did not save`,
+      title: `${ref}'s draft did not save`,
       description: "Try again once the connection is back.",
     });
     return false;
