@@ -98,6 +98,7 @@ import {
   estimateTextTokens,
   contextUsageForHandoff,
   historicalMessage,
+  historyCost,
   latestNativeContextUsage,
   renderHistory,
   selectHistory,
@@ -1467,8 +1468,10 @@ export const layer: Layer.Layer<
                     !coveredItemIds.has(item.id) &&
                     historicalMessage(item, receivingEnvironmentId) !== null,
                 );
+          const contributingRunIds = new Set(missedItems.map((item) => item.runId));
+          const contributingRuns = missedRuns.filter((source) => contributingRunIds.has(source.id));
           const retryHandoff =
-            missedItems.length === 0
+            contributingRuns.length === 0
               ? []
               : [
                   yield* contextHandoffService.prepareProviderHandoff({
@@ -1480,8 +1483,8 @@ export const layer: Layer.Layer<
                     fromProviderInstanceId: run.providerInstanceId,
                     toProviderInstanceId: run.providerInstanceId,
                     coveredRunOrdinals: {
-                      from: missedRuns[0]!.ordinal,
-                      to: missedRuns.at(-1)!.ordinal,
+                      from: contributingRuns[0]!.ordinal,
+                      to: contributingRuns.at(-1)!.ordinal,
                     },
                     strategy: "delta_since_target_last_seen",
                     items: missedItems,
@@ -3077,6 +3080,11 @@ export const layer: Layer.Layer<
             ) {
               return yield* new ContextHandoffApprovalMismatchError();
             }
+            const settledHere = (handoff: OrchestrationV2ContextHandoff) =>
+              nativeId != null &&
+              handoff.delivery?.nativeThreadId === nativeId &&
+              handoff.delivery.status !== "pending";
+            let injectedHistoryTokens = 0;
             let approvedDelivered = false;
             const delivery = yield* deliverContextHandoffs({
               handoffs: allHandoffs,
@@ -3100,7 +3108,14 @@ export const layer: Layer.Layer<
                       session.injectHistory!({
                         providerThread: runningProviderThread,
                         ...history,
-                      }),
+                      }).pipe(
+                        Effect.map((accepted) => {
+                          if (accepted) {
+                            injectedHistoryTokens = historyCost(history.messages, history.context);
+                          }
+                          return accepted;
+                        }),
+                      ),
                   }),
               persist: persistHandoff,
               ...(run.approvedSwitch === undefined
@@ -3143,18 +3158,49 @@ export const layer: Layer.Layer<
               yield* settleRunningHandoffItems(allHandoffs, "deferred");
             }
             const start = compact ? session.compactThread! : session.startTurn;
+            // Delivery skips settled records for this identity. A current-run injection adopted
+            // at dispatch still counts, because it already supplied history for this send.
+            const adopted = allHandoffs.filter(
+              (handoff) =>
+                handoff.targetRunId === run.id &&
+                handoff.delivery?.status === "injected" &&
+                settledHere(handoff),
+            );
             const deliveredPrompt = {
               ...promptShape,
               history: delivery.context,
-              historyInjected: delivery.injected,
+              historyInjected: delivery.injected || adopted.length > 0,
+              injectedHistoryTokens,
+              handoffs: [
+                ...adopted,
+                ...(!delivery.injected && delivery.context === ""
+                  ? []
+                  : allHandoffs.filter((handoff) => !settledHere(handoff))),
+              ],
             };
-            let prompt = promptFor({ ...deliveredPrompt, handoffs: allHandoffs });
+            let prompt = promptFor(deliveredPrompt);
+            const promptCharsLeftFor = session.promptCharsLeft;
             if (
-              prompt.replayedAlongsideHandoff &&
-              session.promptCharsLeft !== undefined &&
-              (yield* session.promptCharsLeft({ ...turnInput.message, text: prompt.text })) < 0
+              prompt.replayCost > 0 &&
+              promptCharsLeftFor !== undefined &&
+              (yield* promptCharsLeftFor({ ...turnInput.message, text: prompt.text })) < 0
             ) {
-              prompt = promptFor(deliveredPrompt);
+              // Measure each whole-message selection with the adapter's own rendering.
+              let lower = 1;
+              let upper = prompt.replayCost - 1;
+              prompt = promptFor({ ...deliveredPrompt, replayTokenLimit: 0 });
+              while (lower <= upper) {
+                const replayTokenLimit = Math.floor((lower + upper) / 2);
+                const candidate = promptFor({ ...deliveredPrompt, replayTokenLimit });
+                if (
+                  (yield* promptCharsLeftFor({ ...turnInput.message, text: candidate.text })) < 0
+                ) {
+                  upper = replayTokenLimit - 1;
+                } else {
+                  prompt = candidate;
+                  lower = replayTokenLimit + 1;
+                }
+              }
             }
             const {
               context,
@@ -3809,6 +3855,8 @@ export const layer: Layer.Layer<
         readonly handoffs?: ReadonlyArray<OrchestrationV2ContextHandoff>;
         /** This turn's handoff history went into the provider's own conversation. */
         readonly historyInjected?: boolean;
+        readonly injectedHistoryTokens?: number;
+        readonly replayTokenLimit?: number;
       }) => {
         const deferred = input.compact || goalCommand;
         // Like history, the side chat context waits for a turn that sends a prompt.
@@ -3925,16 +3973,11 @@ export const layer: Layer.Layer<
               handoff.toProviderThreadId === input.target.id &&
               handoff.coveredRunOrdinals.from > compactedRun.ordinal,
           );
-        const historyInjected =
-          input.historyInjected === true ||
-          getHandoffs().some(
-            (handoff) => handoff.targetRunId === run.id && handoff.delivery?.status === "injected",
-          );
         const replay =
           deferred ||
           input.resume ||
           !sameConversation ||
-          ((input.history !== "" || historyInjected) && !laterRetryDelta) ||
+          ((input.history !== "" || input.historyInjected === true) && !laterRetryDelta) ||
           replaySource === undefined
             ? null
             : chatReplayForTurn({
@@ -3944,21 +3987,25 @@ export const layer: Layer.Layer<
                 fromRunOrdinal: replaySource.fromRunOrdinal,
                 compactedAt: replaySource.compaction.at,
                 receivingEnvironmentId,
-                budgetTokens: chatReplayBudget({
-                  settingTokens: replaySettings.tokens ?? 0,
-                  prompt: renderInput(withInlineContext(assemble(""), userText)),
-                  attachments: providerMessage.attachments,
-                  target: input.target,
-                  providerTurns: projection.providerTurns,
-                  compaction: replaySource.compaction,
-                }),
+                budgetTokens: Math.min(
+                  replaySettings.tokens ?? 0,
+                  input.replayTokenLimit ?? Infinity,
+                  chatReplayBudget({
+                    settingTokens: Infinity,
+                    prompt: renderInput(withInlineContext(assemble(""), userText)),
+                    attachments: providerMessage.attachments,
+                    target: input.target,
+                    providerTurns: projection.providerTurns,
+                    compaction: replaySource.compaction,
+                  }) - (input.injectedHistoryTokens ?? 0),
+                ),
                 priority: replaySettings.priority,
               });
         const context = assemble(replay?.context ?? "");
         return {
           context,
           text: renderInput(goalCommand ? userText : withInlineContext(context, userText)),
-          replayedAlongsideHandoff: replay !== null && (input.history !== "" || historyInjected),
+          replayCost: replay?.selection.costTokens ?? 0,
           sideChatContext,
           rewindSummary,
           rewindSummaryContext,

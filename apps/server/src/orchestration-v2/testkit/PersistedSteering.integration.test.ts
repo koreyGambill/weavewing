@@ -33,9 +33,13 @@ import { type CapturedTurn, makeTestAdapter, waitForIdle } from "./ScriptedSwitc
 const correction = "Late correction: ship the violet build instead.";
 const threadId = ThreadId.make("thread:persisted-steering");
 
-const scenarios = (["claudeAgent", "codex"] as const).flatMap((kind) =>
-  (["off", "enabled", "refused", "clear"] as const).map((mode) => ({ kind, mode })),
-);
+const scenarios: ReadonlyArray<{ kind: string; mode: string }> = [
+  ...(["claudeAgent", "codex"] as const).flatMap((kind) =>
+    (["off", "enabled", "refused", "clear"] as const).map((mode) => ({ kind, mode })),
+  ),
+  { kind: "codex", mode: "injected-retry" },
+  { kind: "codex", mode: "overflow" },
+];
 
 it.effect.each(scenarios)(
   "$kind persists a steer across compaction and restart ($mode)",
@@ -53,6 +57,7 @@ it.effect.each(scenarios)(
       const nativeThreadGeneration = yield* Ref.make(0);
       const holdFirstTurn = yield* Deferred.make<void>();
       const refuseStarts = yield* Ref.make(0);
+      const injectedHistory = yield* Ref.make<ReadonlyArray<unknown>>([]);
       const registry = ProviderAdapterRegistry.layerFromAdapters([
         makeTestAdapter({
           instanceId: modelSelection.instanceId,
@@ -66,7 +71,13 @@ it.effect.each(scenarios)(
           holdFirstTurn,
           heldRunningToolCall: { id: TurnItemId.make("item:open"), toolName: "fixture" },
           refuseStarts,
-          ...(isClaude ? {} : { maxPromptChars: 100_000, refusalCause: new Error("Turn refused") }),
+          ...(mode === "injected-retry" ? { injectedHistory } : {}),
+          ...(isClaude
+            ? {}
+            : {
+                maxPromptChars: mode === "overflow" ? 2_000 : 100_000,
+                refusalCause: new Error("Turn refused"),
+              }),
         }),
       ]);
       const runtime = ProviderReplayHarness.layerWithRegistry(
@@ -128,7 +139,7 @@ it.effect.each(scenarios)(
           worktreePath: cwd,
         });
         const afterSequence = yield* eventSink.latestSequence();
-        yield* send(1, "Ship the orange build.");
+        yield* send(1, mode === "overflow" ? "x".repeat(900) : "Ship the orange build.");
         yield* eventSink.stream({ afterSequence }).pipe(
           Stream.filter(
             ({ event }) =>
@@ -182,11 +193,38 @@ it.effect.each(scenarios)(
 
       yield* TestClock.adjust("1 second");
       yield* Effect.gen(function* () {
-        if (mode === "refused") {
-          yield* Ref.set(refuseStarts, 1);
-          yield* send(3, "Continue.");
+        if (mode === "refused" || mode === "injected-retry") {
+          yield* Ref.set(refuseStarts, mode === "injected-retry" ? 2 : 1);
+          yield* send(3, "First refused prompt.");
           yield* waitForIdle(threadId);
           assert.lengthOf(yield* Ref.get(capturedTurns), 1);
+          yield* TestClock.adjust("1 second");
+        }
+        if (mode === "injected-retry") {
+          yield* send(6, "Second refused prompt.");
+          yield* waitForIdle(threadId);
+          assert.lengthOf(yield* Ref.get(capturedTurns), 1);
+          const projection = yield* (yield* Orchestrator.OrchestratorV2).getThreadProjection(
+            threadId,
+          );
+          const delivered = projection.contextHandoffs.at(-1)!;
+          assert.equal(delivered.delivery?.status, "injected");
+          const at = yield* DateTime.now;
+          yield* (yield* EventSink.EventSinkV2).write({
+            events: [
+              {
+                id: EventId.make("event:retry:prior-handoff-range"),
+                type: "context-handoff.updated",
+                threadId,
+                runId: delivered.targetRunId,
+                occurredAt: at,
+                payload: {
+                  ...delivered,
+                  coveredRunOrdinals: { ...delivered.coveredRunOrdinals, from: 1 },
+                },
+              },
+            ],
+          });
           yield* TestClock.adjust("1 second");
         }
         yield* send(4, "Continue.", mode === "clear" ? { freshContext: true } : {});
@@ -204,6 +242,24 @@ it.effect.each(scenarios)(
           firstContinue.split(correction).length - 1,
           mode === "off" || mode === "clear" ? 0 : 1,
         );
+
+        if (mode === "overflow") {
+          assert.isAtMost(firstContinue.length, 2_000);
+          assert.notInclude(firstContinue, "x".repeat(900));
+        }
+        if (mode === "injected-retry") {
+          const projection = yield* (yield* Orchestrator.OrchestratorV2).getThreadProjection(
+            threadId,
+          );
+          assert.deepEqual(projection.contextHandoffs.at(-1)?.coveredRunOrdinals, {
+            from: projection.runs.at(-2)!.ordinal,
+            to: projection.runs.at(-2)!.ordinal,
+          });
+          const history = JSON.stringify(yield* Ref.get(injectedHistory));
+          assert.equal(history.split("First refused prompt.").length - 1, 1);
+          assert.equal(history.split("Second refused prompt.").length - 1, 1);
+          assert.notInclude(history, correction);
+        }
 
         yield* send(5, "Continue again.");
         yield* waitForIdle(threadId);
