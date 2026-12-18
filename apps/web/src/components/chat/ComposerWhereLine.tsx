@@ -8,7 +8,9 @@ import { projectPickerPathLabel } from "@weave/client-runtime/project-picker";
 import { useAtomValue } from "@effect/atom-react";
 import { type Ref, useEffect, useImperativeHandle, useState } from "react";
 import {
+  ArrowDownLeftIcon,
   ArrowRightIcon,
+  ArrowUpRightIcon,
   Boxes,
   FolderGit2Icon,
   FolderIcon,
@@ -314,14 +316,21 @@ function ComposerLocationMenu({
             }
           >
             {machine ? (
-              <EnvironmentMachineIcon
-                kind={machine.machine}
-                data-locality={machine.onThisComputer ? "this-computer" : "another-machine"}
-                className={cn(
-                  "shrink-0",
-                  machine.onThisComputer ? "text-success-foreground" : "text-warning-foreground",
+              <span className="inline-flex shrink-0 items-center gap-0.5">
+                <EnvironmentMachineIcon
+                  kind={machine.machine}
+                  data-locality={machine.onThisComputer ? "this-computer" : "another-machine"}
+                  className={cn(
+                    "shrink-0",
+                    machine.onThisComputer ? "text-success-foreground" : "text-warning-foreground",
+                  )}
+                />
+                {machine.onThisComputer ? (
+                  <ArrowDownLeftIcon aria-hidden className="size-3 text-success-foreground" />
+                ) : (
+                  <ArrowUpRightIcon aria-hidden className="size-3 text-warning-foreground" />
                 )}
-              />
+              </span>
             ) : props.projectTitle === null ? null : (
               <MapPinIcon className="shrink-0" />
             )}

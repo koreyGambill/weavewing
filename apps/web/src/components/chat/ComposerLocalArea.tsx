@@ -60,7 +60,7 @@ export interface ComposerQuickLookTabs {
 /**
  * The one quick look above a thread's composer, framed like a detached composer notice: the
  * selected kind's name and note, its tabs and actions, and the same header controls for every
- * kind: pin, expand over the composer, open in the side panel and close. Its top edge resizes it
+ * kind: pin, expand into the chat, open in the side panel and close. Its top edge resizes it
  * by pointer or keyboard within bounds that keep room for the chat and the draft.
  */
 export function ComposerLocalArea({
@@ -126,7 +126,7 @@ export function ComposerLocalArea({
 
   // The chat pane, the draft and the window all move the room the quick look has, so it is measured
   // whenever any of them resizes: a tile splitter, a terminal, a growing draft or the window. An
-  // expanded quick look leaves the draft's flow, so it keeps the bounds measured beside the draft,
+  // expanded quick look leaves the flow, so it keeps the bounds measured beside the draft,
   // and restoring measures again before paint.
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- the bounds come from the laid-out chat pane and composer, which only DOM measurement and resize observers report
   useLayoutEffect(() => {
@@ -150,13 +150,6 @@ export function ComposerLocalArea({
       stop();
       window.removeEventListener("resize", measure);
     };
-  }, [expanded]);
-
-  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- an expanded quick look covers the draft and the controls beside it, so they leave the tab order until it is restored; the draft stays mounted and keeps its text
-  useLayoutEffect(() => {
-    if (!expanded) return;
-    const area = areaRef.current;
-    return area === null ? undefined : inertCoveredSiblings(area);
   }, [expanded]);
 
   const bounds = () => {
@@ -275,7 +268,7 @@ export function ComposerLocalArea({
           </HeaderButton>
           <HeaderButton
             label={expanded ? "Restore" : "Expand"}
-            hint={expanded ? "Show the draft again" : "Expand over the draft"}
+            hint={expanded ? "Restore compact size" : "Expand into the chat"}
             pressed={expanded}
             onClick={() => setComposerQuickLookExpanded(threadRef, !expanded)}
           >
@@ -370,6 +363,9 @@ function readLayout(area: HTMLElement, body: HTMLElement | null): QuickLookLayou
   const bodyRect = body?.getBoundingClientRect() ?? null;
   const stack = area.closest("[data-chat-composer-stack]")?.getBoundingClientRect() ?? null;
   const bottom = stack?.bottom ?? areaRect.bottom;
+  const outletBottom = area
+    .closest("[data-composer-quick-look-outlet]")
+    ?.getBoundingClientRect().bottom;
   return {
     // Measured as sizes, never positions: where the content ends moves with its own height when
     // the composer flows under the messages, and bounding it by that position shrinks it each pass.
@@ -379,32 +375,7 @@ function readLayout(area: HTMLElement, body: HTMLElement | null): QuickLookLayou
       below: bodyRect === null ? 0 : bottom - bodyRect.bottom,
     }),
     chatHeight,
-    expandedHeight: quickLookExpandedHeight({ chatTop, bottom }),
-  };
-}
-
-/**
- * Takes what an expanded quick look covers out of the tab order: everything beside it, up to the
- * element it is positioned in, such as the draft, the buttons above it and approvals. Returns the
- * restore.
- */
-function inertCoveredSiblings(area: HTMLElement): () => void {
-  const container = area.offsetParent;
-  const changed: Array<{ readonly element: HTMLElement; readonly was: boolean }> = [];
-  for (
-    let node: HTMLElement | null = area;
-    node !== null && node !== container && node.parentElement !== null;
-    node = node.parentElement
-  ) {
-    for (const sibling of node.parentElement.children) {
-      if (sibling === node || !(sibling instanceof HTMLElement)) continue;
-      changed.push({ element: sibling, was: sibling.inert });
-      sibling.inert = true;
-    }
-    if (node.parentElement === container) break;
-  }
-  return () => {
-    for (const { element, was } of changed) element.inert = was;
+    expandedHeight: quickLookExpandedHeight({ chatTop, bottom: outletBottom ?? bottom }),
   };
 }
 
