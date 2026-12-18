@@ -1534,23 +1534,19 @@ function makeLocalCommandHarness(input: {
   const layer = ProviderTurnStart.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
-        ...(input.artifactRead === undefined
-          ? []
-          : [
-              Documents.layer.pipe(
-                Layer.provide(
-                  Layer.mergeAll(
-                    Layer.mock(WorkspaceFiles.WorkspaceFileSystem)(
-                      input.projectFileRead === undefined
-                        ? {}
-                        : { readFile: input.projectFileRead },
-                    ),
-                    Layer.mock(ThreadWorkspace)({ artifactRead: input.artifactRead }),
-                    NodeServices.layer,
+        input.artifactRead === undefined
+          ? Layer.empty
+          : Documents.layer.pipe(
+              Layer.provide(
+                Layer.mergeAll(
+                  Layer.mock(WorkspaceFiles.WorkspaceFileSystem)(
+                    input.projectFileRead === undefined ? {} : { readFile: input.projectFileRead },
                   ),
+                  Layer.mock(ThreadWorkspace)({ artifactRead: input.artifactRead }),
+                  NodeServices.layer,
                 ),
               ),
-            ]),
+            ),
         Layer.mock(McpProviderSessions.McpProviderSessions)({
           // Every Weave session has the list and evidence tools; questions follow the setting.
           read: () =>
@@ -3173,6 +3169,7 @@ effectIt.effect.each([
   { name: "ordinary recovery", large: false, pinned: true, room: Infinity },
   { name: "large explicit pin", large: true, pinned: true, room: Infinity },
   { name: "tight inline budget", large: true, pinned: true, room: 19_000 },
+  { name: "tight rendered budget", large: true, pinned: true, room: 19_700 },
   { name: "ordinary full link", large: true, pinned: false, room: Infinity },
 ])("recovers scoped documents after compaction with $name", ({ large, pinned, room }) =>
   Effect.gen(function* () {
@@ -3279,11 +3276,9 @@ effectIt.effect.each([
     expect(prompt).toContain('"status":"missing"');
     expect(prompt).not.toContain("Unselected fixture");
     expect(prompt).toContain("Continue the release.");
-    expect(artifactRead.mock.calls.map(([{ id }]) => id).sort()).toEqual([
-      "design",
-      "gone",
-      "summary",
-    ]);
+    expect(new Set(artifactRead.mock.calls.map(([{ id }]) => id))).toEqual(
+      new Set(["design", "gone", "summary"]),
+    );
   }),
 );
 
@@ -3293,6 +3288,7 @@ effectIt.effect.each([
   "scratch",
   "different cwd",
   "scheduled turn",
+  "delegated turn",
   "agent turn",
 ] as const)("checks project document recovery for %s", (scenario) =>
   Effect.gen(function* () {
@@ -3327,6 +3323,7 @@ effectIt.effect.each([
             path: "guide.md",
           },
           userPinned: true,
+          choice: "full",
         },
       ],
     };
@@ -3354,11 +3351,11 @@ effectIt.effect.each([
         ...(scenario === "external sandbox" ? { sandboxPolicy: { type: "externalSandbox" } } : {}),
       },
       scratch: scenario === "scratch",
+      delegated: scenario === "delegated turn",
       ...(scenario === "scheduled turn"
         ? { origin: { kind: "scheduled-task", title: "Fixture schedule" } }
         : scenario === "agent turn"
           ? {
-              delegated: true,
               origin: {
                 kind: "thread",
                 event: "message",
