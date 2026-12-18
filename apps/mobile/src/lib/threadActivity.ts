@@ -1871,7 +1871,12 @@ function savedAnswerReply(
     };
 }
 
-function placeTrackedAnswerPassages(rows: ThreadFeedEntry[], start: number, threadId: ThreadId) {
+function placeTrackedAnswerPassages(
+  rows: ThreadFeedEntry[],
+  start: number,
+  threadId: ThreadId,
+  activeRunId: RunId | null,
+) {
   const answers = new Map<
     string,
     { index: number; row: Extract<ThreadFeedEntry, { type: "tracked-answer" }> }
@@ -1884,6 +1889,7 @@ function placeTrackedAnswerPassages(rows: ThreadFeedEntry[], start: number, thre
   }
   if (answers.size === 0) return;
 
+  const seenRuns = new Set<RunId>();
   const messages = new Map<
     string,
     {
@@ -1892,7 +1898,7 @@ function placeTrackedAnswerPassages(rows: ThreadFeedEntry[], start: number, thre
       passages: AnswerPassage[];
     }
   >();
-  for (let index = start; index < rows.length; index += 1) {
+  for (let index = rows.length - 1; index >= start; index -= 1) {
     const row = rows[index]!;
     if (
       row.type === "message" &&
@@ -1900,6 +1906,18 @@ function placeTrackedAnswerPassages(rows: ThreadFeedEntry[], start: number, thre
       row.message.sourceThreadId === threadId &&
       row.message.visibility === "local"
     ) {
+      const { runId, projectedItem } = row.message;
+      if (!runId || runId === activeRunId) continue;
+      const terminal = !seenRuns.has(runId);
+      seenRuns.add(runId);
+      const item = projectedItem?.item;
+      if (
+        item?.type !== "assistant_message" ||
+        item.status !== "completed" ||
+        row.message.streaming
+      )
+        continue;
+      if (item.phase === undefined ? !terminal : item.phase !== "final_answer") continue;
       messages.set(row.id, { index, row, passages: [] });
     }
   }
@@ -2242,7 +2260,12 @@ export function deriveThreadFeedPresentation(
   });
   const inlineAnswers = display.inlineAnswerPassages ? display.trackedAnswers : undefined;
   if (inlineAnswers) {
-    placeTrackedAnswerPassages(result, tailStart, inlineAnswers.threadId);
+    placeTrackedAnswerPassages(
+      result,
+      tailStart,
+      inlineAnswers.threadId,
+      answering ? activeRunId : null,
+    );
   }
   if (cache) {
     cache.presentation = {

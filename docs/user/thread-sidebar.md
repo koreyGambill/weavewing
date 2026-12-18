@@ -125,7 +125,7 @@ folder with the conversation carried over. Finish or stop any work before moving
 
 The thread's views open in the side panel on the right:
 
-- **Marks**: your bookmark to-dos, the agent's checklist, and tracked answers.
+- **Marks** holds your bookmark to-dos and personal to-dos.
 - **Collaboration**: questions, answers, tasks and passages agents flagged for you
   across threads. A snoozed thread's items leave the badge
   and the every-thread lists until it wakes; turn on **Show snoozed threads** in
@@ -394,22 +394,14 @@ Earlier versions are read only.
 
 ### Marks
 
-**Marks** holds the commitments you and agents track for a thread: your bookmark
-to-dos under **Your to-dos**, then the **Agent checklist**. New checklist items are
-yours; give one to the agent before adding it, or change who is responsible from
-the item's menu. Items nest up to three levels: indent and outdent from the item's
-menu, or press Tab and Shift+Tab while editing its text. Select an item's text to
-edit it and its note. Filter the list to your items or the agent's, and show done
-and dropped items when you need them. These choices stay on this device. Your own
-open items count in the thread's **Waiting on you** strip (see
-[Thread workspace](reviews.md#waiting-on-you)).
+Use **Marks** for your own to-dos. Select an item to edit it or its note.
+Indent and outdent from its menu, or press Tab and Shift+Tab while editing.
+Use **Goals** to see what agents are working on. Tracked replies are in
+**Collaboration** under **Answers**.
 
-On mobile, the same view is **Checklist**; open it from a saved thread's actions menu. It shows the same
-items in their hierarchy, filters them by who is responsible, and shows closed items on
-request. Tap an item's circle to mark it done or reopen it, or use its menu to edit its
-text, details and owner or add a sub-item. Reordering and indenting stay on web and
-desktop. If an item changes on another device while you edit it, your draft stays so you
-can copy it before discarding.
+On mobile, open **Personal to-dos** from a saved thread's actions menu.
+Tap an item's circle to mark it done or reopen it, or use its menu to edit
+it or add a sub-item. Reordering and indenting are available on web and desktop.
 
 To come back to something later, bookmark it. Hover a message, yours or the
 agent's, and open its bookmark menu, or select text in a message to mark just that
@@ -674,9 +666,8 @@ the saved answer cannot be placed reliably, it appears as a separate reply.
 Following the reference leaves the answer open. Choose **Got it** to close it
 or **Reopen** to bring it back.
 
-Open **Marks** and expand **Answers** to find earlier answers. **Show
-tracked answers** in the command palette opens the same section. Use **Thread**
-for this conversation or **All** to look across the environment.
+Open **Collaboration** and choose **Answers** to find earlier replies.
+**Show tracked answers** in the command palette opens the same section.
 
 ## Inspect agent work
 

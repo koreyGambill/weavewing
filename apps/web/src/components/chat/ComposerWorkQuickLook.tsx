@@ -6,7 +6,7 @@ import {
 import { Boxes, BriefcaseIcon, ChevronRightIcon } from "lucide-react";
 import { useState, type ReactNode } from "react";
 
-import { useOpenChangeRequestLink } from "~/lib/openPullRequestLink";
+import { useOpenPrLink } from "~/lib/openPullRequestLink";
 import { useEnvironmentScope } from "~/state/session";
 import { useThreadContextSidebarStore } from "~/threadContextSidebarStore";
 import { NESTED_TAB_COUNT_CLASS } from "~/views/viewTabs";
@@ -69,7 +69,7 @@ export function ComposerWorkQuickLook({
     branchPullRequest,
     xwing.environments,
   );
-  const openPullRequest = useOpenChangeRequestLink(threadRef, threadRef);
+  const openPullRequest = useOpenPrLink(threadRef, threadRef);
   const openEnvironments = (environmentId?: string) =>
     useThreadContextSidebarStore.getState().show("work-map", {
       thread: threadRef,

@@ -271,7 +271,11 @@ it("places saved revisions at visible assistant paragraphs and restores the fall
   const first = "The **build** passed.";
   const second = "The tests passed.";
   const paragraph = `${first} ${second} The log is [here][log].`;
-  const reply = { ...assistantMessage(), text: `${paragraph}\n\n[log]: https://example.com` };
+  const reply = {
+    ...assistantMessage(),
+    phase: "final_answer" as const,
+    text: `${paragraph}\n\n[log]: https://example.com`,
+  };
   const closing = {
     ...assistantMessage(),
     id: TurnItemId.make("closing"),
@@ -322,7 +326,7 @@ it("places saved revisions at visible assistant paragraphs and restores the fall
   const initialReply = projected(reply, 3);
   const initialClose = projected(closing, 5);
   const present = (
-    message = reply,
+    message: Extract<OrchestrationV2TurnItem, { type: "assistant_message" }> = reply,
     close = closing,
     expanded = true,
     inlineAnswerPassages = true,
@@ -377,7 +381,9 @@ it("places saved revisions at visible assistant paragraphs and restores the fall
       projected({ ...command(), runId: followUp.item.runId }, 7),
     ]).reply,
   ).toBe(initial.reply);
-  expect(present(reply, closing, false).fallback).toEqual([1, 2]);
+  expect(present({ ...reply, phase: "commentary" }, closing, false).fallback).toEqual([1, 2]);
+  expect(present({ ...reply, phase: "commentary" }).fallback).toEqual([1, 2]);
+  expect(present({ ...reply, status: "failed" }).fallback).toEqual([1, 2]);
   expect(present({ ...reply, streaming: true }).fallback).toEqual([1, 2]);
   expect(present({ ...reply, runId: RunId.make("another-run") }).fallback).toEqual([1, 2]);
   expect(present(reply, closing, true, true, "inherited").fallback).toEqual([1, 2]);

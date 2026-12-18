@@ -1,5 +1,5 @@
 import { expect, it } from "vite-plus/test";
-import { matchAnswerPassages } from "./answerPassages";
+import { matchAnswerPassages } from "./answerPassages.ts";
 
 const saved = { id: "A1", n: 2, runId: "r1", text: "The Mac build passed." };
 const message = (text: string) => ({ id: "m1", runId: "r1", text });

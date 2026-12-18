@@ -142,7 +142,6 @@ import {
   taskRevealRef,
 } from "../questions/questionReveal";
 import { scopedThreadKey } from "@weave/client-runtime/environment";
-import { useThreadContextSidebarStore } from "../../threadContextSidebarStore";
 import { prepareAssistantMarkdownReferences } from "../ChatMarkdown";
 import { shouldPreserveAssistantLineBreaks } from "@weave/shared/markdownPipeline";
 import { parseAssistantReactions } from "@weave/shared/messageReactions";
@@ -2198,9 +2197,7 @@ function aboutGoTo(
     onSelect: () =>
       about.kind === "question"
         ? revealQuestionInChat(key, about.ref, () => openWaitingTile(threadRef))
-        : revealTaskInChat(key, about.ref, () =>
-            useThreadContextSidebarStore.getState().show("checklist", { thread: threadRef }),
-          ),
+        : revealTaskInChat(key, about.ref, () => openWaitingTile(threadRef, "tasks")),
   };
 }
 
@@ -2264,6 +2261,9 @@ function ThreadAnswerRow({
   );
 }
 
+type AnswerMessageRow = Extract<MessagesTimelineRow, { kind: "message" }>;
+const preparedAnswerRows = new WeakMap<AnswerMessageRow, { key: string; row: AnswerMessageRow }>();
+
 function placeTimelineAnswers(
   rows: ReadonlyArray<MessagesTimelineRow>,
   passages: ReadonlyArray<AnswerPassage>,
@@ -2285,10 +2285,18 @@ function placeTimelineAnswers(
       continue;
     const matches = passages.filter((passage) => passage.messageId === row.message.id);
     if (matches.length === 0) continue;
+    const anchored = Boolean(inlineSideChats?.(row.message.id).some((chat) => chat.anchor));
+    const key = JSON.stringify([anchored, mathEnabled, matches]);
+    const cached = preparedAnswerRows.get(row);
+    if (cached?.key === key && cached.row.inlineAnswers) {
+      annotatedRows.set(row.id, cached.row);
+      for (const passage of cached.row.inlineAnswers.passages) {
+        placedAnswers.add(trackedAnswerCitationSource(passage.id, passage.n));
+      }
+      continue;
+    }
     const text = parseAssistantReactions(row.message.text).body;
-    const split = inlineSideChats?.(row.message.id).some((chat) => chat.anchor)
-      ? splitMarkdownBlocks(text)
-      : null;
+    const split = anchored ? splitMarkdownBlocks(text) : null;
     const preparedBlocks = new Map<number, ReactElement>();
     const placedPassages: AnswerPassage[] = [];
     let offset = 0;
@@ -2317,10 +2325,12 @@ function placeTimelineAnswers(
       }
     }
     if (placedPassages.length > 0) {
-      annotatedRows.set(row.id, {
+      const annotated = {
         ...row,
         inlineAnswers: { blocks: preparedBlocks, passages: placedPassages },
-      });
+      };
+      preparedAnswerRows.set(row, { key, row: annotated });
+      annotatedRows.set(row.id, annotated);
     }
   }
   if (placedAnswers.size === 0) return rows;

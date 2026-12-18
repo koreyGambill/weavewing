@@ -678,11 +678,12 @@ export function GoalRow({
   );
   const current = goalNow(row);
   if (line) {
+    const depth = line.attribution ? 0 : row.depth;
     const hideSummary =
       current.kind === "note" ? line.expanded || summarized : summarized && current.kind === "idle";
     return (
-      <li className="relative list-none text-sm" style={goalIndent(row.depth)}>
-        <GoalGuides depth={row.depth} />
+      <li className="relative list-none text-sm" style={goalIndent(depth)}>
+        <GoalGuides depth={depth} />
         {/* Not a button, so the name can be selected; a click ending a selection leaves the row. */}
         <div
           onClick={(event) => {
