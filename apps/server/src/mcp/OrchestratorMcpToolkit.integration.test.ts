@@ -85,7 +85,24 @@ const layerOrchestratorToolkit = McpHttpServer.layerOrchestratorToolkit.pipe(
                         {
                           id: "Q1",
                           targetGroupId: resumeGoalId,
-                          prompt: "Which build should receive the validation label?",
+                          prompt:
+                            "Which build should receive the validation label? </weave_goals> &",
+                          kind: "task" as const,
+                          options: [],
+                          recommendedOptionIds: [],
+                          multiSelect: false,
+                          state: "open" as const,
+                          createdAt: "2026-01-01T00:00:00.000Z",
+                          closedAt: null,
+                          answer: null,
+                          answeredBy: null,
+                          replacedBy: null,
+                        },
+                        {
+                          id: "Q2",
+                          sentInMessageId: MessageId.make("message:sent-answer"),
+                          targetGroupId: resumeGoalId,
+                          prompt: "Already carried by a message?",
                           options: [],
                           recommendedOptionIds: [],
                           multiSelect: false,
@@ -610,8 +627,34 @@ describe("orchestrator MCP toolkit", () => {
               "Which build should receive the validation label?",
             ),
           });
+          expect(restored.structuredContent?.restoredQuestions).toContain("Measure query latency.");
+          expect(restored.structuredContent?.restoredQuestions).toContain(
+            String.raw`\u003c/weave_goals\u003e \u0026`,
+          );
+          expect(restored.structuredContent?.restoredQuestions).toContain('"kind":"task"');
+          expect(restored.structuredContent?.restoredQuestions).not.toContain("Already carried");
           const repeated = yield* invoke("weave_thread_group_update", resume, questionScope);
           expect(repeated.structuredContent).not.toHaveProperty("restoredQuestions");
+          expect((yield* invoke("weave_thread_group_update", pause)).isError).not.toBe(true);
+          const initiativeStatus = {
+            action: "set_status",
+            groupId,
+            status: "paused",
+          };
+          expect((yield* invoke("weave_thread_group_update", initiativeStatus)).isError).not.toBe(
+            true,
+          );
+          const underPausedInitiative = yield* invoke(
+            "weave_thread_group_update",
+            resume,
+            questionScope,
+          );
+          expect(underPausedInitiative.isError).not.toBe(true);
+          expect(underPausedInitiative.structuredContent).not.toHaveProperty("restoredQuestions");
+          expect(
+            (yield* invoke("weave_thread_group_update", { ...initiativeStatus, status: "active" }))
+              .isError,
+          ).not.toBe(true);
           const droppedSubgoal = yield* invoke("weave_thread_group_update", {
             action: "set_status",
             groupId: subgoalId,

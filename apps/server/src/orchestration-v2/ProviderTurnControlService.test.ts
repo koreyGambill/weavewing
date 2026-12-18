@@ -238,6 +238,7 @@ it.effect(
           getThreadWorktreePaths: () => Effect.die("unused getThreadWorktreePaths"),
           getThreadProjection: () => Effect.die("control effects must not load transcript"),
           getScheduledMessageIds: () => Effect.die("unused"),
+          getNonUserPromptMessageIds: () => Effect.die("unused"),
           getTurnStartContext: () => Effect.die("unused"),
           getTurnStartHistory: () => Effect.die("unused"),
           getHandoffSourceItems: () => Effect.die("unused"),

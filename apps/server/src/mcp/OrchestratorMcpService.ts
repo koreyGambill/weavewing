@@ -181,7 +181,10 @@ import { resolveThreadReplyTo } from "./threadReplyTo.ts";
 import * as RemoteDelegation from "../peer/RemoteDelegation.ts";
 import { summarizeThreadProgress } from "../peer/threadProgress.ts";
 import * as ThreadMarks from "../threadWorkspace/ThreadMarks.ts";
-import { renderRestoredQuestions } from "../waitingItems/waitingContext.ts";
+import {
+  questionTargetIsInactive,
+  renderRestoredQuestions,
+} from "../waitingItems/waitingContext.ts";
 import * as ThreadWorkspace from "../threadWorkspace/ThreadWorkspace.ts";
 import {
   describeCheckpointDrift,
@@ -4467,11 +4470,13 @@ const make = Effect.gen(function* () {
           scope.capabilities.has("questions")
             ? actor?.threadId
             : undefined;
-        const wasPaused =
-          resumeThreadId !== undefined &&
-          (yield* service.list().pipe(Effect.mapError(threadManagementFailure))).groups.some(
-            (group) => group.id === groupId && group.kind === "goal" && group.status === "paused",
-          );
+        const snapshot =
+          resumeThreadId === undefined
+            ? undefined
+            : yield* service.list().pipe(Effect.mapError(threadManagementFailure));
+        const resumeGoal = snapshot?.groups.find(
+          (group) => group.id === groupId && group.kind === "goal" && group.status === "paused",
+        );
         const result = yield* service
           .dispatch({ commandId, commands }, actor)
           .pipe(
@@ -4482,13 +4487,15 @@ const make = Effect.gen(function* () {
               ),
             ),
           );
-        if (!wasPaused || resumeThreadId === undefined) return result;
+        if (resumeGoal === undefined || resumeThreadId === undefined || snapshot === undefined)
+          return result;
+        const targets = new Map(snapshot.groups.map((group) => [group.id, group]));
+        if (questionTargetIsInactive({ ...resumeGoal, status: "active" }, targets)) return result;
         const restoredQuestions = yield* threadWorkspace.waitingWork(resumeThreadId).pipe(
           Effect.map(({ questions }) =>
             renderRestoredQuestions(
-              questions.filter(
-                (question) => question.state === "open" && question.targetGroupId === groupId,
-              ),
+              questions.filter((question) => question.targetGroupId === groupId),
+              resumeGoal.notes,
             ),
           ),
           Effect.catch((cause) =>

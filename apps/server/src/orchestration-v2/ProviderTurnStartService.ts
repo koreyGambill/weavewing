@@ -18,6 +18,7 @@ import { withTrackedAnswerContext } from "../threadWorkspace/trackedAsks.ts";
 import { GroupService } from "./groups/GroupService.ts";
 import {
   goalQuestionContext,
+  questionTargetIsInactive,
   renderRestoredQuestions,
   waitingContextInput,
   type WaitingKindsAvailable,
@@ -656,24 +657,27 @@ export const layer: Layer.Layer<
             : { questions: [], tasks: [], asks: [] });
         const sinceMs = since && DateTime.toEpochMillis(since);
         const snapshot =
+          userTurn &&
           groups !== undefined &&
           available.questions &&
           work.questions.some((question) => question.targetGroupId !== undefined)
             ? yield* groups.list().pipe(
                 Effect.map(({ groups }) => groups),
                 Effect.catch((error) =>
-                  Effect.logWarning("Could not read question targets", error).pipe(Effect.as([])),
+                  Effect.logWarning("Could not read question targets", error).pipe(Effect.as(null)),
                 ),
               )
             : undefined;
+        const groupIndex =
+          snapshot == null ? undefined : new Map(snapshot.map((group) => [group.id, group]));
         const goals =
-          snapshot === undefined
+          groupIndex === undefined
             ? undefined
             : new Map(
-                snapshot.map((goal) => [
+                Array.from(groupIndex.values(), (goal) => [
                   goal.id,
                   {
-                    status: goal.status,
+                    status: questionTargetIsInactive(goal, groupIndex) ? "paused" : goal.status,
                     userResumedAt:
                       goal.kind === "goal" &&
                       goal.status === "active" &&
@@ -693,13 +697,14 @@ export const layer: Layer.Layer<
           const { routine, restored } = goalQuestionContext(
             available.questions ? work.questions : [],
             goals,
-            recovering,
-            lastPromptAt,
+            userTurn && snapshot !== null && recovering,
+            userTurn ? lastPromptAt : Infinity,
           );
           const waiting = weaveWaitingContext(
             waitingContextInput({
               ...work,
               questions: routine,
+              restoredQuestions: restored,
               asks: (work.asks ?? []).filter((ask) => !currentMessageIds.has(ask.askedInMessageId)),
               userTurn,
               sinceMs,
@@ -3624,11 +3629,16 @@ export const layer: Layer.Layer<
         message.role === "user" &&
         message.createdBy === "user" &&
         (message.origin?.kind ?? "user") === "user";
+      const scheduledInput = inputMessages.some(
+        (message) =>
+          message.scheduledTaskId !== undefined || message.origin?.kind === "scheduled-task",
+      );
+      const ordinaryUserPrompt = !scheduledInput && inputMessages.some(fromUser);
       const waitingContext =
         available.questions || available.lists
           ? yield* readWaitingContext(
               projection.thread.id,
-              inputMessages.some(fromUser),
+              ordinaryUserPrompt,
               projection.previousUserMessageAt,
               available,
               new Set(inputMessages.map((message) => message.id)),
@@ -3698,10 +3708,6 @@ export const layer: Layer.Layer<
       // The brief and the goal checkpoint both ride a turn whose agent lost its earlier context.
       const resetContext = briefContext !== "" || goalContext.checkpoint !== "";
       // A scheduled run has its own prompt, and the opt-in brief refresh is one.
-      const scheduledInput = inputMessages.some(
-        (message) =>
-          message.scheduledTaskId !== undefined || message.origin?.kind === "scheduled-task",
-      );
       const upkeepPercent = yield* serverSettings.getSettings.pipe(
         Effect.map((settings) => settings.briefRefreshThresholdPercent),
         Effect.orElseSucceed(() => DEFAULT_BRIEF_REFRESH_THRESHOLD_PERCENT),
@@ -3849,23 +3855,39 @@ export const layer: Layer.Layer<
               .map(({ id }) => id)
           : [],
       );
+      const questionPromptAt = new Map<OrchestrationV2ProviderThread["id"], number>();
+      const acceptedQuestionRuns = new Set<OrchestrationV2ProviderThread["id"]>();
       const acceptedPromptAt = new Map<OrchestrationV2ProviderThread["id"], number>();
       // Scheduled runs never carry goals, so only other prompts can have delivered a checkpoint.
       const goalPromptAt = new Map<OrchestrationV2ProviderThread["id"], number>();
       if (readsHistory) {
-        // The turn-start projection omits prior ordinary inputs. Only leads need their schedule IDs.
+        // The turn-start projection omits prior inputs; read just the IDs that disqualify them.
+        const tracksQuestionPrompts =
+          ordinaryUserPrompt && available.questions && waitingContext !== undefined;
         const scheduledMessages =
-          goalContext.checkpoint === ""
-            ? null
-            : yield* projectionStore
+          goalContext.checkpoint !== "" || tracksQuestionPrompts
+            ? yield* projectionStore
                 .getScheduledMessageIds(projection.thread.id)
                 .pipe(
                   Effect.catch((cause) =>
-                    Effect.logWarning("Could not identify scheduled goal turns", { cause }).pipe(
+                    Effect.logWarning("Could not identify scheduled prompts", { cause }).pipe(
                       Effect.as(null),
                     ),
                   ),
-                );
+                )
+            : null;
+        const nonUserMessages =
+          tracksQuestionPrompts && scheduledMessages !== null
+            ? yield* projectionStore
+                .getNonUserPromptMessageIds(projection.thread.id)
+                .pipe(
+                  Effect.catch((cause) =>
+                    Effect.logWarning("Could not identify earlier user prompts", { cause }).pipe(
+                      Effect.as(undefined),
+                    ),
+                  ),
+                )
+            : undefined;
         const attempts = new Map(projection.attempts.map((entry) => [entry.id, entry]));
         const runs = new Map(projection.runs.map((entry) => [entry.id, entry]));
         for (const turn of projection.providerTurns) {
@@ -3874,7 +3896,6 @@ export const layer: Layer.Layer<
           const previous = attempt && runs.get(attempt.runId);
           if (
             !previous ||
-            previous.id === run.id ||
             previous.status === "rolled_back" ||
             previous.rootNodeId !== turn.nodeId ||
             previous.manualContinuationOfRunId !== undefined ||
@@ -3884,15 +3905,21 @@ export const layer: Layer.Layer<
             continue;
           // A later ordinary prompt has already carried the brief past earlier compactions.
           const startedAt = DateTime.toEpochMillis(turn.startedAt);
+          const messageIds = previous.inputMessageIds ?? [previous.userMessageId];
+          const hasSchedule = messageIds.some((id) => scheduledMessages?.has(id));
+          if (
+            nonUserMessages !== undefined &&
+            !hasSchedule &&
+            messageIds.some((id) => !nonUserMessages.has(id))
+          ) {
+            const prior = questionPromptAt.get(turn.providerThreadId) ?? -Infinity;
+            questionPromptAt.set(turn.providerThreadId, Math.max(prior, startedAt));
+            if (previous.id === run.id) acceptedQuestionRuns.add(turn.providerThreadId);
+          }
+          if (previous.id === run.id) continue;
           const prior = acceptedPromptAt.get(turn.providerThreadId) ?? -Infinity;
           acceptedPromptAt.set(turn.providerThreadId, Math.max(prior, startedAt));
-          if (
-            scheduledMessages === null ||
-            (previous.inputMessageIds ?? [previous.userMessageId]).some((id) =>
-              scheduledMessages.has(id),
-            )
-          )
-            continue;
+          if (goalContext.checkpoint === "" || scheduledMessages === null || hasSchedule) continue;
           const goalPrior = goalPromptAt.get(turn.providerThreadId) ?? -Infinity;
           goalPromptAt.set(turn.providerThreadId, Math.max(goalPrior, startedAt));
         }
@@ -3987,8 +4014,14 @@ export const layer: Layer.Layer<
           input.retryingHandoff === true;
         const lastPromptAt = acceptedPromptAt.get(input.target.id) ?? -Infinity;
         const contextReset = resetSince(lastPromptAt);
+        const lastQuestionPromptAt = questionPromptAt.get(input.target.id) ?? -Infinity;
+        const questionContextReset = acceptedQuestionRuns.has(input.target.id)
+          ? compactedAt.some((time) => time > lastQuestionPromptAt)
+          : resetSince(lastQuestionPromptAt);
         const questions =
-          deferred || input.resume ? "" : (waitingContext?.(contextReset, lastPromptAt) ?? "");
+          deferred || input.resume
+            ? ""
+            : (waitingContext?.(questionContextReset, lastQuestionPromptAt) ?? "");
         const historicalBrief = deferred || input.resume || !contextReset ? "" : briefContext;
         // An earlier native conversation's compactions say nothing about this one.
         const targetConversationStart = conversationStartedAt(projection, input.target) ?? Infinity;

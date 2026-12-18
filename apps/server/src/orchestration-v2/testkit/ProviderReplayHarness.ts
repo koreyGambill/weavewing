@@ -309,6 +309,7 @@ export function layerWithRegistry<Error>(
     readonly decisionsLayer?: Layer.Layer<Decisions.Decisions, StoreLayerError>;
     /** Replaces the empty workspace, such as with a seeded brief. */
     readonly workspaceLayer?: Layer.Layer<ThreadWorkspace>;
+    readonly configureMcp?: boolean;
   } = {},
 ): Layer.Layer<
   | Orchestrator.OrchestratorV2
@@ -428,7 +429,7 @@ export function layerWithRegistry<Error>(
     Layer.provide(Layer.merge(layerEventSinkProvided, layerStores)),
   );
   const layerProviderSessionManagerProvided = ProviderSessionManager.layerWithOptions({
-    configureMcp: false,
+    configureMcp: options.configureMcp ?? false,
   }).pipe(
     Layer.provide(
       Layer.mergeAll(
@@ -438,6 +439,7 @@ export function layerWithRegistry<Error>(
         IdAllocator.layer,
         McpProviderSessions.layer,
         McpSessionRegistryTestkit.layer,
+        ...(options.configureMcp === true ? [layerServerSettings] : []),
         layerProviderEventIngestorProvided,
         layerStores,
         ProviderInstallationGate.layer,
