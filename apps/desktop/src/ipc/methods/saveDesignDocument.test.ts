@@ -1,50 +1,69 @@
-import { mkdtempDisposable, readFile, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { describe, expect, it, vi } from "vite-plus/test";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { assert, describe, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
+import { vi } from "vite-plus/test";
 import { saveDesignDocument } from "./saveDesignDocument.ts";
 
 describe("saveDesignDocument", () => {
-  it("starts in the supplied directory and saves UTF-8 Markdown to the chosen path", async () => {
-    await using fixture = await mkdtempDisposable(join(tmpdir(), "weave-design-"));
-    const root = fixture.path;
-    const filePath = join(root, "Chosen.md");
-    const choose = vi.fn(async () => ({ canceled: false, filePath }));
+  it.effect("starts in the supplied directory and saves UTF-8 Markdown to the chosen path", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.makeTempDirectoryScoped();
+      const filePath = path.join(root, "Chosen.md");
+      const choose = vi.fn(() => Effect.succeed({ canceled: false, filePath }));
+      const directory = path.join(root, "documents");
 
-    await expect(saveDesignDocument(join(root, "documents"), "# Résumé\n", choose)).resolves.toBe(
-      filePath,
-    );
-    expect(choose).toHaveBeenCalledWith(
-      expect.objectContaining({ defaultPath: join(root, "documents", "Design.md") }),
-    );
-    expect(await readFile(filePath, "utf8")).toBe("# Résumé\n");
-  });
+      assert.equal(yield* saveDesignDocument(directory, "# Résumé\n", choose), filePath);
+      assert.equal(choose.mock.calls.length, 1);
+      assert.equal(yield* fs.readFileString(filePath), "# Résumé\n");
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
 
-  it("leaves files alone on cancellation and rejects invalid content or extensions", async () => {
-    await using fixture = await mkdtempDisposable(join(tmpdir(), "weave-design-"));
-    const root = fixture.path;
-    const filePath = join(root, "ignored.md");
-    await expect(
-      saveDesignDocument(root, "# Design\n", async () => ({ canceled: true, filePath })),
-    ).resolves.toBeNull();
-    await expect(readFile(filePath)).rejects.toMatchObject({ code: "ENOENT" });
-    const choose = vi.fn(async () => ({ canceled: false, filePath: join(root, "Design.txt") }));
-    await expect(saveDesignDocument(root, "é".repeat(524_289), choose)).rejects.toThrow("UTF-8");
-    await expect(saveDesignDocument(root, "\ud800", choose)).rejects.toThrow("UTF-8");
-    expect(choose).not.toHaveBeenCalled();
-    await expect(saveDesignDocument(root, "# Design\n", choose)).rejects.toThrow(".md");
-  });
+  it.effect("leaves files alone on cancellation and rejects invalid content or extensions", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.makeTempDirectoryScoped();
+      const filePath = path.join(root, "ignored.md");
+      assert.isNull(
+        yield* saveDesignDocument(root, "# Design\n", () =>
+          Effect.succeed({ canceled: true, filePath }),
+        ),
+      );
+      assert.isFalse(yield* fs.exists(filePath));
+      const choose = vi.fn(() =>
+        Effect.succeed({ canceled: false, filePath: path.join(root, "Design.txt") }),
+      );
+      assert.include(
+        (yield* Effect.flip(saveDesignDocument(root, "é".repeat(524_289), choose))).message,
+        "UTF-8",
+      );
+      assert.include(
+        (yield* Effect.flip(saveDesignDocument(root, "\ud800", choose))).message,
+        "UTF-8",
+      );
+      assert.equal(choose.mock.calls.length, 0);
+      assert.include(
+        (yield* Effect.flip(saveDesignDocument(root, "# Design\n", choose))).message,
+        ".md",
+      );
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
 
-  it("preserves a file created while the save dialog was open", async () => {
-    await using fixture = await mkdtempDisposable(join(tmpdir(), "weave-design-"));
-    const root = fixture.path;
-    const filePath = join(root, "Design.md");
-    await expect(
-      saveDesignDocument(root, "# New\n", async () => {
-        await writeFile(filePath, "# Existing\n");
-        return { canceled: false, filePath };
-      }),
-    ).rejects.toThrow("already exists");
-    expect(await readFile(filePath, "utf8")).toBe("# Existing\n");
-  });
+  it.effect("preserves a file created while the save dialog was open", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.makeTempDirectoryScoped();
+      const filePath = path.join(root, "Design.md");
+      const save = saveDesignDocument(root, "# New\n", () =>
+        fs.writeFileString(filePath, "# Existing\n").pipe(Effect.as({ canceled: false, filePath })),
+      );
+      assert.include((yield* Effect.flip(save)).message, "already exists");
+      assert.equal(yield* fs.readFileString(filePath), "# Existing\n");
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
 });

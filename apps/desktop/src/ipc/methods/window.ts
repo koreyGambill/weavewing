@@ -49,6 +49,7 @@ import * as IpcChannels from "../channels.ts";
 import * as DesktopIpc from "../DesktopIpc.ts";
 import {
   MAX_DESIGN_DOCUMENT_BYTES,
+  SaveDesignDocumentError,
   saveDesignDocument as saveNewMarkdown,
 } from "./saveDesignDocument.ts";
 import {
@@ -276,7 +277,7 @@ export const toLocalBackendPath = DesktopIpc.makeIpcMethod({
 const DesignDocumentSettings = fromLenientJson(
   Schema.Struct({ designDocumentsDirectory: Schema.optionalKey(Schema.String) }),
 );
-const decodeDesignDocumentSettings = Schema.decodeUnknownOption(DesignDocumentSettings);
+const decodeDesignDocumentSettings = Schema.decodeUnknownEffect(DesignDocumentSettings);
 
 export const saveDesignDocument = DesktopIpc.makeIpcMethod({
   channel: IpcChannels.SAVE_DESIGN_DOCUMENT_CHANNEL,
@@ -286,9 +287,9 @@ export const saveDesignDocument = DesktopIpc.makeIpcMethod({
     const environment = yield* DesktopEnvironment.DesktopEnvironment;
     const appSettings = yield* DesktopAppSettings.DesktopAppSettings;
     if (environment.platform !== "darwin" || !(yield* appSettings.get).localEnvironmentEnabled) {
-      return yield* Effect.fail(
-        new Error("Saving design documents requires a local Mac environment."),
-      );
+      return yield* new SaveDesignDocumentError({
+        message: "Saving design documents requires a local Mac environment.",
+      });
     }
 
     const pool = yield* DesktopBackendPool.DesktopBackendPool;
@@ -300,9 +301,16 @@ export const saveDesignDocument = DesktopIpc.makeIpcMethod({
       config.value.runningDistro !== undefined ||
       config.value.bootstrap.weaveHome !== environment.baseDir
     ) {
-      return yield* Effect.fail(new Error("The local Mac environment is unavailable."));
+      return yield* new SaveDesignDocumentError({
+        message: "The local Mac environment is unavailable.",
+      });
     }
 
+    const electronWindow = yield* ElectronWindow.ElectronWindow;
+    const owner = yield* electronWindow.currentMainOrFirst;
+    if (Option.isNone(owner)) {
+      return yield* new SaveDesignDocumentError({ message: "The app window is unavailable." });
+    }
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const expandHome = (value: string) =>
@@ -312,27 +320,81 @@ export const saveDesignDocument = DesktopIpc.makeIpcMethod({
           ? path.join(environment.homeDirectory, value.slice(2))
           : value;
     const home = path.resolve(config.value.cwd, expandHome(environment.baseDir));
-    const raw = yield* fs
-      .readFileString(path.join(home, path.basename(environment.stateDir), "settings.json"))
-      .pipe(Effect.option);
-    const settings = Option.flatMap(raw, decodeDesignDocumentSettings);
-    const configured = Option.getOrUndefined(settings)?.designDocumentsDirectory?.trim() ?? "";
-    const expanded = expandHome(configured);
-    const directory = path.isAbsolute(expanded) ? expanded : path.join(home, "documents");
-
-    const electronWindow = yield* ElectronWindow.ElectronWindow;
-    const owner = yield* electronWindow.currentMainOrFirst;
-    if (Option.isNone(owner)) {
-      return yield* Effect.fail(new Error("The app window is unavailable."));
+    const settingsPath = path.resolve(config.value.cwd, expandHome(environment.serverSettingsPath));
+    const raw = yield* fs.readFileString(settingsPath).pipe(
+      Effect.catchIf(
+        (cause) => cause.reason._tag === "NotFound",
+        (cause) =>
+          fs.lstat(settingsPath).pipe(
+            Effect.as(true),
+            Effect.catchIf(
+              (error) => error.reason._tag === "NotFound",
+              () => Effect.succeed(false),
+            ),
+            Effect.flatMap((exists) => (exists ? Effect.fail(cause) : Effect.succeed(null))),
+          ),
+      ),
+      Effect.mapError(
+        (cause) =>
+          new SaveDesignDocumentError({
+            message: "Could not read the local design document settings.",
+            cause,
+          }),
+      ),
+    );
+    const settings =
+      raw === null
+        ? {}
+        : yield* decodeDesignDocumentSettings(raw).pipe(
+            Effect.mapError(
+              (cause) =>
+                new SaveDesignDocumentError({
+                  message: "Could not parse the local design document settings.",
+                  cause,
+                }),
+            ),
+          );
+    const configured = settings.designDocumentsDirectory?.trim() ?? "";
+    const directory = configured === "" ? path.join(home, "documents") : expandHome(configured);
+    if (!path.isAbsolute(directory)) {
+      return yield* new SaveDesignDocumentError({
+        message: "The design documents directory must be an absolute path or start with ~/.",
+      });
     }
-    return yield* Effect.tryPromise({
-      try: () =>
-        saveNewMarkdown(directory, body, (options) =>
-          Electron.dialog.showSaveDialog(owner.value, options),
+    if (configured === "") {
+      yield* fs.makeDirectory(directory, { mode: 0o700 }).pipe(
+        Effect.catchIf(
+          (cause) => cause.reason._tag === "AlreadyExists",
+          () => Effect.void,
         ),
-      catch: (cause) =>
-        cause instanceof Error ? cause : new Error("Could not save the design document."),
-    });
+        Effect.mapError(
+          (cause) =>
+            new SaveDesignDocumentError({
+              message: "Could not initialize the default design documents directory.",
+              cause,
+            }),
+        ),
+      );
+    }
+    const info = yield* fs.stat(directory).pipe(
+      Effect.mapError(
+        (cause) =>
+          new SaveDesignDocumentError({
+            message: "The design documents directory is unavailable.",
+            cause,
+          }),
+      ),
+    );
+    if (info.type !== "Directory") {
+      return yield* new SaveDesignDocumentError({
+        message: "The design documents path must be a directory.",
+      });
+    }
+
+    const dialog = yield* ElectronDialog.ElectronDialog;
+    return yield* saveNewMarkdown(directory, body, (options) =>
+      dialog.showSaveDialog(owner.value, options),
+    );
   }),
 });
 
