@@ -1,12 +1,14 @@
 import {
   EnvironmentId,
   GroupId,
+  GroupTrackerLinkId,
   ProjectId,
   type Group,
   type GroupHistoryPage,
 } from "@weave/contracts";
 import { describe, expect, it } from "vite-plus/test";
-import { describeHistoryChange, findGoalCompletion } from "./goalHistory.logic";
+import { findGoalCompletion } from "./goalCompletion.logic";
+import { describeHistoryChange } from "./goalHistory.logic";
 
 const at = "2026-01-01T00:00:00.000Z";
 const goal: Group = {
@@ -52,7 +54,21 @@ describe("describeHistoryChange", () => {
 
 describe("findGoalCompletion", () => {
   const later = "2026-01-02T00:00:00.000Z";
-  const done: Group = { ...goal, status: "done", statusChangedAt: at, notes: "Original note" };
+  const ticket = {
+    id: GroupTrackerLinkId.make("00000000-0000-4000-8000-000000000003"),
+    tracker: "example",
+    target: "ticket" as const,
+    key: "EX-42",
+    createdAt: at,
+    updatedAt: at,
+  };
+  const done: Group = {
+    ...goal,
+    status: "done",
+    statusChangedAt: at,
+    notes: "Original note",
+    trackerLinks: [ticket],
+  };
   const change = (
     sequence: number,
     before: Group | null,
@@ -65,13 +81,18 @@ describe("findGoalCompletion", () => {
   });
 
   it("recovers the latest real completion for the goal after it reopens", () => {
-    const revised = { ...done, notes: "Revised note", updatedAt: later };
+    const revised = { ...done, notes: "Revised note", trackerLinks: [], updatedAt: later };
     const reopened = { ...revised, status: "active" as const, statusChangedAt: later };
     const sibling = { ...goal, id: goal.parentId! };
+    const foreign = {
+      ...done,
+      homeProject: { ...goal.homeProject, environmentId: EnvironmentId.make("other-env") },
+    };
     const completion = change(2, goal, done);
     expect(
       findGoalCompletion(
         [
+          change(6, { ...foreign, status: "active" }, foreign),
           change(5, sibling, { ...sibling, status: "done" }),
           change(4, revised, reopened),
           change(3, done, revised),
@@ -80,7 +101,18 @@ describe("findGoalCompletion", () => {
         ],
         reopened,
       ),
-    ).toEqual({ actor: completion.actor, occurredAt: at, notes: "Original note" });
+    ).toEqual({
+      goal: {
+        environmentId: goal.homeProject.environmentId,
+        groupId: goal.id,
+        initiativeId: goal.parentId,
+      },
+      sequence: completion.sequence,
+      actor: completion.actor,
+      occurredAt: at,
+      notes: "Original note",
+      tickets: [ticket],
+    });
   });
 
   it("does not substitute an earlier completion or an initial done snapshot", () => {

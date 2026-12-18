@@ -9,7 +9,7 @@ import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { ThreadLink } from "./GoalAssignments";
-import { findGoalCompletion } from "./goalHistory.logic";
+import { findGoalCompletion } from "./goalCompletion.logic";
 import { groupHistory } from "./state";
 
 type Props = {
@@ -101,6 +101,8 @@ function CompletionHistory({ environmentId, initiativeId, goal, threads }: Props
 function RecordedCompletion({
   actor,
   occurredAt,
+  sequence,
+  tickets,
   notes,
   threads,
 }: NonNullable<ReturnType<typeof findGoalCompletion>> & Pick<Props, "threads">) {
@@ -123,31 +125,9 @@ function RecordedCompletion({
       : undefined;
   return (
     <>
-      <p className="flex flex-wrap items-baseline gap-x-1">
-        <span>Marked done by</span>
-        {actor.kind === "thread" ? (
-          <ThreadLink thread={actor} title={title ?? "Agent thread"} />
-        ) : (
-          <span>{actor.kind === "system" ? "the system" : "a user"}</span>
-        )}
-        <span aria-hidden>·</span>
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <time dateTime={occurredAt}>
-                {date.toLocaleString(
-                  undefined,
-                  utc ? { timeZone: "UTC", timeZoneName: "short" } : undefined,
-                )}
-              </time>
-            }
-          />
-          <TooltipPopup>{date.toISOString()}</TooltipPopup>
-        </Tooltip>
-      </p>
       {notes.trim() ? (
         <>
-          <p>Only the lead note at completion is available in goal history.</p>
+          <p className="font-medium">Reported outcome</p>
           <p className="wrap-anywhere whitespace-pre-wrap text-foreground">{notes}</p>
           <Button size="xs" variant="outline" onClick={() => copyToClipboard(notes)}>
             {isCopied ? "Copied" : "Copy report"}
@@ -156,6 +136,65 @@ function RecordedCompletion({
       ) : (
         <p>No lead note was recorded at completion.</p>
       )}
+      {actor.kind === "thread" &&
+        (title === undefined ? (
+          <p>Source thread unavailable.</p>
+        ) : (
+          <p className="flex flex-wrap items-baseline gap-x-1">
+            <span>Source thread</span>
+            <ThreadLink thread={actor} title={title} />
+          </p>
+        ))}
+      <details className="space-y-1">
+        <summary className="cursor-pointer">Recorded facts</summary>
+        <p className="flex flex-wrap items-baseline gap-x-1">
+          <span>
+            {actor.kind === "thread"
+              ? "Marked Done by the source thread"
+              : actor.kind === "system"
+                ? "Marked Done by the system"
+                : "Marked Done by a user"}
+          </span>
+          <span aria-hidden>·</span>
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <time dateTime={occurredAt}>
+                  {date.toLocaleString(
+                    undefined,
+                    utc ? { timeZone: "UTC", timeZoneName: "short" } : undefined,
+                  )}
+                </time>
+              }
+            />
+            <TooltipPopup>{date.toISOString()}</TooltipPopup>
+          </Tooltip>
+        </p>
+        <p>History event {sequence}</p>
+        {tickets.length > 0 && (
+          <>
+            <p>Ticket references at completion</p>
+            <ul className="flex flex-wrap gap-x-3">
+              {tickets.map((ticket) => (
+                <li key={ticket.id} className="wrap-anywhere">
+                  {ticket.url && /^https?:\/\//i.test(ticket.url) ? (
+                    <a
+                      className="underline"
+                      href={ticket.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                    >
+                      {ticket.key}
+                    </a>
+                  ) : (
+                    ticket.key
+                  )}
+                </li>
+              ))}
+            </ul>
+          </>
+        )}
+      </details>
     </>
   );
 }

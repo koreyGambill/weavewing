@@ -1,0 +1,46 @@
+import type { Group, GroupHistoryPage } from "@weave/contracts";
+
+type Entry = GroupHistoryPage["entries"][number];
+
+type GoalCompletionResult = {
+  goal: {
+    environmentId: Group["homeProject"]["environmentId"];
+    initiativeId: Group["parentId"];
+    groupId: Group["id"];
+  };
+  sequence: Entry["sequence"];
+  occurredAt: Entry["occurredAt"];
+  actor: Entry["actor"];
+  notes: Group["notes"];
+  tickets: Group["trackerLinks"];
+};
+
+export function findGoalCompletion(
+  entries: readonly Entry[],
+  goal: Pick<Group, "id" | "parentId" | "homeProject" | "status" | "statusChangedAt">,
+): GoalCompletionResult | null {
+  for (const { sequence, actor, occurredAt, changes } of entries) {
+    for (const change of changes) {
+      if (change.entity !== "group") continue;
+      const { before, after } = change;
+      if (after?.id !== goal.id || after.kind !== "goal" || after.status !== "done") continue;
+      if (before?.id !== goal.id || before.status === "done") continue;
+      if (after.parentId !== goal.parentId) continue;
+      if (after.homeProject.environmentId !== goal.homeProject.environmentId) continue;
+      if (goal.status === "done" && after.statusChangedAt !== goal.statusChangedAt) continue;
+      return {
+        goal: {
+          environmentId: after.homeProject.environmentId,
+          initiativeId: after.parentId,
+          groupId: after.id,
+        },
+        sequence,
+        actor,
+        occurredAt,
+        notes: after.notes,
+        tickets: after.trackerLinks.filter((link) => link.target === "ticket"),
+      };
+    }
+  }
+  return null;
+}
