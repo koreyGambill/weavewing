@@ -1,3 +1,4 @@
+import * as NodeSqlite from "node:sqlite";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
@@ -1414,6 +1415,14 @@ rl.on("line", (line) => {
     const hasImage = blocks.some((b) => b.type === "image");
     if (activePromptId === null) {
       activePromptId = msg.id;
+      if (expectSecondSteer) send({
+        jsonrpc: "2.0",
+        method: "session/update",
+        params: {
+          sessionId: "agy-steer-session-1",
+          update: { sessionUpdate: "usage_update", used: 61_234, size: 200_000 },
+        },
+      });
       send({
         jsonrpc: "2.0",
         method: "session/update",
@@ -1556,6 +1565,8 @@ describe("AntigravityAdapterV2 active steering", () => {
     const path = yield* Path.Path;
     const crypto = yield* SecureRandom.SecureRandom;
     const dir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-agy-steer-" });
+    const conversations = path.join(dir, "conversations");
+    yield* fileSystem.makeDirectory(conversations);
     const mockScript = path.join(dir, "mock-agy-steer.mjs");
     yield* fileSystem.writeFileString(mockScript, STEER_MOCK_AGENT_SOURCE);
     const instanceId = ProviderInstanceId.make("antigravity-steer-test");
@@ -1575,6 +1586,7 @@ describe("AntigravityAdapterV2 active steering", () => {
         }).pipe(Effect.provideService(SecureRandom.SecureRandom, crypto)),
       withProcess: (_stop, task) => task,
       defaultModel: Effect.undefined,
+      appDataDirectories: [dir],
     });
     const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
       runtimeMode: "full-access",
@@ -1596,6 +1608,7 @@ describe("AntigravityAdapterV2 active steering", () => {
     });
     return {
       dir,
+      conversations,
       fileSystem,
       path,
       instanceId,
@@ -1734,6 +1747,18 @@ describe("AntigravityAdapterV2 active steering", () => {
         const providerTurnId = yield* Deferred.await(turnStarted);
         yield* Deferred.await(toolStarted);
 
+        {
+          using database = new NodeSqlite.DatabaseSync(
+            harness.path.join(harness.conversations, "agy-steer-session-1.db"),
+          );
+          database.exec(
+            "CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_type INTEGER, step_payload BLOB, metadata BLOB)",
+          );
+          const insert = database.prepare("INSERT INTO steps (step_type, metadata) VALUES (15, ?)");
+          insert.run(Buffer.from("4a0610904e288827", "hex"));
+          insert.run(Buffer.from("4a0710904e28d08603", "hex"));
+        }
+
         yield* harness.session.steerTurn({
           threadId: harness.threadId,
           runId: RunId.make("run-agy-steer"),
@@ -1770,6 +1795,14 @@ describe("AntigravityAdapterV2 active steering", () => {
         assert.include(finalAssistantText, "pivot to B");
         assert.include(finalAssistantText, "[image]");
         assert.include(finalAssistantText, "also check C");
+        assert.include(lastProviderTurn?.tokenUsage, {
+          usedTokens: 61_234,
+          maxTokens: 200_000,
+          inputTokens: 60_000,
+          cachedInputTokens: 50_000,
+          firstInputTokens: 15_000,
+          firstCachedInputTokens: 5_000,
+        });
         // Gemini usage sums across all 3 segments: input (10+6+20)+(2+1+4)=43, output (5+4+10)+(1+1+3)=24.
         assert.deepEqual(lastProviderTurn?.turnTokenUsage, {
           usageScope: "main_agent",

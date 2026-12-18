@@ -356,15 +356,14 @@ export interface AcpAdapterV2Flavor {
   readonly promptFailure?: (cause: unknown) => OrchestrationV2ProviderFailure;
   /**
    * Runs before `session/prompt`. The returned check sees a prompt the agent ended
-   * without an error or cancel, and reports a failure its stop reason hid. A reported
-   * failure restarts the runtime before the next turn.
+   * without an error or cancel, and can recover request usage or a failure its stop
+   * reason hid. A reported failure restarts the runtime before the next turn.
    */
-  readonly watchPromptOutcome?: (
-    sessionId: string,
-  ) => Effect.Effect<
-    (
-      result: EffectAcpSchema.PromptResponse,
-    ) => Effect.Effect<OrchestrationV2ProviderFailure | undefined>
+  readonly watchPromptOutcome?: (sessionId: string) => Effect.Effect<
+    (result: EffectAcpSchema.PromptResponse) => Effect.Effect<{
+      readonly failure?: OrchestrationV2ProviderFailure | undefined;
+      readonly tokenUsage?: OrchestrationV2ProviderTurn["tokenUsage"] | undefined;
+    }>
   >;
   readonly requiresSignIn?: (cause: unknown) => boolean;
   /**
@@ -1546,6 +1545,7 @@ interface ActiveAcpTurn {
       }
     | undefined;
   contextUsage: ThreadTokenUsageSnapshot | null;
+  contextUsageReported: boolean;
   nativeMetadata: OrchestrationV2ProviderThreadNativeMetadata | null;
   readonly tools: Map<string, AcpToolCallState & { readonly backgroundCommandTaskId?: string }>;
   readonly toolUpdatesSkipped: Map<string, number>;
@@ -1598,6 +1598,7 @@ interface ActiveAcpTurn {
   /** Completed when an update after dispatch matches `cancelAfterPromptStarts.isStart`. */
   readonly promptStarted: Deferred.Deferred<void, never>;
   promptUsage: EffectAcpSchema.Usage | undefined;
+  tokenUsage: OrchestrationV2ProviderTurn["tokenUsage"];
   backgroundFinalizeGeneration: number;
   /** The agent's own id for this turn's prompt, from `forkFromTurn.nativeTurnId`. */
   nativePromptId: string | undefined;
@@ -5467,6 +5468,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               );
               if (context?.nativeThreadId === notification.sessionId) {
                 context.contextUsage = stateEvent.usage;
+                context.contextUsageReported = true;
               }
             } else {
               const metadata = yield* Ref.modify(nativeMetadataBySessionId, (current) => {
@@ -8104,6 +8106,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           status,
           startedAt: context.startedAt,
           completedAt,
+          ...(context.tokenUsage === undefined ? {} : { tokenUsage: context.tokenUsage }),
           ...(status === "running" || status === "pending"
             ? {}
             : {
@@ -8842,6 +8845,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               assistant: { current: null, nextSegment: 0, closedNamedSegments: new Map() },
               reasoning: { current: null, nextSegment: 0, closedNamedSegments: new Map() },
               contextUsage: rememberedContextUsage ?? turnInput.providerThread.contextUsage ?? null,
+              contextUsageReported: false,
               nativeMetadata: initialNativeMetadata,
               tools: new Map(),
               toolUpdatesSkipped: new Map(),
@@ -8868,6 +8872,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               promptSentAt: null,
               promptStarted,
               promptUsage: undefined,
+              tokenUsage: undefined,
               backgroundFinalizeGeneration: 0,
               nativePromptId: undefined,
               lastProgressAt: 0,
@@ -9104,13 +9109,27 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     }
                     if (context.finalized || followsAgentWorkState) return;
                     // ACP v2 reports a failed prompt through its idle stop reason, not an RPC error.
-                    const hiddenFailure =
+                    const outcome =
                       checkPromptOutcome === undefined ||
                       context.interrupted ||
                       result.stopReason === "error" ||
                       result.stopReason === "cancelled"
                         ? undefined
                         : yield* checkPromptOutcome(result);
+                    const usage = outcome?.tokenUsage;
+                    const maxTokens = context.contextUsage?.maxTokens ?? usage?.maxTokens;
+                    context.tokenUsage =
+                      usage === undefined
+                        ? undefined
+                        : {
+                            ...usage,
+                            usedTokens:
+                              (context.contextUsageReported
+                                ? context.contextUsage?.usedTokens
+                                : undefined) ?? usage.usedTokens,
+                            ...(maxTokens === undefined ? {} : { maxTokens }),
+                          };
+                    const hiddenFailure = outcome?.failure;
                     if (hiddenFailure !== undefined) {
                       yield* Ref.set(runtimeRestartRequired, true);
                     }
