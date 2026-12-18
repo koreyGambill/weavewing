@@ -9,7 +9,13 @@ import type { LocalAreaKind } from "../waiting/waitingStrip.logic";
  * What the quick look above a thread's composer can show: a button above the composer, or a
  * control in the row below it.
  */
-export type QuickLookKind = LocalAreaKind | "collaboration" | "agents" | "automations" | "context";
+export type QuickLookKind =
+  | LocalAreaKind
+  | "collaboration"
+  | "agents"
+  | "automations"
+  | "context"
+  | "work";
 
 interface OpenArea {
   readonly kind: QuickLookKind;

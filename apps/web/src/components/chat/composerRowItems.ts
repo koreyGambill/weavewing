@@ -108,6 +108,7 @@ export function openComposerRowControl(
 export const COMPOSER_ROW_PRIORITY = {
   wake: 10,
   pullRequest: 20,
+  work: 45,
   branch: 40,
   automation: 50,
   goals: 55,
