@@ -6,7 +6,15 @@ import {
   type TrackedAnswerWaitingRow,
   type TrackedAsk,
 } from "@weave/contracts";
-import { act, Fragment, useState, type ComponentProps, type ReactNode } from "react";
+import {
+  act,
+  Fragment,
+  useImperativeHandle,
+  useState,
+  type ComponentProps,
+  type ReactNode,
+  type Ref,
+} from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
@@ -50,6 +58,8 @@ vi.mock("react-native", () => ({
 vi.mock("@legendapp/list/react-native", () => ({
   LegendList: <Item,>({
     data,
+    initialScrollIndex,
+    ref,
     estimatedItemSize,
     drawDistance,
     renderItem,
@@ -59,6 +69,8 @@ vi.mock("@legendapp/list/react-native", () => ({
     ListFooterComponent,
   }: {
     data: ReadonlyArray<Item>;
+    initialScrollIndex?: number | { index: number; viewOffset?: number };
+    ref?: Ref<{ anchorVisibleContent: (options: { key: string }) => { offset: number } }>;
     estimatedItemSize: number;
     drawDistance: number;
     renderItem: (info: { item: Item }) => ReactNode;
@@ -67,7 +79,20 @@ vi.mock("@legendapp/list/react-native", () => ({
     ListEmptyComponent: ReactNode;
     ListFooterComponent: ReactNode;
   }) => {
-    const [start, setStart] = useState(0);
+    const [start, setStart] = useState(() =>
+      typeof initialScrollIndex === "object"
+        ? Math.max(
+            0,
+            initialScrollIndex.index -
+              Math.floor((initialScrollIndex.viewOffset ?? 0) / estimatedItemSize),
+          )
+        : (initialScrollIndex ?? 0),
+    );
+    useImperativeHandle(ref, () => ({
+      anchorVisibleContent: ({ key }) => ({
+        offset: (start - data.findIndex((item) => keyExtractor(item) === key)) * estimatedItemSize,
+      }),
+    }));
     const windowSize = Math.ceil((600 + drawDistance) / estimatedItemSize);
     return (
       <>
@@ -78,8 +103,8 @@ vi.mock("@legendapp/list/react-native", () => ({
         ))}
         {ListFooterComponent}
         {data.length > windowSize ? (
-          <button type="button" onClick={() => setStart(data.length - windowSize)}>
-            Scroll to last question
+          <button type="button" onClick={() => setStart(30)}>
+            Scroll to question 31
           </button>
         ) : null}
       </>
@@ -204,19 +229,21 @@ async function renderOpenSheet(
 ) {
   const container = document.createElement("div");
   const root = createRoot(container);
-  await act(async () => {
-    root.render(
-      <ThreadWaitingStrip
-        threadRef={threadRef}
-        open={open}
-        workspaceRoot={null}
-        onOpenChange={onOpenChange}
-        {...(renderQuestionQueue === undefined ? {} : { renderQuestionQueue })}
-        {...(renderQuestion === undefined ? {} : { renderQuestion })}
-      />,
-    );
-  });
-  return { container, unmount: () => act(async () => root.unmount()) };
+  const rerender = () =>
+    act(async () => {
+      root.render(
+        <ThreadWaitingStrip
+          threadRef={threadRef}
+          open={open}
+          workspaceRoot={null}
+          onOpenChange={onOpenChange}
+          {...(renderQuestionQueue === undefined ? {} : { renderQuestionQueue })}
+          {...(renderQuestion === undefined ? {} : { renderQuestion })}
+        />,
+      );
+    });
+  await rerender();
+  return { container, rerender, unmount: () => act(async () => root.unmount()) };
 }
 
 const controls = (container: HTMLElement) =>
@@ -386,34 +413,51 @@ describe("the controls above the composer", () => {
     }
   });
 
-  it("mounts only a window of 2,000 questions and can open the last question", async () => {
-    harness.shell = {
-      waiting: Array.from({ length: 2_000 }, (_, index) => ({
+  it.each(["unchanged", "prepended", "removed"])(
+    "restores a bounded Questions window after Back with the source %s",
+    async (change) => {
+      const waiting = Array.from({ length: 2_000 }, (_, index) => ({
         kind: "question",
         ref: `Q${index + 1}`,
         key: `Q${index + 1}`,
         title: `Question ${index + 1}`,
         state: "open",
-      })),
-      waitingCounts: { question: 2_000 },
-    };
-    const { container, unmount } = await renderOpenSheet(
-      false,
-      () => {},
-      (key) => <span>Queue from {key}</span>,
-    );
-    try {
-      await act(async () => control(container, "Questions")?.click());
-      expect(sheet(container)?.querySelectorAll('button[aria-label^="Q"]').length).toBe(12);
-      await act(async () => findButton(container, "Scroll to last question")?.click());
-      const last = control(container, "Q2000:");
-      expect(last).toBeDefined();
-      await act(async () => last?.click());
-      expect(sheet(container)?.textContent).toContain("Queue from Q2000");
-    } finally {
-      await unmount();
-    }
-  });
+      }));
+      harness.shell = {
+        waiting,
+        waitingCounts: { question: 2_000 },
+      };
+      const { container, rerender, unmount } = await renderOpenSheet(
+        false,
+        () => {},
+        (key) => <span>Queue from {key}</span>,
+      );
+      try {
+        await act(async () => control(container, "Questions")?.click());
+        expect(sheet(container)?.querySelectorAll('button[aria-label^="Q"]').length).toBe(12);
+        await act(async () => findButton(container, "Scroll to question 31")?.click());
+        const selected = control(container, "Q36:");
+        expect(selected).toBeDefined();
+        await act(async () => selected?.click());
+        expect(sheet(container)?.textContent).toContain("Queue from Q36");
+        if (change === "prepended") {
+          harness.shell.waiting = [{ ...waiting[0], ref: "Q2001", key: "Q2001" }, ...waiting];
+        } else if (change === "removed") {
+          harness.shell.waiting = waiting.filter((row) => row.key !== "Q36");
+        }
+        await rerender();
+        await act(async () => findButton(container, "Back to Questions")?.click());
+        const visible = [...(sheet(container)?.querySelectorAll('button[aria-label^="Q"]') ?? [])];
+        expect(visible).toHaveLength(12);
+        expect(visible[0]?.getAttribute("aria-label")).toMatch(
+          change === "removed" ? /^Q37:/ : /^Q31:/,
+        );
+        if (change !== "removed") expect(control(container, "Q36:")).toBeDefined();
+      } finally {
+        await unmount();
+      }
+    },
+  );
 
   it("opens Answers with only replies to read, owed ones left to Collaboration", async () => {
     everyKind();
