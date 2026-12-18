@@ -1,3 +1,5 @@
+import { questionCorrectionChains, type QuestionCorrectionChain } from "./state/threadQuestions.ts";
+
 import {
   threadDesignGroup,
   threadQuestionAnswerable,
@@ -9,7 +11,12 @@ import {
 
 /** What a timeline row shows for its question ids, in order. */
 export type QuestionRowUnit =
-  | { readonly kind: "question"; readonly id: string; readonly question: ThreadQuestion }
+  | {
+      readonly kind: "question";
+      readonly id: string;
+      readonly question: ThreadQuestion;
+      readonly correction?: QuestionCorrectionChain;
+    }
   | {
       readonly kind: "design";
       readonly id: string;
@@ -28,10 +35,17 @@ export function questionRowUnits(
   questionIds: ReadonlyArray<string>,
   workspace: Pick<ThreadWorkspace, "designGroups" | "questions"> | null,
 ): ReadonlyArray<QuestionRowUnit> {
+  const corrections = questionCorrectionChains(workspace?.questions ?? []);
   const shownGroups = new Set<string>();
   return questionIds.flatMap((id): ReadonlyArray<QuestionRowUnit> => {
     const question = workspace?.questions.find((entry) => entry.id === id);
     if (workspace == null || question === undefined) return [{ kind: "missing", id }];
+    const correction = corrections.get(id);
+    if (correction !== undefined) {
+      return correction.prior[0]?.id === id
+        ? [{ kind: "question", id, question: correction.latest, correction }]
+        : [];
+    }
     const groupId = question.design?.groupId;
     const design = groupId === undefined ? undefined : threadDesignGroup(workspace, groupId);
     if (design === undefined || !design.questions.some((entry) => entry.id === id))
@@ -39,7 +53,12 @@ export function questionRowUnits(
     if (shownGroups.has(design.group.id)) return [];
     shownGroups.add(design.group.id);
     return [
-      { kind: "design", id: design.group.id, group: design.group, questions: design.questions },
+      {
+        kind: "design",
+        id: design.group.id,
+        group: design.group,
+        questions: design.questions.filter((entry) => !corrections.has(entry.id)),
+      },
     ];
   });
 }

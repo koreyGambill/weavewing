@@ -1,3 +1,5 @@
+import type { QuestionCorrectionChain } from "@weave/client-runtime/state/thread-questions";
+import { QuestionCorrectionHistory } from "./QuestionCorrectionHistory";
 import { useAtomValue } from "@effect/atom-react";
 import { scopedThreadKey } from "@weave/client-runtime/environment";
 import {
@@ -110,6 +112,8 @@ const withShortcut = (help: string, shortcut: string | null) =>
 
 interface ThreadQuestionCardProps {
   readonly question: ThreadQuestion;
+  readonly correction?: QuestionCorrectionChain | undefined;
+  readonly openCorrectionSourceInThread?: (reveal: () => void) => void;
   readonly threadRef: ScopedThreadRef;
   /** Extra header controls, such as the panel's Show in chat. */
   readonly actions?: ReactNode;
@@ -143,6 +147,8 @@ function sameCardProps(previous: ThreadQuestionCardProps, next: ThreadQuestionCa
     previous.threadRef.environmentId === next.threadRef.environmentId &&
     previous.threadRef.threadId === next.threadRef.threadId &&
     previous.actions === next.actions &&
+    previous.correction === next.correction &&
+    previous.openCorrectionSourceInThread === next.openCorrectionSourceInThread &&
     previous.inTimeline === next.inTimeline &&
     previous.onReveal === next.onReveal &&
     previous.onQueued === next.onQueued &&
@@ -160,6 +166,8 @@ function sameCardProps(previous: ThreadQuestionCardProps, next: ThreadQuestionCa
  */
 export const ThreadQuestionCard = memo(function ThreadQuestionCard({
   question,
+  correction,
+  openCorrectionSourceInThread,
   threadRef,
   actions,
   inTimeline = false,
@@ -411,19 +419,20 @@ export const ThreadQuestionCard = memo(function ThreadQuestionCard({
       <QuestionStatusBadge status={status} reserveWidth={reserveWidth} />
     );
 
+  const original = correction?.prior[0] ?? question;
   const idFacts = {
     kind: "question",
-    askedAt: question.createdAt,
+    askedAt: original.createdAt,
     state: questionStatusLabel(status),
   } as const;
   // An answered question keeps its whole card, so scrolling back reads as it did when asked.
   const answered = question.state === "answered";
-  if (closed && !answered && !expanded) {
+  if (closed && !answered && !expanded && correction === undefined) {
     return (
       <ThreadCardClosedLine
-        id={inTimeline ? threadQuestionElementId(question.id) : undefined}
-        label={`${question.id}: ${question.prompt}`}
-        refLabel={threadQuestionRefLabel(question)}
+        id={inTimeline ? threadQuestionElementId(original.id) : undefined}
+        label={`${original.id}: ${question.prompt}`}
+        refLabel={threadQuestionRefLabel(original)}
         idFacts={idFacts}
         title={question.prompt}
         outcome={outcome}
@@ -445,18 +454,20 @@ export const ThreadQuestionCard = memo(function ThreadQuestionCard({
     : { chosenOptionIds, notes, unsentNote: "" };
   return (
     <ThreadCard
-      id={inTimeline ? threadQuestionElementId(question.id) : undefined}
-      label={`${question.id}: ${question.prompt}`}
+      id={inTimeline ? threadQuestionElementId(original.id) : undefined}
+      label={`${original.id}: ${question.prompt}`}
       waiting={editable && question.state === "open"}
       heading={
         <ThreadCardHeading
-          refLabel={threadQuestionRefLabel(question)}
+          refLabel={threadQuestionRefLabel(original)}
           idFacts={idFacts}
           title={question.prompt}
           editable={editable}
         />
       }
-      onCollapse={closed && !answered ? () => setExpanded(false) : undefined}
+      onCollapse={
+        closed && !answered && correction === undefined ? () => setExpanded(false) : undefined
+      }
       ref={cardRef}
       // The title row holds only the ref, the title and the status, so the title keeps its width.
       controls={statusControl(true)}
@@ -728,6 +739,13 @@ export const ThreadQuestionCard = memo(function ThreadQuestionCard({
           ))}
         </ul>
       ) : null}
+      {correction === undefined ? null : (
+        <QuestionCorrectionHistory
+          correction={correction}
+          threadRef={threadRef}
+          openInThread={openCorrectionSourceInThread}
+        />
+      )}
       <QuestionSentNotes threadRef={threadRef} questionId={question.id} notes={sentNotes} />
     </ThreadCard>
   );

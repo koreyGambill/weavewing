@@ -1,4 +1,7 @@
-import { threadQuestionStatus } from "@weave/client-runtime/state/thread-questions";
+import {
+  questionCorrectionChains,
+  threadQuestionStatus,
+} from "@weave/client-runtime/state/thread-questions";
 import {
   threadQuestionAnswerable,
   threadQuestionRefLabel,
@@ -17,7 +20,7 @@ import {
   type QuestionThreadRef,
 } from "../../../state/thread-questions";
 import { useQuestionsInComposer } from "./questionComposer";
-import { OptionRow, StatusBadge } from "./ThreadQuestionCard";
+import { OptionRow, StatusBadge, ThreadQuestionCard } from "./ThreadQuestionCard";
 
 /**
  * The questions one `question_ask` or `design_ask` call created, where the agent asked them: one
@@ -28,6 +31,7 @@ import { OptionRow, StatusBadge } from "./ThreadQuestionCard";
 export function ThreadQuestionChatRows(props: {
   readonly threadRef: QuestionThreadRef;
   readonly questionIds: ReadonlyArray<string>;
+  readonly workspaceRoot?: string | null;
   readonly renderToolRow: () => ReactNode;
   readonly onOpenQuestion: ((questionId: string) => void) | undefined;
 }) {
@@ -38,16 +42,31 @@ export function ThreadQuestionChatRows(props: {
     (id) => workspace?.questions.find((question) => question.id === id) ?? [],
   );
   if (!cardsOn || questions.length === 0) return props.renderToolRow();
+  const corrections = questionCorrectionChains(workspace?.questions ?? []);
+  const visible = questions.filter((question) => {
+    const correction = corrections.get(question.id);
+    return correction === undefined || correction.prior[0]?.id === question.id;
+  });
+  if (visible.length === 0) return null;
   return (
     <View className="gap-1.5 py-1">
-      {questions.map((question) => (
-        <QuestionChatRow
-          key={question.id}
-          question={question}
-          inComposer={inComposer.get(question.id)}
-          onOpen={props.onOpenQuestion}
-        />
-      ))}
+      {visible.map((question) =>
+        corrections.has(question.id) ? (
+          <ThreadQuestionCard
+            key={question.id}
+            questionId={question.id}
+            threadRef={props.threadRef}
+            workspaceRoot={props.workspaceRoot ?? null}
+          />
+        ) : (
+          <QuestionChatRow
+            key={question.id}
+            question={question}
+            inComposer={inComposer.get(question.id)}
+            onOpen={props.onOpenQuestion}
+          />
+        ),
+      )}
     </View>
   );
 }

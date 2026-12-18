@@ -5,6 +5,7 @@ import {
   isThreadQuestionRecord,
   nextThreadQuestionImageNumber,
   sectionThreadQuestions,
+  questionCorrectionChains,
   sentAnswerChosenOptionIds,
   syncComposerQuestionAnswers,
   composerQuestionAnswer,
@@ -60,6 +61,25 @@ const draft = (chosenOptionIds: string[], notes = "", draftRevision = 1) => ({
 const sentIn = "message-1" as ThreadQuestion["sentInMessageId"];
 
 describe("thread questions", () => {
+  it("groups submitted corrections in order and leaves ordinary or broken replacements visible", () => {
+    const answer = { ...draft(["a"]), submittedAt: "2026-09-04T12:00:00.000Z" };
+    const original = question("Q1", "replaced", { answer, answeredBy: "user", replacedBy: "Q2" });
+    const prior = { ...original, id: "Q2", answeredBy: "agent" as const, replacedBy: "Q3" };
+    const latest = { ...prior, id: "Q3", state: "answered" as const, replacedBy: null };
+    const ordinary = question("Q4", "replaced", { answer: draft(["a"]), replacedBy: "Q3" });
+    const broken = { ...original, id: "Q5", replacedBy: "Q6" };
+    const cycle = { ...original, id: "Q7", replacedBy: "Q7" };
+    const chains = questionCorrectionChains([latest, ordinary, prior, broken, cycle, original]);
+    expect([...chains.keys()]).toEqual(["Q1", "Q2", "Q3"]);
+    expect(chains.get("Q3")).toEqual({ latest, prior: [original, prior] });
+    expect(
+      questionCorrectionChains([
+        original,
+        { ...latest, id: "Q2", state: "open", answer: null, answeredBy: null },
+      ]).get("Q1")?.latest.state,
+    ).toBe("open");
+  });
+
   it("sections waiting and deferred in asked order and closed newest first", () => {
     const sections = sectionThreadQuestions([
       question("Q1", "answered", { closedAt: "2026-09-04T12:01:00.000Z" }),
