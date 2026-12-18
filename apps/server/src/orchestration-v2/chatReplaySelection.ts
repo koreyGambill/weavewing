@@ -37,6 +37,10 @@ export interface ChatReplayInput {
   readonly context: string;
   /** Estimated tokens for header and chat together; zero turns replay off. */
   readonly budgetTokens: number;
+  readonly inlineLimit?: {
+    readonly messageChars: (messages: ReadonlyArray<OrchestrationV2HistoricalMessage>) => number;
+    readonly remainingChars: number;
+  };
   readonly priority: ChatReplayPriority;
 }
 
@@ -195,14 +199,20 @@ export function selectChatReplay(input: ChatReplayInput): ChatReplaySelection {
   const messagesOf = (indices: Iterable<number>) =>
     [...indices].toSorted((a, b) => a - b).map((index) => candidates[index]!.message);
   const costOf = (indices: Iterable<number>) => historyCost(messagesOf(indices), input.context);
+  let charsLeft = input.inlineLimit?.remainingChars ?? Infinity;
 
   const tryKeep = (unit: ReadonlyArray<number>) => {
     if (input.budgetTokens <= 0) return false;
-    if (costOf(unit) > input.budgetTokens) {
+    const chars = input.inlineLimit?.messageChars(messagesOf(unit)) ?? 0;
+    if (
+      costOf(unit) > input.budgetTokens ||
+      chars > (input.inlineLimit?.remainingChars ?? Infinity)
+    ) {
       for (const index of unit) reasons.set(index, "too_long");
       return false;
     }
-    if (costOf([...kept, ...unit]) > input.budgetTokens) return false;
+    if (chars > charsLeft || costOf([...kept, ...unit]) > input.budgetTokens) return false;
+    charsLeft -= chars;
     for (const index of unit) kept.add(index);
     return true;
   };

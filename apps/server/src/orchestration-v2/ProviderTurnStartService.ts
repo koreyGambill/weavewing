@@ -123,6 +123,7 @@ import {
   chatReplayBudget,
   chatReplayConsumed,
   chatReplayForTurn,
+  chatReplayFreshUsage,
   runPromptIds,
 } from "./chatReplayDelivery.ts";
 import { unsentManualContinuationSource } from "./manualContinuation.ts";
@@ -1923,6 +1924,7 @@ export const layer: Layer.Layer<
         guidanceDigest,
         recordDeliveryKey,
         promptFor,
+        replayCompaction,
         measuredPrompt,
       } = yield* preparePrompt({
         policy: resolvedRuntimePolicy,
@@ -3166,6 +3168,42 @@ export const layer: Layer.Layer<
                 handoff.delivery?.status === "injected" &&
                 settledHere(handoff),
             );
+            if (replayCompaction !== undefined && !compact && !goalCommand && !promptShape.resume) {
+              // A fresh usage report already includes injections made before it.
+              const fresh = chatReplayFreshUsage(
+                projection.providerTurns,
+                runningProviderThread.id,
+                replayCompaction.at,
+              );
+              const measuredAt =
+                fresh === undefined
+                  ? replayCompaction.at
+                  : Math.max(fresh.at, Date.parse(fresh.usage.updatedAt) || fresh.at);
+              const unmeasured = new Map(
+                [...projection.contextHandoffs, ...adopted]
+                  .filter(
+                    (handoff) =>
+                      handoff.toProviderThreadId === runningProviderThread.id &&
+                      handoff.delivery?.status === "injected" &&
+                      settledHere(handoff) &&
+                      DateTime.toEpochMillis(handoff.updatedAt) >
+                        Math.max(replayCompaction.at, measuredAt),
+                  )
+                  .map((handoff) => [handoff.id, handoff]),
+              );
+              if (unmeasured.size > 0) {
+                injectedHistoryTokens += yield* deliveredHandoffOccupancy({
+                  settledHandoffs: [...unmeasured.values()],
+                  readSources,
+                }).pipe(
+                  Effect.catch((cause) =>
+                    Effect.logWarning("Failed to size injected history for chat replay", {
+                      cause,
+                    }).pipe(Effect.as(Infinity)),
+                  ),
+                );
+              }
+            }
             const deliveredPrompt = {
               ...promptShape,
               history: delivery.context,
@@ -3178,28 +3216,23 @@ export const layer: Layer.Layer<
                   : allHandoffs.filter((handoff) => !settledHere(handoff))),
               ],
             };
-            let prompt = promptFor(deliveredPrompt);
             const promptCharsLeftFor = session.promptCharsLeft;
-            if (
-              prompt.replayCost > 0 &&
-              promptCharsLeftFor !== undefined &&
-              (yield* promptCharsLeftFor({ ...turnInput.message, text: prompt.text })) < 0
-            ) {
-              // Measure each whole-message selection with the adapter's own rendering.
-              let lower = 1;
-              let upper = prompt.replayCost - 1;
-              prompt = promptFor({ ...deliveredPrompt, replayTokenLimit: 0 });
-              while (lower <= upper) {
-                const replayTokenLimit = Math.floor((lower + upper) / 2);
-                const candidate = promptFor({ ...deliveredPrompt, replayTokenLimit });
-                if (
-                  (yield* promptCharsLeftFor({ ...turnInput.message, text: candidate.text })) < 0
-                ) {
-                  upper = replayTokenLimit - 1;
-                } else {
-                  prompt = candidate;
-                  lower = replayTokenLimit + 1;
-                }
+            let prompt = promptFor(
+              promptCharsLeftFor === undefined
+                ? deliveredPrompt
+                : { ...deliveredPrompt, replayCharsLeft: 0 },
+            );
+            if (prompt.canReplay && promptCharsLeftFor !== undefined) {
+              const replayCharsLeft = yield* promptCharsLeftFor({
+                ...turnInput.message,
+                text: prompt.text,
+              });
+              const candidate = promptFor({ ...deliveredPrompt, replayCharsLeft });
+              if (
+                candidate.replayCost > 0 &&
+                (yield* promptCharsLeftFor({ ...turnInput.message, text: candidate.text })) >= 0
+              ) {
+                prompt = candidate;
               }
             }
             const {
@@ -3856,7 +3889,7 @@ export const layer: Layer.Layer<
         /** This turn's handoff history went into the provider's own conversation. */
         readonly historyInjected?: boolean;
         readonly injectedHistoryTokens?: number;
-        readonly replayTokenLimit?: number;
+        readonly replayCharsLeft?: number;
       }) => {
         const deferred = input.compact || goalCommand;
         // Like history, the side chat context waits for a turn that sends a prompt.
@@ -3973,12 +4006,16 @@ export const layer: Layer.Layer<
               handoff.toProviderThreadId === input.target.id &&
               handoff.coveredRunOrdinals.from > compactedRun.ordinal,
           );
+        const canReplay =
+          !deferred &&
+          !input.resume &&
+          sameConversation &&
+          ((input.history === "" && input.historyInjected !== true) || laterRetryDelta) &&
+          replaySource !== undefined;
+        const baseContext = assemble("");
+        const withoutReplay = renderInput(withInlineContext(baseContext, userText));
         const replay =
-          deferred ||
-          input.resume ||
-          !sameConversation ||
-          ((input.history !== "" || input.historyInjected === true) && !laterRetryDelta) ||
-          replaySource === undefined
+          !canReplay || (input.replayCharsLeft ?? Infinity) <= 0
             ? null
             : chatReplayForTurn({
                 rows: replaySource.rows,
@@ -3987,25 +4024,37 @@ export const layer: Layer.Layer<
                 fromRunOrdinal: replaySource.fromRunOrdinal,
                 compactedAt: replaySource.compaction.at,
                 receivingEnvironmentId,
-                budgetTokens: Math.min(
-                  replaySettings.tokens ?? 0,
-                  input.replayTokenLimit ?? Infinity,
-                  chatReplayBudget({
-                    settingTokens: Infinity,
-                    prompt: renderInput(withInlineContext(assemble(""), userText)),
-                    attachments: providerMessage.attachments,
-                    target: input.target,
-                    providerTurns: projection.providerTurns,
-                    compaction: replaySource.compaction,
-                  }) - (input.injectedHistoryTokens ?? 0),
-                ),
+                budgetTokens: chatReplayBudget({
+                  settingTokens: replaySettings.tokens ?? 0,
+                  prompt: withoutReplay,
+                  attachments: providerMessage.attachments,
+                  target: input.target,
+                  providerTurns: projection.providerTurns,
+                  compaction: replaySource.compaction,
+                  injectedHistoryTokens: input.injectedHistoryTokens ?? 0,
+                }),
+                ...(input.replayCharsLeft === undefined
+                  ? {}
+                  : {
+                      // The stand-in measures the separators added when replay is present.
+                      maxInlineChars:
+                        input.replayCharsLeft +
+                        withoutReplay.length -
+                        renderInput(withInlineContext(assemble(" "), userText)).length +
+                        1,
+                    }),
                 priority: replaySettings.priority,
               });
-        const context = assemble(replay?.context ?? "");
+        const context = replay === null ? baseContext : assemble(replay.context);
         return {
           context,
-          text: renderInput(goalCommand ? userText : withInlineContext(context, userText)),
+          text: goalCommand
+            ? renderInput(userText)
+            : replay === null
+              ? withoutReplay
+              : renderInput(withInlineContext(context, userText)),
           replayCost: replay?.selection.costTokens ?? 0,
+          canReplay,
           sideChatContext,
           rewindSummary,
           rewindSummaryContext,
@@ -4030,6 +4079,7 @@ export const layer: Layer.Layer<
         guidanceDigest,
         recordDeliveryKey,
         promptFor,
+        replayCompaction: replaySource?.compaction,
         measuredPrompt,
       };
     });
