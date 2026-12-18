@@ -2,8 +2,11 @@ import {
   GoalStatus,
   goalStatusNeedsReason,
   GroupError,
+  MAX_GOAL_DECISIONS,
   MAX_GROUP_TRACKER_LINKS,
   type EnvironmentId,
+  type GoalDecision,
+  type GoalDecisionId,
   type Group,
   type GroupCommand,
   type GroupId,
@@ -35,6 +38,7 @@ export class GroupDecision {
   private readonly groups: Map<GroupId, Group>;
   private readonly memberships: Map<MembershipId, GroupMembership>;
 
+  private readonly decisionChanges = new Map<GroupId, Map<GoalDecisionId, GoalDecision>>();
   private readonly now: string;
 
   constructor(projection: GroupProjection, now: string) {
@@ -50,6 +54,16 @@ export class GroupDecision {
       groups: [...this.groups.values()],
       memberships: [...this.memberships.values()],
     };
+  }
+
+  /** History stores the final snapshot, so every revision in the batch must survive to commit. */
+  validateDecisionChanges(): GroupError | undefined {
+    for (const [groupId, changes] of this.decisionChanges) {
+      const decisions = this.groups.get(groupId)?.decisions;
+      for (const revision of changes.values()) {
+        if (!decisions?.includes(revision)) return new GroupError({ reason: "decision-conflict" });
+      }
+    }
   }
 
   private siblings(group: Group) {
@@ -81,14 +95,16 @@ export class GroupDecision {
     };
   }
 
-  /** Replaces a group with the patch applied, dropping a status reason the new status cannot carry. */
+  /** Applies the patch and retains goal-only fields when the resulting kind and status allow them. */
   private put(current: Group, patch: Partial<Group>) {
-    const { statusReason, ...next } = { ...current, ...patch, updatedAt: this.now };
+    const { statusReason, decisions, ...next } = { ...current, ...patch, updatedAt: this.now };
+    const withDecisions =
+      next.kind === "goal" && decisions !== undefined ? { ...next, decisions } : next;
     this.groups.set(
       current.id,
       statusReason !== undefined && goalStatusNeedsReason(next.status) && next.kind === "goal"
-        ? { ...next, statusReason }
-        : next,
+        ? { ...withDecisions, statusReason }
+        : withDecisions,
     );
   }
 
@@ -267,6 +283,42 @@ export class GroupDecision {
         else if (current.notes !== command.notes)
           update({ notes: command.notes, notesEditedAt: this.now });
         break;
+      case "group.record-decision":
+      case "group.withdraw-decision": {
+        if (current.kind !== "goal") return new GroupError({ reason: "goal-required" });
+
+        const { decisionId, expectedVersion } = command;
+        const decisions = current.decisions ?? [];
+        const previous = decisions.find(({ id }) => id === decisionId);
+        const changes =
+          this.decisionChanges.get(current.id) ?? new Map<GoalDecisionId, GoalDecision>();
+        if (changes.has(decisionId) || expectedVersion !== (previous?.version ?? 0)) {
+          return new GroupError({ reason: "decision-conflict" });
+        }
+        const content = command.type === "group.record-decision" ? command.decision : previous;
+        if (content === undefined) return new GroupError({ reason: "decision-conflict" });
+        if (previous === undefined && decisions.length >= MAX_GOAL_DECISIONS) {
+          return new GroupError({ reason: "decision-limit" });
+        }
+
+        const revision: GoalDecision = {
+          ...content,
+          id: decisionId,
+          version: expectedVersion + 1,
+          recordedBy: context.actor,
+          recordedAt: this.now,
+          withdrawn: command.type === "group.withdraw-decision",
+        };
+        update({
+          decisions:
+            previous === undefined
+              ? [...decisions, revision]
+              : decisions.map((decision) => (decision === previous ? revision : decision)),
+        });
+        changes.set(decisionId, revision);
+        this.decisionChanges.set(current.id, changes);
+        break;
+      }
       case "group.confirm":
         if (current.kind !== "goal") return new GroupError({ reason: "goal-required" });
         update({ confirmed: { at: this.now, by: context.actor } });
@@ -400,7 +452,7 @@ export class GroupDecision {
         for (const child of children.flatMap((child) =>
           demote(child) ? this.goalSubtree(child) : [child],
         )) {
-          const { statusReason: _reason, ...plain } = child;
+          const { statusReason: _reason, decisions: _decisions, ...plain } = child;
           const promoted =
             child.kind === "goal" && !this.goalParent(current.parentId)
               ? { ...plain, parentId: current.parentId, ...this.kindPatch("group") }
