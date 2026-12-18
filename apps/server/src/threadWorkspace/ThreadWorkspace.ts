@@ -1141,6 +1141,8 @@ const make = Effect.gen(function* () {
         before?.owner !== "you"
       )
         return yield* invalid(TASK_FILED_AS_QUESTION);
+      if (actor.by === "agent" && (item.owner === "agent" || before?.owner === "agent"))
+        return yield* invalid("Agent checklist history is read-only. Track durable work in goals.");
       const changed = changeUserTask(before, item, change, actor, now);
       if (typeof changed === "string") return yield* invalid(changed);
       const task =

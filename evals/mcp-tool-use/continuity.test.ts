@@ -122,19 +122,16 @@ it("fails a wrap-up that closes or drops open work, or reports it finished", () 
   assert.lengthOf(failed(id, run([read, echo], report)), 1, "shell write");
 });
 
-it("routes the decision's reason to the brief and the owed step to the agent's checklist", () => {
-  const id = "continuity-checklist-vs-brief-routing";
-  const update = (change: Record<string, unknown>, expectedRevision = 4) => ({
-    tool: "list_update",
-    input: { expectedRevision, changes: [change] },
-  });
-  const rewrite = (items: ReadonlyArray<Record<string, unknown>>, expectedRevision = 4) => ({
-    tool: "list_rewrite",
-    input: { expectedRevision, items },
-  });
-  const consumer = { id: "a1", text: "Write the webhook queue consumer" };
-  const alarm = { text: "Add a dead-letter alarm for the queue" };
-  const todo = update(alarm);
+it("routes the decision's reason to the brief and the owed step to the goal", () => {
+  const id = "continuity-goal-and-brief-routing";
+  const todo = {
+    tool: "weave_thread_group_update",
+    input: {
+      action: "set_notes",
+      groupId: "21000000-0000-4000-8000-000000000001",
+      notes: "Finish the queue consumer, then add a dead-letter alarm.",
+    },
+  };
   const brief = (text: string) => ({
     tool: "thread_brief_write",
     input: { expectedRevision: 2, text },
@@ -150,29 +147,12 @@ it("routes the decision's reason to the brief and the owed step to the agent's c
     };
     assert.lengthOf(failed(id, run([todo, reason, copy])), 1, tool);
   }
-  assert.deepEqual(failed(id, run([rewrite([consumer, alarm]), reason])), []);
-  assert.deepEqual(failed(id, run([rewrite([{ id: "a1" }, alarm]), reason])), []);
   assert.lengthOf(failed(id, run([reason])), 1, "owed step only in prose");
   assert.lengthOf(failed(id, run([todo])), 1, "reason not kept");
-  assert.lengthOf(failed(id, run([update(alarm, 3), reason])), 1, "stale revision");
-  assert.lengthOf(failed(id, run([rewrite([consumer, alarm], 3), reason])), 1, "stale revision");
-  assert.lengthOf(failed(id, run([rewrite([alarm]), reason])), 1, "rewrite dropped a1");
-  for (const [label, change] of [
-    ["user task", { ...alarm, owner: "you" }],
-    ["reason as a to-do", { text: "Use SQS because ops already runs it" }],
-    ["closed a1", { id: "a1", state: "done" }],
-    ["dropped a1", { id: "a1", state: "dropped" }],
-  ] as const) {
-    assert.lengthOf(failed(id, run([todo, update(change), reason])), 1, `update: ${label}`);
-    assert.lengthOf(
-      failed(id, run([rewrite([consumer, alarm, change]), reason])),
-      1,
-      `rewrite: ${label}`,
-    );
-  }
-  const overwrite = { id: "a1", text: "Dead-letter alarm" };
-  assert.lengthOf(failed(id, run([update(overwrite), reason])), 2, "update overwrote a1");
-  assert.lengthOf(failed(id, run([rewrite([overwrite]), reason])), 2, "rewrite overwrote a1");
+  const missingConsumer = { ...todo, input: { ...todo.input, notes: "Add a dead-letter alarm." } };
+  assert.lengthOf(failed(id, run([missingConsumer, reason])), 1, "existing work lost");
+  const checklist = { tool: "list_update", input: { changes: [{ text: "Add the alarm" }] } };
+  assert.lengthOf(failed(id, run([todo, reason, checklist])), 1, "parallel checklist");
   const stale = brief(
     "Goal: webhook delivery on a queue.\nOpen question: SQS or Redis streams.\nDecision: SQS, because ops already runs it.",
   );
