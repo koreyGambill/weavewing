@@ -792,7 +792,6 @@ export const McpToolUseCase = Schema.Struct({
    */
   origin: Schema.optional(Contracts.ThreadTurnOrigin),
   expect: McpToolUseExpect,
-  cliBudgetUsd: Schema.optional(Schema.Number),
   /** Model calls this case may need. Overrides `--max-steps`. */
   maxSteps: Schema.optional(Schema.Number),
   source: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)),
@@ -3772,9 +3771,6 @@ export const cliInvocation = (
     config.effort,
     "--max-turns",
     String(testCase.maxSteps ?? config.maxSteps),
-    ...(testCase.cliBudgetUsd === undefined
-      ? []
-      : ["--max-budget-usd", String(testCase.cliBudgetUsd)]),
     "--tools",
     "ToolSearch",
     "--allowedTools",

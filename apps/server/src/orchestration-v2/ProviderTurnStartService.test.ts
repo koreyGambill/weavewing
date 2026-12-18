@@ -7,6 +7,7 @@ import {
   ThreadWorkspaceError,
   CheckpointScopeId,
   EnvironmentId,
+  GroupId,
   type TurnOrigin,
   CommandId,
   ContextHandoffId,
@@ -589,6 +590,7 @@ function makeLocalCommandHarness(input: {
     readonly sandboxPolicy?: unknown;
   };
   readonly goalContextFailure?: GroupError;
+  readonly groupListFailure?: GroupError;
   readonly scheduledTaskId?: ScheduledTaskId;
   /** The thread's questions and user tasks, as the workspace store holds them. */
   readonly waitingWork?: {
@@ -1525,7 +1527,13 @@ function makeLocalCommandHarness(input: {
           getEnvironmentId: Effect.succeed(EnvironmentId.make("environment:test")),
         }),
         ThreadCommandExecutor.layer,
-        Layer.mock(GroupService)({ goalCurationContext }),
+        Layer.mock(GroupService)({
+          goalCurationContext,
+          list: () =>
+            input.groupListFailure === undefined
+              ? Effect.succeed({ groups: [], memberships: [], sequence: 0 })
+              : Effect.fail(input.groupListFailure),
+        }),
         Layer.mock(ThreadWorkspace)({
           previewTrackedMessages: () =>
             input.unreadableWorkspace
@@ -1648,6 +1656,7 @@ function makeLocalCommandHarness(input: {
           getThreadRecords,
           getTurnStartContext,
           getScheduledMessageIds: () => Effect.succeed(new Set(input.scheduledHistory)),
+          getNonUserPromptMessageIds: () => Effect.succeed(new Set(input.scheduledHistory)),
           getRuntimeRecoveryProjection,
           getRun,
           getTurnStartHistory: () =>
@@ -2701,7 +2710,73 @@ effectIt.effect.each([
           "My own prompt",
         ),
       );
-    else expect(text).not.toContain("Waiting on the user");
+    else {
+      expect(text).not.toContain("Waiting on the user");
+      expect(text).not.toContain("Q1");
+    }
+  }),
+);
+
+effectIt.effect("keeps linked questions in same-thread context when groups cannot be read", () =>
+  Effect.gen(function* () {
+    const harness = makeLocalCommandHarness({
+      text: "Continue",
+      sideChat: { contextRun: "delivered" },
+      questionTools: true,
+      groupListFailure: new GroupError({ reason: "storage" }),
+      waitingWork: {
+        questions: [
+          waitingQuestion("Q1", {
+            targetGroupId: GroupId.make("6b3c3f0e-8f1e-4a55-9d4b-2f3f4a5b6c7d"),
+          }),
+        ],
+      },
+    });
+    yield* harness.start;
+    expect(harness.startTurn.mock.calls[0]?.[0].message.text).toContain(
+      `${WAITING_PREFIX}Q1 Q1 prompt?`,
+    );
+  }),
+);
+
+effectIt.effect("does not restore questions again when restarting an accepted run", () =>
+  Effect.gen(function* () {
+    const harness = makeLocalCommandHarness({
+      text: "Continue",
+      sideChat: { contextRun: "delivered" },
+      questionTools: true,
+      waitingWork: { questions: [waitingQuestion("Q1")] },
+    });
+    const projection = harness.projection();
+    const run = projection.runs.at(-1)!;
+    const providerThread = projection.providerThreads.find(
+      ({ id }) => id === run.providerThreadId,
+    )!;
+    const attemptId = RunAttemptId.make("attempt:accepted-question-prompt");
+    harness.setProjection({
+      ...projection,
+      attempts: [
+        ...projection.attempts,
+        { ...projection.attempts[0]!, id: attemptId, runId: run.id, status: "interrupted" },
+      ],
+      providerTurns: [
+        {
+          id: ProviderTurnId.make("turn:accepted-question-prompt"),
+          providerThreadId: providerThread.id,
+          nodeId: run.rootNodeId!,
+          runAttemptId: attemptId,
+          nativeTurnRef: null,
+          ordinal: 1,
+          status: "interrupted",
+          startedAt: providerThread.createdAt,
+          completedAt: providerThread.createdAt,
+        },
+      ],
+    });
+    yield* harness.start;
+    const prompt = harness.startTurn.mock.calls[0]?.[0].message.text;
+    expect(prompt).toContain(`${WAITING_PREFIX}Q1`);
+    expect(prompt).not.toContain(RESTORED_PREFIX);
   }),
 );
 
@@ -4391,10 +4466,10 @@ effectIt.effect("counts every waiting item from the stores, not the capped mirro
       },
     });
     yield* harness.start;
-    // One question and 31 tasks wait; the answered question rides a message.
+    expect(harness.startTurn.mock.calls[0]?.[0].message.text).not.toContain(RESTORED_Q2);
     expect(harness.startTurn.mock.calls[0]?.[0].message.text).toBe(
       withInlineContext(
-        `${RESTORED_PREFIX}\n${RESTORED_Q1}\n${RESTORED_Q2}\n${WAITING_PREFIX}T1 T1 task; T2 T2 task; T3 T3 task; T4 T4 task; T5 T5 task; T6 T6 task; T7 T7 task; T8 T8 task; T9 T9 task; T10 T10 task; and 21 more`,
+        `${RESTORED_PREFIX}\n${RESTORED_Q1}\n${WAITING_PREFIX}T1 T1 task; T2 T2 task; T3 T3 task; T4 T4 task; T5 T5 task; T6 T6 task; T7 T7 task; T8 T8 task; T9 T9 task; T10 T10 task; and 21 more`,
         "My own prompt",
       ),
     );
@@ -4410,7 +4485,7 @@ effectIt.effect("tells the agent what the user changed since the previous user m
       previousUserMessageAt: "2026-09-04T11:00:00Z",
       waitingWork: {
         questions: [
-          waitingQuestion("Q1"),
+          waitingQuestion("Q1", { userChangedAt: "2026-09-04T11:20:00.000Z" }),
           waitingQuestion("Q2", { state: "withdrawn", userChangedAt: "2026-09-04T10:30:00.000Z" }),
           waitingQuestion("Q3", { state: "withdrawn", userChangedAt: "2026-09-04T11:30:00.000Z" }),
           waitingQuestion("Q4", { state: "deferred", userChangedAt: "2026-09-04T11:40:00.000Z" }),
@@ -4427,7 +4502,7 @@ effectIt.effect("tells the agent what the user changed since the previous user m
     yield* harness.start;
     expect(harness.startTurn.mock.calls[0]?.[0].message.text).toBe(
       withInlineContext(
-        `${RESTORED_PREFIX}\n${RESTORED_Q1}\nSince your last message the user marked T2 done; withdrew Q3 (Q3 prompt?); snoozed Q4.\n${WAITING_PREFIX}Q4 Q4 prompt? (snoozed until the user reopens it; leave it)`,
+        `${RESTORED_PREFIX}\n${RESTORED_Q1}\nSince your last message the user marked T2 done; withdrew Q3 (Q3 prompt?); snoozed Q4; reopened Q1.\n${WAITING_PREFIX}Q4 Q4 prompt? (snoozed until the user reopens it; leave it)`,
         "My own prompt",
       ),
     );

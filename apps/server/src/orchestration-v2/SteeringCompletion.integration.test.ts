@@ -35,6 +35,7 @@ import * as Orchestrator from "./Orchestrator.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
+import { ThreadWorkspace } from "../threadWorkspace/ThreadWorkspace.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
@@ -517,6 +518,7 @@ const nextTurnSelectionHarness = Effect.fn("nextTurnSelectionHarness")(function*
     turn: ProviderAdapter.ProviderAdapterV2SteerInput,
   ) => Effect.Effect<void, ProviderAdapter.ProviderAdapterV2Error> = () => Effect.void,
   extraAdapters: ReadonlyArray<ProviderAdapter.ProviderAdapterV2["Service"]> = [],
+  options: Parameters<typeof ProviderReplayHarness.layerWithRegistry>[2] = {},
 ) {
   const driver = ProviderDriverKind.make(nativeGoals === undefined ? "codex" : "opencode");
   const cwd = yield* checkpointWorkspace(name);
@@ -654,9 +656,9 @@ const nextTurnSelectionHarness = Effect.fn("nextTurnSelectionHarness")(function*
   const layer = ProviderReplayHarness.layerWithRegistry(
     { name },
     ProviderAdapterRegistry.layerFromAdapters([adapter, ...extraAdapters]),
-    { runEffectWorker: false },
+    { ...options, runEffectWorker: false },
   );
-  const startFirstTurn = Effect.gen(function* () {
+  const startFirstTurn = Effect.fn("startFirstTurn")(function* (scheduledTaskId?: ScheduledTaskId) {
     const orchestrator = yield* Orchestrator.OrchestratorV2;
     const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
     const threadId = ThreadId.make(`thread:${name}`);
@@ -689,6 +691,7 @@ const nextTurnSelectionHarness = Effect.fn("nextTurnSelectionHarness")(function*
       threadId,
       messageId: MessageId.make("message:first"),
       text: "first",
+      ...(scheduledTaskId === undefined ? {} : { scheduledTaskId }),
       attachments: [],
       modelSelection: runSelection,
       dispatchMode: { type: "start_immediately" },
@@ -701,8 +704,95 @@ const nextTurnSelectionHarness = Effect.fn("nextTurnSelectionHarness")(function*
     yield* (yield* ThreadCommandExecutor.ThreadCommandExecutor).withLock(threadId, Effect.void);
     return threadId;
   });
-  return { cwd, events, started, steered, steeredSelections, interrupted, layer, startFirstTurn };
+  return {
+    cwd,
+    events,
+    started,
+    steered,
+    steeredSelections,
+    interrupted,
+    layer,
+    startFirstTurn: startFirstTurn(),
+    startScheduledTurn: (id: ScheduledTaskId) => startFirstTurn(id),
+  };
 });
+
+it.effect("keeps restored questions pending through a provider-accepted scheduled start", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const question = {
+        id: "Q1",
+        prompt: "Choose a release build.",
+        options: [],
+        recommendedOptionIds: [],
+        multiSelect: false,
+        state: "open" as const,
+        createdAt: "2026-01-01T00:00:00.000Z",
+        closedAt: null,
+        answer: null,
+        answeredBy: null,
+        replacedBy: null,
+      };
+      const { layer, started, startScheduledTurn } = yield* nextTurnSelectionHarness(
+        "scheduled-question-restoration",
+        false,
+        true,
+        Effect.void,
+        true,
+        undefined,
+        undefined,
+        [],
+        {
+          configureMcp: true,
+          workspaceLayer: Layer.mock(ThreadWorkspace)({
+            readBrief: () => Effect.succeed(null),
+            waitingWork: () => Effect.succeed({ questions: [question], tasks: [], asks: [] }),
+            recordTrackedMessages: () => Effect.succeed([]),
+          }),
+        },
+      );
+      yield* Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const threadId = yield* startScheduledTurn(ScheduledTaskId.make("task:question-recovery"));
+        const scheduled = started[0]!;
+        assert.notInclude(scheduled.message.text, "Q1");
+        const stopped = yield* orchestrator.streamDomainEvents.pipe(
+          Stream.filter(
+            (event) => event.type === "run.updated" && event.payload.status === "interrupted",
+          ),
+          Stream.take(1),
+          Stream.runDrain,
+          Effect.forkScoped,
+        );
+        yield* orchestrator.dispatch({
+          type: "run.interrupt",
+          commandId: CommandId.make("stop-scheduled"),
+          threadId,
+          runId: scheduled.runId,
+        });
+        yield* worker.drain();
+        yield* Fiber.join(stopped);
+        yield* (yield* ThreadCommandExecutor.ThreadCommandExecutor).withLock(threadId, Effect.void);
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("continue-after-schedule"),
+          threadId,
+          messageId: MessageId.make("message:continue-after-schedule"),
+          text: "Continue",
+          origin: { kind: "user" },
+          attachments: [],
+          dispatchMode: { type: "start_immediately" },
+          createdBy: "user",
+          creationSource: "web",
+        });
+        yield* worker.drain();
+        assert.lengthOf(started, 2);
+        assert.include(started[1]!.message.text, '"id":"Q1"');
+      }).pipe(Effect.provide(layer));
+    }),
+  ),
+);
 
 it.effect.each(["agents", "user first", "cancelled", "resumed user", "explicit steer"] as const)(
   "merges waiting messages into one provider turn: %s",
