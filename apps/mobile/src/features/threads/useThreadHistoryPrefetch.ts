@@ -19,7 +19,8 @@ export interface ThreadHistoryControls {
   readonly loading: boolean;
   readonly error: string | null;
   /** Loads the next earlier page; the feed calls it ahead of the reader's scroll. */
-  readonly onLoadEarlier: () => Promise<ThreadHistoryLoadOutcome>;
+  readonly onLoadEarlier: (throughEntryId?: string) => Promise<ThreadHistoryLoadOutcome>;
+  readonly onCancelJump?: () => void;
   /** Loads earlier history down to the entry, in one request. */
   readonly onLoadThrough: (entryId: string) => void;
 }
