@@ -1706,6 +1706,9 @@ it.effect(
       expect(
         yield* refusal({ ...reopened, state: "open", answeredBy: null, closedAt: null }),
       ).toContain("Q2 is waiting for the user's answer");
+      expect(yield* refusal(submitted({}, { state: "replaced", replacedBy: "Q3" }))).toContain(
+        "Q2 was replaced",
+      );
       expect(yield* refusal(submitted({}, { answeredBy: "agent" }))).toContain(
         "the one you recorded",
       );

@@ -2466,6 +2466,25 @@ const make = Effect.gen(function* () {
       const current = yield* read(input.threadId, "drafts");
       const { index, question } = yield* findQuestion(current, input.id);
       const now = DateTime.formatIso(yield* DateTime.now);
+      const hasAnsweredPredecessor = current.questions.some(
+        (prior) =>
+          prior.replacedBy === question.id &&
+          prior.answer?.submittedAt != null &&
+          prior.answeredBy !== null,
+      );
+      const {
+        sentInMessageId: _sent,
+        settledFromMessageId: _settled,
+        userChangedAt: _changed,
+        discussedInMessageId: _discussed,
+        wokenAt: _woken,
+        ...card
+      } = withoutSnooze(question);
+      const replaceAnswer = (successor: ThreadQuestion) => {
+        const questions = [...current.questions, successor];
+        questions[index] = { ...question, state: "replaced", replacedBy: successor.id };
+        return commitQuestions(current, questions);
+      };
       if (input.correctionText !== undefined) {
         if (
           (question.state !== "answered" && question.state !== "replaced") ||
@@ -2473,13 +2492,7 @@ const make = Effect.gen(function* () {
           question.answer?.submittedAt == null ||
           (question.answeredBy === "user"
             ? question.sentInMessageId === undefined
-            : question.answeredBy !== "agent" ||
-              !current.questions.some(
-                (prior) =>
-                  prior.replacedBy === question.id &&
-                  prior.answer?.submittedAt != null &&
-                  prior.answeredBy !== null,
-              ))
+            : question.answeredBy !== "agent" || !hasAnsweredPredecessor)
         ) {
           return yield* invalid(
             "Only a submitted card answer or its recorded correction can be corrected.",
@@ -2495,11 +2508,16 @@ const make = Effect.gen(function* () {
                 .pipe(Effect.mapError(storage))).get(originalSource);
         if (question.answeredBy === "user" && original === undefined)
           return yield* invalid("The submitted answer's source is unavailable.");
+        const correctionText = input.correctionText.trim();
+        const explicitTarget = /^Correction to (Q[0-9]+):\s+\S/i.exec(correctionText)?.[1];
+        if (explicitTarget !== undefined && explicitTarget.toUpperCase() !== question.id)
+          return yield* invalid("The correction names a different question.");
         const source = yield* orchestrator
           .getCurrentUserMessageId(input.threadId, {
             soleSince:
               original === undefined ? question.closedAt : DateTime.formatIso(original.createdAt),
             strictCurrentPrompt: true,
+            allowEarlierPrompts: explicitTarget !== undefined,
           })
           .pipe(Effect.mapError(storage));
         if (source === null || source === originalSource)
@@ -2508,11 +2526,7 @@ const make = Effect.gen(function* () {
           .getMessagesById(input.threadId, [source])
           .pipe(Effect.mapError(storage));
         const text = messages.get(source)?.text.trim();
-        if (
-          !text ||
-          text !== input.correctionText.trim() ||
-          /^(yes|no|ok(?:ay)?|sure)[.!?]*$/i.test(text)
-        )
+        if (!text || text !== correctionText || /^(yes|no|ok(?:ay)?|sure)[.!?]*$/i.test(text))
           return yield* invalid(
             "Pass the user's current correction verbatim with the change they requested.",
           );
@@ -2525,19 +2539,15 @@ const make = Effect.gen(function* () {
           );
         if (question.state === "replaced") {
           const successor = current.questions.find((entry) => entry.id === question.replacedBy);
-          if (successor?.settledFromMessageId === source && successor.answeredBy === "agent")
+          if (
+            successor?.state === "answered" &&
+            successor.settledFromMessageId === source &&
+            successor.answeredBy === "agent"
+          )
             return current;
           return yield* invalid("Use the latest answered card to record another correction.");
         }
 
-        const {
-          sentInMessageId: _sent,
-          settledFromMessageId: _settled,
-          userChangedAt: _changed,
-          discussedInMessageId: _discussed,
-          wokenAt: _woken,
-          ...card
-        } = withoutSnooze(question);
         const successor: ThreadQuestion = {
           ...card,
           id: `Q${current.questions.length + 1}`,
@@ -2548,27 +2558,32 @@ const make = Effect.gen(function* () {
           settledFromMessageId: source,
           answer: { chosenOptionIds, notes, submittedAt: now },
         };
-        const questions = [...current.questions, successor];
-        questions[index] = { ...question, state: "replaced", replacedBy: successor.id };
-        return yield* commit(current, { ...current, questions }, current.revision);
+        return yield* replaceAnswer(successor);
       }
       let next: ThreadQuestion;
       switch (input.state) {
         case "open": {
           if (
-            (question.state === "replaced" &&
-              question.answer?.submittedAt != null &&
-              question.answeredBy !== null) ||
-            current.questions.some(
-              (prior) =>
-                prior.replacedBy === question.id &&
-                prior.answer?.submittedAt != null &&
-                prior.answeredBy !== null,
-            )
+            question.state === "replaced" &&
+            (hasAnsweredPredecessor ||
+              (question.answer?.submittedAt != null && question.answeredBy !== null))
           )
-            return yield* invalid(
-              "A correction's cards stay in history. Ask a new question to reopen the topic.",
-            );
+            return yield* invalid("Use the latest card to reopen this question.");
+          if (hasAnsweredPredecessor && question.state === "answered") {
+            if (by !== "user")
+              return yield* invalid("Only the user can reopen a corrected answer.");
+            return yield* replaceAnswer({
+              ...card,
+              id: `Q${current.questions.length + 1}`,
+              state: "open",
+              createdAt: now,
+              closedAt: null,
+              answeredBy: null,
+              replacedBy: null,
+              answer: null,
+              userChangedAt: now,
+            });
+          }
           if (question.state === "open") return yield* invalid(`${question.id} is already open.`);
           // An answer still on its way stays sent; the question only rejoins the waiting group.
           if (question.state === "deferred" && question.sentInMessageId !== undefined) {

@@ -19,6 +19,8 @@ export interface CurrentUserMessageOptions {
   readonly soleInTurn?: boolean;
   /** Require the started run to have one input, a primary prompt sent from a client. */
   readonly strictCurrentPrompt?: boolean;
+  /** An explicit correction may follow unrelated prompts, but must still be the newest input. */
+  readonly allowEarlierPrompts?: boolean;
 }
 
 /** A user message `m` the user wrote themselves, not one a thread, schedule, wake or link sent. */
@@ -122,7 +124,8 @@ export const currentUserMessage = Effect.fnUntraced(function* (
         -- With no bound the caller reads only the current message, so this matches nothing.
         WHERE m.thread_id = ${threadId} AND m.created_at >= ${since ?? "9999"} AND ${qualifying}
           AND (NOT ${strictCurrentPrompt} OR m.created_at > ${since ?? "9999"})
-        ORDER BY m.created_at DESC LIMIT 2)
+        ORDER BY m.created_at DESC, m.message_id = (SELECT message_id FROM current LIMIT 1)
+        LIMIT 2)
       SELECT (SELECT message_id FROM current LIMIT 1) AS current_id,
         (SELECT count(*) FROM current) AS input_count,
         (SELECT count(*) FROM since) AS since_count,
@@ -131,5 +134,8 @@ export const currentUserMessage = Effect.fnUntraced(function* (
   const current = (row?.current_id ?? null) as MessageId | null;
   if (options.soleSince === undefined || current === null) return current;
   if (since === null) return null;
-  return row?.since_count === 1 && row.newest_since === current ? current : null;
+  return row?.newest_since === current &&
+    (row.since_count === 1 || (strictCurrentPrompt && options.allowEarlierPrompts))
+    ? current
+    : null;
 });

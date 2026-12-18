@@ -25,19 +25,29 @@ it.effect("binds a correction to the sole current prompt typed in its thread", (
     expect(yield* currentUserMessage(threadId, options)).toBeNull();
 
     const currentThread = ThreadId.make("current-correction");
-    yield* storeUserMessage(currentThread, message, "Only administrators can export.");
-    expect(yield* currentUserMessage(currentThread, options)).toBe(message);
+    yield* storeUserMessage(
+      currentThread,
+      MessageId.make("older-prompt"),
+      "Summarize the release.",
+      { runStatus: "completed" },
+    );
+    yield* TestClock.adjust("1 second");
+    yield* storeUserMessage(currentThread, message, "Correction to Q1: Only admins can export.");
+    expect(yield* currentUserMessage(currentThread, options)).toBeNull();
+    const explicit = { ...options, allowEarlierPrompts: true };
+    expect(yield* currentUserMessage(currentThread, explicit)).toBe(message);
+    yield* TestClock.adjust("1 second");
     yield* storeUserMessage(
       currentThread,
       MessageId.make("queued-followup"),
       "Wait, include auditors too.",
       { runStatus: "queued", started: false },
     );
-    expect(yield* currentUserMessage(currentThread, options)).toBeNull();
+    expect(yield* currentUserMessage(currentThread, explicit)).toBeNull();
     const automated = ThreadId.make("automated-correction");
     yield* storeUserMessage(automated, MessageId.make("automated-message"), "Only admins.", {
       payload: { senderThreadId: "other-thread" },
     });
-    expect(yield* currentUserMessage(automated, options)).toBeNull();
+    expect(yield* currentUserMessage(automated, explicit)).toBeNull();
   }).pipe(Effect.provide(Sqlite.layerMemory)),
 );

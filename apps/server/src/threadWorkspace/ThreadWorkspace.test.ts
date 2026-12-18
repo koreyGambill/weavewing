@@ -2829,9 +2829,17 @@ it.effect("preserves a submitted answer when recording a sourced correction", ()
       }),
     ]);
     expect((yield* h.service.questionUpdate(input, "agent")).revision).toBe(corrected.revision);
-    const later = { ...userMessage("later-correction", []), text: "Include auditors too." };
+    const later = {
+      ...userMessage("later-correction", []),
+      text: "Correction to Q2: Include auditors too.",
+    };
     h.messages.push(later);
     h.turnMessage.current = later.id;
+    expect(
+      yield* h.service
+        .questionUpdate({ ...input, correctionText: later.text }, "agent")
+        .pipe(Effect.result),
+    ).toMatchObject({ _tag: "Failure" });
     const latest = yield* h.service.questionUpdate(
       {
         ...input,
@@ -2856,6 +2864,40 @@ it.effect("preserves a submitted answer when recording a sourced correction", ()
         _tag: "Failure",
       });
     }
+    const reopened = yield* h.service.questionUpdate({ threadId, id: "Q3", state: "open" }, "user");
+    expect(reopened.questions.slice(2)).toEqual([
+      { ...latest.questions[2], state: "replaced", replacedBy: "Q4" },
+      expect.objectContaining({
+        id: "Q4",
+        prompt: "Who can export?",
+        options: latest.questions[2]?.options,
+        state: "open",
+        answeredBy: null,
+        closedAt: null,
+        answer: null,
+      }),
+    ]);
+    expect(reopened.questions[3]).not.toHaveProperty("settledFromMessageId");
+    expect(reopened.questions[3]).not.toHaveProperty("sentInMessageId");
+    expect(
+      yield* h.service
+        .questionUpdate({ threadId, id: "Q3", state: "open" }, "user")
+        .pipe(Effect.result),
+    ).toMatchObject({ _tag: "Failure" });
+
+    const redrafted = yield* h.service.questionDraft({
+      threadId,
+      answers: { Q4: { chosenOptionIds: ["everyone"], notes: "" } },
+    });
+    const newRevision = redrafted.questions[3]!.answer!.draftRevision!;
+    h.messages.push(userMessage("resubmit", [answerRecord("Q4", newRevision, "Everyone", "")]));
+    h.threadRuns.push(threadRun("resubmit-run", "resubmit", "running"));
+    h.acceptTurn("resubmit-run");
+    expect(yield* h.service.questionGet({ threadId, id: "Q4" })).toMatchObject({
+      state: "answered",
+      answeredBy: "user",
+      sentInMessageId: "resubmit",
+    });
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
