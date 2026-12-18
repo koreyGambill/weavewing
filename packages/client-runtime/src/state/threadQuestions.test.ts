@@ -317,8 +317,10 @@ describe("thread questions", () => {
     expect(syncComposerQuestionAnswers("t1", [record, other], snapshot(1, drafted))).toBeNull();
     // A newer draft: the chip follows it in place.
     const moved = question("Q1", "open", { answer: draft(["b"], "", 3) });
-    expect(syncComposerQuestionAnswers("t1", [record], snapshot(3, moved))).toEqual([
+    const forwarded = threadQuestionAnswerRecord("t2", drafted)!;
+    expect(syncComposerQuestionAnswers("t1", [record, forwarded], snapshot(3, moved))).toEqual([
       threadQuestionAnswerRecord("t1", moved),
+      forwarded,
     ]);
     // Closed or sent in any snapshot: the chip leaves, unless kept to say so; an artifact answer
     // stays either way.

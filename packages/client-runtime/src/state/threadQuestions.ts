@@ -279,6 +279,11 @@ export function syncComposerQuestionAnswers(
   let changed = false;
   const next = records.flatMap((record) => {
     if (!isQuestionRecord(record)) return [record];
+    if (
+      isQuestionAnswer(record) &&
+      record.contextId !== answerContextId(threadId, record.questionId)
+    )
+      return [record];
     const question = workspace.questions.find((entry) => entry.id === record.questionId);
     // Another tile can hold an older snapshot: one older than the chip's draft changes nothing.
     if (question === undefined || workspace.revision < record.answerRevision) return [record];
