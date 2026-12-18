@@ -312,10 +312,7 @@ export class GroupDecision {
           update({
             status,
             statusChangedAt: this.now,
-            ...(current.kind === "goal" &&
-            current.status === "paused" &&
-            status === "active" &&
-            context.actor.kind === "user"
+            ...(current.status === "paused" && status === "active" && context.actor.kind === "user"
               ? { userResumedAt: this.now }
               : {}),
             ...(reason === undefined ? {} : { statusReason: reason }),

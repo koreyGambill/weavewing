@@ -2764,6 +2764,8 @@ effectIt.effect.each([
   "agent start then user steer",
   "paused parent",
   "resumed parent",
+  "resumed initiative",
+  "initiative resume already delivered",
   "scheduled batch",
 ] as const)("restores questions after an earlier accepted turn only when needed (%s)", (mode) =>
   Effect.gen(function* () {
@@ -2773,12 +2775,18 @@ effectIt.effect.each([
     const scheduled = mode === "scheduled batch";
     const scheduledMessageId = MessageId.make("scheduled-peer");
     const parentPaused = mode === "paused parent";
-    const parentResumed = mode === "resumed parent";
+    const initiativeResumeDelivered = mode === "initiative resume already delivered";
+    const initiative = mode === "resumed initiative" || initiativeResumeDelivered;
+    const parentResumed = mode === "resumed parent" || initiative;
     const parentId = GroupId.make("6b3c3f0e-8f1e-4a55-9d4b-2f3f4a5b6c7d");
     const childId = GroupId.make("90362784-a8a7-4ab0-9c82-311720b85a75");
-    const acceptedAt = DateTime.makeUnsafe("2026-09-04T11:00:00Z");
+    const pausedId = GroupId.make("f0a0a0a0-3fa7-4e33-a39d-766a084cfe18");
+    const closedId = GroupId.make("67a0a0a0-3fa7-4e33-a39d-766a084cfe18");
+    const acceptedAt = DateTime.makeUnsafe(
+      initiativeResumeDelivered ? "2026-09-04T11:30:00Z" : "2026-09-04T11:00:00Z",
+    );
     const resumedAt = "2026-09-04T11:20:00.000Z";
-    const goal: Group = {
+    const parent: Group = {
       id: parentId,
       name: "Parent goal",
       parentId: null,
@@ -2786,7 +2794,7 @@ effectIt.effect.each([
         environmentId: EnvironmentId.make("environment:test"),
         projectId: ProjectId.make("project:test"),
       },
-      kind: "goal",
+      kind: initiative ? "initiative" : "goal",
       order: 0,
       notes: "",
       notesEditedAt: null,
@@ -2809,21 +2817,37 @@ effectIt.effect.each([
       ...(parentPaused || parentResumed
         ? {
             groups: [
-              parentResumed ? { ...goal, userResumedAt: resumedAt } : goal,
+              parentResumed ? { ...parent, userResumedAt: resumedAt } : parent,
               {
-                ...goal,
+                ...parent,
+                kind: "goal" as const,
                 id: childId,
                 name: "Child goal",
                 parentId,
                 status: "active" as const,
                 statusChangedAt: null,
               },
+              { ...parent, id: pausedId, kind: "goal", parentId, status: "paused" },
+              { ...parent, id: closedId, kind: "goal", parentId, status: "done" },
             ],
           }
         : {}),
       waitingWork: {
         questions: [
           waitingQuestion("Q1", parentPaused || parentResumed ? { targetGroupId: childId } : {}),
+          ...(initiative
+            ? [
+                waitingQuestion("Q2", { targetGroupId: parentId }),
+                waitingQuestion("Q3"),
+                waitingQuestion("Q4", { targetGroupId: pausedId }),
+                waitingQuestion("Q5", { targetGroupId: closedId }),
+                waitingQuestion("Q6", { targetGroupId: childId, state: "deferred" }),
+                waitingQuestion("Q7", {
+                  targetGroupId: childId,
+                  sentInMessageId: MessageId.make("sent-question"),
+                }),
+              ]
+            : []),
         ],
       },
     });
@@ -2889,7 +2913,7 @@ effectIt.effect.each([
     const prompt = harness.startTurn.mock.calls[0]?.[0].message.text;
     expect(prompt).toContain("Continue");
     for (const text of [preview.text, prompt]) {
-      if (mode === "same native") {
+      if (mode === "same native" || initiativeResumeDelivered) {
         expect(text).toContain(`${WAITING_PREFIX}Q1`);
         expect(text).not.toContain(RESTORED_PREFIX);
       } else if (parentPaused) {
@@ -2897,6 +2921,15 @@ effectIt.effect.each([
       } else {
         expect(text).toContain(RESTORED_PREFIX);
         expect(text).toContain("Q1 prompt?");
+        if (initiative) {
+          expect(text).toContain('"id":"Q2"');
+          expect(text).not.toContain('"id":"Q3"');
+          expect(text).not.toContain("Q4");
+          expect(text).not.toContain("Q5");
+          expect(text).toContain("Q6 prompt? (snoozed");
+          expect(text).not.toContain('"id":"Q6"');
+          expect(text).not.toContain('"id":"Q7"');
+        }
       }
     }
   }),

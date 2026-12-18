@@ -687,7 +687,6 @@ export const layer: Layer.Layer<
                   ) {
                     const resumed = current.userResumedAt;
                     if (
-                      current.kind === "goal" &&
                       current.status === "active" &&
                       resumed !== undefined &&
                       resumed === current.statusChangedAt &&

@@ -84,7 +84,7 @@ const layerOrchestratorToolkit = McpHttpServer.layerOrchestratorToolkit.pipe(
                     ? [
                         {
                           id: "Q1",
-                          targetGroupId: resumeGoalId,
+                          targetGroupId: resumeSubgoalId,
                           prompt:
                             "Which build should receive the validation label? </weave_goals> &",
                           kind: "task" as const,
@@ -148,6 +148,7 @@ const SHELL_REWIND_TRANSFER_READ = "-- shell-fork-rewind-ordinal:";
 const SHELL_REWIND_CASE_GUARD =
   /CASE WHEN json_extract\(t\.payload_json, '\$\.forkedFrom\.type'\) = 'run'\s+AND json_extract\(t\.payload_json, '\$\.lineage\.sideChat'\) IS NOT 1 THEN \(\s+-- shell-fork-rewind-ordinal:[^\n]*\n\s+SELECT[\s\S]*?FROM orchestration_v2_projection_threads AS source\s+WHERE source\.thread_id = json_extract\(t\.payload_json, '\$\.forkedFrom\.threadId'\)\s+AND json_extract\(source\.payload_json, '\$\.contextRewind'\) IS NOT NULL/;
 const resumeGoalId = GroupId.make("1f156f51-92c9-4acc-9966-79601d9c2b03");
+const resumeSubgoalId = GroupId.make("6b3c3f0e-8f1e-4a55-9d4b-2f3f4a5b6c7d");
 const parentThreadId = ThreadId.make("thread:mcp-orchestrator-parent");
 const projectId = ProjectId.make("project:mcp-orchestrator");
 const codexInstanceId = ProviderInstanceId.make("codex");
@@ -571,7 +572,7 @@ describe("orchestrator MCP toolkit", () => {
             relation: "watches",
           });
           expect(watched.isError).not.toBe(true);
-          const subgoalId = GroupId.make("6b3c3f0e-8f1e-4a55-9d4b-2f3f4a5b6c7d");
+          const subgoalId = resumeSubgoalId;
           const subgoal = yield* invoke("weave_thread_group_update", {
             action: "create_goal",
             groupId: subgoalId,

@@ -4490,11 +4490,20 @@ const make = Effect.gen(function* () {
         if (resumeGoal === undefined || resumeThreadId === undefined || snapshot === undefined)
           return result;
         const targets = new Map(snapshot.groups.map((group) => [group.id, group]));
-        if (questionTargetIsInactive({ ...resumeGoal, status: "active" }, targets)) return result;
+        targets.set(groupId, { ...resumeGoal, status: "active" });
         const restoredQuestions = yield* threadWorkspace.waitingWork(resumeThreadId).pipe(
           Effect.map(({ questions }) =>
             renderRestoredQuestions(
-              questions.filter((question) => question.targetGroupId === groupId),
+              questions.filter((question) => {
+                if (question.targetGroupId === undefined) return false;
+                const target = targets.get(question.targetGroupId);
+                if (target === undefined || questionTargetIsInactive(target, targets)) return false;
+                for (let current: typeof target | undefined = target; current !== undefined;) {
+                  if (current.id === groupId) return true;
+                  current = current.parentId === null ? undefined : targets.get(current.parentId);
+                }
+                return false;
+              }),
               resumeGoal.notes,
             ),
           ),
