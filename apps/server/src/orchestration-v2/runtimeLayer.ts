@@ -453,7 +453,6 @@ const layerMessageSummaryProvided = MessageSummaryService.layer.pipe(
       layerTextGenerationProvided,
       layerThreadWorkspaceProvided,
       ThreadRecord.layer,
-      layerGroupServiceProvided,
     ),
   ),
 );
