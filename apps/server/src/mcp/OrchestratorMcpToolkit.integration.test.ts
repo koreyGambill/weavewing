@@ -68,7 +68,7 @@ import * as PeerForwarding from "../peer/PeerForwarding.ts";
 import * as PeerLinkRequests from "../peer/PeerLinkRequests.ts";
 import * as PeerLinks from "../peer/PeerLinks.ts";
 
-const decodeGroupHistoryPage = Schema.decodeUnknownSync(GroupHistoryPage);
+const decodeHistoryResult = Schema.decodeUnknownSync(Schema.Struct({ history: GroupHistoryPage }));
 
 const layerOrchestratorToolkit = McpHttpServer.layerOrchestratorToolkit.pipe(
   Layer.provide(
@@ -747,7 +747,7 @@ describe("orchestrator MCP toolkit", () => {
               entries: [{ changes: [{ entity: "group", after: { id: goalId, status: "done" } }] }],
             },
           });
-          const completionPage = decodeGroupHistoryPage(history.structuredContent?.history);
+          const completionPage = decodeHistoryResult(history.structuredContent).history;
           const completionSequence = completionPage.entries[0]?.sequence;
           if (completionSequence === undefined) throw new Error("Missing completion entry");
           const evidenceFor = { goalId, completionSequence };
@@ -762,7 +762,7 @@ describe("orchestrator MCP toolkit", () => {
           const first = yield* invoke("weave_group_list", {
             history: { initiativeId: groupId, evidenceFor, limit: 1 },
           });
-          const firstPage = decodeGroupHistoryPage(first.structuredContent?.history);
+          const firstPage = decodeHistoryResult(first.structuredContent).history;
           expect(firstPage.entries).toMatchObject([
             {
               actor: { kind: "thread", threadId: parentThreadId },
@@ -791,7 +791,7 @@ describe("orchestrator MCP toolkit", () => {
               nextBeforeSequence: expect.any(Number),
             },
           });
-          const latestPage = decodeGroupHistoryPage(latest.structuredContent?.history);
+          const latestPage = decodeHistoryResult(latest.structuredContent).history;
           if (latestPage.nextBeforeSequence === null) throw new Error("Missing evidence cursor");
           const previous = yield* invoke("weave_group_list", {
             history: {
@@ -800,7 +800,7 @@ describe("orchestrator MCP toolkit", () => {
               beforeSequence: latestPage.nextBeforeSequence,
             },
           });
-          const priorPage = decodeGroupHistoryPage(previous.structuredContent?.history);
+          const priorPage = decodeHistoryResult(previous.structuredContent).history;
           expect(priorPage).toEqual({
             ...firstPage,
             entries: [

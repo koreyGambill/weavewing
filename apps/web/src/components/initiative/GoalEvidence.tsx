@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentThreadShell } from "@weave/client-runtime/state/models";
 import {
+  CommandId,
   TrackerLinkUrl,
   type EnvironmentId,
   type GoalCompletionRef,
@@ -9,6 +10,7 @@ import {
 } from "@weave/contracts";
 import { Schema } from "effect";
 import { useId, useState } from "react";
+import { randomUUID } from "../../lib/utils";
 import { useEnvironmentQuery } from "../../state/query";
 import { useSideToolPreferences } from "../SideToolFrame";
 import { Button } from "../ui/button";
@@ -61,10 +63,16 @@ export function GoalEvidence({
   const id = useId();
   const [open, setOpen] = useState(false);
   const [cursors, setCursors] = useState<readonly number[]>([]);
-  const [draft, setDraft] = useState<GoalEvidenceReport | null>(null);
+  const [form, setForm] = useState<{ draft: GoalEvidenceReport; commandId: CommandId } | null>(
+    null,
+  );
+  const draft = form?.draft;
+  function setDraft(value: GoalEvidenceReport | null) {
+    setForm(value ? { draft: value, commandId: CommandId.make(randomUUID()) } : null);
+  }
   const utc = useSideToolPreferences((state) => state.utc);
   const canRead = useAtomValue(groupHistory.permissionAtom(environmentId));
-  const mutation = useGoalMutation(environmentId);
+  const mutation = useGoalMutation(environmentId, form?.commandId);
   const beforeSequence = cursors.at(-1);
   const query = useEnvironmentQuery(
     open && canRead
@@ -102,8 +110,8 @@ export function GoalEvidence({
   const superseded =
     draft?.correctsSequence !== undefined &&
     supported &&
-    !entries.some(
-      (entry) => entry.sequence === draft.correctsSequence && entry.correctedBySequence == null,
+    entries.some(
+      (entry) => entry.sequence === draft.correctsSequence && entry.correctedBySequence != null,
     );
   const invalidLink = draft?.url?.trim() && !isSourceUrl(draft.url.trim());
   const canSave =
@@ -224,7 +232,7 @@ export function GoalEvidence({
                           ))}
                         </SelectPopup>
                       </Select>
-                      <Select
+                      <Select<keyof typeof results>
                         items={results}
                         value={draft.result ?? "none"}
                         onValueChange={(result) => {

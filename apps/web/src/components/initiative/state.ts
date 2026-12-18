@@ -118,7 +118,7 @@ export function useCanEditGoals(environmentId: EnvironmentId | null) {
 
 const isGroupError = Schema.is(GroupError);
 
-export function useGoalMutation(environmentId: EnvironmentId) {
+export function useGoalMutation(environmentId: EnvironmentId, requestId?: CommandId) {
   const allowed = useCanEditGoals(environmentId);
   const dispatch = useAtomCommand(groupEnvironment.dispatch);
   const [pending, setPending] = useState(false);
@@ -126,7 +126,7 @@ export function useGoalMutation(environmentId: EnvironmentId) {
 
   async function change(...commands: GroupCommand[]) {
     if (!allowed || pending) return false;
-    const commandId = CommandId.make(randomUUID());
+    const commandId = requestId ?? CommandId.make(randomUUID());
     setPending(true);
     setError(null);
     const result = await dispatch({ environmentId, input: { commandId, commands } });

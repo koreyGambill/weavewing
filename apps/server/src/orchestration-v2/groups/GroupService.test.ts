@@ -875,10 +875,9 @@ it.effect(
         ...evidence,
         report: { ...evidence.report, correctsSequence: report.sequence },
       };
-      const corrections = yield* Effect.all(
-        ["correct-evidence", "competing-correction"].map((id) =>
-          dispatchEvidence(id, correction).pipe(Effect.result),
-        ),
+      const corrections = yield* Effect.forEach(
+        ["correct-evidence", "competing-correction"],
+        (id) => dispatchEvidence(id, correction).pipe(Effect.result),
         { concurrency: "unbounded" },
       );
       assert.equal(corrections.filter((result) => result._tag === "Success").length, 1);

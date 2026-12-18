@@ -211,7 +211,7 @@ const make = Effect.gen(function* () {
           const before = yield* list();
           if (input.type === "dispatch") {
             const command = input.request.commands.find(
-              ({ type }) => type === "group.add-evidence",
+              (item) => item.type === "group.add-evidence",
             );
             if (command !== undefined) {
               if (input.request.commands.length !== 1) {

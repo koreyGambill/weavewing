@@ -13,6 +13,7 @@ import {
   GroupTrackerLinkId,
   IsoDateTime,
   NonNegativeInt,
+  PositiveInt,
   type CommandId,
   type EnvironmentId,
   type GoalCompletionRef,
@@ -57,7 +58,7 @@ const decodeHistory = Schema.decodeUnknownEffect(
     actor: Schema.fromJsonString(GroupHistoryActor),
     changes: Schema.fromJsonString(Schema.Array(GroupHistoryChange)),
     evidence: Schema.optionalKey(Schema.fromJsonString(GoalEvidence)),
-    correctedBySequence: Schema.optionalKey(Schema.NullOr(NonNegativeInt)),
+    correctedBySequence: Schema.optionalKey(Schema.NullOr(PositiveInt)),
   }),
 );
 const decodeOpenGoals = Schema.decodeUnknownEffect(Schema.fromJsonString(GroupOpenGoals));
@@ -106,7 +107,7 @@ const correctionSequence = (sql: SqlClient.SqlClient) => sql`(
   SELECT later.sequence
   FROM orchestration_initiative_history AS later
   JOIN orchestration_group_events AS correction ON correction.sequence = later.sequence
-  WHERE later.initiative_id = history.initiative_id AND later.sequence > history.sequence
+  WHERE later.initiative_id = history.initiative_id AND later.sequence > history.sequence AND later.changes_json = '[]'
     AND json_extract(correction.payload_json, '$.evidence.report.correctsSequence') = history.sequence
   LIMIT 1
 )`;
@@ -127,8 +128,8 @@ export const readGroupHistory = Effect.fn("GroupStore.readHistory")(function* (
       ${input.beforeSequence === undefined ? sql`` : sql`AND history.sequence < ${input.beforeSequence}`}
       ${
         input.evidenceFor === undefined
-          ? sql`AND json_type(event.payload_json, '$.evidence') IS NULL`
-          : sql`AND ${matchesCompletion(sql, input.evidenceFor)}`
+          ? sql`AND history.changes_json <> '[]'`
+          : sql`AND history.changes_json = '[]' AND ${matchesCompletion(sql, input.evidenceFor)}`
       }
     ORDER BY history.sequence DESC LIMIT ${limit + 1}
   `.pipe(NodeSqliteClient.readOnly);
@@ -163,7 +164,7 @@ export const validateGoalEvidence = Effect.fn("GroupStore.validateGoalEvidence")
   `;
   // History includes both sides of a move. Resolve the initiative on the completed side.
   let parentId = completion?.parentId ?? null;
-  while (parentId !== null) {
+  while (parentId !== null && parentId !== initiativeId) {
     const parents = yield* sql<{ readonly kind: Group["kind"]; readonly parentId: GroupId | null }>`
       SELECT json_extract(parent.value, '$.kind') AS kind,
         json_extract(parent.value, '$.parentId') AS parentId

@@ -410,6 +410,7 @@ const setup = Effect.fnUntraced(function* (
     Stream.filter(SubscriptionRef.changes(live), (value) => value !== null),
   );
   const commands: GroupCommand[] = [];
+  const evidenceIds: string[] = [];
   const reports: GroupHistoryPage["entries"][number][] = [];
   let rejectEvidence = options.evidence;
 
@@ -420,21 +421,19 @@ const setup = Effect.fnUntraced(function* (
     options.scopes ? { scopes: options.scopes } : {},
   );
   const subscription = answerRpc(WS_METHODS.groupsSubscribe, subscribe);
-  const dispatch = answerRpc(WS_METHODS.groupsDispatch, ({ commands: batch }: GroupDispatchInput) =>
+  const dispatch = answerRpc(WS_METHODS.groupsDispatch, (input: GroupDispatchInput) =>
     Effect.gen(function* () {
+      const { commandId, commands: batch } = input;
       const previous = (yield* SubscriptionRef.get(live)) ?? initial;
       let groups = [...previous.groups];
       let memberships = [...previous.memberships];
       commands.push(...batch);
       for (const command of batch) {
         if (command.type === "group.add-evidence") {
+          evidenceIds.push(commandId);
           if (rejectEvidence) {
             rejectEvidence = false;
-            return yield* Effect.fail(
-              new GroupError({
-                reason: "evidence-conflict",
-              }),
-            );
+            return yield* new GroupError({ reason: "evidence-conflict" });
           }
           const index = reports.findIndex(
             (entry) => entry.sequence === command.report.correctsSequence,
@@ -634,6 +633,7 @@ const setup = Effect.fnUntraced(function* (
     lead,
     helper,
     commands,
+    evidenceIds,
     loadHistory,
     subscribe,
     pageUrl: `/initiatives/${initiativeId}?initiativeEnvironment=${ENVIRONMENT_ID}`,
@@ -1429,6 +1429,9 @@ it.effect("retries an evidence draft and scopes corrections to the selected comp
         .element(evidence.getByRole("button", { name: "Correct entry #10" }))
         .not.toBeInTheDocument();
       await expect.element(evidence.getByText("Reported test outcome")).toBeVisible();
+      expect(fixture.evidenceIds).toHaveLength(3);
+      expect(fixture.evidenceIds[0]).toBe(fixture.evidenceIds[1]);
+      expect(fixture.evidenceIds[2]).not.toBe(fixture.evidenceIds[1]);
       expect(fixture.commands.at(-1)).toEqual({
         type: "group.add-evidence",
         groupId: fixture.firstId,
