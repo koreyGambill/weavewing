@@ -105,7 +105,7 @@ export function ComposerInlineControl(props: {
           </Animated.View>
         )}
         {!props.iconOnly && props.suffix ? (
-          <View className="min-w-0 shrink">{props.suffix}</View>
+          <View className="min-w-0 max-w-[45%] shrink-0">{props.suffix}</View>
         ) : null}
         {props.showChevron === false ? null : (
           <SymbolView

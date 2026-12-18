@@ -1412,6 +1412,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
           {isFocused && isKeyboardVisible ? (
             <ComposerInlineControl
               label="Hide keyboard"
+              iconOnly={props.stacked}
               icon={{ ios: "keyboard.chevron.compact.down", android: "keyboard_hide" }}
               showChevron={false}
               onPress={() => inputRef.current?.blur()}
