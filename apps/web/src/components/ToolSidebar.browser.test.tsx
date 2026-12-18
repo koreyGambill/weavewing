@@ -1118,7 +1118,7 @@ const emptyWorkspace: ThreadWorkspace = {
 };
 
 it.each([
-  ["a waiting task", { name: "T1: Rotate the webhook secret" }, "checklist"],
+  ["a waiting task", { name: "T1: Rotate the webhook secret" }, "questions"],
   ["the composer's Artifacts button", { name: "Artifacts", exact: true }, "links"],
 ] as const)(
   "keeps an unpinned panel open when %s outside it opens a view",
@@ -1147,8 +1147,8 @@ it.each([
   },
 );
 
-function viewTitle(view: "checklist" | "links") {
-  return view === "checklist" ? "Marks" : "Library";
+function viewTitle(view: "questions" | "links") {
+  return view === "questions" ? "Collaboration" : "Library";
 }
 
 it("closes the thread drawer and focuses the panel when the shortcut opens it on a phone", async () => {

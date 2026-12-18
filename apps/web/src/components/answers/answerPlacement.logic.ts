@@ -24,7 +24,7 @@ export function withUnplacedAnswerCards(
         kind: "thread-answer",
         id: `tracked-answer-fallback:${ask.id}`,
         createdAt: entries[0]?.createdAt ?? answer.answeredAt,
-        runId: null,
+        runId: answer.runId,
         answerRef: { id: ask.id, n: answer.n },
       },
     ];
