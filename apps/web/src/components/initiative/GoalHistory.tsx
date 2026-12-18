@@ -1,4 +1,4 @@
-import type { EnvironmentId, GroupId, ScopedThreadRef } from "@weave/contracts";
+import type { EnvironmentId, GroupId, ScopedThreadRef, ThreadId } from "@weave/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { useState } from "react";
 import { useEnvironmentQuery } from "../../state/query";
@@ -20,7 +20,7 @@ export function GoalHistory({
   environmentId: EnvironmentId;
   initiativeId: GroupId;
   goalId?: GroupId;
-  threads: ReadonlyArray<{ environmentId: EnvironmentId; id: string; title: string }>;
+  threads: ReadonlyArray<{ environmentId: EnvironmentId; id: ThreadId; title: string }>;
 }) {
   const [cursors, setCursors] = useState<readonly number[]>([]);
   const { utc, setUtc } = useSideToolPreferences();
