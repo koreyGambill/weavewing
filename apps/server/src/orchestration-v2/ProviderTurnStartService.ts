@@ -612,7 +612,7 @@ export const layer: Layer.Layer<
     const upkeepDeliveries = makeBriefUpkeepDeliveries();
     const documentDeliveries = new Map<
       OrchestrationV2ProviderThread["id"],
-      { scope: string; receipts: readonly RetainedDelivery[] }
+      { scope: string; receipts: readonly RetainedDelivery[]; nextOffset: number }
     >();
     const clearPendingContextCarry = Effect.fn("ProviderTurnStartService.clearPendingContextCarry")(
       function* (
@@ -3343,7 +3343,9 @@ export const layer: Layer.Layer<
               sizing: sizingFor(prompt.text),
             });
             let acceptDocuments: (() => void) | undefined;
-            if (recoveredDocuments !== undefined && recoveredDocuments.context !== "") {
+            if (recoveredDocuments?.context === "") {
+              acceptDocuments = recoveredDocuments.accept;
+            } else if (recoveredDocuments !== undefined) {
               const candidate = prompt.withDocuments(recoveredDocuments.context);
               if (
                 promptCharsLeftFor === undefined ||
@@ -4379,49 +4381,9 @@ export const layer: Layer.Layer<
         );
         const prior = documentDeliveries.get(shape.target.id);
         const nativeKnown = shape.target.nativeThreadRef?.nativeId != null;
-        const retained = nativeKnown && prior?.scope === scope ? prior.receipts : [];
-        const finish = (
-          entries: Parameters<typeof Documents.renderRecovery>[0],
-          budget: number,
-        ) => {
-          const context = Documents.renderRecovery(entries, budget);
-          const receipts = new Map(retained.map((entry) => [entry.documentId, entry]));
-          for (const entry of entries) {
-            const mode = entry.delivery;
-            if (mode === undefined || mode === "retained" || entry.revision === undefined) continue;
-            // Packing can omit a row or replace its body with an oversized notice.
-            const row = Documents.renderRecovery([entry], budget).match(
-              /<document>\n([^\n]*)\n[\s\S]*?<\/document>/,
-            );
-            if (
-              row !== null &&
-              row[1]?.includes(`"status":"${mode}"`) &&
-              context.includes(row[0])
-            ) {
-              receipts.set(entry.documentId, {
-                documentId: entry.documentId,
-                revision: entry.revision,
-                mode,
-              });
-            }
-          }
-          return {
-            context,
-            accept: () => {
-              if (!nativeKnown || receipts.size === 0) return;
-              documentDeliveries.delete(shape.target.id);
-              documentDeliveries.set(shape.target.id, {
-                scope,
-                receipts: [...receipts.values()].slice(-16),
-              });
-              if (documentDeliveries.size > 256) {
-                const oldest = documentDeliveries.keys().next();
-                if (!oldest.done) documentDeliveries.delete(oldest.value);
-              }
-            },
-          };
-        };
-        const selection = {
+        const previous = nativeKnown && prior?.scope === scope ? prior : undefined;
+        const retained = previous?.receipts ?? [];
+        const recovered = yield* documents.recover({
           projection: documentProjection,
           thread: documentThread,
           links: documentLinks,
@@ -4432,46 +4394,29 @@ export const layer: Layer.Layer<
             ? {}
             : { project: { id: projection.thread.projectId, root: checkout } }),
           retained,
-          recovery: true,
-        };
-        const selected = (yield* documents.select({
-          ...selection,
+          offset: previous?.nextOffset ?? 0,
           summaries: new Map(),
           bodyBudgetBytes: bytes,
-        })).filter((entry) => entry.delivery !== "retained");
-        const pinnedLinks = documentLinks.filter(({ userPinned }) => userPinned === true);
-        if (
-          availableBytes <= bytes ||
-          pinnedLinks.length === 0 ||
-          !selected.some((entry) => entry.gap === "oversized")
-        )
-          return finish(selected, bytes);
-
-        const pinBytes = Math.min(32 * 1024 - 32, availableBytes);
-        const pins = yield* documents.select({
-          ...selection,
-          links: pinnedLinks,
-          summaries: new Map(),
-          bodyBudgetBytes: pinBytes,
+          pinBudgetBytes: Math.min(32 * 1024 - 32, availableBytes),
         });
-        const recovered = new Map(
-          pins.flatMap((entry) =>
-            entry.text !== undefined &&
-            Documents.renderRecovery([entry], pinBytes).includes("<document>")
-              ? [[entry.documentId, entry] as const]
-              : [],
-          ),
-        );
-        const expanded = selected.map((entry) => {
-          const pin = recovered.get(entry.documentId);
-          return entry.gap === "oversized" && pin !== undefined
-            ? { ...pin, groups: entry.groups }
-            : entry;
-        });
-        return finish(
-          expanded,
-          expanded.some((entry, index) => entry !== selected[index]) ? pinBytes : bytes,
-        );
+        return {
+          context: recovered.content,
+          accept: () => {
+            if (!nativeKnown) return;
+            const receipts = new Map(retained.map((entry) => [entry.documentId, entry]));
+            for (const entry of recovered.receipts) receipts.set(entry.documentId, entry);
+            documentDeliveries.delete(shape.target.id);
+            documentDeliveries.set(shape.target.id, {
+              scope,
+              nextOffset: recovered.nextOffset,
+              receipts: [...receipts.values()],
+            });
+            if (documentDeliveries.size > 256) {
+              const oldest = documentDeliveries.keys().next();
+              if (!oldest.done) documentDeliveries.delete(oldest.value);
+            }
+          },
+        };
       });
       // A one-character history stands in so the separators history brings are measured too.
       const measuredPrompt = (input: Omit<Parameters<typeof promptFor>[0], "history">) =>

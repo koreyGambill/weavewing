@@ -18,10 +18,12 @@ import * as Option from "effect/Option";
 import * as WorkspaceFiles from "../workspace/WorkspaceFileSystem.ts";
 import * as Workspaces from "./ThreadWorkspace.ts";
 import {
+  deliverDocuments,
+  documentCandidates,
   eligibleGroups,
-  selectDocuments,
   type AuthorizedDocument,
   type Link,
+  type Mode,
   type RetainedDelivery,
 } from "./documentSelection.ts";
 
@@ -48,15 +50,24 @@ interface SelectInput {
   readonly retained: readonly RetainedDelivery[];
   readonly bodyBudgetBytes: number;
   readonly recovery?: boolean;
+  readonly offset?: number;
+  readonly pinBudgetBytes?: number;
 }
 
-type Delivery = ReturnType<typeof selectDocuments>[number] & {
+type Delivery = ReturnType<typeof deliverDocuments>[number] & {
   readonly source?: GroupDocumentSource;
 };
 
 export class AttachedDocuments extends Context.Service<
   AttachedDocuments,
-  { readonly select: (input: SelectInput) => Effect.Effect<readonly Delivery[]> }
+  {
+    readonly select: (input: SelectInput) => Effect.Effect<readonly Delivery[]>;
+    readonly recover: (input: SelectInput) => Effect.Effect<{
+      readonly content: string;
+      readonly receipts: readonly RetainedDelivery[];
+      readonly nextOffset: number;
+    }>;
+  }
 >()("weave/threadWorkspace/AttachedDocuments") {}
 
 const digest = (parts: readonly (string | number)[]) =>
@@ -78,6 +89,7 @@ const make = Effect.gen(function* () {
   const resolve = Effect.fn("AttachedDocuments.resolve")(function* (
     source: GroupDocumentSource,
     { project, thread, recovery }: SelectInput,
+    requested: Mode,
     pinned: boolean,
   ): Effect.fn.Return<AuthorizedDocument | "oversized" | undefined> {
     if (source.kind === "artifact") {
@@ -129,14 +141,15 @@ const make = Effect.gen(function* () {
     if (file === undefined || file.exists === false || file.relativePath !== source.path)
       return undefined;
     const recoveryLimit = pinned ? PINNED_RECOVERY_BYTES : ORDINARY_RECOVERY_BYTES;
-    if (file.truncated || (recovery && file.byteLength > recoveryLimit)) return "oversized";
+    if (file.truncated || (recovery && requested === "full" && file.byteLength > recoveryLimit))
+      return "oversized";
     return {
       revision: `sha256:${digest([file.byteLength, file.contents])}`,
-      text: file.contents,
+      ...(requested === "full" ? { text: file.contents } : {}),
     };
   });
 
-  const select = Effect.fn("AttachedDocuments.select")(function* (input: SelectInput) {
+  const load = Effect.fn("AttachedDocuments.load")(function* (input: SelectInput) {
     const eligible = eligibleGroups(input.projection, input.thread);
     const sources = new Map<string, GroupDocumentSource>();
     const links = input.links.flatMap(({ source, ...link }) => {
@@ -149,16 +162,17 @@ const make = Effect.gen(function* () {
       sources.set(id, source);
       return [{ ...link, documentId: id }];
     });
+    const candidates = documentCandidates({ ...input, links });
+    const offset = (input.offset ?? 0) % (candidates.length || 1);
+    const batch = input.recovery
+      ? [...candidates.slice(offset), ...candidates.slice(0, offset)].slice(
+          0,
+          MAX_RECOVERED_DOCUMENTS,
+        )
+      : candidates;
     const documents = new Map<string, AuthorizedDocument | "oversized">();
-    const ids = input.recovery
-      ? selectDocuments({ ...input, links, documents })
-          .slice(0, MAX_RECOVERED_DOCUMENTS)
-          .map(({ documentId }) => documentId)
-      : [...sources.keys()];
-    const pinned = new Set(links.filter((link) => link.userPinned).map((link) => link.documentId));
-    for (const id of ids) {
-      const source = sources.get(id)!;
-      const document = yield* resolve(source, input, pinned.has(id));
+    for (const { documentId: id, requested, pinned } of batch) {
+      const document = yield* resolve(sources.get(id)!, input, requested, pinned);
       if (document === undefined) continue;
       const summary = input.summaries.get(id);
       documents.set(
@@ -166,22 +180,58 @@ const make = Effect.gen(function* () {
         document === "oversized" || summary === undefined ? document : { ...document, summary },
       );
     }
-    const deliveries = selectDocuments({
+    const deliveries = deliverDocuments(batch, {
       ...input,
-      links,
       documents,
       bodyBudgetBytes: input.recovery ? Infinity : input.bodyBudgetBytes,
-    })
-      .slice(0, input.recovery ? MAX_RECOVERED_DOCUMENTS + 1 : Infinity)
-      .map((delivery): Delivery =>
-        !documents.has(delivery.documentId)
-          ? delivery
-          : { ...delivery, source: sources.get(delivery.documentId)! },
-      );
-    return input.recovery ? packRecovery(deliveries, input.bodyBudgetBytes).deliveries : deliveries;
+    }).map((delivery): Delivery =>
+      !documents.has(delivery.documentId)
+        ? delivery
+        : { ...delivery, source: sources.get(delivery.documentId)! },
+    );
+    return {
+      deliveries,
+      pinned: new Set(batch.filter((entry) => entry.pinned).map((entry) => entry.documentId)),
+      hasOmissions: batch.length < candidates.length,
+      nextOffset: (offset + batch.length) % (candidates.length || 1),
+    };
   });
 
-  return AttachedDocuments.of({ select });
+  const select = Effect.fn("AttachedDocuments.select")(function* (input: SelectInput) {
+    const { deliveries, hasOmissions } = yield* load(input);
+    return input.recovery
+      ? packRecovery(deliveries, input.bodyBudgetBytes, hasOmissions).deliveries
+      : deliveries;
+  });
+
+  const recover = Effect.fn("AttachedDocuments.recover")(function* (input: SelectInput) {
+    const { deliveries, pinned, hasOmissions, nextOffset } = yield* load({ ...input, recovery: true });
+    const ordinary = packRecovery(deliveries, input.bodyBudgetBytes, hasOmissions);
+    const pinBudget = input.pinBudgetBytes ?? input.bodyBudgetBytes;
+    let packed = ordinary;
+    if (pinBudget > input.bodyBudgetBytes && pinned.size > 0) {
+      const ordinaryRows = new Map(ordinary.deliveries.map((entry) => [entry.documentId, entry]));
+      const expanded = deliveries.flatMap((entry) => {
+        if (pinned.has(entry.documentId)) return [entry];
+        const row = ordinaryRows.get(entry.documentId);
+        return row === undefined ? [] : [row];
+      });
+      const candidate = packRecovery(
+        expanded,
+        pinBudget,
+        hasOmissions || ordinary.omittedIds.some((id) => !pinned.has(id)),
+      );
+      if (
+        candidate.receipts.some(
+          ({ documentId }) => pinned.has(documentId) && ordinaryRows.get(documentId)?.delivery !== "full",
+        )
+      )
+        packed = candidate;
+    }
+    return { content: packed.content, receipts: packed.receipts, nextOffset };
+  });
+
+  return AttachedDocuments.of({ select, recover });
 });
 
 export const layer = Layer.effect(AttachedDocuments, make);
@@ -215,13 +265,15 @@ ${metadata}
 ${entry.text === undefined ? "" : escape(entry.text) + "\n"}</document>\n`;
 }
 
-function packRecovery(entries: readonly Delivery[], budget: number) {
+function packRecovery(entries: readonly Delivery[], budget: number, hasOmissions = false) {
   let remaining =
     Math.min(budget, PINNED_RECOVERY_BYTES) - Buffer.byteLength(recoveryOpen + recoveryClose);
   let body = "";
-  let hasOmissions = entries.length > MAX_RECOVERED_DOCUMENTS;
-  const deliveries = entries.map((entry, index): Delivery => {
-    if (index >= MAX_RECOVERED_DOCUMENTS) return entry;
+  const deliveries: Delivery[] = [];
+  const receipts: RetainedDelivery[] = [];
+  const omittedIds: string[] = [];
+  for (let entry of entries) {
+    if (entry.delivery === "retained") continue;
     let row =
       entry.text !== undefined && Buffer.byteLength(entry.text) > remaining
         ? undefined
@@ -231,16 +283,25 @@ function packRecovery(entries: readonly Delivery[], budget: number) {
       entry = { ...metadata, gap: "oversized" };
       row = recoveryRow(entry);
     }
-    if (row !== undefined && Buffer.byteLength(row) <= remaining) {
-      body += row;
-      remaining -= Buffer.byteLength(row);
-    } else {
-      hasOmissions = true;
+    if (row === undefined || Buffer.byteLength(row) > remaining) {
+      omittedIds.push(entry.documentId);
+      continue;
     }
-    return entry;
-  });
-  if (hasOmissions && Buffer.byteLength(omitted) <= remaining) body += omitted;
-  return { deliveries, content: body === "" ? "" : recoveryOpen + body + recoveryClose };
+    body += row;
+    remaining -= Buffer.byteLength(row);
+    deliveries.push(entry);
+    if (entry.delivery !== undefined && entry.revision !== undefined) {
+      receipts.push({ documentId: entry.documentId, revision: entry.revision, mode: entry.delivery });
+    }
+  }
+  if ((hasOmissions || omittedIds.length > 0) && Buffer.byteLength(omitted) <= remaining)
+    body += omitted;
+  return {
+    deliveries,
+    receipts,
+    omittedIds,
+    content: body === "" ? "" : recoveryOpen + body + recoveryClose,
+  };
 }
 
 export function renderRecovery(deliveries: readonly Delivery[], budget: number) {

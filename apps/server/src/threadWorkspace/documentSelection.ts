@@ -67,15 +67,11 @@ export function eligibleGroups(projection: GroupProjection, source: ScopedThread
   return eligible;
 }
 
-/** Select deliveries from authorized inputs. Supply receipts only for context retained by this session. */
-export function selectDocuments(input: {
+export function documentCandidates(input: {
   projection: GroupProjection;
   thread: ScopedThreadRef;
   links: readonly Link[];
-  documents: ReadonlyMap<string, AuthorizedDocument | "oversized">;
-  retained: readonly RetainedDelivery[];
-  bodyBudgetBytes: number;
-}): Selection[] {
+}) {
   const eligible = eligibleGroups(input.projection, input.thread);
   const candidates = new Map<string, { groups: Set<GroupId>; priority: number; mode: Mode }>();
   for (const link of input.links) {
@@ -103,7 +99,6 @@ export function selectDocuments(input: {
     candidates.set(link.documentId, entry);
   }
 
-  let budget = Math.max(0, input.bodyBudgetBytes || 0);
   return [...candidates]
     .sort(
       ([a, left], [b, right]) =>
@@ -111,8 +106,27 @@ export function selectDocuments(input: {
         strength[right.mode] - strength[left.mode] ||
         compare(a, b),
     )
-    .map(([documentId, { groups, mode }]): Selection => {
-      const base = { documentId, groups: [...groups].sort(compare), requested: mode };
+    .map(([documentId, { groups, mode, priority }]) => ({
+      documentId,
+      groups: [...groups].sort(compare),
+      requested: mode,
+      pinned: priority === preference.pin,
+    }));
+}
+
+type Candidate = ReturnType<typeof documentCandidates>[number];
+
+export function deliverDocuments(
+  candidates: readonly Candidate[],
+  input: {
+    documents: ReadonlyMap<string, AuthorizedDocument | "oversized">;
+    retained: readonly RetainedDelivery[];
+    bodyBudgetBytes: number;
+  },
+): Selection[] {
+  let budget = Math.max(0, input.bodyBudgetBytes || 0);
+  return candidates.map(({ pinned: _pinned, ...base }): Selection => {
+      const { documentId, requested: mode } = base;
       const document = input.documents.get(documentId);
       if (!document) return { ...base, gap: "missing" };
       if (document === "oversized") return { ...base, gap: "oversized" };
@@ -142,4 +156,12 @@ export function selectDocuments(input: {
       budget -= bytes;
       return { ...current, delivery: mode, text: body };
     });
+}
+
+
+/** Select deliveries from authorized inputs. Supply receipts only for context retained by this session. */
+export function selectDocuments(
+  input: Parameters<typeof documentCandidates>[0] & Parameters<typeof deliverDocuments>[1],
+): Selection[] {
+  return deliverDocuments(documentCandidates(input), input);
 }

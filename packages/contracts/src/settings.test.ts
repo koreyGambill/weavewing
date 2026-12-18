@@ -89,7 +89,9 @@ it("defaults the design documents folder and preserves environment overrides and
       designDocumentsDirectory: ` ${designDocumentsDirectory} `,
     });
     expect(patch).toEqual({ designDocumentsDirectory });
-    settings = decodeServerSettingsWire(encodeServerSettingsWire({ ...settings, ...patch }));
+    settings = decodeServerSettingsWire(
+      encodeServerSettingsWire(decodeServerSettings({ ...settings, ...patch })),
+    );
     expect(settings).toMatchObject({ designDocumentsDirectory });
   }
 });
