@@ -3574,10 +3574,12 @@ body:has([data-sidebar-state="collapsed"] [data-sidebar-control] .workspace-wind
   0%,
   12% {
     opacity: 0;
+    visibility: hidden;
   }
   25%,
   to {
     opacity: 1;
+    visibility: visible;
   }
 }
 

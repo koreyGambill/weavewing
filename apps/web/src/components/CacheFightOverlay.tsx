@@ -126,8 +126,8 @@ export function CacheFightOverlay() {
             {fight.provider}
           </text>
         </svg>
-        <div className="grid w-full justify-items-center rounded-lg border border-border bg-card p-3 text-center text-card-foreground">
-          <div className="cache-fight-caption my-1 grid gap-0.5" role="status">
+        <div className="cache-fight-caption grid w-full justify-items-center rounded-lg border border-border bg-card p-3 text-center text-card-foreground">
+          <div className="my-1 grid gap-0.5" role="status">
             <strong>{fight.title}</strong>
             <span className="text-xs text-muted-foreground">{fight.detail}</span>
           </div>
