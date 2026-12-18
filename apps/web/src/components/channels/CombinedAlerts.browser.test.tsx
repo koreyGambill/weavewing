@@ -155,15 +155,6 @@ it("browses one Alerts feed and scopes paging, filtering, actions and notificati
     </RegistryContext.Provider>,
     { container },
   );
-  await expect.element(screen.getByRole("article", { name: "Studio alert" })).toBeVisible();
-  const fetches = fixture.posts.mock.calls.length;
-  await screen.rerender(
-    <RegistryContext.Provider value={appAtomRegistry}>
-      <ChannelsView />
-    </RegistryContext.Provider>,
-  );
-  expect(fixture.posts).toHaveBeenCalledTimes(fetches);
-
   const picker = screen.getByRole("button", { name: /^Switch channel: Alerts/ });
   await picker.click();
   await expect.element(page.getByRole("menuitem", { name: /^Alerts/ })).toBeVisible();

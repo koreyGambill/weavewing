@@ -147,7 +147,7 @@ function pageCursor(scrollback: Scrollback) {
 type ScrollbackReading = {
   atBottom: boolean;
   newestId: number | undefined;
-  visibleKeys: ReadonlySet<string>;
+  visibleKeys: () => ReadonlySet<string>;
 };
 
 export type ScrollbackReadHandler = (
@@ -342,7 +342,7 @@ export function useChannelScrollback({
       {
         atBottom,
         newestId: newest?.post.id,
-        visibleKeys: visiblePostKeys(node),
+        visibleKeys: () => visiblePostKeys(node),
       },
       getReadPages,
     );

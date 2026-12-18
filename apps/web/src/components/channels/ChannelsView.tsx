@@ -356,7 +356,7 @@ function ChannelFeed({
           markRead(soleEntry, reading.newestId);
         return;
       }
-      for (const key of reading.visibleKeys) seenAlerts.current.add(key);
+      for (const key of reading.visibleKeys()) seenAlerts.current.add(key);
       for (const { key, page } of getReadPages()) {
         const item = readable.find((entry) => entry.key === key);
         if (!item || !ready.has(key)) continue;
