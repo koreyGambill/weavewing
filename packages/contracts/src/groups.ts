@@ -386,6 +386,7 @@ export const GroupHistoryEntry = Schema.Struct({
   actor: GroupHistoryActor,
   changes: Schema.Array(GroupHistoryChange),
   evidence: Schema.optionalKey(GoalEvidence),
+  correctedBySequence: Schema.optionalKey(Schema.NullOr(PositiveInt)),
 });
 
 export const GroupHistoryInput = Schema.Struct({

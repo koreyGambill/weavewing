@@ -57,6 +57,7 @@ const decodeHistory = Schema.decodeUnknownEffect(
     actor: Schema.fromJsonString(GroupHistoryActor),
     changes: Schema.fromJsonString(Schema.Array(GroupHistoryChange)),
     evidence: Schema.optionalKey(Schema.fromJsonString(GoalEvidence)),
+    correctedBySequence: Schema.optionalKey(Schema.NullOr(NonNegativeInt)),
   }),
 );
 const decodeOpenGoals = Schema.decodeUnknownEffect(Schema.fromJsonString(GroupOpenGoals));
@@ -101,6 +102,15 @@ const matchesCompletion = (sql: SqlClient.SqlClient, ref: GoalCompletionRef) => 
   AND json_extract(event.payload_json, '$.evidence.completionSequence') = ${ref.completionSequence}
 `;
 
+const correctionSequence = (sql: SqlClient.SqlClient) => sql`(
+  SELECT later.sequence
+  FROM orchestration_initiative_history AS later
+  JOIN orchestration_group_events AS correction ON correction.sequence = later.sequence
+  WHERE later.initiative_id = history.initiative_id AND later.sequence > history.sequence
+    AND json_extract(correction.payload_json, '$.evidence.report.correctsSequence') = history.sequence
+  LIMIT 1
+)`;
+
 /** Read the newest changes first, including after the initiative itself has been deleted. */
 export const readGroupHistory = Effect.fn("GroupStore.readHistory")(function* (
   sql: SqlClient.SqlClient,
@@ -110,7 +120,7 @@ export const readGroupHistory = Effect.fn("GroupStore.readHistory")(function* (
   const rows = yield* sql`
     SELECT event.sequence, event.occurred_at AS "occurredAt", event.actor_json AS actor,
       history.changes_json AS changes
-      ${input.evidenceFor === undefined ? sql`` : sql`, json_extract(event.payload_json, '$.evidence') AS evidence`}
+      ${input.evidenceFor === undefined ? sql`` : sql`, json_extract(event.payload_json, '$.evidence') AS evidence, ${correctionSequence(sql)} AS correctedBySequence`}
     FROM orchestration_initiative_history AS history
     JOIN orchestration_group_events AS event ON event.sequence = history.sequence
     WHERE history.initiative_id = ${input.initiativeId}
@@ -177,14 +187,7 @@ export const validateGoalEvidence = Effect.fn("GroupStore.validateGoalEvidence")
     WHERE history.initiative_id = ${initiativeId}
       AND history.sequence = ${correctsSequence}
       AND ${matchesCompletion(sql, evidence)}
-      AND NOT EXISTS (
-        SELECT 1
-        FROM orchestration_initiative_history AS later
-        JOIN orchestration_group_events AS correction ON correction.sequence = later.sequence
-        WHERE later.initiative_id = history.initiative_id AND later.sequence > history.sequence
-          AND json_extract(correction.payload_json, '$.evidence.report.correctsSequence')
-            = history.sequence
-      )
+      AND ${correctionSequence(sql)} IS NULL
   `;
   if (prior === undefined) return yield* new GroupError({ reason: "evidence-conflict" });
 });

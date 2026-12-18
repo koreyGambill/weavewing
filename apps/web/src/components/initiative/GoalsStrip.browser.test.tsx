@@ -436,6 +436,11 @@ const setup = Effect.fnUntraced(function* (
               }),
             );
           }
+          const index = reports.findIndex(
+            (entry) => entry.sequence === command.report.correctsSequence,
+          );
+          if (index >= 0)
+            reports[index] = { ...reports[index]!, correctedBySequence: 10 + reports.length };
           reports.unshift({
             sequence: 10 + reports.length,
             occurredAt: confirmedAt,
@@ -1402,6 +1407,9 @@ it.effect("retries an evidence draft and scopes corrections to the selected comp
       await evidence.getByRole("button", { name: "Add evidence" }).click();
       const summary = evidence.getByRole("textbox", { name: "Evidence summary" });
       await summary.fill("Reported test outcome");
+      await evidence.getByText("Details (optional)").click();
+      await evidence.getByRole("textbox", { name: "Revision" }).fill("build-27");
+      await evidence.getByRole("textbox", { name: "Destination" }).fill("Review laptop");
       const save = evidence.getByRole("button", { name: "Save evidence" });
       await save.click();
       await expect
@@ -1416,13 +1424,23 @@ it.effect("retries an evidence draft and scopes corrections to the selected comp
         .fill("Revised outcome");
       await save.click();
       await expect.element(evidence.getByText("Corrects entry #10")).toBeVisible();
+      await expect.element(evidence.getByText("Corrected by entry #11")).toBeVisible();
+      await expect
+        .element(evidence.getByRole("button", { name: "Correct entry #10" }))
+        .not.toBeInTheDocument();
       await expect.element(evidence.getByText("Reported test outcome")).toBeVisible();
       expect(fixture.commands.at(-1)).toEqual({
         type: "group.add-evidence",
         groupId: fixture.firstId,
         initiativeId: fixture.initiativeId,
         completionSequence: 4,
-        report: { kind: "other", summary: "Revised outcome", correctsSequence: 10 },
+        report: {
+          kind: "other",
+          summary: "Revised outcome",
+          revision: "build-27",
+          destination: "Review laptop",
+          correctsSequence: 10,
+        },
       });
       await report.getByRole("button", { name: "Earlier completion" }).click();
       await report.getByRole("button", { name: "Evidence", exact: true }).click();

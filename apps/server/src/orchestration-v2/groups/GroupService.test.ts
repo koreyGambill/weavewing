@@ -894,6 +894,7 @@ it.effect(
         evidenceFor,
         beforeSequence: latest.nextBeforeSequence!,
       });
+      assert.equal(original.entries[0]?.correctedBySequence, latest.entries[0]?.sequence);
       assert.deepEqual(original.entries[0]?.actor, owner);
       assert.isString(original.entries[0]?.occurredAt);
       assert.deepEqual(original.entries[0]?.changes, []);

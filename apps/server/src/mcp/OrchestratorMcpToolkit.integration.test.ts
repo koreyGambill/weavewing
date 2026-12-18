@@ -800,7 +800,13 @@ describe("orchestrator MCP toolkit", () => {
               beforeSequence: latestPage.nextBeforeSequence,
             },
           });
-          expect(previous.structuredContent).toEqual(first.structuredContent);
+          const priorPage = decodeGroupHistoryPage(previous.structuredContent?.history);
+          expect(priorPage).toEqual({
+            ...firstPage,
+            entries: [
+              { ...firstPage.entries[0], correctedBySequence: latestPage.entries[0]?.sequence },
+            ],
+          });
           expect(
             (yield* invoke("weave_group_list", {
               history: { initiativeId: groupId, limit: 1 },

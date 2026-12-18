@@ -4,6 +4,7 @@ import {
   TrackerLinkUrl,
   type EnvironmentId,
   type GoalCompletionRef,
+  type GoalEvidenceReport,
   type GroupId,
 } from "@weave/contracts";
 import { Schema } from "effect";
@@ -11,9 +12,34 @@ import { useId, useState } from "react";
 import { useEnvironmentQuery } from "../../state/query";
 import { useSideToolPreferences } from "../SideToolFrame";
 import { Button } from "../ui/button";
+import { Input } from "../ui/input";
+import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
+import { Tooltip, TooltipTrigger, TooltipPopup } from "../ui/tooltip";
 import { Textarea } from "../ui/textarea";
 import { ThreadLink } from "./GoalAssignments";
 import { groupHistory, useGoalMutation } from "./state";
+
+const kinds = {
+  implementation: "Implementation",
+  review: "Review",
+  test: "Test",
+  landing: "Landing",
+  release: "Release",
+  install: "Install",
+  other: "Other",
+};
+const results = {
+  none: "No result",
+  passed: "Passed",
+  failed: "Failed",
+  skipped: "Skipped",
+  partial: "Partial",
+};
+const fields = [
+  ["revision", "Revision"],
+  ["destination", "Destination"],
+  ["url", "Source link"],
+] as const;
 
 const isSourceUrl = Schema.is(TrackerLinkUrl);
 
@@ -35,7 +61,7 @@ export function GoalEvidence({
   const id = useId();
   const [open, setOpen] = useState(false);
   const [cursors, setCursors] = useState<readonly number[]>([]);
-  const [draft, setDraft] = useState<{ summary: string; correctsSequence?: number } | null>(null);
+  const [draft, setDraft] = useState<GoalEvidenceReport | null>(null);
   const utc = useSideToolPreferences((state) => state.utc);
   const canRead = useAtomValue(groupHistory.permissionAtom(environmentId));
   const mutation = useGoalMutation(environmentId);
@@ -73,21 +99,29 @@ export function GoalEvidence({
   const canWrite = supported && mutation.allowed && !query.isPending;
   const canStart = canWrite && !draft && !mutation.pending;
 
+  const superseded =
+    draft?.correctsSequence !== undefined &&
+    supported &&
+    !entries.some(
+      (entry) => entry.sequence === draft.correctsSequence && entry.correctedBySequence == null,
+    );
+  const invalidLink = draft?.url?.trim() && !isSourceUrl(draft.url.trim());
+  const canSave =
+    open && canWrite && !mutation.pending && !superseded && !invalidLink && !!draft?.summary.trim();
   async function save() {
-    if (!open || !canWrite || !draft || mutation.pending || !draft.summary.trim()) return;
-    const { correctsSequence } = draft;
-    if (
-      correctsSequence !== undefined &&
-      !entries.some((entry) => entry.sequence === correctsSequence)
-    )
-      return;
+    if (!canSave || !draft) return;
+    const { correctsSequence, kind, result } = draft;
     const saved = await mutation.change({
       type: "group.add-evidence",
       groupId: evidenceFor.goalId,
       initiativeId,
       completionSequence: evidenceFor.completionSequence,
       report: {
-        kind: "other",
+        kind,
+        ...(result ? { result } : {}),
+        ...(draft.revision?.trim() ? { revision: draft.revision.trim() } : {}),
+        ...(draft.destination?.trim() ? { destination: draft.destination.trim() } : {}),
+        ...(draft.url?.trim() ? { url: draft.url.trim() } : {}),
         summary: draft.summary.trim(),
         ...(correctsSequence === undefined ? {} : { correctsSequence }),
       },
@@ -138,7 +172,7 @@ export function GoalEvidence({
                     size="xs"
                     variant="outline"
                     disabled={!canStart}
-                    onClick={() => setDraft({ summary: "" })}
+                    onClick={() => setDraft({ kind: "other", summary: "" })}
                   >
                     Add evidence
                   </Button>
@@ -170,12 +204,68 @@ export function GoalEvidence({
                   value={draft.summary}
                   onChange={(event) => setDraft({ ...draft, summary: event.target.value })}
                 />
+                <details className="space-y-1">
+                  <summary className="cursor-pointer">Details (optional)</summary>
+                  <fieldset disabled={mutation.pending} className="space-y-1">
+                    <div className="flex flex-wrap gap-1">
+                      <Select
+                        items={kinds}
+                        value={draft.kind}
+                        onValueChange={(kind) => kind && setDraft({ ...draft, kind })}
+                      >
+                        <SelectTrigger aria-label="Evidence type">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectPopup>
+                          {Object.entries(kinds).map(([key, label]) => (
+                            <SelectItem key={key} value={key}>
+                              {label}
+                            </SelectItem>
+                          ))}
+                        </SelectPopup>
+                      </Select>
+                      <Select
+                        items={results}
+                        value={draft.result ?? "none"}
+                        onValueChange={(result) => {
+                          if (!result) return;
+                          const { result: _previous, ...rest } = draft;
+                          setDraft(result === "none" ? rest : { ...rest, result });
+                        }}
+                      >
+                        <SelectTrigger aria-label="Reported result">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectPopup>
+                          {Object.entries(results).map(([key, label]) => (
+                            <SelectItem key={key} value={key}>
+                              {label}
+                            </SelectItem>
+                          ))}
+                        </SelectPopup>
+                      </Select>
+                    </div>
+                    {fields.map(([key, label]) => (
+                      <label key={key} className="block">
+                        {label}
+                        <Input
+                          size="compact"
+                          maxLength={key === "url" ? 512 : 256}
+                          value={draft[key] ?? ""}
+                          onChange={(event) => setDraft({ ...draft, [key]: event.target.value })}
+                        />
+                      </label>
+                    ))}
+                  </fieldset>
+                </details>
+                {invalidLink && <p role="alert">Use an HTTP or HTTPS source link.</p>}
+                {superseded && (
+                  <p role="alert">
+                    This entry changed. Check the latest evidence before correcting it.
+                  </p>
+                )}
                 <div className="flex flex-wrap gap-1">
-                  <Button
-                    size="xs"
-                    type="submit"
-                    disabled={!canWrite || mutation.pending || !draft.summary.trim()}
-                  >
+                  <Button size="xs" type="submit" disabled={!canSave}>
                     {mutation.pending ? "Saving…" : "Save evidence"}
                   </Button>
                   <Button
@@ -195,7 +285,7 @@ export function GoalEvidence({
             )}
             {entries.length > 0 && (
               <ol className="divide-y divide-border">
-                {entries.map(({ sequence, occurredAt, actor, report }) => {
+                {entries.map(({ sequence, occurredAt, actor, report, correctedBySequence }) => {
                   const source =
                     actor.kind === "thread"
                       ? threads.find(
@@ -220,12 +310,19 @@ export function GoalEvidence({
                           </span>
                         )}
                         <span aria-hidden>·</span>
-                        <time dateTime={occurredAt}>
-                          {new Date(occurredAt).toLocaleString(
-                            undefined,
-                            utc ? { timeZone: "UTC", timeZoneName: "short" } : undefined,
-                          )}
-                        </time>
+                        <Tooltip>
+                          <TooltipTrigger
+                            render={
+                              <time dateTime={occurredAt}>
+                                {new Date(occurredAt).toLocaleString(
+                                  undefined,
+                                  utc ? { timeZone: "UTC", timeZoneName: "short" } : undefined,
+                                )}
+                              </time>
+                            }
+                          />
+                          <TooltipPopup>{new Date(occurredAt).toISOString()}</TooltipPopup>
+                        </Tooltip>
                       </div>
                       <p className="whitespace-pre-wrap text-foreground">{report.summary}</p>
                       <p className="capitalize">
@@ -247,13 +344,16 @@ export function GoalEvidence({
                       {report.correctsSequence !== undefined && (
                         <p>Corrects entry #{report.correctsSequence}</p>
                       )}
-                      {mutation.allowed && (
+                      {correctedBySequence != null && (
+                        <p>Corrected by entry #{correctedBySequence}</p>
+                      )}
+                      {mutation.allowed && correctedBySequence == null && (
                         <Button
                           size="xs"
                           variant="ghost"
                           aria-label={`Correct entry #${sequence}`}
                           disabled={!canStart}
-                          onClick={() => setDraft({ summary: "", correctsSequence: sequence })}
+                          onClick={() => setDraft({ ...report, correctsSequence: sequence })}
                         >
                           Correct entry
                         </Button>
