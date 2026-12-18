@@ -51,6 +51,7 @@ export function ThreadQuestionPane(props: {
         workspaceRoot={props.workspaceRoot}
         composerActionsDisabled={props.composerActionsDisabled}
         onAddedToComposer={props.onDone}
+        onRevealCorrectionSource={props.onDone}
       />
     );
   return (

@@ -641,7 +641,7 @@ function QuestionCard(props: {
           />
         ) : (
           <SnoozeButton
-            questionId={question.id}
+            questionId={original.id}
             disabled={!usable || agentWithdrew}
             onSnooze={(wake) => void changeState("deferred", { wake })}
           />

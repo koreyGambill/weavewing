@@ -80,12 +80,14 @@ vi.mock("../../../components/ui/Button", () => ({
   Button: (props: {
     label: string;
     accessibilityHint?: string;
+    accessibilityLabel?: string;
     disabled?: boolean;
     onPress: () => void;
   }) => (
     <button
       type="button"
       aria-description={props.accessibilityHint}
+      aria-label={props.accessibilityLabel}
       disabled={props.disabled}
       onClick={props.onPress}
     >
@@ -430,6 +432,7 @@ it("acts on the latest correction while showing answer history on Q1", async () 
   harness.jump.mockClear();
   await using card = await renderCard(false, {}, ["Q1", "Q2", "Q3"]);
   expect(card.text().match(/Which cache should we keep\?/g)).toHaveLength(1);
+  expect(card.button("Reopen")?.getAttribute("aria-label")).toBe("Reopen Q1");
   await act(async () => card.button("Reopen")!.click());
   expect(harness.update).toHaveBeenCalledWith(
     expect.objectContaining({
@@ -443,6 +446,9 @@ it("acts on the latest correction while showing answer history on Q1", async () 
   expect(card.text()).toContain("Q1");
   expect(card.text().match(/Which cache should we keep\?/g)).toHaveLength(1);
   expect(card.button("Reopen")).toBeUndefined();
+  expect(card.button("Dismiss")?.getAttribute("aria-label")).toBe("Dismiss Q1");
+  expect(card.button("Add to message")?.getAttribute("aria-label")).toBe("Add Q1 to your message");
+  expect(card.container.querySelector('textarea[aria-label="Note for Q1"]')).not.toBeNull();
   expect(card.button("Add to message")?.disabled).toBe(true);
   await act(async () => card.button("Show answer history")!.click());
   expect(card.text()).toContain("Original answer · Answered by you");
