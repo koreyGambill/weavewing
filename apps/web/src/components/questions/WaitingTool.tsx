@@ -2,6 +2,7 @@ import { Tabs } from "@base-ui/react/tabs";
 import { useAtomValue } from "@effect/atom-react";
 import { scopedThreadKey } from "@weave/client-runtime/environment";
 import {
+  questionCorrectionChains,
   threadQuestionHasDraft,
   threadQuestionReplaced,
   withQuestionsRefreshRequest,
@@ -817,6 +818,7 @@ function WorkspaceRowDetail({
           row={row}
           question={question}
           allQuestions={workspace.questions}
+          openCorrectionSourceInThread={(reveal) => openInThread(row, reveal)}
           sentNotes={sentNotes.filter((entry) => entry.questionId === question.id)}
           detailKeys={detailKeys}
           onQueued={() => queued(`${question.id}'s answer is`)}
@@ -881,6 +883,7 @@ function QuestionDetail({
   row,
   question,
   allQuestions,
+  openCorrectionSourceInThread,
   sentNotes,
   detailKeys,
   onQueued,
@@ -889,6 +892,7 @@ function QuestionDetail({
   readonly row: WaitingToolRow;
   readonly question: ThreadQuestion;
   readonly allQuestions: ReadonlyArray<ThreadQuestion>;
+  readonly openCorrectionSourceInThread: (reveal: () => void) => void;
   readonly sentNotes: ReadonlyArray<ThreadQuestionSentNote>;
   readonly detailKeys: (keys: DetailKeys | null) => void;
   readonly onQueued: () => void;
@@ -931,6 +935,8 @@ function QuestionDetail({
     <ThreadQuestionCard
       question={question}
       threadRef={row.thread}
+      correction={questionCorrectionChains(allQuestions).get(question.id)}
+      openCorrectionSourceInThread={openCorrectionSourceInThread}
       replaces={threadQuestionReplaced(allQuestions, question.id)}
       sentNotes={sentNotes}
       onQueued={onQueued}

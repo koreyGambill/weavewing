@@ -1,4 +1,7 @@
-import { sectionThreadQuestions } from "@weave/client-runtime/state/thread-questions";
+import {
+  currentThreadQuestions,
+  sectionThreadQuestions,
+} from "@weave/client-runtime/state/thread-questions";
 import { View } from "react-native";
 
 import { AppText as Text } from "../../../components/ui/AppText";
@@ -17,7 +20,10 @@ export function ThreadQuestionHistory(props: {
   readonly workspaceRoot: string | null;
 }) {
   const { workspace } = useThreadQuestionsWorkspace(props.threadRef);
-  const closed = workspace == null ? [] : sectionThreadQuestions(workspace.questions).closed;
+  const closed =
+    workspace == null
+      ? []
+      : sectionThreadQuestions(currentThreadQuestions(workspace.questions)).closed;
   if (closed.length === 0) return null;
   return (
     <View className="gap-2">

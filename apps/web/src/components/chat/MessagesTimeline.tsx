@@ -131,6 +131,7 @@ import { TimelineMinimap } from "./TimelineMinimap";
 import { BookmarkRail } from "./BookmarkRail";
 import { QuestionDismissedTimelineRow } from "../questions/QuestionDismissedTimelineRow";
 import { ThreadQuestionsTimelineRow } from "../questions/ThreadQuestionsTimelineRow";
+import { questionCorrectionChains } from "@weave/client-runtime/state/thread-questions";
 import { useThreadQuestionsWorkspace } from "../../state/threadQuestions";
 import { DecisionTimelineRow } from "../decisions/DecisionTimelineRow";
 import { ThreadTasksTimelineRow } from "../tasks/ThreadTasksTimelineRow";
@@ -942,10 +943,13 @@ const ConversationTimeline = memo(function ConversationTimeline({
     citationThreadRef,
     timelineEntries.some((entry) => entry.kind === "thread-questions"),
   );
+  const corrections = questionCorrectionChains(questionsWorkspace?.questions ?? []);
   const wokenQuestionAt = new Map(
     (questionsWorkspace?.questions ?? []).flatMap((question) =>
       // A woken card snoozed again stays where it woke.
-      (question.state === "open" || question.state === "deferred") && question.wokenAt !== undefined
+      !corrections.has(question.id) &&
+      (question.state === "open" || question.state === "deferred") &&
+      question.wokenAt !== undefined
         ? [[question.id, question.wokenAt] as const]
         : [],
     ),
@@ -1090,6 +1094,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   useQuestionReveal(routeThreadKey, rows.length, (target, notFound) => {
     const answer = parseAnswerReveal(target);
     const taskRef = taskRevealRef(target);
+    const questionId = corrections.get(target)?.prior[0]?.id ?? target;
     return revealOrSearch({
       notFound,
       throughEntryId: answer?.kind === "message" ? answer.id : undefined,
@@ -1108,7 +1113,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
                 ? row.kind === "message" && row.message.id === answer.id
                 : taskRef !== null
                   ? row.kind === "thread-tasks" && row.taskRefs.includes(taskRef)
-                  : row.kind === "thread-questions" && row.questionIds.includes(target),
+                  : row.kind === "thread-questions" && row.questionIds.includes(questionId),
         ),
       ...(answer?.kind === "answer"
         ? {

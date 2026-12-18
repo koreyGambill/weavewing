@@ -24,10 +24,12 @@ export function ThreadQuestionsTimelineRow({
 }) {
   const { workspace, sentNotes, error } = useThreadQuestionsWorkspace(threadRef, true);
   const dockedToolClearanceRef = useDockedToolClearanceRef();
+  const units = questionRowUnits(questionIds, workspace ?? null);
+  if (units.length === 0) return null;
   return (
     <div ref={dockedToolClearanceRef} className="docked-tool-clearance docked-tool-gap">
       <div ref={ref} className="flex min-w-0 flex-col gap-2 rounded-lg px-1 py-0.5">
-        {questionRowUnits(questionIds, workspace ?? null).map((unit) =>
+        {units.map((unit) =>
           unit.kind === "design" && workspace != null ? (
             <DesignGroupCard
               key={`group:${unit.id}`}
@@ -40,11 +42,12 @@ export function ThreadQuestionsTimelineRow({
             />
           ) : unit.kind === "question" ? (
             <ThreadQuestionCard
-              key={unit.id}
+              key={unit.question.id}
               question={unit.question}
               threadRef={threadRef}
+              correction={unit.correction}
               replaces={threadQuestionReplaced(workspace?.questions ?? [], unit.id)}
-              sentNotes={sentNotes.filter((entry) => entry.questionId === unit.id)}
+              sentNotes={sentNotes.filter((entry) => entry.questionId === unit.question.id)}
               inTimeline
             />
           ) : (

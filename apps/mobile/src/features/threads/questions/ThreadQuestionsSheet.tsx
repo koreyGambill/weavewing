@@ -1,5 +1,6 @@
 import { LegendList } from "@legendapp/list/react-native";
 import {
+  currentThreadQuestions,
   sectionThreadQuestions,
   THREAD_QUESTION_SECTIONS,
   type ThreadQuestionSection,
@@ -67,7 +68,7 @@ export function ThreadQuestionsSheet(props: {
             ? "No questions yet. When an agent asks one, it shows here and in the chat."
             : null;
   const sections = sectionThreadQuestions(
-    note === null && error === null ? (workspace?.questions ?? []) : [],
+    note === null && error === null ? currentThreadQuestions(workspace?.questions ?? []) : [],
   );
   const rows = THREAD_QUESTION_SECTIONS.flatMap<QuestionRow>((section) =>
     sections[section].length === 0

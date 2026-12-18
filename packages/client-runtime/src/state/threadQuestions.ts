@@ -13,6 +13,56 @@ import {
   toComposerContextId,
 } from "@weave/shared/composerContextReferences";
 
+export interface QuestionCorrectionChain {
+  readonly latest: ThreadQuestion;
+  readonly prior: readonly ThreadQuestion[];
+}
+
+/** Index every version by its ID so callers can keep the original anchor and act on the latest. */
+export function questionCorrectionChains(
+  questions: readonly ThreadQuestion[],
+): ReadonlyMap<string, QuestionCorrectionChain> {
+  const byId = new Map(questions.map((question) => [question.id, question]));
+  const outgoing = new Map<string, ThreadQuestion>();
+  const incoming = new Map<string, number>();
+  for (const question of questions) {
+    if (
+      question.state !== "replaced" ||
+      question.answer?.submittedAt == null ||
+      question.answeredBy === null ||
+      question.replacedBy === null
+    )
+      continue;
+    const next = byId.get(question.replacedBy);
+    if (next === undefined || next.prompt !== question.prompt || next.id === question.id) continue;
+    outgoing.set(question.id, next);
+    incoming.set(next.id, (incoming.get(next.id) ?? 0) + 1);
+  }
+
+  const chains = new Map<string, QuestionCorrectionChain>();
+  for (const root of questions) {
+    if (incoming.has(root.id) || !outgoing.has(root.id)) continue;
+    const prior: ThreadQuestion[] = [];
+    let latest = root;
+    let next = outgoing.get(root.id);
+    while (next !== undefined && incoming.get(next.id) === 1) {
+      prior.push(latest);
+      latest = next;
+      next = outgoing.get(latest.id);
+    }
+    if (prior.length === 0 || next !== undefined) continue;
+    const chain = { latest, prior };
+    for (const question of [...prior, latest]) chains.set(question.id, chain);
+  }
+  return chains;
+}
+
+/** One record per question for lists whose ordering and actions follow the latest state. */
+export function currentThreadQuestions(questions: readonly ThreadQuestion[]) {
+  const chains = questionCorrectionChains(questions);
+  return questions.filter((question) => (chains.get(question.id)?.latest ?? question) === question);
+}
+
 export type ThreadQuestionSection = "waiting" | "deferred" | "closed";
 
 export const THREAD_QUESTION_SECTIONS: ReadonlyArray<ThreadQuestionSection> = [
