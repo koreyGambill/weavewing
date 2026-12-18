@@ -120,6 +120,7 @@ export function localQuestionAnswers(
   const records = (message.context?.records ?? []).filter(
     (record): record is ArtifactAnswerContextRecord =>
       record.kind === "artifact-answer" &&
+      "questionId" in record &&
       composerAnsweredQuestionIds(threadId, [record]).length > 0,
   );
   if (records.length === 0) return records;

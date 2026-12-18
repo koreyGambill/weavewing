@@ -264,6 +264,10 @@ it("switches the one open area between kinds without closing it or losing the dr
   await stashButton.click();
   await expect.element(questionArea).not.toBeInTheDocument();
   await expect.element(stashMenu).toBeVisible();
+  expect(stashMenu.element().closest("[data-composer-banner-surface]")).toHaveAttribute(
+    "data-composer-banner-surface",
+    "detached",
+  );
   await questions().click();
   await expect.element(stashMenu).not.toBeInTheDocument();
   await expect.element(questionArea).toBeVisible();

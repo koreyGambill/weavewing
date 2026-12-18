@@ -135,6 +135,7 @@ export const ComposerStashMenu = memo(function ComposerStashMenu(props: {
   return (
     <ComposerBanner.Root
       ref={drawerRef}
+      detached
       className="flex min-h-0 flex-col after:shrink-0"
       data-composer-stash-drawer="true"
     >
@@ -148,7 +149,7 @@ export const ComposerStashMenu = memo(function ComposerStashMenu(props: {
         <ComposerBanner.Icon>
           <BookmarkIcon />
         </ComposerBanner.Icon>
-        <ComposerBanner.Content className="text-muted-foreground">Stash</ComposerBanner.Content>
+        <ComposerBanner.Content className="text-muted-foreground">Stashes</ComposerBanner.Content>
         <ComposerBanner.Actions>
           <ComposerBanner.Count>{entries.length}</ComposerBanner.Count>
           <ComposerBanner.ToggleIcon expanded />
