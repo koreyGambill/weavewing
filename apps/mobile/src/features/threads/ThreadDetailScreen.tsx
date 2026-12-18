@@ -2328,6 +2328,7 @@ function ThreadDetailBody(
                         canOperateThread={props.canOperateThread}
                         reportedModelSelection={reportedModelSelection}
                         contextThreadRef={props.selectedThreadDetailRef}
+                        contextSwitchPending={hasPendingHandoff}
                         agents={
                           agentsInComposer && agentsSegment
                             ? { ...agentsSegment, liveCount: activeAgentCount }

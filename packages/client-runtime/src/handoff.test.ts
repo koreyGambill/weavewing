@@ -16,6 +16,7 @@ import {
   contextCarryLabel,
   describeHandoffCarry,
   describeProviderSwitchCoverage,
+  describeProviderSwitchHistorySize,
   describeProviderSwitchWindow,
   hasUndeliveredSwitchHandoff,
   providerSwitchNotApprovableMessage,
@@ -864,9 +865,8 @@ describe("provider switch previews", () => {
 
   it("names what a switch carries and leaves out of each kind", () => {
     expect(describeProviderSwitchCoverage(preview)).toEqual([
-      "Whole conversation",
-      "44 of 215 messages",
-      "135 of 2767 tool results",
+      "Carries 44 messages and 135 tool results.",
+      "Leaves out 171 messages and 2632 tool results.",
     ]);
     expect(providerSwitchOmitsHistory(preview)).toBe(true);
     expect(
@@ -879,7 +879,11 @@ describe("provider switch previews", () => {
         carry: { ...preview.carry, mode: "messages", fellBack: true },
         coverage: { ...preview.coverage, carriedToolItems: 0, omittedToolItems: 0 },
       }),
-    ).toEqual(["Messages first didn't fit", "messages first", "44 of 215 messages"]);
+    ).toEqual([
+      "The requested history did not fit. Using Messages first.",
+      "Carries 44 messages.",
+      "Leaves out 171 messages.",
+    ]);
   });
 
   it("marks a window sized from local model information or a fallback as an estimate", () => {
@@ -915,14 +919,14 @@ describe("provider switch previews", () => {
 
   it("states the carried history's estimated size", () => {
     expect(
-      describeProviderSwitchCoverage({
-        ...preview,
-        carry: { ...preview.carry, estimatedTokens: 94_800 },
+      describeProviderSwitchHistorySize({
+        carry: { ...preview.carry, estimatedTokens: 28_900 },
+        historyBudgetTokens: 355_872,
       }),
-    ).toContain("~95k tokens");
+    ).toBe("Estimated history transfer: 29k tokens · Available for history: 356k tokens");
   });
 
-  it("shows the prompt-limited history budget instead of the window's", () => {
+  it("keeps the history allowance separate from the window breakdown on an approved preview", () => {
     const sizing = {
       windowTokens: 128_000,
       windowSource: "model" as const,
@@ -931,9 +935,10 @@ describe("provider switch previews", () => {
       turnTokens: 40,
       budgetTokens: 95_960,
     };
-    expect(describeProviderSwitchWindow({ sizing, historyBudgetTokens: 20_000 }).parts).toContain(
-      "20k for history",
-    );
+    expect(describeProviderSwitchWindow({ sizing, showHistoryBudget: false }).parts).toEqual([
+      "32k kept for work",
+      "40 tokens accounted for outside history",
+    ]);
   });
 
   it("finds a switch record that is ready but not yet delivered", () => {

@@ -14,6 +14,8 @@ import {
 } from "@weave/contracts";
 import { makeThreadProjectionFixture } from "../test-fixtures";
 import {
+  composerContextReading,
+  contextReadingAttribution,
   deriveLatestContextWindowSnapshot,
   latestProviderTurnTokenUsage,
 } from "@weave/client-runtime/state/context-window";
@@ -115,6 +117,55 @@ describe("live provider-turn usage (#8144)", () => {
     expect(formatContextWindowCompactionMessage(null, null)).toBe(
       "The provider hasn’t reported when it will compact.",
     );
+  });
+});
+
+describe("composer context reading", () => {
+  it("keeps the reporting model across selection, cancel, and a send without new telemetry", () => {
+    const source = { instanceId: ProviderInstanceId.make("claude"), model: "claude-opus-5-5" };
+    const target = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-6.2-sol" };
+    const sourceId = ProviderThreadId.make("source");
+    const targetId = ProviderThreadId.make("target");
+    const threads = [
+      { id: sourceId, providerInstanceId: source.instanceId },
+      { id: targetId, providerInstanceId: target.instanceId },
+    ];
+    const oldReport = {
+      usedTokens: 72_000,
+      maxTokens: 1_000_000,
+      updatedAt: "2026-12-17T12:00:00Z",
+    };
+    const turns = [
+      { providerThreadId: sourceId, model: source.model, tokenUsage: oldReport },
+      { providerThreadId: targetId, model: target.model },
+    ];
+    const selected = composerContextReading(
+      deriveLatestContextWindowSnapshot([], oldReport),
+      oldReport,
+      turns,
+      threads,
+    );
+    expect(contextReadingAttribution(selected, target, [])).toBe(
+      "Last reported by Claude Opus 5.5",
+    );
+    expect(contextReadingAttribution(selected, source, [], true)).toBe(
+      "Last reported by Claude Opus 5.5",
+    );
+    expect(contextReadingAttribution(selected, source, [])).toBeNull();
+
+    const sent = composerContextReading(null, null, turns, threads);
+    expect(sent.usage?.usedTokens).toBe(72_000);
+    expect(contextReadingAttribution(sent, target, [])).toBe("Last reported by Claude Opus 5.5");
+
+    const newReport = { usedTokens: 30_000, updatedAt: "2026-12-17T12:01:00Z" };
+    const refreshed = composerContextReading(
+      deriveLatestContextWindowSnapshot([], newReport),
+      newReport,
+      [...turns, { providerThreadId: targetId, model: target.model, tokenUsage: newReport }],
+      threads,
+    );
+    expect(refreshed.usage?.maxTokens).toBeNull();
+    expect(contextReadingAttribution(refreshed, target, [])).toBeNull();
   });
 });
 

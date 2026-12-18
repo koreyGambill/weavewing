@@ -1,10 +1,13 @@
 import {
+  type ModelSelection,
+  type ServerProvider,
   type OrchestrationV2ProviderTurn,
   type OrchestrationV2ProviderTurnTokenUsage,
   type OrchestrationV2ProviderThread,
   type ProviderTurnContextBreakdown,
   type ThreadTokenUsageSnapshot,
 } from "@weave/contracts";
+import { formatModelSlugName } from "@weave/shared/model";
 import { formatContextWindowTokens, formatCount } from "@weave/shared/usageFormat";
 import * as DateTime from "effect/DateTime";
 
@@ -67,6 +70,47 @@ export function latestProviderTurnTokenUsage(
     ...usage
   } = inheritedUsage;
   return usage;
+}
+
+export function composerContextReading(
+  usage: ContextWindowSnapshot | null,
+  activeReport: OrchestrationV2ProviderTurnTokenUsage | null,
+  turns: ReadonlyArray<
+    Pick<OrchestrationV2ProviderTurn, "providerThreadId" | "tokenUsage" | "model">
+  >,
+  providerThreads: ReadonlyArray<Pick<OrchestrationV2ProviderThread, "id" | "providerInstanceId">>,
+) {
+  const report = usage === null ? latestProviderTurnTokenUsage(turns) : activeReport;
+  const turn = report === null ? undefined : turns.findLast((turn) => turn.tokenUsage === report);
+  const instanceId = providerThreads.find(
+    (thread) => thread.id === turn?.providerThreadId,
+  )?.providerInstanceId;
+  return {
+    usage: usage ?? deriveLatestContextWindowSnapshot([], report),
+    model: turn?.model,
+    instanceId,
+    previous: usage === null && report !== null,
+  };
+}
+
+export function contextReadingAttribution(
+  reading: ReturnType<typeof composerContextReading>,
+  selection: Pick<ModelSelection, "model" | "instanceId">,
+  providers: ReadonlyArray<Pick<ServerProvider, "instanceId" | "models">>,
+  switchPending = false,
+): string | null {
+  if (reading.usage === null) return null;
+  if (reading.model === undefined) return "Reporting model unknown";
+  if (
+    !switchPending &&
+    !reading.previous &&
+    reading.model === selection.model &&
+    reading.instanceId === selection.instanceId
+  )
+    return null;
+  const provider = providers.find((entry) => entry.instanceId === reading.instanceId);
+  const name = provider?.models.find((model) => model.slug === reading.model)?.name;
+  return `Last reported by ${name ?? formatModelSlugName(reading.model)}`;
 }
 
 /**

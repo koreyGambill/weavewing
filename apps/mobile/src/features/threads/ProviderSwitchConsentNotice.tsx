@@ -1,12 +1,13 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
   describeProviderSwitchCoverage,
+  describeProviderSwitchHistorySize,
   providerSwitchOmitsHistory,
 } from "@weave/client-runtime/handoff";
 import { resolveProviderInstanceDisplayName } from "@weave/client-runtime/state/provider-instance-display";
 import type { EnvironmentId, ServerProvider } from "@weave/contracts";
-import type { ReactNode } from "react";
-import { ScrollView, View } from "react-native";
+import { useState, type ReactNode } from "react";
+import { Pressable, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { formatModelSlugName } from "@weave/shared/model";
 import { Sheet } from "../../components/ui/Sheet";
@@ -37,6 +38,23 @@ import {
   switchDraftChanged,
 } from "./provider-switch-consent";
 import { ProviderSwitchSourceReview } from "./ProviderSwitchSourceReview";
+
+function SwitchDetails({ children }: { readonly children: ReactNode }) {
+  const [expanded, setExpanded] = useState(false);
+  return (
+    <View className="gap-1">
+      <Pressable
+        accessibilityRole="button"
+        accessibilityState={{ expanded }}
+        onPress={() => setExpanded(!expanded)}
+        className="min-h-[44px] justify-center"
+      >
+        <AppText textRole="footnote">Details</AppText>
+      </Pressable>
+      {expanded ? children : null}
+    </View>
+  );
+}
 
 /**
  * Settles the composer after the server accepted the switch. What the user changed while it was
@@ -160,9 +178,11 @@ export function ProviderSwitchConsentNotice(props: {
           {consent.message}
         </AppText>
         {sizing === null ? null : (
-          <AppText selectable textRole="footnote" className="text-foreground-muted">
-            {sizing}
-          </AppText>
+          <SwitchDetails>
+            <AppText selectable textRole="footnote" className="text-foreground-muted">
+              {sizing}
+            </AppText>
+          </SwitchDetails>
         )}
         <View className="flex-row flex-wrap gap-2 pt-1">
           {stayButton}
@@ -242,14 +262,19 @@ export function ProviderSwitchConsentNotice(props: {
           textRole="footnote"
           className={omits ? "text-warning-foreground" : "text-foreground"}
         >
-          {describeProviderSwitchCoverage(consent.preview).join(" · ")}
-          {consent.preview.inlineLimitApplied ? " · limited by the prompt size" : null}
+          {describeProviderSwitchCoverage(consent.preview).join(" ")}
         </AppText>
-        {sizing === null ? null : (
+        <SwitchDetails>
           <AppText selectable textRole="footnote" className="text-foreground-muted">
-            {sizing}
+            {describeProviderSwitchHistorySize(consent.preview)}
+            {consent.preview.inlineLimitApplied ? " · limited by the prompt size" : null}
           </AppText>
-        )}
+          {sizing === null ? null : (
+            <AppText selectable textRole="footnote" className="text-foreground-muted">
+              {sizing}
+            </AppText>
+          )}
+        </SwitchDetails>
         <ProviderSwitchSourceReview
           environmentId={consent.environmentId}
           threadId={consent.command.threadId}

@@ -419,6 +419,7 @@ import { ComposerSurface } from "./chat/ComposerSurface";
 import { resolveThreadSyncPhase } from "../threadSync";
 import { hasAvailableCompactionProvider } from "./chat/compaction.logic";
 import {
+  composerContextReading,
   deriveLatestContextWindowSnapshot,
   latestProviderTurnContextBreakdown,
   latestProviderTurnTokenUsage,
@@ -4473,7 +4474,13 @@ export default function ChatView(props: ChatViewProps) {
 
                               compactThreadUnavailable={compactThreadUnavailable}
                               compactDisabledReason={compactDisabledReason}
-                              contextWindow={activeContextWindow}
+                              contextSwitchPending={providerSwitch.switchPending}
+                              contextReading={composerContextReading(
+                                activeContextWindow,
+                                activeThreadLiveTokenUsage,
+                                serverProjection?.providerTurns ?? [],
+                                serverProjection?.providerThreads ?? [],
+                              )}
                               contextBreakdown={activeContextBreakdown}
                               threadCost={activeThreadApiCost}
                               resolvedTheme={resolvedTheme}

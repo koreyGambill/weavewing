@@ -47,6 +47,8 @@ const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
 export function ComposerContextRing({
   threadRef,
   usage,
+  attribution = null,
+  previousReading = false,
   measured = null,
   running = false,
   cost,
@@ -59,6 +61,8 @@ export function ComposerContextRing({
 }: {
   readonly threadRef: ScopedThreadRef;
   readonly usage: ContextWindowSnapshot | null;
+  readonly attribution?: string | null;
+  readonly previousReading?: boolean;
   /** Claude's own measurement; without it the popup shows Weave's estimate. */
   readonly measured?: ProviderTurnContextBreakdown | null;
   readonly running?: boolean;
@@ -106,7 +110,7 @@ export function ComposerContextRing({
       <ComposerControl
         size="xs"
         className="gap-1.5"
-        aria-label={label}
+        aria-label={attribution === null ? label : `${label}. ${attribution}`}
         aria-expanded={expanded}
         aria-controls={expanded ? areaId : undefined}
         data-composer-context-ring=""
@@ -136,6 +140,7 @@ export function ComposerContextRing({
             />
           )}
         </svg>
+        {attribution === null ? null : <span className="max-w-36 truncate">{attribution}</span>}
         {amount === null ? null : (
           <span
             className={cn(
@@ -153,9 +158,10 @@ export function ComposerContextRing({
             id={areaId}
             threadRef={threadRef}
             tab={tab}
-            usage={usage}
-            meter={meter}
+            usage={previousReading ? null : usage}
+            meter={previousReading ? null : meter}
             amount={amount}
+            attribution={attribution}
             tone={tone}
             measured={measured}
             running={running}
@@ -187,6 +193,7 @@ function ContextQuickLook({
   threadRef,
   tab,
   usage,
+  attribution,
   meter,
   amount,
   tone,
@@ -203,6 +210,7 @@ function ContextQuickLook({
   readonly id: string;
   readonly threadRef: ScopedThreadRef;
   readonly tab: string | null;
+  readonly attribution: string | null;
   readonly usage: ContextWindowSnapshot | null;
   readonly meter: ReturnType<typeof contextBreakdown> | null;
   readonly amount: string | null;
@@ -246,7 +254,9 @@ function ContextQuickLook({
       icon={<GaugeIcon />}
       note={
         amount === null ? null : (
-          <span className="text-muted-foreground tabular-nums">{amount}</span>
+          <span className="text-muted-foreground tabular-nums">
+            {attribution === null ? amount : `${attribution} · ${amount}`}
+          </span>
         )
       }
       tabs={{
