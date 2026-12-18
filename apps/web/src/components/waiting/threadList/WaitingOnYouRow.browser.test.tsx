@@ -7,6 +7,7 @@ import "~/index.css";
 
 import { render } from "../../../../test/render";
 import { useToolSidebarStore } from "../../../toolSidebarStore";
+import { useWaitingToolStore } from "../../questions/waitingToolState";
 import { openInbox } from "../../inbox/openInbox";
 import { SidebarProvider } from "../../ui/sidebar";
 import { openWaitingList } from "./waitingListCommand";
@@ -212,7 +213,7 @@ it("keeps snoozed threads out of Waiting until asked, and offers them when nothi
   await expect.element(page.getByText("Dozing audit")).not.toBeInTheDocument();
 });
 
-it("opens a thread with an answer to read on its Checklist's answers", async () => {
+it("opens a thread with an answer to read on Collaboration's Answers tab", async () => {
   useToolSidebarStore.getState().dispatch({ type: "close" });
   const answered = { ...entry("t4", "Globe site audit"), counts: [], answersToRead: 1 };
   await using screen = await render(
@@ -223,9 +224,9 @@ it("opens a thread with an answer to read on its Checklist's answers", async () 
   await userEvent.click(screen.getByRole("button", { name: /^Globe site audit/ }));
   expect(useToolSidebarStore.getState()).toMatchObject({
     open: true,
-    view: "checklist",
-    revealSection: "checklist:answers",
+    view: "questions",
   });
+  expect(useWaitingToolStore.getState().tab).toBe("answers");
 });
 
 it("opens the side panel's Inbox at every width", async () => {

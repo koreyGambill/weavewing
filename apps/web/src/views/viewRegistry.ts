@@ -170,7 +170,7 @@ function threadView<Id extends ThreadViewId>(
 const DEFINITIONS: { readonly [Id in RegisteredViewId]: ViewDefinition & { readonly id: Id } } = {
   checklist: threadView(
     "checklist",
-    "Your Marks, the messages and passages you flagged as to-dos, and the agent's checklist for this thread. Agents update the checklist with list_update and never see your Marks; you can add and check items here.",
+    "Your bookmarks and personal to-dos. Add, organize, and check off to-dos here.",
     ChecklistCount,
   ),
   links: threadView(
@@ -181,7 +181,7 @@ const DEFINITIONS: { readonly [Id in RegisteredViewId]: ViewDefinition & { reado
   ),
   details: threadView(
     "details",
-    "What the thread carries and spends: its checklist summary, history and handoff, its brief, its overrides, and what the agent loaded and spent on context and usage. Overrides holds the rare, temporary exceptions that apply here, each with a scope and an end date and a way to end it early, then any permanent guidance from before overrides, which you can withdraw once it lives at its source. It also keeps their history, what a new thread receives, and what an agent proposed for you to confirm. Its workspace, branch and environments are in Work, and its automations in Automations.",
+    "What the thread carries and spends: its history and handoff, its brief, its overrides, and what the agent loaded and spent on context and usage. Overrides holds the rare, temporary exceptions that apply here, each with a scope and an end date and a way to end it early, then any permanent guidance from before overrides, which you can withdraw once it lives at its source. It also keeps their history, what a new thread receives, and what an agent proposed for you to confirm. Its workspace, branch and environments are in Work, and its automations in Automations.",
   ),
   inbox: {
     id: "inbox",

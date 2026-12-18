@@ -81,9 +81,9 @@ describe("thread tool signals", () => {
     ...(linkStates ? { linkStates } : {}),
   });
 
-  it("counts the agent's open items, leaving the user's own tasks to the waiting strip", () => {
+  it("counts only open personal to-dos", () => {
     const yours = { ...item("open"), id: "item-yours", owner: "you" as const };
-    expect(summarizeThreadTools(workspace([item("open"), yours])).listCount).toBe(1);
+    expect(summarizeThreadTools(workspace([item("open"), yours, { ...yours, id: "second" }])).listCount).toBe(2);
   });
 
   it("counts open items, unanswered latest questions and the first ticket state", () => {
@@ -136,7 +136,7 @@ describe("thread tool signals", () => {
         ],
       ),
     );
-    expect(signals).toEqual({ listCount: 1, questionCount: 1, ticketState: "closed" });
+    expect(signals).toEqual({ listCount: 0, questionCount: 1, ticketState: "closed" });
     expect(summarizeThreadTools(null)).toEqual({
       listCount: 0,
       questionCount: 0,

@@ -1215,7 +1215,7 @@ it("counts Marks and flags Links on the strip from held data only", async () => 
           item("first", [
             { type: "ticket", target: "TK-1", state: "needs_review", label: "Review" },
           ]),
-          item("second"),
+          { ...item("second"), owner: "you" as const },
         ],
       } satisfies ThreadWorkspace;
     }),
@@ -1227,7 +1227,7 @@ it("counts Marks and flags Links on the strip from held data only", async () => 
   const toolbar = screen.getByRole("toolbar", { name: "Side panel views" });
   const checklist = toolbar.getByRole("button", { name: "Marks", exact: true });
   const links = toolbar.getByRole("button", { name: "Library", exact: true });
-  await expect.element(checklist.getByText("2")).toBeVisible();
+  await expect.element(checklist.getByText("1")).toBeVisible();
   await expect.element(links.getByText("Needs review")).toBeInTheDocument();
   await act(() =>
     useToolSidebarStore
@@ -1243,7 +1243,7 @@ it("counts Marks and flags Links on the strip from held data only", async () => 
       .getState()
       .dispatch({ type: "lock", thread: scopeThreadRef(ENVIRONMENT_ID, other.id) }),
   );
-  await expect.element(checklist.getByText("2")).not.toBeInTheDocument();
+  await expect.element(checklist.getByText("1")).not.toBeInTheDocument();
   expect(requested).not.toContain(other.id);
   await act(() =>
     useToolSidebarStore
@@ -1457,7 +1457,7 @@ const linkedChecklist = (
       id: "ticket",
       text: "Implement sample",
       state: "open" as const,
-      owner: "agent" as const,
+      owner: "you" as const,
       createdAt: "2026-01-01T00:00:00.000Z",
       doneAt: null,
       details: "",
@@ -1683,7 +1683,7 @@ it("counts thread views in the narrow picker for the locked thread under Collabo
               id,
               text: id,
               state: "open" as const,
-              owner: "agent" as const,
+              owner: "you" as const,
               createdAt: "2026-11-13T00:00:00.000Z",
               doneAt: null,
               details: "",

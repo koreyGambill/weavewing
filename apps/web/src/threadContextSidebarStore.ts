@@ -1,4 +1,5 @@
 import type { ScopedThreadRef } from "@weave/contracts";
+import { openThreadQuestions } from "./components/questions/openThreadQuestions";
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 import { resolveStorage } from "./lib/storage";
@@ -106,6 +107,12 @@ export const useThreadContextSidebarStore = create<ThreadContextSidebarState>()(
         ),
       show: (view, target = {}) => {
         const { section } = target;
+        if (view === "checklist" && section === "checklist:answers") {
+          const thread = target.thread ?? readSideAreaContext().selected;
+          if (thread) openThreadQuestions(thread, target.arriving, { tab: "answers" });
+          else useToolSidebarStore.getState().dispatch({ type: "show", view: "questions" });
+          return;
+        }
         set((state) => ({
           ...(section
             ? {

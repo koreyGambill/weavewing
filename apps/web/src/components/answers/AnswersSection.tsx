@@ -24,7 +24,7 @@ import { revealAnswerInChat, revealTrackedMessageInChat } from "../questions/que
 import { Button } from "../ui/button";
 import { observeIntersection } from "../../lib/observeIntersection";
 import { useThreadTrackedAsks } from "../../state/threads";
-import { useThreadContextSidebarStore } from "../../threadContextSidebarStore";
+import { openThreadQuestions } from "../questions/openThreadQuestions";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { TrackedAnswerBody, trackedAnswerPreview } from "./ThreadAnswerCard";
 import { TrackedAskActions } from "./TrackedAskActions";
@@ -40,9 +40,7 @@ const asksRead = createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime, {
 type Entry = TrackedAnswersPage["entries"][number];
 const empty: ReadonlyArray<Entry> = [];
 export function openTrackedAnswersSection(threadRef: ScopedThreadRef) {
-  useThreadContextSidebarStore
-    .getState()
-    .show("checklist", { thread: threadRef, section: "checklist:answers" });
+  openThreadQuestions(threadRef, false, { tab: "answers" });
 }
 
 const labels = {

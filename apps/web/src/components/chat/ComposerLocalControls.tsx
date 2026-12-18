@@ -535,7 +535,7 @@ function TasksList({ waiting }: { readonly waiting: ThreadWaiting }) {
       workspace={waiting.workspace}
       unlisted={unlistedCount(waiting, "task", tasks)}
       hasQuestions={false}
-      seeMoreIn="checklist"
+      seeMoreIn="tasks"
     />
   );
 }
