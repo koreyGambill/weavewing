@@ -43,6 +43,7 @@ const reactTests = [
   "src/native/EnrichedMarkdownText.untrusted.test.tsx",
   "src/features/threads/ThreadMarkdownImage.test.tsx",
   "src/features/threads/ComposerContextMeter.test.tsx",
+  "src/features/threads/ComposerLocationControl.test.tsx",
   "src/features/threads/ThreadFollowUps.test.tsx",
   "src/features/threads/useThreadHistoryPrefetch.test.tsx",
   "src/features/threads/usePreviousPromptNavigation.test.tsx",

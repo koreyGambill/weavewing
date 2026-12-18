@@ -1,5 +1,8 @@
 import { DraftEnvironmentControl } from "./DraftEnvironmentControl";
 import { NativeScrollEdgeEffectsContext } from "../../native/NativeScrollViewMarker";
+import { useDeviceType } from "../../native/native-layout-metrics";
+import { useAdaptiveWorkspaceLayout } from "../layout/adaptive-workspace-context";
+import { ComposerLocationControl } from "./ComposerLocationControl";
 import { DraftThreadHeader } from "./DraftThreadHeader";
 import { useComposerAttachmentActions } from "../../state/use-composer-attachment-actions";
 import { useWorkspaceBackNavigation } from "../layout/workspace/useAndroidWorkspaceNavigation";
@@ -101,8 +104,7 @@ import { appAtomRegistry } from "../../state/atom-registry";
 
 import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
 
-// Below this (keyboard up on iPad, phone landscape) the hero cannot fit above the composer,
-// so the project and environment pickers move into the composer controls instead.
+// A short viewport cannot fit the hero, so larger layouts move its pickers to the composer.
 const SHORT_DRAFT_VIEWPORT_HEIGHT = 380;
 
 function NewTaskWorkspaceIcon(props: {
@@ -165,6 +167,9 @@ export function NewTaskDraftScreen(props: {
   const projects = useProjects();
   const flow = useNewTaskFlow();
   const navigation = useNavigation();
+  const deviceType = useDeviceType();
+  const { layout } = useAdaptiveWorkspaceLayout();
+  const usesPhoneComposer = deviceType === "phone" && !layout.usesSplitView;
   const isFocused = useIsFocused();
   const goBack = useWorkspaceBackNavigation();
   const currentRoute = useRoute();
@@ -762,56 +767,59 @@ export function NewTaskDraftScreen(props: {
       The shared content is no longer in the inbox. You can continue editing this task draft.
     </Text>
   ) : null;
-  const hero = flow.isScratchDraft ? (
-    <View className="items-center gap-2 px-6" testID="new-task-hero">
-      <Text className="text-center text-2xl font-weave-medium tracking-tight text-foreground">
-        What should we work on?
-      </Text>
-      <View className="flex-row flex-wrap items-center justify-center gap-x-1">
-        <ComposerInlineControl
-          accessibilityHint="Opens the project picker"
-          accessibilityLabel="No project"
-          chevronDirection="right"
-          disabled={isComposerInteractionLocked}
-          icon="folder"
-          label="No project"
-          onPress={chooseProject}
-        />
-        {environmentControl}
-      </View>
-      {shareUnavailableNotice}
-    </View>
-  ) : (
-    <View className="items-center gap-6 px-6" testID="new-task-hero">
-      <View className="w-full items-center gap-1.5">
+  const hero =
+    usesPhoneComposer || flow.isScratchDraft ? (
+      <View className="items-center gap-2 px-6" testID="new-task-hero">
         <Text className="text-center text-2xl font-weave-medium tracking-tight text-foreground">
-          What should we build
+          What should we work on?
         </Text>
-        <View className="max-w-full flex-row items-center justify-center">
-          <Text className="text-2xl font-weave-medium tracking-tight text-foreground">in </Text>
-          <Pressable
-            accessibilityHint="Opens the project picker"
-            accessibilityLabel={selectedProjectLabel ?? selectedProject.title}
-            accessibilityRole="button"
-            disabled={isComposerInteractionLocked}
-            onPress={chooseProject}
-            className="min-w-0 max-w-[250px] border-b border-foreground-muted active:opacity-65"
-          >
-            <Text
-              className="text-2xl font-weave-medium tracking-tight text-foreground"
-              numberOfLines={1}
-            >
-              {selectedProjectLabel ?? selectedProject.title}
-            </Text>
-          </Pressable>
-          <Text className="text-2xl font-weave-medium tracking-tight text-foreground">?</Text>
-        </View>
+        {usesPhoneComposer ? null : (
+          <View className="flex-row flex-wrap items-center justify-center gap-x-1">
+            <ComposerInlineControl
+              accessibilityHint="Opens the project picker"
+              accessibilityLabel="No project"
+              chevronDirection="right"
+              disabled={isComposerInteractionLocked}
+              icon="folder"
+              label="No project"
+              onPress={chooseProject}
+            />
+            {environmentControl}
+          </View>
+        )}
+        {shareUnavailableNotice}
       </View>
+    ) : (
+      <View className="items-center gap-6 px-6" testID="new-task-hero">
+        <View className="w-full items-center gap-1.5">
+          <Text className="text-center text-2xl font-weave-medium tracking-tight text-foreground">
+            What should we build
+          </Text>
+          <View className="max-w-full flex-row items-center justify-center">
+            <Text className="text-2xl font-weave-medium tracking-tight text-foreground">in </Text>
+            <Pressable
+              accessibilityHint="Opens the project picker"
+              accessibilityLabel={selectedProjectLabel ?? selectedProject.title}
+              accessibilityRole="button"
+              disabled={isComposerInteractionLocked}
+              onPress={chooseProject}
+              className="min-w-0 max-w-[250px] border-b border-foreground-muted active:opacity-65"
+            >
+              <Text
+                className="text-2xl font-weave-medium tracking-tight text-foreground"
+                numberOfLines={1}
+              >
+                {selectedProjectLabel ?? selectedProject.title}
+              </Text>
+            </Pressable>
+            <Text className="text-2xl font-weave-medium tracking-tight text-foreground">?</Text>
+          </View>
+        </View>
 
-      {environmentControl}
-      {shareUnavailableNotice}
-    </View>
-  );
+        {environmentControl}
+        {shareUnavailableNotice}
+      </View>
+    );
   // The nested hero scroll view does not receive UIKit's automatic navigation inset in split columns.
   const heroViewport = (headerInset: number, bottomInset: number, viewportHeight: number) =>
     viewportHeight < SHORT_DRAFT_VIEWPORT_HEIGHT ? null : (
@@ -852,6 +860,39 @@ export function NewTaskDraftScreen(props: {
   const contextProjectLabel = flow.isScratchDraft
     ? "No project"
     : (selectedProjectLabel ?? selectedProject.title);
+  const checkoutSwitchTarget =
+    flow.workspaceMode === "local"
+      ? flow.worktreeProvider === "xwing"
+        ? "an Xwing environment"
+        : "a new worktree"
+      : "the current checkout";
+  const switchWorkspace = () =>
+    flow.setWorkspaceMode(flow.workspaceMode === "local" ? "worktree" : "local");
+  const canSwitchWorkspace = flow.isGitRepo && flow.worktreeProvider !== "off";
+  const canChooseBranch = flow.canChooseWorkspace && flow.isGitRepo;
+  const branchLabel = showBranchLoading ? "Loading branches…" : selectedBranchLabel;
+  const locationControl = usesPhoneComposer ? (
+    <ComposerLocationControl
+      project={contextProjectLabel}
+      machine={selectedEnvironmentLabel}
+      machineOffline={!environmentConnected}
+      path={flow.workspaceCwd}
+      branch={selectedBranchName || flow.pullRequestReference ? branchLabel : null}
+      disabled={isComposerInteractionLocked}
+      onChooseProject={chooseProject}
+      onChooseMachine={() => openContextPicker("NewTaskEnvironment")}
+      onChooseBranch={canChooseBranch ? () => openContextPicker("NewTaskBranch") : undefined}
+      checkout={
+        flow.canChooseWorkspace
+          ? {
+              label: workspaceLabel,
+              switchLabel: `Switch to ${checkoutSwitchTarget}`,
+              onSwitch: canSwitchWorkspace ? switchWorkspace : undefined,
+            }
+          : undefined
+      }
+    />
+  ) : null;
   const contextControls = (
     <View className="flex-row items-center gap-1 px-2">
       <View className="min-w-0 shrink">
@@ -894,9 +935,9 @@ export function NewTaskDraftScreen(props: {
   const workspaceControls = (
     <View className="flex-row items-center gap-1 px-2">
       <ComposerInlineControl
-        accessibilityHint={`Switches to ${flow.workspaceMode === "local" ? (flow.worktreeProvider === "xwing" ? "an Xwing environment" : "a new worktree") : "the current checkout"}`}
+        accessibilityHint={`Switches to ${checkoutSwitchTarget}`}
         accessibilityLabel={workspaceLabel}
-        disabled={isComposerInteractionLocked || !flow.isGitRepo || flow.worktreeProvider === "off"}
+        disabled={isComposerInteractionLocked || !canSwitchWorkspace}
         renderIcon={(size) => (
           <NewTaskWorkspaceIcon
             workspaceMode={flow.workspaceMode}
@@ -906,7 +947,7 @@ export function NewTaskDraftScreen(props: {
         )}
         label={workspaceLabel}
         maxWidth="100%"
-        onPress={() => flow.setWorkspaceMode(flow.workspaceMode === "local" ? "worktree" : "local")}
+        onPress={switchWorkspace}
         showChevron={false}
       />
 
@@ -916,7 +957,7 @@ export function NewTaskDraftScreen(props: {
           chevronDirection="right"
           disabled={isComposerInteractionLocked || !flow.isGitRepo}
           icon="arrow.triangle.branch"
-          label={showBranchLoading ? "Loading branches…" : selectedBranchLabel}
+          label={branchLabel}
           maxWidth="100%"
           onPress={() => openContextPicker("NewTaskBranch")}
         />
@@ -950,8 +991,8 @@ export function NewTaskDraftScreen(props: {
           />
         </View>
       ) : null}
-      {viewportHeight < SHORT_DRAFT_VIEWPORT_HEIGHT ? contextControls : null}
-      {flow.canChooseWorkspace ? workspaceControls : null}
+      {!usesPhoneComposer && viewportHeight < SHORT_DRAFT_VIEWPORT_HEIGHT ? contextControls : null}
+      {!usesPhoneComposer && flow.canChooseWorkspace ? workspaceControls : null}
     </View>
   );
 
@@ -959,7 +1000,7 @@ export function NewTaskDraftScreen(props: {
     return (
       <ThreadScreenFallback header={<AppBar title="New thread" onBack={goBack} />}>
         <View className="flex-1 justify-end gap-3 p-4">
-          {environmentControl}
+          {usesPhoneComposer ? null : environmentControl}
           <Text className="text-foreground-muted">
             Your draft is saved on this device. Connect to an environment to choose its first model.
           </Text>
@@ -971,6 +1012,7 @@ export function NewTaskDraftScreen(props: {
             multiline
             style={{ minHeight: 64 }}
           />
+          {locationControl}
         </View>
       </ThreadScreenFallback>
     );
@@ -1001,6 +1043,7 @@ export function NewTaskDraftScreen(props: {
           interactionLocked: isComposerInteractionLocked,
         }}
         canOperateThread={canOperate}
+        composerLocation={locationControl}
         selectedThread={thread}
         selectedThreadDetailRef={null}
         contentPresentation={{ kind: "ready" }}
