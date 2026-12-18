@@ -10,6 +10,7 @@ import {
   resolveThreadSwitchTimeline,
   timelineHasEphemeralPreviewUrls,
 } from "../ChatView.logic";
+import { useThreadQuestionsWorkspace } from "../../state/threadQuestions";
 import { useThreadWaitingQuestionIds } from "../../state/entities";
 import { withQuestionDismissals } from "../questions/questionDismissals.logic";
 import { withUnplacedQuestionCards } from "../questions/questionPlacement.logic";
@@ -74,6 +75,10 @@ export function ThreadTimeline({
   const plainEntries =
     draftEntries ?? withQuestionDismissals(serverEntries, questionDismissals, historyComplete);
   const waitingQuestionIds = useThreadWaitingQuestionIds(threadDetailRef);
+  const { workspace } = useThreadQuestionsWorkspace(
+    threadDetailRef,
+    entriesInput.waitingCards === true && waitingQuestionIds !== "",
+  );
   const withQuestions =
     entriesInput.waitingCards === true && threadDetailRef !== null && waitingQuestionIds !== ""
       ? withUnplacedQuestionCards(
@@ -81,6 +86,7 @@ export function ThreadTimeline({
           waitingQuestionIds.split(","),
           historyComplete,
           scopedThreadKey(threadDetailRef),
+          workspace?.questions,
         )
       : plainEntries;
   const entries =

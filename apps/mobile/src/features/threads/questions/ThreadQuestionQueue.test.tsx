@@ -161,6 +161,7 @@ const question = (
 });
 
 async function renderQueue(input: {
+  readonly questions?: ReadonlyArray<Record<string, unknown>>;
   readonly onSend?: () => Promise<string | null>;
   readonly startQuestionId?: string;
   /** Questions after Q1 to Q5, such as ones answered from the list of every question. */
@@ -174,7 +175,7 @@ async function renderQueue(input: {
   harness.saved = null;
   harness.duringFlush = null;
   harness.events = [];
-  harness.questions = [
+  harness.questions = input.questions ?? [
     question("Q1", "answered"),
     question("Q2", "open"),
     question("Q3", "open"),
@@ -240,6 +241,7 @@ async function renderQueue(input: {
   return {
     container,
     changeElsewhere,
+    refresh: render,
     button,
     press,
     swipe,
@@ -555,4 +557,28 @@ it("adds and keeps an answer when opened directly on a deferred question", async
   expect(queue.container.textContent).toContain("Prompt Q4");
   await queue.press("Send 2 answers");
   expect(harness.events.at(-1)).toBe("send Q4,Q5");
+});
+
+it("keeps one queue step and restores the pinned actions when a correction reopens", async () => {
+  const original = question("Q1", "answered");
+  const submitted = { ...original.answer, submittedAt: "2026-12-01T00:00:00Z" };
+  const corrected = { ...original, id: "Q2", answer: submitted, answeredBy: "user" };
+  const replaced = (entry: typeof corrected, replacedBy: string) => ({
+    ...entry,
+    state: "replaced",
+    replacedBy,
+  });
+  const first = replaced({ ...original, answer: submitted, answeredBy: "user" }, "Q2");
+  await using queue = await renderQueue({ questions: [first, corrected], startQuestionId: "Q2" });
+  expect(queue.cards()).toEqual(["Q2"]);
+  harness.questions = [first, replaced(corrected, "Q3"), { ...original, id: "Q3", state: "open" }];
+  await queue.refresh();
+  expect(queue.container.textContent).toContain("1 of 1");
+  expect(queue.container.querySelector('[data-avoids-keyboard] [data-card="Q3"]')).not.toBeNull();
+  await queue.press("Add to message");
+  expect([...harness.inComposer.keys()]).toEqual(["Q3"]);
+  await queue.press("Review answers");
+  expect(queue.container.textContent).toContain("Q1 Prompt Q1");
+  await queue.press("Previous question");
+  expect(queue.cards()).toEqual(["Q3"]);
 });

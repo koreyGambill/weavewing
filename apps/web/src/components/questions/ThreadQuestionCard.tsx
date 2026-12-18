@@ -742,11 +742,16 @@ export const ThreadQuestionCard = memo(function ThreadQuestionCard({
       {correction === undefined ? null : (
         <QuestionCorrectionHistory
           correction={correction}
+          sentNotes={sentNotes}
           threadRef={threadRef}
           openInThread={openCorrectionSourceInThread}
         />
       )}
-      <QuestionSentNotes threadRef={threadRef} questionId={question.id} notes={sentNotes} />
+      <QuestionSentNotes
+        threadRef={threadRef}
+        questionId={question.id}
+        notes={sentNotes.filter((entry) => entry.questionId === question.id)}
+      />
     </ThreadCard>
   );
 }, sameCardProps);

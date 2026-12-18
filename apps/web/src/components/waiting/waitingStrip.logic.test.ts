@@ -318,10 +318,26 @@ it("keeps open questions out of history and shows how earlier questions left the
     { ...q, id: "Q3", state: "withdrawn", userChangedAt: at },
     { ...q, id: "Q4", state: "replaced", replacedBy: "Q5" },
     { ...q, id: "Q5", sentInMessageId: MessageId.make("sent") },
+    {
+      ...q,
+      id: "Q7",
+      state: "replaced",
+      replacedBy: "Q8",
+      answeredBy: "user",
+      answer: { chosenOptionIds: [], notes: "First", submittedAt: at },
+    },
+    {
+      ...q,
+      id: "Q8",
+      state: "answered",
+      answeredBy: "user",
+      answer: { chosenOptionIds: [], notes: "Corrected", submittedAt: at },
+    },
     { ...q, id: "Q6", kind: "task", discussedInMessageId: MessageId.make("discussion") },
   ]);
   expect(rows.map(({ ref, status }) => [ref, status])).toEqual([
     ["Q6 · Task", "Discussing"],
+    ["Q7", "Answered"],
     ["Q5", "Answer sent"],
     ["Q4", "Replaced"],
     ["Q3", "Dismissed"],
