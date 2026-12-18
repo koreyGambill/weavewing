@@ -63,7 +63,7 @@ const PATH_TOKEN = /(?:^|[\s`"'(])((?:\.\.?\/|\/)?[\w.-]+(?:\/[\w.-]+)+)/g;
 
 function hasNamedPath(text: string): boolean {
   for (const [, path] of text.matchAll(PATH_TOKEN)) {
-    if (path === undefined) continue;
+    if (path === undefined || /^\d+(?:\/\d+)+\.?$/.test(path)) continue;
     // A single slash can also occur in prose. Look for a path prefix, nested
     // segments, a file extension, or a versioned directory such as docs/v1.
     if (/^(?:\.\.?\/|\/)|\/.*\/|\w\.[a-z]\w*|\/[a-z]+\d+\b/i.test(path)) return true;

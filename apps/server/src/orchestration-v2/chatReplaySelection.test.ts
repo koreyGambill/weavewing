@@ -298,6 +298,10 @@ describe("selectChatReplay", () => {
       const reversal = "No, actually keep it too!";
       const items = [assistant(1, 1, question), user(2, 0, instruction), user(3, 0, reversal)];
 
+      const replyOnly = select([user(3, 0, reversal)], 2_000, priority);
+      assert.isAbove(replyOnly.costTokens, 0);
+      assert.deepStrictEqual(texts(select(items, replyOnly.costTokens, priority)), []);
+
       assert.deepStrictEqual(texts(select(items, 2_000, priority)), [
         `user: ${instruction}`,
         `user: ${reversal}`,
@@ -323,6 +327,8 @@ describe("selectChatReplay", () => {
     it.each([
       "yes",
       "yes, by 12/17",
+      "yes, by 12/17/2026",
+      "yes, by 2026/12/17.",
       "yes, and/or skip tests",
       "yes/no",
       "n/a",
