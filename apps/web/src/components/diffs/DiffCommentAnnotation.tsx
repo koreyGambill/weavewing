@@ -17,11 +17,15 @@ import { textDirection } from "~/textDirection";
 
 import { isCommentSubmitShortcut } from "./commentSubmitShortcut";
 
-interface DiffCommentSecondaryAction {
+export interface DiffCommentSecondaryAction {
   readonly label: string;
   readonly icon?: ReactNode;
   readonly allowEmpty?: boolean;
   readonly onAction: (text: string) => void;
+  /** Shown on hover; defaults to the label. */
+  readonly hint?: string;
+  /** Why the action is unavailable; it shows disabled with this on hover. */
+  readonly disabledReason?: string;
 }
 
 interface DiffCommentAnnotationProps {
@@ -39,7 +43,7 @@ interface DiffCommentAnnotationProps {
   placeholder?: string;
   submitLabel?: string;
   pending?: boolean;
-  secondaryAction?: DiffCommentSecondaryAction;
+  secondaryActions?: ReadonlyArray<DiffCommentSecondaryAction>;
   focusOnMount?: boolean;
   /** Set only for pull request comments, where `@` completes the repository's users. */
   completionScope?: PullRequestCompletionScope | null;
@@ -63,7 +67,7 @@ export function DiffCommentAnnotation({
   placeholder = "Add a comment…",
   submitLabel = "Comment",
   pending = false,
-  secondaryAction,
+  secondaryActions = [],
   focusOnMount = true,
   completionScope = null,
 }: DiffCommentAnnotationProps) {
@@ -177,13 +181,14 @@ export function DiffCommentAnnotation({
           </TooltipTrigger>
           <TooltipPopup side="top">Discard this comment (Esc)</TooltipPopup>
         </Tooltip>
-        {secondaryAction ? (
-          <Tooltip>
+        {secondaryActions.map((secondaryAction) => (
+          <Tooltip key={secondaryAction.label}>
             <TooltipTrigger render={<span className="inline-flex" />}>
               <Button
                 size="xs"
                 variant="outline"
                 disabled={
+                  secondaryAction.disabledReason !== undefined ||
                   speech?.preparing ||
                   pending ||
                   (!speech?.blocksSubmission && !secondaryAction.allowEmpty && !trimmedText)
@@ -194,9 +199,11 @@ export function DiffCommentAnnotation({
                 {secondaryAction.label}
               </Button>
             </TooltipTrigger>
-            <TooltipPopup side="top">{secondaryAction.label}</TooltipPopup>
+            <TooltipPopup side="top">
+              {secondaryAction.disabledReason ?? secondaryAction.hint ?? secondaryAction.label}
+            </TooltipPopup>
           </Tooltip>
-        ) : null}
+        ))}
         <Tooltip>
           {/* A disabled button gets no pointer events, so the wrapper keeps the hint reachable. */}
           <TooltipTrigger render={<span className="inline-flex" />}>

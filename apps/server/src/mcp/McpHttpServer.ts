@@ -23,6 +23,8 @@ import {
   RuntimeMode,
   OrchestrationV2LinkedSender,
   ThreadId,
+  isListedThreadLineage,
+  type OrchestrationV2AppThread,
 } from "@weave/contracts";
 
 import packageJson from "../../package.json" with { type: "json" };
@@ -115,7 +117,11 @@ import * as FlagHandlers from "./toolkits/flags/handlers.ts";
 import { FlagToolkit } from "./toolkits/flags/tools.ts";
 import { AnswerToolkit } from "./toolkits/answers/tools.ts";
 import * as CommentHandlers from "./toolkits/comments/handlers.ts";
-import { CommentToolkit } from "./toolkits/comments/tools.ts";
+import {
+  CommentCheckToolkit,
+  CommentPostToolkit,
+  CommentReadToolkit,
+} from "./toolkits/comments/tools.ts";
 import * as ReviewHandlers from "./toolkits/reviews/handlers.ts";
 import { ReviewToolkit } from "./toolkits/reviews/tools.ts";
 import { MCP_HTTP_PATH } from "../httpCors.ts";
@@ -1443,25 +1449,34 @@ export const layerFlagToolkit = toolkitRegistration(FlagToolkit, FlagHandlers.la
   Layer.provide(questionToolsVisible.layer),
 );
 
-// Only the hidden fork that checks a comment sees its tools.
-const commentCheckVisible = McpServer.visibility(
-  Effect.gen(function* () {
-    const threads = yield* ThreadManagementService.ThreadManagementService;
-    // Untraced: it runs on every list request.
-    return Effect.fnUntraced(function* () {
-      const scope = yield* Effect.serviceOption(McpInvocationContext.McpInvocationContext);
-      if (Option.isNone(scope) || scope.value.thread === undefined) return false;
-      return yield* threads.getThreadRecords(scope.value.thread.threadId, []).pipe(
-        Effect.map(({ thread }) => thread.lineage.comment !== undefined),
-        // A thread this cannot read is not a comment check.
-        Effect.catchCause(() => Effect.succeed(false)),
-      );
-    });
-  }),
-);
+// Check forks see answer and read tools. Main threads can post comments.
+const commentToolsVisible = (shows: (lineage: OrchestrationV2AppThread["lineage"]) => boolean) =>
+  McpServer.visibility(
+    Effect.gen(function* () {
+      const threads = yield* ThreadManagementService.ThreadManagementService;
+      // Untraced: it runs on every list request.
+      return Effect.fnUntraced(function* () {
+        const scope = yield* Effect.serviceOption(McpInvocationContext.McpInvocationContext);
+        if (Option.isNone(scope) || scope.value.thread === undefined) return false;
+        return yield* threads.getThreadRecords(scope.value.thread.threadId, []).pipe(
+          Effect.map(({ thread }) => shows(thread.lineage)),
+          // A thread this cannot read sees none of them.
+          Effect.catchCause(() => Effect.succeed(false)),
+        );
+      });
+    }),
+  );
 
-const layerCommentToolkit = toolkitRegistration(CommentToolkit, CommentHandlers.layer).pipe(
-  Layer.provide(commentCheckVisible.layer),
+const layerCommentToolkit = Layer.mergeAll(
+  toolkitRegistration(CommentCheckToolkit, CommentHandlers.layerCheck).pipe(
+    Layer.provide(commentToolsVisible((lineage) => lineage.comment !== undefined).layer),
+  ),
+  toolkitRegistration(CommentReadToolkit, CommentHandlers.layerRead).pipe(
+    Layer.provide(commentToolsVisible((lineage) => lineage.comment !== undefined).layer),
+  ),
+  toolkitRegistration(CommentPostToolkit, CommentHandlers.layerPost).pipe(
+    Layer.provide(commentToolsVisible(isListedThreadLineage).layer),
+  ),
 );
 
 // Untraced: it runs on every list request.

@@ -7,7 +7,7 @@ const decodeJsonThreadTitle = Schema.decodeOption(
   Schema.fromJsonString(Schema.Struct({ title: Schema.String })),
 );
 
-export function toJsonSchemaObject(schema: Schema.Top): unknown {
+export function toJsonSchemaObject(schema: Schema.Top): Record<string, unknown> {
   const document = Schema.toJsonSchemaDocument(Schema.toType(schema), {
     onExcessProperty: "error",
   });

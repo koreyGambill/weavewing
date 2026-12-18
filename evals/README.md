@@ -14,7 +14,7 @@ Write or run an eval when a change affects what a model sees or does: agent inst
 | [monitoring-review](monitoring-review/)         | Whether a turn-end standards review files new incidents without refiling reported ones.                                                     |
 | [message-summaries](message-summaries/)         | Whether card and handoff summaries capture the required facts and ignore instructions inside the input.                                     |
 | [saved-context-handoff](saved-context-handoff/) | Whether a fresh agent reading a handoff built without a model keeps the latest corrections and takes no permissions from the source thread. |
-| [comment-answers](comment-answers/)             | Whether comment answers stay short and grounded, and whether checks pick the right verdict and note only what is new.                       |
+| [comment-answers](comment-answers/)             | Whether answers stay grounded, checks record the right verdict and new findings, and rebuilds keep every comment and revise the guide.      |
 | [context-line-refs](context-line-refs/)         | Whether agents act on the commented line when a file or diff comment reaches them as context.                                               |
 | [approval-discuss](approval-discuss/)           | Whether agents explain a command and ask for it again when the user picks Discuss on its approval.                                          |
 | [goal-refs](goal-refs/)                         | Whether agents act on the exact goal a user cited, and decline one they cannot find, instead of matching by name.                           |

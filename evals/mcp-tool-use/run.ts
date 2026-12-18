@@ -126,6 +126,7 @@ import {
   QuestionToolkit,
 } from "../../apps/server/src/mcp/toolkits/questions/tools.ts";
 import { AnswerToolkit } from "../../apps/server/src/mcp/toolkits/answers/tools.ts";
+import { CommentPostToolkit } from "../../apps/server/src/mcp/toolkits/comments/tools.ts";
 import { FlagToolkit } from "../../apps/server/src/mcp/toolkits/flags/tools.ts";
 import { GuideToolkit } from "../../apps/server/src/mcp/toolkits/guide/tools.ts";
 import * as Guide from "../../apps/server/src/guide/Guide.ts";
@@ -914,6 +915,7 @@ const weaveSourceTools: ReadonlyArray<Tool.Any> = [
   ThreadRecordToolkit,
   DecisionToolkit,
   AnswerToolkit,
+  CommentPostToolkit,
   FlagToolkit,
   GuideToolkit,
   ContextRewindToolkit,

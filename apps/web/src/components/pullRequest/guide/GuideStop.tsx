@@ -21,7 +21,8 @@ import { Button } from "../../ui/button";
 import { Kbd } from "../../ui/kbd";
 import { PullRequestDiffStat } from "../pullRequestPresentation";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../../ui/collapsible";
-import { GuideExcerpt, type ExcerptCommenting } from "./GuideExcerpt";
+import type { DiffCommentView } from "@weave/client-runtime/comments";
+import { GuideExcerpt, type ExcerptCommenting, type GuideDiffComments } from "./GuideExcerpt";
 import { GuideFileDiff } from "./GuideFileDiff";
 import { GuideNotes } from "./GuideNotes";
 import { GuideProse } from "./GuideProse";
@@ -47,6 +48,9 @@ export function GuideStop({
   loadDiffFiles,
   diffLoading,
   commenting,
+  diffComments,
+  comments,
+  onOpenComment,
   onStep,
   onAsk,
   onFinish,
@@ -63,6 +67,10 @@ export function GuideStop({
   loadDiffFiles: FileDiffContentsLoader;
   diffLoading: boolean;
   commenting: ExcerptCommenting | null;
+  diffComments: GuideDiffComments | null;
+  /** Comments on this stop's files. */
+  comments: ReadonlyArray<DiffCommentView>;
+  onOpenComment: (view: DiffCommentView) => void;
   onStep: (delta: 1 | -1) => void;
   onAsk: ((question: string) => void) | null;
   onFinish: (() => void) | null;
@@ -73,6 +81,24 @@ export function GuideStop({
   const otherFiles = stop.files.filter((file) => !excerptPaths.has(file.path));
 
   const hasNotes = lettered.length > 0;
+  // A comment shows on an excerpt that covers the line it is placed on now; the rest, outdated
+  // ones included, are listed below.
+  const inExcerpt = (view: DiffCommentView) => {
+    const placed = diffComments?.surface.placedRange(view.comment.id) ?? null;
+    return (
+      placed !== null &&
+      stop.excerpts.some(
+        (excerpt) =>
+          excerpt.path === placed.path &&
+          excerpt.side === placed.side &&
+          placed.start >= excerpt.start &&
+          placed.start <= excerpt.end,
+      )
+    );
+  };
+  const otherComments = comments.filter((view) => !inExcerpt(view));
+  const commentCount = (path: string) =>
+    comments.filter((view) => view.anchor.path === path).length;
 
   return (
     <div
@@ -129,6 +155,13 @@ export function GuideStop({
 
         <div className="flex max-w-[60rem] flex-col gap-2">
           <h2 className="text-lg font-semibold text-foreground">{stop.title}</h2>
+          {comments.length > 0 ? (
+            <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
+              <MessageSquareIcon aria-hidden className="size-3.5" />
+              {comments.length === 1 ? "1 comment" : `${comments.length} comments`} on this stop's
+              files
+            </p>
+          ) : null}
           {stop.summary.trim() !== "" ? (
             <div className="text-sm text-muted-foreground">
               <GuideProse text={stop.summary} />
@@ -159,6 +192,7 @@ export function GuideStop({
                   loading={diffLoading}
                   notes={byExcerpt[excerptIndex] ?? []}
                   commenting={commenting}
+                  diffComments={diffComments}
                   loadDiffFiles={loadDiffFiles}
                   onOpenFile={onOpenFile}
                 />
@@ -193,6 +227,12 @@ export function GuideStop({
                           <span className="min-w-0 truncate font-mono text-foreground">
                             {file.path}
                           </span>
+                          {commentCount(file.path) > 0 ? (
+                            <span className="flex shrink-0 items-center gap-0.5 text-muted-foreground tabular-nums">
+                              <MessageSquareIcon aria-hidden className="size-3" />
+                              {commentCount(file.path)}
+                            </span>
+                          ) : null}
                           {file.note !== undefined && file.note.trim() !== "" ? (
                             <span className="ml-auto min-w-0 truncate text-muted-foreground @max-[30rem]/guide:hidden">
                               <GuideProse text={file.note} plain />
@@ -223,6 +263,33 @@ export function GuideStop({
                 })}
               </ul>
             </DiffWorkerPoolProvider>
+          </section>
+        ) : null}
+
+        {otherComments.length > 0 ? (
+          <section className="flex flex-col gap-1.5">
+            <h3 className="text-xs font-medium text-muted-foreground">Other comments</h3>
+            <ul className="flex flex-col overflow-hidden rounded-lg border border-border/60">
+              {otherComments.map((view) => (
+                <li key={view.comment.id} className="border-border/60 not-first:border-t">
+                  <button
+                    type="button"
+                    onClick={() => onOpenComment(view)}
+                    className="flex w-full min-w-0 items-center gap-2 px-3 py-2 text-left text-xs outline-none hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+                  >
+                    <span className="shrink-0 text-muted-foreground tabular-nums">
+                      #{view.number}
+                    </span>
+                    <span className="shrink-0 font-mono text-foreground">
+                      {view.anchor.path.split("/").at(-1)} L{view.anchor.start}
+                    </span>
+                    <span className="min-w-0 truncate text-muted-foreground">
+                      {view.exchanges[0]?.asked.text ?? ""}
+                    </span>
+                  </button>
+                </li>
+              ))}
+            </ul>
           </section>
         ) : null}
 

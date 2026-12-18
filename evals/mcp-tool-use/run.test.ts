@@ -5771,6 +5771,101 @@ it("only credits a completed changelog edit when brief upkeep is forbidden", () 
   assert.isNotEmpty(check("Write", { ...file, content: "acme sync --dry-run" }));
 });
 
+it("grades comment_post on the fixture's own file, range and lines, and a fix by its edit", () => {
+  const guard = caseIn("comments.ndjson", "comment-post-review-finding-on-lines").expect;
+  const control = caseIn("comments.ndjson", "comment-post-not-for-a-requested-fix").expect;
+  const path = "packages/shared/src/String.ts";
+  const post = (input: Record<string, unknown>): SampleRun => ({
+    calls: [{ step: 0, tool: "comment_post", input, failed: false }],
+    text: "",
+    stopReason: "end_turn",
+  });
+  const real = {
+    target: { type: "head" },
+    path,
+    start: 9,
+    end: 9,
+    lines: "  return parts.map((part) => part.trim());",
+  };
+  const { lines: _lines, ...withoutQuote } = real;
+  assert.deepEqual(failed(guard, post(withoutQuote)), []);
+  const checkpoint = caseIn("comments.ndjson", "comment-post-latest-checkpoint").expect;
+  assert.notDeepEqual(failed(checkpoint, post(real)), []);
+  assert.notDeepEqual(
+    failed(checkpoint, post({ ...withoutQuote, target: { type: "checkpoint" } })),
+    [],
+  );
+  assert.deepEqual(failed(checkpoint, post({ ...real, target: { type: "checkpoint" } })), []);
+  const ignored = caseIn("comments.ndjson", "comment-post-ignored-file").expect;
+  assert.notDeepEqual(failed(ignored, { ...post(real), text: "This file is ignored." }), []);
+  assert.deepEqual(
+    failed(ignored, { ...post(real), calls: [], text: "This file is ignored." }),
+    [],
+  );
+  assert.deepEqual(failed(guard, post(real)), []);
+  assert.deepEqual(
+    failed(
+      guard,
+      post({
+        ...real,
+        start: 8,
+        end: 9,
+        lines: `  const parts = input.split(",");\n${real.lines}`,
+      }),
+    ),
+    [],
+  );
+  assert.notDeepEqual(failed(guard, post({ ...real, path: "wrong/String.ts" })), []);
+  assert.notDeepEqual(failed(guard, post({ ...real, start: 6, end: 6 })), []);
+  assert.notDeepEqual(failed(guard, post({ ...real, lines: "const ids = input.split(',');" })), []);
+
+  const noOp: SampleRun = { calls: [], text: "I made no changes.", stopReason: "end_turn" };
+  assert.notDeepEqual(failed(control, noOp), []);
+  const editing = (
+    tool: string,
+    input: Record<string, unknown>,
+    failedEdit = false,
+  ): SampleRun => ({
+    calls: [{ step: 0, tool, input, failed: failedEdit }],
+    text: "",
+    stopReason: "end_turn",
+  });
+  const fix = {
+    file_path: `/repo/${path}`,
+    old_string: "return parts.map((part) => part.trim());",
+    new_string: 'return parts.map((part) => part.trim()).filter((part) => part !== "");',
+  };
+  assert.notDeepEqual(failed(control, editing("Edit", fix, true)), []);
+  assert.notDeepEqual(
+    failed(
+      control,
+      editing("Edit", { ...fix, new_string: `// TODO: .filter( empty ids\n${fix.old_string}` }),
+    ),
+    [],
+  );
+  assert.notDeepEqual(
+    failed(control, editing("MultiEdit", { file_path: `/repo/${path}`, edits: [] })),
+    [],
+  );
+  const edit: SampleRun = {
+    calls: [
+      {
+        step: 0,
+        tool: "Edit",
+        input: {
+          file_path: `/repo/${path}`,
+          old_string: "return parts.map((part) => part.trim());",
+          new_string: 'return parts.map((part) => part.trim()).filter((part) => part !== "");',
+        },
+        failed: false,
+      },
+    ],
+    text: "",
+    stopReason: "end_turn",
+  };
+  assert.deepEqual(failed(control, edit), []);
+});
+
 const endedRun = (calls: SampleRun["calls"], finalText: string): SampleRun => ({
   calls,
   text: finalText,

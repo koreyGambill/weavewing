@@ -5,7 +5,12 @@ import type {
   SelectedLineRange,
 } from "@pierre/diffs";
 import { FileDiff } from "@pierre/diffs/react";
-import type { PullRequestReviewGuideExcerpt, PullRequestReviewPosition } from "@weave/contracts";
+import type {
+  DiffCommentAnchor,
+  DiffCommentTarget,
+  PullRequestReviewGuideExcerpt,
+  PullRequestReviewPosition,
+} from "@weave/contracts";
 import { ArrowUpRightIcon } from "lucide-react";
 import { useState } from "react";
 
@@ -17,12 +22,17 @@ import {
 } from "~/lib/diffRendering";
 import { PREFERRED_HIGHLIGHTER } from "~/lib/syntaxHighlighting";
 import {
+  buildDiffCommentAnchor,
   buildDiffReviewComment,
   resolveDiffReviewAnchor,
   type ReviewCommentContext,
 } from "~/reviewCommentContext";
 
-import { DiffCommentAnnotation } from "../../diffs/DiffCommentAnnotation";
+import {
+  DiffCommentAnnotation,
+  type DiffCommentSecondaryAction,
+} from "../../diffs/DiffCommentAnnotation";
+import type { DiffCommentSurface } from "../../diffs/DiffCommentLayer";
 import { DIFF_VIEW_UNSAFE_CSS } from "../../diffs/StyledDiffCodeView";
 import { Button } from "../../ui/button";
 import {
@@ -65,6 +75,14 @@ export interface ExcerptCommenting {
   readonly onAskAgent: ((comment: ReviewCommentContext, request: string) => void) | null;
 }
 
+/** Comments on the excerpts' lines, shown and made the same way as in the Code tab. */
+export interface GuideDiffComments {
+  readonly surface: DiffCommentSurface;
+  readonly action: (anchor: () => DiffCommentAnchor | null) => DiffCommentSecondaryAction;
+  readonly target: DiffCommentTarget;
+  readonly warm: () => void;
+}
+
 interface ExcerptAnnotation {
   readonly markers: ExcerptNoteMarker["markers"];
   readonly pending: ReadonlyArray<PendingReviewComment>;
@@ -103,6 +121,7 @@ export function GuideExcerpt({
   loading,
   notes,
   commenting,
+  diffComments,
   loadDiffFiles,
   onOpenFile,
 }: {
@@ -111,6 +130,7 @@ export function GuideExcerpt({
   loading: boolean;
   notes: ReadonlyArray<ExcerptNoteMarker>;
   commenting: ExcerptCommenting | null;
+  diffComments: GuideDiffComments | null;
   loadDiffFiles: FileDiffContentsLoader;
   onOpenFile: (path: string) => void;
 }) {
@@ -135,6 +155,7 @@ export function GuideExcerpt({
           loadDiffFiles={loadDiffFiles}
           notes={notes}
           commenting={commenting}
+          diffComments={diffComments}
           onOpenFile={onOpenFile}
         />
       ) : loading ? (
@@ -165,6 +186,7 @@ function ExcerptDiff({
   loadDiffFiles,
   notes,
   commenting,
+  diffComments,
   onOpenFile,
 }: {
   excerpt: PullRequestReviewGuideExcerpt;
@@ -175,6 +197,7 @@ function ExcerptDiff({
   loadDiffFiles: FileDiffContentsLoader;
   notes: ReadonlyArray<ExcerptNoteMarker>;
   commenting: ExcerptCommenting | null;
+  diffComments: GuideDiffComments | null;
   onOpenFile: (path: string) => void;
 }) {
   const resolvedTheme = useRenderedAppearance();
@@ -230,6 +253,7 @@ function ExcerptDiff({
     if (range === null) return;
     const anchor = resolveDiffReviewAnchor(file, range, commenting?.rangeComments === true);
     if (anchor === null) return;
+    diffComments?.warm();
     setDraft({ range, ...anchor });
   };
   const interactive = commenting !== null && draft === null;
@@ -256,18 +280,23 @@ function ExcerptDiff({
     theme: resolveDiffThemeName(resolvedTheme),
     themeType: resolvedTheme,
     preferredHighlighter: PREFERRED_HIGHLIGHTER,
-    unsafeCSS: EXCERPT_UNSAFE_CSS,
+    unsafeCSS: `${EXCERPT_UNSAFE_CSS}\n${diffComments?.surface.css ?? ""}`,
     enableGutterUtility: interactive,
     enableLineSelection: interactive,
     onGutterUtilityClick: beginComment,
     onLineSelectionEnd: beginComment,
+    onPostRender: (fileContainer: HTMLElement, instance: object) =>
+      diffComments?.surface.onPostRender(fileContainer, instance),
     ...(loadExcerptFiles === null
       ? { hunkSeparators: "simple" as const }
       : { loadDiffFiles: loadExcerptFiles }),
   };
 
   return (
-    <div className="min-w-0 overflow-hidden rounded-lg border border-border/60">
+    <div
+      className="min-w-0 overflow-hidden rounded-lg border border-border/60"
+      onClick={diffComments?.surface.onClick}
+    >
       <FileDiff<ExcerptAnnotation>
         fileDiff={slice.fileDiff}
         options={options}
@@ -302,14 +331,25 @@ function ExcerptDiff({
                   commenting.canComment ? "Add a comment…" : "Ask the agent about these lines…"
                 }
                 submitLabel={commenting.canComment ? "Add to review" : "Ask agent"}
-                {...(commenting.canComment && onAskAgent !== null
-                  ? {
-                      secondaryAction: {
-                        label: "Ask agent",
-                        onAction: (text: string) => askAgent(text),
-                      },
-                    }
-                  : {})}
+                secondaryActions={[
+                  ...(commenting.canComment && onAskAgent !== null
+                    ? [{ label: "Ask agent", onAction: (text: string) => askAgent(text) }]
+                    : []),
+                  ...(diffComments === null
+                    ? []
+                    : [
+                        diffComments.action(() => {
+                          const anchor = buildDiffCommentAnchor({
+                            fileDiff: file,
+                            path: excerpt.path,
+                            range: draft.range,
+                            target: diffComments.target,
+                          });
+                          if (anchor !== null) setDraft(null);
+                          return anchor;
+                        }),
+                      ]),
+                ]}
                 onCancel={() => setDraft(null)}
                 onComment={(body) => {
                   if (!commenting.canComment) {

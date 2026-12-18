@@ -28,6 +28,7 @@ import type {
   PullRequestReviewPosition,
   PullRequestReviewThread,
   PullRequestThreadCommentsResult,
+  ScopedThreadRef,
 } from "@weave/contracts";
 import { SOURCE_CONTROL_MEDIA_ASSET } from "@weave/contracts";
 import {
@@ -91,10 +92,13 @@ import { PREFERRED_HIGHLIGHTER } from "~/lib/syntaxHighlighting";
 import { cn } from "~/lib/utils";
 import { createPullRequestDiffFileContentsLoader } from "~/lib/diffFileContents";
 import {
+  buildDiffCommentAnchor,
   buildDiffReviewComment,
   resolveDiffReviewAnchor,
   type ReviewCommentContext,
 } from "~/reviewCommentContext";
+import { isPullRequestComment } from "@weave/client-runtime/comments";
+import { useDiffCommentAction, useDiffCommentSurface } from "../diffs/DiffCommentLayer";
 import { pullRequestEnvironment } from "~/state/pullRequests";
 import { useEnvironmentQuery } from "~/state/query";
 import { useAtomCommand } from "~/state/use-atom-command";
@@ -394,6 +398,7 @@ function PullRequestCodeTab({
   onFixFinding,
   onAddToChat,
   onAddToAgentSelection,
+  commentThreadRef = null,
   onRefresh,
   refreshToken = 0,
   backgroundRefreshToken = 0,
@@ -413,6 +418,8 @@ function PullRequestCodeTab({
   /** Absent where there is no composer beside the panel to add a conversation to. */
   onAddToChat?: (subject: PullRequestChatSubject) => void;
   onAddToAgentSelection?: (input: PullRequestAgentSelectionInput) => void;
+  /** The thread whose tile shows this pull request; it owns comments made here. */
+  commentThreadRef?: ScopedThreadRef | null;
   onRefresh: () => void;
   refreshToken?: number;
   backgroundRefreshToken?: number;
@@ -894,6 +901,23 @@ function PullRequestCodeTab({
   });
 
   const nextCursor = loadedSlices.at(-1)?.nextCursor ?? null;
+  // Comments are placed on the whole pull request's diff, not on one commit's.
+  const commentOwner = commit === null ? commentThreadRef : null;
+  const comments = useDiffCommentSurface({
+    threadRef: commentOwner,
+    surface: "pull-request-code",
+    matches: (anchor) => isPullRequestComment(anchor, reference),
+    files: loadedFiles,
+    complete: nextCursor === null,
+  });
+  const commentAction = useDiffCommentAction({
+    threadRef: commentOwner,
+    surface: "pull-request-code",
+    unavailableReason:
+      commit !== null
+        ? "Switch to All commits to comment"
+        : "Open this pull request in a thread to comment",
+  });
   const withheldFilesReadable = loadedSlices[0]?.source.withheldFilesReadable === true;
   const withheldContent =
     loadedSlices.some((slice) => slice.truncated) ||
@@ -1053,6 +1077,7 @@ function PullRequestCodeTab({
       (sourceFile && resolveDiffReviewAnchor(sourceFile, range, rangeComments)) ??
       resolveDiffReviewAnchor(file, range, rangeComments);
     if (anchor === null) return;
+    commentAction.warm();
     setDraft({
       fileKey: item.id,
       path,
@@ -1176,6 +1201,7 @@ function PullRequestCodeTab({
         "fileDiff" in instance && cutFiles.has(instance.fileDiff),
       );
       if (withheldFiles.size > 0) markCutLineNotes(fileContainer);
+      comments.onPostRender(fileContainer, instance);
     },
     onItemCollapsedChange: (
       _item: CodeViewItem<ReviewAnnotationGroup>,
@@ -1312,17 +1338,45 @@ function PullRequestCodeTab({
           text=""
           completionScope={canCommentOnLines ? completionScope : null}
           submitLabel={canCommentOnLines ? "Add to review" : "Add to agent"}
-          {...(canCommentOnLines && onAddToAgentSelection
-            ? {
-                secondaryAction: {
-                  label: "Add to agent",
-                  onAction: (text: string) =>
-                    finishSelection(draft, text, (comment) =>
-                      onAddToAgentSelection({ comment, request: text }),
-                    ),
-                },
+          secondaryActions={[
+            ...(canCommentOnLines && onAddToAgentSelection
+              ? [
+                  {
+                    label: "Add to agent",
+                    onAction: (text: string) =>
+                      finishSelection(draft, text, (comment) =>
+                        onAddToAgentSelection({ comment, request: text }),
+                      ),
+                  },
+                ]
+              : []),
+            commentAction.action(() => {
+              const file = files.find(
+                (candidate) => buildFileDiffRenderKey(candidate) === draft.fileKey,
+              );
+              const comment =
+                file === undefined || detail.headSha === undefined
+                  ? null
+                  : buildDiffCommentAnchor({
+                      fileDiff: file,
+                      path: draft.path,
+                      range: draft.range,
+                      target: {
+                        type: "pullRequest",
+                        projectId: reference.projectId,
+                        ...(reference.host === undefined ? {} : { host: reference.host }),
+                        repository: reference.repository,
+                        number: reference.number,
+                        headSha: detail.headSha,
+                      },
+                    });
+              if (comment !== null) {
+                setDraft(null);
+                setSelectedLines(null);
               }
-            : {})}
+              return comment;
+            }),
+          ]}
           onCancel={() => {
             setDraft(null);
             setSelectedLines(null);
@@ -1501,6 +1555,7 @@ function PullRequestCodeTab({
         </PullRequestMetaLine>
       </div>
       <div className="flex shrink-0 items-center gap-1">
+        {comments.menu}
         <DropdownMenu>
           <Tooltip>
             <TooltipTrigger
@@ -1835,6 +1890,7 @@ function PullRequestCodeTab({
           onPointerDownCapture={codeViewReveal.cancel}
           onKeyDownCapture={codeViewReveal.cancel}
           // Headers live in shadow DOM; composedPath crosses that boundary.
+          onClick={comments.onClick}
           onClickCapture={(event) => {
             const composedPath = event.nativeEvent.composedPath?.() ?? [];
             for (const node of composedPath) {
@@ -1869,9 +1925,10 @@ function PullRequestCodeTab({
               renderHeaderPrefix={renderHeaderPrefix}
               renderHeaderMetadata={renderHeaderMetadata}
               renderAnnotation={renderAnnotation}
-              unsafeCSSExtra={`${REPLACE_FILE_COUNTS_CSS}\n${CUT_LINES_CSS}`}
+              unsafeCSSExtra={`${REPLACE_FILE_COUNTS_CSS}\n${CUT_LINES_CSS}\n${comments.css}`}
             />
           </FileViewedToggleContext>
+          {comments.layer}
         </div>
         {fileTreeOpen ? (
           <FileExplorerPane

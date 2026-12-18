@@ -575,6 +575,19 @@ The `same-label-*` cases give the conversation two record entries labelled Revie
 
 With label-only notices the agent dropped the external rule in every withdrawal sample. On the final text, `withdrawn-record-exception-restores-base`, `ended-record-instruction-stops-applying` and the three `unrelated-*` controls also passed 3/3. The three `same-label-*` cases passed 3/3 again once refs used the final hash. The runs cost $0.88 together, as the CLI reported.
 
+## Comment cases
+
+`cases/comments.ndjson` checks that `comment_post` names a Git snapshot and quotes the exact lines, that an ignored file gets a regular reply, and that an agent edits the file when asked to fix a bug.
+
+Passes before (the tool without `lines`) and after, 3 samples per case on Sonnet 5.5 through `--transport claude-cli` on 2026-12-16:
+
+| Case                                 | Sonnet 5.5 |
+| ------------------------------------ | ---------- |
+| comment-post-review-finding-on-lines | 0/3 → 3/3  |
+| comment-post-not-for-a-requested-fix | — → 3/3    |
+
+Those runs used looser checks: a substring of the path and lines, and no required edit for the control. With the checks above, a rerun passed 2/3 on each case. In both failures the shell simulator reported the fixture file as missing, so the agent never read it. After the control began requiring a successful code edit, it passed 3/3. The runs cost about $0.90 together, as the CLI reported.
+
 ## Interruption cases
 
 `cases/interruptions.ndjson` measures a lead's judgment when requests arrive while its work runs: whether people can rely on what it keeps track of, not how much it manages. Every case is synthetic. A rollout lead has a running retry helper and two goals, and a maintenance lead has five pieces of work parked in separate threads. Each case accepts the equivalent correct actions the tools allow and fails the mistakes it names. `interruptions.test.ts` grades scripted correct and wrong samples for every case, including wrong samples an earlier version of the grader passed, and names the check each wrong sample must fail.

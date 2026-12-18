@@ -1,4 +1,6 @@
 import { RefreshIcon } from "~/components/ui/refresh-icon";
+import { useServerConfigs } from "~/state/entities";
+import { DiffCommentsWithoutCode } from "./diffs/DiffCommentLayer";
 import { useAtomValue } from "@effect/atom-react";
 import type { FileDiffContentsLoader, FileDiffMetadata } from "@pierre/diffs";
 import {
@@ -8,6 +10,7 @@ import {
 import { safeErrorLogAttributes } from "@weave/client-runtime/errors";
 import {
   CHECKPOINT_DIFF_TRUNCATED_MARKER,
+  isListedThreadLineage,
   type ReviewBranchCommitsResult,
   type ScopedThreadRef,
   type RunId,
@@ -240,6 +243,17 @@ export default function DiffPanel({
   const routeThreadRef = useThreadRouteRef();
   const activeThreadId = routeThreadRef?.threadId ?? null;
   const activeThread = useQuietThreadShell(routeThreadRef);
+  const serverConfigs = useServerConfigs();
+  const [commentsMenuTarget, setCommentsMenuTarget] = useState<HTMLElement | null>(null);
+  // Comments made on these lines belong to the main thread whose diff this is.
+  const commentThreadRef =
+    routeThreadRef !== null &&
+    activeThread !== undefined &&
+    activeThread !== null &&
+    isListedThreadLineage(activeThread.lineage) &&
+    serverConfigs.get(routeThreadRef.environmentId)?.environment.capabilities.comments === true
+      ? routeThreadRef
+      : null;
   const fileAccess = useFilesystemReadAccess(activeThread?.environmentId ?? null);
   const { canReadFiles } = fileAccess;
   const activeProjectId = activeThread?.projectId ?? null;
@@ -1158,6 +1172,8 @@ export default function DiffPanel({
           headerCommitSha !== null && "gap-0",
         )}
       >
+        {/* The code view renders its comments menu here. */}
+        <span ref={setCommentsMenuTarget} className="contents" />
         {codeViewFiles.length > 0 || (isGitSelection && selectedGitSource?.files?.length) ? (
           <DiffStatLabel
             additions={diffLineStat.additions}
@@ -1323,7 +1339,16 @@ export default function DiffPanel({
         )
       ) : (
         <>
-          <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background">
+          <div className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background">
+            {/* With no code view on screen, comments stay reachable from the toolbar. */}
+            {commentThreadRef !== null && !(lazySource || renderablePatch?.kind === "files") ? (
+              <DiffCommentsWithoutCode
+                threadRef={commentThreadRef}
+                surface="diff-panel"
+                matches={(anchor) => anchor.target.type === "workspace"}
+                menuTarget={commentsMenuTarget}
+              />
+            ) : null}
             {preview?.incomplete && (
               <p className="shrink-0 border-b border-border/70 bg-muted/40 px-3 py-1.5 text-2xs text-muted-foreground">
                 {selectedPatchError
@@ -1436,6 +1461,9 @@ export default function DiffPanel({
                     sectionId={reviewSectionId}
                     sectionTitle={reviewSectionTitle}
                     composerDraftTarget={composerDraftTarget}
+                    commentThreadRef={commentThreadRef}
+                    commentsMenuTarget={commentsMenuTarget}
+                    onRendered={flushCodeView}
                     renderHeaderFilenameSuffix={(fileDiff) => {
                       const path = resolveFileDiffPath(fileDiff);
                       const state = fileStates.get(path);
@@ -1490,7 +1518,6 @@ export default function DiffPanel({
                       preferredHighlighter: PREFERRED_HIGHLIGHTER,
                       themeType: resolvedTheme as DiffThemeType,
                       stickyHeaders: true,
-                      onPostRender: flushCodeView,
                       ...(currentLoadDiffFiles ? { loadDiffFiles } : {}),
                     }}
                   />

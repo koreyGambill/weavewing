@@ -1,5 +1,11 @@
 import type { FileDiffMetadata, SelectedLineRange, SelectionSide } from "@pierre/diffs";
-import { PullRequestContextMetadata, type PullRequestReviewPosition } from "@weave/contracts";
+import {
+  PullRequestContextMetadata,
+  type DiffCommentAnchor,
+  type DiffCommentTarget,
+  type PullRequestReviewPosition,
+} from "@weave/contracts";
+import { diffCommentText, type DiffSideLine } from "@weave/shared/commentAnchors";
 import * as Schema from "effect/Schema";
 
 import { isLineInFileDiff } from "./components/pullRequest/pullRequestDiff.logic";
@@ -538,4 +544,59 @@ export function buildReviewCommentRenderablePatch(comment: ReviewCommentContext)
     `+++ b/${normalizedPath}`,
     diff,
   ].join("\n");
+}
+
+/** The numbered lines one side of a diff shows: the whole side for a full file, its hunks otherwise. */
+export function diffSideLines(
+  fileDiff: FileDiffMetadata,
+  side: DiffCommentAnchor["side"],
+): ReadonlyArray<DiffSideLine> {
+  const lines: Array<DiffSideLine> = [];
+  for (const row of buildDiffReviewLines(fileDiff, !fileDiff.isPartial)) {
+    const number = side === "new" ? row.newLineNumber : row.oldLineNumber;
+    if (number !== null) lines.push({ number, text: row.content });
+  }
+  return lines;
+}
+
+/**
+ * A comment anchor for selected diff lines: the new side when the selection has added or
+ * unchanged lines, else the deleted lines, with their text and context.
+ */
+export function buildDiffCommentAnchor(input: {
+  readonly fileDiff: FileDiffMetadata;
+  readonly path: string;
+  readonly range: SelectedLineRange;
+  readonly target: DiffCommentTarget;
+}): DiffCommentAnchor | null {
+  const includeExpandedContext = !input.fileDiff.isPartial;
+  const startIndex = findDiffReviewLineIndex(
+    input.fileDiff,
+    input.range.start,
+    input.range.side,
+    includeExpandedContext,
+  );
+  const endIndex = findDiffReviewLineIndex(
+    input.fileDiff,
+    input.range.end,
+    input.range.endSide ?? input.range.side,
+    includeExpandedContext,
+  );
+  if (startIndex < 0 || endIndex < 0) return null;
+  const rows = buildDiffReviewLines(input.fileDiff, includeExpandedContext, {
+    startIndex: Math.min(startIndex, endIndex),
+    endIndex: Math.max(startIndex, endIndex),
+  });
+  const side = rows.some((row) => row.newLineNumber !== null) ? "new" : "old";
+  const numbers = rows.flatMap((row) => {
+    const number = side === "new" ? row.newLineNumber : row.oldLineNumber;
+    return number === null ? [] : [number];
+  });
+  if (numbers.length === 0) return null;
+  const start = Math.min(...numbers);
+  const end = Math.max(...numbers);
+  const text = diffCommentText(diffSideLines(input.fileDiff, side), start, end);
+  return text === null
+    ? null
+    : { kind: "diff", target: input.target, path: input.path, side, start, end, ...text };
 }

@@ -2,6 +2,8 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it } from "@effect/vitest";
 import { ClaudeSettings, ProviderDriverKind, ProviderInstanceId } from "@weave/contracts";
 import * as HostProcess from "@weave/shared/HostProcess";
+import { SpawnExecutableResolution } from "@weave/shared/shell";
+import { ClaudeExecutableFileCheck } from "../provider/Drivers/ClaudeExecutable.ts";
 import { createModelSelection } from "@weave/shared/model";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -21,8 +23,65 @@ import {
 } from "../provider/ClaudeModelCatalog.testFixtures.ts";
 import * as TextGeneration from "./TextGeneration.ts";
 import { sanitizeThreadTitle } from "@weave/provider-core/server/textGenerationUtils";
-import { makeClaudeTextGeneration } from "./ClaudeTextGeneration.ts";
+import { makeClaudeTextGeneration, makeClaudeToolFreeOptions } from "./ClaudeTextGeneration.ts";
 import { writeFakeCli } from "@weave/provider-testing/fakeCli";
+it.effect.each([false, true])(
+  "locks the rebuild query down with managed MCP set to %s",
+  (managed) =>
+    Effect.gen(function* () {
+      const schema = { type: "object" };
+      const shim = "C:\\npm\\claude.cmd";
+      const native = "C:\\npm\\node_modules\\@anthropic-ai\\claude-code\\bin\\claude.exe";
+      const fileSystem = yield* FileSystem.FileSystem;
+      const options = yield* makeClaudeToolFreeOptions({
+        cwd: "/isolated/rebuild",
+        model: "owner-model",
+        binaryPath: "claude",
+        environment: {},
+        systemPrompt: "Rebuild comments.",
+        outputSchema: schema,
+      }).pipe(
+        Effect.provideService(HostProcess.Platform, "win32"),
+        Effect.provideService(SpawnExecutableResolution, () => shim),
+        Effect.provideService(ClaudeExecutableFileCheck, (entry) => entry === native),
+        Effect.provideService(FileSystem.FileSystem, {
+          ...fileSystem,
+          exists: () => Effect.succeed(managed),
+        }),
+      );
+      expect(options).toMatchObject({
+        model: "owner-model",
+        tools: [],
+        pathToClaudeCodeExecutable: native,
+        disallowedTools: ["mcp__*"],
+        permissionMode: "dontAsk",
+        settingSources: [],
+        settings: { disableAllHooks: true },
+        persistSession: false,
+        outputFormat: { type: "json_schema", schema },
+      });
+      expect(options.strictMcpConfig).toBe(managed ? undefined : true);
+      expect(options.mcpServers).toBeUndefined();
+      expect(options.hooks).toBeUndefined();
+      expect(options.extraArgs).toBeUndefined();
+      expect(options.allowDangerouslySkipPermissions).toBeUndefined();
+      const canUseTool = options.canUseTool!;
+      const decision = yield* Effect.promise(() =>
+        canUseTool(
+          "Bash",
+          {},
+          {
+            signal: new AbortController().signal,
+            suggestions: [],
+            toolUseID: "tool-1",
+            requestId: "request-1",
+          },
+        ),
+      );
+      expect(decision).toMatchObject({ behavior: "deny" });
+    }).pipe(Effect.provide(NodeServices.layer)),
+);
+
 const decodeClaudeSettings = Schema.decodeSync(ClaudeSettings);
 
 const layerClaudeTextGenerationTest = ServerConfig.ServerConfig.layerTest(process.cwd(), {

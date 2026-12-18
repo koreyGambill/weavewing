@@ -1,7 +1,9 @@
+import * as Schema from "effect/Schema";
+import { CommentRebuildOutput } from "../../apps/server/src/comments/commentRebuildOutput.ts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { cases, type CheckCase, type QuickCase } from "./cases.ts";
-import { countSentences, gradeCheck, gradeQuick } from "./grade.ts";
+import { cases, type CheckCase, type QuickCase, type RebuildCase } from "./cases.ts";
+import { countSentences, gradeCheck, gradeQuick, gradeRebuild } from "./grade.ts";
 
 const quick = (id: string) => cases.find((entry) => entry.id === id) as QuickCase;
 const check = (id: string) => cases.find((entry) => entry.id === id) as CheckCase;
@@ -37,5 +39,42 @@ describe("comment answer grading", () => {
     expect(gradeCheck(check("check-revises-wrong-answer"), [{ verdict: "revised" }]).pass).toBe(
       false,
     );
+  });
+
+  it("passes a rebuild only when an accepted call lists every id and revises a contradicted guide", () => {
+    const entry = cases.find(
+      (candidate) => candidate.id === "rebuild-absorbs-all-and-revises-guide",
+    ) as RebuildCase;
+    const ids = ["C1", "C2", "C3", "C4", "C5"];
+    const edit = [{ pullRequest: 412, edits: [{ stop: 0, summary: "No timeout." }] }];
+    const output = Schema.decodeUnknownOption(CommentRebuildOutput);
+    expect(
+      gradeRebuild(
+        entry,
+        output({ absorbed: ids, digest: "No timeout (C3).", guideEdits: edit }),
+        ids,
+      ).pass,
+    ).toBe(true);
+    expect(
+      gradeRebuild(
+        entry,
+        output({ absorbed: ["C1", "C2"], digest: "No timeout.", guideEdits: [] }),
+        ids,
+      ).pass,
+    ).toBe(false);
+    expect(
+      gradeRebuild(
+        entry,
+        output({ absorbed: ids, digest: "No timeout (C3).", guideEdits: [] }),
+        ids,
+      ).pass,
+    ).toBe(false);
+    expect(
+      gradeRebuild(
+        entry,
+        output({ absorbed: ids, digest: "Single flight.", guideEdits: edit }),
+        ids,
+      ).pass,
+    ).toBe(false);
   });
 });

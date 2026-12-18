@@ -8,7 +8,9 @@ import { createEnvironmentRpcCommand } from "@weave/client-runtime/state/runtime
 import {
   CommandId,
   WS_METHODS,
+  mergeThreadComments,
   type Comment,
+  type CommentAnchor,
   type CommentId,
   type EnvironmentId,
   type MessageCommentAnchor,
@@ -36,23 +38,32 @@ export function useCanComment(environmentId: EnvironmentId | null): boolean {
 const EMPTY_VIEWS: ReadonlyArray<CommentView> = [];
 const EMPTY_THREAD = Atom.make(null);
 
+/** A thread's comments as the server sent them, with its bases. */
+export function useThreadComments(threadRef: ScopedThreadRef | null) {
+  return useAtomValue(
+    threadRef === null ? EMPTY_THREAD : environmentThreadDetails.threadAtom(threadRef),
+    (thread) =>
+      thread === null
+        ? undefined
+        : mergeThreadComments(thread.projection.comments, thread.projection.diffComments),
+  );
+}
+
 /** A thread's comments with their exchanges, in comment order. */
 export function useThreadCommentViews(
   threadRef: ScopedThreadRef | null,
 ): ReadonlyArray<CommentView> {
-  const comments = useAtomValue(
-    threadRef === null ? EMPTY_THREAD : environmentThreadDetails.threadAtom(threadRef),
-    (thread) => thread?.projection.comments,
-  );
+  const comments = useThreadComments(threadRef);
   return comments === undefined ? EMPTY_VIEWS : threadCommentViews(comments);
 }
 
 type CommentCommandInput =
   | {
       readonly type: "comment.create";
-      readonly anchor: MessageCommentAnchor;
+      readonly anchor: CommentAnchor;
       readonly text: string;
     }
+  | { readonly type: "comment-base.rebuild.retry" }
   | {
       readonly type: "comment.reply";
       readonly commentId: CommentId;
@@ -90,10 +101,15 @@ export function useWarmComments() {
     void warm({ environmentId: threadRef.environmentId, input: { threadId: threadRef.threadId } });
 }
 
+/** Where a diff comment's card opens: the views that show diffs keep their own cards. */
+export type DiffCommentSurfaceKind = "pull-request-code" | "pull-request-guide" | "diff-panel";
+
 /** The comment card that is open, one at a time across the app. */
 export const openCommentAtom = Atom.make<{
   readonly threadKey: string;
   readonly commentId: CommentId;
+  /** For a diff comment, the view whose card is open. */
+  readonly surface?: DiffCommentSurfaceKind;
 } | null>(null);
 
 /** The new comment being written, anchored to the selection it was started from. */
@@ -162,7 +178,13 @@ export function whenThreadComments<T>(
   }, 120_000);
   const check = (thread: EnvironmentThread | null) => {
     if (done) return;
-    const found = find(threadCommentViews(thread?.projection.comments));
+    const found = find(
+      threadCommentViews(
+        thread === null
+          ? undefined
+          : mergeThreadComments(thread.projection.comments, thread.projection.diffComments),
+      ),
+    );
     if (found === undefined) return;
     done = true;
     clearTimeout(timer);

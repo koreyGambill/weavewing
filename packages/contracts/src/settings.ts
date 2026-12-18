@@ -1,4 +1,4 @@
-import { CommentAnswerPoolSize, CommentChecksMode } from "./comments.ts";
+import { CommentAnswerPoolSize, CommentChecksMode, CommentRebuildAfter } from "./comments.ts";
 import { EasDeviceHostConfigs, SimlockDeviceHostConfigs, SshDeviceHostConfigs } from "./device.ts";
 import {
   AuthAccessWriteScope,
@@ -2030,6 +2030,8 @@ export const ServerSettings = Schema.Struct({
   ),
   /** How many warm sessions answer comments at once, across threads. */
   commentAnswerPoolSize: CommentAnswerPoolSize.pipe(Schema.withDecodingDefault(Effect.succeed(3))),
+  /** How many checked comments a thread gathers before a rebuild folds them into its base. */
+  commentRebuildAfter: CommentRebuildAfter.pipe(Schema.withDecodingDefault(Effect.succeed(8))),
   /**
    * When a thread nears compaction, the share of the compaction point at which its next ordinary
    * turn asks the agent to refresh a stale brief; null turns the request off.
@@ -2510,6 +2512,7 @@ export const ServerSettingsPatch = Schema.Struct({
   incomingCardSummaries: Schema.optionalKey(Schema.Boolean),
   commentChecks: Schema.optionalKey(CommentChecksMode),
   commentAnswerPoolSize: Schema.optionalKey(CommentAnswerPoolSize),
+  commentRebuildAfter: Schema.optionalKey(CommentRebuildAfter),
   briefRefreshThresholdPercent: Schema.optionalKey(Schema.NullOr(BriefRefreshThresholdPercent)),
   chatReplayTokens: Schema.optionalKey(Schema.NullOr(ChatReplayTokens)),
   chatReplayPriority: Schema.optionalKey(ChatReplayPriority),

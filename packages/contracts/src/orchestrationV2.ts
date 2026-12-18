@@ -1,12 +1,17 @@
+import { PullRequestReviewGuide } from "./pullRequestReviewGuide.ts";
 import { SideChatAnchor } from "./assistantCitations.ts";
 import {
   Comment,
+  CommentAnchor,
+  CommentBase,
+  CommentBaseId,
   CommentCheckState,
   CommentEntry,
   CommentId,
   CommentNote,
   CommentText,
-  MessageCommentAnchor,
+  COMMENT_DIGEST_MAX_LENGTH,
+  DiffCommentAnchor,
   ThreadComments,
 } from "./comments.ts";
 import {
@@ -272,6 +277,8 @@ export const OrchestrationV2AppThreadLineage = Schema.Struct({
   comment: Schema.optionalKey(Schema.Struct({ commentId: CommentId })),
   /** A hidden, tool-less session that gives comments their quick answers. */
   commentAnswerer: Schema.optionalKey(Schema.Literal(true)),
+  /** Preserved for hiding rebuild forks saved by older servers. */
+  commentBase: Schema.optionalKey(Schema.Struct({ baseId: CommentBaseId })),
 });
 export type OrchestrationV2AppThreadLineage = typeof OrchestrationV2AppThreadLineage.Type;
 
@@ -2714,13 +2721,19 @@ export const OrchestrationV2DomainEvent = Schema.Union([
   }),
   Schema.Struct({
     ...OrchestrationV2EventBase.fields,
-    type: Schema.Literal("comment.updated"),
+    // A diff comment travels under its own name, which clients from before diff comments skip.
+    type: Schema.Literals(["comment.updated", "diff-comment.updated"]),
     payload: Comment,
   }),
   Schema.Struct({
     ...OrchestrationV2EventBase.fields,
-    type: Schema.Literal("comment-entry.updated"),
+    type: Schema.Literals(["comment-entry.updated", "diff-comment-entry.updated"]),
     payload: CommentEntry,
+  }),
+  Schema.Struct({
+    ...OrchestrationV2EventBase.fields,
+    type: Schema.Literal("comment-base.updated"),
+    payload: CommentBase,
   }),
 ]);
 export type OrchestrationV2DomainEvent = typeof OrchestrationV2DomainEvent.Type;
@@ -2742,8 +2755,13 @@ export const OrchestrationV2ThreadProjection = Schema.Struct({
   checkpoints: Schema.Array(OrchestrationV2Checkpoint),
   contextHandoffs: Schema.Array(OrchestrationV2ContextHandoff),
   contextTransfers: Schema.Array(OrchestrationV2ContextTransfer),
-  /** Absent from servers that predate comments. */
+  /**
+   * Comments on messages, with the thread's bases. Absent from servers that predate comments.
+   * Clients from before diff comments read only this field, so it never holds a diff comment.
+   */
   comments: Schema.optionalKey(ThreadComments),
+  /** Comments on diff lines and their entries. */
+  diffComments: Schema.optionalKey(ThreadComments),
   visibleTurnItems: projectedTurnItemArray(
     OrchestrationV2ProjectedTurnItem,
     OrchestrationV2ProjectedTurnItem.mapFields((fields) => ({
@@ -3760,13 +3778,19 @@ export const OrchestrationV2DomainEventJson = Schema.Union([
   }),
   Schema.Struct({
     ...OrchestrationV2JsonEventBaseFields,
-    type: Schema.Literal("comment.updated"),
+    // A diff comment travels under its own name, which clients from before diff comments skip.
+    type: Schema.Literals(["comment.updated", "diff-comment.updated"]),
     payload: Comment,
   }),
   Schema.Struct({
     ...OrchestrationV2JsonEventBaseFields,
-    type: Schema.Literal("comment-entry.updated"),
+    type: Schema.Literals(["comment-entry.updated", "diff-comment-entry.updated"]),
     payload: CommentEntry,
+  }),
+  Schema.Struct({
+    ...OrchestrationV2JsonEventBaseFields,
+    type: Schema.Literal("comment-base.updated"),
+    payload: CommentBase,
   }),
 ]);
 export type OrchestrationV2DomainEventJson = typeof OrchestrationV2DomainEventJson.Type;
@@ -4384,13 +4408,22 @@ export const OrchestrationV2Command = Schema.Union([
     threadId: ThreadId,
     modelSelection: ModelSelection,
   }),
-  /** Comments on a completed message; the server allocates the next `C<n>`. */
+  /**
+   * Comments on a completed message or on diff lines the thread shows; the server allocates the
+   * next `C<n>`.
+   */
   Schema.Struct({
     type: Schema.Literal("comment.create"),
     commandId: CommandId,
     threadId: ThreadId,
-    anchor: MessageCommentAnchor,
+    anchor: CommentAnchor,
     text: CommentText,
+  }),
+  /** Retries the frozen set of a failed rebuild. */
+  Schema.Struct({
+    type: Schema.Literal("comment-base.rebuild.retry"),
+    commandId: CommandId,
+    threadId: ThreadId,
   }),
   Schema.Struct({
     type: Schema.Literal("comment.reply"),
@@ -4417,6 +4450,53 @@ export type OrchestrationV2Command = typeof OrchestrationV2Command.Type;
 
 // Excluded from dispatchCommand so only the server can send these.
 const OrchestrationV2InternalCommand = Schema.Union([
+  /** A comment an agent posted on diff lines through `comment_post`. */
+  Schema.Struct({
+    type: Schema.Literal("comment.agent-post"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    anchor: DiffCommentAnchor,
+    text: CommentText,
+    /** The posting turn; a run posts at most `COMMENT_POSTS_PER_RUN_LIMIT` comments. */
+    runId: RunId,
+  }),
+  /** Freezes the comments a rebuild will absorb before starting generation. */
+  Schema.Struct({
+    type: Schema.Literal("comment-base.rebuild.start"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    baseId: CommentBaseId,
+    minimum: NonNegativeInt,
+    overBudget: Schema.Boolean,
+  }),
+  /** Marks an interrupted or failed generation as retryable. */
+  Schema.Struct({
+    type: Schema.Literal("comment-base.rebuild.settle"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    baseId: CommentBaseId,
+    attempt: NonNegativeInt,
+    reason: Schema.String.check(Schema.isMaxLength(400)),
+  }),
+  /** Commits the digest, absorbed entries and conditional guide revisions together. */
+  Schema.Struct({
+    type: Schema.Literal("comment-base.rebuild.complete"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    baseId: CommentBaseId,
+    attempt: NonNegativeInt,
+    absorbed: Schema.Array(CommentId),
+    digest: TrimmedNonEmptyString.check(Schema.isMaxLength(COMMENT_DIGEST_MAX_LENGTH)),
+    guideRevisions: Schema.Array(
+      Schema.Struct({
+        host: TrimmedNonEmptyString,
+        repository: TrimmedNonEmptyString,
+        number: PositiveInt,
+        expected: PullRequestReviewGuide,
+        revised: PullRequestReviewGuide,
+      }),
+    ),
+  }),
   /** Writes an answer entry the quick tier streams or the check records. */
   Schema.Struct({
     type: Schema.Literal("comment.entry.write"),

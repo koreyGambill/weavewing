@@ -605,6 +605,9 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...(settings.commentAnswerPoolSize !== DEFAULT_UNIFIED_SETTINGS.commentAnswerPoolSize
       ? ["Comment answer sessions"]
       : []),
+    ...(settings.commentRebuildAfter !== DEFAULT_UNIFIED_SETTINGS.commentRebuildAfter
+      ? ["Comment rebuilds"]
+      : []),
     ...(settings.briefRefreshThresholdPercent !==
     DEFAULT_UNIFIED_SETTINGS.briefRefreshThresholdPercent
       ? ["Brief refresh request"]
@@ -737,6 +740,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       incomingCardSummaries: DEFAULT_UNIFIED_SETTINGS.incomingCardSummaries,
       commentChecks: DEFAULT_UNIFIED_SETTINGS.commentChecks,
       commentAnswerPoolSize: DEFAULT_UNIFIED_SETTINGS.commentAnswerPoolSize,
+      commentRebuildAfter: DEFAULT_UNIFIED_SETTINGS.commentRebuildAfter,
       briefRefreshThresholdPercent: DEFAULT_UNIFIED_SETTINGS.briefRefreshThresholdPercent,
       chatReplayTokens: DEFAULT_UNIFIED_SETTINGS.chatReplayTokens,
       chatReplayPriority: DEFAULT_UNIFIED_SETTINGS.chatReplayPriority,
@@ -2313,6 +2317,46 @@ export function ThreadsSettingsPanel() {
                 ).map((size) => (
                   <SelectItem key={size} hideIndicator value={size}>
                     {size}
+                  </SelectItem>
+                ))}
+              </SelectPopup>
+            </Select>
+          }
+        />
+        <SettingsRow
+          serverScoped
+          settingKeys={["commentRebuildAfter"]}
+          {...searchableSetting("comment-rebuild-after")}
+          description="After this many checked comments, an agent folds what they established into a digest later answers read and revises the review guide. Each rebuild is a paid agent turn."
+          resetAction={
+            settings.commentRebuildAfter !== DEFAULT_UNIFIED_SETTINGS.commentRebuildAfter ? (
+              <SettingResetButton
+                label="comment rebuilds"
+                onClick={() =>
+                  updateSettings({
+                    commentRebuildAfter: DEFAULT_UNIFIED_SETTINGS.commentRebuildAfter,
+                  })
+                }
+              />
+            ) : null
+          }
+          control={
+            <Select
+              value={String(settings.commentRebuildAfter)}
+              onValueChange={(value) => {
+                const count = Number(value);
+                if (Number.isInteger(count) && count >= 5 && count <= 10) {
+                  updateSettings({ commentRebuildAfter: count });
+                }
+              }}
+            >
+              <SelectTrigger size="sm" className="w-full sm:w-56" aria-label="Comment rebuilds">
+                <SelectValue>{(value: string) => `Every ${value} comments`}</SelectValue>
+              </SelectTrigger>
+              <SelectPopup align="end" alignItemWithTrigger={false}>
+                {["5", "6", "7", "8", "9", "10"].map((count) => (
+                  <SelectItem key={count} hideIndicator value={count}>
+                    Every {count} comments
                   </SelectItem>
                 ))}
               </SelectPopup>

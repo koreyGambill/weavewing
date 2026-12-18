@@ -335,6 +335,10 @@ export function PullRequestDetailPanel({
   );
   const repositoryIdentity = project?.repositoryIdentity;
   const supportsThreadPullRequests = environmentConfigs.get(environmentId) !== undefined;
+  // Comments made here belong to the thread whose tile shows this pull request.
+  const commentsEnabled =
+    threadRef !== null &&
+    environmentConfigs.get(environmentId)?.environment.capabilities.comments === true;
   const reference = resolvePullRequestReference(
     requestedReference,
     repositoryIdentity,
@@ -1908,6 +1912,7 @@ export function PullRequestDetailPanel({
                   active={tab === "guide"}
                   title={detail.title}
                   threadId={threadRef?.threadId}
+                  commentThreadRef={commentsEnabled ? threadRef : null}
                   workspaceRoot={detail.workspaceRoot}
                   canComment={
                     detail.capabilities.review.inlineComment && detail.viewerPermissions.comment
@@ -1967,6 +1972,7 @@ export function PullRequestDetailPanel({
                   <PullRequestCodeTab
                     scrollerRef={scrollerRefs.code}
                     onAddToAgentSelection={addSelectionToAgent}
+                    commentThreadRef={commentsEnabled ? threadRef : null}
                     environmentId={environmentId}
                     reference={reference}
                     detail={detail}

@@ -1,7 +1,19 @@
-import { CommentId, MessageId, ThreadId, type Comment, type CommentEntry } from "@weave/contracts";
+import {
+  CommentId,
+  MessageId,
+  ThreadId,
+  type Comment,
+  type CommentEntry,
+  type DiffCommentAnchor,
+} from "@weave/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { assembleCommentLedger, renderCheckTurn } from "./commentPrompts.ts";
+import {
+  assembleCommentLedger,
+  diffCommentPassage,
+  renderCheckTurn,
+  renderQuickAnswerPrompt,
+} from "./commentPrompts.ts";
 
 const threadId = ThreadId.make("thread-1");
 const fork = ThreadId.make("fork-1");
@@ -165,4 +177,44 @@ describe("assembleCommentLedger", () => {
     expect(ledger).toContain("comment_read C1 has the full text");
     expect(ledger).not.toContain(`answer 1 ${"a".repeat(4_000)}`);
   });
+});
+
+describe("diff comment passages", () => {
+  const read: DiffCommentAnchor = {
+    kind: "diff",
+    target: { type: "workspace", scope: "workspace" },
+    path: "src/a.ts",
+    side: "new",
+    start: 2,
+    end: 2,
+    lines: "return parts;",
+    before: "",
+    after: "",
+  };
+  it("identifies the committed revision and shows its selected lines", () => {
+    const anchor: DiffCommentAnchor = {
+      ...read,
+      target: { type: "workspace", scope: "workspace", revision: { commitSha: "abc123" } },
+    };
+    const passage = diffCommentPassage(anchor);
+    expect(passage).toContain("commit abc123");
+    expect(passage).toContain("> 2 | return parts;");
+  });
+});
+
+it("labels a check note as a note in the next quick reply", () => {
+  const note = entry(1, 1, "note", "Refreshes share a promise.", {
+    author: { kind: "check", threadId: fork },
+  });
+  const asked = entry(1, 2, "reply", "When is it cleared?");
+  const prompt = renderQuickAnswerPrompt({
+    conversation: null,
+    earlier: [],
+    comment: comment(1),
+    entries: [note, asked],
+    asked,
+    passage: "",
+  });
+  expect(prompt).toContain("Note: Refreshes share a promise.");
+  expect(prompt).not.toContain("Reply: Refreshes share a promise.");
 });

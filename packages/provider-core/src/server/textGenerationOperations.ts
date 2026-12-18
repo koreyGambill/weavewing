@@ -29,7 +29,10 @@ import {
 
 export const TranscriptionPostProcessingOutput = Schema.Struct({ transcription: Schema.String });
 
-export type Operation = Exclude<keyof ProviderTextGeneration, "generateNativeHandoffSummary">;
+export type Operation = Exclude<
+  keyof ProviderTextGeneration,
+  "generateNativeHandoffSummary" | "generateToolFreeText"
+>;
 
 export interface Request<S extends Schema.Top> {
   readonly operation: Operation;

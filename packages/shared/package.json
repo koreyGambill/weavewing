@@ -499,6 +499,10 @@
       "types": "./src/cliRelease.ts",
       "import": "./src/cliRelease.ts"
     },
+    "./commentAnchors": {
+      "types": "./src/commentAnchors.ts",
+      "import": "./src/commentAnchors.ts"
+    },
     "./diffCutLines": {
       "types": "./src/diffCutLines.ts",
       "import": "./src/diffCutLines.ts"

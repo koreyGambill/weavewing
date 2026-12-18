@@ -7,26 +7,45 @@ import * as NodeUtil from "node:util";
 import {
   CommentId,
   MessageId,
+  ModelSelection,
+  ProjectId,
   ThreadId,
   type Comment,
+  type CommentAnchor,
   type CommentEntry,
+  type DiffCommentAnchor,
   type MessageCommentAnchor,
 } from "@weave/contracts";
+import { diffCommentText, fileSideLines } from "@weave/shared/commentAnchors";
+import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
 import { Tool } from "effect/ai";
 
+import { CommentRebuildOutput } from "../../apps/server/src/comments/commentRebuildOutput.ts";
+import { toJsonSchemaObject } from "@weave/provider-core/server/textGenerationUtils";
 import {
   COMMENT_ANSWERER_SYSTEM_PROMPT,
-  commentPassage,
+  anchorPassage,
   renderCheckTurn,
   renderConversationForAnswerer,
   renderQuickAnswerPrompt,
+  COMMENT_REBUILD_SYSTEM_PROMPT,
+  renderRebuildPrompt,
 } from "../../apps/server/src/comments/commentPrompts.ts";
 import { advertisedJsonSchema } from "../../apps/server/src/mcp/advertisedJsonSchema.ts";
-import { CommentToolkit } from "../../apps/server/src/mcp/toolkits/comments/tools.ts";
+import {
+  CommentCheckToolkit,
+  CommentReadToolkit,
+} from "../../apps/server/src/mcp/toolkits/comments/tools.ts";
 import { ClaudeCliError, ISOLATION, runClaude, serveStubs } from "../shared/claude-cli.ts";
-import { cases, type CheckCase, type CommentAnswerCase, type QuickCase } from "./cases.ts";
-import { gradeCheck, gradeQuick, type Grade, type RecordedAnswer } from "./grade.ts";
+import {
+  cases,
+  type CheckCase,
+  type DiffLines,
+  type QuickCase,
+  type RebuildCase,
+} from "./cases.ts";
+import { gradeCheck, gradeQuick, gradeRebuild, type Grade, type RecordedAnswer } from "./grade.ts";
 
 const { values } = NodeUtil.parseArgs({
   options: {
@@ -42,7 +61,39 @@ const { values } = NodeUtil.parseArgs({
 const threadId = ThreadId.make("thread-eval");
 const at = "2026-12-16T00:00:00.000Z";
 
-function fixture(entry: CommentAnswerCase) {
+const pullRequestTarget = {
+  type: "pullRequest" as const,
+  projectId: ProjectId.make("project-eval"),
+  repository: "acme/app",
+  number: 412,
+  headSha: "abc1234def",
+};
+
+const guideModel = Schema.decodeSync(ModelSelection)({
+  instanceId: "claude",
+  model: "claude-haiku-5-5",
+});
+
+function diffAnchor(lines: Omit<DiffLines, "file">, file: string): DiffCommentAnchor {
+  const text = diffCommentText(fileSideLines(file), lines.start, lines.end);
+  if (text === null)
+    throw new Error(`${lines.path}: lines ${lines.start}-${lines.end} are not in the file`);
+  return {
+    kind: "diff",
+    target: pullRequestTarget,
+    path: lines.path,
+    side: "new",
+    start: lines.start,
+    end: lines.end,
+    ...text,
+  };
+}
+
+function fixture(entry: QuickCase | CheckCase) {
+  if (entry.diff !== undefined) {
+    const anchor = diffAnchor(entry.diff, entry.diff.file);
+    return withAnchor(entry, anchor, anchorPassage(anchor, null));
+  }
   const message = entry.conversation.findLast((turn) => turn.role === "assistant")!;
   const start = message.text.indexOf(entry.quote);
   if (start === -1) throw new Error(`${entry.id}: the quote is not in the last reply`);
@@ -56,6 +107,10 @@ function fixture(entry: CommentAnswerCase) {
     prefix: message.text.slice(Math.max(0, start - 32), start),
     suffix: message.text.slice(end, end + 32),
   };
+  return withAnchor(entry, anchor, anchorPassage(anchor, message.text));
+}
+
+function withAnchor(entry: QuickCase | CheckCase, anchor: CommentAnchor, passage: string) {
   const comment: Comment = {
     id: CommentId.make("C1"),
     threadId,
@@ -79,17 +134,20 @@ function fixture(entry: CommentAnswerCase) {
     createdAt: at,
     updatedAt: at,
   };
-  return { comment, question, passage: commentPassage(anchor, message.text) };
+  return { comment, question, passage };
 }
 
 function quickPrompt(entry: QuickCase) {
   const { comment, question, passage } = fixture(entry);
   return renderQuickAnswerPrompt({
-    conversation: renderConversationForAnswerer({
-      title: "Eval thread",
-      messages: entry.conversation,
-      maxChars: 240_000,
-    }),
+    conversation:
+      entry.conversation.length === 0
+        ? null
+        : renderConversationForAnswerer({
+            title: "Eval thread",
+            messages: entry.conversation,
+            maxChars: 240_000,
+          }),
     earlier: [],
     comment,
     entries: [question],
@@ -111,14 +169,16 @@ function checkPrompt(entry: CheckCase) {
   const conversation = entry.conversation
     .map((turn) => `[${turn.role}]\n${turn.text}`)
     .join("\n\n");
-  return `Earlier in this conversation:\n\n${conversation}\n\n${renderCheckTurn({
-    comments: [comment],
-    entries: [question, answer],
-    comment,
-    ordinal: 0,
-    passage,
-    since: undefined,
-  })}`;
+  return `${conversation === "" ? "" : `Earlier in this conversation:\n\n${conversation}\n\n`}${renderCheckTurn(
+    {
+      comments: [comment],
+      entries: [question, answer],
+      comment,
+      ordinal: 0,
+      passage,
+      since: undefined,
+    },
+  )}`;
 }
 
 const userInput = (text: string) =>
@@ -164,12 +224,181 @@ const runQuick = Effect.fn("commentAnswers.quick")(function* (entry: QuickCase) 
   return { answer: text, costUsd, ...gradeQuick(entry, text) };
 });
 
-const tools = Object.values(CommentToolkit.tools).map((tool: Tool.Any) => ({
-  name: tool.name,
-  description: Tool.getDescription(tool) ?? "",
-  input_schema: advertisedJsonSchema(tool),
-  alwaysLoad: true,
-}));
+const advertised = (toolkit: { readonly tools: Readonly<Record<string, Tool.Any>> }) =>
+  Object.values(toolkit.tools).map((tool: Tool.Any) => ({
+    name: tool.name,
+    description: Tool.getDescription(tool) ?? "",
+    input_schema: advertisedJsonSchema(tool),
+    alwaysLoad: true,
+  }));
+const tools = [...advertised(CommentCheckToolkit), ...advertised(CommentReadToolkit)];
+
+const SESSION_FILE_FOR_REBUILD = cases.flatMap((entry) =>
+  entry.kind !== "rebuild" && entry.diff !== undefined ? [entry.diff.file] : [],
+)[0]!;
+
+function rebuildFixture(entry: RebuildCase) {
+  const comments: Array<Comment> = [];
+  const entries: Array<CommentEntry> = [];
+  entry.comments.forEach((item, index) => {
+    const id = CommentId.make(`C${index + 1}`);
+    const anchor: CommentAnchor =
+      item.diff === undefined
+        ? {
+            kind: "message",
+            messageId: MessageId.make("message-eval"),
+            text: "the refresh change",
+            start: 0,
+            end: 18,
+            prefix: "",
+            suffix: "",
+          }
+        : diffAnchor(item.diff, SESSION_FILE_FOR_REBUILD);
+    comments.push({
+      id,
+      threadId,
+      anchor,
+      state: "open",
+      check: {
+        state: item.checked === undefined ? "confirmed" : "revised",
+        forkThreadId: null,
+        updatedAt: at,
+      },
+      note: item.note === undefined ? null : { text: item.note, updatedAt: at },
+      revisedAt: null,
+      createdAt: at,
+      updatedAt: at,
+    });
+    const base = {
+      commentId: id,
+      threadId,
+      depth: "short" as const,
+      status: "complete" as const,
+      createdAt: at,
+      updatedAt: at,
+    };
+    entries.push(
+      { ...base, ordinal: 0, kind: "question", author: { kind: "user" }, text: item.question },
+      {
+        ...base,
+        ordinal: 1,
+        kind: "answer",
+        author: { kind: "quick", model: "claude-haiku-5-5" },
+        answers: 0,
+        text: item.answer,
+      },
+    );
+    if (item.checked !== undefined)
+      entries.push({
+        ...base,
+        ordinal: 2,
+        kind: "answer",
+        author: { kind: "check", threadId },
+        answers: 0,
+        supersedes: 1,
+        text: item.checked,
+      });
+    if (item.note !== undefined)
+      entries.push({
+        ...base,
+        ordinal: item.checked === undefined ? 2 : 3,
+        kind: "note",
+        author: { kind: "check", threadId },
+        answers: 0,
+        text: item.note,
+      });
+  });
+  const absorbing = comments.map((comment) => ({
+    commentId: comment.id,
+    through: Math.max(
+      ...entries.filter((item) => item.commentId === comment.id).map((item) => item.ordinal),
+    ),
+  }));
+  entry.comments.forEach((item, index) => {
+    if (item.lateNote === undefined) return;
+    const comment = comments[index]!;
+    const note = { text: item.lateNote, updatedAt: at };
+    comments[index] = { ...comment, note };
+    entries.push({
+      commentId: comment.id,
+      threadId,
+      ordinal: absorbing[index]!.through + 1,
+      kind: "note",
+      author: { kind: "check", threadId },
+      answers: 0,
+      depth: "short",
+      status: "complete",
+      text: note.text,
+      createdAt: at,
+      updatedAt: at,
+    });
+  });
+  const guides =
+    entry.guide === null
+      ? []
+      : [
+          {
+            number: pullRequestTarget.number,
+            repository: pullRequestTarget.repository,
+            guide: {
+              headSha: pullRequestTarget.headSha,
+              generatedAt: at,
+              modelSelection: guideModel,
+              stops: entry.guide.map((stop) => ({
+                ...stop,
+                attention: null,
+                excerpts: [],
+                files: [{ path: "src/session.ts" }],
+                notes: [],
+                questions: [],
+              })),
+            },
+          },
+        ];
+  const prompt = renderRebuildPrompt({
+    baseId: "B1",
+    digest: entry.priorDigest ?? "",
+    comments,
+    entries,
+    absorbing,
+    guides,
+  });
+  return { prompt, ids: absorbing.map((item) => item.commentId) };
+}
+
+const rebuildOutputSchemaJson = JSON.stringify(toJsonSchemaObject(CommentRebuildOutput));
+const decodeRebuildOutput = Schema.decodeUnknownOption(CommentRebuildOutput);
+
+const runRebuild = Effect.fn("commentAnswers.rebuild")(function* (entry: RebuildCase) {
+  const { prompt, ids } = rebuildFixture(entry);
+  const cwd = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "comment-answers-rebuild-"));
+  const run = yield* runClaude(
+    [
+      "--output-format",
+      "json",
+      "--model",
+      values["check-model"],
+      "--system-prompt",
+      COMMENT_REBUILD_SYSTEM_PROMPT,
+      "--json-schema",
+      rebuildOutputSchemaJson,
+      "--tools",
+      "",
+      "--disallowedTools",
+      "mcp__*",
+      "--permission-mode",
+      "dontAsk",
+      "--settings",
+      '{"disableAllHooks":true}',
+      ...ISOLATION,
+    ],
+    { cwd, stdin: prompt },
+  ).pipe(Effect.ensuring(Effect.sync(() => NodeFS.rmSync(cwd, { recursive: true, force: true }))));
+  const result = run.lines.at(-1);
+  const output = decodeRebuildOutput(result?.structured_output);
+  const costUsd = typeof result?.total_cost_usd === "number" ? result.total_cost_usd : 0;
+  return { output: result?.structured_output, costUsd, ...gradeRebuild(entry, output, ids) };
+}, Effect.scoped);
 
 const runCheck = Effect.fn("commentAnswers.check")(function* (entry: CheckCase) {
   const cwd = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "comment-answers-check-"));
@@ -225,7 +454,7 @@ const selected = values.case ? cases.filter((entry) => values.case!.includes(ent
 if (values["dry-run"]) {
   for (const entry of selected)
     process.stdout.write(
-      `${JSON.stringify({ case: entry.id, prompt: entry.kind === "quick" ? quickPrompt(entry) : checkPrompt(entry) })}\n`,
+      `${JSON.stringify({ case: entry.id, prompt: entry.kind === "quick" ? quickPrompt(entry) : entry.kind === "check" ? checkPrompt(entry) : rebuildFixture(entry).prompt })}\n`,
     );
 } else {
   if (!values.out) throw new Error("Use --out <directory> [--model <id>] [--check-model <id>].");
@@ -235,7 +464,11 @@ if (values["dry-run"]) {
   for (const entry of selected)
     for (let sample = 0; sample < Number(values.samples); sample++) {
       const sampled: Effect.Effect<Record<string, unknown> & Grade, ClaudeCliError> =
-        entry.kind === "quick" ? runQuick(entry) : runCheck(entry);
+        entry.kind === "quick"
+          ? runQuick(entry)
+          : entry.kind === "check"
+            ? runCheck(entry)
+            : runRebuild(entry);
       const row = await Effect.runPromise(
         sampled.pipe(
           Effect.catch((error) =>

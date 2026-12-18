@@ -1,4 +1,8 @@
-import { upsertThreadComment, upsertThreadCommentEntry } from "@weave/contracts";
+import {
+  upsertThreadComment,
+  upsertThreadCommentBase,
+  upsertThreadCommentEntry,
+} from "@weave/contracts";
 import { applyThreadPullRequestLinkUpdate } from "../threadPullRequests.ts";
 import {
   applyOrchestrationV2ThreadVisit,
@@ -459,6 +463,15 @@ export function applyOrchestrationV2ProjectionEvent(
       return { ...base, comments: upsertThreadComment(base.comments, event.payload) };
     case "comment-entry.updated":
       return { ...base, comments: upsertThreadCommentEntry(base.comments, event.payload) };
+    case "comment-base.updated":
+      return { ...base, comments: upsertThreadCommentBase(base.comments, event.payload) };
+    case "diff-comment.updated":
+      return { ...base, diffComments: upsertThreadComment(base.diffComments, event.payload) };
+    case "diff-comment-entry.updated":
+      return {
+        ...base,
+        diffComments: upsertThreadCommentEntry(base.diffComments, event.payload),
+      };
   }
 }
 

@@ -1,8 +1,12 @@
 import {
+  commentAuthor,
   commentNumber,
   type Comment,
+  type CommentBase,
   type CommentEntry,
+  type DiffCommentAnchor,
   type MessageId,
+  type PullRequestRef,
   type ThreadComments,
 } from "@weave/contracts";
 
@@ -34,6 +38,14 @@ export interface CommentCheckStatus {
 }
 
 export function commentCheckStatus(comment: Comment): CommentCheckStatus {
+  // An agent's comment is its own statement; a reply starts the first check.
+  if (
+    commentAuthor(comment).kind === "agent" &&
+    comment.check.state === "off" &&
+    comment.check.forkThreadId === null &&
+    comment.check.reason === undefined
+  )
+    return { label: "Reply to ask the agent's comment a question", tone: "muted", action: null };
   switch (comment.check.state) {
     case "queued":
       return { label: "Waiting to check the code", tone: "pending", action: null };
@@ -100,7 +112,42 @@ export function messageCommentViews(
   views: ReadonlyArray<CommentView>,
   messageId: MessageId,
 ): ReadonlyArray<CommentView> {
-  return views.filter((view) => view.comment.anchor.messageId === messageId);
+  return views.filter(
+    (view) => view.comment.anchor.kind === "message" && view.comment.anchor.messageId === messageId,
+  );
+}
+
+/** A comment on diff lines, with its anchor narrowed. */
+export interface DiffCommentView extends CommentView {
+  readonly anchor: DiffCommentAnchor;
+}
+
+export function diffCommentViews(
+  views: ReadonlyArray<CommentView>,
+): ReadonlyArray<DiffCommentView> {
+  return views.flatMap((view) =>
+    view.comment.anchor.kind === "diff" ? [{ ...view, anchor: view.comment.anchor }] : [],
+  );
+}
+
+/** Whether a diff comment was made on this pull request, at any head. */
+export function isPullRequestComment(
+  anchor: DiffCommentAnchor,
+  reference: Pick<PullRequestRef, "projectId" | "repository" | "number">,
+): boolean {
+  return (
+    anchor.target.type === "pullRequest" &&
+    anchor.target.projectId === reference.projectId &&
+    anchor.target.repository.toLowerCase() === reference.repository.toLowerCase() &&
+    anchor.target.number === reference.number
+  );
+}
+
+/** The newest rebuild, when it is running or failed, so the person can see or retry it. */
+export function pendingCommentRebuild(comments: ThreadComments | undefined): CommentBase | null {
+  const bases = comments?.bases ?? [];
+  const newest = bases.at(-1);
+  return newest === undefined || newest.status === "ready" ? null : newest;
 }
 
 /** A revision the person has not opened yet; `seen` holds `commentKey` values. */

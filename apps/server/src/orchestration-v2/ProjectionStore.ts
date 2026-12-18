@@ -15,10 +15,14 @@ import { makeThreadFind } from "./ThreadFind.ts";
 import { unsentManualContinuationSource } from "./manualContinuation.ts";
 import {
   Comment,
+  CommentBase,
   CommentEntry,
+  commentBaseNumber,
   commentNumber,
   upsertThreadComment,
+  upsertThreadCommentBase,
   upsertThreadCommentEntry,
+  splitThreadComments,
   type ThreadComments,
 } from "@weave/contracts";
 import type {
@@ -459,7 +463,7 @@ export interface ProjectionRecordFilter {
 
 export type ProjectionRecordField = Exclude<
   keyof OrchestrationV2ThreadProjection,
-  "thread" | "updatedAt" | "visibleTurnItems" | "comments"
+  "thread" | "updatedAt" | "visibleTurnItems" | "comments" | "diffComments"
 >;
 export type ProjectionRecords<K extends ProjectionRecordField> = Pick<
   OrchestrationV2ThreadProjection,
@@ -1081,6 +1085,23 @@ export function emptyProjection(
   };
 }
 
+/**
+ * A snapshot's comments: message comments and bases under `comments`, which clients from before
+ * diff comments read, and diff comments under `diffComments`.
+ */
+export function withThreadComments<P extends OrchestrationV2ThreadProjection>(
+  projection: P,
+  all: ThreadComments,
+): P {
+  if (all.comments.length === 0 && (all.bases ?? []).length === 0) return projection;
+  const { comments, diffComments } = splitThreadComments(all);
+  return {
+    ...projection,
+    comments,
+    ...(diffComments.comments.length === 0 ? {} : { diffComments }),
+  };
+}
+
 export function applyToProjection(
   projection: OrchestrationV2ThreadProjection,
   event: OrchestrationV2DomainEvent,
@@ -1263,15 +1284,19 @@ export function applyToProjection(
         ...base,
         contextTransfers: upsertById(base.contextTransfers, event.payload),
       };
+    // Diff comments stay out of `comments`, which clients from before them read.
     case "comment.updated":
+    case "diff-comment.updated":
+      return event.type === "diff-comment.updated"
+        ? { ...base, diffComments: upsertThreadComment(base.diffComments, event.payload) }
+        : { ...base, comments: upsertThreadComment(base.comments, event.payload) };
     case "comment-entry.updated":
-      return {
-        ...base,
-        comments:
-          event.type === "comment.updated"
-            ? upsertThreadComment(base.comments, event.payload)
-            : upsertThreadCommentEntry(base.comments, event.payload),
-      };
+    case "diff-comment-entry.updated":
+      return event.type === "diff-comment-entry.updated"
+        ? { ...base, diffComments: upsertThreadCommentEntry(base.diffComments, event.payload) }
+        : { ...base, comments: upsertThreadCommentEntry(base.comments, event.payload) };
+    case "comment-base.updated":
+      return { ...base, comments: upsertThreadCommentBase(base.comments, event.payload) };
   }
 }
 
@@ -1458,6 +1483,8 @@ const encodeCommentPayload = Schema.encodeEffect(Schema.fromJsonString(Comment))
 const encodeCommentEntryPayload = Schema.encodeEffect(Schema.fromJsonString(CommentEntry));
 const decodeCommentPayload = Schema.decodeEffect(Schema.fromJsonString(Comment));
 const decodeCommentEntryPayload = Schema.decodeEffect(Schema.fromJsonString(CommentEntry));
+const encodeCommentBasePayload = Schema.encodeEffect(Schema.fromJsonString(CommentBase));
+const decodeCommentBasePayload = Schema.decodeEffect(Schema.fromJsonString(CommentBase));
 
 const PullRequestThread = OrchestrationV2AppThreadJsonSchema.mapFields(
   ({
@@ -3582,7 +3609,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
             `;
               break;
             }
-            case "comment.updated": {
+            case "comment.updated":
+            case "diff-comment.updated": {
               const payloadJson = yield* encodeCommentPayload(event.payload);
               yield* sql`
               INSERT INTO orchestration_v2_projection_comments (
@@ -3604,7 +3632,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
             `;
               break;
             }
-            case "comment-entry.updated": {
+            case "comment-entry.updated":
+            case "diff-comment-entry.updated": {
               const payloadJson = yield* encodeCommentEntryPayload(event.payload);
               yield* sql`
               INSERT INTO orchestration_v2_projection_comment_entries (
@@ -3621,6 +3650,28 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
               )
               ON CONFLICT(thread_id, comment_id, ordinal)
               DO UPDATE SET
+                updated_at = excluded.updated_at,
+                payload_json = excluded.payload_json
+            `;
+              break;
+            }
+            case "comment-base.updated": {
+              const payloadJson = yield* encodeCommentBasePayload(event.payload);
+              yield* sql`
+              INSERT INTO orchestration_v2_projection_comment_bases (
+                thread_id, base_id, base_number, status, updated_at, payload_json
+              )
+              VALUES (
+                ${event.payload.threadId},
+                ${event.payload.id},
+                ${commentBaseNumber(event.payload.id)},
+                ${event.payload.status},
+                ${event.payload.updatedAt},
+                ${payloadJson}
+              )
+              ON CONFLICT(thread_id, base_id)
+              DO UPDATE SET
+                status = excluded.status,
                 updated_at = excluded.updated_at,
                 payload_json = excluded.payload_json
             `;
@@ -7492,6 +7543,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                 AND json_extract(child.payload_json, '$.lineage.contextArchive') IS NULL
                 -- A comment's check stays out of the conversation unless the person brings it in.
                 AND json_extract(child.payload_json, '$.lineage.comment') IS NULL
+                AND json_extract(child.payload_json, '$.lineage.commentBase') IS NULL
                 AND (parent.rewind_at IS NULL OR (
                   child.created_at >= parent.rewind_at
                   AND (anchor.ordinal IS NULL OR anchor.ordinal > parent.rewind_ordinal)
@@ -7607,6 +7659,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
           WHERE entry.thread_id = ${threadId}
           ORDER BY comment.comment_number, entry.ordinal
         `;
+        const baseRows = yield* sql<{ readonly payload_json: string }>`
+          SELECT payload_json FROM orchestration_v2_projection_comment_bases
+          WHERE thread_id = ${threadId}
+          ORDER BY base_number
+        `;
+        const bases = yield* Effect.forEach(baseRows, (row) =>
+          decodeCommentBasePayload(row.payload_json),
+        );
         return {
           comments: yield* Effect.forEach(commentRows, (row) =>
             decodeCommentPayload(row.payload_json),
@@ -7614,6 +7674,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
           entries: yield* Effect.forEach(entryRows, (row) =>
             decodeCommentEntryPayload(row.payload_json),
           ),
+          ...(bases.length === 0 ? {} : { bases }),
         };
       },
       (effect, threadId) => effect.pipe(Effect.mapError(controlReadError(threadId))),
@@ -7698,7 +7759,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
             return {
               schemaVersion: ORCHESTRATION_V2_PROJECTION_SCHEMA_VERSION,
               snapshotSequence: rows[0]?.snapshot_sequence ?? 0,
-              projection: comments.comments.length === 0 ? projection : { ...projection, comments },
+              projection: withThreadComments(projection, comments),
             };
           }),
         )
@@ -8896,10 +8957,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
             return {
               schemaVersion: ORCHESTRATION_V2_PROJECTION_SCHEMA_VERSION,
               snapshotSequence: rows[0]?.snapshot_sequence ?? 0,
-              projection:
-                comments.comments.length === 0
-                  ? windowProjection
-                  : { ...windowProjection, comments },
+              projection: withThreadComments(windowProjection, comments),
             };
           }),
         )

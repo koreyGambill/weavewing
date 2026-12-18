@@ -1,3 +1,4 @@
+import { replaceCurrentReviewGuide } from "../persistence/PullRequestReviewGuides.ts";
 import {
   CommandId,
   type GroupCommandResult,
@@ -99,6 +100,7 @@ export class EventSinkProviderSwitchStaleError extends Schema.TaggedError<EventS
 }
 
 const isGroupError = Schema.is(GroupError);
+const isEventSinkWriteError = Schema.is(EventSinkWriteError);
 const isEventSinkProviderSwitchStaleError = Schema.is(EventSinkProviderSwitchStaleError);
 const isEventSinkRunNotRunningError = Schema.is(EventSinkRunNotRunningError);
 
@@ -253,6 +255,8 @@ export interface EventSinkV2Shape {
       readonly targetThreadId: ThreadId;
     };
     readonly acceptedAt: DateTime.Utc;
+    /** Compare and write guides in the same transaction as absorption and the digest. */
+    readonly commentGuideRevisions?: ReadonlyArray<Parameters<typeof replaceCurrentReviewGuide>[0]>;
     readonly pendingProviderSwitchPlanId?: string;
     readonly groupSource?: GroupCreationMembership;
     readonly events: ReadonlyArray<OrchestrationV2DomainEvent>;
@@ -983,6 +987,19 @@ const layerBase: Layer.Layer<
             }
           }
 
+          for (const revision of input.commentGuideRevisions ?? []) {
+            const replaced = yield* replaceCurrentReviewGuide(revision).pipe(
+              Effect.provideService(SqlClient.SqlClient, sql),
+            );
+            if (!replaced) {
+              return yield* new EventSinkWriteError({
+                commandId: input.commandId,
+                eventCount: input.events.length,
+                cause: new Error("The review guide changed during the comment rebuild."),
+              });
+            }
+          }
+
           const runId = input.updateDelegatedCompletionOnlyRunId;
           const normalized = yield* normalizeEvents(
             runId === undefined
@@ -1409,6 +1426,7 @@ const layerBase: Layer.Layer<
       commitCommand: (input) =>
         commitCommandEffect(input).pipe(
           Effect.mapError((cause) =>
+            isEventSinkWriteError(cause) ||
             isEventSinkRunNotRunningError(cause) ||
             isEventSinkProviderSwitchStaleError(cause) ||
             isGroupError(cause)

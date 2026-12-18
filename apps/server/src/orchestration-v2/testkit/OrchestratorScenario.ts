@@ -143,6 +143,7 @@ function commandThreadIds(command: OrchestrationV2Command): ReadonlyArray<Thread
     case "comment.reopen":
     case "comment.check.retry":
     case "comment.pop-out":
+    case "comment-base.rebuild.retry":
     case "thread.create":
     case "thread.stop":
     case "thread.archive":

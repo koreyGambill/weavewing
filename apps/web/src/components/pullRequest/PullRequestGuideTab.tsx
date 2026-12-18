@@ -3,6 +3,7 @@ import type {
   PullRequestRef,
   PullRequestReviewGuideStop,
   ThreadId,
+  ScopedThreadRef,
 } from "@weave/contracts";
 import { ScrollTextIcon, TriangleAlertIcon } from "lucide-react";
 import { useEffect, useEffectEvent } from "react";
@@ -29,6 +30,7 @@ export function PullRequestGuideTab({
   reference,
   title,
   threadId,
+  commentThreadRef = null,
   workspaceRoot,
   active,
   canComment,
@@ -44,6 +46,8 @@ export function PullRequestGuideTab({
   reference: PullRequestRef;
   title: string | null;
   threadId?: ThreadId | null | undefined;
+  /** The thread whose tile shows this pull request; it owns comments made here. */
+  commentThreadRef?: ScopedThreadRef | null;
   workspaceRoot: string;
   active: boolean;
   canComment: boolean;
@@ -167,6 +171,7 @@ export function PullRequestGuideTab({
         banner={banner}
         active={active}
         commenting={commenting}
+        commentThreadRef={commentThreadRef}
         onAsk={
           onAskAboutStop === null
             ? null

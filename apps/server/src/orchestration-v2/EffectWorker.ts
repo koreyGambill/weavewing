@@ -745,6 +745,8 @@ export const layerExecutor: Layer.Layer<
             });
           case "comment.check":
             return comments.startChecks({ threadId: effect.threadId });
+          case "comment-base.rebuild":
+            return comments.rebuild({ threadId: effect.threadId, requested: true });
           case "delegated-tasks.settle":
             return threads
               .applyDelegateSettlement({

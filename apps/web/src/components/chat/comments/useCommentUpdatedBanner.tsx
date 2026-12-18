@@ -6,6 +6,7 @@ import { useNavigate } from "@tanstack/react-router";
 import { RefreshCwIcon } from "lucide-react";
 
 import { assistantCitationNavigation } from "~/lib/assistantCitationNavigation";
+import { useRightPanelStore } from "~/rightPanelStore";
 import {
   markRevisionSeen,
   openCommentAtom,
@@ -37,23 +38,43 @@ export function useCommentUpdatedBanner(
   const { anchor } = updated.comment;
   const view = () => {
     markRevisionSeen(setSeen, seen, updated.comment);
-    void navigate(
-      assistantCitationNavigation(
-        {
-          version: 1,
-          environmentId: threadRef.environmentId,
-          threadId: threadRef.threadId,
-          messageId: anchor.messageId,
-          text: anchor.text,
-          start: anchor.start,
-          end: anchor.end,
-          prefix: anchor.prefix,
-          suffix: anchor.suffix,
-        },
-        null,
-      ),
-    );
-    setOpen({ threadKey: scopedThreadKey(threadRef), commentId: updated.comment.id });
+    if (anchor.kind === "message")
+      void navigate(
+        assistantCitationNavigation(
+          {
+            version: 1,
+            environmentId: threadRef.environmentId,
+            threadId: threadRef.threadId,
+            messageId: anchor.messageId,
+            text: anchor.text,
+            start: anchor.start,
+            end: anchor.end,
+            prefix: anchor.prefix,
+            suffix: anchor.suffix,
+          },
+          null,
+        ),
+      );
+    else if (anchor.target.type === "pullRequest")
+      useRightPanelStore.getState().openPullRequest(threadRef, {
+        projectId: anchor.target.projectId,
+        ...(anchor.target.host === undefined ? {} : { host: anchor.target.host }),
+        repository: anchor.target.repository,
+        number: anchor.target.number,
+        detailTab: "code",
+      });
+    setOpen({
+      threadKey: scopedThreadKey(threadRef),
+      commentId: updated.comment.id,
+      ...(anchor.kind === "diff"
+        ? {
+            surface:
+              anchor.target.type === "pullRequest"
+                ? ("pull-request-code" as const)
+                : ("diff-panel" as const),
+          }
+        : {}),
+    });
   };
   return {
     id: `comment-updated:${updated.comment.id}`,

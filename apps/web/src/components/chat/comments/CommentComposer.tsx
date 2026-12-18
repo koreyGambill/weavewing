@@ -72,6 +72,7 @@ export function CommentComposer({ threadRef }: { threadRef: ScopedThreadRef }) {
         current.findLast(
           (view) =>
             view.number > highest &&
+            view.comment.anchor.kind === "message" &&
             view.comment.anchor.messageId === anchor.messageId &&
             view.comment.anchor.start === anchor.start &&
             view.comment.anchor.end === anchor.end,
