@@ -4280,8 +4280,37 @@ const make = Effect.gen(function* () {
       } satisfies OrchestratorMcpThreadListResult;
     }),
     listGroups: Effect.fn("OrchestratorMcpService.listGroups")(function* (scope, input) {
-      yield* loadCaller(scope, []);
+      const { parent } = yield* loadCaller(scope, []);
       const service = yield* requireGroups;
+      if (input.groupId !== undefined) {
+        if (
+          input.goalId !== undefined ||
+          input.history !== undefined ||
+          input.leadThreadId !== undefined
+        )
+          return yield* failure("invalid_request", "Use groupId on its own.");
+        if (parent === undefined)
+          return yield* failure("target_required", "Read document links from a Weavewing thread.");
+        yield* assertNotLinked({ scope, caller: parent.thread }, "read group document links");
+        const snapshot = yield* service
+          .list(parent.thread.id)
+          .pipe(Effect.mapError(threadManagementFailure));
+        const group = snapshot.groups.find(({ id }) => id === input.groupId);
+        if (
+          group === undefined ||
+          group.kind === "group" ||
+          group.homeProject.environmentId !== scope.environmentId ||
+          group.homeProject.projectId !== parent.thread.projectId ||
+          !snapshot.memberships.some(
+            ({ groupId, relation }) => groupId === group.id && relation === "member",
+          )
+        )
+          return yield* failure(
+            "invalid_request",
+            "The initiative or goal is outside this thread's document scope.",
+          );
+        return { groups: [summarizeGroup(group)], documentLinks: group.documentLinks ?? [] };
+      }
       if (input.goalId !== undefined) {
         if (input.history !== undefined || input.leadThreadId !== undefined)
           return yield* failure("invalid_request", "Use goalId on its own.");
@@ -4335,6 +4364,9 @@ const make = Effect.gen(function* () {
           input.action === "set_notes" ||
           input.action === "record_decision" ||
           input.action === "withdraw_decision" ||
+          input.action === "attach_document" ||
+          input.action === "set_document_loading" ||
+          input.action === "detach_document" ||
           input.action === "confirm" ||
           input.action === "clear_lead"
         ) {
@@ -4440,6 +4472,32 @@ const make = Effect.gen(function* () {
                 groupId,
                 decisionId: input.decisionId,
                 expectedVersion: input.expectedVersion,
+              });
+              break;
+            case "attach_document":
+              commands.push({
+                type: "group.attach-document",
+                groupId,
+                linkId: input.linkId,
+                source: input.source,
+                choice: input.choice,
+              });
+              break;
+            case "set_document_loading":
+              commands.push({
+                type: "group.set-document-loading",
+                groupId,
+                linkId: input.linkId,
+                expectedRevision: input.expectedRevision,
+                choice: input.choice,
+              });
+              break;
+            case "detach_document":
+              commands.push({
+                type: "group.detach-document",
+                groupId,
+                linkId: input.linkId,
+                expectedRevision: input.expectedRevision,
               });
               break;
             case "confirm":

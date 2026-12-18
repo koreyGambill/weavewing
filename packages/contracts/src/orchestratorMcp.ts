@@ -4,6 +4,12 @@ import {
   GoalStatus,
   GoalStatusReason,
   Group,
+  GroupDocumentChoice,
+  GroupDocumentLink,
+  GroupDocumentLinkId,
+  GroupDocumentSource,
+  GroupHistoryChange,
+  GroupHistoryEntry,
   GroupHistoryInput,
   GroupHistoryPage,
   GroupId,
@@ -653,7 +659,20 @@ const GroupSummary = Schema.Struct({
   status: Group.fields.status,
   statusReason: Group.fields.statusReason,
 });
+const GroupWithoutDocumentLinks = Group.mapFields(
+  ({ documentLinks: _links, documentLinkRevision: _revision, ...fields }) => fields,
+);
+const McpGroupHistoryChange = Schema.Union([
+  GroupHistoryChange.members[0].mapFields((fields) => ({
+    ...fields,
+    before: Schema.NullOr(GroupWithoutDocumentLinks),
+    after: Schema.NullOr(GroupWithoutDocumentLinks),
+  })),
+  GroupHistoryChange.members[1],
+]);
+
 export const OrchestratorMcpGroupListInput = Schema.Struct({
+  groupId: Schema.optionalKey(GroupId),
   goalId: Schema.optionalKey(GroupId),
   history: Schema.optionalKey(GroupHistoryInput),
   leadThreadId: Schema.optionalKey(ThreadId),
@@ -662,11 +681,22 @@ export type OrchestratorMcpGroupListInput = typeof OrchestratorMcpGroupListInput
 
 export const OrchestratorMcpGroupListResult = Schema.Struct({
   groups: Schema.Array(GroupSummary),
-  history: Schema.optionalKey(GroupHistoryPage),
+  history: Schema.optionalKey(
+    GroupHistoryPage.mapFields((fields) => ({
+      ...fields,
+      entries: Schema.Array(
+        GroupHistoryEntry.mapFields((entry) => ({
+          ...entry,
+          changes: Schema.Array(McpGroupHistoryChange),
+        })),
+      ),
+    })),
+  ),
+  documentLinks: Group.fields.documentLinks,
   openGoals: Schema.optionalKey(
     Schema.Array(
       Schema.Struct({
-        goal: Group.mapFields(({ decisions: _decisions, ...fields }) => fields),
+        goal: GroupWithoutDocumentLinks.mapFields(({ decisions: _decisions, ...fields }) => fields),
         memberships: Schema.Array(GroupMembership),
       }),
     ),
@@ -754,6 +784,26 @@ export const OrchestratorMcpThreadGroupUpdateInput = Schema.Union([
     action: Schema.Literal("withdraw_decision"),
     decisionId: GoalDecisionId,
     expectedVersion: PositiveInt,
+  }),
+  Schema.Struct({
+    ...GroupUpdateFields,
+    action: Schema.Literal("attach_document"),
+    linkId: GroupDocumentLinkId,
+    source: GroupDocumentSource,
+    choice: GroupDocumentChoice,
+  }),
+  Schema.Struct({
+    ...GroupUpdateFields,
+    action: Schema.Literal("set_document_loading"),
+    linkId: GroupDocumentLinkId,
+    expectedRevision: GroupDocumentLink.fields.revision,
+    choice: GroupDocumentChoice,
+  }),
+  Schema.Struct({
+    ...GroupUpdateFields,
+    action: Schema.Literal("detach_document"),
+    linkId: GroupDocumentLinkId,
+    expectedRevision: GroupDocumentLink.fields.revision,
   }),
   Schema.Struct({ ...GroupUpdateFields, action: Schema.Literal("confirm") }),
   Schema.Struct({
