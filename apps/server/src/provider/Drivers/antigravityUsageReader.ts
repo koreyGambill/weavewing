@@ -79,10 +79,10 @@ const timestamp = (value: Fields) => {
 };
 
 /** Reads request counters from one native planner step's generation metadata. */
-export function antigravityPlannerRequestUsage(bytes: Uint8Array) {
+export function antigravityPlannerRequestUsage(bytes: Uint8Array, request: "first" | "latest") {
   const step = fields(bytes);
   // A retried step's primary counters cannot establish the first request's cache score.
-  if (step.has(28)) return undefined;
+  if (request === "first" && step.has(28)) return undefined;
   const usage = nested(step, 9);
   const cachedInputTokens = numberAt(usage, 5);
   const inputTokens = numberAt(usage, 2) + cachedInputTokens + numberAt(usage, 4);

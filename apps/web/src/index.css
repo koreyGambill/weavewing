@@ -3327,15 +3327,6 @@ body:has([data-sidebar-state="collapsed"] [data-sidebar-control] .workspace-wind
 
 .cache-fight-card {
   --cache-fight-glow: drop-shadow(0 0 1.5px currentColor) drop-shadow(0 0 6px currentColor);
-  display: grid;
-  justify-items: center;
-  width: min(22rem, calc(100vw - 2rem));
-  padding: 0.75rem;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  background: var(--card);
-  color: var(--card-foreground);
-  text-align: center;
   animation: cache-fight-fade var(--cache-fight-finish) var(--cache-fight-duration) both;
 }
 
@@ -3431,36 +3422,7 @@ body:has([data-sidebar-state="collapsed"] [data-sidebar-control] .workspace-wind
 }
 
 .cache-fight-caption {
-  display: grid;
-  gap: 0.125rem;
-  margin-block: 0.25rem;
   animation: cache-fight-caption var(--cache-fight-finish) var(--cache-fight-duration) both;
-}
-
-.cache-fight-caption span,
-.cache-fight-confirm p + p {
-  color: var(--muted-foreground);
-  font-size: 0.75rem;
-}
-
-.cache-fight-confirm {
-  display: grid;
-  gap: 0.25rem;
-  margin-top: 0.25rem;
-  padding-top: 0.5rem;
-  border-top: 1px solid var(--border);
-  font-size: 0.875rem;
-}
-
-.cache-fight-actions {
-  display: flex;
-  justify-content: center;
-  gap: 0.25rem;
-  margin-top: 0.25rem;
-}
-
-.cache-fight-actions > button {
-  pointer-events: auto;
 }
 
 .cache-fight-card[data-confirming="true"],

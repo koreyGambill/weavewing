@@ -2826,6 +2826,7 @@ const OrchestrationV2CacheOutcome = Schema.Struct({
   provider: Schema.Literals(["claudeAgent", "codex", "antigravity"]),
   cachedShare: Schema.Number.check(Schema.isBetween({ minimum: 0, maximum: 1 })),
   firstTurn: Schema.Boolean,
+  providerThreadChanged: Schema.optionalKey(Schema.Literal(true)),
   idleMs: Schema.NullOr(NonNegativeInt),
   missReason: Schema.optionalKey(Schema.Literals(["expired", "model_switched", "compacted"])),
   msBeforeExpiry: Schema.optionalKey(Schema.Int),

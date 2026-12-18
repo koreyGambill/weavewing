@@ -1366,7 +1366,7 @@ describe("AcpAdapterV2", () => {
       const promptRuntimes: Array<number> = [];
       const promptTexts: Array<string> = [];
       const watchedSessions: Array<string> = [];
-      const firstRequestUsage = {
+      const tokenUsage = {
         inputTokens: 90,
         cachedInputTokens: 10,
         usedTokens: 100,
@@ -1382,7 +1382,7 @@ describe("AcpAdapterV2", () => {
             Effect.sync(() => {
               watchedSessions.push(sessionId);
               const failed = watchedSessions.length === 1;
-              return () => Effect.succeed(failed ? { failure: quota } : { firstRequestUsage });
+              return () => Effect.succeed(failed ? { failure: quota } : { tokenUsage });
             }),
           makeRuntime: makeMockRuntime({
             childProcessSpawner: yield* ChildProcessSpawner.ChildProcessSpawner,
@@ -1456,7 +1456,7 @@ describe("AcpAdapterV2", () => {
       assert.deepEqual(failed.failure, quota);
       const { terminal: completed, usage } = yield* runTurn(2);
       assert.equal(completed?.type === "turn.terminal" ? completed.status : null, "completed");
-      assert.deepEqual(usage, firstRequestUsage);
+      assert.deepEqual(usage, tokenUsage);
       assert.deepEqual(promptRuntimes, [1, 2], "the next turn runs on a fresh runtime");
       // The fresh runtime has no record of what reached the agent, so it sends Weave's notes again.
       assert.include(promptTexts[1] ?? "", "<runtime_info>");

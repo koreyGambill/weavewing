@@ -9,47 +9,32 @@ const startedAt = DateTime.makeUnsafe("2026-12-18T18:00:00.000Z");
 const earlier = (minutes: number) => DateTime.subtract(startedAt, { minutes });
 
 const previous = {
-  model: "sonnet",
-  startedAt: earlier(51),
-  completedAt: earlier(50),
-  tokenUsage: {
-    usedTokens: 110,
-    updatedAt: DateTime.formatIso(earlier(50)),
-    promptCacheTtlMs: 60 * minute,
-  },
+  reportedModel: "sonnet",
+  selectedModel: "sonnet",
+  completedAt: DateTime.toEpochMillis(earlier(50)),
+  sameProviderThread: true,
+  expiresAt: null,
+  usageUpdatedAt: DateTime.formatIso(earlier(50)),
+  ttlMs: 60 * minute,
 };
 const input = {
   runId: RunId.make("cache-round"),
   provider: "claudeAgent",
-  model: "sonnet",
-  turn: {
-    startedAt,
-    completedAt: null,
-    tokenUsage: {
-      usedTokens: 120,
-      inputTokens: 110,
-      cachedInputTokens: 105,
-      firstInputTokens: 100,
-      firstCachedInputTokens: 20,
-      updatedAt: DateTime.formatIso(startedAt),
-    },
-  },
+  reportedModel: null,
+  selectedModel: "sonnet",
+  startedAt: DateTime.toEpochMillis(startedAt),
+  firstInputTokens: 100,
+  firstCachedInputTokens: 20,
   previous,
-  previousModel: "sonnet",
   compacted: false,
 };
-
 describe("deriveCacheOutcome", () => {
   it.each([0, 50, 84])("scores a first turn with %i cached tokens", (firstCachedInputTokens) => {
     expect(
       deriveCacheOutcome({
         ...input,
-        turn: {
-          ...input.turn,
-          tokenUsage: { ...input.turn.tokenUsage, firstCachedInputTokens },
-        },
-        previous: undefined,
-        previousModel: null,
+        firstCachedInputTokens,
+        previous: null,
       }),
     ).toEqual({
       runId: input.runId,
@@ -66,10 +51,7 @@ describe("deriveCacheOutcome", () => {
         ...input,
         previous: {
           ...previous,
-          tokenUsage: {
-            ...previous.tokenUsage,
-            promptCacheExpiresAt: DateTime.formatIso(earlier(14)),
-          },
+          expiresAt: DateTime.formatIso(earlier(14)),
         },
       }),
     ).toMatchObject({
@@ -86,7 +68,7 @@ describe("deriveCacheOutcome", () => {
         ...input,
         previous: {
           ...previous,
-          tokenUsage: { ...previous.tokenUsage, promptCacheTtlMs: 5 * minute },
+          ttlMs: 5 * minute,
         },
       }),
     ).toMatchObject({ missReason: "expired", msBeforeExpiry: -45 * minute });
@@ -96,9 +78,26 @@ describe("deriveCacheOutcome", () => {
     expect(
       deriveCacheOutcome({
         ...input,
-        turn: { ...input.turn, model: "opus" },
+        reportedModel: "opus",
       })?.missReason,
     ).toBe("model_switched");
+  });
+
+  it("marks provider thread switches and ignores the prior thread's expiry", () => {
+    const prior = {
+      ...previous,
+      sameProviderThread: false,
+      expiresAt: DateTime.formatIso(earlier(14)),
+    };
+    expect(deriveCacheOutcome({ ...input, previous: prior })).toEqual({
+      runId: input.runId,
+      provider: input.provider,
+      cachedShare: 0.2,
+      firstTurn: false,
+      idleMs: 50 * minute,
+      providerThreadChanged: true,
+      missReason: "model_switched",
+    });
   });
 
   it("detects a compaction between requests", () => {
@@ -109,10 +108,7 @@ describe("deriveCacheOutcome", () => {
     expect(
       deriveCacheOutcome({
         ...input,
-        turn: {
-          ...input.turn,
-          tokenUsage: { ...input.turn.tokenUsage, firstCachedInputTokens: 96 },
-        },
+        firstCachedInputTokens: 96,
       }),
     ).toMatchObject({ cachedShare: 0.96, idleMs: 50 * minute, msBeforeExpiry: 10 * minute });
   });
@@ -122,7 +118,7 @@ describe("deriveCacheOutcome", () => {
     expect(
       deriveCacheOutcome({
         ...input,
-        turn: { ...input.turn, tokenUsage: previous.tokenUsage },
+        firstCachedInputTokens: null,
       }),
     ).toBeUndefined();
   });

@@ -91,13 +91,38 @@ const lastStepAfter =
     return { type: row.type, payload: row.payload instanceof Uint8Array ? row.payload : null };
   };
 
-const firstPlannerUsageAfter = (index: number) => (database: NodeSqlite.DatabaseSync) => {
-  const row = database
-    .prepare(`SELECT metadata FROM steps WHERE idx > ? AND step_type = ? ORDER BY idx LIMIT 1`)
-    .get(index, PLANNER_RESPONSE_STEP_TYPE);
-  return row?.metadata instanceof Uint8Array
-    ? antigravityPlannerRequestUsage(row.metadata)
-    : undefined;
+const readPromptStepsAfter = (index: number) => (database: NodeSqlite.DatabaseSync) => {
+  const lastStep = lastStepAfter(index)(database);
+  try {
+    const row = database
+      .prepare(`
+      SELECT
+        (SELECT metadata FROM steps WHERE idx > ? AND step_type = ? ORDER BY idx LIMIT 1) AS first,
+        (SELECT metadata FROM steps WHERE idx > ? AND step_type = ? ORDER BY idx DESC LIMIT 1) AS latest
+    `)
+      .get(index, PLANNER_RESPONSE_STEP_TYPE, index, PLANNER_RESPONSE_STEP_TYPE);
+    const first =
+      row?.first instanceof Uint8Array
+        ? antigravityPlannerRequestUsage(row.first, "first")
+        : undefined;
+    const latest =
+      row?.latest instanceof Uint8Array
+        ? antigravityPlannerRequestUsage(row.latest, "latest")
+        : undefined;
+    // With either request missing, publishing the other would give the first or latest counters the wrong meaning.
+    const usage =
+      first === undefined || latest === undefined
+        ? undefined
+        : {
+            ...latest,
+            firstInputTokens: first.inputTokens,
+            firstCachedInputTokens: first.cachedInputTokens,
+          };
+    return { lastStep, usage };
+  } catch {
+    // Older native logs can lack step metadata. The terminal step still carries any failure.
+    return { lastStep, usage: undefined };
+  }
 };
 
 function resetAtFrom(text: string, now: DateTime.Utc): string | undefined {
@@ -168,7 +193,7 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
     DateTime.now.pipe(
       Effect.map((now) => ({
         failure: turnFailure(result.stopReason, undefined, now),
-        firstRequestUsage: undefined,
+        tokenUsage: undefined,
       })),
     );
   if (!NATIVE_SESSION_ID.test(sessionId)) return typedOnly;
@@ -220,19 +245,17 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
       (before.identity === undefined ||
         (after.info.dev === before.identity.dev && after.info.ino === before.identity.ino));
     if (!sameFile) return yield* typedOnly(result);
-    const step = yield* readSteps(after.path, lastStepAfter(startIndex)).pipe(
+    const steps = yield* readSteps(after.path, readPromptStepsAfter(startIndex)).pipe(
       Effect.tapError(() =>
         Effect.logWarning("Could not read the Antigravity session log after the prompt."),
       ),
       Effect.orElseSucceed(() => undefined),
     );
-    const usage = yield* readSteps(after.path, firstPlannerUsageAfter(startIndex)).pipe(
-      Effect.orElseSucceed(() => undefined),
-    );
+    const usage = steps?.usage;
     const now = yield* DateTime.now;
     return {
-      failure: turnFailure(result.stopReason, step, now),
-      firstRequestUsage:
+      failure: turnFailure(result.stopReason, steps?.lastStep, now),
+      tokenUsage:
         usage === undefined ? undefined : { ...usage, updatedAt: DateTime.formatIso(now) },
     };
   });

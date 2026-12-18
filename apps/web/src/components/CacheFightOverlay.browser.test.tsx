@@ -1,7 +1,7 @@
 import "../index.css";
 import { RunId } from "@weave/contracts";
 import { expect, it, vi } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
+import { page, userEvent, type Locator } from "vite-plus/test/browser";
 
 import { act, fakeTimers, render } from "../../test/render";
 import { cacheFightPresentation, dismissCacheFight, showCacheFight } from "../cacheFight";
@@ -17,12 +17,15 @@ it("renders both winners and pauses dismissal while confirming whether to turn f
   // The application-level portal needs no route or environment connection.
   await using screen = await render(
     <>
-      <button onClick={keepWorking}>Keep working</button>
+      <button className="fixed inset-0 m-auto size-fit" onClick={keepWorking}>
+        Keep working
+      </button>
       <CacheFightOverlay />
     </>,
     { router: false },
   );
-  using _timers = fakeTimers();
+  // oxlint-disable-next-line weave/no-frame-waits-in-browser-tests -- Playwright needs real animation frames for pointer actionability.
+  using _timers = fakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
   using _fight = { [Symbol.dispose]: dismissCacheFight };
   const show = (cachedShare: number) =>
     act(() => {
@@ -37,22 +40,41 @@ it("renders both winners and pauses dismissal while confirming whether to turn f
       showCacheFight(fight);
     });
 
+  const clickVisibleButton = (locator: Locator) => {
+    const button = locator.element();
+    const { x, y, width, height } = button.getBoundingClientRect();
+    const hit = document.elementFromPoint(x + width / 2, y + height / 2)?.closest("button");
+    expect(hit).toBe(button);
+    if (!(hit instanceof HTMLButtonElement) || hit.disabled) {
+      throw new Error("The button must accept pointer input.");
+    }
+    return act(() => hit.click());
+  };
+
+  const startedAt = vi.getMockedSystemTime()!.getTime();
   await show(0.84);
   await expect.element(page.getByText("You win the cache")).toBeInTheDocument();
   expect(document.querySelector('[data-fighter="user"]')?.getAttribute("data-won")).toBe("true");
-  await screen.getByRole("button", { name: "Keep working" }).click({ force: true });
+  await clickVisibleButton(screen.getByRole("button", { name: "Keep working" }));
   expect(keepWorking).toHaveBeenCalledOnce();
 
   await act(() => vi.advanceTimersByTime(6_000));
-  await page.getByRole("button", { name: "Turn off" }).click({ force: true });
+  const turnOff = page.getByRole("button", { name: "Turn off" });
+  const pausedAt = vi.getMockedSystemTime()!.getTime();
+  await clickVisibleButton(turnOff);
   await expect.element(page.getByRole("group", { name: "Turn off cache fights?" })).toBeVisible();
+  const keep = page.getByRole("button", { name: "Keep", exact: true });
+  await expect.element(keep).toHaveFocus();
   await act(() => vi.advanceTimersByTime(10_000));
-  await expect.element(page.getByRole("button", { name: "Keep", exact: true })).toBeVisible();
+  await expect.element(keep).toBeVisible();
   expect(getClientSettings().cacheFightEnabled).toBe(true);
-  await act(() => window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })));
+  await userEvent.keyboard("{Escape}");
   expect(page.getByRole("group", { name: "Turn off cache fights?" }).query()).toBeNull();
+  const remaining = 7_200 - (pausedAt - startedAt);
+  expect(remaining).toBeGreaterThan(0);
+  await act(() => vi.advanceTimersByTime(remaining - 1));
   expect(page.getByText("You win the cache").query()).not.toBeNull();
-  await act(() => vi.advanceTimersByTime(7_200));
+  await act(() => vi.advanceTimersByTime(1));
   expect(page.getByText("You win the cache").query()).toBeNull();
 
   await show(0.11);
@@ -60,14 +82,15 @@ it("renders both winners and pauses dismissal while confirming whether to turn f
   expect(document.querySelector('[data-fighter="provider"]')?.getAttribute("data-won")).toBe(
     "true",
   );
-  await page.getByRole("button", { name: "Turn off" }).click({ force: true });
-  await page.getByRole("button", { name: "Keep", exact: true }).click({ force: true });
+  await clickVisibleButton(page.getByRole("button", { name: "Turn off" }));
+  await clickVisibleButton(keep);
   expect(getClientSettings().cacheFightEnabled).toBe(true);
-  await page.getByRole("button", { name: "Turn off" }).click({ force: true });
-  await page
-    .getByRole("group", { name: "Turn off cache fights?" })
-    .getByRole("button", { name: "Turn off" })
-    .click({ force: true });
+  await clickVisibleButton(page.getByRole("button", { name: "Turn off" }));
+  await clickVisibleButton(
+    page
+      .getByRole("group", { name: "Turn off cache fights?" })
+      .getByRole("button", { name: "Turn off" }),
+  );
   expect(getClientSettings().cacheFightEnabled).toBe(false);
   expect(page.getByText("Claude takes the cache").query()).toBeNull();
   await vi.waitFor(() => expect(readBrowserClientSettings()?.cacheFightEnabled).toBe(false));

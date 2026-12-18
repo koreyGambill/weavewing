@@ -83,7 +83,7 @@ export function CacheFightOverlay() {
     <div className="cache-fight-overlay">
       <div
         key={fight.sequence}
-        className="cache-fight-card"
+        className="cache-fight-card grid w-[min(22rem,calc(100vw_-_2rem))] justify-items-center rounded-lg border border-border bg-card p-3 text-center text-card-foreground"
         style={style}
         data-confirming={confirming}
       >
@@ -109,15 +109,21 @@ export function CacheFightOverlay() {
             {fight.provider}
           </text>
         </svg>
-        <div className="cache-fight-caption" role="status">
+        <div className="cache-fight-caption my-1 grid gap-0.5" role="status">
           <strong>{fight.title}</strong>
-          <span>{fight.detail}</span>
+          <span className="text-xs text-muted-foreground">{fight.detail}</span>
         </div>
         {confirming ? (
-          <div className="cache-fight-confirm" role="group" aria-label="Turn off cache fights?">
+          <div
+            className="mt-1 grid gap-1 border-t border-border pt-2 text-sm"
+            role="group"
+            aria-label="Turn off cache fights?"
+          >
             <p>Turn off cache fights?</p>
-            <p>You can turn them back on in Settings → General → Notifications → Cache fights.</p>
-            <div className="cache-fight-actions">
+            <p className="text-xs text-muted-foreground">
+              You can turn them back on in Settings → General → Notifications → Cache fights.
+            </p>
+            <div className="mt-1 flex justify-center gap-1 [&_button]:pointer-events-auto">
               <Button variant="outline" size="xs" onClick={turnOff}>
                 Turn off
               </Button>
@@ -127,7 +133,7 @@ export function CacheFightOverlay() {
             </div>
           </div>
         ) : (
-          <div className="cache-fight-actions">
+          <div className="mt-1 flex justify-center gap-1 [&_button]:pointer-events-auto">
             <Button variant="ghost" size="xs" onClick={confirmCacheFightDismissal}>
               Turn off
             </Button>

@@ -362,7 +362,7 @@ export interface AcpAdapterV2Flavor {
   readonly watchPromptOutcome?: (sessionId: string) => Effect.Effect<
     (result: EffectAcpSchema.PromptResponse) => Effect.Effect<{
       readonly failure?: OrchestrationV2ProviderFailure | undefined;
-      readonly firstRequestUsage?: OrchestrationV2ProviderTurn["tokenUsage"] | undefined;
+      readonly tokenUsage?: OrchestrationV2ProviderTurn["tokenUsage"] | undefined;
     }>
   >;
   readonly requiresSignIn?: (cause: unknown) => boolean;
@@ -1545,6 +1545,7 @@ interface ActiveAcpTurn {
       }
     | undefined;
   contextUsage: ThreadTokenUsageSnapshot | null;
+  contextUsageReported: boolean;
   nativeMetadata: OrchestrationV2ProviderThreadNativeMetadata | null;
   readonly tools: Map<string, AcpToolCallState & { readonly backgroundCommandTaskId?: string }>;
   readonly toolUpdatesSkipped: Map<string, number>;
@@ -1597,7 +1598,7 @@ interface ActiveAcpTurn {
   /** Completed when an update after dispatch matches `cancelAfterPromptStarts.isStart`. */
   readonly promptStarted: Deferred.Deferred<void, never>;
   promptUsage: EffectAcpSchema.Usage | undefined;
-  firstRequestUsage: OrchestrationV2ProviderTurn["tokenUsage"];
+  tokenUsage: OrchestrationV2ProviderTurn["tokenUsage"];
   backgroundFinalizeGeneration: number;
   /** The agent's own id for this turn's prompt, from `forkFromTurn.nativeTurnId`. */
   nativePromptId: string | undefined;
@@ -5467,6 +5468,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               );
               if (context?.nativeThreadId === notification.sessionId) {
                 context.contextUsage = stateEvent.usage;
+                context.contextUsageReported = true;
               }
             } else {
               const metadata = yield* Ref.modify(nativeMetadataBySessionId, (current) => {
@@ -8104,9 +8106,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           status,
           startedAt: context.startedAt,
           completedAt,
-          ...(context.firstRequestUsage === undefined
-            ? {}
-            : { tokenUsage: context.firstRequestUsage }),
+          ...(context.tokenUsage === undefined ? {} : { tokenUsage: context.tokenUsage }),
           ...(status === "running" || status === "pending"
             ? {}
             : {
@@ -8845,6 +8845,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               assistant: { current: null, nextSegment: 0, closedNamedSegments: new Map() },
               reasoning: { current: null, nextSegment: 0, closedNamedSegments: new Map() },
               contextUsage: rememberedContextUsage ?? turnInput.providerThread.contextUsage ?? null,
+              contextUsageReported: false,
               nativeMetadata: initialNativeMetadata,
               tools: new Map(),
               toolUpdatesSkipped: new Map(),
@@ -8871,7 +8872,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               promptSentAt: null,
               promptStarted,
               promptUsage: undefined,
-              firstRequestUsage: undefined,
+              tokenUsage: undefined,
               backgroundFinalizeGeneration: 0,
               nativePromptId: undefined,
               lastProgressAt: 0,
@@ -9115,7 +9116,19 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       result.stopReason === "cancelled"
                         ? undefined
                         : yield* checkPromptOutcome(result);
-                    context.firstRequestUsage = outcome?.firstRequestUsage;
+                    const usage = outcome?.tokenUsage;
+                    const maxTokens = context.contextUsage?.maxTokens ?? usage?.maxTokens;
+                    context.tokenUsage =
+                      usage === undefined
+                        ? undefined
+                        : {
+                            ...usage,
+                            usedTokens:
+                              (context.contextUsageReported
+                                ? context.contextUsage?.usedTokens
+                                : undefined) ?? usage.usedTokens,
+                            ...(maxTokens === undefined ? {} : { maxTokens }),
+                          };
                     const hiddenFailure = outcome?.failure;
                     if (hiddenFailure !== undefined) {
                       yield* Ref.set(runtimeRestartRequired, true);

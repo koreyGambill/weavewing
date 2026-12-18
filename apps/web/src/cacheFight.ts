@@ -17,7 +17,8 @@ function duration(ms: number): string {
 /** Picks which rounds merit an overlay and describes the first request's result. */
 export function cacheFightPresentation(outcome: OrchestrationV2CacheOutcome) {
   const userWon = outcome.cachedShare >= 0.5;
-  const justInTime = userWon && (outcome.idleMs ?? 0) >= LONG_IDLE_MS;
+  const justInTime =
+    userWon && !outcome.providerThreadChanged && (outcome.idleMs ?? 0) >= LONG_IDLE_MS;
   if (userWon && !justInTime && !outcome.firstTurn) return null;
 
   const provider =

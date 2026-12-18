@@ -4234,6 +4234,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           cachedInputTokens: 15_000,
           outputTokens: 2_000,
           updatedAt: "2026-08-29T12:00:01.000Z",
+          promptCacheExpiresAt: DateTime.formatIso(DateTime.add(now, { minutes: 5 })),
         } as const;
 
         yield* projectionStore.apply({
@@ -4514,6 +4515,81 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         assert.deepEqual(
           unmeasured.providerTurns.find((turn) => turn.id === unmeasuredTurn.id)?.tokenUsage,
           replacementUsage,
+        );
+
+        const nextStart = DateTime.add(now, { minutes: 51 });
+        const nextAttempt = RunAttemptId.make("attempt:provider-usage-reload:second");
+        const nextTurn = ProviderTurnId.make("provider-turn:provider-usage-reload:second");
+        const nextNode = NodeId.make("node:provider-usage-reload:second");
+        const nextEvent = {
+          threadId,
+          runId: queuedId,
+          nodeId: nextNode,
+          driver,
+          occurredAt: nextStart,
+        };
+        yield* projectionStore.apply({
+          ...nextEvent,
+          id: EventId.make("event:provider-usage-reload:second-run"),
+          type: "run.updated",
+          payload: {
+            ...unmeasured.runs.find((run) => run.id === queuedId)!,
+            rootNodeId: nextNode,
+            activeAttemptId: nextAttempt,
+            startedAt: nextStart,
+            status: "running",
+          },
+        });
+        yield* projectionStore.apply({
+          ...nextEvent,
+          id: EventId.make("event:provider-usage-reload:second-attempt"),
+          type: "run-attempt.created",
+          payload: {
+            ...unmeasured.attempts.find((attempt) => attempt.id === attemptId)!,
+            id: nextAttempt,
+            runId: queuedId,
+            rootNodeId: nextNode,
+            providerTurnId: nextTurn,
+            startedAt: nextStart,
+          },
+        });
+        const nextUsage = {
+          ...replacementUsage,
+          firstInputTokens: 100,
+          firstCachedInputTokens: 20,
+        };
+        yield* projectionStore.apply({
+          ...nextEvent,
+          id: EventId.make("event:provider-usage-reload:second-provider-turn"),
+          type: "provider-turn.updated",
+          payload: {
+            ...providerTurn,
+            id: nextTurn,
+            nodeId: nextNode,
+            runAttemptId: nextAttempt,
+            ordinal: 3,
+            startedAt: nextStart,
+            tokenUsage: nextUsage,
+          },
+        });
+        const second = yield* projectionStore.getThreadProjection(threadId);
+        assert.deepEqual(
+          second.providerTurns.find((turn) => turn.id === nextTurn)?.tokenUsage,
+          nextUsage,
+        );
+        const nextOutcome = (yield* projectionStore.getThreadShell(threadId))?.cacheOutcome;
+        assert.deepEqual(nextOutcome, {
+          runId: queuedId,
+          provider: "codex",
+          cachedShare: 0.2,
+          firstTurn: false,
+          idleMs: 51 * 60_000,
+          missReason: "expired",
+          msBeforeExpiry: -46 * 60_000,
+        });
+        assert.deepEqual(
+          ProjectionStore.threadShellFromProjection(second).cacheOutcome,
+          nextOutcome,
         );
       }),
   );
@@ -9944,6 +10020,10 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           assert.include(errorLookup, "(thread_id=? AND run_id=? AND node_id=?)");
         }
         if (marker.includes("blocking")) {
+          assert.include(
+            plan.find((detail) => detail.startsWith("SEARCH cache_fallback ")) ?? "",
+            "runs_last_executed_idx (thread_id=?)",
+          );
           assert.include(
             plan.find((detail) => detail.startsWith("SEARCH prior ")) ?? "",
             "provider_turns_completed_idx (thread_id=? AND completed_at<?)",

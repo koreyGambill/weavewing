@@ -1,45 +1,54 @@
 import type {
   OrchestrationV2CacheOutcome,
-  OrchestrationV2ProviderTurn,
   OrchestrationV2ThreadProjection,
   RunId,
 } from "@weave/contracts";
 import * as DateTime from "effect/DateTime";
 
-type Turn = Pick<OrchestrationV2ProviderTurn, "tokenUsage" | "startedAt" | "completedAt" | "model">;
-
 /** Scores the first request using the prior turn's timing and cache metadata. */
 export function deriveCacheOutcome(input: {
   readonly runId: RunId;
   readonly provider: string;
-  readonly turn: Turn;
-  readonly model: string;
-  readonly previous: Turn | undefined;
-  readonly previousModel: string | null;
+  readonly startedAt: number;
+  readonly firstInputTokens: number | null;
+  readonly firstCachedInputTokens: number | null;
+  readonly reportedModel: string | null;
+  readonly selectedModel: string | null;
+  readonly previous: {
+    readonly completedAt: number;
+    readonly sameProviderThread: boolean;
+    readonly reportedModel: string | null;
+    readonly selectedModel: string | null;
+    readonly expiresAt: string | null;
+    readonly ttlMs: number | null;
+    readonly usageUpdatedAt: string | null;
+  } | null;
   readonly compacted: boolean;
 }): OrchestrationV2CacheOutcome | undefined {
-  const { provider, turn, previous } = input;
+  const { provider, previous, firstInputTokens, firstCachedInputTokens } = input;
   if (provider !== "claudeAgent" && provider !== "codex" && provider !== "antigravity") {
     return undefined;
   }
-  const total = turn.tokenUsage?.firstInputTokens;
-  const cached = turn.tokenUsage?.firstCachedInputTokens;
-  if (total === undefined || cached === undefined || turn.startedAt === null) return undefined;
-  const cachedShare = Math.min(1, cached / total);
-
-  const started = DateTime.toEpochMillis(turn.startedAt);
-  const priorUsage = previous?.tokenUsage;
-  const explicitExpiry = Date.parse(priorUsage?.promptCacheExpiresAt ?? "");
+  if (firstInputTokens === null || firstInputTokens <= 0 || firstCachedInputTokens === null) {
+    return undefined;
+  }
+  const cachedShare = Math.min(1, firstCachedInputTokens / firstInputTokens);
+  const providerThreadChanged = previous?.sameProviderThread === false;
+  const previousCache = previous?.sameProviderThread === true ? previous : null;
+  const explicitExpiry = Date.parse(previousCache?.expiresAt ?? "");
   const expiry = Number.isFinite(explicitExpiry)
     ? explicitExpiry
-    : priorUsage?.promptCacheTtlMs === undefined
+    : previousCache?.ttlMs == null
       ? NaN
-      : Date.parse(priorUsage.updatedAt) + priorUsage.promptCacheTtlMs;
-  const msBeforeExpiry = Number.isFinite(expiry) ? expiry - started : undefined;
+      : Date.parse(previousCache.usageUpdatedAt ?? "") + previousCache.ttlMs;
+  const msBeforeExpiry = Number.isFinite(expiry) ? expiry - input.startedAt : undefined;
   const switched =
-    previous?.model !== undefined && turn.model !== undefined
-      ? turn.model !== previous.model
-      : input.previousModel !== null && input.model !== input.previousModel;
+    providerThreadChanged ||
+    (previous?.reportedModel != null && input.reportedModel !== null
+      ? input.reportedModel !== previous.reportedModel
+      : previous?.selectedModel != null &&
+        input.selectedModel !== null &&
+        input.selectedModel !== previous.selectedModel);
   const missReason =
     cachedShare >= 0.5
       ? undefined
@@ -55,11 +64,9 @@ export function deriveCacheOutcome(input: {
     runId: input.runId,
     provider,
     cachedShare,
-    firstTurn: previous === undefined,
-    idleMs:
-      previous?.completedAt == null
-        ? null
-        : Math.max(0, started - DateTime.toEpochMillis(previous.completedAt)),
+    firstTurn: previous === null,
+    idleMs: previous === null ? null : Math.max(0, input.startedAt - previous.completedAt),
+    ...(providerThreadChanged ? { providerThreadChanged: true } : {}),
     ...(missReason === undefined ? {} : { missReason }),
     ...(msBeforeExpiry === undefined ? {} : { msBeforeExpiry }),
   };
@@ -106,12 +113,25 @@ export function cacheOutcomeFromProjection(
   return deriveCacheOutcome({
     runId: run.id,
     provider: provider.driver,
-    turn: current.turn,
-    model: run.modelSelection.model,
-    previous: previous?.turn,
-    previousModel:
-      projection.runs.find((candidate) => candidate.id === previous?.attempt.runId)?.modelSelection
-        .model ?? null,
+    startedAt: current.started,
+    firstInputTokens: current.turn.tokenUsage?.firstInputTokens ?? null,
+    firstCachedInputTokens: current.turn.tokenUsage?.firstCachedInputTokens ?? null,
+    reportedModel: current.turn.model ?? null,
+    selectedModel: run.modelSelection.model,
+    previous:
+      previous === undefined
+        ? null
+        : {
+            completedAt: previous.completed,
+            sameProviderThread: previous.turn.providerThreadId === current.turn.providerThreadId,
+            reportedModel: previous.turn.model ?? null,
+            selectedModel:
+              projection.runs.find((candidate) => candidate.id === previous.attempt.runId)
+                ?.modelSelection.model ?? null,
+            expiresAt: previous.turn.tokenUsage?.promptCacheExpiresAt ?? null,
+            ttlMs: previous.turn.tokenUsage?.promptCacheTtlMs ?? null,
+            usageUpdatedAt: previous.turn.tokenUsage?.updatedAt ?? null,
+          },
     compacted:
       previous !== undefined &&
       projection.turnItems.some((item) => {

@@ -250,47 +250,51 @@ describe("watchAntigravityPromptOutcome", () => {
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 
-  it.effect("reads the first planner response added by this prompt", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const profile = yield* fs.makeTempDirectoryScoped();
-      const appData = path.join(profile, "antigravity-acp");
-      const conversations = path.join(appData, "conversations");
-      yield* fs.makeDirectory(conversations, { recursive: true });
-      const sessionId = "session";
-      const databasePath = path.join(conversations, `${sessionId}.db`);
-      const append = (...cached: Array<number | null>) => {
-        using database = new NodeSqlite.DatabaseSync(databasePath);
-        database.exec(
-          "CREATE TABLE IF NOT EXISTS steps (idx INTEGER PRIMARY KEY, step_type INTEGER, step_payload BLOB, metadata BLOB)",
-        );
-        const insert = database.prepare("INSERT INTO steps (step_type, metadata) VALUES (?, ?)");
-        for (const amount of cached) {
-          // Field 9 holds usage: fields 2, 3, 4 and 5 are uncached, output, cache writes and reads.
-          insert.run(
-            PLANNER_RESPONSE,
-            amount === null
-              ? null
-              : Uint8Array.of(0x4a, 8, 0x10, 60, 0x18, 5, 0x20, 10, 0x28, amount),
+  it.effect(
+    "preserves first request counts and reports the last planner response added by this prompt",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const profile = yield* fs.makeTempDirectoryScoped();
+        const appData = path.join(profile, "antigravity-acp");
+        const conversations = path.join(appData, "conversations");
+        yield* fs.makeDirectory(conversations, { recursive: true });
+        const sessionId = "session";
+        const databasePath = path.join(conversations, `${sessionId}.db`);
+        const append = (...cached: Array<number | null>) => {
+          using database = new NodeSqlite.DatabaseSync(databasePath);
+          database.exec(
+            "CREATE TABLE IF NOT EXISTS steps (idx INTEGER PRIMARY KEY, step_type INTEGER, step_payload BLOB, metadata BLOB)",
           );
-        }
-      };
-      append(30);
-      const check = yield* watchAntigravityPromptOutcome([appData], sessionId);
-      append(0, 120);
-      assert.deepEqual((yield* check({ stopReason: "end_turn" })).firstRequestUsage, {
-        usedTokens: 75,
-        inputTokens: 70,
-        cachedInputTokens: 0,
-        outputTokens: 5,
-        reasoningOutputTokens: 0,
-        updatedAt: "1970-01-01T00:00:00.000Z",
-      });
+          const insert = database.prepare("INSERT INTO steps (step_type, metadata) VALUES (?, ?)");
+          for (const amount of cached) {
+            // Field 9 holds usage: fields 2, 3, 4 and 5 are uncached, output, cache writes and reads.
+            insert.run(
+              PLANNER_RESPONSE,
+              amount === null
+                ? null
+                : Uint8Array.of(0x4a, 8, 0x10, 60, 0x18, 5, 0x20, 10, 0x28, amount),
+            );
+          }
+        };
+        append(30);
+        const check = yield* watchAntigravityPromptOutcome([appData], sessionId);
+        append(0, 120);
+        assert.deepEqual((yield* check({ stopReason: "end_turn" })).tokenUsage, {
+          usedTokens: 195,
+          inputTokens: 190,
+          cachedInputTokens: 120,
+          firstInputTokens: 70,
+          firstCachedInputTokens: 0,
+          outputTokens: 5,
+          reasoningOutputTokens: 0,
+          updatedAt: "1970-01-01T00:00:00.000Z",
+        });
 
-      const next = yield* watchAntigravityPromptOutcome([appData], sessionId);
-      append(null, 120);
-      assert.isUndefined((yield* next({ stopReason: "end_turn" })).firstRequestUsage);
-    }).pipe(Effect.provide(NodeServices.layer)),
+        const next = yield* watchAntigravityPromptOutcome([appData], sessionId);
+        append(null, 120);
+        assert.isUndefined((yield* next({ stopReason: "end_turn" })).tokenUsage);
+      }).pipe(Effect.provide(NodeServices.layer)),
   );
 });

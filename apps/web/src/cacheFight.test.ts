@@ -33,6 +33,13 @@ describe("cacheFightPresentation", () => {
   });
 
   it("skips routine cache hits and shows warm returns from 50 minutes onward", () => {
+    expect(
+      cacheFightPresentation({
+        ...laterTurn,
+        idleMs: 51 * minute,
+        providerThreadChanged: true,
+      }),
+    ).toBeNull();
     expect(cacheFightPresentation({ ...laterTurn, idleMs: 50 * minute - 1 })).toBeNull();
     expect(
       cacheFightPresentation({
