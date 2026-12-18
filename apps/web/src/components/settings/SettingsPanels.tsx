@@ -509,6 +509,9 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...(settings.threadGlyphAlertsEnabled !== DEFAULT_UNIFIED_SETTINGS.threadGlyphAlertsEnabled
       ? ["Thread glyph alerts"]
       : []),
+    ...(settings.cacheFightEnabled !== DEFAULT_UNIFIED_SETTINGS.cacheFightEnabled
+      ? ["Cache fights"]
+      : []),
     ...(settings.sidebarProjectGroupingMode !== DEFAULT_UNIFIED_SETTINGS.sidebarProjectGroupingMode
       ? ["Project Grouping"]
       : []),
@@ -700,6 +703,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       notificationMode: DEFAULT_UNIFIED_SETTINGS.notificationMode,
       inAppNotificationsEnabled: DEFAULT_UNIFIED_SETTINGS.inAppNotificationsEnabled,
       threadGlyphAlertsEnabled: DEFAULT_UNIFIED_SETTINGS.threadGlyphAlertsEnabled,
+      cacheFightEnabled: DEFAULT_UNIFIED_SETTINGS.cacheFightEnabled,
       wordWrap: DEFAULT_UNIFIED_SETTINGS.wordWrap,
       diffFilesCollapsed: DEFAULT_UNIFIED_SETTINGS.diffFilesCollapsed,
       diffIgnoreWhitespace: DEFAULT_UNIFIED_SETTINGS.diffIgnoreWhitespace,
@@ -913,6 +917,17 @@ export function GeneralSettingsPanel() {
               checked={settings.threadGlyphAlertsEnabled}
               onCheckedChange={(checked) => updateSettings({ threadGlyphAlertsEnabled: checked })}
               aria-label="Thread glyph alerts"
+            />
+          }
+        />
+        <SettingsRow
+          {...searchableSetting("cache-fights")}
+          description="Play a glyph fight to show how much of the first request came from the prompt cache."
+          control={
+            <Switch
+              checked={settings.cacheFightEnabled}
+              onCheckedChange={(checked) => updateSettings({ cacheFightEnabled: checked })}
+              aria-label="Cache fights"
             />
           }
         />

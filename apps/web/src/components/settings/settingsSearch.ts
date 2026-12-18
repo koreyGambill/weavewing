@@ -746,6 +746,12 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: ["notification symbol flash popup full window attention glyph"],
   },
   {
+    id: "cache-fights",
+    title: "Cache fights",
+    to: "/settings/general",
+    searchTerms: ["notification glyph popup prompt cache cached tokens"],
+  },
+  {
     id: "vim-start-folder",
     title: msg("Vim starting folder"),
     to: "/settings/general",

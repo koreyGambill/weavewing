@@ -4,11 +4,13 @@ import type { AnyRouter } from "@tanstack/react-router";
 import {
   EnvironmentId,
   NotificationId,
+  RunId,
   ScheduledTaskId,
   type Notification as InboxNotification,
   type Channel,
   type ChannelPost,
   type ChannelPostsPage,
+  type OrchestrationV2CacheOutcome,
 } from "@weave/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
@@ -23,6 +25,8 @@ const state = vi.hoisted(() => ({
   inApp: false,
   glyphAlerts: false,
   glyph: vi.fn(),
+  cacheFightEnabled: false,
+  fight: vi.fn(),
   toast: vi.fn(),
   closeToast: vi.fn(),
   shells: null as unknown as { set: (id: string, value: unknown) => void },
@@ -88,6 +92,7 @@ vi.mock(import("../hooks/useSettings"), async (original) => ({
     notificationMode: state.mode,
     inAppNotificationsEnabled: state.inApp,
     threadGlyphAlertsEnabled: state.glyphAlerts,
+    cacheFightEnabled: state.cacheFightEnabled,
   })) as never,
 }));
 vi.mock(import("../threadNotifications"), async (original) => ({
@@ -100,6 +105,10 @@ vi.mock(import("../threadNotifications"), async (original) => ({
 vi.mock(import("../threadAttention"), async (importOriginal) => ({
   isThreadVisible: (await importOriginal()).isThreadVisible,
   showThreadAttention: state.glyph,
+}));
+vi.mock(import("../cacheFight"), async (original) => ({
+  ...(await original()),
+  showCacheFight: state.fight,
 }));
 
 const channelNotifications = await vi.hoisted(async () => {
@@ -182,7 +191,7 @@ let visibility = "visible";
 
 const SHELL_NOW = DateTime.makeUnsafe("2026-09-13T07:00:00.000Z");
 
-function toV2ThreadShell(input: typeof thread) {
+function toV2ThreadShell(input: typeof thread & { cacheOutcome?: OrchestrationV2CacheOutcome }) {
   const latestTurn = input.latestTurn;
   return {
     id: input.id,
@@ -204,6 +213,7 @@ function toV2ThreadShell(input: typeof thread) {
     createdBy: "user",
     creationSource: "web",
     latestRunId: latestTurn.turnId,
+    cacheOutcome: input.cacheOutcome,
     activeRunId: null,
     status:
       latestTurn.state === "completed"
@@ -237,7 +247,10 @@ function toV2ThreadShell(input: typeof thread) {
   };
 }
 
-function shell(overrides: Partial<typeof thread> = {}, ...others: Partial<typeof thread>[]) {
+function shell(
+  overrides: Partial<Parameters<typeof toV2ThreadShell>[0]> = {},
+  ...others: Array<Partial<Parameters<typeof toV2ThreadShell>[0]>>
+) {
   return {
     status: "live",
     snapshot: Option.some({
@@ -258,6 +271,7 @@ function setup() {
   state.mode = "notifications";
   state.inApp = false;
   state.glyphAlerts = false;
+  state.cacheFightEnabled = false;
   state.settingsListeners.clear();
   registry.set(environmentIdsAtom, ["one", "two"]);
   state.shells.set("one", shell());
@@ -718,4 +732,38 @@ it("presents one toast and one desktop notification for an outside alert", async
     notificationId: notification.id,
     postId: null,
   });
+});
+
+it("shows one fight for live cache usage and stays quiet across load and reconnect", async () => {
+  await using app = setup();
+  state.mode = "off";
+  state.cacheFightEnabled = true;
+  const outcome = (id: string, cachedShare = 0.1): OrchestrationV2CacheOutcome => ({
+    runId: RunId.make(id),
+    provider: "claudeAgent",
+    firstTurn: false,
+    cachedShare,
+    idleMs: null,
+  });
+  state.shells.set("one", { ...shell({ cacheOutcome: outcome("old") }), generation: 1 });
+  app.start();
+  expect(state.fight).not.toHaveBeenCalled();
+
+  app.openThread("two", "different-thread");
+  state.shells.set("one", { ...shell({ cacheOutcome: outcome("live") }), generation: 1 });
+  expect(state.fight).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ userWon: false }));
+  state.shells.set("one", { ...shell({ cacheOutcome: outcome("live") }), generation: 1 });
+  expect(state.fight).toHaveBeenCalledTimes(1);
+
+  const reconnected = { ...shell({ cacheOutcome: outcome("while-away") }), generation: 2 };
+  state.shells.set("one", { ...reconnected, status: "synchronizing" });
+  state.shells.set("one", reconnected);
+  expect(state.fight).toHaveBeenCalledTimes(1);
+  state.shells.set("one", { ...shell({ cacheOutcome: outcome("new-snapshot") }), generation: 3 });
+  expect(state.fight).toHaveBeenCalledTimes(1);
+  state.shells.set("one", {
+    ...shell({ cacheOutcome: outcome("after-reconnect") }),
+    generation: 3,
+  });
+  expect(state.fight).toHaveBeenCalledTimes(2);
 });

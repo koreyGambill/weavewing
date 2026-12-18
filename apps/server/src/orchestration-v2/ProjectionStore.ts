@@ -9,6 +9,7 @@ import {
 } from "@weave/contracts";
 import { applyThreadPullRequestLinkUpdate } from "../sourceControl/threadPullRequests.ts";
 import { projectTurnItemForWire } from "./WireProjection.ts";
+import { cacheOutcomeFromProjection, deriveCacheOutcome } from "./cacheOutcome.ts";
 import * as Stream from "effect/Stream";
 import * as NodeSqliteClient from "@weave/shared/nodeSqliteClient";
 import { makeThreadFind } from "./ThreadFind.ts";
@@ -34,6 +35,7 @@ import type {
 import { USER_TURN_AGE_LIMIT, waitingDisplayRows } from "@weave/contracts";
 import {
   latestRootProviderFailure,
+  latestExecutedRun,
   latestUnheldRun,
   threadErrorSummary,
   usageLimitRunPresentedAsLatest,
@@ -1336,6 +1338,21 @@ type ShellThreadRow = {
   readonly latest_run_requested_at: string | null;
   readonly latest_run_started_at: string | null;
   readonly latest_run_completed_at: string | null;
+  readonly cache_run_id: string | null;
+  readonly cache_provider: string | null;
+  readonly cache_started_at: string | null;
+  readonly cache_first_input: number | null;
+  readonly cache_first_cached: number | null;
+  readonly cache_reported_model: string | null;
+  readonly cache_model: string | null;
+  readonly prior_cache_completed_at: string | null;
+  readonly cache_same_provider_thread: number | null;
+  readonly prior_cache_reported_model: string | null;
+  readonly prior_cache_expires_at: string | null;
+  readonly prior_cache_ttl_ms: number | null;
+  readonly prior_cache_usage_updated_at: string | null;
+  readonly prior_cache_model: string | null;
+  readonly cache_compacted: number;
   readonly latest_run_reply_text: string | null;
   readonly latest_run_stop_requested: number;
   readonly latest_run_background_wake: number;
@@ -2009,6 +2026,12 @@ export function threadShellFromProjection(
     runs
       .filter(isInterruptibleRunForShell)
       .toSorted((left, right) => right.ordinal - left.ordinal)[0] ?? null;
+  const cacheRun =
+    activeRun ??
+    (latestRun?.startedAt != null
+      ? latestRun
+      : latestExecutedRun(runs.filter((run) => run.startedAt !== null)));
+  const cacheOutcome = cacheOutcomeFromProjection(projection, cacheRun);
   const activityRun =
     runs.filter(isActivityRunForShell).toSorted((left, right) => right.ordinal - left.ordinal)[0] ??
     null;
@@ -2127,6 +2150,7 @@ export function threadShellFromProjection(
     latestRunRequestedAt: latestRun?.requestedAt ?? null,
     latestRunStartedAt: latestRun?.startedAt ?? null,
     latestRunCompletedAt: latestRun?.completedAt ?? null,
+    ...(cacheOutcome === undefined ? {} : { cacheOutcome }),
     latestRunReactionOnly:
       latestRun?.status === "completed" &&
       isReactionOnlyAssistantText(
@@ -2309,6 +2333,7 @@ type ShellThreadState = {
   readonly latestRunRequestedAt: DateTime.Utc | null;
   readonly latestRunStartedAt: DateTime.Utc | null;
   readonly latestRunCompletedAt: DateTime.Utc | null;
+  readonly cacheOutcome: OrchestrationV2ThreadShell["cacheOutcome"];
   readonly latestRunReactionOnly: boolean;
   readonly latestRunStopRequested: boolean;
   readonly latestRunBackgroundWake: boolean;
@@ -2513,6 +2538,7 @@ function shellFromState(input: {
     latestRunRequestedAt: input.state.latestRunRequestedAt,
     latestRunStartedAt: input.state.latestRunStartedAt,
     latestRunCompletedAt: input.state.latestRunCompletedAt,
+    ...(input.state.cacheOutcome === undefined ? {} : { cacheOutcome: input.state.cacheOutcome }),
     latestRunReactionOnly: input.state.latestRunReactionOnly,
     latestRunStopRequested: input.state.latestRunStopRequested,
     latestRunBackgroundWake: input.state.latestRunBackgroundWake,
@@ -9052,6 +9078,26 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
               presented.requested_at AS latest_run_requested_at,
               json_extract(presented.payload_json, '$.startedAt') AS latest_run_started_at,
               presented.completed_at AS latest_run_completed_at,
+              cache_attempt.run_id AS cache_run_id,
+              cache_provider.driver AS cache_provider,
+              cache_turn.started_at AS cache_started_at,
+              json_extract(cache_turn.payload_json, '$.tokenUsage.firstInputTokens') AS cache_first_input,
+              json_extract(cache_turn.payload_json, '$.tokenUsage.firstCachedInputTokens') AS cache_first_cached,
+              json_extract(cache_turn.payload_json, '$.model') AS cache_reported_model,
+              json_extract(cache_run.payload_json, '$.modelSelection.model') AS cache_model,
+              prior_cache_turn.completed_at AS prior_cache_completed_at,
+              cache_turn.provider_thread_id = prior_cache_turn.provider_thread_id AS cache_same_provider_thread,
+              json_extract(prior_cache_turn.payload_json, '$.model') AS prior_cache_reported_model,
+              json_extract(prior_cache_run.payload_json, '$.modelSelection.model') AS prior_cache_model,
+              json_extract(prior_cache_turn.payload_json, '$.tokenUsage.promptCacheExpiresAt') AS prior_cache_expires_at,
+              json_extract(prior_cache_turn.payload_json, '$.tokenUsage.promptCacheTtlMs') AS prior_cache_ttl_ms,
+              json_extract(prior_cache_turn.payload_json, '$.tokenUsage.updatedAt') AS prior_cache_usage_updated_at,
+              CASE WHEN prior_cache_turn.provider_turn_id IS NOT NULL THEN EXISTS (
+                SELECT 1 FROM orchestration_v2_projection_turn_items compaction
+                WHERE compaction.thread_id = t.thread_id
+                  AND compaction.type = 'compaction' AND compaction.status = 'completed'
+                  AND compaction.updated_at BETWEEN prior_cache_turn.started_at AND cache_turn.started_at
+              ) ELSE 0 END AS cache_compacted,
               CASE WHEN presented.status = 'completed' THEN (
                 -- Bound bytes before JSON encoding, which preserves embedded NULs for parsing.
                 SELECT CASE WHEN length(CAST(json_extract(reply.payload_json, '$.text') AS BLOB)) <= 1024
@@ -9282,6 +9328,59 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
             )
             LEFT JOIN orchestration_v2_projection_runs presented
               ON presented.run_id = ${presentedShellRunId(sql.literal("t.thread_id"))}
+            LEFT JOIN orchestration_v2_projection_provider_turns cache_turn
+              ON cache_turn.provider_turn_id = (
+                SELECT first_turn.provider_turn_id
+                FROM orchestration_v2_projection_run_attempts attempt
+                CROSS JOIN orchestration_v2_projection_provider_turns first_turn
+                  ON first_turn.run_attempt_id = attempt.attempt_id
+                WHERE attempt.run_id = coalesce(
+                  active.run_id,
+                  CASE WHEN json_extract(presented.payload_json, '$.startedAt') IS NOT NULL
+                    THEN presented.run_id END,
+                  (
+                    -- Queued input can be presented before the current request reports usage.
+                    SELECT cache_fallback.run_id
+                    FROM orchestration_v2_projection_runs cache_fallback
+                    WHERE cache_fallback.thread_id = t.thread_id
+                      AND cache_fallback.status <> 'queued'
+                      AND NOT (cache_fallback.status = 'cancelled' AND json_extract(cache_fallback.payload_json, '$.startedAt') IS NULL)
+                      AND json_extract(cache_fallback.payload_json, '$.startedAt') IS NOT NULL
+                      AND NOT ${isSilentShellRun("cache_fallback")}
+                    ORDER BY cache_fallback.completed_at IS NULL DESC, cache_fallback.completed_at DESC,
+                      cache_fallback.ordinal DESC, cache_fallback.run_id DESC
+                    LIMIT 1
+                  )
+                )
+                  AND first_turn.started_at IS NOT NULL
+                ORDER BY attempt.attempt_ordinal, first_turn.ordinal
+                LIMIT 1
+              )
+            LEFT JOIN orchestration_v2_projection_run_attempts cache_attempt
+              ON cache_attempt.attempt_id = cache_turn.run_attempt_id
+            LEFT JOIN orchestration_v2_projection_runs cache_run
+              ON cache_run.run_id = cache_attempt.run_id
+            LEFT JOIN orchestration_v2_projection_provider_threads cache_provider
+              ON cache_provider.provider_thread_id = cache_turn.provider_thread_id
+            LEFT JOIN orchestration_v2_projection_provider_turns prior_cache_turn
+              ON prior_cache_turn.provider_turn_id = (
+                SELECT prior.provider_turn_id
+                FROM orchestration_v2_projection_provider_turns prior
+                CROSS JOIN orchestration_v2_projection_run_attempts prior_attempt
+                  ON prior_attempt.attempt_id = prior.run_attempt_id
+                WHERE cache_provider.driver IN ('claudeAgent', 'codex', 'antigravity')
+                  AND json_extract(cache_turn.payload_json, '$.tokenUsage.firstCachedInputTokens') IS NOT NULL
+                  AND prior.thread_id = t.thread_id
+                  AND prior_attempt.run_id <> cache_attempt.run_id
+                  AND prior.started_at IS NOT NULL
+                  AND prior.completed_at <= cache_turn.started_at
+                ORDER BY prior.completed_at DESC, prior.started_at DESC, prior.provider_turn_id DESC
+                LIMIT 1
+              )
+            LEFT JOIN orchestration_v2_projection_run_attempts prior_cache_attempt
+              ON prior_cache_attempt.attempt_id = prior_cache_turn.run_attempt_id
+            LEFT JOIN orchestration_v2_projection_runs prior_cache_run
+              ON prior_cache_run.run_id = prior_cache_attempt.run_id
             LEFT JOIN orchestration_v2_projection_runs blocked ON blocked.run_id = (
               SELECT candidate.run_id
               FROM orchestration_v2_projection_runs candidate
@@ -9913,6 +10012,33 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
           latestRunRequestedAt,
           latestRunStartedAt,
           latestRunCompletedAt,
+          cacheOutcome:
+            row.cache_run_id === null ||
+            row.cache_started_at === null ||
+            row.cache_provider === null
+              ? undefined
+              : deriveCacheOutcome({
+                  runId: RunId.make(row.cache_run_id),
+                  provider: row.cache_provider,
+                  startedAt: Date.parse(row.cache_started_at),
+                  firstInputTokens: row.cache_first_input,
+                  firstCachedInputTokens: row.cache_first_cached,
+                  reportedModel: row.cache_reported_model,
+                  selectedModel: row.cache_model,
+                  previous:
+                    row.prior_cache_completed_at === null
+                      ? null
+                      : {
+                          completedAt: Date.parse(row.prior_cache_completed_at),
+                          sameProviderThread: row.cache_same_provider_thread === 1,
+                          reportedModel: row.prior_cache_reported_model,
+                          selectedModel: row.prior_cache_model,
+                          expiresAt: row.prior_cache_expires_at,
+                          ttlMs: row.prior_cache_ttl_ms,
+                          usageUpdatedAt: row.prior_cache_usage_updated_at,
+                        },
+                  compacted: row.cache_compacted === 1,
+                }),
           latestRunReactionOnly:
             latestRunStatus === "completed" &&
             latestRunId === row.latest_run_id &&

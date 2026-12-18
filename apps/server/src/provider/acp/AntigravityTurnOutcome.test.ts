@@ -69,7 +69,7 @@ describe("watchAntigravityPromptOutcome", () => {
             sessionId,
           );
           appendSteps(steps);
-          return yield* check(result);
+          return (yield* check(result)).failure;
         });
       const input = Buffer.from("Run the fixture.");
       const reply = Buffer.from("FIXTURE_OK");
@@ -198,8 +198,8 @@ describe("watchAntigravityPromptOutcome", () => {
         own,
       );
       append(peer, ERROR_MESSAGE, QUOTA_ERROR);
-      assert.isUndefined(yield* linked({ stopReason: "end_turn" }));
-      assert.equal((yield* linked({ stopReason: "refusal" }))?.class, "usage_limit");
+      assert.isUndefined((yield* linked({ stopReason: "end_turn" })).failure);
+      assert.equal((yield* linked({ stopReason: "refusal" })).failure?.class, "usage_limit");
 
       // An unreadable log gives no evidence, but the agent's typed refusal still fails the turn.
       yield* fs.remove(path.join(conversations, `${own}.db`));
@@ -208,8 +208,8 @@ describe("watchAntigravityPromptOutcome", () => {
         [path.join(profileDirectory, "antigravity-acp")],
         own,
       );
-      assert.isUndefined(yield* corrupt({ stopReason: "end_turn" }));
-      assert.deepEqual(yield* corrupt({ stopReason: "refusal" }), {
+      assert.isUndefined((yield* corrupt({ stopReason: "end_turn" })).failure);
+      assert.deepEqual((yield* corrupt({ stopReason: "refusal" })).failure, {
         class: "usage_limit",
         message: "You have reached your Antigravity quota for this period.",
         code: "QUOTA_EXHAUSTED",
@@ -246,7 +246,55 @@ describe("watchAntigravityPromptOutcome", () => {
       append(USER_INPUT, Buffer.from("earlier turn"));
       const check = yield* watchAntigravityPromptOutcome([current, legacy], sessionId);
       append(ERROR_MESSAGE, QUOTA_ERROR);
-      assert.equal((yield* check({ stopReason: "end_turn" }))?.class, "usage_limit");
+      assert.equal((yield* check({ stopReason: "end_turn" })).failure?.class, "usage_limit");
     }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
+    "preserves first request counts and reports the last planner response added by this prompt",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const profile = yield* fs.makeTempDirectoryScoped();
+        const appData = path.join(profile, "antigravity-acp");
+        const conversations = path.join(appData, "conversations");
+        yield* fs.makeDirectory(conversations, { recursive: true });
+        const sessionId = "session";
+        const databasePath = path.join(conversations, `${sessionId}.db`);
+        const append = (...cached: Array<number | null>) => {
+          using database = new NodeSqlite.DatabaseSync(databasePath);
+          database.exec(
+            "CREATE TABLE IF NOT EXISTS steps (idx INTEGER PRIMARY KEY, step_type INTEGER, step_payload BLOB, metadata BLOB)",
+          );
+          const insert = database.prepare("INSERT INTO steps (step_type, metadata) VALUES (?, ?)");
+          for (const amount of cached) {
+            // Field 9 holds usage: fields 2, 3, 4 and 5 are uncached, output, cache writes and reads.
+            insert.run(
+              PLANNER_RESPONSE,
+              amount === null
+                ? null
+                : Uint8Array.of(0x4a, 8, 0x10, 60, 0x18, 5, 0x20, 10, 0x28, amount),
+            );
+          }
+        };
+        append(30);
+        const check = yield* watchAntigravityPromptOutcome([appData], sessionId);
+        append(0, 120);
+        assert.deepEqual((yield* check({ stopReason: "end_turn" })).tokenUsage, {
+          usedTokens: 195,
+          inputTokens: 190,
+          cachedInputTokens: 120,
+          firstInputTokens: 70,
+          firstCachedInputTokens: 0,
+          outputTokens: 5,
+          reasoningOutputTokens: 0,
+          updatedAt: "1970-01-01T00:00:00.000Z",
+        });
+
+        const next = yield* watchAntigravityPromptOutcome([appData], sessionId);
+        append(null, 120);
+        assert.isUndefined((yield* next({ stopReason: "end_turn" })).tokenUsage);
+      }).pipe(Effect.provide(NodeServices.layer)),
   );
 });
