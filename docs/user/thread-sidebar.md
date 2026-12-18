@@ -336,12 +336,15 @@ short names and wrap onto a second row.
 The **Workmap** tab groups threads by initiative and goal. Choose **Open in Workmap**
 from a thread to locate it on the canvas.
 
-Open **Work → Initiative** to browse initiatives across your connected machines, even
-when the current thread has none. Search by initiative or machine name, or choose
-**This thread** to see just the initiatives this thread leads, belongs to or watches.
-Select an initiative to see its objective, threads, goals and open questions. In a
-narrow panel, **All initiatives** takes you back to the list. Opening a goal or
-initiative link takes you straight to its details.
+Open **Work → Initiative** or **Goals** above the composer. **By initiative**
+shows goal counts and current activity before you expand a row. **Recent goals**
+lists goals across initiatives with the most recently updated first. Choose
+**This thread** to limit the list to initiatives this thread leads, belongs to
+or watches. **Working** shows current activity and **Finished** shows closed work.
+
+Expand a goal to read its summary, linked tickets and history. For a completed
+goal, the completion report shows the note recorded when the goal was marked
+done. You can copy it or open the source thread when available.
 
 The **Bitwing** tab shows the Bitwing tickets on the environment's computer: the tickets the
 thread links or mentions, the group tree, search across every ticket, and each ticket's
