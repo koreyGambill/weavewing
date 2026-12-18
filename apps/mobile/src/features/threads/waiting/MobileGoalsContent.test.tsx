@@ -1,6 +1,7 @@
 import {
   EnvironmentId,
   GroupId,
+  GoalDecisionId,
   ProjectId,
   ThreadId,
   type Group,
@@ -99,7 +100,8 @@ harness.threads = [
   },
 ];
 
-function render() {
+function render(decisions?: Group["decisions"]) {
+  const shown = decisions ? { ...goal, decisions } : goal;
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   const container = document.createElement("div");
   const root = createRoot(container);
@@ -109,9 +111,9 @@ function render() {
         goals={{
           kind: "lead",
           initiatives: [initiative],
-          goals: [goal],
+          goals: [shown],
           environmentId,
-          projection,
+          projection: { ...projection, groups: [initiative, shown] },
         }}
         onClose={() => {}}
       />,
@@ -128,6 +130,39 @@ function render() {
 }
 
 describe("MobileGoalsSheet", () => {
+  it("shows current decisions with their reasons in the expanded goal", () => {
+    const record = {
+      id: GoalDecisionId.make("10000000-0000-4000-8000-000000000001"),
+      kind: "product",
+      choice: "Allow administrators only",
+      rationale: "Protect private notes",
+      decidedBy: "user",
+      recordedBy: { kind: "thread", environmentId, threadId: ThreadId.make("writer") },
+      recordedAt: at,
+      version: 2,
+      withdrawn: false,
+    } as const;
+    const sheet = render([
+      record,
+      {
+        ...record,
+        id: GoalDecisionId.make("10000000-0000-4000-8000-000000000002"),
+        choice: "Allow everyone",
+        withdrawn: true,
+      },
+    ]);
+    try {
+      expect(sheet.count(record.choice)).toBe(0);
+      sheet.expandGoal();
+      expect(sheet.count(record.choice)).toBe(1);
+      expect(sheet.count(record.rationale)).toBe(1);
+      expect(sheet.count("Allow everyone")).toBe(0);
+      expect(sheet.count("Version 2")).toBe(1);
+    } finally {
+      sheet.unmount();
+    }
+  });
+
   it("lists a flag tagged with the initiative once, apart from its goals' flags", () => {
     harness.cardsOn = [environmentId];
     const sheet = render();

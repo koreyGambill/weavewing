@@ -14,6 +14,7 @@ type GoalCompletionResult = {
   actor: Entry["actor"];
   notes: Group["notes"];
   tickets: Group["trackerLinks"];
+  decisions: NonNullable<Group["decisions"]>;
 };
 
 export function findGoalCompletion(
@@ -40,6 +41,7 @@ export function findGoalCompletion(
         actor,
         occurredAt,
         notes: after.notes,
+        decisions: (after.decisions ?? []).filter((record) => !record.withdrawn),
         tickets: after.trackerLinks.filter((link) => link.target === "ticket"),
       };
     }

@@ -9,6 +9,7 @@ import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { TrackerLink } from "./TrackerLink";
+import { GoalDecisionRecord } from "./GoalDecisions";
 import { ThreadLink } from "./GoalAssignments";
 import { findGoalCompletion } from "./goalCompletion.logic";
 import { groupHistory } from "./state";
@@ -111,6 +112,7 @@ function RecordedCompletion({
   occurredAt,
   sequence,
   matchesLeadNote,
+  decisions,
   tickets,
   notes,
   threads,
@@ -187,6 +189,20 @@ function RecordedCompletion({
           </Tooltip>
         </p>
         <p>History event {sequence}</p>
+        {decisions.length > 0 && (
+          <details>
+            <summary className="cursor-pointer">
+              Decisions at completion ({decisions.length})
+            </summary>
+            <ul className="divide-y divide-border">
+              {decisions.map((record) => (
+                <li key={record.id} className="py-2">
+                  <GoalDecisionRecord record={record} threads={threads} />
+                </li>
+              ))}
+            </ul>
+          </details>
+        )}
         {tickets.length > 0 && (
           <>
             <p>Ticket references at completion</p>

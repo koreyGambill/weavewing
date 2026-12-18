@@ -544,19 +544,61 @@ function AssignmentRow(props: {
 }
 
 function LeadNote(props: { readonly goal: Group }) {
+  const decisions = props.goal.decisions?.filter((decision) => !decision.withdrawn) ?? [];
   return (
-    <DetailSection title="Lead note">
-      <Text className="text-sm text-foreground-secondary" selectable>
-        {props.goal.notes || "No lead note yet."}
-      </Text>
-      {props.goal.trackerLinks.length > 0 ? (
-        <View className="flex-row flex-wrap gap-x-3">
-          {props.goal.trackerLinks.map((link) => (
-            <TrackerLink key={link.id} link={link} />
+    <>
+      <DetailSection title="Lead note">
+        <Text className="text-sm text-foreground-secondary" selectable>
+          {props.goal.notes || "No lead note yet."}
+        </Text>
+        {props.goal.trackerLinks.length > 0 ? (
+          <View className="flex-row flex-wrap gap-x-3">
+            {props.goal.trackerLinks.map((link) => (
+              <TrackerLink key={link.id} link={link} />
+            ))}
+          </View>
+        ) : null}
+      </DetailSection>
+      {decisions.length > 0 && (
+        <DetailSection title="Decisions">
+          {decisions.map((decision) => (
+            <View key={decision.id} className="gap-1 py-1">
+              <Text className="text-xs text-foreground-muted">
+                {
+                  { product: "Product", design: "Design", engineering: "Engineering" }[
+                    decision.kind
+                  ]
+                }{" "}
+                · Version {decision.version}
+              </Text>
+              <Text selectable className="font-weave-medium text-sm text-foreground">
+                {decision.choice}
+              </Text>
+              <Text selectable className="text-sm text-foreground-secondary">
+                {decision.rationale}
+              </Text>
+              {decision.alternative && (
+                <Text selectable className="text-xs text-foreground-secondary">
+                  Rejected alternative · {decision.alternative}
+                </Text>
+              )}
+              {decision.reconsiderWhen && (
+                <Text selectable className="text-xs text-foreground-secondary">
+                  Revisit when · {decision.reconsiderWhen}
+                </Text>
+              )}
+              <Text className="text-xs text-foreground-muted">
+                {decision.decidedBy === "user" ? "User choice" : "Agent choice"} ·{" "}
+                {decision.recordedBy.kind === "user"
+                  ? "Recorded by a user"
+                  : "Recorded by an agent"}
+                {decision.source?.questionRef && ` · ${decision.source.questionRef}`}
+              </Text>
+            </View>
           ))}
-        </View>
-      ) : null}
-    </DetailSection>
+        </DetailSection>
+      )}
+    </>
   );
 }
 
