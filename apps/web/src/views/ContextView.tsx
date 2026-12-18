@@ -24,6 +24,7 @@ import { Empty, EmptyDescription } from "../components/ui/empty";
 import { cn } from "../lib/utils";
 import { useQuietThreadProjection } from "../state/entities";
 import { useToolSidebarStore } from "../toolSidebarStore";
+import { ContextSources } from "./ContextSources";
 import { VIEW_TAB_CLASS, VIEW_TAB_LIST_CLASS } from "./viewTabs";
 
 const PANEL_CLASS =
@@ -125,8 +126,9 @@ export function ContextView({
         />
       </ContextPanel>
       <ContextPanel value="details:brief" shown={shows("details:brief")}>
-        <div className="px-2.5 pt-1 pb-3">
-          <ThreadBriefEditor key={threadKey} threadRef={threadRef} />
+        <div key={threadKey} className="space-y-3 px-2.5 pt-1 pb-3">
+          <ThreadBriefEditor threadRef={threadRef} />
+          <ContextSources threadRef={threadRef} active={tab === "details:brief"} />
         </div>
       </ContextPanel>
       <ContextPanel value="details:instructions" shown={shows("details:instructions")}>
