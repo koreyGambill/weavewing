@@ -29,7 +29,10 @@ import {
   type MaterialYouPalettes,
 } from "../../../lib/materialYouPalette";
 import { materialYouPaletteToMobileThemeVariables } from "../../../lib/materialYouTheme";
-import { getMobileThemeRuntimeVariables } from "../../../lib/mobileThemeVariables";
+import {
+  getMobileThemeRuntimeVariables,
+  tintThreadThemeVariables,
+} from "../../../lib/mobileThemeVariables";
 import type { MobileThemeVariables } from "../../../lib/mobileTheme";
 import {
   createMobileThemePairPatch,
@@ -382,6 +385,31 @@ export function useAppearancePreferences(): AppearancePreferencesContextValue {
     throw new Error("useAppearancePreferences must be used within AppearancePreferencesProvider");
   }
   return context;
+}
+
+export function ThreadAppearanceScope({
+  accent,
+  children,
+}: {
+  readonly accent: string | null;
+  readonly children: ReactNode;
+}) {
+  const preferences = useAppearancePreferences();
+  const value = useMemo(
+    () =>
+      accent === null
+        ? preferences
+        : {
+            ...preferences,
+            themeVariables: tintThreadThemeVariables(preferences.themeVariables, accent),
+          },
+    [preferences, accent],
+  );
+  return (
+    <AppearancePreferencesContext.Provider value={value}>
+      <ScopedVariables variables={value.themeVariables}>{children}</ScopedVariables>
+    </AppearancePreferencesContext.Provider>
+  );
 }
 
 export function useAndroidFloatingTabs() {

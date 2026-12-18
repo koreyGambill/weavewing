@@ -2,12 +2,22 @@ import { useAtomValue } from "@effect/atom-react";
 import type { CommentView } from "@weave/client-runtime/comments";
 import { scopedThreadKey } from "@weave/client-runtime/environment";
 import { threadQuestionHasDraft } from "@weave/client-runtime/state/thread-questions";
-import type { MessageFollowUp, ScopedThreadRef } from "@weave/contracts";
+import {
+  AuthOrchestrationReadScope,
+  type MessageFollowUp,
+  type ScopedThreadRef,
+} from "@weave/contracts";
 import { FlagIcon, HistoryIcon, HourglassIcon, RefreshCwIcon, TargetIcon } from "lucide-react";
 import { useEffect, useId, useState, type ReactNode } from "react";
 
+import { useWorkspaceMutationRefresh } from "../../hooks/useWorkspaceMutationRefresh";
+import { useEnvironmentScope } from "../../state/session";
 import { useQuietThreadShell } from "../../state/entities";
-import { useSaveQuestionDraft, waitingCardsEnvironmentIdsAtom } from "../../state/threadQuestions";
+import {
+  useSaveQuestionDraft,
+  useThreadQuestionsWorkspace,
+  waitingCardsEnvironmentIdsAtom,
+} from "../../state/threadQuestions";
 import { useThreadContextSidebarStore } from "../../threadContextSidebarStore";
 import { ThreadFlagList } from "../flags/GoalFlagList";
 import { ThreadGoalsArea, useThreadGoals, type ThreadGoals } from "../initiative/GoalsStrip";
@@ -25,6 +35,7 @@ import { WAITING_KIND_ICON, WaitingAnswerIcon } from "../waiting/waitingKindIcon
 import {
   actionableWaitingGroups,
   collaborationHistory,
+  earlierQuestions,
   localControlTabs,
   trackedAnswerCountLabel,
 } from "../waiting/waitingStrip.logic";
@@ -354,10 +365,33 @@ function CollaborationArea({
     (count("flags") > 0 && WAITING_TABS.every((kind) => kind === "flags" || count(kind) === 0)
       ? "flags"
       : "questions");
+  const showQuestions = current === "questions" && shown && history;
+  const canRead = useEnvironmentScope(threadRef.environmentId, AuthOrchestrationReadScope);
+  const { workspace, error, refresh } = useThreadQuestionsWorkspace(threadRef, showQuestions);
+  // The waiting strip owns refreshes only while the shell has waiting counts.
+  useWorkspaceMutationRefresh({
+    enabled: showQuestions && canRead && shell?.waitingCounts === undefined,
+    resourceKey: scopedThreadKey(threadRef),
+    mutationId: shell?.latestRun ? `${shell.latestRun.runId}:${shell.latestRun.status}` : null,
+    refresh,
+  });
+  const notice = !showQuestions
+    ? null
+    : !canRead
+      ? "Question history is unavailable on this connection."
+      : error
+        ? workspace
+          ? "Could not refresh earlier questions."
+          : "Could not load earlier questions."
+        : workspace
+          ? null
+          : "Loading earlier questions…";
   const earlier =
-    current === "flags" || !shown || !history
+    current === "flags" || !shown || !history || (showQuestions && !canRead)
       ? []
-      : collaborationHistory(current, shell?.waiting, shell?.waitingAnswers);
+      : current === "questions" && workspace
+        ? earlierQuestions(workspace.questions)
+        : collaborationHistory(current, shell?.waiting, shell?.waitingAnswers);
   return (
     <ComposerLocalArea
       threadRef={threadRef}
@@ -443,6 +477,8 @@ function CollaborationArea({
             <CollaborationHistory
               label={`Earlier ${COLLABORATION_TAB_LABEL[current].toLowerCase()}`}
               rows={earlier}
+              notice={notice}
+              retry={showQuestions && canRead && error ? refresh : undefined}
             />
           ) : null}
         </>
@@ -454,24 +490,41 @@ function CollaborationArea({
 /** What no longer waits here, under what does; read-only, since the panel holds each card. */
 function CollaborationHistory({
   label,
+  notice,
+  retry,
   rows,
 }: {
   readonly label: string;
   readonly rows: ReturnType<typeof collaborationHistory>;
+  readonly notice: string | null;
+  readonly retry: (() => void) | undefined;
 }) {
   return (
     <section aria-label={label} className="px-2 py-1.5">
-      <h3 className="text-xs font-semibold text-muted-foreground">Earlier</h3>
-      {rows.length === 0 ? (
+      <h3 className="text-xs font-semibold text-muted-foreground">
+        Earlier{notice ? null : ` (${rows.length})`}
+      </h3>
+      {notice ? (
+        <div className="flex items-center gap-2 py-1 text-xs text-muted-foreground">
+          <span role="status">{notice}</span>
+          {retry ? (
+            <Button variant="link" size="micro" onClick={retry}>
+              Retry
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
+      {rows.length === 0 && !notice ? (
         <p className="py-1 text-xs text-muted-foreground">Nothing earlier in this thread.</p>
-      ) : (
+      ) : null}
+      {rows.length > 0 ? (
         <ul className="flex flex-col">
           {rows.map((row) => (
             <li key={row.key} className="flex min-w-0 items-baseline gap-1.5 py-1 text-sm">
               <span className="shrink-0 font-semibold tabular-nums text-muted-foreground">
                 {row.ref}
               </span>
-              <span className="min-w-0 flex-1 truncate">{row.title}</span>
+              <span className="min-w-0 flex-1 wrap-anywhere">{row.title}</span>
               <span className="shrink-0 text-xs text-muted-foreground">
                 {row.status}
                 {row.snooze === undefined ? null : (
@@ -484,7 +537,7 @@ function CollaborationHistory({
             </li>
           ))}
         </ul>
-      )}
+      ) : null}
     </section>
   );
 }

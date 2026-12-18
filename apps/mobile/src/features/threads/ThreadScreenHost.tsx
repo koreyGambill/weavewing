@@ -9,6 +9,11 @@ import {
 import { View } from "react-native";
 
 import { ScreenContent } from "../../components/ui/ScreenContent";
+import { useEnvironmentAccent } from "../../state/environment-accents";
+import {
+  ThreadAppearanceScope,
+  useAppearancePreferences,
+} from "../settings/appearance/AppearancePreferencesProvider";
 import { ChatEdgeSwipe } from "../layout/workspace/ChatEdgeSwipe";
 import { ThreadDetailScreen, type ThreadDetailScreenProps } from "./ThreadDetailScreen";
 
@@ -40,16 +45,21 @@ const ThreadScreenContext = createContext<ReturnType<typeof createThreadScreenSt
 function ThreadScreenOutlet() {
   const store = useContext(ThreadScreenContext)!;
   const content = useSyncExternalStore(store.subscribe, store.getSnapshot);
+  const environmentId = content !== null && "props" in content ? content.props.environmentId : null;
+  const accent = useEnvironmentAccent(environmentId);
+  const { themeAppearance } = useAppearancePreferences();
   if (content === null) return null;
   const body = "props" in content ? <ThreadDetailScreen {...content.props} /> : content.fallback;
   const onBackSwipe = "props" in content ? content.props.onBackSwipe : undefined;
   return (
-    <>
-      {"props" in content ? content.props.header : content.header}
-      <ChatEdgeSwipe edge="left" onSwipe={onBackSwipe}>
-        <ScreenContent surface="canvas">{body}</ScreenContent>
-      </ChatEdgeSwipe>
-    </>
+    <ThreadAppearanceScope accent={accent?.[themeAppearance] ?? null}>
+      <View className="flex-1 bg-screen android:bg-header">
+        {"props" in content ? content.props.header : content.header}
+        <ChatEdgeSwipe edge="left" onSwipe={onBackSwipe}>
+          <ScreenContent surface="canvas">{body}</ScreenContent>
+        </ChatEdgeSwipe>
+      </View>
+    </ThreadAppearanceScope>
   );
 }
 
@@ -60,9 +70,7 @@ export function ThreadScreenHost({ children }: { readonly children: ReactNode })
   return (
     <ThreadScreenContext.Provider value={store}>
       {children}
-      <View className="flex-1 bg-screen android:bg-header">
-        <ThreadScreenOutlet />
-      </View>
+      <ThreadScreenOutlet />
     </ThreadScreenContext.Provider>
   );
 }
