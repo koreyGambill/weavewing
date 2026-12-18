@@ -206,7 +206,7 @@ const harness = Effect.fn("test.workspaceHarness")(function* (options?: {
         Effect.sync(() => {
           if (options?.soleSince === undefined) return turnMessage.current;
           turnMessage.anchors.push(options.soleSince);
-          return turnMessage.sole ? turnMessage.current : null;
+          return turnMessage.sole || options.allowEarlierPrompts ? turnMessage.current : null;
         }),
       getThreadRecords: (id) =>
         hooks.beforeRead(id).pipe(
@@ -2772,6 +2772,228 @@ it.effect("follows a sent answer's turn while more than 30 other items wait in t
     yield* Queue.take(h.changed);
     expect((yield* h.service.get({ threadId })).questions[0]?.state).toBe("answered");
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect.each([
+  ["Q1", "Actually, q1 should be administrators only."],
+  ["Q2", "Sorry, I meant administrators only for Q1."],
+  ["Q1", "Correction to Q1: Include auditors too."],
+] as const)(
+  "preserves a submitted answer when recording a sourced correction through %j",
+  ([id, laterText]) =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(DateTime.toEpochMillis(at) + 60_000);
+      const h = yield* harness();
+      yield* h.service.questionAsk({
+        threadId,
+        questions: [{ prompt: "Who can export?", options: [choice("everyone", "Everyone")] }],
+      });
+      const input = {
+        threadId,
+        id: "Q1",
+        state: "answered" as const,
+        correctionText: "Only administrators can export.",
+        answer: { notes: "Restrict export to administrators." },
+      };
+      expect(yield* h.service.questionUpdate(input, "agent").pipe(Effect.result)).toMatchObject({
+        _tag: "Failure",
+      });
+      const drafted = yield* h.service.questionDraft({
+        threadId,
+        answers: { Q1: { chosenOptionIds: ["everyone"], notes: "" } },
+      });
+      const revision = drafted.questions[0]!.answer!.draftRevision!;
+      h.messages.push(userMessage("original", [answerRecord("Q1", revision, "Everyone", "")]));
+      h.threadRuns.push(threadRun("original-run", "original", "running"));
+      h.acceptTurn("original-run");
+      const original = yield* h.service.questionGet({ threadId, id: "Q1" });
+      expect(original).toMatchObject({ state: "answered", answeredBy: "user" });
+      const source = { ...userMessage("correction", []), text: input.correctionText };
+      h.messages.push(source);
+      h.turnMessage.current = source.id;
+
+      h.turnMessage.sole = false;
+      expect(yield* h.service.questionUpdate(input, "agent").pipe(Effect.result)).toMatchObject({
+        _tag: "Failure",
+      });
+      h.turnMessage.sole = true;
+      expect(
+        yield* h.service
+          .questionUpdate({ ...input, correctionText: "An older message" }, "agent")
+          .pipe(Effect.result),
+      ).toMatchObject({
+        _tag: "Failure",
+      });
+      const corrected = yield* h.service.questionUpdate(input, "agent");
+      expect(corrected.questions).toEqual([
+        { ...original, state: "replaced", replacedBy: "Q2" },
+        expect.objectContaining({
+          id: "Q2",
+          state: "answered",
+          answeredBy: "agent",
+          settledFromMessageId: source.id,
+          answer: expect.objectContaining(input.answer),
+        }),
+      ]);
+      expect((yield* h.service.questionUpdate(input, "agent")).revision).toBe(corrected.revision);
+      for (const [index, text] of [
+        "Correction to Q99: Include auditors.",
+        "Change Q99 to administrators only.",
+        "Actually, for Q1 and Q99 only administrators can export.",
+        "Q1 should replace Q1.",
+        "Q1: yes.",
+        "Okay for Q1.",
+        "Q1",
+        "   ",
+      ].entries()) {
+        const unrelated = { ...userMessage(`unrelated-correction-${index}`, []), text };
+        h.messages.push(unrelated);
+        h.turnMessage.current = unrelated.id;
+        expect(
+          yield* h.service
+            .questionUpdate({ ...input, id: "Q2", correctionText: text }, "agent")
+            .pipe(Effect.result),
+        ).toMatchObject({ _tag: "Failure" });
+      }
+      h.turnMessage.sole = false;
+      h.messages.push(userMessage("intervening", []));
+      const later = {
+        ...userMessage("later-correction", []),
+        text: laterText,
+      };
+      h.messages.push(later);
+      h.turnMessage.current = later.id;
+      const latestInput = {
+        ...input,
+        correctionText: later.text,
+        answer: { notes: "Administrators and auditors." },
+      };
+      expect(
+        yield* h.service
+          .questionUpdate({ ...latestInput, correctionText: `${later.text} Please.` }, "agent")
+          .pipe(Effect.result),
+      ).toMatchObject({ _tag: "Failure" });
+      expect(
+        yield* h.service.questionUpdate(latestInput, "user").pipe(Effect.result),
+      ).toMatchObject({
+        _tag: "Failure",
+      });
+      const historyIndex = h.messages.indexOf(source);
+      for (const historicalSource of [
+        { ...source, threadId: ThreadId.make("other-correction-thread") },
+        { ...source, role: "assistant" as const },
+        { ...source, createdAt: DateTime.add(at, { milliseconds: -1 }) },
+      ]) {
+        h.messages[historyIndex] = historicalSource;
+        expect(
+          yield* h.service.questionUpdate({ ...latestInput, id }, "agent").pipe(Effect.result),
+        ).toMatchObject({
+          _tag: "Failure",
+          failure: {
+            code: "invalid",
+            message: "The submitted answer's source is unavailable or out of order.",
+          },
+        });
+      }
+      h.messages[historyIndex] = source;
+      const latest = yield* h.service.questionUpdate({ ...latestInput, id }, "agent");
+      expect(latest.correction).toEqual({ id: "Q3", replaced: "Q2" });
+      for (const id of ["Q1", "Q2", "Q3"]) {
+        const retry = yield* h.service.questionUpdate({ ...latestInput, id }, "agent");
+        expect(retry.revision).toBe(latest.revision);
+        expect(retry.correction).toEqual(latest.correction);
+      }
+      for (const answer of [
+        { notes: "Allow everyone." },
+        { ...latestInput.answer, chosenOptionIds: ["everyone"] },
+      ]) {
+        expect(
+          yield* h.service
+            .questionUpdate({ ...latestInput, id: "Q2", answer }, "agent")
+            .pipe(Effect.result),
+        ).toMatchObject({ _tag: "Failure" });
+      }
+      expect(latest.questions).toMatchObject([
+        { id: "Q1", state: "replaced", answeredBy: "user", replacedBy: "Q2" },
+        { id: "Q2", state: "replaced", settledFromMessageId: source.id, replacedBy: "Q3" },
+        { id: "Q3", state: "answered", settledFromMessageId: later.id },
+      ]);
+
+      const repeated = { ...later, id: MessageId.make("repeated-correction") };
+      h.messages.push(repeated);
+      h.turnMessage.current = repeated.id;
+      expect(
+        yield* h.service.questionUpdate({ ...latestInput, id: "Q2" }, "agent").pipe(Effect.result),
+      ).toMatchObject({ _tag: "Failure" });
+      h.turnMessage.current = later.id;
+
+      for (const id of ["Q1", "Q2", "Q3"]) {
+        expect(
+          yield* h.service
+            .questionUpdate({ threadId, id, state: "open" }, "agent")
+            .pipe(Effect.result),
+        ).toMatchObject({
+          _tag: "Failure",
+        });
+      }
+      const reopened = yield* h.service.questionUpdate(
+        { threadId, id: "Q3", state: "open" },
+        "user",
+      );
+      expect(reopened.questions.slice(2)).toEqual([
+        { ...latest.questions[2], state: "replaced", replacedBy: "Q4" },
+        expect.objectContaining({
+          id: "Q4",
+          prompt: "Who can export?",
+          options: latest.questions[2]?.options,
+          state: "open",
+          answeredBy: null,
+          closedAt: null,
+          answer: null,
+        }),
+      ]);
+      expect(reopened.questions[3]).not.toHaveProperty("settledFromMessageId");
+      expect(reopened.questions[3]).not.toHaveProperty("sentInMessageId");
+      expect(
+        yield* h.service
+          .questionUpdate({ threadId, id: "Q3", state: "open" }, "user")
+          .pipe(Effect.result),
+      ).toMatchObject({ _tag: "Failure" });
+
+      expect(
+        yield* h.service.questionUpdate(latestInput, "agent").pipe(Effect.result),
+      ).toMatchObject({ _tag: "Failure" });
+
+      const redrafted = yield* h.service.questionDraft({
+        threadId,
+        answers: { Q4: { chosenOptionIds: ["everyone"], notes: "" } },
+      });
+      const newRevision = redrafted.questions[3]!.answer!.draftRevision!;
+      h.messages.push(userMessage("resubmit", [answerRecord("Q4", newRevision, "Everyone", "")]));
+      h.threadRuns.push(threadRun("resubmit-run", "resubmit", "running"));
+      h.acceptTurn("resubmit-run");
+      expect(yield* h.service.questionGet({ threadId, id: "Q4" })).toMatchObject({
+        state: "answered",
+        answeredBy: "user",
+        sentInMessageId: "resubmit",
+      });
+      const afterResubmit = { ...userMessage("after-resubmit", []), text: laterText };
+      h.messages.push(afterResubmit);
+      h.turnMessage.current = afterResubmit.id;
+      expect(
+        yield* h.service.questionUpdate({ ...latestInput, id: "Q3" }, "agent").pipe(Effect.result),
+      ).toMatchObject({ _tag: "Failure" });
+      const final = yield* h.service.questionUpdate(
+        { ...latestInput, id: id === "Q1" ? "Q1" : "Q4" },
+        "agent",
+      );
+      expect(final.correction).toEqual({ id: "Q5", replaced: "Q4" });
+      expect(final.questions.slice(2)).toMatchObject([
+        { id: "Q3", replacedBy: "Q4" },
+        { id: "Q4", replacedBy: "Q5", sentInMessageId: "resubmit" },
+        { id: "Q5", settledFromMessageId: afterResubmit.id },
+      ]);
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
 it.effect("names the user message an agent recorded an answer from, and only that one", () =>

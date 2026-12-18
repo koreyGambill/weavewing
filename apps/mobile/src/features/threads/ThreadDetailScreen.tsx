@@ -2094,12 +2094,14 @@ function ThreadDetailBody(
                             startQuestionId={questionId}
                             onSend={sendQuestionAnswers}
                             onSent={controls.onDone}
+                            onRevealCorrectionSource={controls.onDone}
                           />
                         )}
                         questionHistory={
                           <ThreadQuestionHistory
                             threadRef={props.selectedThreadDetailRef}
                             workspaceRoot={props.threadCwd}
+                            onRevealCorrectionSource={() => props.onWaitingSheetOpenChange?.(false)}
                           />
                         }
                       />

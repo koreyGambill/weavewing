@@ -1,3 +1,5 @@
+import type { QuestionCorrectionChain } from "@weave/client-runtime/state/thread-questions";
+import { QuestionCorrectionHistory } from "./QuestionCorrectionHistory";
 import { useAtomValue } from "@effect/atom-react";
 import { scopedThreadKey } from "@weave/client-runtime/environment";
 import {
@@ -110,6 +112,8 @@ const withShortcut = (help: string, shortcut: string | null) =>
 
 interface ThreadQuestionCardProps {
   readonly question: ThreadQuestion;
+  readonly correction?: QuestionCorrectionChain | undefined;
+  readonly openCorrectionSourceInThread?: (reveal: () => void) => void;
   readonly threadRef: ScopedThreadRef;
   /** Extra header controls, such as the panel's Show in chat. */
   readonly actions?: ReactNode;
@@ -143,6 +147,8 @@ function sameCardProps(previous: ThreadQuestionCardProps, next: ThreadQuestionCa
     previous.threadRef.environmentId === next.threadRef.environmentId &&
     previous.threadRef.threadId === next.threadRef.threadId &&
     previous.actions === next.actions &&
+    previous.correction === next.correction &&
+    previous.openCorrectionSourceInThread === next.openCorrectionSourceInThread &&
     previous.inTimeline === next.inTimeline &&
     previous.onReveal === next.onReveal &&
     previous.onQueued === next.onQueued &&
@@ -160,6 +166,8 @@ function sameCardProps(previous: ThreadQuestionCardProps, next: ThreadQuestionCa
  */
 export const ThreadQuestionCard = memo(function ThreadQuestionCard({
   question,
+  correction,
+  openCorrectionSourceInThread,
   threadRef,
   actions,
   inTimeline = false,
@@ -170,6 +178,7 @@ export const ThreadQuestionCard = memo(function ThreadQuestionCard({
   renderOptions,
 }: ThreadQuestionCardProps) {
   const canAct = useAtomValue(threadQuestionDraft.permissionAtom(threadRef.environmentId));
+  const original = correction?.prior[0] ?? question;
   const {
     chosenOptionIds,
     notes,
@@ -182,10 +191,10 @@ export const ThreadQuestionCard = memo(function ThreadQuestionCard({
     flushNote,
     failed,
     retry,
-  } = useQuestionDraftEdits(threadRef, question, (id, reason) =>
+  } = useQuestionDraftEdits(threadRef, question, (_id, reason) =>
     toastManager.add({
       type: "error",
-      title: `${id}'s draft did not save`,
+      title: `${original.id}'s draft did not save`,
       description: `${reason} What you typed stays on the card.`,
     }),
   );
@@ -316,7 +325,7 @@ export const ThreadQuestionCard = memo(function ThreadQuestionCard({
     const error = squashAtomCommandFailure(result);
     toastManager.add({
       type: "error",
-      title: `${question.id}'s goal did not change`,
+      title: `${original.id}'s goal did not change`,
       description: error instanceof Error ? error.message : "The server refused it.",
     });
   };
@@ -325,7 +334,13 @@ export const ThreadQuestionCard = memo(function ThreadQuestionCard({
     // Notes still waiting or in flight are part of what the user means to queue.
     const flushed = await writer().flush(question.id, saveDraft);
     setBusy(false);
-    if (addQuestionResponseToComposer(threadRef, question, flushed, keep)) onQueued?.();
+    if (
+      addQuestionResponseToComposer(threadRef, question, flushed, {
+        keepOpen: keep,
+        ref: original.id,
+      })
+    )
+      onQueued?.();
   };
   const removeFromComposer = () => {
     removeQuestionAnswerFromComposer(threadRef, question.id);
@@ -371,7 +386,7 @@ export const ThreadQuestionCard = memo(function ThreadQuestionCard({
   const nextReference = (
     <NextReferenceButton
       item={{ kind: "question", questionId: question.id }}
-      refLabel={question.id}
+      refLabel={original.id}
       pointers={questionPointers(question)}
     />
   );
@@ -413,17 +428,17 @@ export const ThreadQuestionCard = memo(function ThreadQuestionCard({
 
   const idFacts = {
     kind: "question",
-    askedAt: question.createdAt,
+    askedAt: original.createdAt,
     state: questionStatusLabel(status),
   } as const;
   // An answered question keeps its whole card, so scrolling back reads as it did when asked.
   const answered = question.state === "answered";
-  if (closed && !answered && !expanded) {
+  if (closed && !answered && !expanded && correction === undefined) {
     return (
       <ThreadCardClosedLine
-        id={inTimeline ? threadQuestionElementId(question.id) : undefined}
-        label={`${question.id}: ${question.prompt}`}
-        refLabel={threadQuestionRefLabel(question)}
+        id={inTimeline ? threadQuestionElementId(original.id) : undefined}
+        label={`${original.id}: ${question.prompt}`}
+        refLabel={threadQuestionRefLabel(original)}
         idFacts={idFacts}
         title={question.prompt}
         outcome={outcome}
@@ -445,25 +460,27 @@ export const ThreadQuestionCard = memo(function ThreadQuestionCard({
     : { chosenOptionIds, notes, unsentNote: "" };
   return (
     <ThreadCard
-      id={inTimeline ? threadQuestionElementId(question.id) : undefined}
-      label={`${question.id}: ${question.prompt}`}
+      id={inTimeline ? threadQuestionElementId(original.id) : undefined}
+      label={`${original.id}: ${question.prompt}`}
       waiting={editable && question.state === "open"}
       heading={
         <ThreadCardHeading
-          refLabel={threadQuestionRefLabel(question)}
+          refLabel={threadQuestionRefLabel(original)}
           idFacts={idFacts}
           title={question.prompt}
           editable={editable}
         />
       }
-      onCollapse={closed && !answered ? () => setExpanded(false) : undefined}
+      onCollapse={
+        closed && !answered && correction === undefined ? () => setExpanded(false) : undefined
+      }
       ref={cardRef}
       // The title row holds only the ref, the title and the status, so the title keeps its width.
       controls={statusControl(true)}
       meta={
         <>
           {closed ? null : failed ? (
-            <QuestionDraftNotSaved questionId={question.id} onRetry={retry} />
+            <QuestionDraftNotSaved questionId={original.id} onRetry={retry} />
           ) : editedFromComposer ? (
             <span role="status" className="text-xs text-muted-foreground">
               Updated from the composer
@@ -476,7 +493,7 @@ export const ThreadQuestionCard = memo(function ThreadQuestionCard({
           {nextReference}
           <QuestionTargetMenu
             environmentId={threadRef.environmentId}
-            questionId={question.id}
+            questionId={original.id}
             targetGroupId={question.targetGroupId}
             // The server retags only a question still waiting on the user. A pending retag
             // leaves the control enabled, so focus stays on it once the menu closes.
@@ -589,7 +606,7 @@ export const ThreadQuestionCard = memo(function ThreadQuestionCard({
               unstyled
               size="sm"
               rows={1}
-              aria-label={`Note for ${question.id}`}
+              aria-label={`Note for ${original.id}`}
               maxLength={THREAD_QUESTION_NOTE_MAX_CHARS}
               placeholder={question.options.length > 0 ? "Add a note…" : "Your answer…"}
               value={notes}
@@ -626,7 +643,7 @@ export const ThreadQuestionCard = memo(function ThreadQuestionCard({
               {agentWithdrew ? null : (
                 <HelpButton
                   help={editable ? HELP.dismiss : HELP.sent}
-                  aria-label={`Dismiss ${question.id}`}
+                  aria-label={`Dismiss ${original.id}`}
                   aria-description={editable ? HELP.dismiss : HELP.sent}
                   disabled={!usable}
                   onClick={() => void changeState("withdrawn")}
@@ -687,7 +704,7 @@ export const ThreadQuestionCard = memo(function ThreadQuestionCard({
         <p className="text-xs whitespace-pre-wrap text-muted-foreground">{snooze.note}</p>
       ) : null}
       {!closed && noteImages.length > 0 ? (
-        <ul aria-label={`Images for ${question.id}`} className="flex flex-wrap gap-1.5">
+        <ul aria-label={`Images for ${original.id}`} className="flex flex-wrap gap-1.5">
           {noteImages.map(({ image, number, marker }) => (
             <li
               key={image.id}
@@ -728,7 +745,19 @@ export const ThreadQuestionCard = memo(function ThreadQuestionCard({
           ))}
         </ul>
       ) : null}
-      <QuestionSentNotes threadRef={threadRef} questionId={question.id} notes={sentNotes} />
+      {correction === undefined ? null : (
+        <QuestionCorrectionHistory
+          correction={correction}
+          sentNotes={sentNotes}
+          threadRef={threadRef}
+          openInThread={openCorrectionSourceInThread}
+        />
+      )}
+      <QuestionSentNotes
+        threadRef={threadRef}
+        questionId={question.id}
+        notes={sentNotes.filter((entry) => entry.questionId === question.id)}
+      />
     </ThreadCard>
   );
 }, sameCardProps);

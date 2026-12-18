@@ -2,6 +2,7 @@ import {
   THREAD_QUESTION_COMMENTS_ARTIFACT_ID,
   THREAD_QUESTIONS_ARTIFACT_ID,
   THREAD_QUESTIONS_REFRESH_REQUEST,
+  questionCorrectionChains,
   threadQuestionAgentWithdrew,
   threadQuestionAnswerable,
   threadQuestionTitle,
@@ -12,6 +13,14 @@ import {
   sanitizeComposerContextLabel,
   toComposerContextId,
 } from "@weave/shared/composerContextReferences";
+
+export { questionCorrectionChains, type QuestionCorrectionChain } from "@weave/contracts";
+
+/** One record per question for lists whose ordering and actions follow the latest state. */
+export function currentThreadQuestions(questions: readonly ThreadQuestion[]) {
+  const chains = questionCorrectionChains(questions);
+  return questions.filter((question) => (chains.get(question.id)?.latest ?? question) === question);
+}
 
 export type ThreadQuestionSection = "waiting" | "deferred" | "closed";
 

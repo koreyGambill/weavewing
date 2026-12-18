@@ -456,6 +456,56 @@ it("reconstructs each question's state at the chosen reply or marks it unknown",
   );
 });
 
+it("carries the latest recorded correction and keeps it out of earlier handoffs", () => {
+  const original = changed("Q1", {
+    state: "replaced",
+    closedAt: before,
+    answeredBy: "user",
+    replacedBy: "Q2",
+    answer: { ...draft, notes: "Original scope", submittedAt: before },
+  });
+  const corrected = changed("Q2", {
+    createdAt: later,
+    closedAt: later,
+    state: "answered",
+    answeredBy: "agent",
+    answer: { ...draft, notes: "Administrators only", submittedAt: later },
+  });
+  const questions = [original, corrected];
+  const latest = renderSavedContextHandoff(input({ questions })).text;
+  assert.include(latest, "Administrators only");
+  assert.notInclude(latest, "Original scope");
+  const historical = renderSavedContextHandoff(
+    input({ questions, cutoffMs: Date.parse(cutoff) }),
+  ).text;
+  assert.include(historical, "Original scope");
+  assert.notInclude(historical, "Administrators only");
+  const incomplete = renderSavedContextHandoff(
+    input({ questions: [original], cutoffMs: Date.parse(cutoff) }),
+  ).text;
+  assert.include(incomplete, "Unknown whether it was answered");
+  assert.notInclude(incomplete, "Original scope");
+
+  const reopenedAt = "2026-03-01T14:00:00.000Z";
+  const reopened = changed("Q3", { createdAt: reopenedAt, userChangedAt: reopenedAt });
+  const reopenedChain = [
+    original,
+    { ...corrected, state: "replaced" as const, replacedBy: "Q3" },
+    reopened,
+  ];
+  const beforeReopen = renderSavedContextHandoff(
+    input({ questions: reopenedChain, cutoffMs: Date.parse(later) }),
+  ).text;
+  assert.include(beforeReopen, "Administrators only");
+  assert.notInclude(beforeReopen, "Q3");
+  for (const cutoffMs of [null, Date.parse(reopenedAt)]) {
+    const text = renderSavedContextHandoff(input({ questions: reopenedChain, cutoffMs })).text;
+    assert.include(text, "Q3");
+    assert.notInclude(text, "Original scope");
+    assert.notInclude(text, "Administrators only");
+  }
+});
+
 it("claims a question open at the reply only when nothing since could have answered it", () => {
   const { text } = renderSavedContextHandoff(
     input({

@@ -1,6 +1,7 @@
 import { scopeThreadRef } from "@weave/client-runtime/environment";
 import {
   type EnvironmentId,
+  questionWaitingItems,
   ThreadId,
   type ThreadQuestion,
   type ThreadWorkspace,
@@ -109,6 +110,52 @@ it("keeps only each row's title and answer under 600 px", async () => {
   await expect.element(screen.getByRole("button", { name: /T1.*Rotate/ })).toBeVisible();
   const list = screen.getByRole("group", { name: "Waiting" }).element();
   expect(list.scrollWidth).toBeLessThanOrEqual(list.clientWidth);
+});
+
+it("shows the original question number when answering its reopened version", async () => {
+  const at = "2026-12-10T12:00:00.000Z";
+  const open: ThreadQuestion = {
+    id: "Q3",
+    prompt: "Include hidden columns?",
+    options: [],
+    recommendedOptionIds: [],
+    multiSelect: false,
+    state: "open",
+    createdAt: at,
+    closedAt: null,
+    answer: null,
+    answeredBy: null,
+    replacedBy: null,
+  };
+  const original: ThreadQuestion = {
+    ...open,
+    id: "Q1",
+    state: "replaced",
+    closedAt: at,
+    answeredBy: "user",
+    answer: { chosenOptionIds: [], notes: "Yes", submittedAt: at },
+    replacedBy: "Q2",
+  };
+  const corrected: ThreadQuestion = {
+    ...original,
+    id: "Q2",
+    answeredBy: "agent",
+    answer: { chosenOptionIds: [], notes: "Admins only", submittedAt: at },
+    replacedBy: "Q3",
+  };
+  await using screen = await render(
+    <WaitingItemsList
+      threadRef={threadRef}
+      groups={groupWaitingItems(questionWaitingItems({ questions: [original, corrected, open] }))}
+      workspace={{ ...workspace, questions: [original, corrected, open] }}
+      unlisted={0}
+      hasQuestions
+    />,
+  );
+  await expect
+    .element(screen.getByRole("button", { name: "Q1: Include hidden columns?" }))
+    .toBeVisible();
+  await expect.element(screen.getByRole("button", { name: "Add to message: Q1" })).toBeDisabled();
 });
 
 it("answers every drafted choice of a design group, including ones past the listed rows", async () => {

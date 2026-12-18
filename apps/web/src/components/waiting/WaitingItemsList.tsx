@@ -297,7 +297,7 @@ function QuestionRowControls({
       saveDraft,
     );
     setBusy(false);
-    addQuestionResponseToComposer(threadRef, question, flushed);
+    addQuestionResponseToComposer(threadRef, question, flushed, { ref: item.ref });
   };
   const inMessage = inComposer === "answer" || discussing;
   return (

@@ -16,6 +16,7 @@ import {
   trackedAnswerCountLabel,
   waitingAttentionLabel,
   waitingStripSummary,
+  waitingRefreshKey,
 } from "./waitingStrip.logic";
 
 it("uses singular and plural tracked-answer labels", () => {
@@ -29,6 +30,11 @@ const item = (
   ref: string,
   state: WaitingItemSummary["state"] = "open",
 ): WaitingItemSummary => ({ kind, ref, key: ref, title: ref, state });
+
+it("refreshes when the waiting question's action key changes under the same reference", () => {
+  const original = item("question", "Q1");
+  expect(waitingRefreshKey([{ ...original, key: "Q3" }])).not.toBe(waitingRefreshKey([original]));
+});
 
 const counts = (partial: Partial<WaitingCounts>): WaitingCounts => ({
   question: 0,
@@ -261,7 +267,7 @@ describe("collaborationHistory", () => {
       row("question", "Q1", "open"),
       row("question", "Q2", "settled"),
       row("question", "Q3", "deferred", { snooze: { kind: "turns", turns: 5 } as never }),
-      row("question", "Q4", "open", { sent: true }),
+      row("question", "Q4", "open", { key: "Q9", sent: true }),
       row("task", "T1", "open"),
       row("task", "T2", "discussing"),
     ];
@@ -274,7 +280,7 @@ describe("collaborationHistory", () => {
         status: "Snoozed",
         snooze: { kind: "turns", turns: 5 },
       },
-      { key: "Q4", ref: "Q4", title: "Item Q4", status: "Answer sent" },
+      { key: "Q9", ref: "Q4", title: "Item Q4", status: "Answer sent" },
     ]);
     expect(collaborationHistory("tasks", waiting, undefined).map((entry) => entry.status)).toEqual([
       "Discussing",
@@ -318,10 +324,26 @@ it("keeps open questions out of history and shows how earlier questions left the
     { ...q, id: "Q3", state: "withdrawn", userChangedAt: at },
     { ...q, id: "Q4", state: "replaced", replacedBy: "Q5" },
     { ...q, id: "Q5", sentInMessageId: MessageId.make("sent") },
+    {
+      ...q,
+      id: "Q7",
+      state: "replaced",
+      replacedBy: "Q8",
+      answeredBy: "user",
+      answer: { chosenOptionIds: [], notes: "First", submittedAt: at },
+    },
+    {
+      ...q,
+      id: "Q8",
+      state: "answered",
+      answeredBy: "user",
+      answer: { chosenOptionIds: [], notes: "Corrected", submittedAt: at },
+    },
     { ...q, id: "Q6", kind: "task", discussedInMessageId: MessageId.make("discussion") },
   ]);
   expect(rows.map(({ ref, status }) => [ref, status])).toEqual([
     ["Q6 · Task", "Discussing"],
+    ["Q7", "Answered"],
     ["Q5", "Answer sent"],
     ["Q4", "Replaced"],
     ["Q3", "Dismissed"],

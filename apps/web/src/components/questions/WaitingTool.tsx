@@ -2,6 +2,7 @@ import { Tabs } from "@base-ui/react/tabs";
 import { useAtomValue } from "@effect/atom-react";
 import { scopedThreadKey } from "@weave/client-runtime/environment";
 import {
+  questionCorrectionChains,
   threadQuestionHasDraft,
   threadQuestionReplaced,
   withQuestionsRefreshRequest,
@@ -813,6 +814,7 @@ function WorkspaceRowDetail({
             questions={design.questions}
             focusRequest={openChoice}
             sentNotes={sentNotes}
+            openCorrectionSourceInThread={(reveal) => openInThread(row, reveal)}
             elsewhereTitle={onScreen ? null : row.threadTitle}
             onQueued={(announced) => queued(`${design.group.id}'s answers are`, announced)}
             actions={showQuestion}
@@ -831,9 +833,10 @@ function WorkspaceRowDetail({
           row={row}
           question={question}
           allQuestions={workspace.questions}
-          sentNotes={sentNotes.filter((entry) => entry.questionId === question.id)}
+          openCorrectionSourceInThread={(reveal) => openInThread(row, reveal)}
+          sentNotes={sentNotes}
           detailKeys={detailKeys}
-          onQueued={() => queued(`${question.id}'s answer is`)}
+          onQueued={() => queued(`${row.ref}'s answer is`)}
           actions={showQuestion}
         />,
       );
@@ -895,6 +898,7 @@ function QuestionDetail({
   row,
   question,
   allQuestions,
+  openCorrectionSourceInThread,
   sentNotes,
   detailKeys,
   onQueued,
@@ -903,6 +907,7 @@ function QuestionDetail({
   readonly row: WaitingToolRow;
   readonly question: ThreadQuestion;
   readonly allQuestions: ReadonlyArray<ThreadQuestion>;
+  readonly openCorrectionSourceInThread: (reveal: () => void) => void;
   readonly sentNotes: ReadonlyArray<ThreadQuestionSentNote>;
   readonly detailKeys: (keys: DetailKeys | null) => void;
   readonly onQueued: () => void;
@@ -941,11 +946,14 @@ function QuestionDetail({
     });
     return () => detailKeys(null);
   });
+  const correction = questionCorrectionChains(allQuestions).get(question.id);
   return (
     <ThreadQuestionCard
       question={question}
       threadRef={row.thread}
-      replaces={threadQuestionReplaced(allQuestions, question.id)}
+      correction={correction}
+      openCorrectionSourceInThread={openCorrectionSourceInThread}
+      replaces={threadQuestionReplaced(allQuestions, correction?.prior[0]?.id ?? question.id)}
       sentNotes={sentNotes}
       onQueued={onQueued}
       actions={actions}

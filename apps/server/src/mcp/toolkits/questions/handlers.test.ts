@@ -94,7 +94,12 @@ const call = (args: Record<string, unknown>, invocation = scope, name = "questio
             questionUpdate: (input) =>
               Effect.sync(() => {
                 workspaceWrites.push(input);
-                return { questions: [question(input.id, {})] } as never;
+                return {
+                  questions: [question(input.id, {})],
+                  ...(input.correctionText === undefined
+                    ? {}
+                    : { correction: { id: "Q3", replaced: "Q2" } }),
+                } as never;
               }),
             questionList: (input) =>
               Effect.sync(() => {
@@ -261,6 +266,33 @@ it.effect("lists the calling thread's questions without the user's unsent drafts
     const outside = yield* call({}, { ...scope, thread: undefined }).pipe(Effect.flip);
     expect(outside.message).toContain("not found");
     expect(requested).toHaveLength(1);
+  }),
+);
+
+it.effect("reports the correction successor and immediate predecessor", () =>
+  Effect.gen(function* () {
+    const correction = {
+      id: "Q1",
+      answer: { notes: "Include auditors." },
+      correctionText: "Sorry, I meant to include auditors for Q1.",
+    };
+    const args = { ...correction, state: "answered" };
+    const outside = yield* call(args, { ...scope, thread: undefined }, "question_update").pipe(
+      Effect.flip,
+    );
+    expect(outside.message).toContain("not found");
+    for (const invalid of [
+      { ...correction, targetGroupId: null },
+      { ...args, state: "open" },
+      { ...args, targetGroupId: null },
+    ]) {
+      const writeCount = workspaceWrites.length;
+      expect(yield* call(invalid, scope, "question_update")).toMatchObject({ isError: true });
+      expect(workspaceWrites).toHaveLength(writeCount);
+    }
+    const result = yield* call(args, scope, "question_update");
+    expect(result.structuredContent).toMatchObject({ id: "Q3", state: "answered", replaced: "Q2" });
+    expect(workspaceWrites.at(-1)).toEqual({ ...args, threadId });
   }),
 );
 

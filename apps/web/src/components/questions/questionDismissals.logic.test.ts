@@ -23,7 +23,7 @@ describe("question dismissals in the timeline", () => {
   const dismissals = questionDismissalEntries([
     question("Q1", "Ship it?", "open", "2026-01-01T00:00:03.000Z"),
     question("Q2", "Old?", "dismissed", "2026-01-01T00:00:00.500Z"),
-    question("Q3", "Flag?", "dismissed", "2026-01-01T00:00:02.500Z"),
+    { ...question("Q3", "Flag?", "dismissed", "2026-01-01T00:00:02.500Z"), ref: "Q1" },
     question("Q4", "Late?", "dismissed", "2026-01-01T00:00:09.000Z"),
     question("Q5", "Agent's own", "dismissed"),
     // A task the user cancelled is not a question's dismissal.
@@ -38,6 +38,7 @@ describe("question dismissals in the timeline", () => {
   ]);
 
   it("lists only questions the user dismissed", () => {
+    expect(dismissals[1]).toMatchObject({ questionId: "Q3", questionRef: "Q1" });
     expect(dismissals.map((dismissal) => [dismissal.questionId, dismissal.title])).toEqual([
       ["Q2", "Old?"],
       ["Q3", "Flag?"],

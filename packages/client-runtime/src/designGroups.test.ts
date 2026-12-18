@@ -66,6 +66,25 @@ describe("questionRowUnits", () => {
     ]);
   });
 
+  it("shows a corrected design choice once at the original question", () => {
+    const original = choice("Q1", {
+      state: "replaced",
+      answer: { ...picked("tabs"), submittedAt: group.createdAt },
+      answeredBy: "user",
+      replacedBy: "Q3",
+    });
+    const latest = choice("Q3", {
+      prompt: original.prompt,
+      state: "answered",
+      answer: { ...picked("scroll"), submittedAt: group.createdAt },
+      answeredBy: "agent",
+    });
+    const workspace = { questions: [original, choice("Q2"), latest], designGroups: [group] };
+    expect(units(["Q1", "Q2"], workspace.questions)).toEqual(["question:Q1", "G1[Q2]"]);
+    expect(questionRowUnits(["Q1"], workspace)).toMatchObject([{ id: "Q1", question: latest }]);
+    expect(questionRowUnits(["Q3"], workspace)).toEqual([]);
+  });
+
   it("marks ids the workspace does not hold, or holds nothing yet, as missing", () => {
     expect(units(["Q9"], [choice("Q2")])).toEqual(["missing:Q9"]);
     expect(questionRowUnits(["Q2"], null)).toEqual([{ kind: "missing", id: "Q2" }]);

@@ -1,4 +1,8 @@
 import {
+  currentThreadQuestions,
+  questionCorrectionChains,
+} from "@weave/client-runtime/state/thread-questions";
+import {
   threadQuestionRefLabel,
   type ThreadQuestion,
   type ThreadWorkspace,
@@ -52,6 +56,7 @@ export function ThreadQuestionQueue(props: {
   /** Sends the message draft as the composer would; resolves why it did not, or null once sent. */
   readonly onSend: () => Promise<string | null>;
   readonly onSent: () => void;
+  readonly onRevealCorrectionSource?: () => void;
   /** Opens the questions the queue leaves out, such as a list of every question. */
   readonly onShowOthers?: () => void;
 }) {
@@ -59,14 +64,17 @@ export function ThreadQuestionQueue(props: {
   // The sheet's glass bar floats over the fixed header, which no scroll view insets for.
   const barOverlap = useBarOverlap();
   const { workspace, error } = useThreadQuestionsWorkspace(props.threadRef);
-  const questions = workspace?.questions ?? [];
+  const records = workspace?.questions ?? [];
+  const questions = currentThreadQuestions(records);
+  const corrections = questionCorrectionChains(records);
   const inComposer = useQuestionsInComposer(props.threadRef);
   const waiting = new Set(
     questions.flatMap((question) => (questionWaitsInQueue(question) ? [question.id] : [])),
   );
   // Every question that waited while the queue was open keeps its place once another device
   // answers, defers or dismisses it, so positions and counts hold still.
-  const [seen, setSeen] = useState<ReadonlySet<string>>(() => new Set());
+  const [seenVersions, setSeen] = useState<ReadonlySet<string>>(() => new Set());
+  const seen = new Set([...seenVersions].map((id) => corrections.get(id)?.latest.id ?? id));
   const unseen = [...waiting].filter((id) => !seen.has(id));
   if (unseen.length > 0) setSeen(new Set([...seen, ...unseen]));
   // Null picks the first open question without an answer in the message, which then stays shown.
@@ -78,10 +86,15 @@ export function ThreadQuestionQueue(props: {
     [...inComposer].flatMap(([id, kind]) => (kind === "answer" ? [id] : [])),
   );
   // A question that left the workspace, such as after a refresh, falls back to the next open one.
-  const atQuestion = at !== null && at !== "review" && questions.some((entry) => entry.id === at);
-  const order = questionQueueOrder(questions, atQuestion ? new Set([...seen, at]) : seen);
+  const selectedId = at === null ? null : (corrections.get(at)?.latest.id ?? at);
+  const atQuestion = selectedId !== null && questions.some((entry) => entry.id === selectedId);
+  const order = questionQueueOrder(questions, atQuestion ? new Set([...seen, selectedId]) : seen);
   const currentId =
-    at === "review" ? null : atQuestion ? at : nextQueuedQuestion(order, waiting, answered, null);
+    at === "review"
+      ? null
+      : atQuestion
+        ? selectedId
+        : nextQueuedQuestion(order, waiting, answered, null);
   if (at === null && workspace != null) setAt(currentId ?? "review");
   const current = questions.find((question) => question.id === currentId);
   const others = questions.length - waiting.size;
@@ -195,6 +208,7 @@ export function ThreadQuestionQueue(props: {
           key={current.id}
           threadRef={props.threadRef}
           questionId={current.id}
+          onRevealCorrectionSource={props.onRevealCorrectionSource}
           workspaceRoot={props.workspaceRoot}
           composerActionsDisabled={props.composerActionsDisabled}
         />,
@@ -206,6 +220,7 @@ export function ThreadQuestionQueue(props: {
         key={current.id}
         threadRef={props.threadRef}
         questionId={current.id}
+        onRevealCorrectionSource={props.onRevealCorrectionSource}
         workspaceRoot={props.workspaceRoot}
         composerActionsDisabled={props.composerActionsDisabled}
         // Review leaves out a question set aside while the queue was open, so it is reopened first.
@@ -240,7 +255,7 @@ export function ThreadQuestionQueue(props: {
     );
     const failed = answers.find((_, index) => flushed[index] === null);
     if (failed !== undefined)
-      return `${failed.id}'s answer did not save. Try again once the connection is back.`;
+      return `${threadQuestionRefLabel(corrections.get(failed.id)?.prior[0] ?? failed)}'s answer did not save. Try again once the connection is back.`;
     const newest = flushed.reduce<Pick<ThreadWorkspace, "revision" | "questions">>(
       (latest, flush) =>
         flush?.saved != null && flush.saved.revision > latest.revision ? flush.saved : latest,
@@ -248,7 +263,9 @@ export function ThreadQuestionQueue(props: {
     );
     syncQuestionRecordsInComposer(props.threadRef, newest);
     const held = questionAnswersInComposer(props.threadRef);
-    const now = questionReviewAnswers(newest.questions, seen, held).map((question) => question.id);
+    const now = questionReviewAnswers(currentThreadQuestions(newest.questions), seen, held).map(
+      (question) => question.id,
+    );
     return held.size === listed.length && now.join("\n") === listed.join("\n")
       ? null
       : "Your questions changed while the answers saved. Check them and send again.";
@@ -283,7 +300,12 @@ export function ThreadQuestionQueue(props: {
             {answers.length === 0 ? "Nothing to send yet" : "Ready to send"}
           </Text>
           {answers.map((question) => (
-            <AnswerSummary key={question.id} threadRef={props.threadRef} question={question} />
+            <AnswerSummary
+              key={question.id}
+              threadRef={props.threadRef}
+              question={question}
+              label={threadQuestionRefLabel(corrections.get(question.id)?.prior[0] ?? question)}
+            />
           ))}
           {answers.length === 0 ? (
             <Text className="px-1 font-sans text-sm text-foreground-secondary">
@@ -352,6 +374,7 @@ function StepButton(props: {
 function AnswerSummary(props: {
   readonly threadRef: QuestionThreadRef;
   readonly question: ThreadQuestion;
+  readonly label: string;
 }) {
   const { question } = props;
   // An edit still saving is what the user means to send, so it shows over the stored answer.
@@ -364,9 +387,7 @@ function AnswerSummary(props: {
   return (
     <View className="gap-1 rounded-2xl border border-border bg-card-alt px-3.5 py-3">
       <Text className="font-weave-medium text-sm text-foreground">
-        <Text className="font-weave-bold text-foreground-muted">
-          {threadQuestionRefLabel(question)}{" "}
-        </Text>
+        <Text className="font-weave-bold text-foreground-muted">{props.label} </Text>
         {question.prompt}
       </Text>
       {chosen ? (

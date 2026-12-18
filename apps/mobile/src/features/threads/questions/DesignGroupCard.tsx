@@ -38,6 +38,7 @@ export function DesignGroupCard(props: {
   readonly composerActionsDisabled: boolean;
   /** Runs once Answer all put the group's answers in the composer, such as to close a sheet. */
   readonly onAddedToComposer?: () => void;
+  readonly onRevealCorrectionSource?: () => void;
 }) {
   const { threadRef, group, questions } = props;
   const [stepIndex, setStepIndex] = useState(() => designStartIndex(questions));
@@ -133,6 +134,7 @@ export function DesignGroupCard(props: {
           key={current.id}
           threadRef={threadRef}
           questionId={current.id}
+          onRevealCorrectionSource={props.onRevealCorrectionSource}
           workspaceRoot={props.workspaceRoot}
           composerActionsDisabled={props.composerActionsDisabled}
         />

@@ -1,3 +1,4 @@
+import { questionCorrectionChains } from "@weave/client-runtime/state/thread-questions";
 import {
   isWaitingItemState,
   questionWaitingItems,
@@ -215,7 +216,7 @@ export function waitingAttentionLabel(attention: ThreadWaitingAttention): string
  * follows them.
  */
 export const waitingRefreshKey = (waiting: ReadonlyArray<WaitingItemSummary> | undefined) =>
-  (waiting ?? []).map((item) => `${item.ref}:${item.state}:${item.sent === true}`).join(",");
+  (waiting ?? []).map((item) => `${item.key}:${item.state}:${item.sent === true}`).join(",");
 
 /** A row of a thread's Collaboration history: something here that no longer waits on the user. */
 export interface CollaborationHistoryRow {
@@ -251,12 +252,16 @@ const ITEM_STATUS: Record<WaitingItemKind, Record<WaitingItemSummary["state"], s
 export function earlierQuestions(questions: readonly ThreadQuestion[]): CollaborationHistoryRow[] {
   const waiting = collaborationHistory("questions", questionWaitingItems({ questions }), undefined);
   const byId = new Map(waiting.map((row) => [row.key, row]));
+  const corrections = questionCorrectionChains(questions);
   return questions.toReversed().flatMap((question): CollaborationHistoryRow[] => {
+    const correction = corrections.get(question.id);
+    if (correction !== undefined && correction.latest !== question) return [];
+    const original = correction?.prior[0] ?? question;
     const { id, prompt, state } = question;
-    const ref = threadQuestionRefLabel(question);
+    const ref = threadQuestionRefLabel(original);
     if (state === "open" || state === "deferred") {
       const row = byId.get(id);
-      return row ? [{ ...row, ref, title: prompt }] : [];
+      return row ? [{ ...row, key: original.id, ref, title: prompt }] : [];
     }
     const status =
       state === "answered"
@@ -266,7 +271,7 @@ export function earlierQuestions(questions: readonly ThreadQuestion[]): Collabor
           : question.userChangedAt
             ? "Dismissed"
             : "Withdrawn";
-    return [{ key: id, ref, title: prompt, status }];
+    return [{ key: original.id, ref, title: prompt, status }];
   });
 }
 

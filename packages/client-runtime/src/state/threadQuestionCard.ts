@@ -24,7 +24,9 @@ export function questionNoteDiscussBlock(notes: string): string | null {
  * The answer a question carries as one line: chosen labels, then the note with its whitespace
  * collapsed to single spaces. Empty for none.
  */
-function questionAnswerLine(question: Pick<ThreadQuestion, "id" | "options" | "answer">): string {
+export function questionAnswerLine(
+  question: Pick<ThreadQuestion, "id" | "options" | "answer">,
+): string {
   const answer = question.answer;
   if (answer === null) return "";
   const choice = question.options
