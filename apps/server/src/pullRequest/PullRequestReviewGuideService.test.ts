@@ -48,12 +48,12 @@ const ACME_APP = {
   name: "app",
 };
 
-const reference: PullRequestRef = {
+const reference = {
   projectId,
   host: "github.com",
   repository: "acme/app",
   number: 7,
-};
+} satisfies PullRequestRef;
 
 const git = (cwd: string, args: ReadonlyArray<string>) =>
   Effect.gen(function* () {
@@ -162,6 +162,7 @@ const makeLayer = (input: {
   readonly stored: Deferred.Deferred<void>;
   readonly enabled?: boolean;
   readonly currentHead?: Ref.Ref<string>;
+  readonly detailFields?: Partial<PullRequestDetail>;
   readonly identity?: typeof ACME_APP;
   readonly serverSettings?: Parameters<typeof ServerSettings.layerTest>[0];
   readonly threadModel?: {
@@ -208,7 +209,9 @@ const makeLayer = (input: {
           (input.currentHead === undefined
             ? Effect.succeed(input.headSha)
             : Ref.get(input.currentHead)
-          ).pipe(Effect.map((head) => detail(input.workspace, head))),
+          ).pipe(
+            Effect.map((head) => ({ ...detail(input.workspace, head), ...input.detailFields })),
+          ),
         activity: () => Effect.succeed(activity),
         invalidate: () => Effect.void,
         stack: () => Effect.succeed(stack(input)),
@@ -251,7 +254,7 @@ const layerBase = Layer.mergeAll(
     Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "weave-review-guide-git-" })),
     Layer.provideMerge(VcsProcess.layer),
   ),
-  SqlitePersistence.layerMemory,
+  PullRequestReviewGuides.layer.pipe(Layer.provideMerge(SqlitePersistence.layerMemory)),
 ).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
 
 type Repositories = Effect.Success<typeof makeRepositories>;
@@ -393,6 +396,78 @@ const startSingleBranchRun = (input: {
   });
 
 it.layer(layerBase, { excludeTestServices: true })("PullRequestReviewGuideService", (it) => {
+  it.effect.each([
+    { mergeMode: "--no-ff", recordedBase: true, canTour: true },
+    { mergeMode: "--ff-only", recordedBase: true, canTour: true },
+    { mergeMode: "--squash", recordedBase: false, canTour: true },
+    { mergeMode: "--ff-only", recordedBase: false, canTour: false },
+  ])(
+    "handles git merge $mergeMode with recorded base $recordedBase",
+    ({ mergeMode, recordedBase, canTour }) =>
+      Effect.gen(function* () {
+        const repositories = yield* makeRepositories;
+        const { remote, upperSha } = repositories;
+        yield* git(remote, ["checkout", "--quiet", "stack-base"]);
+        if (mergeMode !== "--ff-only") yield* git(remote, ["cherry-pick", "main"]);
+        const baseSha = yield* git(remote, ["rev-parse", "HEAD"]);
+        yield* git(remote, ["merge", mergeMode, "--message=Integrate feature", upperSha]);
+        if (mergeMode === "--squash") yield* git(remote, ["commit", "-m", "Squash feature"]);
+        const fs = yield* FileSystem.FileSystem;
+        yield* fs.writeFileString(`${remote}/post-merge.txt`, "later base branch changes\n");
+        yield* git(remote, ["add", "post-merge.txt"]);
+        yield* git(remote, ["commit", "-m", "Advance base after merge"]);
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        const guideInputFiles = yield* Deferred.make<string>();
+        const context = yield* Layer.build(
+          makeLayer({
+            ...repositories,
+            headSha: upperSha,
+            detailFields: {
+              state: "merged",
+              changedFiles: 2,
+              ...(recordedBase ? { baseSha } : {}),
+            },
+            stored: yield* Deferred.make<void>(),
+            generate: ({ cwd, baseCommit }) =>
+              git(cwd, ["diff", "--name-only", `${baseCommit}...HEAD`]).pipe(
+                Effect.provideService(GitVcsDriver.GitVcsDriver, driver),
+                Effect.orDie,
+                Effect.tap((files) => Deferred.succeed(guideInputFiles, files)),
+                Effect.as({ stops: [] }),
+              ),
+          }),
+        );
+        const service = Context.get(
+          context,
+          PullRequestReviewGuideService.PullRequestReviewGuideService,
+        );
+        const guides = yield* PullRequestReviewGuides.PullRequestReviewGuideRepository;
+        yield* guides.put(reference, {
+          headSha: upperSha,
+          generatedAt: "2026-01-01T00:00:00.000Z",
+          modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-6-astra" },
+          stops: [],
+        });
+        const cached = yield* service.get(reference);
+        const runs = yield* watchRuns;
+        yield* runs.generate(service, reference);
+        const result = yield* runs.settled(service, reference);
+        assert.isNull(cached.guide);
+        if (!canTour) {
+          assert.isFalse(yield* Deferred.isDone(guideInputFiles));
+          assert.isNull(result.guide);
+          assert.strictEqual(result.run?._tag, "Failed");
+          return;
+        }
+        assert.isNull(result.run);
+        assert.strictEqual(yield* Deferred.await(guideInputFiles), "feature.txt\nupper.txt");
+        assert.deepStrictEqual(
+          result.guide?.stops.flatMap((stop) => stop.files.map(({ path }) => path)),
+          ["feature.txt", "upper.txt"],
+        );
+      }),
+  );
+
   it.effect.each([
     {
       name: "a branch named like the short head",

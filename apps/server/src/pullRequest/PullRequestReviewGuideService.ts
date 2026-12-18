@@ -63,6 +63,9 @@ export class PullRequestReviewGuideService extends Context.Service<
 
 const keyString = (key: ThreadPullRequestKey) => `${key.host}/${key.repository}#${key.number}`;
 
+const usableGuide = (guide: PullRequestReviewGuide | null, detail: PullRequestDetail) =>
+  detail.state === "merged" && detail.changedFiles > 0 && guide?.stops.length === 0 ? null : guide;
+
 const nowIso = Clock.currentTimeMillis.pipe(
   Effect.map((millis) => DateTime.formatIso(DateTime.makeUnsafe(millis))),
 );
@@ -151,7 +154,7 @@ const make = Effect.gen(function* () {
       { concurrency: "unbounded" },
     );
     return {
-      guide,
+      guide: usableGuide(guide, detail),
       run: current.get(keyString(key)) ?? null,
       currentHeadSha: detail.headSha ?? null,
     };
@@ -331,12 +334,36 @@ const make = Effect.gen(function* () {
         .removeWorktree({ cwd: workspaceRoot, path, force: true })
         .pipe(Effect.ignore({ log: true })),
     );
-    const mergeBase = yield* git.execute({
-      operation: "PullRequestReviewGuideService.mergeBase",
-      cwd: path,
-      args: ["merge-base", baseTip.commitSha, "HEAD"],
-    });
-    return { path, baseCommit: mergeBase.stdout.trim(), stack: layers };
+    const mergeBase = (base: string) =>
+      git
+        .execute({
+          operation: "PullRequestReviewGuideService.mergeBase",
+          cwd: path,
+          args: ["merge-base", base, "HEAD"],
+        })
+        .pipe(Effect.map((result) => result.stdout.trim()));
+    // After integration the current base can already contain the PR's head.
+    const recordedBase = detail.state === "merged" ? detail.baseSha?.toLowerCase() : undefined;
+    const historicalBase =
+      recordedBase !== undefined && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(recordedBase)
+        ? yield* mergeBase(recordedBase).pipe(Effect.orElseSucceed(() => undefined))
+        : undefined;
+    const baseCommit =
+      historicalBase !== undefined && historicalBase !== resolvedHead.commitSha
+        ? historicalBase
+        : yield* mergeBase(baseTip.commitSha);
+    if (
+      detail.state === "merged" &&
+      detail.changedFiles > 0 &&
+      baseCommit === resolvedHead.commitSha
+    ) {
+      return yield* new PullRequestOperationError({
+        operation: "generateReviewGuide",
+        detail:
+          "The pull request is already in the base branch and its original base commit is unavailable.",
+      });
+    }
+    return { path, baseCommit, stack: layers };
   });
 
   const readChange = Effect.fn("PullRequestReviewGuideService.readChange")(function* (
@@ -501,9 +528,10 @@ const make = Effect.gen(function* () {
     const locator = yield* requireOwnRepository(key, identity);
     const runKey = keyString(key);
     yield* pullRequests.invalidate({ reference: input });
-    const [detail, stored] = yield* Effect.all([pullRequests.detail(input), readStored(key)], {
+    const [detail, guide] = yield* Effect.all([pullRequests.detail(input), readStored(key)], {
       concurrency: "unbounded",
     });
+    const stored = usableGuide(guide, detail);
     const currentHeadSha = detail.headSha ?? null;
     if (currentHeadSha === null) {
       return yield* new PullRequestOperationError({
