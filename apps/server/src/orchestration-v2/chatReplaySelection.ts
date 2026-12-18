@@ -59,7 +59,17 @@ export interface ChatReplaySelection {
 const SHORT_REPLY_CHARS = 280;
 // A named path is evidence of a target in the message itself. Otherwise a short reply
 // in a question exchange may need the preceding message to establish its target.
-const NAMED_PATH = /(?:^|[\s`"'(])(?:\.\.?\/|\/)?[\w.-]+\/[\w.-]+/;
+const PATH_TOKEN = /(?:^|[\s`"'(])((?:\.\.?\/|\/)?[\w.-]+(?:\/[\w.-]+)+)/g;
+
+function hasNamedPath(text: string): boolean {
+  for (const [, path] of text.matchAll(PATH_TOKEN)) {
+    if (path === undefined) continue;
+    // A single slash can also occur in prose. Look for a path prefix, nested
+    // segments, a file extension, or a versioned directory such as docs/v1.
+    if (/^(?:\.\.?\/|\/)|\/.*\/|\w\.[a-z]\w*|\/[a-z]+\d+\b/i.test(path)) return true;
+  }
+  return false;
+}
 
 interface Candidate {
   readonly message: OrchestrationV2HistoricalMessage;
@@ -150,12 +160,12 @@ function replayUnits(candidates: ReadonlyArray<Candidate>): number[][] {
     const previous = units.at(-1);
     const shortReply =
       role === "user" && !candidate.answersQuestionCard && text.length <= SHORT_REPLY_CHARS;
-    if (previous !== undefined && inQuestionExchange && shortReply && !NAMED_PATH.test(text)) {
+    if (previous !== undefined && inQuestionExchange && shortReply && !hasNamedPath(text)) {
       previous.push(index);
       return;
     }
     units.push([index]);
-    if (!shortReply) inQuestionExchange = role === "assistant" && text.endsWith("?");
+    if (!shortReply) inQuestionExchange = role === "assistant" && text.trimEnd().endsWith("?");
   });
   return units;
 }

@@ -295,7 +295,7 @@ describe("selectChatReplay", () => {
 
     it("keeps a follow-up reversal with the intervening instruction in order", () => {
       const instruction = "Do not delete docs/v2. Also delete docs/v1.";
-      const reversal = "No, actually keep docs/v1 too!";
+      const reversal = "No, actually keep it too!";
       const items = [assistant(1, 1, question), user(2, 0, instruction), user(3, 0, reversal)];
 
       assert.deepStrictEqual(texts(select(items, 2_000, priority)), [
@@ -313,6 +313,7 @@ describe("selectChatReplay", () => {
       "Please do not delete docs/v1/index.md.",
       "Actually, don’t delete docs/v1/index.md.",
       "Keep docs/v1/index.md.",
+      "Keep cards/amber.txt.",
       "Do not remove docs/v1. Keep it for the migration guide.",
     ])("keeps the standalone instruction %s", (instruction) => {
       const items = [assistant(1, 1, question), user(2, 0, instruction)];
@@ -321,6 +322,11 @@ describe("selectChatReplay", () => {
 
     it.each([
       "yes",
+      "yes, by 12/17",
+      "yes, and/or skip tests",
+      "yes/no",
+      "n/a",
+      "1/2",
       "Please don’t go ahead with it.",
       "Don’t do any of those.",
       "Do not proceed with either.",
@@ -330,6 +336,16 @@ describe("selectChatReplay", () => {
       assert.deepStrictEqual(texts(select(items, 40_000, priority)), [
         `assistant: ${question}`,
         `user: ${reply}`,
+      ]);
+    });
+
+    it("groups a bare yes with a stored question ending in whitespace", () => {
+      const storedQuestion = `${question}\n`;
+      const items = [assistant(1, 1, storedQuestion), user(2, 0, "yes")];
+      assert.deepStrictEqual(texts(select(items, 2_000, priority)), []);
+      assert.deepStrictEqual(texts(select(items, 40_000, priority)), [
+        `assistant: ${storedQuestion}`,
+        "user: yes",
       ]);
     });
   });
