@@ -8,6 +8,7 @@ import {
   CheckpointScopeId,
   EnvironmentId,
   GroupId,
+  type Group,
   type TurnOrigin,
   CommandId,
   ContextHandoffId,
@@ -584,12 +585,15 @@ function makeLocalCommandHarness(input: {
   /** The thread's MCP session holds the `questions` capability. */
   readonly questionTools?: boolean;
   readonly goalContext?: { readonly checkpoint: string; readonly changes: string };
+  readonly nonUserHistory?: ReadonlyArray<MessageId>;
+  readonly replaceNativeConversation?: boolean;
   readonly scheduledHistory?: ReadonlyArray<MessageId>;
   readonly runtimePolicy?: {
     readonly interactionMode?: "default" | "plan";
     readonly sandboxPolicy?: unknown;
   };
   readonly goalContextFailure?: GroupError;
+  readonly groups?: ReadonlyArray<Group>;
   readonly groupListFailure?: GroupError;
   readonly scheduledTaskId?: ScheduledTaskId;
   /** The thread's questions and user tasks, as the workspace store holds them. */
@@ -1344,7 +1348,16 @@ function makeLocalCommandHarness(input: {
     driver: providerThread.driver,
     providerSession,
     ensureThread: () => Effect.succeed(sideChatThread),
-    resumeThread: () => Effect.succeed(sideChatThread),
+    resumeThread: () =>
+      input.replaceNativeConversation
+        ? Effect.fail(
+            new ProviderAdapter.ProviderAdapterEventStreamError({
+              driver: providerThread.driver,
+              providerSessionId,
+              cause: "native thread is gone",
+            }),
+          )
+        : Effect.succeed(sideChatThread),
     forkThread,
     startTurn,
     compactThread,
@@ -1465,6 +1478,9 @@ function makeLocalCommandHarness(input: {
   const getThreadRecords = vi.fn<ProjectionStore.ProjectionStoreV2Shape["getThreadRecords"]>((id) =>
     Effect.succeed(id === parentThreadId ? parentRecords : projection),
   );
+  const getNonUserPromptMessageIds = vi.fn(() =>
+    Effect.succeed(new Set(input.nonUserHistory ?? input.scheduledHistory)),
+  );
   const getTurnStartContext = vi.fn(() =>
     Effect.succeed({
       ...projection,
@@ -1531,7 +1547,7 @@ function makeLocalCommandHarness(input: {
           goalCurationContext,
           list: () =>
             input.groupListFailure === undefined
-              ? Effect.succeed({ groups: [], memberships: [], sequence: 0 })
+              ? Effect.succeed({ groups: input.groups ?? [], memberships: [], sequence: 0 })
               : Effect.fail(input.groupListFailure),
         }),
         Layer.mock(ThreadWorkspace)({
@@ -1604,7 +1620,7 @@ function makeLocalCommandHarness(input: {
             }),
         Layer.mock(ContextHandoffService.ContextHandoffServiceV2)({
           prepareProviderHandoff: (handoff) =>
-            input.sideChat?.nativeForkFrom === undefined
+            input.sideChat?.nativeForkFrom === undefined && !input.replaceNativeConversation
               ? Effect.die("history read must fail first")
               : Effect.succeed({
                   ...handoff,
@@ -1628,7 +1644,9 @@ function makeLocalCommandHarness(input: {
             }),
         }),
         IdAllocator.layer,
-        Layer.mock(TurnItemPositionStore.TurnItemPositionStoreV2)({}),
+        Layer.mock(TurnItemPositionStore.TurnItemPositionStoreV2)({
+          allocate: () => Effect.succeed(1),
+        }),
         layerWorktreeLocation(
           input.worktreesDir,
           undefined,
@@ -1656,7 +1674,7 @@ function makeLocalCommandHarness(input: {
           getThreadRecords,
           getTurnStartContext,
           getScheduledMessageIds: () => Effect.succeed(new Set(input.scheduledHistory)),
-          getNonUserPromptMessageIds: () => Effect.succeed(new Set(input.scheduledHistory)),
+          getNonUserPromptMessageIds,
           getRuntimeRecoveryProjection,
           getRun,
           getTurnStartHistory: () =>
@@ -1709,6 +1727,7 @@ function makeLocalCommandHarness(input: {
     interruptRun,
     settledRuns,
     getThreadRecords,
+    getNonUserPromptMessageIds,
     getTurnStartContext,
     getRuntimeRecoveryProjection,
     getRun,
@@ -2739,13 +2758,74 @@ effectIt.effect("keeps linked questions in same-thread context when groups canno
   }),
 );
 
-effectIt.effect("does not restore questions again when restarting an accepted run", () =>
+effectIt.effect.each([
+  "same native",
+  "replacement native",
+  "agent start then user steer",
+  "paused parent",
+  "resumed parent",
+  "scheduled batch",
+] as const)("restores questions after an earlier accepted turn only when needed (%s)", (mode) =>
   Effect.gen(function* () {
+    const agentStart = mode === "agent start then user steer";
+    const replaceNativeConversation = mode === "replacement native";
+    const agentMessageId = MessageId.make("agent-start");
+    const scheduled = mode === "scheduled batch";
+    const scheduledMessageId = MessageId.make("scheduled-peer");
+    const parentPaused = mode === "paused parent";
+    const parentResumed = mode === "resumed parent";
+    const parentId = GroupId.make("6b3c3f0e-8f1e-4a55-9d4b-2f3f4a5b6c7d");
+    const childId = GroupId.make("90362784-a8a7-4ab0-9c82-311720b85a75");
+    const acceptedAt = DateTime.makeUnsafe("2026-09-04T11:00:00Z");
+    const resumedAt = "2026-09-04T11:20:00.000Z";
+    const goal: Group = {
+      id: parentId,
+      name: "Parent goal",
+      parentId: null,
+      homeProject: {
+        environmentId: EnvironmentId.make("environment:test"),
+        projectId: ProjectId.make("project:test"),
+      },
+      kind: "goal",
+      order: 0,
+      notes: "",
+      notesEditedAt: null,
+      status: parentPaused ? "paused" : "active",
+      statusChangedAt: resumedAt,
+      leadThread: null,
+      briefRef: null,
+      trackerLinks: [],
+      createdAt: resumedAt,
+      updatedAt: resumedAt,
+    };
     const harness = makeLocalCommandHarness({
       text: "Continue",
+      recordBefore: { covered: null, latest: 0 },
+      replaceNativeConversation,
+      nonUserHistory: agentStart ? [agentMessageId] : [],
+      scheduledHistory: scheduled ? [scheduledMessageId] : [],
       sideChat: { contextRun: "delivered" },
       questionTools: true,
-      waitingWork: { questions: [waitingQuestion("Q1")] },
+      ...(parentPaused || parentResumed
+        ? {
+            groups: [
+              parentResumed ? { ...goal, userResumedAt: resumedAt } : goal,
+              {
+                ...goal,
+                id: childId,
+                name: "Child goal",
+                parentId,
+                status: "active" as const,
+                statusChangedAt: null,
+              },
+            ],
+          }
+        : {}),
+      waitingWork: {
+        questions: [
+          waitingQuestion("Q1", parentPaused || parentResumed ? { targetGroupId: childId } : {}),
+        ],
+      },
     });
     const projection = harness.projection();
     const run = projection.runs.at(-1)!;
@@ -2753,30 +2833,72 @@ effectIt.effect("does not restore questions again when restarting an accepted ru
       ({ id }) => id === run.providerThreadId,
     )!;
     const attemptId = RunAttemptId.make("attempt:accepted-question-prompt");
+    const earlierRun = agentStart || scheduled || parentPaused || parentResumed;
+    const acceptedRun = earlierRun
+      ? {
+          ...run,
+          id: RunId.make("agent-run"),
+          ordinal: run.ordinal - 1,
+          rootNodeId: NodeId.make("earlier-root"),
+          status: "completed" as const,
+          userMessageId: agentStart ? agentMessageId : MessageId.make("earlier-user"),
+          ...(agentStart
+            ? { inputMessageIds: [agentMessageId, MessageId.make("user-steer")] }
+            : scheduled
+              ? { inputMessageIds: [MessageId.make("earlier-user"), scheduledMessageId] }
+              : {}),
+        }
+      : run;
     harness.setProjection({
       ...projection,
+      providerThreads: projection.providerThreads.map((thread) =>
+        replaceNativeConversation && thread.id === providerThread.id
+          ? {
+              ...thread,
+              nativeThreadRef: { ...providerThread.nativeThreadRef!, nativeId: "lost" },
+            }
+          : thread,
+      ),
+      runs: earlierRun ? [acceptedRun, ...projection.runs] : projection.runs,
       attempts: [
         ...projection.attempts,
-        { ...projection.attempts[0]!, id: attemptId, runId: run.id, status: "interrupted" },
+        {
+          ...projection.attempts[0]!,
+          id: attemptId,
+          runId: acceptedRun.id,
+          rootNodeId: acceptedRun.rootNodeId!,
+          status: "interrupted",
+        },
       ],
       providerTurns: [
         {
           id: ProviderTurnId.make("turn:accepted-question-prompt"),
           providerThreadId: providerThread.id,
-          nodeId: run.rootNodeId!,
+          nodeId: acceptedRun.rootNodeId!,
           runAttemptId: attemptId,
           nativeTurnRef: null,
           ordinal: 1,
           status: "interrupted",
-          startedAt: providerThread.createdAt,
-          completedAt: providerThread.createdAt,
+          startedAt: acceptedAt,
+          completedAt: acceptedAt,
         },
       ],
     });
+    const preview = yield* harness.measureSwitchPrompt;
     yield* harness.start;
     const prompt = harness.startTurn.mock.calls[0]?.[0].message.text;
-    expect(prompt).toContain(`${WAITING_PREFIX}Q1`);
-    expect(prompt).not.toContain(RESTORED_PREFIX);
+    expect(prompt).toContain("Continue");
+    for (const text of [preview.text, prompt]) {
+      if (mode === "same native") {
+        expect(text).toContain(`${WAITING_PREFIX}Q1`);
+        expect(text).not.toContain(RESTORED_PREFIX);
+      } else if (parentPaused) {
+        expect(text).not.toContain("Q1");
+      } else {
+        expect(text).toContain(RESTORED_PREFIX);
+        expect(text).toContain("Q1 prompt?");
+      }
+    }
   }),
 );
 
@@ -4473,6 +4595,35 @@ effectIt.effect("counts every waiting item from the stores, not the capped mirro
         "My own prompt",
       ),
     );
+  }),
+);
+
+effectIt.effect("keeps waiting notices without reading question delivery history", () =>
+  Effect.gen(function* () {
+    const harness = makeLocalCommandHarness({
+      text: "Continue",
+      sideChat: { contextRun: "delivered" },
+      questionTools: true,
+      previousUserMessageAt: "2026-09-04T11:00:00Z",
+      waitingWork: {
+        questions: [
+          waitingQuestion("Q1", { state: "withdrawn", userChangedAt: "2026-09-04T11:30:00.000Z" }),
+          waitingQuestion("Q2", { sentInMessageId: MessageId.make("sent-answer") }),
+        ],
+        tasks: [userTask("T1")],
+      },
+    });
+    yield* harness.start;
+    const prompt = harness.startTurn.mock.calls[0]?.[0].message.text;
+    expect(prompt).toContain("withdrew Q1");
+    expect(prompt).toContain("T1 task");
+    expect(prompt).not.toContain(RESTORED_PREFIX);
+    expect(harness.getNonUserPromptMessageIds).not.toHaveBeenCalled();
+    expect(
+      harness.getThreadRecords.mock.calls.some(([, , filter]) =>
+        filter?.turnItemTypes?.includes("compaction"),
+      ),
+    ).toBe(false);
   }),
 );
 
