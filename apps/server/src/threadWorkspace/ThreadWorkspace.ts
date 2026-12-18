@@ -2468,12 +2468,22 @@ const make = Effect.gen(function* () {
       // A full scan, so an answer already queued is marked sent before a revision can change.
       const current = yield* read(input.threadId, "drafts");
       let { index, question } = yield* findQuestion(current, input.id);
+      const replaceAnswer = (successor: ThreadQuestion) => {
+        const questions = [...current.questions, successor];
+        questions[index] = { ...question, state: "replaced", replacedBy: successor.id };
+        return commitQuestions(current, questions);
+      };
       const correctionText = input.correctionText?.trim();
-      const explicitTarget =
-        correctionText === undefined
-          ? undefined
-          : /^Correction to (Q[0-9]+):\s+\S/i.exec(correctionText)?.[1]?.toUpperCase();
       if (correctionText !== undefined) {
+        const targetMatch =
+          /^(?:Correction to (Q[0-9]+):\s+|(?:Actually,\s+)?for\s+(Q[0-9]+),?\s+|Change\s+(Q[0-9]+)\s+to\s+)\S/i.exec(
+            correctionText,
+          );
+        const explicitTarget = (
+          targetMatch?.[1] ??
+          targetMatch?.[2] ??
+          targetMatch?.[3]
+        )?.toUpperCase();
         let retry: ThreadQuestion | undefined;
         const submitted = (card: ThreadQuestion) =>
           card.closedAt !== null && card.answer?.submittedAt != null;
@@ -2512,9 +2522,12 @@ const make = Effect.gen(function* () {
             "Only a submitted card answer or its recorded correction can be corrected.",
           );
         if (
-          explicitTarget !== undefined &&
-          explicitTarget !== question.id &&
-          explicitTarget !== root.id
+          (correctionText.match(/\bQ[0-9]+\b/gi) ?? []).some((reference) => {
+            const id = reference.toUpperCase();
+            return explicitTarget === undefined
+              ? id !== question.id && id !== root.id
+              : id !== explicitTarget || (id !== question.id && id !== root.id);
+          })
         )
           return yield* invalid("The correction names a different question.");
 
@@ -2595,6 +2608,12 @@ const make = Effect.gen(function* () {
         if (retry !== undefined) {
           if (retry.settledFromMessageId !== source)
             return yield* invalid("Use the latest answered card to record another correction.");
+          if (
+            retry.answer?.notes !== notes ||
+            retry.answer.chosenOptionIds.length !== chosenOptionIds.length ||
+            !chosenOptionIds.every((id) => retry.answer?.chosenOptionIds.includes(id))
+          )
+            return yield* invalid("A correction retry must keep the recorded notes and options.");
           return { ...current, correction: { id: retry.id, replaced: question.id } };
         }
         const {
@@ -2616,9 +2635,7 @@ const make = Effect.gen(function* () {
           settledFromMessageId: source,
           answer: { chosenOptionIds, notes, submittedAt: now },
         };
-        const questions = [...current.questions, next];
-        questions[index] = { ...question, state: "replaced", replacedBy: next.id };
-        const updated = yield* commitQuestions(current, questions);
+        const updated = yield* replaceAnswer(next);
         return { ...updated, correction: { id: next.id, replaced: question.id } };
       }
       const now = DateTime.formatIso(yield* DateTime.now);
@@ -2636,11 +2653,6 @@ const make = Effect.gen(function* () {
         wokenAt: _woken,
         ...card
       } = withoutSnooze(question);
-      const replaceAnswer = (successor: ThreadQuestion) => {
-        const questions = [...current.questions, successor];
-        questions[index] = { ...question, state: "replaced", replacedBy: successor.id };
-        return commitQuestions(current, questions);
-      };
       let next: ThreadQuestion;
       switch (input.state) {
         case "open": {

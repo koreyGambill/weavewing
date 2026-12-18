@@ -2774,9 +2774,13 @@ it.effect("follows a sent answer's turn while more than 30 other items wait in t
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
-it.effect.each(["Q1", "Q2"] as const)(
-  "preserves a submitted answer when recording a sourced correction through %s",
-  (id) =>
+it.effect.each([
+  ["Q1", "Actually, for Q1 only administrators and auditors can export."],
+  ["Q2", "Change Q1 to administrators and auditors only."],
+  ["Q1", "Correction to Q1: Include auditors too."],
+] as const)(
+  "preserves a submitted answer when recording a sourced correction through %j",
+  ([id, laterText]) =>
     Effect.gen(function* () {
       yield* TestClock.setTime(DateTime.toEpochMillis(at) + 60_000);
       const h = yield* harness();
@@ -2832,22 +2836,25 @@ it.effect.each(["Q1", "Q2"] as const)(
         }),
       ]);
       expect((yield* h.service.questionUpdate(input, "agent")).revision).toBe(corrected.revision);
-      const unrelated = {
-        ...userMessage("unrelated-correction", []),
-        text: "Correction to Q99: Include auditors.",
-      };
-      h.messages.push(unrelated);
-      h.turnMessage.current = unrelated.id;
-      expect(
-        yield* h.service
-          .questionUpdate({ ...input, id: "Q2", correctionText: unrelated.text }, "agent")
-          .pipe(Effect.result),
-      ).toMatchObject({ _tag: "Failure" });
+      for (const [index, text] of [
+        "Correction to Q99: Include auditors.",
+        "Change Q99 to administrators only.",
+        "Actually, for Q1 and Q99 only administrators can export.",
+      ].entries()) {
+        const unrelated = { ...userMessage(`unrelated-correction-${index}`, []), text };
+        h.messages.push(unrelated);
+        h.turnMessage.current = unrelated.id;
+        expect(
+          yield* h.service
+            .questionUpdate({ ...input, id: "Q2", correctionText: text }, "agent")
+            .pipe(Effect.result),
+        ).toMatchObject({ _tag: "Failure" });
+      }
       h.turnMessage.sole = false;
       h.messages.push(userMessage("intervening", []));
       const later = {
         ...userMessage("later-correction", []),
-        text: "Correction to Q1: Include auditors too.",
+        text: laterText,
       };
       h.messages.push(later);
       h.turnMessage.current = later.id;
@@ -2858,7 +2865,7 @@ it.effect.each(["Q1", "Q2"] as const)(
       };
       expect(
         yield* h.service
-          .questionUpdate({ ...latestInput, correctionText: "Include auditors too." }, "agent")
+          .questionUpdate({ ...latestInput, correctionText: `${later.text} Please.` }, "agent")
           .pipe(Effect.result),
       ).toMatchObject({ _tag: "Failure" });
       expect(
@@ -2876,6 +2883,14 @@ it.effect.each(["Q1", "Q2"] as const)(
       expect(
         yield* h.service.questionUpdate({ ...latestInput, id: "Q2" }, "agent").pipe(Effect.result),
       ).toMatchObject({ _tag: "Failure" });
+      for (const answer of [
+        { notes: "Allow everyone." },
+        { ...latestInput.answer, chosenOptionIds: ["everyone"] },
+      ]) {
+        expect(
+          yield* h.service.questionUpdate({ ...latestInput, answer }, "agent").pipe(Effect.result),
+        ).toMatchObject({ _tag: "Failure" });
+      }
       expect(latest.questions).toMatchObject([
         { id: "Q1", state: "replaced", answeredBy: "user", replacedBy: "Q2" },
         { id: "Q2", state: "replaced", settledFromMessageId: source.id, replacedBy: "Q3" },
