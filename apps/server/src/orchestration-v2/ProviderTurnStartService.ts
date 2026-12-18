@@ -3343,17 +3343,19 @@ export const layer: Layer.Layer<
               sizing: sizingFor(prompt.text),
             });
             let acceptDocuments: (() => void) | undefined;
-            if (recoveredDocuments?.context === "") {
-              acceptDocuments = recoveredDocuments.accept;
-            } else if (recoveredDocuments !== undefined) {
-              const candidate = prompt.withDocuments(recoveredDocuments.context);
-              if (
-                promptCharsLeftFor === undefined ||
-                (yield* promptCharsLeftFor({ ...turnInput.message, text: candidate.text })) >= 0
-              ) {
-                prompt = { ...prompt, ...candidate };
-                acceptDocuments = recoveredDocuments.accept;
+            if (recoveredDocuments !== undefined) {
+              let included = false;
+              if (recoveredDocuments.context !== "") {
+                const candidate = prompt.withDocuments(recoveredDocuments.context);
+                if (
+                  promptCharsLeftFor === undefined ||
+                  (yield* promptCharsLeftFor({ ...turnInput.message, text: candidate.text })) >= 0
+                ) {
+                  prompt = { ...prompt, ...candidate };
+                  included = true;
+                }
               }
+              acceptDocuments = () => recoveredDocuments.accept(included);
             }
             const {
               context,
@@ -4367,8 +4369,8 @@ export const layer: Layer.Layer<
               .map(({ id }) => id)
               .sort(),
             documentLinks
-              .map(({ groupId, id, revision, choice, userChoice, userPinned }) =>
-                JSON.stringify([groupId, id, revision, choice, userChoice, userPinned]),
+              .map(({ groupId, id, source, revision, choice, userChoice, userPinned }) =>
+                JSON.stringify([groupId, id, source, revision, choice, userChoice, userPinned]),
               )
               .sort(),
             documentProjection.groups
@@ -4401,10 +4403,12 @@ export const layer: Layer.Layer<
         });
         return {
           context: recovered.content,
-          accept: () => {
+          accept: (included: boolean) => {
             if (!nativeKnown) return;
             const receipts = new Map(retained.map((entry) => [entry.documentId, entry]));
-            for (const entry of recovered.receipts) receipts.set(entry.documentId, entry);
+            if (included) {
+              for (const entry of recovered.receipts) receipts.set(entry.documentId, entry);
+            }
             documentDeliveries.delete(shape.target.id);
             documentDeliveries.set(shape.target.id, {
               scope,

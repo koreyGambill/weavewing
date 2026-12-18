@@ -78,7 +78,7 @@ it.effect("recovers a complete pinned Markdown file with expanded headroom", () 
     const body = "x".repeat(19549 - Buffer.byteLength(correction)) + correction;
     const filename = "décisions & notes.md";
     yield* fs.writeFileString(path.join(root, filename), body);
-    const { select } = yield* Documents.AttachedDocuments;
+    const { select, recover } = yield* Documents.AttachedDocuments;
     const selection = {
       projection,
       thread: projection.memberships[0]!.thread,
@@ -109,12 +109,53 @@ it.effect("recovers a complete pinned Markdown file with expanded headroom", () 
       bodyBudgetBytes: expandedBudget,
     });
     expect(automatic[0]?.gap).toBe("oversized");
+    yield* fs.writeFileString(path.join(root, filename), "r".repeat(10 * 1024));
+    const reference = yield* select({
+      ...selection,
+      links: selection.links.map((link) => ({
+        ...link,
+        userPinned: false,
+        choice: "reference",
+      })),
+      bodyBudgetBytes: ordinaryBudget,
+    });
+    expect(reference[0]).toMatchObject({ requested: "reference", delivery: "reference" });
+    const revision = "sha256:08f93767f1d33c3ba6e60dd3dfe69a52a666c6649b0572d95af4fa6877b412f5";
+    expect(reference[0]?.revision).toBe(revision);
+    expect(reference[0]?.text).toBeUndefined();
+    const referenceInput = {
+      ...selection,
+      links: selection.links.map((link) => ({
+        ...link,
+        userPinned: false,
+        choice: "reference" as const,
+      })),
+      bodyBudgetBytes: ordinaryBudget,
+    };
+    const first = yield* recover(referenceInput);
+    expect(first.receipts).toEqual([
+      { documentId: reference[0]?.documentId, revision, mode: "reference" },
+    ]);
+    expect(first.content).not.toContain("r".repeat(20));
+    const next = yield* recover({ ...referenceInput, retained: first.receipts });
+    expect(next.content).toBe("");
+    yield* fs.writeFileString(path.join(root, filename), "s".repeat(10 * 1024));
+    const edited = yield* recover({ ...referenceInput, retained: first.receipts });
+    expect(edited.receipts[0]?.revision).toBeDefined();
+    expect(edited.receipts[0]?.revision).not.toBe(revision);
   }).pipe(Effect.provide(layer)),
 );
 
 it("labels an escaped row that exceeds the envelope and keeps later rows", () => {
   const rendered = Documents.renderRecovery(
     [
+      {
+        documentId: "retained",
+        groups: [groupId],
+        requested: "full",
+        delivery: "retained",
+        revision: "prior",
+      },
       {
         documentId: "large",
         groups: [groupId],
@@ -132,6 +173,7 @@ it("labels an escaped row that exceeds the envelope and keeps later rows", () =>
     ],
     650,
   );
+  expect(rendered).not.toContain('"source":"retained"');
   expect(rendered).toContain('"source":"large"');
   expect(rendered).toContain('"status":"oversized"');
   expect(rendered).toContain("Final correction");
