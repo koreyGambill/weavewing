@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { injectHtmlRenderBootstrap } from "@weave/shared/htmlRender";
+import { ContextSources } from "../../views/ContextSources";
 import { HtmlRenderDocument } from "../files/BrowserDocumentFrame";
 import { flushSync } from "react-dom";
 import { AudioPreview } from "../files/AudioPreview";
@@ -98,14 +99,41 @@ vi.mock(import("~/state/query"), async (original) => ({
 }));
 
 // The stored questions a sent reference reads once it is opened.
-const storedQuestions = vi.hoisted(() => ({ value: [] as ReadonlyArray<unknown> }));
-vi.mock(import("~/state/threadQuestions"), async (original) => ({
-  ...(await original()),
-  useThreadQuestionsWorkspace: ((_threadRef: unknown, enabled: boolean) => ({
-    workspace: enabled ? { revision: 1, questions: storedQuestions.value } : null,
-    sentNotes: [],
-    refresh: () => {},
-    error: null,
+const storedQuestions = vi.hoisted(() => ({
+  value: [] as ReadonlyArray<ThreadQuestion>,
+  listeners: new Set<() => void>(),
+}));
+vi.mock(import("~/state/threadQuestions"), async (original) => {
+  const { useSyncExternalStore } = await import("react");
+  const subscribe = (listener: () => void) => {
+    storedQuestions.listeners.add(listener);
+    return () => storedQuestions.listeners.delete(listener);
+  };
+  return {
+    ...(await original()),
+    useThreadQuestionsWorkspace: ((_threadRef: unknown, enabled: boolean) => {
+      const questions = useSyncExternalStore(subscribe, () => storedQuestions.value);
+      return {
+        workspace: enabled ? { revision: 1, questions } : null,
+        sentNotes: [],
+        refresh: () => {},
+        error: null,
+      };
+    }) as never,
+  };
+});
+
+vi.mock(import("~/state/useBriefWorkspace"), () => ({
+  useBriefWorkspace: ((threadRef: { threadId: ThreadId }) => ({
+    readable: true,
+    query: {
+      data: {
+        threadId: threadRef.threadId,
+        questions: storedQuestions.value,
+        items: [],
+        artifacts: [],
+      },
+    },
   })) as never,
 }));
 
@@ -3958,6 +3986,145 @@ describe("question cards of a turn", () => {
     isWorking: false,
     latestRun: { runId, status: "completed", startedAt: CREATED_AT, completedAt: CREATED_AT },
   } as const;
+
+  it("keeps submitted corrections on the original card across separate timeline calls", async () => {
+    const submitted = (notes: string) => ({
+      chosenOptionIds: ["local"],
+      notes,
+      submittedAt: CREATED_AT,
+    });
+    const original: ThreadQuestion = {
+      ...askedQuestion,
+      state: "answered",
+      answeredBy: "user",
+      answer: submitted("Only for unit tests"),
+      sentInMessageId: MessageId.make("original-answer"),
+    };
+    const recorded: ThreadQuestion = {
+      ...askedQuestion,
+      id: "Q2",
+      state: "answered",
+      answeredBy: "agent",
+      answer: submitted("Use it for all checks"),
+      settledFromMessageId: MessageId.make("agent-source"),
+    };
+    const reopened: ThreadQuestion = { ...askedQuestion, id: "Q3" };
+    const resubmitted: ThreadQuestion = {
+      ...reopened,
+      state: "answered",
+      answeredBy: "user",
+      answer: submitted("Use it for smoke tests"),
+      sentInMessageId: MessageId.make("resubmission"),
+    };
+    const replace = (question: ThreadQuestion, replacedBy: string): ThreadQuestion => ({
+      ...question,
+      state: "replaced",
+      replacedBy,
+    });
+    const call = (id: string): Entry => ({
+      kind: "thread-questions",
+      id: `questions-${id.toLowerCase()}`,
+      createdAt: CREATED_AT,
+      runId,
+      questionIds: [id],
+    });
+    const props = baseProps();
+    const initial = [call("Q1"), message("Only for unit tests, please.", {}, "original-answer")];
+    const corrected = [
+      ...initial,
+      message("Actually, use it for all checks.", {}, "agent-source"),
+      call("Q2"),
+    ];
+    const open = [...corrected, call("Q3")];
+    const ui = (timelineEntries: Entry[]) => (
+      <MessagesTimeline {...props} {...ended} timelineEntries={timelineEntries} />
+    );
+
+    setup({ questions: [original] });
+    await using screen = await renderElement(ui(initial));
+    const card = screen.getByRole("region", { name: `Q1: ${askedQuestion.prompt}` });
+    await expect.element(card).toBeVisible();
+    const assertOriginalCard = async () => {
+      await expect.element(card).toBeVisible();
+      expect(screen.getByRole("region", { name: /Q[123]: Which cache/ }).all()).toHaveLength(1);
+    };
+
+    const publish = (questions: ReadonlyArray<ThreadQuestion>) =>
+      act(() => {
+        storedQuestions.value = questions;
+        for (const listener of storedQuestions.listeners) listener();
+      });
+    await publish([replace(original, "Q2"), recorded]);
+    await screen.rerender(ui(corrected));
+    await assertOriginalCard();
+    await expect.element(card.getByRole("button", { name: "Reopen", exact: true })).toBeVisible();
+    await card.getByText("Answer history").click();
+    await expect.element(card.getByText(/Original answer · Answered by you/)).toBeVisible();
+
+    await publish([replace(original, "Q2"), replace(recorded, "Q3"), reopened]);
+    await screen.rerender(ui(open));
+    await assertOriginalCard();
+    await expect
+      .element(card.getByRole("button", { name: "Reopen", exact: true }))
+      .not.toBeInTheDocument();
+    await expect.element(card.getByRole("textbox")).toHaveValue("");
+    await card.getByText("Answer history").click();
+    await expect.element(card.getByText(/Previous answer · Recorded by the agent/)).toBeVisible();
+    await expect.element(card.getByText(/Use it for all checks/)).toBeVisible();
+    await card.getByRole("button", { name: "Show source message" }).nth(1).click();
+    await vi.waitFor(() =>
+      expect(
+        screen.container.querySelector("[data-reference-marked]")?.closest("[data-message-id]"),
+      ).toHaveAttribute("data-message-id", "agent-source"),
+    );
+
+    await publish([replace(original, "Q2"), replace(recorded, "Q3"), resubmitted]);
+    await screen.rerender(ui([...open, message("Use it for smoke tests.", {}, "resubmission")]));
+    await assertOriginalCard();
+    await card.getByRole("button", { name: "Show your correction" }).click();
+    await vi.waitFor(() =>
+      expect(
+        screen.container.querySelector("[data-reference-marked]")?.closest("[data-message-id]"),
+      ).toHaveAttribute("data-message-id", "resubmission"),
+    );
+  });
+
+  it("lists a submitted correction chain once in Sources and keeps ordinary replacements", async () => {
+    const original: ThreadQuestion = {
+      ...askedQuestion,
+      state: "replaced",
+      replacedBy: "Q2",
+      answeredBy: "user",
+      answer: { chosenOptionIds: ["local"], notes: "", submittedAt: CREATED_AT },
+    };
+    const previous: ThreadQuestion = {
+      ...original,
+      id: "Q2",
+      replacedBy: "Q3",
+      answeredBy: "agent",
+    };
+    const latest: ThreadQuestion = { ...askedQuestion, id: "Q3" };
+    const ordinary: ThreadQuestion = {
+      ...askedQuestion,
+      id: "Q4",
+      state: "replaced",
+      replacedBy: "Q5",
+    };
+    setup({ questions: [original, previous, latest, ordinary, { ...askedQuestion, id: "Q5" }] });
+    await using sources = await renderElement(
+      <ContextSources
+        active
+        threadRef={{ environmentId: ENVIRONMENT_ID, threadId: ThreadId.make("thread-1") }}
+      />,
+    );
+    await sources.getByText("Sources", { exact: true }).click();
+    const questions = sources.getByRole("region", { name: "Questions", exact: true });
+    await expect.element(questions).toBeVisible();
+    expect(questions.getByRole("listitem").all()).toHaveLength(3);
+    await expect.element(questions.getByRole("button", { name: /^Q1 ·/ })).toBeVisible();
+    await expect.element(questions.getByRole("button", { name: /^Q4 ·/ })).toBeVisible();
+    await expect.element(questions.getByRole("button", { name: /^Q5 ·/ })).toBeVisible();
+  });
 
   it("moves below the reply once the turn ends, pulsing once and keeping the reader at the end", async () => {
     setup({ questions: [askedQuestion] });

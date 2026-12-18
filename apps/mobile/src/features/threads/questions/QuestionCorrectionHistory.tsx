@@ -35,10 +35,11 @@ export function QuestionCorrectionHistory({
       />
     );
   const { latest, prior } = correction;
+  const latestSource = latest.settledFromMessageId ?? latest.sentInMessageId;
   return (
     <View className="items-start gap-2">
-      {latest.state === "answered" && latest.settledFromMessageId !== undefined
-        ? source("Show your correction", latest.settledFromMessageId)
+      {latest.state === "answered" && latestSource !== undefined
+        ? source("Show your correction", latestSource)
         : null}
       <Button
         label={expanded ? "Hide answer history" : "Show answer history"}
