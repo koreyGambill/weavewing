@@ -3,6 +3,7 @@ import {
   goalStatusNeedsReason,
   GroupError,
   MAX_GOAL_DECISIONS,
+  MAX_GROUP_DOCUMENT_LINKS,
   MAX_GROUP_TRACKER_LINKS,
   type EnvironmentId,
   type GoalDecision,
@@ -97,14 +98,21 @@ export class GroupDecision {
 
   /** Applies the patch and retains goal-only fields when the resulting kind and status allow them. */
   private put(current: Group, patch: Partial<Group>) {
-    const { statusReason, decisions, ...next } = { ...current, ...patch, updatedAt: this.now };
-    const withDecisions =
-      next.kind === "goal" && decisions !== undefined ? { ...next, decisions } : next;
+    const { statusReason, decisions, documentLinks, ...next } = {
+      ...current,
+      ...patch,
+      updatedAt: this.now,
+    };
+    const metadata = {
+      ...next,
+      ...(next.kind === "goal" && decisions !== undefined ? { decisions } : {}),
+      ...(next.kind !== "group" && documentLinks !== undefined ? { documentLinks } : {}),
+    };
     this.groups.set(
       current.id,
       statusReason !== undefined && goalStatusNeedsReason(next.status) && next.kind === "goal"
-        ? { ...withDecisions, statusReason }
-        : withDecisions,
+        ? { ...metadata, statusReason }
+        : metadata,
     );
   }
 
@@ -209,6 +217,7 @@ export class GroupDecision {
       readonly actor: GroupMembershipActor;
       readonly projects: ReadonlySet<ProjectId>;
       readonly threads: ReadonlySet<ThreadId>;
+      readonly threadProjects: ReadonlyMap<ThreadId, ProjectId>;
       readonly topLevelThreads: ReadonlySet<ThreadId>;
       readonly membershipId: MembershipId | undefined;
     },
@@ -283,6 +292,87 @@ export class GroupDecision {
         else if (current.notes !== command.notes)
           update({ notes: command.notes, notesEditedAt: this.now });
         break;
+      case "group.attach-document":
+      case "group.set-document-loading":
+      case "group.detach-document": {
+        const { actor, environmentId } = context;
+        const { homeProject } = current;
+        const isMember = (thread: ScopedThreadRef) =>
+          memberFor(current.id, thread)?.relation === "member" &&
+          thread.environmentId === environmentId &&
+          context.threadProjects.get(thread.threadId) === homeProject.projectId;
+        if (
+          current.kind === "group" ||
+          homeProject.environmentId !== environmentId ||
+          (actor.kind === "thread" && !isMember(actor))
+        ) {
+          return new GroupError({ reason: "document-link-scope" });
+        }
+        const links = current.documentLinks ?? [];
+        const previous = links.find(({ id }) => id === command.linkId);
+        if (command.type === "group.attach-document") {
+          const { source } = command;
+          if (
+            source.kind === "project"
+              ? source.environmentId !== environmentId ||
+                source.projectId !== homeProject.projectId ||
+                !context.projects.has(source.projectId)
+              : !isMember(source.thread) ||
+                (actor.kind === "thread" && !sameThread(actor, source.thread))
+          ) {
+            return new GroupError({ reason: "document-link-scope" });
+          }
+          if (previous !== undefined) return new GroupError({ reason: "document-link-conflict" });
+          if (links.length >= MAX_GROUP_DOCUMENT_LINKS)
+            return new GroupError({ reason: "document-link-limit" });
+        } else if (previous?.revision !== command.expectedRevision) {
+          return new GroupError({ reason: "document-link-conflict" });
+        }
+
+        if (
+          actor.kind === "thread" &&
+          (previous?.userPinned ||
+            (command.type !== "group.detach-document" && command.userPinned !== undefined) ||
+            (command.type === "group.detach-document" && previous?.userChoice !== undefined))
+        ) {
+          return new GroupError({ reason: "document-link-user-controlled" });
+        }
+
+        const revision = (current.documentLinkRevision ?? 0) + 1;
+        if (command.type === "group.detach-document") {
+          update({
+            documentLinks: links.filter((link) => link !== previous),
+            documentLinkRevision: revision,
+          });
+          break;
+        }
+
+        const loading = {
+          choice: actor.kind === "user" ? (previous?.choice ?? command.choice) : command.choice,
+          ...(actor.kind === "user"
+            ? {
+                userChoice: command.choice,
+                userPinned: command.userPinned ?? previous?.userPinned ?? false,
+              }
+            : previous?.userChoice === undefined
+              ? {}
+              : { userChoice: previous.userChoice }),
+        };
+        const link = {
+          id: command.linkId,
+          source: command.type === "group.attach-document" ? command.source : previous!.source,
+          revision,
+          ...loading,
+        };
+        update({
+          documentLinks:
+            previous === undefined
+              ? [...links, link]
+              : links.map((value) => (value === previous ? link : value)),
+          documentLinkRevision: revision,
+        });
+        break;
+      }
       case "group.record-decision":
       case "group.withdraw-decision": {
         if (current.kind !== "goal") return new GroupError({ reason: "goal-required" });
@@ -452,7 +542,12 @@ export class GroupDecision {
         for (const child of children.flatMap((child) =>
           demote(child) ? this.goalSubtree(child) : [child],
         )) {
-          const { statusReason: _reason, decisions: _decisions, ...plain } = child;
+          const {
+            statusReason: _reason,
+            decisions: _decisions,
+            documentLinks: _links,
+            ...plain
+          } = child;
           const promoted =
             child.kind === "goal" && !this.goalParent(current.parentId)
               ? { ...plain, parentId: current.parentId, ...this.kindPatch("group") }

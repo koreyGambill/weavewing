@@ -352,7 +352,12 @@ it.effect(
         yield* fs.symlink(path.join(root, "outside.md"), path.join(repo, "escape.md"));
       }
       const project = { id: projectId, root: repo };
-      const local = { kind: "project", projectId, path: "plan.md" } as const;
+      const local = {
+        kind: "project",
+        environmentId: input.thread.environmentId,
+        projectId,
+        path: "plan.md",
+      } as const;
       const artifact = { kind: "artifact", thread: input.thread, id: "design" } as const;
       const goal = groups[1]!.id;
       const result = yield* select({

@@ -6,6 +6,8 @@ import {
   EnvironmentId,
   EventId,
   GoalDecisionId,
+  GroupDocumentLinkId,
+  GroupDocumentSource,
   GroupId,
   GroupMembership,
   GroupMembershipId,
@@ -46,6 +48,7 @@ import * as QuestionTargets from "./QuestionTargets.ts";
 import { TicketTracker } from "../../ticketTracker/TicketTracker.ts";
 
 const encodeMembership = Schema.encodeEffect(Schema.fromJsonString(GroupMembership));
+const isDocumentSource = Schema.is(GroupDocumentSource);
 const environmentId = EnvironmentId.make("environment:replay");
 const projectId = ProjectId.make("group-project");
 const anotherProjectId = ProjectId.make("second-group-project");
@@ -2101,6 +2104,64 @@ it.effect(
         recordedAt: DateTime.formatIso(yield* DateTime.now),
         withdrawn: false,
       });
+      const linkId = GroupDocumentLinkId.make("00000000-0000-4000-8000-000000000001");
+      const source = { kind: "project", environmentId, projectId, path: "docs/design.md" } as const;
+      const attach = {
+        type: "group.attach-document",
+        groupId: goalId,
+        linkId,
+        source,
+        choice: "full",
+      } as const;
+      assert.isFalse(isDocumentSource({ ...source, path: "../design.md" }));
+      assert.strictEqual(
+        (yield* Effect.flip(run("document-nonmember", [{ ...attach, groupId: second }], actor)))
+          .reason,
+        "document-link-scope",
+      );
+      assert.strictEqual(
+        (yield* Effect.flip(
+          run("document-foreign", [
+            { ...attach, source: { ...source, environmentId: EnvironmentId.make("foreign") } },
+          ]),
+        )).reason,
+        "document-link-scope",
+      );
+      yield* run("document-attach", [attach], actor);
+      yield* run("document-initiative", [{ ...attach, groupId: first }]);
+      const choose = {
+        type: "group.set-document-loading",
+        groupId: goalId,
+        linkId,
+        expectedRevision: 1,
+        choice: "summary",
+      } as const;
+      yield* run("document-choice", [choose], actor);
+      assert.strictEqual(
+        (yield* Effect.flip(run("document-stale", [choose], actor))).reason,
+        "document-link-conflict",
+      );
+      yield* run("document-pin", [{ ...choose, expectedRevision: 2, userPinned: true }]);
+      const pinned = (yield* read)?.documentLinks?.[0];
+      assert.deepEqual(pinned, {
+        id: linkId,
+        source,
+        revision: 3,
+        choice: "summary",
+        userChoice: "summary",
+        userPinned: true,
+      });
+      assert.deepEqual((yield* read)?.decisions, [initial]);
+      const detach = {
+        type: "group.detach-document",
+        groupId: goalId,
+        linkId,
+        expectedRevision: 3,
+      } as const;
+      assert.strictEqual(
+        (yield* Effect.flip(run("document-pinned-detach", [detach], actor))).reason,
+        "document-link-user-controlled",
+      );
       const revise = { ...record, expectedVersion: 1 };
       const results = yield* Effect.all(
         [
@@ -2188,6 +2249,32 @@ it.effect(
         ?.changes.find((change) => change.entity === "group");
       assert.deepEqual(change?.entity === "group" && change.before?.decisions, [revised]);
       assert.deepEqual(change?.entity === "group" && change.after?.decisions, [withdrawnVersion]);
+      assert.deepEqual(change?.entity === "group" && change.after?.documentLinks, [pinned]);
+      assert.deepEqual((yield* read)?.documentLinks, [pinned]);
+      const detached = yield* run("document-detach", [detach]);
+      assert.deepEqual((yield* read)?.documentLinks, []);
+      assert.deepEqual((yield* read)?.decisions, [restored]);
+      const afterDetach = yield* service.history({ initiativeId: first, limit: 20 });
+      const detachedChange = afterDetach.entries
+        .find(({ sequence }) => sequence === detached.sequence)
+        ?.changes.find((change) => change.entity === "group");
+      assert.deepEqual(detachedChange?.entity === "group" && detachedChange.before?.documentLinks, [
+        pinned,
+      ]);
+      assert.deepEqual(
+        detachedChange?.entity === "group" && detachedChange.after?.documentLinks,
+        [],
+      );
+      assert.lengthOf(
+        (yield* service.list()).groups.find(({ id }) => id === first)?.documentLinks ?? [],
+        1,
+      );
+      yield* run("document-reattach", [attach], actor);
+      assert.strictEqual((yield* read)?.documentLinks?.[0]?.revision, 5);
+      assert.strictEqual(
+        (yield* Effect.flip(run("document-stale-detach", [detach]))).reason,
+        "document-link-conflict",
+      );
 
       for (const [groupId, reason] of [
         [first, "goal-required"],

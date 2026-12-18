@@ -1,7 +1,12 @@
 // @effect-diagnostics nodeBuiltinImport:off - Revisions hash the exact resolved Markdown.
 import * as NodeCrypto from "node:crypto";
 
-import type { GroupProjection, ProjectId, ScopedThreadRef } from "@weave/contracts";
+import type {
+  GroupDocumentSource,
+  GroupProjection,
+  ProjectId,
+  ScopedThreadRef,
+} from "@weave/contracts";
 import { isNetworkPath } from "@weave/shared/path";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -20,14 +25,10 @@ import {
   type RetainedDelivery,
 } from "./documentSelection.ts";
 
-type DocumentSource =
-  | { readonly kind: "project"; readonly projectId: ProjectId; readonly path: string }
-  | { readonly kind: "artifact"; readonly thread: ScopedThreadRef; readonly id: string };
-
 interface SelectInput {
   readonly projection: GroupProjection;
   readonly thread: ScopedThreadRef;
-  readonly links: readonly (Omit<Link, "documentId"> & { readonly source: DocumentSource })[];
+  readonly links: readonly (Omit<Link, "documentId"> & { readonly source: GroupDocumentSource })[];
   // Server-supplied after authorizing the current thread's local project and checkout.
   readonly project?: { readonly id: ProjectId; readonly root: string };
   readonly summaries: ReadonlyMap<string, NonNullable<AuthorizedDocument["summary"]>>;
@@ -35,7 +36,9 @@ interface SelectInput {
   readonly bodyBudgetBytes: number;
 }
 
-type Delivery = ReturnType<typeof selectDocuments>[number] & { readonly source?: DocumentSource };
+type Delivery = ReturnType<typeof selectDocuments>[number] & {
+  readonly source?: GroupDocumentSource;
+};
 
 export class AttachedDocuments extends Context.Service<
   AttachedDocuments,
@@ -45,10 +48,10 @@ export class AttachedDocuments extends Context.Service<
 const digest = (parts: readonly (string | number)[]) =>
   NodeCrypto.createHash("sha256").update(JSON.stringify(parts)).digest("hex");
 
-const documentId = (source: DocumentSource, thread: ScopedThreadRef) =>
+const documentId = (source: GroupDocumentSource) =>
   digest(
     source.kind === "project"
-      ? [source.kind, thread.environmentId, source.projectId, source.path]
+      ? [source.kind, source.environmentId, source.projectId, source.path]
       : [source.kind, source.thread.environmentId, source.thread.threadId, source.id],
   );
 
@@ -59,7 +62,7 @@ const make = Effect.gen(function* () {
   const path = yield* Path.Path;
 
   const resolve = Effect.fn("AttachedDocuments.resolve")(function* (
-    source: DocumentSource,
+    source: GroupDocumentSource,
     { project, thread }: SelectInput,
   ): Effect.fn.Return<AuthorizedDocument | "oversized" | undefined> {
     if (source.kind === "artifact") {
@@ -80,6 +83,7 @@ const make = Effect.gen(function* () {
 
     const segments = source.path.split("/");
     if (
+      source.environmentId !== thread.environmentId ||
       project?.id !== source.projectId ||
       !path.isAbsolute(project.root) ||
       isNetworkPath(project.root) ||
@@ -115,14 +119,14 @@ const make = Effect.gen(function* () {
 
   const select = Effect.fn("AttachedDocuments.select")(function* (input: SelectInput) {
     const eligible = eligibleGroups(input.projection, input.thread);
-    const sources = new Map<string, DocumentSource>();
+    const sources = new Map<string, GroupDocumentSource>();
     const links = input.links.flatMap(({ source, ...link }) => {
       if (
         !eligible.has(link.groupId) ||
         ((link.userChoice ?? link.choice) === "detach" && !link.userPinned)
       )
         return [];
-      const id = documentId(source, input.thread);
+      const id = documentId(source);
       sources.set(id, source);
       return [{ ...link, documentId: id }];
     });
