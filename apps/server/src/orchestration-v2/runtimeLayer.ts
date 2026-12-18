@@ -1,3 +1,4 @@
+import * as AttachedDocuments from "../threadWorkspace/AttachedDocuments.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ContextRecords from "../threadInsights/ContextRecords.ts";
 import * as MonitoringStore from "../monitoring/MonitoringStore.ts";
@@ -382,6 +383,8 @@ const layerProviderTurnStartServiceProvided = ProviderTurnStartService.layer.pip
       TurnItemPositionStore.layer,
       // Read for the lines naming what waits on the user ahead of a turn.
       layerThreadWorkspaceProvided,
+      layerGroupServiceProvided,
+      AttachedDocuments.layer.pipe(Layer.provide(layerThreadWorkspaceProvided)),
       layerTextGenerationProvided,
     ),
   ),

@@ -1,3 +1,4 @@
+import * as Documents from "../threadWorkspace/AttachedDocuments.ts";
 import {
   compactionConnectionGeneration,
   DEFAULT_BRIEF_REFRESH_THRESHOLD_PERCENT,
@@ -603,6 +604,9 @@ export const layer: Layer.Layer<
       yield* Effect.serviceOption(ThreadRecord.ThreadRecord),
     );
     const groups = Option.getOrUndefined(yield* Effect.serviceOption(GroupService));
+    const documents = Option.getOrUndefined(
+      yield* Effect.serviceOption(Documents.AttachedDocuments),
+    );
     const decisions = Option.getOrUndefined(yield* Effect.serviceOption(Decisions.Decisions));
     const upkeepDeliveries = makeBriefUpkeepDeliveries();
     const clearPendingContextCarry = Effect.fn("ProviderTurnStartService.clearPendingContextCarry")(
@@ -2000,9 +2004,14 @@ export const layer: Layer.Layer<
         recordDeliveryKey,
         promptFor,
         replayCompaction,
+        recoverDocuments,
         measuredPrompt,
       } = yield* preparePrompt({
         policy: resolvedRuntimePolicy,
+        documentCheckout:
+          isScratch || sandboxKind === "externalSandbox"
+            ? undefined
+            : (resolvedRuntimePolicy.cwd ?? undefined),
         projection,
         run,
         session,
@@ -2563,6 +2572,7 @@ export const layer: Layer.Layer<
         nativeInputRunIds,
         legacyInputRunIds,
         budgetFor,
+        sizingFor,
       } = handoffContext;
       // A provider that cannot resume natively continues an approved switch's stopped turn with
       // the approved history sent inline; without that history it has nothing to send.
@@ -3310,6 +3320,24 @@ export const layer: Layer.Layer<
                 prompt = candidate;
               }
             }
+            const documentContext = yield* recoverDocuments({
+              ...deliveredPrompt,
+              prompt: prompt.text,
+              inlineRoom:
+                promptCharsLeftFor === undefined
+                  ? Effect.succeed(Infinity)
+                  : promptCharsLeftFor({ ...turnInput.message, text: prompt.text }),
+              sizing: sizingFor(prompt.text),
+            });
+            if (documentContext !== "") {
+              const candidate = prompt.withDocuments(documentContext);
+              if (
+                promptCharsLeftFor === undefined ||
+                (yield* promptCharsLeftFor({ ...turnInput.message, text: candidate.text })) >= 0
+              ) {
+                prompt = { ...prompt, ...candidate };
+              }
+            }
             const {
               context,
               text: renderedText,
@@ -3541,7 +3569,7 @@ export const layer: Layer.Layer<
     });
 
     const preparePrompt = Effect.fn("ProviderTurnStartService.preparePrompt")(function* (
-      input: SwitchPromptInput,
+      input: SwitchPromptInput & { readonly documentCheckout?: string | undefined },
       workspacePreview?: Omit<
         Effect.Success<ReturnType<ThreadWorkspace["Service"]["previewTrackedMessages"]>>,
         "workspaceRevision"
@@ -3739,13 +3767,30 @@ export const layer: Layer.Layer<
         Effect.orElseSucceed(() => ({ tokens: null, priority: "chronological" as const })),
       );
       // Only a prompt the user wrote carries a replay; a schedule or a delegating agent sends its own.
-      const replayWanted =
-        replaySettings.tokens !== null &&
+      const ordinaryRecovery =
         !isCompactionCommandMessage(providerMessage) &&
         !goalCommand &&
-        inputMessages.some(fromUser) &&
-        !scheduledInput &&
+        ordinaryUserPrompt &&
         !isDelegatedAppThread(projection.thread);
+      const replayWanted = replaySettings.tokens !== null && ordinaryRecovery;
+      const documentProjection =
+        documents !== undefined &&
+        groups !== undefined &&
+        ordinaryRecovery &&
+        workspacePreview === undefined &&
+        !noteContinuation &&
+        run.manualContinuationOfRunId === undefined
+          ? yield* groups.list().pipe(Effect.orElseSucceed(() => undefined))
+          : undefined;
+      const documentThread = {
+        threadId: projection.thread.id,
+        environmentId: receivingEnvironmentId,
+      };
+      const documentLinks =
+        documentProjection === undefined
+          ? []
+          : Documents.persistedLinks(documentProjection, documentThread);
+      const documentsWanted = documentLinks.length > 0;
       const upkeepWatch =
         upkeepShare !== null &&
         available.lists &&
@@ -3758,7 +3803,9 @@ export const layer: Layer.Layer<
           share: upkeepShare,
         });
       const tracksQuestionPrompts = waitingContext?.tracksQuestionPrompts === true;
-      const readsHistory = resetContext || upkeepWatch || replayWanted || tracksQuestionPrompts;
+      const readsHistory =
+        resetContext || upkeepWatch || replayWanted || tracksQuestionPrompts || documentsWanted;
+      let compactionHistoryKnown = true;
       const compactItems = readsHistory
         ? yield* projectionStore
             .getThreadRecords(projection.thread.id, ["turnItems"], {
@@ -3767,11 +3814,12 @@ export const layer: Layer.Layer<
             })
             .pipe(
               Effect.map(({ turnItems }) => turnItems),
-              Effect.catch((cause) =>
-                Effect.logWarning("Failed to read brief compaction boundaries", { cause }).pipe(
-                  Effect.as([]),
-                ),
-              ),
+              Effect.catch((cause) => {
+                compactionHistoryKnown = false;
+                return Effect.logWarning("Failed to read brief compaction boundaries", {
+                  cause,
+                }).pipe(Effect.as([]));
+              }),
             )
         : [];
       const compactMessages = new Set(
@@ -3875,13 +3923,15 @@ export const layer: Layer.Layer<
       );
       const questionPromptAt = new Map<OrchestrationV2ProviderThread["id"], number>();
       const acceptedQuestionRuns = new Set<OrchestrationV2ProviderThread["id"]>();
+      let documentHistoryKnown = false;
+      const documentPromptAt = new Map<OrchestrationV2ProviderThread["id"], number>();
       const acceptedPromptAt = new Map<OrchestrationV2ProviderThread["id"], number>();
       // Scheduled runs never carry goals, so only other prompts can have delivered a checkpoint.
       const goalPromptAt = new Map<OrchestrationV2ProviderThread["id"], number>();
       if (readsHistory) {
         // The turn-start projection omits prior inputs; read just the IDs that disqualify them.
         const scheduledMessages =
-          goalContext.checkpoint !== "" || tracksQuestionPrompts
+          goalContext.checkpoint !== "" || tracksQuestionPrompts || documentsWanted
             ? yield* projectionStore
                 .getScheduledMessageIds(projection.thread.id)
                 .pipe(
@@ -3893,7 +3943,7 @@ export const layer: Layer.Layer<
                 )
             : null;
         const nonUserMessages =
-          tracksQuestionPrompts && scheduledMessages !== null
+          (tracksQuestionPrompts || documentsWanted) && scheduledMessages !== null
             ? yield* projectionStore
                 .getNonUserPromptMessageIds(projection.thread.id)
                 .pipe(
@@ -3904,6 +3954,7 @@ export const layer: Layer.Layer<
                   ),
                 )
             : undefined;
+        documentHistoryKnown = nonUserMessages !== undefined;
         const attempts = new Map(projection.attempts.map((entry) => [entry.id, entry]));
         const runs = new Map(projection.runs.map((entry) => [entry.id, entry]));
         for (const turn of projection.providerTurns) {
@@ -3932,6 +3983,16 @@ export const layer: Layer.Layer<
             const prior = questionPromptAt.get(turn.providerThreadId) ?? -Infinity;
             questionPromptAt.set(turn.providerThreadId, Math.max(prior, startedAt));
             if (previous.id === run.id) acceptedQuestionRuns.add(turn.providerThreadId);
+          }
+          if (
+            nonUserMessages !== undefined &&
+            !hasSchedule &&
+            !nonUserMessages.has(previous.userMessageId) &&
+            (attempt?.nativeThreadId === undefined ||
+              attempt.nativeThreadId === providerThread.nativeThreadRef?.nativeId)
+          ) {
+            const prior = documentPromptAt.get(turn.providerThreadId) ?? -Infinity;
+            documentPromptAt.set(turn.providerThreadId, Math.max(prior, startedAt));
           }
           if (previous.id === run.id) continue;
           const prior = acceptedPromptAt.get(turn.providerThreadId) ?? -Infinity;
@@ -4076,7 +4137,7 @@ export const layer: Layer.Layer<
           deliveryState.guidanceDigest !== guidanceDigest;
         const guidance = deferred || input.resume || !guidanceDue ? "" : channelGuidance;
         // The user's standing guidance comes last, so a reminder never follows an exception.
-        const assemble = (chatReplay: string, upkeepNote: string) =>
+        const assemble = (chatReplay: string, upkeepNote: string, attached = "") =>
           [
             historicalBrief,
             chatReplay,
@@ -4085,6 +4146,7 @@ export const layer: Layer.Layer<
             sideChatContext,
             restartNote,
             newestContext,
+            attached,
             questions,
             deferred || input.resume ? "" : goals,
             upkeepNote,
@@ -4184,6 +4246,10 @@ export const layer: Layer.Layer<
             : replay === null
               ? withoutReplay
               : renderInput(withInlineContext(context, userText)),
+          withDocuments: (attached: string) => {
+            const context = assemble(replay?.context ?? "", upkeepNote, attached);
+            return { context, text: renderInput(withInlineContext(context, userText)) };
+          },
           replayCost: replay?.selection.costTokens ?? 0,
           canReplay,
           sideChatContext,
@@ -4199,6 +4265,86 @@ export const layer: Layer.Layer<
             upkeep === null ? undefined : { windowStart: upkeep.windowStart, stage: upkeep.stage },
         };
       };
+      const recoverDocuments = Effect.fn("ProviderTurnStartService.recoverDocuments")(function* (
+        shape: Parameters<typeof promptFor>[0] & {
+          prompt: string;
+          inlineRoom: Effect.Effect<number>;
+          sizing: Effect.Effect<HandoffSizing, unknown>;
+        },
+      ) {
+        if (
+          !documentsWanted ||
+          !documentHistoryKnown ||
+          !compactionHistoryKnown ||
+          documents === undefined ||
+          documentProjection === undefined ||
+          shape.compact ||
+          shape.resume ||
+          goalCommand
+        )
+          return "";
+        const sameConversation =
+          shape.target.id === providerThread.id &&
+          shape.target.nativeThreadRef?.nativeId === providerThread.nativeThreadRef?.nativeId;
+        const latestCompaction = compactions(shape.target).reduce<
+          ReturnType<typeof compactions>[number] | undefined
+        >(
+          (latest, next) => (latest === undefined || next.at > latest.at ? next : latest),
+          undefined,
+        );
+        const acceptedAt = documentPromptAt.get(shape.target.id);
+        if (
+          sameConversation &&
+          acceptedAt !== undefined &&
+          (latestCompaction === undefined || acceptedAt >= latestCompaction.at)
+        )
+          return "";
+
+        const sizing = yield* shape.sizing.pipe(Effect.orElseSucceed(() => undefined));
+        if (sizing === undefined) return "";
+        const afterCompaction =
+          latestCompaction === undefined
+            ? undefined
+            : (chatReplayFreshUsage(projection.providerTurns, shape.target.id, latestCompaction.at)
+                ?.usage.usedTokens ?? latestCompaction.afterTokenCount);
+        const room =
+          sizing.windowTokens -
+          sizing.reserveTokens -
+          sizing.turnTokens -
+          (afterCompaction ?? sizing.nativeTokens) -
+          (shape.injectedHistoryTokens ?? 0);
+        const inlineRoom = yield* shape.inlineRoom;
+        const bytes = Math.floor(Math.min(8192, room, inlineRoom)) - 32;
+        if (bytes <= 0) return "";
+        const root = input.documentCheckout;
+        const project =
+          root === undefined || !documentLinks.some(({ source }) => source.kind === "project")
+            ? undefined
+            : yield* projects.getById(projection.thread.projectId).pipe(
+                Effect.map(Option.getOrUndefined),
+                Effect.orElseSucceed(() => undefined),
+              );
+        const checkout =
+          project === undefined
+            ? undefined
+            : (projection.thread.worktreePath ?? project.workspaceRoot);
+        const selected = yield* documents.select({
+          projection: documentProjection,
+          thread: documentThread,
+          links: documentLinks,
+          ...(root === undefined ||
+          checkout === undefined ||
+          !path.isAbsolute(checkout) ||
+          path.resolve(root) !== path.resolve(checkout)
+            ? {}
+            : { project: { id: projection.thread.projectId, root: checkout } }),
+          summaries: new Map(),
+          retained: [],
+          bodyBudgetBytes: bytes,
+          recovery: true,
+        });
+        return Documents.renderRecovery(selected, bytes);
+      });
       // A one-character history stands in so the separators history brings are measured too.
       const measuredPrompt = (input: Omit<Parameters<typeof promptFor>[0], "history">) =>
         promptFor({ ...input, history: " " }).text;
@@ -4211,6 +4357,7 @@ export const layer: Layer.Layer<
         recordDeliveryKey,
         promptFor,
         replayCompaction: replaySource?.compaction,
+        recoverDocuments,
         measuredPrompt,
       };
     });

@@ -12,6 +12,7 @@
     "test-signal": "node --env-file-if-exists=../.env test-signal/run.ts",
     "monitoring-review": "node monitoring-review/run.ts",
     "message-summaries": "node --env-file-if-exists=../.env message-summaries/run.ts",
+    "attached-document-recovery": "node attached-document-recovery/run.ts",
     "saved-context-handoff": "node saved-context-handoff/run.ts",
     "comment-answers": "node --env-file-if-exists=../.env comment-answers/run.ts",
     "context-line-refs": "node context-line-refs/run.ts",

@@ -565,6 +565,7 @@ const layerDevelopmentEnvironmentCheckouts = DevelopmentEnvironmentCheckouts.lay
 );
 
 const layerOrchestrationV2Runtime = RuntimeLayer.layerProduction.pipe(
+  Layer.provide(layerWorkspaceFileSystem),
   Layer.provide(layerDevelopmentEnvironmentHolds),
   Layer.provide(layerDevelopmentEnvironmentCheckouts),
   Layer.provide(UsageLimitSources.layerResetFallback),
