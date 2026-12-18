@@ -674,18 +674,29 @@ export const layer: Layer.Layer<
           groupIndex === undefined
             ? undefined
             : new Map(
-                Array.from(groupIndex.values(), (goal) => [
-                  goal.id,
-                  {
-                    status: questionTargetIsInactive(goal, groupIndex) ? "paused" : goal.status,
-                    userResumedAt:
-                      goal.kind === "goal" &&
-                      goal.status === "active" &&
-                      goal.userResumedAt === goal.statusChangedAt
-                        ? goal.statusChangedAt
-                        : null,
-                  },
-                ]),
+                Array.from(groupIndex.values(), (goal) => {
+                  // An explicit ancestor resume makes a descendant's questions visible again.
+                  if (questionTargetIsInactive(goal, groupIndex))
+                    return [goal.id, { status: "paused", userResumedAt: null }] as const;
+                  let userResumedAt: string | null = null;
+                  for (
+                    let current: typeof goal | undefined = goal;
+                    current !== undefined;
+                    current =
+                      current.parentId === null ? undefined : groupIndex.get(current.parentId)
+                  ) {
+                    const resumed = current.userResumedAt;
+                    if (
+                      current.kind === "goal" &&
+                      current.status === "active" &&
+                      resumed !== undefined &&
+                      resumed === current.statusChangedAt &&
+                      (userResumedAt === null || Date.parse(resumed) > Date.parse(userResumedAt))
+                    )
+                      userResumedAt = resumed;
+                  }
+                  return [goal.id, { status: goal.status, userResumedAt }] as const;
+                }),
               );
         if (
           work.questions.length === 0 &&
@@ -693,7 +704,14 @@ export const layer: Layer.Layer<
           (work.asks ?? []).length === 0
         )
           return undefined;
-        return (recovering: boolean, lastPromptAt: number) => {
+        const tracksQuestionPrompts =
+          userTurn &&
+          available.questions &&
+          snapshot !== null &&
+          work.questions.some(
+            (question) => question.state === "open" && question.sentInMessageId === undefined,
+          );
+        const render = (recovering: boolean, lastPromptAt: number) => {
           const { routine, restored } = goalQuestionContext(
             available.questions ? work.questions : [],
             goals,
@@ -713,6 +731,7 @@ export const layer: Layer.Layer<
           );
           return [renderRestoredQuestions(restored), waiting].filter(Boolean).join("\n");
         };
+        return { tracksQuestionPrompts, render };
       },
       Effect.catch((error) =>
         Effect.logWarning("Could not read the waiting items for a turn", error).pipe(
@@ -3739,8 +3758,8 @@ export const layer: Layer.Layer<
           brief,
           share: upkeepShare,
         });
-      const readsHistory =
-        resetContext || upkeepWatch || replayWanted || waitingContext !== undefined;
+      const tracksQuestionPrompts = waitingContext?.tracksQuestionPrompts === true;
+      const readsHistory = resetContext || upkeepWatch || replayWanted || tracksQuestionPrompts;
       const compactItems = readsHistory
         ? yield* projectionStore
             .getThreadRecords(projection.thread.id, ["turnItems"], {
@@ -3862,8 +3881,6 @@ export const layer: Layer.Layer<
       const goalPromptAt = new Map<OrchestrationV2ProviderThread["id"], number>();
       if (readsHistory) {
         // The turn-start projection omits prior inputs; read just the IDs that disqualify them.
-        const tracksQuestionPrompts =
-          ordinaryUserPrompt && available.questions && waitingContext !== undefined;
         const scheduledMessages =
           goalContext.checkpoint !== "" || tracksQuestionPrompts
             ? yield* projectionStore
@@ -3907,10 +3924,11 @@ export const layer: Layer.Layer<
           const startedAt = DateTime.toEpochMillis(turn.startedAt);
           const messageIds = previous.inputMessageIds ?? [previous.userMessageId];
           const hasSchedule = messageIds.some((id) => scheduledMessages?.has(id));
+          // Queue batching promotes the user's input to userMessageId. Active steers only append.
           if (
             nonUserMessages !== undefined &&
             !hasSchedule &&
-            messageIds.some((id) => !nonUserMessages.has(id))
+            !nonUserMessages.has(previous.userMessageId)
           ) {
             const prior = questionPromptAt.get(turn.providerThreadId) ?? -Infinity;
             questionPromptAt.set(turn.providerThreadId, Math.max(prior, startedAt));
@@ -4015,13 +4033,14 @@ export const layer: Layer.Layer<
         const lastPromptAt = acceptedPromptAt.get(input.target.id) ?? -Infinity;
         const contextReset = resetSince(lastPromptAt);
         const lastQuestionPromptAt = questionPromptAt.get(input.target.id) ?? -Infinity;
-        const questionContextReset = acceptedQuestionRuns.has(input.target.id)
-          ? compactedAt.some((time) => time > lastQuestionPromptAt)
-          : resetSince(lastQuestionPromptAt);
+        const questionContextReset =
+          sameConversation && acceptedQuestionRuns.has(input.target.id)
+            ? compactedAt.some((time) => time > lastQuestionPromptAt)
+            : resetSince(lastQuestionPromptAt);
         const questions =
           deferred || input.resume
             ? ""
-            : (waitingContext?.(questionContextReset, lastQuestionPromptAt) ?? "");
+            : (waitingContext?.render(questionContextReset, lastQuestionPromptAt) ?? "");
         const historicalBrief = deferred || input.resume || !contextReset ? "" : briefContext;
         // An earlier native conversation's compactions say nothing about this one.
         const targetConversationStart = conversationStartedAt(projection, input.target) ?? Infinity;
