@@ -13,6 +13,8 @@ import * as Semaphore from "effect/Semaphore";
 import {
   PullRequestOperationError,
   type PullRequestDetail,
+  type DiffReviewGuide,
+  type GenerateDiffReviewGuideInput,
   type ModelSelection,
   type PullRequestGenerateReviewGuideInput,
   type PullRequestRef,
@@ -38,7 +40,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import { readWorktreeProvider } from "../git/worktreeProvider.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
-import { PATCH_RENDER_PREFIX_ARGS } from "../vcs/GitVcsDriverCore.ts";
+import { REVIEW_DIFF_ARGS, REVIEW_DIFF_PATCH_MAX_OUTPUT_BYTES } from "../vcs/GitVcsDriverCore.ts";
 import * as PullRequestService from "./PullRequestService.ts";
 import { pullRequestSyncKey } from "./pullRequestSyncKey.ts";
 import { reviewGuideInputFromPullRequest } from "./pullRequestReviewGuideInput.ts";
@@ -49,6 +51,9 @@ const COMMIT_HASH_PATTERN = /^[0-9a-f]{7,64}$/;
 export class PullRequestReviewGuideService extends Context.Service<
   PullRequestReviewGuideService,
   {
+    readonly generateDiff: (
+      input: GenerateDiffReviewGuideInput,
+    ) => Effect.Effect<DiffReviewGuide, PullRequestService.PullRequestError>;
     readonly get: (
       input: PullRequestRef,
     ) => Effect.Effect<PullRequestReviewGuideResult, PullRequestService.PullRequestError>;
@@ -62,6 +67,9 @@ export class PullRequestReviewGuideService extends Context.Service<
 >()("weave/pullRequest/PullRequestReviewGuideService") {}
 
 const keyString = (key: ThreadPullRequestKey) => `${key.host}/${key.repository}#${key.number}`;
+
+const usableGuide = (guide: PullRequestReviewGuide | null, detail: PullRequestDetail) =>
+  detail.state !== "open" && detail.changedFiles > 0 && guide?.stops.length === 0 ? null : guide;
 
 const nowIso = Clock.currentTimeMillis.pipe(
   Effect.map((millis) => DateTime.formatIso(DateTime.makeUnsafe(millis))),
@@ -151,7 +159,7 @@ const make = Effect.gen(function* () {
       { concurrency: "unbounded" },
     );
     return {
-      guide,
+      guide: usableGuide(guide, detail),
       run: current.get(keyString(key)) ?? null,
       currentHeadSha: detail.headSha ?? null,
     };
@@ -219,7 +227,6 @@ const make = Effect.gen(function* () {
       );
     // FETCH_HEAD is workspace-global; isolate this run's base from concurrent fetches.
     const baseRef = `refs/weave/review-guide/${runId}/base`;
-    yield* fetch([`+refs/heads/${detail.baseBranch}:${baseRef}`]);
     yield* Effect.addFinalizer(() =>
       git
         .execute({
@@ -229,7 +236,10 @@ const make = Effect.gen(function* () {
         })
         .pipe(Effect.ignore({ log: true })),
     );
-    const baseTip = yield* git.resolveCommit({ cwd: workspaceRoot, revision: baseRef });
+    const fetchBase = (source: string) =>
+      fetch([`+${source}:${baseRef}`]).pipe(
+        Effect.andThen(git.resolveCommit({ cwd: workspaceRoot, revision: baseRef })),
+      );
     const fetchHead = Effect.fn("PullRequestReviewGuideService.fetchHead")(function* (
       number: number,
       reportedSha: string,
@@ -331,44 +341,68 @@ const make = Effect.gen(function* () {
         .removeWorktree({ cwd: workspaceRoot, path, force: true })
         .pipe(Effect.ignore({ log: true })),
     );
-    const mergeBase = yield* git.execute({
-      operation: "PullRequestReviewGuideService.mergeBase",
-      cwd: path,
-      args: ["merge-base", baseTip.commitSha, "HEAD"],
-    });
-    return { path, baseCommit: mergeBase.stdout.trim(), stack: layers };
+    const mergeBase = (base: string) =>
+      git
+        .execute({
+          operation: "PullRequestReviewGuideService.mergeBase",
+          cwd: path,
+          args: ["merge-base", base, "HEAD"],
+        })
+        .pipe(Effect.map((result) => result.stdout.trim()));
+    // After integration the current base can already contain the PR's head.
+    const recordedBase = detail.state === "open" ? undefined : detail.baseSha?.toLowerCase();
+    const historicalBase =
+      recordedBase !== undefined && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(recordedBase)
+        ? yield* mergeBase(recordedBase).pipe(
+            Effect.catch(() =>
+              fetchBase(recordedBase).pipe(Effect.flatMap(({ commitSha }) => mergeBase(commitSha))),
+            ),
+            Effect.orElseSucceed(() => undefined),
+          )
+        : undefined;
+    const baseCommit =
+      historicalBase !== undefined && historicalBase !== resolvedHead.commitSha
+        ? historicalBase
+        : yield* fetchBase(`refs/heads/${detail.baseBranch}`).pipe(
+            Effect.flatMap(({ commitSha }) => mergeBase(commitSha)),
+          );
+    if (
+      detail.state !== "open" &&
+      detail.changedFiles > 0 &&
+      baseCommit === resolvedHead.commitSha
+    ) {
+      return yield* new PullRequestOperationError({
+        operation: "generateReviewGuide",
+        detail:
+          "The pull request is already in the base branch and its original base commit is unavailable.",
+      });
+    }
+    return { path, baseCommit, stack: layers };
   });
 
   const readChange = Effect.fn("PullRequestReviewGuideService.readChange")(function* (
     cwd: string,
-    baseCommit: string,
+    revision: string,
+    comparison = false,
   ) {
     const diff = (args: ReadonlyArray<string>) =>
-      git
-        .execute({
-          operation: "PullRequestReviewGuideService.readChange",
-          cwd,
-          // Override user diff prefixes so the parser can find headers.
-          args: [
-            "-c",
-            "core.quotePath=false",
-            "diff",
-            ...PATCH_RENDER_PREFIX_ARGS,
-            ...args,
-            `${baseCommit}...HEAD`,
-          ],
-          timeoutMs: 60_000,
-          maxOutputBytes: 64 * 1024 * 1024,
-        })
-        .pipe(Effect.map((result) => result.stdout));
-    const [nameOnly, patch] = yield* Effect.all(
-      [
-        diff(["--name-only", "-z"]),
-        diff(["--unified=0", "--no-color", "--no-ext-diff", "--no-textconv"]),
-      ],
+      git.execute({
+        operation: "PullRequestReviewGuideService.readChange",
+        cwd,
+        // Override user diff prefixes so the parser can find headers.
+        args: ["-c", "core.quotePath=false", ...REVIEW_DIFF_ARGS, ...args, revision, "--"],
+        timeoutMs: 60_000,
+        maxOutputBytes: comparison ? REVIEW_DIFF_PATCH_MAX_OUTPUT_BYTES : 64 * 1024 * 1024,
+      });
+    const [names, diffPatch] = yield* Effect.all(
+      [diff(["--name-only", "-z"]), diff([comparison ? "--unified=3" : "--unified=0"])],
       { concurrency: "unbounded" },
     );
-    return parseReviewGuideChange(nameOnly, patch);
+    return {
+      change: parseReviewGuideChange(names.stdout, diffPatch.stdout),
+      patch: diffPatch.stdout,
+      truncated: names.stdoutTruncated || diffPatch.stdoutTruncated,
+    };
   });
 
   const write = Effect.fn("PullRequestReviewGuideService.write")(function* (
@@ -419,7 +453,9 @@ const make = Effect.gen(function* () {
               instructions: projectSettings.reviewGuideInstructions,
               stack: checkout.stack,
             }),
-            change: readChange(checkout.path, checkout.baseCommit),
+            change: readChange(checkout.path, `${checkout.baseCommit}...HEAD`).pipe(
+              Effect.map(({ change }) => change),
+            ),
           },
           { concurrency: "unbounded" },
         ),
@@ -501,15 +537,25 @@ const make = Effect.gen(function* () {
     const locator = yield* requireOwnRepository(key, identity);
     const runKey = keyString(key);
     yield* pullRequests.invalidate({ reference: input });
-    const [detail, stored] = yield* Effect.all([pullRequests.detail(input), readStored(key)], {
+    const [detail, guide] = yield* Effect.all([pullRequests.detail(input), readStored(key)], {
       concurrency: "unbounded",
     });
+    const stored = usableGuide(guide, detail);
     const currentHeadSha = detail.headSha ?? null;
     if (currentHeadSha === null) {
       return yield* new PullRequestOperationError({
         operation: "generateReviewGuide",
         detail: "This host did not report the pull request's head commit.",
       });
+    }
+    if (detail.state !== "open" && input.confirmedHistoricalHeadSha !== currentHeadSha) {
+      return {
+        guide: stored,
+        run: (yield* Ref.get(runs)).get(runKey) ?? null,
+        currentHeadSha,
+        confirmHistoricalHeadSha: currentHeadSha,
+        started: false,
+      };
     }
     const running: PullRequestReviewGuideRun = {
       _tag: "Running",
@@ -520,7 +566,7 @@ const make = Effect.gen(function* () {
     const claimed = yield* ownership.withPermits(1)(
       pullRequests.detail(input).pipe(
         Effect.flatMap((latest) =>
-          (latest.headSha ?? null) !== currentHeadSha
+          (latest.headSha ?? null) !== currentHeadSha || latest.state !== detail.state
             ? Effect.fail(
                 new PullRequestOperationError({
                   operation: "generateReviewGuide",
@@ -584,7 +630,148 @@ const make = Effect.gen(function* () {
     return { guide: stored, run: running, currentHeadSha, started: true };
   });
 
-  return PullRequestReviewGuideService.of({ get, generate });
+  const generateDiff: PullRequestReviewGuideService["Service"]["generateDiff"] = Effect.fn(
+    "PullRequestReviewGuideService.generateDiff",
+  )(function* ({ threadId, source }) {
+    const operation = "generateReviewGuide";
+    const [thread, settings, providers] = yield* Effect.all([
+      threads.getThreadShell(threadId),
+      serverSettings.getSettings,
+      providerRegistry.getProviders,
+    ]).pipe(
+      Effect.mapError(
+        (cause) =>
+          new PullRequestOperationError({
+            operation,
+            detail: "Could not load the thread's review guide settings.",
+            cause,
+          }),
+      ),
+    );
+    if (!settings.reviewGuidesEnabled) {
+      return yield* new PullRequestOperationError({
+        operation,
+        detail: "Review guides are off. Turn them on in Settings → Source Control.",
+      });
+    }
+    const project =
+      thread === null
+        ? Option.none()
+        : yield* projects
+            .getShell(thread.projectId)
+            .pipe(Effect.orElseSucceed(() => Option.none()));
+    if (thread === null || Option.isNone(project)) {
+      return yield* new PullRequestOperationError({
+        operation,
+        detail: "Open a thread in the repository to write a guide for its changes.",
+      });
+    }
+    const cwd = thread.worktreePath ?? project.value.workspaceRoot;
+    const captureChange = Effect.gen(function* () {
+      const tooLarge = () =>
+        new PullRequestOperationError({
+          operation,
+          detail: "The diff is too large to write a complete guide. Choose a smaller comparison.",
+        });
+      if (source._tag === "CommitRange") {
+        const [base, head] = yield* Effect.all([
+          git.resolveCommit({ cwd, revision: source.baseRef }),
+          git.resolveCommit({ cwd, revision: source.headRef }),
+        ]);
+        const { change, patch, truncated } = yield* readChange(
+          cwd,
+          `${base.commitSha}..${head.commitSha}`,
+          true,
+        );
+        if (truncated) return yield* tooLarge();
+        return {
+          title: `${base.commitSha.slice(0, 7)} to ${head.commitSha.slice(0, 7)}`,
+          change,
+          patch,
+        };
+      }
+      const commit =
+        source._tag === "Commit"
+          ? yield* git.resolveCommit({ cwd, revision: source.commitSha })
+          : null;
+      const preview = yield* git.getReviewDiffPreview({
+        cwd,
+        ...(commit !== null
+          ? { commitSha: commit.commitSha }
+          : source._tag === "Uncommitted"
+            ? { sourceKind: "working-tree" as const }
+            : {
+                sourceKind: "branch-range" as const,
+                ...(source._tag !== "Worktree" || source.baseRef === undefined
+                  ? {}
+                  : { baseRef: source.baseRef }),
+              }),
+      });
+      const diff = preview.sources[0];
+      if (diff === undefined) return null;
+      if (diff.truncated || diff.files === undefined) return yield* tooLarge();
+      const change = parseReviewGuideChange(
+        diff.files.map(({ path }) => path).join("\0"),
+        diff.diff,
+      );
+      return { change, title: diff.commitSubject ?? diff.title, patch: diff.diff };
+    });
+    const captured = yield* captureChange.pipe(
+      Effect.mapError((cause) =>
+        cause._tag === "PullRequestOperationError"
+          ? cause
+          : new PullRequestOperationError({
+              operation,
+              detail: "Could not read the Git comparison.",
+              cause,
+            }),
+      ),
+    );
+    if (captured === null || captured.change.files.length === 0) {
+      return yield* new PullRequestOperationError({
+        operation,
+        detail: "This comparison has no changes to guide.",
+      });
+    }
+    const projectSettings = settingsForThread(
+      resolveProjectSettings(settings, thread.projectId).settings,
+      thread.modelSelection,
+    );
+    const modelSelection = ServerSettings.resolveReviewGuideModelSelection(
+      projectSettings,
+      providers,
+      thread.projectId,
+    );
+    const generated = yield* Effect.scoped(
+      Effect.gen(function* () {
+        const scratch = yield* fileSystem.makeTempDirectoryScoped();
+        return yield* textGeneration.generateReviewGuide({
+          cwd: scratch,
+          title: captured.title,
+          patch: captured.patch,
+          modelSelection,
+          projectId: thread.projectId,
+          instructions: projectSettings.reviewGuideInstructions,
+        });
+      }),
+    ).pipe(
+      Effect.mapError(
+        (cause) =>
+          new PullRequestOperationError({
+            operation,
+            detail: failureDetail(Cause.fail(cause)),
+            cause,
+          }),
+      ),
+    );
+    return {
+      title: captured.title,
+      patch: captured.patch,
+      ...normalizeReviewGuide(generated, captured.change),
+    };
+  });
+
+  return PullRequestReviewGuideService.of({ get, generate, generateDiff });
 });
 
 export const layer = Layer.effect(PullRequestReviewGuideService, make);

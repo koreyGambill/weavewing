@@ -88,8 +88,7 @@ export interface ReviewGuideStackLayer {
   readonly state: "open" | "closed" | "merged";
 }
 
-export interface ReviewGuideGenerationInput {
-  cwd: string;
+export interface PullRequestReviewGuideGenerationInput {
   number: number;
   title: string;
   description: string;
@@ -98,9 +97,16 @@ export interface ReviewGuideGenerationInput {
   settledReview: string;
   instructions?: string | undefined;
   stack?: ReadonlyArray<ReviewGuideStackLayer> | undefined;
+}
+
+export type ReviewGuideGenerationInput = (
+  | PullRequestReviewGuideGenerationInput
+  | { title: string; patch: string; instructions?: string | undefined }
+) & {
+  cwd: string;
   modelSelection: ModelSelection;
   projectId?: ProjectId | null | undefined;
-}
+};
 
 export type ReviewGuideGenerationResult = Omit<
   PullRequestReviewGuide,

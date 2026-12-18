@@ -11,6 +11,7 @@ import {
   AuthAccessReadScope,
   AuthAccessWriteScope,
   AuthEnvironmentMaintainScope,
+  AuthFilesystemReadScope,
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
   AuthPreviewOperateScope,
@@ -75,6 +76,23 @@ const setup = Effect.gen(function* () {
 });
 
 describe("command permissions", () => {
+  it.effect("requires filesystem read and agent operate grants to guide a diff", () =>
+    Effect.gen(function* () {
+      const registry = yield* setup;
+      const guide = createCommandPermissions(runtime, WS_METHODS.reviewGenerateDiffGuide);
+      registry.set(sessions(env), withScopes([AuthOrchestrationOperateScope]));
+      expect(registry.get(guide.permissionAtom(env))).toBe(false);
+      registry.set(sessions(env), withScopes([AuthFilesystemReadScope]));
+      expect(registry.get(guide.permissionAtom(env))).toBe(false);
+      registry.set(
+        sessions(env),
+        withScopes([AuthFilesystemReadScope, AuthOrchestrationOperateScope]),
+      );
+      expect(registry.get(guide.permissionAtom(env))).toBe(true);
+      yield* guide.authorize(registry, env);
+    }),
+  );
+
   it.effect("requires the destination read grant to refresh providers", () =>
     Effect.gen(function* () {
       const registry = yield* setup;

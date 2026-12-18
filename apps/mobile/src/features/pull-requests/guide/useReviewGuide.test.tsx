@@ -3,6 +3,7 @@ import {
   type NavigationProp,
   type ParamListBase,
 } from "@react-navigation/native";
+import type { PullRequestReviewGuideResult } from "@weave/contracts";
 import { AsyncResult } from "effect/reactivity";
 import { act, useLayoutEffect } from "react";
 import { createRoot } from "react-dom/client";
@@ -11,6 +12,7 @@ import { expect, it, vi } from "vite-plus/test";
 const mocks = vi.hoisted(() => ({
   enabled: true,
   generate: vi.fn(),
+  alert: vi.fn(),
   query: {
     data: null as { run: { _tag: "Running" | "Completed" | "Failed" } | null } | null,
     isPending: false,
@@ -22,6 +24,8 @@ const mocks = vi.hoisted(() => ({
     refresh: vi.fn<() => void>(),
   },
 }));
+
+vi.mock("react-native", () => ({ Alert: { alert: mocks.alert } }));
 
 vi.mock("@react-navigation/native", async () => {
   const { createRequire } = await import("node:module");
@@ -83,7 +87,10 @@ function createNavigation() {
 function setup() {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   mocks.enabled = true;
-  mocks.generate = vi.fn().mockResolvedValue(AsyncResult.success(undefined));
+  mocks.generate = vi
+    .fn()
+    .mockResolvedValue(AsyncResult.success({ guide: null, run: null, currentHeadSha: null }));
+  mocks.alert.mockReset();
   mocks.query = { data: null, isPending: false, refresh: vi.fn() };
   mocks.otherQuery = { data: null, isPending: false, refresh: vi.fn() };
   const root = createRoot(document.createElement("div"));
@@ -276,7 +283,8 @@ it("leaves generation running when hidden and accepts its completion without a r
   vi.useFakeTimers();
   using _timers = { [Symbol.dispose]: () => vi.useRealTimers() };
   using screen = setup();
-  const generated = Promise.withResolvers<ReturnType<typeof AsyncResult.success<void>>>();
+  const generated =
+    Promise.withResolvers<ReturnType<typeof AsyncResult.success<PullRequestReviewGuideResult>>>();
   mocks.generate.mockReturnValue(generated.promise);
   screen.render();
   let writing: Promise<void>;
@@ -291,7 +299,7 @@ it("leaves generation running when hidden and accepts its completion without a r
   expect(mocks.generate).toHaveBeenCalledTimes(1);
   expect(screen.current.running).toBe(true);
   await act(async () => {
-    generated.resolve(AsyncResult.success(undefined));
+    generated.resolve(AsyncResult.success({ guide: null, run: null, currentHeadSha: null }));
     await writing;
   });
   expect(screen.current.running).toBe(false);
@@ -299,4 +307,24 @@ it("leaves generation running when hidden and accepts its completion without a r
   screen.render();
   expect(mocks.query.refresh).toHaveBeenCalledTimes(beforeHidden + 1);
   expect(vi.getTimerCount()).toBe(0);
+});
+
+it("does not confirm a historical guide when the user cancels", async () => {
+  using screen = setup();
+  screen.render();
+  mocks.generate.mockResolvedValueOnce(
+    AsyncResult.success({
+      guide: null,
+      run: null,
+      currentHeadSha: "head",
+      confirmHistoricalHeadSha: "head",
+    }),
+  );
+  mocks.alert.mockImplementation((_title, _message, actions) => actions[0].onPress());
+
+  await act(async () => screen.current.write());
+
+  expect(mocks.alert).toHaveBeenCalledOnce();
+  expect(mocks.generate).toHaveBeenCalledOnce();
+  expect(screen.current.startError).toBeNull();
 });

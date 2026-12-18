@@ -476,8 +476,16 @@ const make = Effect.gen(function* () {
               return yield* reviewGuides.generate(guideReference(entry.project, entry.target)).pipe(
                 Effect.map((result) => ({
                   ...identity,
-                  outcome: result.started ? ("started" as const) : ("running" as const),
-                  detail: null,
+                  outcome:
+                    result.confirmHistoricalHeadSha !== undefined
+                      ? ("failed" as const)
+                      : result.started
+                        ? ("started" as const)
+                        : ("running" as const),
+                  detail:
+                    result.confirmHistoricalHeadSha !== undefined
+                      ? "This pull request is closed. Open it in Weavewing to confirm writing a guide for its historical diff."
+                      : null,
                 })),
                 Effect.catch((error) =>
                   Effect.succeed({

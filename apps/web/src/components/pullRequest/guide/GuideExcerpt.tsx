@@ -131,8 +131,8 @@ export function GuideExcerpt({
   notes: ReadonlyArray<ExcerptNoteMarker>;
   commenting: ExcerptCommenting | null;
   diffComments: GuideDiffComments | null;
-  loadDiffFiles: FileDiffContentsLoader;
-  onOpenFile: (path: string) => void;
+  loadDiffFiles?: FileDiffContentsLoader | undefined;
+  onOpenFile?: ((path: string) => void) | undefined;
 }) {
   // Keep selections outside ExcerptDiff to survive head reloads.
   const [draft, setDraft] = useState<ExcerptDraft | null>(null);
@@ -168,9 +168,11 @@ export function GuideExcerpt({
             <span className="font-mono text-foreground">{excerpt.path}</span> lines {excerpt.start}-
             {excerpt.end} are not in the loaded diff.
           </span>
-          <Button size="xs" variant="outline" onClick={() => onOpenFile(excerpt.path)}>
-            Open in Code
-          </Button>
+          {onOpenFile ? (
+            <Button size="xs" variant="outline" onClick={() => onOpenFile(excerpt.path)}>
+              Open in Code
+            </Button>
+          ) : null}
         </div>
       )}
     </figure>
@@ -194,14 +196,15 @@ function ExcerptDiff({
   slice: ExcerptSlice;
   draft: ExcerptDraft | null;
   setDraft: (draft: ExcerptDraft | null) => void;
-  loadDiffFiles: FileDiffContentsLoader;
+  loadDiffFiles?: FileDiffContentsLoader | undefined;
   notes: ReadonlyArray<ExcerptNoteMarker>;
   commenting: ExcerptCommenting | null;
   diffComments: GuideDiffComments | null;
-  onOpenFile: (path: string) => void;
+  onOpenFile?: ((path: string) => void) | undefined;
 }) {
   const resolvedTheme = useRenderedAppearance();
-  const loadExcerptFiles = excerptLoader(excerpt, file, slice.rows, loadDiffFiles);
+  const loadExcerptFiles =
+    loadDiffFiles === undefined ? null : excerptLoader(excerpt, file, slice.rows, loadDiffFiles);
 
   const annotations = (() => {
     const groups = new Map<string, DiffLineAnnotation<ExcerptAnnotation>>();
@@ -375,14 +378,16 @@ function ExcerptDiff({
               {excerpt.side === "old" ? "removed code, " : ""}showing {slice.shown} of {slice.total}{" "}
               diff lines
             </span>
-            <Button
-              size="icon-xs"
-              variant="ghost-muted"
-              aria-label={`Open ${excerpt.path} in Code`}
-              onClick={() => onOpenFile(excerpt.path)}
-            >
-              <ArrowUpRightIcon aria-hidden />
-            </Button>
+            {onOpenFile ? (
+              <Button
+                size="icon-xs"
+                variant="ghost-muted"
+                aria-label={`Open ${excerpt.path} in Code`}
+                onClick={() => onOpenFile(excerpt.path)}
+              >
+                <ArrowUpRightIcon aria-hidden />
+              </Button>
+            ) : null}
           </span>
         )}
       />

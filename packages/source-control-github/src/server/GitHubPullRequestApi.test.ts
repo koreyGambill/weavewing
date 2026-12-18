@@ -86,6 +86,7 @@ const coreResponse = (pullRequest: Readonly<Record<string, unknown>> = {}) => ({
         autoMergeRequest: null,
         headRefName: "feature",
         baseRefName: "main",
+        baseRefOid: "b".repeat(40),
         headRefOid: "abc123",
         state: "OPEN",
         createdAt: "2026-07-01T00:00:00Z",
@@ -3784,6 +3785,7 @@ layer("GitHubPullRequestApi.layer", (it) => {
         number: 7,
       });
       expect(mockedExecute).toHaveBeenCalledOnce();
+      expect(detail.baseSha).toBe("b".repeat(40));
       expect(detail.comparison).toBeNull();
       expect(detail.reviewRequestLogins).toEqual(["reviewer"]);
       expect(detail.hasTeamReviewRequest).toBe(true);

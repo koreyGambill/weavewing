@@ -74,6 +74,10 @@ export function createReviewEnvironmentAtoms<R, E>(
     });
   });
   return {
+    generateDiffGuide: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:review:generate-diff-guide",
+      tag: WS_METHODS.reviewGenerateDiffGuide,
+    }),
     branchCommits: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:review:branch-commits",
       tag: WS_METHODS.reviewGetBranchCommits,

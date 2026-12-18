@@ -5,6 +5,7 @@ import {
   AuthAccessReadScope,
   AuthDiagnosticsReadScope,
   AuthEnvironmentMaintainScope,
+  AuthFilesystemReadScope,
   AuthFilesystemWriteScope,
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
@@ -127,6 +128,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.pullRequestsRequestReviewers]: AuthSourceControlWriteScope,
   [WS_METHODS.pullRequestsSetLabels]: AuthSourceControlWriteScope,
   // Writing a guide runs a model on this environment's providers, which reading one does not.
+  [WS_METHODS.reviewGenerateDiffGuide]: AuthOrchestrationOperateScope,
   [WS_METHODS.pullRequestsGenerateReviewGuide]: AuthOrchestrationOperateScope,
   [WS_METHODS.threadsChangeFolder]: AuthOrchestrationOperateScope,
   // Makes a worktree and a branch, as creating a worktree does, then moves the thread there.
@@ -219,6 +221,9 @@ export function clientRpcRequiredScopes(
     // Each comment command can start an agent turn, so a reader sees comments without controls.
     if (typeof type === "string" && COMMENT_COMMAND_TYPES.has(type))
       return [AuthOrchestrationOperateScope];
+  }
+  if (method === WS_METHODS.reviewGenerateDiffGuide) {
+    return [AuthFilesystemReadScope, AuthOrchestrationOperateScope];
   }
   if (method === WS_METHODS.serverListConnectionAttempts) return CONNECTION_ATTEMPTS_READ_SCOPES;
   if (method === WS_METHODS.threadsHandoffToWorktree) {
