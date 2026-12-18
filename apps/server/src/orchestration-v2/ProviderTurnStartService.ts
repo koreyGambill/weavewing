@@ -1,3 +1,4 @@
+import { eligibleGroups, type RetainedDelivery } from "../threadWorkspace/documentSelection.ts";
 import * as Documents from "../threadWorkspace/AttachedDocuments.ts";
 import {
   compactionConnectionGeneration,
@@ -609,6 +610,10 @@ export const layer: Layer.Layer<
     );
     const decisions = Option.getOrUndefined(yield* Effect.serviceOption(Decisions.Decisions));
     const upkeepDeliveries = makeBriefUpkeepDeliveries();
+    const documentDeliveries = new Map<
+      OrchestrationV2ProviderThread["id"],
+      { scope: string; receipts: readonly RetainedDelivery[] }
+    >();
     const clearPendingContextCarry = Effect.fn("ProviderTurnStartService.clearPendingContextCarry")(
       function* (
         targetThreadId: ThreadId,
@@ -2005,6 +2010,7 @@ export const layer: Layer.Layer<
         promptFor,
         replayCompaction,
         recoverDocuments,
+        documentCompactionFor,
         measuredPrompt,
       } = yield* preparePrompt({
         policy: resolvedRuntimePolicy,
@@ -3253,16 +3259,23 @@ export const layer: Layer.Layer<
                 handoff.delivery?.status === "injected" &&
                 settledHere(handoff),
             );
-            if (replayCompaction !== undefined && !compact && !goalCommand && !promptShape.resume) {
+            const recoveryCompaction =
+              replayCompaction ?? documentCompactionFor(runningProviderThread);
+            if (
+              recoveryCompaction !== undefined &&
+              !compact &&
+              !goalCommand &&
+              !promptShape.resume
+            ) {
               // A fresh usage report already includes injections made before it.
               const fresh = chatReplayFreshUsage(
                 projection.providerTurns,
                 runningProviderThread.id,
-                replayCompaction.at,
+                recoveryCompaction.at,
               );
               const measuredAt =
                 fresh === undefined
-                  ? replayCompaction.at
+                  ? recoveryCompaction.at
                   : Math.max(fresh.at, Date.parse(fresh.usage.updatedAt) || fresh.at);
               const unmeasured = new Map(
                 [...projection.contextHandoffs, ...adopted]
@@ -3272,7 +3285,7 @@ export const layer: Layer.Layer<
                       handoff.delivery?.status === "injected" &&
                       settledHere(handoff) &&
                       DateTime.toEpochMillis(handoff.updatedAt) >
-                        Math.max(replayCompaction.at, measuredAt),
+                        Math.max(recoveryCompaction.at, measuredAt),
                   )
                   .map((handoff) => [handoff.id, handoff]),
               );
@@ -3320,7 +3333,7 @@ export const layer: Layer.Layer<
                 prompt = candidate;
               }
             }
-            const documentContext = yield* recoverDocuments({
+            const recoveredDocuments = yield* recoverDocuments({
               ...deliveredPrompt,
               prompt: prompt.text,
               inlineRoom:
@@ -3329,13 +3342,15 @@ export const layer: Layer.Layer<
                   : promptCharsLeftFor({ ...turnInput.message, text: prompt.text }),
               sizing: sizingFor(prompt.text),
             });
-            if (documentContext !== "") {
-              const candidate = prompt.withDocuments(documentContext);
+            let acceptDocuments: (() => void) | undefined;
+            if (recoveredDocuments !== undefined && recoveredDocuments.context !== "") {
+              const candidate = prompt.withDocuments(recoveredDocuments.context);
               if (
                 promptCharsLeftFor === undefined ||
                 (yield* promptCharsLeftFor({ ...turnInput.message, text: candidate.text })) >= 0
               ) {
                 prompt = { ...prompt, ...candidate };
+                acceptDocuments = recoveredDocuments.accept;
               }
             }
             const {
@@ -3387,6 +3402,7 @@ export const layer: Layer.Layer<
                   : Effect.void,
               ),
             );
+            acceptDocuments?.();
             // After provider acceptance, failed delivery bookkeeping must not stop live ingestion.
             const nativeThreadId = runningProviderThread.nativeThreadRef?.nativeId;
             if (deliveredUpkeep !== undefined) {
@@ -3773,15 +3789,25 @@ export const layer: Layer.Layer<
         ordinaryUserPrompt &&
         !isDelegatedAppThread(projection.thread);
       const replayWanted = replaySettings.tokens !== null && ordinaryRecovery;
-      const documentProjection =
+      const scopedDocumentProjection =
         documents !== undefined &&
         groups !== undefined &&
         ordinaryRecovery &&
         workspacePreview === undefined &&
         !noteContinuation &&
-        run.manualContinuationOfRunId === undefined
-          ? yield* groups.list().pipe(Effect.orElseSucceed(() => undefined))
+        (run.manualContinuationOfRunId === undefined ||
+          unsentManualContinuationSource(run, projection) !== undefined)
+          ? yield* groups.list(projection.thread.id).pipe(Effect.orElseSucceed(() => undefined))
           : undefined;
+      // The scoped listing returns direct memberships. Inherited links also need the ancestors.
+      const documentProjection =
+        groups !== undefined &&
+        scopedDocumentProjection?.groups.some(
+          ({ parentId }) =>
+            parentId !== null && !scopedDocumentProjection.groups.some(({ id }) => id === parentId),
+        )
+          ? yield* groups.list().pipe(Effect.orElseSucceed(() => undefined))
+          : scopedDocumentProjection;
       const documentThread = {
         threadId: projection.thread.id,
         environmentId: receivingEnvironmentId,
@@ -3923,15 +3949,13 @@ export const layer: Layer.Layer<
       );
       const questionPromptAt = new Map<OrchestrationV2ProviderThread["id"], number>();
       const acceptedQuestionRuns = new Set<OrchestrationV2ProviderThread["id"]>();
-      let documentHistoryKnown = false;
-      const documentPromptAt = new Map<OrchestrationV2ProviderThread["id"], number>();
       const acceptedPromptAt = new Map<OrchestrationV2ProviderThread["id"], number>();
       // Scheduled runs never carry goals, so only other prompts can have delivered a checkpoint.
       const goalPromptAt = new Map<OrchestrationV2ProviderThread["id"], number>();
       if (readsHistory) {
         // The turn-start projection omits prior inputs; read just the IDs that disqualify them.
         const scheduledMessages =
-          goalContext.checkpoint !== "" || tracksQuestionPrompts || documentsWanted
+          goalContext.checkpoint !== "" || tracksQuestionPrompts
             ? yield* projectionStore
                 .getScheduledMessageIds(projection.thread.id)
                 .pipe(
@@ -3943,7 +3967,7 @@ export const layer: Layer.Layer<
                 )
             : null;
         const nonUserMessages =
-          (tracksQuestionPrompts || documentsWanted) && scheduledMessages !== null
+          tracksQuestionPrompts && scheduledMessages !== null
             ? yield* projectionStore
                 .getNonUserPromptMessageIds(projection.thread.id)
                 .pipe(
@@ -3954,7 +3978,6 @@ export const layer: Layer.Layer<
                   ),
                 )
             : undefined;
-        documentHistoryKnown = nonUserMessages !== undefined;
         const attempts = new Map(projection.attempts.map((entry) => [entry.id, entry]));
         const runs = new Map(projection.runs.map((entry) => [entry.id, entry]));
         for (const turn of projection.providerTurns) {
@@ -3983,16 +4006,6 @@ export const layer: Layer.Layer<
             const prior = questionPromptAt.get(turn.providerThreadId) ?? -Infinity;
             questionPromptAt.set(turn.providerThreadId, Math.max(prior, startedAt));
             if (previous.id === run.id) acceptedQuestionRuns.add(turn.providerThreadId);
-          }
-          if (
-            nonUserMessages !== undefined &&
-            !hasSchedule &&
-            !nonUserMessages.has(previous.userMessageId) &&
-            (attempt?.nativeThreadId === undefined ||
-              attempt.nativeThreadId === providerThread.nativeThreadRef?.nativeId)
-          ) {
-            const prior = documentPromptAt.get(turn.providerThreadId) ?? -Infinity;
-            documentPromptAt.set(turn.providerThreadId, Math.max(prior, startedAt));
           }
           if (previous.id === run.id) continue;
           const prior = acceptedPromptAt.get(turn.providerThreadId) ?? -Infinity;
@@ -4265,6 +4278,22 @@ export const layer: Layer.Layer<
             upkeep === null ? undefined : { windowStart: upkeep.windowStart, stage: upkeep.stage },
         };
       };
+      const documentCompactionFor = (target: OrchestrationV2ProviderThread) => {
+        if (!documentsWanted) return undefined;
+        const startedAt = conversationStartedAt(projection, target);
+        if (
+          startedAt === null &&
+          target.nativeThreadRef?.nativeId !== providerThread.nativeThreadRef?.nativeId
+        )
+          return undefined;
+        return compactions(target).reduce<ReturnType<typeof compactions>[number] | undefined>(
+          (latest, next) =>
+            next.at >= (startedAt ?? -Infinity) && (latest === undefined || next.at > latest.at)
+              ? next
+              : latest,
+          undefined,
+        );
+      };
       const recoverDocuments = Effect.fn("ProviderTurnStartService.recoverDocuments")(function* (
         shape: Parameters<typeof promptFor>[0] & {
           prompt: string;
@@ -4274,7 +4303,6 @@ export const layer: Layer.Layer<
       ) {
         if (
           !documentsWanted ||
-          !documentHistoryKnown ||
           !compactionHistoryKnown ||
           documents === undefined ||
           documentProjection === undefined ||
@@ -4282,31 +4310,21 @@ export const layer: Layer.Layer<
           shape.resume ||
           goalCommand
         )
-          return "";
-        const sameConversation =
-          shape.target.id === providerThread.id &&
-          shape.target.nativeThreadRef?.nativeId === providerThread.nativeThreadRef?.nativeId;
-        const latestCompaction = compactions(shape.target).reduce<
-          ReturnType<typeof compactions>[number] | undefined
-        >(
-          (latest, next) => (latest === undefined || next.at > latest.at ? next : latest),
-          undefined,
-        );
-        const acceptedAt = documentPromptAt.get(shape.target.id);
-        if (
-          sameConversation &&
-          acceptedAt !== undefined &&
-          (latestCompaction === undefined || acceptedAt >= latestCompaction.at)
-        )
-          return "";
+          return undefined;
+        const latestCompaction = documentCompactionFor(shape.target);
 
         const sizing = yield* shape.sizing.pipe(Effect.orElseSucceed(() => undefined));
-        if (sizing === undefined) return "";
+        if (sizing === undefined) return undefined;
         const afterCompaction =
           latestCompaction === undefined
             ? undefined
             : (chatReplayFreshUsage(projection.providerTurns, shape.target.id, latestCompaction.at)
-                ?.usage.usedTokens ?? latestCompaction.afterTokenCount);
+                ?.usage.usedTokens ??
+              latestCompaction.afterTokenCount ??
+              Math.min(
+                shape.target.contextUsage?.usedTokens ?? Infinity,
+                Math.ceil(sizing.windowTokens / 4),
+              ));
         const room =
           sizing.windowTokens -
           sizing.reserveTokens -
@@ -4316,7 +4334,7 @@ export const layer: Layer.Layer<
         const inlineRoom = yield* shape.inlineRoom;
         const availableBytes = Math.floor(Math.min(room, inlineRoom)) - 32;
         const bytes = Math.min(8192 - 32, availableBytes);
-        if (bytes <= 0) return "";
+        if (bytes <= 0) return undefined;
         const root = input.documentCheckout;
         const project =
           root === undefined || !documentLinks.some(({ source }) => source.kind === "project")
@@ -4329,6 +4347,80 @@ export const layer: Layer.Layer<
           project === undefined
             ? undefined
             : (projection.thread.worktreePath ?? project.workspaceRoot);
+        const groupsById = new Map(documentProjection.groups.map((group) => [group.id, group]));
+        const eligible = eligibleGroups(documentProjection, documentThread);
+        const scopedGroups = new Set(eligible);
+        for (const id of scopedGroups) {
+          const parent = groupsById.get(id)?.parentId;
+          if (parent != null) scopedGroups.add(parent);
+        }
+        const scope = channelGuidanceDigest(
+          JSON.stringify([
+            shape.target.nativeThreadRef?.nativeId,
+            shape.target.providerSessionId,
+            latestCompaction,
+            checkout,
+            scopedDocumentProjection?.memberships
+              .filter(({ relation, groupId }) => relation === "member" && eligible.has(groupId))
+              .map(({ id }) => id)
+              .sort(),
+            documentLinks
+              .map(({ groupId, id, revision, choice, userChoice, userPinned }) =>
+                JSON.stringify([groupId, id, revision, choice, userChoice, userPinned]),
+              )
+              .sort(),
+            documentProjection.groups
+              .filter(
+                ({ id, userResumedAt }) => scopedGroups.has(id) && userResumedAt !== undefined,
+              )
+              .map(({ id, userResumedAt }) => JSON.stringify([id, userResumedAt]))
+              .sort(),
+          ]),
+        );
+        const prior = documentDeliveries.get(shape.target.id);
+        const nativeKnown = shape.target.nativeThreadRef?.nativeId != null;
+        const retained = nativeKnown && prior?.scope === scope ? prior.receipts : [];
+        const finish = (
+          entries: Parameters<typeof Documents.renderRecovery>[0],
+          budget: number,
+        ) => {
+          const context = Documents.renderRecovery(entries, budget);
+          const receipts = new Map(retained.map((entry) => [entry.documentId, entry]));
+          for (const entry of entries) {
+            const mode = entry.delivery;
+            if (mode === undefined || mode === "retained" || entry.revision === undefined) continue;
+            // Packing can omit a row or replace its body with an oversized notice.
+            const row = Documents.renderRecovery([entry], budget).match(
+              /<document>\n([^\n]*)\n[\s\S]*?<\/document>/,
+            );
+            if (
+              row !== null &&
+              row[1]?.includes(`"status":"${mode}"`) &&
+              context.includes(row[0])
+            ) {
+              receipts.set(entry.documentId, {
+                documentId: entry.documentId,
+                revision: entry.revision,
+                mode,
+              });
+            }
+          }
+          return {
+            context,
+            accept: () => {
+              if (!nativeKnown || receipts.size === 0) return;
+              documentDeliveries.delete(shape.target.id);
+              documentDeliveries.set(shape.target.id, {
+                scope,
+                receipts: [...receipts.values()].slice(-16),
+              });
+              if (documentDeliveries.size > 256) {
+                const oldest = documentDeliveries.keys().next();
+                if (!oldest.done) documentDeliveries.delete(oldest.value);
+              }
+            },
+          };
+        };
         const selection = {
           projection: documentProjection,
           thread: documentThread,
@@ -4339,21 +4431,21 @@ export const layer: Layer.Layer<
           path.resolve(root) !== path.resolve(checkout)
             ? {}
             : { project: { id: projection.thread.projectId, root: checkout } }),
-          retained: [],
+          retained,
           recovery: true,
         };
-        const selected = yield* documents.select({
+        const selected = (yield* documents.select({
           ...selection,
           summaries: new Map(),
           bodyBudgetBytes: bytes,
-        });
+        })).filter((entry) => entry.delivery !== "retained");
         const pinnedLinks = documentLinks.filter(({ userPinned }) => userPinned === true);
         if (
           availableBytes <= bytes ||
           pinnedLinks.length === 0 ||
           !selected.some((entry) => entry.gap === "oversized")
         )
-          return Documents.renderRecovery(selected, bytes);
+          return finish(selected, bytes);
 
         const pinBytes = Math.min(32 * 1024 - 32, availableBytes);
         const pins = yield* documents.select({
@@ -4376,7 +4468,7 @@ export const layer: Layer.Layer<
             ? { ...pin, groups: entry.groups }
             : entry;
         });
-        return Documents.renderRecovery(
+        return finish(
           expanded,
           expanded.some((entry, index) => entry !== selected[index]) ? pinBytes : bytes,
         );
@@ -4393,6 +4485,7 @@ export const layer: Layer.Layer<
         recordDeliveryKey,
         promptFor,
         replayCompaction: replaySource?.compaction,
+        documentCompactionFor,
         recoverDocuments,
         measuredPrompt,
       };
