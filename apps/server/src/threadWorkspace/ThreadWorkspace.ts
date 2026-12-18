@@ -304,7 +304,10 @@ export class ThreadWorkspace extends Context.Service<
     readonly questionUpdate: (
       input: ThreadQuestionUpdateInput & { readonly correctionText?: string },
       by: "user" | "agent",
-    ) => Effect.Effect<Workspace, ThreadWorkspaceError>;
+    ) => Effect.Effect<
+      Workspace & { readonly correction?: { readonly id: string; readonly replaced: string } },
+      ThreadWorkspaceError
+    >;
     readonly questionDraft: (
       input: ThreadQuestionDraftInput,
     ) => Effect.Effect<Workspace, ThreadWorkspaceError>;
@@ -2464,58 +2467,110 @@ const make = Effect.gen(function* () {
       if (input.state === undefined) return yield* retarget(input);
       // A full scan, so an answer already queued is marked sent before a revision can change.
       const current = yield* read(input.threadId, "drafts");
-      const { index, question } = yield* findQuestion(current, input.id);
-      const now = DateTime.formatIso(yield* DateTime.now);
-      const hasAnsweredPredecessor = current.questions.some(
-        (prior) =>
-          prior.replacedBy === question.id &&
-          prior.answer?.submittedAt != null &&
-          prior.answeredBy !== null,
-      );
-      const {
-        sentInMessageId: _sent,
-        settledFromMessageId: _settled,
-        userChangedAt: _changed,
-        discussedInMessageId: _discussed,
-        wokenAt: _woken,
-        ...card
-      } = withoutSnooze(question);
-      const replaceAnswer = (successor: ThreadQuestion) => {
-        const questions = [...current.questions, successor];
-        questions[index] = { ...question, state: "replaced", replacedBy: successor.id };
-        return commitQuestions(current, questions);
-      };
-      if (input.correctionText !== undefined) {
-        if (
-          (question.state !== "answered" && question.state !== "replaced") ||
-          question.closedAt === null ||
-          question.answer?.submittedAt == null ||
-          (question.answeredBy === "user"
-            ? question.sentInMessageId === undefined
-            : question.answeredBy !== "agent" || !hasAnsweredPredecessor)
-        ) {
+      let { index, question } = yield* findQuestion(current, input.id);
+      const correctionText = input.correctionText?.trim();
+      const explicitTarget =
+        correctionText === undefined
+          ? undefined
+          : /^Correction to (Q[0-9]+):\s+\S/i.exec(correctionText)?.[1]?.toUpperCase();
+      if (correctionText !== undefined) {
+        let retry: ThreadQuestion | undefined;
+        const submitted = (card: ThreadQuestion) =>
+          card.closedAt !== null && card.answer?.submittedAt != null;
+        const attributed = (card: ThreadQuestion) =>
+          submitted(card) &&
+          card.answeredBy === "agent" &&
+          card.settledFromMessageId !== undefined &&
+          card.sentInMessageId === undefined &&
+          card.createdAt === card.closedAt;
+        const predecessor = (card: ThreadQuestion) =>
+          current.questions.find(
+            (prior) =>
+              prior.state === "replaced" && prior.replacedBy === card.id && submitted(prior),
+          );
+
+        // A correction is created answered from an earlier prompt. A reopened card can
+        // also acquire an attributed answer, but its prompt cannot precede its creation.
+        const correctionSources = new Map<MessageId, string>();
+        const rememberSource = (card: ThreadQuestion) => {
+          if (card.settledFromMessageId !== undefined)
+            correctionSources.set(card.settledFromMessageId, card.createdAt);
+        };
+        let root = question;
+        while (attributed(root)) {
+          const prior = predecessor(root);
+          if (
+            prior === undefined ||
+            current.questions.indexOf(prior) >= current.questions.indexOf(root)
+          )
+            break;
+          rememberSource(root);
+          root = prior;
+        }
+        if (root.answeredBy !== "user" || root.sentInMessageId === undefined || !submitted(root))
           return yield* invalid(
             "Only a submitted card answer or its recorded correction can be corrected.",
           );
-        }
-
-        const originalSource = question.sentInMessageId ?? question.settledFromMessageId;
-        const original =
-          originalSource === undefined
-            ? undefined
-            : (yield* orchestrator
-                .getMessagesById(input.threadId, [originalSource])
-                .pipe(Effect.mapError(storage))).get(originalSource);
-        if (question.answeredBy === "user" && original === undefined)
-          return yield* invalid("The submitted answer's source is unavailable.");
-        const correctionText = input.correctionText.trim();
-        const explicitTarget = /^Correction to (Q[0-9]+):\s+\S/i.exec(correctionText)?.[1];
-        if (explicitTarget !== undefined && explicitTarget.toUpperCase() !== question.id)
+        if (
+          explicitTarget !== undefined &&
+          explicitTarget !== question.id &&
+          explicitTarget !== root.id
+        )
           return yield* invalid("The correction names a different question.");
+
+        const successor = (card: ThreadQuestion) =>
+          current.questions.find(
+            (next, position) =>
+              next.id === card.replacedBy &&
+              position > current.questions.indexOf(card) &&
+              attributed(next),
+          );
+        if (explicitTarget === root.id && question === root) {
+          while (question.state === "replaced") {
+            const next = successor(question);
+            if (next === undefined)
+              return yield* invalid("Use the latest answered card to record another correction.");
+            rememberSource(next);
+            question = next;
+          }
+          index = current.questions.indexOf(question);
+        }
+        if (question.state === "answered" && attributed(question)) {
+          const currentSource = yield* orchestrator
+            .getCurrentUserMessageId(input.threadId, { strictCurrentPrompt: true })
+            .pipe(Effect.mapError(storage));
+          if (currentSource === question.settledFromMessageId) {
+            retry = question;
+            question = predecessor(question)!;
+          }
+        } else if (question.state === "replaced" && explicitTarget === undefined) {
+          retry = successor(question);
+        }
+        if (question.state !== "answered" && retry?.state !== "answered")
+          return yield* invalid("Use the latest answered card to record another correction.");
+
+        if (retry !== undefined) rememberSource(retry);
+        const originalSource = question.sentInMessageId ?? question.settledFromMessageId;
+        const historicalMessages = yield* orchestrator
+          .getMessagesById(input.threadId, [
+            ...correctionSources.keys(),
+            ...(originalSource === undefined ? [] : [originalSource]),
+          ])
+          .pipe(Effect.mapError(storage));
+        for (const [messageId, createdAt] of correctionSources) {
+          const message = historicalMessages.get(messageId);
+          if (message === undefined || DateTime.formatIso(message.createdAt) >= createdAt)
+            return yield* invalid(
+              "The recorded correction's source is unavailable or out of order.",
+            );
+        }
+        const original =
+          originalSource === undefined ? undefined : historicalMessages.get(originalSource);
+        if (original === undefined)
+          return yield* invalid("The submitted answer's source is unavailable.");
         const source = yield* orchestrator
           .getCurrentUserMessageId(input.threadId, {
-            soleSince:
-              original === undefined ? question.closedAt : DateTime.formatIso(original.createdAt),
+            soleSince: DateTime.formatIso(original.createdAt),
             strictCurrentPrompt: true,
             allowEarlierPrompts: explicitTarget !== undefined,
           })
@@ -2537,18 +2592,21 @@ const make = Effect.gen(function* () {
           return yield* invalid(
             "Record your interpretation in notes and use only options from the card.",
           );
-        if (question.state === "replaced") {
-          const successor = current.questions.find((entry) => entry.id === question.replacedBy);
-          if (
-            successor?.state === "answered" &&
-            successor.settledFromMessageId === source &&
-            successor.answeredBy === "agent"
-          )
-            return current;
-          return yield* invalid("Use the latest answered card to record another correction.");
+        if (retry !== undefined) {
+          if (retry.settledFromMessageId !== source)
+            return yield* invalid("Use the latest answered card to record another correction.");
+          return { ...current, correction: { id: retry.id, replaced: question.id } };
         }
-
-        const successor: ThreadQuestion = {
+        const {
+          sentInMessageId: _sent,
+          settledFromMessageId: _settled,
+          userChangedAt: _changed,
+          discussedInMessageId: _discussed,
+          wokenAt: _woken,
+          ...card
+        } = withoutSnooze(question);
+        const now = DateTime.formatIso(yield* DateTime.now);
+        const next: ThreadQuestion = {
           ...card,
           id: `Q${current.questions.length + 1}`,
           createdAt: now,
@@ -2558,8 +2616,31 @@ const make = Effect.gen(function* () {
           settledFromMessageId: source,
           answer: { chosenOptionIds, notes, submittedAt: now },
         };
-        return yield* replaceAnswer(successor);
+        const questions = [...current.questions, next];
+        questions[index] = { ...question, state: "replaced", replacedBy: next.id };
+        const updated = yield* commitQuestions(current, questions);
+        return { ...updated, correction: { id: next.id, replaced: question.id } };
       }
+      const now = DateTime.formatIso(yield* DateTime.now);
+      const hasAnsweredPredecessor = current.questions.some(
+        (prior) =>
+          prior.replacedBy === question.id &&
+          prior.answer?.submittedAt != null &&
+          prior.answeredBy !== null,
+      );
+      const {
+        sentInMessageId: _sent,
+        settledFromMessageId: _settled,
+        userChangedAt: _changed,
+        discussedInMessageId: _discussed,
+        wokenAt: _woken,
+        ...card
+      } = withoutSnooze(question);
+      const replaceAnswer = (successor: ThreadQuestion) => {
+        const questions = [...current.questions, successor];
+        questions[index] = { ...question, state: "replaced", replacedBy: successor.id };
+        return commitQuestions(current, questions);
+      };
       let next: ThreadQuestion;
       switch (input.state) {
         case "open": {

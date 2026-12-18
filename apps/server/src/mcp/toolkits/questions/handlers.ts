@@ -142,11 +142,7 @@ export const layer = McpToolAccess.toLayer(QuestionToolkit, {
           "agent",
         )
         .pipe(Effect.mapError(failure));
-      const successor =
-        correctionText === undefined
-          ? null
-          : result.questions.find((question) => question.id === id)?.replacedBy;
-      return successor == null ? { id, state } : { id: successor, state, replaced: id };
+      return result.correction === undefined ? { id, state } : { ...result.correction, state };
     }),
   ),
 });
