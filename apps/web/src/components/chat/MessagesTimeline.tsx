@@ -1,3 +1,4 @@
+import { localQuestionAnswers } from "../questions/questionPlacement.logic";
 import { flushSync } from "react-dom";
 
 import { threadEnvironment } from "../../state/threads";
@@ -946,7 +947,14 @@ const ConversationTimeline = memo(function ConversationTimeline({
   );
   const { workspace: questionsWorkspace, corrections } = useTimelineQuestions(
     citationThreadRef,
-    timelineEntries.some((entry) => entry.kind === "thread-questions"),
+    timelineEntries.some(
+      (entry) =>
+        entry.kind === "thread-questions" ||
+        (entry.kind === "message" &&
+          citationThreadRef !== null &&
+          citationThreadRef.environmentId === activeThreadEnvironmentId &&
+          localQuestionAnswers(entry, citationThreadRef.threadId).length > 0),
+    ),
   );
   const wokenQuestionAt = new Map(
     (questionsWorkspace?.questions ?? []).flatMap((question) =>

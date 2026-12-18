@@ -1,3 +1,4 @@
+import { threadQuestionAnswerRecord } from "@weave/client-runtime/state/thread-questions";
 import { scopeThreadRef, scopedThreadKey } from "@weave/client-runtime/environment";
 import {
   type EnvironmentId,
@@ -393,17 +394,30 @@ it("adds a note with nothing picked as a discussion, with no Discuss button", as
     answer: { chosenOptionIds: [], notes: "Why the PC?", submittedAt: null, draftRevision: 1 },
     answeredBy: null,
   };
+  const forwarded = threadQuestionAnswerRecord("other-thread", {
+    ...noted,
+    answer: { chosenOptionIds: ["mac"], notes: "", submittedAt: null },
+  })!;
+  useComposerDraftStore.getState().setArtifactAnswers(threadRef, [forwarded]);
   // router: false because the card never navigates.
   await using screen = await render(<ComposerCard question={noted} />, { router: false });
   await expect.element(screen.getByRole("button", { name: /Discuss/ })).not.toBeInTheDocument();
   await expect.element(screen.getByRole("checkbox", { name: "Keep open" })).not.toBeInTheDocument();
 
+  await expect.element(screen.getByText("In composer")).not.toBeInTheDocument();
   await userEvent.click(screen.getByRole("button", { name: "Add to message" }));
-  await vi.waitFor(() => expect(composerResponses()).toEqual([["Q8", "discussion"]]));
+  await vi.waitFor(() =>
+    expect(composerResponses()).toEqual([
+      [forwarded.questionId, forwarded.choice],
+      ["Q8", "discussion"],
+    ]),
+  );
   await expect.element(screen.getByText("In composer")).toBeVisible();
 
   await userEvent.click(screen.getByRole("button", { name: "Remove from message" }));
-  await vi.waitFor(() => expect(composerResponses()).toEqual([]));
+  await vi.waitFor(() =>
+    expect(composerResponses()).toEqual([[forwarded.questionId, forwarded.choice]]),
+  );
   await expect.element(screen.getByRole("button", { name: "Add to message" })).toBeVisible();
 });
 

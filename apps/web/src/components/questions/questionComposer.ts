@@ -3,7 +3,7 @@ import {
   syncComposerQuestionAnswers,
   withoutThreadQuestionRecords,
   threadQuestionsInComposer,
-  withComposerQuestionAnswer,
+  withScopedComposerQuestionAnswer,
   withoutComposerQuestionAnswer,
 } from "@weave/client-runtime/state/thread-questions";
 import { waitingItemDiscussRecord } from "@weave/client-runtime/state/waiting-item-references";
@@ -40,7 +40,7 @@ const answersOf = (threadRef: ComposerThreadTarget) =>
 export function useQuestionsInComposer(
   threadRef: ScopedThreadRef | null,
 ): ReadonlyMap<string, "answer" | "discuss"> {
-  return threadQuestionsInComposer(useComposerArtifactAnswers(threadRef));
+  return threadQuestionsInComposer(useComposerArtifactAnswers(threadRef), threadRef?.threadId);
 }
 
 /**
@@ -53,7 +53,10 @@ export function addQuestionAnswersToComposer(
   records: ReadonlyArray<ArtifactAnswerContextRecord>,
 ): boolean {
   if (records.length === 0) return true;
-  const next = records.reduce(withComposerQuestionAnswer, answersOf(threadRef));
+  const next = records.reduce(
+    (held, record) => withScopedComposerQuestionAnswer(held, record, threadRef.threadId),
+    answersOf(threadRef),
+  );
   if (
     composerAttachmentCountWithQuestionChips(threadRef, next) > PROVIDER_SEND_TURN_MAX_ATTACHMENTS
   ) {
@@ -71,13 +74,14 @@ export function addQuestionAnswersToComposer(
 
 /** Takes a question's answer out of the composer; its draft stays on the question. */
 export function removeQuestionAnswerFromComposer(
-  threadRef: ComposerThreadTarget,
+  threadRef: ScopedThreadRef,
   questionId: string,
+  target: ComposerThreadTarget = threadRef,
 ) {
-  const current = answersOf(threadRef);
-  const next = withoutComposerQuestionAnswer(current, questionId);
+  const current = answersOf(target);
+  const next = withoutComposerQuestionAnswer(current, questionId, threadRef.threadId);
   if (next.length !== current.length)
-    useComposerDraftStore.getState().setArtifactAnswers(threadRef, next);
+    useComposerDraftStore.getState().setArtifactAnswers(target, next);
 }
 
 /** Puts a discussion of the question in the composer as its one chip; its draft note goes with it. */
@@ -148,7 +152,7 @@ export function syncQuestionAnswersInComposer(
     ),
   );
   const answering = new Set(
-    [...threadQuestionsInComposer(answersOf(threadRef))].flatMap(([id, kind]) =>
+    [...threadQuestionsInComposer(answersOf(threadRef), threadRef.threadId)].flatMap(([id, kind]) =>
       kind === "answer" ? [id] : [],
     ),
   );

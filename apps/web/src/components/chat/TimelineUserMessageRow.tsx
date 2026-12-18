@@ -99,7 +99,7 @@ import { MESSAGE_HEADING_LEVEL, MessageAuthorHeading } from "./TimelineRowParts"
 import { UserMessageContextReferenceChip } from "./UserMessageContextChips";
 import { sentChipNoteImages } from "../questions/sentChipNoteImages";
 import { useMessageReferenceMark } from "./questionReferenceReveal";
-import { composerAnsweredQuestionIds } from "@weave/client-runtime/state/thread-questions";
+import { localQuestionAnswers, submittedCorrectionRef } from "../questions/questionPlacement.logic";
 import { sentContextBlocks } from "@weave/shared/sentContext";
 import {
   SentContextBlocks,
@@ -441,6 +441,16 @@ function UserTimelineRow({
   const senderLabel = sender?.title.trim() || senderShell?.title.trim() || "Agent";
   const resolvedContext = resolveUserMessageContext({ ...row.message, text: userMessage.text });
   const sentBlocks = sentContextBlocks(resolvedContext);
+  const questionDisplayRefs = new Map<string, string>();
+  if (
+    ctx.threadRef?.environmentId === ctx.activeThreadEnvironmentId &&
+    ctx.questionCorrections?.size
+  ) {
+    for (const record of localQuestionAnswers(row, ctx.threadRef.threadId)) {
+      const ref = submittedCorrectionRef(record, row.message.id, ctx.questionCorrections);
+      if (ref !== undefined) questionDisplayRefs.set(record.contextId, ref);
+    }
+  }
   const previewImages = userImages.filter((image) => image.name.startsWith("preview-annotation-"));
   const revertTurnCount = row.revertTurnCount;
   const attachmentReferences = collectComposerContextReferences(resolvedContext.text).flatMap(
@@ -619,32 +629,10 @@ function UserTimelineRow({
         : record?.kind === "file"
           ? (userFiles.find((file) => file.id === record.attachmentId) ?? null)
           : null;
-    const chain =
-      record?.kind === "artifact-answer" &&
-      ctx.threadRef &&
-      ctx.threadRef.environmentId === ctx.activeThreadEnvironmentId &&
-      userMessage.attribution === null &&
-      !sender &&
-      row.message.senderThreadId === undefined &&
-      (row.projectedItem === undefined ||
-        (row.projectedItem.visibility === "local" &&
-          row.projectedItem.sourceThreadId === ctx.threadRef.threadId)) &&
-      composerAnsweredQuestionIds(ctx.threadRef.threadId, [record]).length > 0
-        ? ctx.questionCorrections?.get(record.questionId)
-        : undefined;
-    const sentQuestion =
-      chain && record?.kind === "artifact-answer"
-        ? [chain.latest, ...chain.prior].find(
-            (question) =>
-              question.id === record.questionId &&
-              question.prompt === record.question &&
-              question.sentInMessageId === row.message.id,
-          )
-        : undefined;
     return (
       <span data-thread-find-ignore>
         <UserMessageContextReferenceChip
-          questionDisplayRef={sentQuestion ? chain?.prior[0]?.id : undefined}
+          questionDisplayRef={questionDisplayRefs.get(reference.contextId)}
           reference={reference}
           record={record}
           annotationImage={annotationImage}
@@ -861,6 +849,7 @@ function UserTimelineRow({
     <SentContextExpansionProvider
       messageId={row.message.id}
       blocks={sentBlocks}
+      questionDisplayRefs={questionDisplayRefs}
       images={userImages}
       onOpenImage={(image) => {
         const preview = buildExpandedImagePreview(userImages, image.id);

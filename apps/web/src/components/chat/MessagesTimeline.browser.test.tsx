@@ -50,7 +50,11 @@ import { ContextArchiveRow } from "./ContextArchiveRow";
 import { createWorkspaceFocusController, workspaceAreaProps } from "../../lib/workspaceFocus";
 import { resolveTimelineIsAtEnd } from "./MessagesTimeline.logic";
 import { makeStreamingTimelineFixture, makeThreadFixture } from "../../test-fixtures";
-import { revealAnswerInChat, revealQuestionInChat, revealTaskInChat } from "../questions/questionReveal";
+import {
+  revealAnswerInChat,
+  revealQuestionInChat,
+  revealTaskInChat,
+} from "../questions/questionReveal";
 import { captureAssistantMessageOpening } from "../../lib/assistantTextSelection";
 import { chatMarkdownClipboardPayload } from "../../markdown-clipboard";
 import {
@@ -4011,7 +4015,9 @@ describe("question cards of a turn", () => {
       <MessagesTimeline
         {...props}
         timelineEntries={
-          loaded ? [...filler.slice(0, 30), ...framedEntries, ...filler.slice(30)] : filler.slice(80)
+          loaded
+            ? [...filler.slice(0, 30), ...framedEntries, ...filler.slice(30)]
+            : filler.slice(80)
         }
         historyControls={{
           hasMoreHistory: !loaded,
@@ -4175,7 +4181,36 @@ describe("question cards of a turn", () => {
         screen.container.querySelector("[data-reference-marked]")?.closest("[data-message-id]"),
       ).toHaveAttribute("data-message-id", "resubmission"),
     );
-    await screen.rerender(ui([...open, sent, forwardedMessage]));
+    const adopted = [sent, forwardedMessage];
+    await screen.rerender(ui(adopted));
+    await expect.element(correctedChip).toBeVisible();
+    await screen.getByRole("button", { name: "Show the full question Q1" }).click();
+    const localBlock = screen.container.querySelector(
+      '[data-message-id="resubmission"] [data-question-reference="Q3"]',
+    );
+    expect(localBlock?.querySelector("span")?.textContent).toBe("Q1");
+
+    const adoptedTimeline = (entries: Entry[]) => (
+      <ThreadTimeline
+        {...props}
+        {...ended}
+        threadDetailRef={parseScopedThreadKey(props.routeThreadKey)}
+        entriesInput={{ optimisticMessages: [], waitingCards: true }}
+        draftEntries={entries}
+        questionDismissals={[]}
+        historyComplete
+        activeThreadKey={props.routeThreadKey}
+        syncing={false}
+        detailLoading={false}
+      />
+    );
+    await screen.rerender(adoptedTimeline([forwardedMessage]));
+    await expect.element(card).not.toBeInTheDocument();
+    await screen.rerender(adoptedTimeline(adopted));
+    await assertOriginalCard();
+    await expect
+      .element(screen.getByRole("button", { name: "Show the full question Q3" }))
+      .toBeVisible();
     await expect.element(screen.getByRole("button", { name: chip })).toBeVisible();
   });
 

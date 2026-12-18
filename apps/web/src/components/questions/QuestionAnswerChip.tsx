@@ -345,7 +345,7 @@ function EditableQuestionAnswerChip(props: {
         failed={draft.failed}
         onRetry={draft.retry}
         message={message}
-        onRemove={() => removeQuestionAnswerFromComposer(composerTarget, question.id)}
+        onRemove={() => removeQuestionAnswerFromComposer(threadRef, question.id, composerTarget)}
         goTo={goTo}
       >
         {question.options.length > 0 ? (

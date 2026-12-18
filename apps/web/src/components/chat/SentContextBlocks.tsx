@@ -43,6 +43,7 @@ import type { ChatImageAttachment } from "../../types";
 interface SentContextExpansion {
   readonly messageId: string;
   readonly blocks: readonly SentContextBlock[];
+  readonly questionDisplayRefs: ReadonlyMap<string, string>;
   /** The message's images, which an opened answer shows where its note marks them. */
   readonly images: ReadonlyArray<ChatImageAttachment>;
   readonly onOpenImage: (image: ChatImageAttachment) => void;
@@ -78,6 +79,7 @@ const canExpand = (block: SentContextBlock) =>
 export function SentContextExpansionProvider(props: {
   messageId: string;
   blocks: readonly SentContextBlock[];
+  questionDisplayRefs: ReadonlyMap<string, string>;
   images: ReadonlyArray<ChatImageAttachment>;
   onOpenImage: (image: ChatImageAttachment) => void;
   children: ReactNode;
@@ -91,6 +93,7 @@ export function SentContextExpansionProvider(props: {
   const value: SentContextExpansion = {
     messageId: props.messageId,
     blocks: props.blocks,
+    questionDisplayRefs: props.questionDisplayRefs,
     images: props.images,
     onOpenImage: props.onOpenImage,
     expanded: open,
@@ -124,10 +127,11 @@ export function SentContextExpandToggle(props: { contextId: string }) {
   if (!expansion || !block) return null;
   const open = expansion.expanded.has(block.contextId);
   const questionId = sentReferenceQuestionId(block.record);
+  const displayRef = expansion.questionDisplayRefs.get(block.contextId) ?? questionId;
   const action =
     questionId === null
       ? `${open ? "Hide" : "Show"} what ${block.label} sent`
-      : `${open ? "Hide" : "Show"} the full question ${questionId}`;
+      : `${open ? "Hide" : "Show"} the full question ${displayRef}`;
   return (
     <Tooltip>
       <TooltipTrigger
@@ -295,7 +299,7 @@ function AnswerBlock(props: { block: SentContextBlock; messageId: string; open: 
     >
       <div data-thread-find-ignore className="mb-1 flex flex-wrap items-center gap-2 text-xs">
         <span className="min-w-0 truncate font-medium">
-          {questionId ?? record.title}
+          {expansion?.questionDisplayRefs.get(block.contextId) ?? questionId ?? record.title}
           {mode === "discuss" ? (
             <span className="text-muted-foreground">
               {record.kind === "waiting-item" ? " · discussion" : " · comment"}
