@@ -144,8 +144,8 @@ function chatCandidate(
   const text = projectComposerContextForProvider({
     text: stripAttachmentOnlyBootstrapPrompt(sent.text),
     records,
-  }).trim();
-  if (text === "") return null;
+  });
+  if (text.trim() === "") return null;
   const message = historicalMessage(item, receivingEnvironmentId);
   return message === null
     ? null
@@ -218,13 +218,22 @@ export function selectChatReplay(input: ChatReplayInput): ChatReplaySelection {
   };
 
   const newestFirst = units.toReversed();
+  const userSide = (unit: ReadonlyArray<number>) =>
+    unit.some((index) => candidates[index]!.message.role === "user");
+  const recentUsers = candidates
+    .flatMap((candidate, index) => (candidate.message.role === "user" ? [index] : []))
+    .slice(-2);
+  const remaining = newestFirst.filter((unit) => {
+    if (!recentUsers.some((index) => unit.includes(index))) return true;
+    tryKeep(unit);
+    return false;
+  });
+
   if (input.priority === "chronological") {
-    for (const unit of newestFirst) if (!tryKeep(unit)) break;
+    for (const unit of remaining) if (!tryKeep(unit)) break;
   } else {
-    const userSide = (unit: ReadonlyArray<number>) =>
-      unit.some((index) => candidates[index]!.message.role === "user");
-    for (const unit of newestFirst) if (userSide(unit)) tryKeep(unit);
-    for (const unit of newestFirst) if (!userSide(unit)) tryKeep(unit);
+    for (const unit of remaining) if (userSide(unit)) tryKeep(unit);
+    for (const unit of remaining) if (!userSide(unit)) tryKeep(unit);
   }
 
   const messages = messagesOf(kept);
