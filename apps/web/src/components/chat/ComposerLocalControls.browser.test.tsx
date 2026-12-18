@@ -618,7 +618,11 @@ it("fits all four pills and the navigation on one line in a 390 px window", asyn
   // The area opens above the row, so the buttons and the composer below stay on screen.
   await vi.waitFor(() => {
     const row = document.querySelector("[data-composer-local-controls]")!;
-    const composer = row.nextElementSibling!.getBoundingClientRect();
+    const composer = page
+      .getByTestId("composer-editor")
+      .element()
+      .closest('[data-slot="composer-shell"]')!
+      .getBoundingClientRect();
     expect(row.contains(area("Answers in this thread").element())).toBe(true);
     expect(
       area("Answers in this thread").element().getBoundingClientRect().top,
