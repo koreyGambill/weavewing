@@ -44,6 +44,8 @@ class DesignDocumentError extends Schema.TaggedError<DesignDocumentError>()("Des
   }
 }
 
+const isDesignDocumentError = Schema.is(DesignDocumentError);
+
 export class DesignDocumentFiles extends Context.Service<
   DesignDocumentFiles,
   {
@@ -203,7 +205,7 @@ const make = Effect.gen(function* () {
         }
       },
       catch: (cause) =>
-        cause instanceof DesignDocumentError
+        isDesignDocumentError(cause)
           ? cause
           : new DesignDocumentError({
               reason: (cause as NodeJS.ErrnoException).code === "EEXIST" ? "exists" : "destination",

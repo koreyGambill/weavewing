@@ -193,6 +193,8 @@ const NON_COMPLETING_TERMINAL_RUN_STATUSES: ReadonlySet<OrchestrationV2Run["stat
   "rolled_back",
 ]);
 
+const encodeDocumentRecoveryScope = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
+
 export const isProviderTurnStartError = Schema.is(ProviderTurnStartError);
 const isProviderAdapterProtocolError = Schema.is(ProviderAdapter.ProviderAdapterProtocolError);
 const isProviderAdapterOpenSessionError = Schema.is(
@@ -4358,29 +4360,27 @@ export const layer: Layer.Layer<
           const parent = groupsById.get(id)?.parentId;
           if (parent != null) scopedGroups.add(parent);
         }
-        const scope = channelGuidanceDigest(
-          JSON.stringify([
-            shape.target.nativeThreadRef?.nativeId,
-            shape.target.providerSessionId,
-            latestCompaction,
-            checkout,
-            scopedDocumentProjection?.memberships
-              .filter(({ relation, groupId }) => relation === "member" && eligible.has(groupId))
-              .map(({ id }) => id)
-              .sort(),
-            documentLinks
-              .map(({ groupId, id, source, revision, choice, userChoice, userPinned }) =>
-                JSON.stringify([groupId, id, source, revision, choice, userChoice, userPinned]),
-              )
-              .sort(),
-            documentProjection.groups
-              .filter(
-                ({ id, userResumedAt }) => scopedGroups.has(id) && userResumedAt !== undefined,
-              )
-              .map(({ id, userResumedAt }) => JSON.stringify([id, userResumedAt]))
-              .sort(),
-          ]),
-        );
+        const encodedScope = yield* encodeDocumentRecoveryScope([
+          shape.target.nativeThreadRef?.nativeId,
+          shape.target.providerSessionId,
+          latestCompaction,
+          checkout,
+          scopedDocumentProjection?.memberships
+            .filter(({ relation, groupId }) => relation === "member" && eligible.has(groupId))
+            .map(({ id }) => id)
+            .sort(),
+          documentLinks
+            .map(({ groupId, id, source, revision, choice, userChoice, userPinned }) =>
+              JSON.stringify([groupId, id, source, revision, choice, userChoice, userPinned]),
+            )
+            .sort(),
+          documentProjection.groups
+            .filter(({ id, userResumedAt }) => scopedGroups.has(id) && userResumedAt !== undefined)
+            .map(({ id, userResumedAt }) => JSON.stringify([id, userResumedAt]))
+            .sort(),
+        ]).pipe(Effect.orElseSucceed(() => undefined));
+        if (encodedScope === undefined) return undefined;
+        const scope = channelGuidanceDigest(encodedScope);
         const prior = documentDeliveries.get(shape.target.id);
         const nativeKnown = shape.target.nativeThreadRef?.nativeId != null;
         const previous = nativeKnown && prior?.scope === scope ? prior : undefined;

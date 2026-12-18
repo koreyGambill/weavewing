@@ -18,7 +18,7 @@ import * as Workspaces from "./ThreadWorkspace.ts";
 const timestamp = "2026-12-18T00:00:00.000Z";
 const thread = { threadId: "thread", environmentId: "local" };
 const goal = "00000000-0000-4000-8000-000000000001";
-const projection = Schema.decodeUnknownSync(GroupProjection)({
+const projection = Schema.decodeSync(GroupProjection)({
   sequence: 1,
   groups: [
     {
@@ -85,7 +85,12 @@ it.effect("recovers a complete pinned Markdown file with expanded headroom", () 
       links: [
         {
           groupId,
-          source: { kind: "project" as const, environmentId: "local", projectId, path: filename },
+          source: {
+            kind: "project" as const,
+            environmentId: projection.memberships[0]!.thread.environmentId,
+            projectId,
+            path: filename,
+          },
           userPinned: true,
         },
       ],
