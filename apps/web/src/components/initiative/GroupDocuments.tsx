@@ -8,7 +8,9 @@ import {
 import * as Schema from "effect/Schema";
 import { useState } from "react";
 
+import { readPrimaryEnvironmentTarget } from "../../environments/primary/target";
 import { randomUUID } from "../../lib/utils";
+import { usePrimaryEnvironmentId } from "../../state/environments";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
@@ -27,15 +29,27 @@ export function GroupDocuments({
   initiative?: boolean;
 }) {
   const mutation = useGoalMutation(environmentId);
+  const primaryEnvironmentId = usePrimaryEnvironmentId();
+  const [saving, setSaving] = useState(false);
+  const [saveResult, setSaveResult] = useState<{ path: string } | { error: string } | null>(null);
   const [adding, setAdding] = useState(false);
   const [path, setPath] = useState("");
   const links = group.documentLinks ?? [];
   const source = { ...group.homeProject, kind: "project", path: path.trim() } as const;
   const canEdit = mutation.allowed && group.homeProject.environmentId === environmentId;
   const canAttach = canEdit && links.length < MAX_GROUP_DOCUMENT_LINKS;
+  const saveDocument =
+    environmentId === primaryEnvironmentId &&
+    group.homeProject.environmentId === environmentId &&
+    typeof window !== "undefined" &&
+    window.navigator.platform.startsWith("Mac") &&
+    window.desktopBridge &&
+    readPrimaryEnvironmentTarget()?.source === "desktop-managed"
+      ? window.desktopBridge.saveDesignDocument
+      : undefined;
   const Heading = initiative ? "h3" : "h4";
 
-  if (!canAttach && links.length === 0) return null;
+  if (!saveDocument && !canAttach && links.length === 0) return null;
   return (
     <section
       aria-label={initiative ? "Documents" : `${group.name} documents`}
@@ -47,6 +61,30 @@ export function GroupDocuments({
     >
       <div className="flex flex-wrap items-center justify-between gap-x-2">
         <Heading className="text-xs font-semibold">Documents</Heading>
+        {saveDocument && (
+          <Button
+            size="xs"
+            variant="ghost-muted"
+            disabled={saving}
+            onClick={async () => {
+              setSaving(true);
+              setSaveResult(null);
+              try {
+                const savedPath = await saveDocument("# Design\n");
+                if (savedPath !== null) setSaveResult({ path: savedPath });
+              } catch (error) {
+                setSaveResult({
+                  error:
+                    error instanceof Error ? error.message : "Could not save the design document.",
+                });
+              } finally {
+                setSaving(false);
+              }
+            }}
+          >
+            New design document
+          </Button>
+        )}
         {canAttach && (
           <Button
             size="xs"
@@ -59,6 +97,17 @@ export function GroupDocuments({
           </Button>
         )}
       </div>
+      {saveResult &&
+        ("path" in saveResult ? (
+          <p role="status" className="break-words text-xs text-muted-foreground">
+            Saved to {saveResult.path}. To link it here, attach it separately using a
+            project-relative path.
+          </p>
+        ) : (
+          <p role="alert" className="text-xs text-destructive">
+            {saveResult.error}
+          </p>
+        ))}
       {adding && canAttach && (
         <form
           className="flex flex-wrap items-center gap-1"
@@ -108,9 +157,9 @@ export function GroupDocuments({
                   <span className="text-muted-foreground">
                     {link.source.kind === "project" ? "Project file" : "Artifact"}
                     {" · "}
-                    {link.userChoice === undefined ? "Agent choice" : "Your choice"}
-                    {` · ${choiceLabels[choice]}`}
-                    {link.userPinned && " · Full text pinned"}
+                    {link.userPinned
+                      ? `Full text pinned · ${choiceLabels[choice]} when unpinned`
+                      : `${link.userChoice === undefined ? "Agent choice" : "Your choice"} · ${choiceLabels[choice]}`}
                   </span>
                 </div>
                 {canEdit && (
@@ -120,7 +169,7 @@ export function GroupDocuments({
                       aria-label={`Manage ${name}`}
                       disabled={mutation.pending}
                     >
-                      Loading
+                      Manage
                     </MenuTrigger>
                     <MenuPopup>
                       {(["reference", "full"] as const).map((next) => (
@@ -168,7 +217,7 @@ export function GroupDocuments({
           })}
         </ul>
       )}
-      {links.some((link) => (link.userChoice ?? link.choice) === "summary") && (
+      {links.some((link) => !link.userPinned && (link.userChoice ?? link.choice) === "summary") && (
         <p className="text-xs text-muted-foreground">Summary loading is unavailable.</p>
       )}
       {mutation.error && (

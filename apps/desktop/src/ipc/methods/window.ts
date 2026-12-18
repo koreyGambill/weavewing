@@ -17,6 +17,7 @@ import {
 } from "@weave/contracts";
 import { PROJECT_FAVICON_EXTENSIONS } from "@weave/shared/projectFavicon";
 import { resolveEditorCommand } from "@weave/shared/editor";
+import { fromLenientJson } from "@weave/shared/schemaJson";
 import { withPathDirectoryListings } from "@weave/shared/shell";
 import * as HostProcess from "@weave/shared/HostProcess";
 import * as FileSystem from "effect/FileSystem";
@@ -46,6 +47,10 @@ import * as MacPermissions from "../../permissions/MacPermissions.ts";
 import { safariPermissionCheck } from "../../preview/BrowserImport/SafariPermission.ts";
 import * as IpcChannels from "../channels.ts";
 import * as DesktopIpc from "../DesktopIpc.ts";
+import {
+  MAX_DESIGN_DOCUMENT_BYTES,
+  saveDesignDocument as saveNewMarkdown,
+} from "./saveDesignDocument.ts";
 import {
   extractDistroFromUncPath,
   resolveWslPickFolderDefaultPath,
@@ -265,6 +270,69 @@ export const toLocalBackendPath = DesktopIpc.makeIpcMethod({
     const uncDistro = extractDistroFromUncPath(path);
     if (uncDistro !== null && uncDistro.toLowerCase() !== runningDistro.toLowerCase()) return null;
     return Option.getOrNull(yield* windowsPathToWsl(runningDistro, path));
+  }),
+});
+
+const DesignDocumentSettings = fromLenientJson(
+  Schema.Struct({ designDocumentsDirectory: Schema.optionalKey(Schema.String) }),
+);
+const decodeDesignDocumentSettings = Schema.decodeUnknownOption(DesignDocumentSettings);
+
+export const saveDesignDocument = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.SAVE_DESIGN_DOCUMENT_CHANNEL,
+  payload: Schema.String.check(Schema.isMaxLength(MAX_DESIGN_DOCUMENT_BYTES)),
+  result: Schema.NullOr(Schema.String),
+  handler: Effect.fn("desktop.ipc.window.saveDesignDocument")(function* (body) {
+    const environment = yield* DesktopEnvironment.DesktopEnvironment;
+    const appSettings = yield* DesktopAppSettings.DesktopAppSettings;
+    if (environment.platform !== "darwin" || !(yield* appSettings.get).localEnvironmentEnabled) {
+      return yield* Effect.fail(
+        new Error("Saving design documents requires a local Mac environment."),
+      );
+    }
+
+    const pool = yield* DesktopBackendPool.DesktopBackendPool;
+    const primary = yield* pool.get(DesktopBackendManager.PRIMARY_INSTANCE_ID);
+    const config = Option.isSome(primary) ? yield* primary.value.currentConfig : Option.none();
+    if (
+      Option.isNone(config) ||
+      Option.isSome(config.value.preflightFailure) ||
+      config.value.runningDistro !== undefined ||
+      config.value.bootstrap.weaveHome !== environment.baseDir
+    ) {
+      return yield* Effect.fail(new Error("The local Mac environment is unavailable."));
+    }
+
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const expandHome = (value: string) =>
+      value === "~"
+        ? environment.homeDirectory
+        : value.startsWith("~/")
+          ? path.join(environment.homeDirectory, value.slice(2))
+          : value;
+    const home = path.resolve(config.value.cwd, expandHome(environment.baseDir));
+    const raw = yield* fs
+      .readFileString(path.join(home, path.basename(environment.stateDir), "settings.json"))
+      .pipe(Effect.option);
+    const settings = Option.flatMap(raw, decodeDesignDocumentSettings);
+    const configured = Option.getOrUndefined(settings)?.designDocumentsDirectory?.trim() ?? "";
+    const expanded = expandHome(configured);
+    const directory = path.isAbsolute(expanded) ? expanded : path.join(home, "documents");
+
+    const electronWindow = yield* ElectronWindow.ElectronWindow;
+    const owner = yield* electronWindow.currentMainOrFirst;
+    if (Option.isNone(owner)) {
+      return yield* Effect.fail(new Error("The app window is unavailable."));
+    }
+    return yield* Effect.tryPromise({
+      try: () =>
+        saveNewMarkdown(directory, body, (options) =>
+          Electron.dialog.showSaveDialog(owner.value, options),
+        ),
+      catch: (cause) =>
+        cause instanceof Error ? cause : new Error("Could not save the design document."),
+    });
   }),
 });
 
