@@ -566,6 +566,73 @@ describe("orchestrator MCP toolkit", () => {
           expect(
             (yield* groups.list()).groups.find(({ id }) => id === goalId)?.confirmed?.by,
           ).toMatchObject({ kind: "thread", threadId: parentThreadId });
+          const decisionId = "18f8faa5-80c6-40fd-84a3-78f35694dc5e";
+          const decision = {
+            action: "record_decision",
+            groupId: goalId,
+            decisionId,
+            expectedVersion: 0,
+            decision: {
+              kind: "engineering",
+              choice: "Measure database latency first.",
+              rationale: "The trace points to database queries.",
+              decidedBy: "user",
+            },
+          };
+          const foreignSource = yield* invoke("weave_thread_group_update", {
+            ...decision,
+            decision: {
+              ...decision.decision,
+              source: { environmentId: "another-environment", threadId: parentThreadId },
+            },
+          });
+          expect(foreignSource.isError).toBe(true);
+          const recorded = yield* invoke("weave_thread_group_update", decision);
+          expect(recorded.isError).not.toBe(true);
+          const targeted = yield* invoke("weave_group_list", { goalId });
+          expect(targeted.structuredContent).toMatchObject({
+            decisions: [
+              {
+                id: decisionId,
+                version: 1,
+                withdrawn: false,
+                decidedBy: "user",
+                recordedBy: { kind: "thread", threadId: parentThreadId },
+              },
+            ],
+          });
+          const stale = yield* invoke("weave_thread_group_update", decision);
+          expect(stale.isError).toBe(true);
+          const withdrawn = yield* invoke("weave_thread_group_update", {
+            action: "withdraw_decision",
+            groupId: goalId,
+            decisionId,
+            expectedVersion: 1,
+          });
+          expect(withdrawn.isError).not.toBe(true);
+          const decisionHistory = yield* invoke("weave_group_list", {
+            history: { initiativeId: groupId },
+          });
+          expect(decisionHistory.structuredContent).toMatchObject({
+            history: {
+              entries: expect.arrayContaining([
+                expect.objectContaining({
+                  changes: expect.arrayContaining([
+                    expect.objectContaining({
+                      before: expect.objectContaining({
+                        decisions: [expect.objectContaining({ id: decisionId, version: 1 })],
+                      }),
+                      after: expect.objectContaining({
+                        decisions: [
+                          expect.objectContaining({ id: decisionId, version: 2, withdrawn: true }),
+                        ],
+                      }),
+                    }),
+                  ]),
+                }),
+              ]),
+            },
+          });
           const watched = yield* invoke("weave_thread_group_update", {
             action: "add",
             groupId: goalId,
@@ -607,6 +674,7 @@ describe("orchestrator MCP toolkit", () => {
               { goal: { id: subgoalId, parentId: goalId }, memberships: [] },
             ],
           });
+          expect(list.structuredContent).not.toHaveProperty("openGoals.0.goal.decisions");
           const pause = {
             action: "set_status",
             groupId: goalId,

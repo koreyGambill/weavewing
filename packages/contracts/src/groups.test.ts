@@ -6,6 +6,7 @@ import {
   GroupImportInput,
   GroupProjection,
   GroupTrackerLinkInput,
+  MAX_GOAL_DECISIONS,
 } from "./groups.ts";
 
 const groupId = "b7791526-2ede-42c7-b157-7bc3f92b78cf";
@@ -142,4 +143,50 @@ it("carries a bounded goal status reason and accepts goals stored without one", 
   expect(setStatus("Waiting on staging access")).toBe(true);
   expect(setStatus("   ")).toBe(false);
   expect(setStatus("x".repeat(281))).toBe(false);
+});
+
+it("accepts a scoped decision and requires an explicit base revision to change it", () => {
+  const decision = {
+    kind: "engineering",
+    choice: "Check access on the server.",
+    rationale: "A direct export bypasses the client.",
+    decidedBy: "agent",
+    source: { environmentId: "local", threadId: "export", questionRef: "Q12", messageId: "reply" },
+  };
+  const records = Array.from({ length: MAX_GOAL_DECISIONS }, (_, index) => ({
+    ...decision,
+    id: `00000000-0000-4000-8000-${String(index).padStart(12, "0")}`,
+    version: 1,
+    recordedBy: { kind: "user" },
+    recordedAt: "2026-01-01T00:00:00.000Z",
+    withdrawn: false,
+  }));
+  const validRecords = Schema.is(Group.fields.decisions);
+  expect(validRecords(records)).toBe(true);
+  expect(validRecords([...records, records[0]])).toBe(false);
+  const command = {
+    type: "group.record-decision",
+    groupId,
+    decisionId: groupId,
+    expectedVersion: 0,
+    decision,
+  };
+  const accepts = (change: unknown) => validDispatch({ commandId: "save", commands: [change] });
+  expect(accepts(command)).toBe(true);
+  expect(accepts({ ...command, expectedVersion: 2 })).toBe(true);
+  expect(accepts({ ...command, expectedVersion: -1 })).toBe(false);
+  expect(accepts({ ...command, expectedVersion: undefined })).toBe(false);
+  expect(accepts({ ...command, decision: { ...decision, choice: " " } })).toBe(false);
+  expect(accepts({ ...command, decision: { ...decision, kind: "permission" } })).toBe(false);
+  expect(accepts({ ...command, decision: { ...decision, source: { questionRef: "Q12" } } })).toBe(
+    false,
+  );
+  const withdraw = {
+    type: "group.withdraw-decision",
+    groupId,
+    decisionId: groupId,
+    expectedVersion: 1,
+  };
+  expect(accepts(withdraw)).toBe(true);
+  expect(accepts({ ...withdraw, expectedVersion: 0 })).toBe(false);
 });
