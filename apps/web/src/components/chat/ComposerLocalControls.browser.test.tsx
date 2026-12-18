@@ -1192,7 +1192,10 @@ it("shows earlier questions from the workspace after the last waiting row leaves
     updatedAt: at,
   };
   using _environment = installFakeEnvironment([thread]);
-  using _workspace = answerRpc(WS_METHODS.threadWorkspaceGet, () => Effect.succeed(workspace));
+  let unavailable = true;
+  using _workspace = answerRpc(WS_METHODS.threadWorkspaceGet, () =>
+    unavailable ? Effect.fail("Workspace unavailable") : Effect.succeed(workspace),
+  );
   using _decisions = answerRpc(WS_METHODS.decisionsList, () => Effect.succeed(NO_DECISIONS));
   await using _app = await mountApp(thread.id);
   const composer = page.getByTestId("composer-editor");
@@ -1208,6 +1211,9 @@ it("shows earlier questions from the workspace after the last waiting row leaves
   await expect.element(history).toBeVisible();
   await history.click();
   const earlier = popup.getByRole("region", { name: "Earlier questions" });
+  await expect.element(earlier.getByText("Could not load earlier questions.")).toBeVisible();
+  unavailable = false;
+  await earlier.getByRole("button", { name: "Retry" }).click();
   await expect.element(earlier.getByText("Which build should ship?")).toBeVisible();
   await expect.element(earlier.getByText("Answered")).toBeVisible();
   await expect.element(earlier.getByText("Withdrawn")).toBeVisible();

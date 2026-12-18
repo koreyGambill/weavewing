@@ -1,9 +1,15 @@
-import { type WaitingCounts, type WaitingItemSummary } from "@weave/contracts";
+import {
+  MessageId,
+  type ThreadQuestion,
+  type WaitingCounts,
+  type WaitingItemSummary,
+} from "@weave/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
   actionableWaitingGroups,
   collaborationHistory,
+  earlierQuestions,
   groupWaitingItems,
   hasLiveQuestions,
   localControlTabs,
@@ -284,4 +290,42 @@ describe("collaborationHistory", () => {
       { key: "A2", ref: "A2", title: "Pending", status: "Owed" },
     ]);
   });
+});
+
+it("keeps open questions out of history and shows how earlier questions left the queue", () => {
+  const at = "2026-03-17T19:12:28.000Z";
+  const q: ThreadQuestion = {
+    id: "Q1",
+    prompt: "Continue?",
+    options: [],
+    recommendedOptionIds: [],
+    multiSelect: false,
+    state: "open",
+    createdAt: at,
+    closedAt: null,
+    answer: null,
+    answeredBy: null,
+    replacedBy: null,
+  };
+  const rows = earlierQuestions([
+    q,
+    {
+      ...q,
+      id: "Q2",
+      state: "deferred",
+      snooze: { since: at, wake: { until: "turns", turns: 2 } },
+    },
+    { ...q, id: "Q3", state: "withdrawn", userChangedAt: at },
+    { ...q, id: "Q4", state: "replaced", replacedBy: "Q5" },
+    { ...q, id: "Q5", sentInMessageId: MessageId.make("sent") },
+    { ...q, id: "Q6", kind: "task", discussedInMessageId: MessageId.make("discussion") },
+  ]);
+  expect(rows.map(({ ref, status }) => [ref, status])).toEqual([
+    ["Q6 · Task", "Discussing"],
+    ["Q5", "Answer sent"],
+    ["Q4", "Replaced"],
+    ["Q3", "Dismissed"],
+    ["Q2", "Snoozed"],
+  ]);
+  expect(rows.at(-1)?.snooze).toEqual({ until: "turns", turns: 2 });
 });
