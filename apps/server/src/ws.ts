@@ -147,6 +147,9 @@ import * as CommandOutputHub from "./orchestration-v2/CommandOutputHub.ts";
 import * as McpAppRequests from "./mcpApps/McpAppRequests.ts";
 import * as ProviderSessionManager from "./orchestration-v2/ProviderSessionManager.ts";
 import * as ThreadLaunchService from "./orchestration-v2/ThreadLaunchService.ts";
+import { attachExternalDocument } from "./threadWorkspace/attachExternalDocument.ts";
+import { ExternalDocumentRegistry } from "./threadWorkspace/externalDocumentRegistry.ts";
+import { ServerEnvironmentIdentity } from "./environment/ServerEnvironment.ts";
 import * as GroupService from "./orchestration-v2/groups/GroupService.ts";
 import * as ThreadMessageIntake from "./orchestration-v2/ThreadMessageIntake.ts";
 import * as DocumentText from "./provider/DocumentText.ts";
@@ -2095,6 +2098,7 @@ export const layerWsRpc = (
       });
 
       const handlers = ServerWsRpcGroup.of({
+        [WS_METHODS.groupsAttachExternalDocument]: attachExternalDocument,
         [WS_METHODS.groupsDispatch]: (input) => groups.dispatch(input),
         [WS_METHODS.groupsImport]: (input) => groups.importGroups(input),
         [WS_METHODS.groupsSubscribe]: () => groups.subscribe(),
@@ -4004,6 +4008,8 @@ export const layer = Layer.unwrap(
     const peerLinkRequests = yield* PeerLinkRequests.PeerLinkRequests;
     const sql = yield* SqlClient.SqlClient;
     const attemptLog = yield* ConnectionAttemptLog.ConnectionAttemptLog;
+    const externalDocuments = yield* Effect.serviceOption(ExternalDocumentRegistry);
+    const environmentIdentity = yield* Effect.serviceOption(ServerEnvironmentIdentity);
     return HttpRouter.add(
       "GET",
       "/ws",
@@ -4094,6 +4100,18 @@ export const layer = Layer.unwrap(
           Effect.provide(
             layerWsRpc(session, clientAnalyticsProps, serverBrowser, reportProfiles).pipe(
               Layer.provideMerge(RpcSerialization.layerJson),
+              Layer.provide(
+                Option.match(externalDocuments, {
+                  onNone: () => Layer.empty,
+                  onSome: (registry) => Layer.succeed(ExternalDocumentRegistry, registry),
+                }),
+              ),
+              Layer.provide(
+                Option.match(environmentIdentity, {
+                  onNone: () => Layer.empty,
+                  onSome: (identity) => Layer.succeed(ServerEnvironmentIdentity, identity),
+                }),
+              ),
               // Handler-context reporters see only request defects, not server-wide defects.
               Layer.provide(DefectReporter.layer),
               Layer.provide(

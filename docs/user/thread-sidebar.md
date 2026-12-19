@@ -354,20 +354,21 @@ versions. Open the goal to inspect its history.
 
 To share a design with the agents working on it, open the initiative or expand
 a goal. Under **Documents**, choose **Add document** and enter the Markdown
-file's path relative to the project, such as `docs/design.md`. A new link
-starts as a reference. Choose **Manage → Pin full text** to give the document
-priority when context is restored. It still has to fit. Pausing the work
-suspends automatic loading through that link. Detaching it keeps the file.
+file’s path relative to the home project, such as `docs/design.md`, or enter an
+absolute or `~/` path on the machine hosting the environment. The form shows
+which scope applies. External attachments require filesystem read and orchestration
+operate access and display the filename while keeping the host path private.
 
-Agents can also attach an external Markdown file where the source server supports
-it and the agent already has read access. External links show the filename
-when available. Use **Manage** to change loading, pin or unpin full text, or
-detach the link. **Add document** takes project-relative paths.
+A new link starts as a reference. Choose **Manage → Pin full text** to give the
+document priority when context is restored. It still has to fit. Pausing the
+work suspends automatic loading through that link. Detaching it keeps the file.
+Agents can also attach external Markdown files when they have read access and
+the server supports it.
 
 On a Mac running its own Weavewing server, **New design document** opens
 the Save dialog. Choose a new filename ending in `.md`. Set the starting folder
 in **Settings → Threads → Design documents**. Saving creates the file only.
-To attach it here, save it inside the project and link it separately.
+To attach it here, choose **Add document** and enter the saved path.
 
 Expand a goal and choose **Goal history** to see who changed it and when.
 Open **Change details** to compare notes, assignments or ticket links. Choose

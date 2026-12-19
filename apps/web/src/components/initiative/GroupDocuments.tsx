@@ -1,15 +1,23 @@
 import {
+  CommandId,
+  ExternalGroupDocumentPath,
   GroupDocumentLinkId,
+  GroupError,
   GroupDocumentSource,
   MAX_GROUP_DOCUMENT_LINKS,
   type EnvironmentId,
   type Group,
 } from "@weave/contracts";
+import * as Cause from "effect/Cause";
+import * as Option from "effect/Option";
+import { useAtomValue } from "@effect/atom-react";
 import * as Schema from "effect/Schema";
 import { useState } from "react";
 
 import { readPrimaryEnvironmentTarget } from "../../environments/primary/target";
 import { randomUUID } from "../../lib/utils";
+import { groupEnvironment } from "../../state/groups";
+import { useAtomCommand } from "../../state/use-atom-command";
 import { usePrimaryEnvironmentId } from "../../state/environments";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
@@ -17,6 +25,8 @@ import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { useGoalMutation } from "./state";
 
 const isDocumentSource = Schema.is(GroupDocumentSource);
+const isExternalPath = Schema.is(ExternalGroupDocumentPath);
+const isGroupError = Schema.is(GroupError);
 const choiceLabels = { reference: "Reference only", summary: "Summary", full: "Full text" };
 
 function readLocalMacSave() {
@@ -59,6 +69,15 @@ export function GroupDocuments({
   initiative?: boolean;
 }) {
   const mutation = useGoalMutation(environmentId);
+  const attachExternal = useAtomCommand(groupEnvironment.attachExternalDocument, {
+    reportFailure: false,
+    reportDefect: false,
+  });
+  const externalAllowed = useAtomValue(
+    groupEnvironment.attachExternalDocument.permissionAtom(environmentId),
+  );
+  const [externalPending, setExternalPending] = useState(false);
+  const [externalError, setExternalError] = useState<string | null>(null);
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const [saving, setSaving] = useState(false);
   const [saveResult, setSaveResult] = useState<{ path: string } | { error: string } | null>(null);
@@ -66,6 +85,11 @@ export function GroupDocuments({
   const [path, setPath] = useState("");
   const links = group.documentLinks ?? [];
   const source = { ...group.homeProject, kind: "project", path: path.trim() } as const;
+  const external = source.path.startsWith("/") || source.path.startsWith("~/");
+  const validPath = external
+    ? externalAllowed && isExternalPath(source.path)
+    : isDocumentSource(source);
+  const pending = mutation.pending || externalPending;
   const canEdit = mutation.allowed && group.homeProject.environmentId === environmentId;
   const canAttach = canEdit && links.length < MAX_GROUP_DOCUMENT_LINKS;
   const saveDocument =
@@ -112,7 +136,7 @@ export function GroupDocuments({
               size="xs"
               variant="ghost-muted"
               aria-expanded={adding}
-              disabled={mutation.pending}
+              disabled={pending}
               onClick={() => setAdding(!adding)}
             >
               {adding ? "Cancel" : "Add document"}
@@ -123,8 +147,8 @@ export function GroupDocuments({
       {saveResult &&
         ("path" in saveResult ? (
           <p role="status" className="break-words text-xs text-muted-foreground">
-            Saved to {saveResult.path}. To link it here, attach it separately using a
-            project-relative path.
+            Saved to {saveResult.path}. To link it here, choose Add document and enter the saved
+            path.
           </p>
         ) : (
           <p role="alert" className="text-xs text-destructive">
@@ -136,16 +160,41 @@ export function GroupDocuments({
           className="flex flex-wrap items-center gap-1"
           onSubmit={async (event) => {
             event.preventDefault();
-            if (!isDocumentSource(source)) return;
-            if (
-              await mutation.change({
+            if (!validPath || pending) return;
+            const linkId = GroupDocumentLinkId.make(randomUUID());
+            setExternalError(null);
+            let attached;
+            if (external) {
+              setExternalPending(true);
+              const result = await attachExternal({
+                environmentId,
+                input: {
+                  commandId: CommandId.make(randomUUID()),
+                  groupId: group.id,
+                  linkId,
+                  path: source.path,
+                },
+              });
+              setExternalPending(false);
+              attached = result._tag === "Success";
+              if (result._tag === "Failure") {
+                const failure = Option.getOrNull(Cause.findErrorOption(result.cause));
+                setExternalError(
+                  isGroupError(failure)
+                    ? failure.message
+                    : "Could not attach the external document. Check the hosting environment’s connection, permissions, and server version.",
+                );
+              }
+            } else {
+              attached = await mutation.change({
                 type: "group.attach-document",
                 groupId: group.id,
-                linkId: GroupDocumentLinkId.make(randomUUID()),
+                linkId,
                 source,
                 choice: "reference",
-              })
-            ) {
+              });
+            }
+            if (attached) {
               setPath("");
               setAdding(false);
             }
@@ -153,15 +202,31 @@ export function GroupDocuments({
         >
           <div className="min-w-0 flex-1">
             <Input
-              aria-label="Project-relative Markdown path"
+              aria-label="Markdown path"
+              aria-describedby={`document-scope-${group.id}`}
               placeholder="docs/design.md"
               value={path}
-              onChange={(event) => setPath(event.currentTarget.value)}
+              onChange={(event) => {
+                setPath(event.currentTarget.value);
+                setExternalError(null);
+              }}
             />
           </div>
-          <Button type="submit" size="xs" disabled={mutation.pending || !isDocumentSource(source)}>
+          <Button type="submit" size="xs" disabled={pending || !validPath}>
             Attach
           </Button>
+          <p id={`document-scope-${group.id}`} className="basis-full text-xs text-muted-foreground">
+            {external
+              ? externalAllowed
+                ? "External file on the hosting machine. Enter an absolute or ~/ Markdown path."
+                : "Attaching a file from the hosting machine requires filesystem read access."
+              : "Home project. Enter a project-relative Markdown path or use an absolute or ~/ path for the hosting machine."}
+          </p>
+          {externalError && (
+            <p role="alert" className="basis-full text-xs text-destructive">
+              {externalError}
+            </p>
+          )}
         </form>
       )}
       {links.length > 0 && (
@@ -196,7 +261,7 @@ export function GroupDocuments({
                     <MenuTrigger
                       render={<Button size="xs" variant="ghost-muted" />}
                       aria-label={`Manage ${name}`}
-                      disabled={mutation.pending}
+                      disabled={pending}
                     >
                       Manage
                     </MenuTrigger>

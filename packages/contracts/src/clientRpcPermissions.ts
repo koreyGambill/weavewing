@@ -34,6 +34,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.channelsPosts]: AuthOrchestrationReadScope,
   [WS_METHODS.channelsPost]: AuthOrchestrationOperateScope,
   [WS_METHODS.channelsDispatch]: AuthOrchestrationOperateScope,
+  [WS_METHODS.groupsAttachExternalDocument]: AuthOrchestrationOperateScope,
   [WS_METHODS.groupsDispatch]: AuthOrchestrationOperateScope,
   [WS_METHODS.groupsImport]: AuthOrchestrationOperateScope,
   [WS_METHODS.groupsSubscribe]: AuthOrchestrationReadScope,
@@ -222,7 +223,10 @@ export function clientRpcRequiredScopes(
     if (typeof type === "string" && COMMENT_COMMAND_TYPES.has(type))
       return [AuthOrchestrationOperateScope];
   }
-  if (method === WS_METHODS.reviewGenerateDiffGuide) {
+  if (
+    method === WS_METHODS.reviewGenerateDiffGuide ||
+    method === WS_METHODS.groupsAttachExternalDocument
+  ) {
     return [AuthFilesystemReadScope, AuthOrchestrationOperateScope];
   }
   if (method === WS_METHODS.serverListConnectionAttempts) return CONNECTION_ATTEMPTS_READ_SCOPES;

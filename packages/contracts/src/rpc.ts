@@ -10,6 +10,7 @@ import {
 import {
   GroupCommandResult,
   GroupDispatchInput,
+  GroupAttachExternalDocumentInput,
   GroupError,
   GroupHistoryInput,
   GroupHistoryPage,
@@ -733,6 +734,7 @@ export const WS_METHODS = {
   channelsPosts: "channels.posts",
   channelsPost: "channels.post",
   channelsDispatch: "channels.dispatch",
+  groupsAttachExternalDocument: "groups.attachExternalDocument",
   groupsDispatch: "groups.dispatch",
   groupsImport: "groups.import",
   groupsSubscribe: "groups.subscribe",
@@ -2126,6 +2128,11 @@ const WsChannelsDispatchRpc = Rpc.make(WS_METHODS.channelsDispatch, {
   error: Schema.Union([ChannelError, EnvironmentAuthorizationError]),
 });
 
+const WsGroupsAttachExternalDocumentRpc = Rpc.make(WS_METHODS.groupsAttachExternalDocument, {
+  payload: GroupAttachExternalDocumentInput,
+  success: GroupCommandResult,
+  error: Schema.Union([GroupError, EnvironmentAuthorizationError]),
+});
 const WsGroupsDispatchRpc = Rpc.make(WS_METHODS.groupsDispatch, {
   payload: GroupDispatchInput,
   success: GroupCommandResult,
@@ -3396,6 +3403,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsChannelsPostRpc,
   WsChannelsDispatchRpc,
   WsGroupsDispatchRpc,
+  WsGroupsAttachExternalDocumentRpc,
   WsGroupsImportRpc,
   WsGroupsSubscribeRpc,
   WsGroupsHistoryRpc,

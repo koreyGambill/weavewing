@@ -1,3 +1,4 @@
+import { attachExternalDocument } from "../threadWorkspace/attachExternalDocument.ts";
 import * as Path from "effect/Path";
 import * as ServerConfig from "../config.ts";
 import * as RuntimePolicy from "../orchestration-v2/RuntimePolicy.ts";
@@ -34,6 +35,7 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   type ProviderOptionDescriptor,
+  OrchestrationProjectShell,
   type ServerProvider,
   ThreadId,
 } from "@weave/contracts";
@@ -406,7 +408,7 @@ describe("orchestrator MCP toolkit", () => {
         Layer.provide(
           RuntimePolicy.layerWithOverride({ cwd }).pipe(Layer.provide(RuntimePolicy.layer)),
         ),
-        Layer.provide(
+        Layer.provideMerge(
           Layer.mergeAll(
             ExternalDocuments.layer,
             WorkspaceFileSystem.layer.pipe(
@@ -676,6 +678,57 @@ describe("orchestrator MCP toolkit", () => {
               })
               .pipe(Effect.flip);
             expect(forged.reason).toBe("document-link-scope");
+            const direct = {
+              commandId: CommandId.make("direct-external-document"),
+              groupId,
+              linkId: GroupDocumentLinkId.make(linkId),
+              path: target,
+            };
+            const attachDirect = (input: typeof direct) =>
+              attachExternalDocument(input).pipe(
+                Effect.provideService(ServerEnvironmentIdentity, {
+                  getEnvironmentId: Effect.succeed(EnvironmentId.make("environment:mcp-replay")),
+                }),
+                Effect.provide(
+                  Layer.mock(ProjectService.ProjectService)({
+                    getShell: () =>
+                      Effect.succeedSome(
+                        OrchestrationProjectShell.make({
+                          id: projectId,
+                          title: "Synthetic",
+                          workspaceRoot: cwd,
+                          defaultModelSelection: null,
+                          scripts: [],
+                          createdAt: "2026-01-01T00:00:00.000Z",
+                          updatedAt: "2026-01-01T00:00:00.000Z",
+                        }),
+                      ),
+                  }),
+                ),
+              );
+            const rejected = yield* attachDirect({
+              ...direct,
+              path: path.join(outside, "missing.md"),
+            }).pipe(Effect.flip);
+            expect(rejected.reason).toBe("external-document-unavailable");
+            const result = yield* attachDirect(direct);
+            expect(yield* attachDirect(direct)).toEqual(result);
+            const directProjection = yield* groups.list();
+            const link = directProjection.groups.find(({ id }) => id === groupId)
+              ?.documentLinks?.[0];
+            expect(link?.source).toMatchObject({ kind: "external-reference", label: "design.md" });
+            expect(JSON.stringify(directProjection)).not.toContain(target);
+            yield* groups.dispatch({
+              commandId: CommandId.make("detach-direct-external-document"),
+              commands: [
+                {
+                  type: "group.detach-document",
+                  groupId,
+                  linkId: direct.linkId,
+                  expectedRevision: link!.revision,
+                },
+              ],
+            });
           }
           expect(
             (yield* invoke("weave_thread_group_update", { groupId: goalId, action: "add" }))

@@ -150,7 +150,7 @@ it("offers Save for the local group and clears the pending state after cancel, e
     await expect
       .element(screen.getByRole("status"))
       .toHaveTextContent(
-        "Saved to /tmp/Design.md. To link it here, attach it separately using a project-relative path.",
+        "Saved to /tmp/Design.md. To link it here, choose Add document and enter the saved path.",
       );
     await expect.element(save).toBeEnabled();
   } finally {

@@ -231,11 +231,24 @@ describe("command permissions", () => {
       registry.set(sessions(env), AsyncResult.success(grant(true)));
       registry.set(sessions(other), withScopes([AuthOrchestrationReadScope]));
       const commands = createGroupEnvironmentAtoms(runtime);
-      for (const command of Object.values(commands)) {
+      for (const command of [commands.dispatch, commands.importGroups]) {
         expect(command.requiredScopes()).toEqual([AuthOrchestrationOperateScope]);
         expect(registry.get(command.permissionAtom(env))).toBe(true);
         expect(registry.get(command.permissionAtom(other))).toBe(false);
       }
+      const external = commands.attachExternalDocument;
+      expect(external.requiredScopes()).toEqual([
+        AuthFilesystemReadScope,
+        AuthOrchestrationOperateScope,
+      ]);
+      expect(registry.get(external.permissionAtom(env))).toBe(false);
+      registry.set(sessions(other), withScopes([AuthFilesystemReadScope]));
+      expect(registry.get(external.permissionAtom(other))).toBe(false);
+      registry.set(
+        sessions(other),
+        withScopes([AuthFilesystemReadScope, AuthOrchestrationOperateScope]),
+      );
+      expect(registry.get(external.permissionAtom(other))).toBe(true);
     }),
   );
 

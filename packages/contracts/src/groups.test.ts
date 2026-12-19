@@ -3,6 +3,7 @@ import * as Schema from "effect/Schema";
 import {
   Group,
   GroupDispatchInput,
+  ExternalGroupDocumentPath,
   GroupImportInput,
   GroupProjection,
   GroupTrackerLinkInput,
@@ -214,4 +215,13 @@ it("accepts optional dated reports only against a specific completion", () => {
   expect(accepts({ report: { ...report, url: "javascript:alert(1)" } })).toBe(false);
   expect(accepts({ report: { ...report, kind: "verified" } })).toBe(false);
   expect(accepts({ report: { ...report, correctsSequence: 0 } })).toBe(false);
+});
+
+it("requires an explicit host Markdown path for external attachments", () => {
+  const valid = Schema.is(ExternalGroupDocumentPath);
+  expect(valid("/synthetic/Design.md")).toBe(true);
+  expect(valid("~/Design.MD")).toBe(true);
+  expect(valid("docs/Design.md")).toBe(false);
+  expect(valid("https://example.test/Design.md")).toBe(false);
+  expect(valid("/synthetic/Design.txt")).toBe(false);
 });

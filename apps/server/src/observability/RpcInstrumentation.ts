@@ -184,6 +184,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.projectsRevokeOutsideEdits]: "workspace",
   [WS_METHODS.projectsEnsureScratch]: "orchestration",
   [WS_METHODS.projectsCreateNew]: "orchestration",
+  [WS_METHODS.groupsAttachExternalDocument]: "orchestration",
   [WS_METHODS.groupsDispatch]: "orchestration",
   [WS_METHODS.groupsImport]: "orchestration",
   [WS_METHODS.groupsSubscribe]: "orchestration",

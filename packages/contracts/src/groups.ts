@@ -404,6 +404,18 @@ export const GroupCommand = Schema.Union([
 export type GroupCommand = typeof GroupCommand.Type;
 
 /** Execute the supplied operations in order and commit the batch as a unit. */
+export const ExternalGroupDocumentPath = TrimmedNonEmptyString.check(
+  Schema.isMaxLength(4096),
+  Schema.isPattern(/^(?:\/|~\/)[^\\:\x00-\x1f]+\.md$/i),
+);
+export const GroupAttachExternalDocumentInput = Schema.Struct({
+  commandId: CommandId,
+  groupId: GroupId,
+  linkId: GroupDocumentLinkId,
+  path: ExternalGroupDocumentPath,
+});
+export type GroupAttachExternalDocumentInput = typeof GroupAttachExternalDocumentInput.Type;
+
 export const GroupDispatchInput = Schema.Struct({
   commandId: CommandId,
   commands: Schema.Array(GroupCommand).check(Schema.isNonEmpty(), Schema.isMaxLength(500)),
@@ -513,6 +525,7 @@ export class GroupError extends Schema.TaggedError<GroupError>()("GroupError", {
     "document-link-conflict",
     "document-link-limit",
     "document-link-scope",
+    "external-document-unavailable",
     "document-link-user-controlled",
     "decision-conflict",
     "decision-limit",
@@ -549,6 +562,8 @@ export class GroupError extends Schema.TaggedError<GroupError>()("GroupError", {
         return "The document link has changed. Check its latest revision.";
       case "document-link-limit":
         return `An initiative or goal can hold at most ${MAX_GROUP_DOCUMENT_LINKS} document links.`;
+      case "external-document-unavailable":
+        return "The external Markdown file is unavailable on the hosting machine.";
       case "document-link-scope":
         return "The document link requires an initiative or goal and a source within its scope.";
       case "document-link-user-controlled":
