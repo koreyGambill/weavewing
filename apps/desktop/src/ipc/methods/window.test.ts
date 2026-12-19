@@ -1,3 +1,4 @@
+import * as DesktopManagedPolicy from "../../app/DesktopManagedPolicy.ts";
 import { assert, describe, it } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { EDITORS, REMOTE_CAPABLE_EDITOR_IDS } from "@weave/contracts";
@@ -8,18 +9,28 @@ import * as Path from "effect/Path";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Result from "effect/Result";
 import { vi } from "vite-plus/test";
 import type * as Electron from "electron";
 
-const { focusedWebContents, ownerWindow } = vi.hoisted(() => ({
+const { focusedWebContents, ownerWindow, showSaveDialog } = vi.hoisted(() => ({
   focusedWebContents: vi.fn(),
   ownerWindow: vi.fn(),
+  showSaveDialog:
+    vi.fn<
+      (
+        owner: Electron.BrowserWindow,
+        options: Electron.SaveDialogOptions,
+      ) => Promise<Electron.SaveDialogReturnValue>
+    >(),
 }));
 vi.mock("electron", () => ({
+  dialog: { showSaveDialog },
   webContents: { getFocusedWebContents: focusedWebContents },
   BrowserWindow: { fromWebContents: ownerWindow },
 }));
 
+import * as DesktopEnvironment from "../../app/DesktopEnvironment.ts";
 import * as DesktopBackendConfiguration from "../../backend/DesktopBackendConfiguration.ts";
 import * as DesktopBackendManager from "../../backend/DesktopBackendManager.ts";
 import * as DesktopBackendPool from "../../backend/DesktopBackendPool.ts";
@@ -32,6 +43,7 @@ import {
   pickProjectFavicon,
   probeRemoteEditors,
   readMedia,
+  saveDesignDocument,
   downloadSignedAsset,
   syncHtmlFullscreen,
   toLocalBackendPath,
@@ -591,5 +603,137 @@ describe("probeRemoteEditors PATH scan", () => {
         assert.isBelow(cachedCounter.stat, uncachedCounter.stat / 2);
       }
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+});
+
+describe("saveDesignDocument", () => {
+  it.effect.each([
+    "absent",
+    "tilde",
+    "absolute",
+    "relative",
+    "missing",
+    "file",
+    "malformed",
+    "unreadable",
+    "dangling",
+    "managed-default",
+    "managed-user-override",
+    "managed-lock",
+    "disabled",
+    "non-mac",
+    "wsl",
+    "other-home",
+  ] as const)("resolves the native Save starting directory with %s settings", (scenario) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const home = yield* fs.makeTempDirectoryScoped();
+      const baseDir = path.join(home, "weave home");
+      const stateDir = path.join(baseDir, "dev");
+      const serverSettingsPath = path.join(stateDir, "settings.json");
+      const defaultDirectory = path.join(baseDir, "documents");
+      const customDirectory = path.join(home, "design files");
+      yield* fs.makeDirectory(stateDir, { recursive: true });
+
+      const managed = scenario.startsWith("managed-");
+      if (scenario === "tilde" || scenario === "absolute" || managed) {
+        yield* fs.makeDirectory(customDirectory);
+      } else if (scenario === "file") {
+        yield* fs.writeFileString(customDirectory, "existing file");
+      }
+      if (scenario === "unreadable") {
+        yield* fs.makeDirectory(serverSettingsPath);
+      } else if (scenario === "dangling") {
+        yield* fs.symlink("missing-settings.json", serverSettingsPath);
+      } else if (scenario !== "absent" && scenario !== "managed-default") {
+        yield* fs.writeFileString(
+          serverSettingsPath,
+          scenario === "malformed"
+            ? "{"
+            : JSON.stringify({
+                designDocumentsDirectory:
+                  scenario === "managed-user-override" || scenario === "managed-lock"
+                    ? ""
+                    : scenario === "relative"
+                      ? "design files"
+                      : scenario === "tilde"
+                        ? "~/design files"
+                        : customDirectory,
+              }),
+        );
+      }
+
+      showSaveDialog.mockReset();
+      showSaveDialog.mockResolvedValue({
+        canceled: true,
+        filePath: path.join(customDirectory, "Design.md"),
+      });
+      const { runningDistro: _runningDistro, ...localConfig } = readyWslConfig;
+      const save = saveDesignDocument.handler("# Draft").pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            Layer.succeed(DesktopEnvironment.DesktopEnvironment, {
+              platform: scenario === "non-mac" ? "linux" : "darwin",
+              homeDirectory: home,
+              baseDir,
+              serverSettingsPath,
+            } as DesktopEnvironment.DesktopEnvironment["Service"]),
+            DesktopAppSettings.layerTest({
+              ...DesktopAppSettings.DEFAULT_DESKTOP_SETTINGS,
+              localEnvironmentEnabled: scenario !== "disabled",
+            }),
+            DesktopManagedPolicy.layerTest(
+              managed
+                ? {
+                    schemaVersion: 1,
+                    organization: "Example",
+                    settings: {
+                      designDocumentsDirectory: {
+                        value: customDirectory,
+                        locked: scenario === "managed-lock",
+                      },
+                    },
+                  }
+                : undefined,
+            ),
+            DesktopBackendPool.layerTest([
+              {
+                ...defaultWslInstance,
+                id: DesktopBackendManager.PRIMARY_INSTANCE_ID,
+                currentConfig: Effect.succeedSome({
+                  ...localConfig,
+                  ...(scenario === "wsl" ? { runningDistro: "Ubuntu" } : {}),
+                  cwd: home,
+                  bootstrap: {
+                    ...readyWslConfig.bootstrap,
+                    weaveHome: scenario === "other-home" ? home : baseDir,
+                  },
+                } satisfies DesktopBackendManager.DesktopBackendStartConfig),
+              },
+            ]),
+            Layer.succeed(ElectronWindow.ElectronWindow, {
+              currentMainOrFirst: Effect.succeedSome({ id: 1 } as Electron.BrowserWindow),
+            } as ElectronWindow.ElectronWindow["Service"]),
+            ElectronDialog.layer,
+          ),
+        ),
+      );
+      const usesDefault = scenario === "absent" || scenario === "managed-user-override";
+      if (usesDefault || scenario === "tilde" || scenario === "absolute" || managed) {
+        const directory = usesDefault ? defaultDirectory : customDirectory;
+        assert.isNull(yield* save);
+        assert.deepEqual(yield* fs.readDirectory(directory), []);
+        assert.equal(
+          showSaveDialog.mock.calls[0]?.[1].defaultPath,
+          path.join(directory, "Design.md"),
+        );
+      } else {
+        assert.isTrue(Result.isFailure(yield* Effect.result(save)));
+        assert.equal(showSaveDialog.mock.calls.length, 0);
+      }
+      assert.equal(yield* fs.exists(defaultDirectory), usesDefault);
+      if (scenario === "missing") assert.isFalse(yield* fs.exists(customDirectory));
+    }).pipe(Effect.provide(NodeServices.layer)),
   );
 });

@@ -81,6 +81,25 @@ it.each(["sidebarRowItems", "threadRowItems"] as const)(
   },
 );
 
+it("defaults the design documents folder and preserves environment overrides and resets", () => {
+  let settings = decodeServerSettings({});
+  expect(settings).toMatchObject({ designDocumentsDirectory: "" });
+  for (const designDocumentsDirectory of ["/example/designs", ""]) {
+    const patch = decodeClientServerSettingsPatch({
+      designDocumentsDirectory: ` ${designDocumentsDirectory} `,
+    });
+    expect(patch).toEqual({ designDocumentsDirectory });
+    settings = decodeServerSettingsWire(
+      encodeServerSettingsWire({
+        ...settings,
+        designDocumentsDirectory:
+          patch.designDocumentsDirectory ?? settings.designDocumentsDirectory,
+      }),
+    );
+    expect(settings).toMatchObject({ designDocumentsDirectory });
+  }
+});
+
 it("keeps remote media opt-in and accepts changes in both directions", () => {
   expect(decodeServerSettings({}).autoLoadRemoteMedia).toBe(false);
   for (const autoLoadRemoteMedia of [true, false]) {

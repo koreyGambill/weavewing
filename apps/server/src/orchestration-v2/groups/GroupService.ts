@@ -213,6 +213,11 @@ const make = Effect.gen(function* () {
             input.type === "import"
               ? input.request.groups.flatMap((group) => group.threadIds)
               : input.request.commands.flatMap((command) => {
+                  if (
+                    command.type === "group.attach-document" &&
+                    command.source.kind === "artifact"
+                  )
+                    return [command.source.thread.threadId];
                   if (command.type === "membership.add") return [command.threadId];
                   if (command.type === "group.set-lead" && command.threadId !== null)
                     return [command.threadId];
@@ -222,6 +227,9 @@ const make = Effect.gen(function* () {
                   }
                   return [];
                 });
+          if (input.type === "dispatch" && input.actor.kind === "thread") {
+            threadIds.push(input.actor.threadId);
+          }
           const threadRows = yield* sql<{
             readonly thread_id: ThreadId;
             readonly project_id: ProjectId;
@@ -246,11 +254,13 @@ const make = Effect.gen(function* () {
                     group.fallbackProjectId === undefined ? [] : [group.fallbackProjectId],
                   ),
                 ]
-              : input.request.commands.flatMap((command) =>
-                  command.type === "group.create" && command.homeProjectId !== undefined
+              : input.request.commands.flatMap((command) => {
+                  if (command.type === "group.attach-document" && command.source.kind === "project")
+                    return [command.source.projectId];
+                  return command.type === "group.create" && command.homeProjectId !== undefined
                     ? [command.homeProjectId]
-                    : [],
-                );
+                    : [];
+                });
           const projects = new Set(
             (yield* sql<{ readonly project_id: ProjectId }>`
             SELECT project_id FROM projection_projects
@@ -273,6 +283,7 @@ const make = Effect.gen(function* () {
               actor: input.type === "dispatch" ? input.actor : userActor,
               projects,
               threads: liveThreads,
+              threadProjects: threads,
               topLevelThreads,
               membershipId:
                 command.type === "membership.add"

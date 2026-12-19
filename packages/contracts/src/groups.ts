@@ -127,6 +127,46 @@ export const GoalDecision = Schema.Struct({
 });
 export type GoalDecision = typeof GoalDecision.Type;
 
+export const MAX_GROUP_DOCUMENT_LINKS = 32;
+export const GroupDocumentLinkId = Schema.String.check(Schema.isUUID()).pipe(
+  Schema.brand("GroupDocumentLinkId"),
+);
+export const GroupDocumentChoice = Schema.Literals(["reference", "summary", "full"]);
+export const GroupDocumentSource = Schema.Union([
+  Schema.Struct({
+    kind: Schema.Literal("project"),
+    ...ScopedProjectRef.fields,
+    path: TrimmedNonEmptyString.check(
+      Schema.isMaxLength(1024),
+      Schema.makeFilter(
+        (path) =>
+          /\.md$/i.test(path) &&
+          !/[\\:\x00-\x1f]/.test(path) &&
+          path.split("/").every((part) => part.length > 0 && part !== "~" && !/[. ]$/.test(part)),
+        { expected: "a project-relative Markdown path" },
+      ),
+    ),
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("artifact"),
+    thread: ScopedThreadRef,
+    id: Schema.String.check(Schema.isPattern(/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/)),
+  }),
+]);
+const DocumentLoadingFields = {
+  choice: GroupDocumentChoice,
+  userPinned: Schema.optionalKey(Schema.Boolean),
+};
+export type GroupDocumentSource = typeof GroupDocumentSource.Type;
+
+export const GroupDocumentLink = Schema.Struct({
+  id: GroupDocumentLinkId,
+  source: GroupDocumentSource,
+  revision: PositiveInt,
+  ...DocumentLoadingFields,
+  userChoice: Schema.optionalKey(GroupDocumentChoice),
+});
+
 export const GroupConfirmation = Schema.Struct({ at: IsoDateTime, by: GroupMembershipActor });
 export type GroupConfirmation = typeof GroupConfirmation.Type;
 
@@ -151,6 +191,10 @@ export const Group = Schema.Struct({
   decisions: Schema.optionalKey(
     Schema.Array(GoalDecision).check(Schema.isMaxLength(MAX_GOAL_DECISIONS)),
   ),
+  documentLinks: Schema.optionalKey(
+    Schema.Array(GroupDocumentLink).check(Schema.isMaxLength(MAX_GROUP_DOCUMENT_LINKS)),
+  ),
+  documentLinkRevision: Schema.optionalKey(PositiveInt),
   trackerLinks: Schema.Array(GroupTrackerLink).check(Schema.isMaxLength(MAX_GROUP_TRACKER_LINKS)),
   /** When and by whom a goal was last confirmed or updated. Absent until the first one. */
   confirmed: Schema.optionalKey(GroupConfirmation),
@@ -221,6 +265,26 @@ export const GroupCommand = Schema.Union([
     ...GroupTarget,
     decisionId: GoalDecisionId,
     expectedVersion: PositiveInt,
+  }),
+  Schema.Struct({
+    type: Schema.Literal("group.attach-document"),
+    ...GroupTarget,
+    linkId: GroupDocumentLinkId,
+    source: GroupDocumentSource,
+    ...DocumentLoadingFields,
+  }),
+  Schema.Struct({
+    type: Schema.Literal("group.set-document-loading"),
+    ...GroupTarget,
+    linkId: GroupDocumentLinkId,
+    expectedRevision: PositiveInt,
+    ...DocumentLoadingFields,
+  }),
+  Schema.Struct({
+    type: Schema.Literal("group.detach-document"),
+    ...GroupTarget,
+    linkId: GroupDocumentLinkId,
+    expectedRevision: PositiveInt,
   }),
   /** Record that a goal is still right without changing it. Setting notes also confirms. */
   Schema.Struct({ type: Schema.Literal("group.confirm"), ...GroupTarget }),
@@ -386,6 +450,10 @@ export class GroupError extends Schema.TaggedError<GroupError>()("GroupError", {
     "group-exists",
     "link-exists",
     "tracker-link-limit",
+    "document-link-conflict",
+    "document-link-limit",
+    "document-link-scope",
+    "document-link-user-controlled",
     "decision-conflict",
     "decision-limit",
     "membership-not-found",
@@ -413,6 +481,14 @@ export class GroupError extends Schema.TaggedError<GroupError>()("GroupError", {
         return "The thread no longer exists in this environment.";
       case "group-exists":
         return "A group already has this id.";
+      case "document-link-conflict":
+        return "The document link has changed. Check its latest revision.";
+      case "document-link-limit":
+        return `An initiative or goal can hold at most ${MAX_GROUP_DOCUMENT_LINKS} document links.`;
+      case "document-link-scope":
+        return "The document link requires an initiative or goal and a source within its scope.";
+      case "document-link-user-controlled":
+        return "Only the user can change this document’s loading preference or pin.";
       case "decision-conflict":
         return "The decision has changed. Check the latest version before saving.";
       case "decision-limit":

@@ -42,6 +42,26 @@ describe("orchestrator MCP contracts", () => {
     expect(() => decodeThreadGroupUpdate({ ...withdraw, expectedVersion: 0 })).toThrow();
   });
 
+  it("requires a document link revision and strips authority over user loading choices", () => {
+    const change = {
+      action: "set_document_loading",
+      groupId: "21000000-0000-4000-8000-000000000001",
+      linkId: "23000000-0000-4000-8000-000000000001",
+      expectedRevision: 2,
+      choice: "summary",
+    };
+    expect(
+      decodeThreadGroupUpdate({
+        ...change,
+        actor: { kind: "user" },
+        userPinned: true,
+        userChoice: "full",
+      }),
+    ).toEqual(change);
+    expect(() => decodeThreadGroupUpdate({ ...change, expectedRevision: undefined })).toThrow();
+    expect(() => decodeThreadGroupUpdate({ ...change, expectedRevision: 0 })).toThrow();
+  });
+
   it("decodes cross-provider delegated task requests and durable results", () => {
     const request = decodeDelegateTaskInput({
       task: "Inspect the workspace and report the result.",

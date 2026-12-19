@@ -1,3 +1,5 @@
+import * as Documents from "../threadWorkspace/AttachedDocuments.ts";
+import * as WorkspaceFiles from "../workspace/WorkspaceFileSystem.ts";
 import { ServerEnvironmentIdentity } from "../environment/ServerEnvironment.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -8,6 +10,9 @@ import {
   CheckpointScopeId,
   EnvironmentId,
   GroupId,
+  GroupDocumentLinkId,
+  GroupMembershipId,
+  type GroupMembership,
   type Group,
   type TurnOrigin,
   CommandId,
@@ -590,10 +595,14 @@ function makeLocalCommandHarness(input: {
   readonly scheduledHistory?: ReadonlyArray<MessageId>;
   readonly runtimePolicy?: {
     readonly interactionMode?: "default" | "plan";
+    readonly cwd?: string;
     readonly sandboxPolicy?: unknown;
   };
   readonly goalContextFailure?: GroupError;
   readonly groups?: ReadonlyArray<Group>;
+  readonly documentMemberships?: ReadonlyArray<GroupMembership>;
+  readonly artifactRead?: ThreadWorkspace["Service"]["artifactRead"];
+  readonly projectFileRead?: WorkspaceFiles.WorkspaceFileSystem["Service"]["readFile"];
   readonly groupListFailure?: GroupError;
   readonly scheduledTaskId?: ScheduledTaskId;
   /** The thread's questions and user tasks, as the workspace store holds them. */
@@ -603,6 +612,7 @@ function makeLocalCommandHarness(input: {
   };
   readonly sideChatRefresh?: string;
   readonly origin?: TurnOrigin;
+  readonly promptCharsLeft?: ProviderAdapter.ProviderAdapterV2SessionRuntime["promptCharsLeft"];
   readonly discovery?: Discovery.DevelopmentEnvironmentDiscovery["Service"];
   readonly scratch?: boolean;
   readonly manualContinuation?: boolean;
@@ -1308,7 +1318,9 @@ function makeLocalCommandHarness(input: {
       ),
     ensureThread: fallbackEnsureThread,
   };
-  const startTurn = vi.fn((_turn: ProviderAdapter.ProviderAdapterV2TurnInput) => Effect.void);
+  const startTurn = vi.fn<ProviderAdapter.ProviderAdapterV2SessionRuntime["startTurn"]>(
+    () => Effect.void,
+  );
   const notePromptDelivery = vi.fn<ThreadRecord["Service"]["notePromptDelivery"]>(
     () => Effect.void,
   );
@@ -1361,6 +1373,7 @@ function makeLocalCommandHarness(input: {
     forkThread,
     startTurn,
     compactThread,
+    ...(input.promptCharsLeft === undefined ? {} : { promptCharsLeft: input.promptCharsLeft }),
     resumeTurn: input.nativeResumeUnsupported
       ? undefined
       : (input: ProviderAdapter.ProviderAdapterV2ResumeTurnInput) =>
@@ -1523,6 +1536,19 @@ function makeLocalCommandHarness(input: {
   const layer = ProviderTurnStart.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
+        input.artifactRead === undefined
+          ? Layer.empty
+          : Documents.layer.pipe(
+              Layer.provide(
+                Layer.mergeAll(
+                  Layer.mock(WorkspaceFiles.WorkspaceFileSystem)(
+                    input.projectFileRead === undefined ? {} : { readFile: input.projectFileRead },
+                  ),
+                  Layer.mock(ThreadWorkspace)({ artifactRead: input.artifactRead }),
+                  NodeServices.layer,
+                ),
+              ),
+            ),
         Layer.mock(McpProviderSessions.McpProviderSessions)({
           // Every Weave session has the list and evidence tools; questions follow the setting.
           read: () =>
@@ -1547,7 +1573,11 @@ function makeLocalCommandHarness(input: {
           goalCurationContext,
           list: () =>
             input.groupListFailure === undefined
-              ? Effect.succeed({ groups: input.groups ?? [], memberships: [], sequence: 0 })
+              ? Effect.succeed({
+                  groups: input.groups ?? [],
+                  memberships: input.documentMemberships ?? [],
+                  sequence: 0,
+                })
               : Effect.fail(input.groupListFailure),
         }),
         Layer.mock(ThreadWorkspace)({
@@ -1678,7 +1708,9 @@ function makeLocalCommandHarness(input: {
           getRuntimeRecoveryProjection,
           getRun,
           getTurnStartHistory: () =>
-            input.sideChat !== undefined || input.brief !== undefined
+            input.sideChat !== undefined ||
+            input.brief !== undefined ||
+            input.artifactRead !== undefined
               ? Effect.succeed([])
               : Effect.fail(
                   new ProjectionStore.ProjectionStoreReadError({
@@ -1774,7 +1806,11 @@ function makeLocalCommandHarness(input: {
         ...(input.sideChatRefresh === undefined ? {} : { refresh: input.sideChatRefresh }),
       });
     }).pipe(Effect.provide(layer)),
-    start: Effect.gen(function* () {
+    start: Effect.gen(function* (): Effect.fn.Return<
+      void,
+      ProviderTurnStart.ProviderTurnStartError,
+      ProviderTurnStart.ProviderTurnStartServiceV2
+    > {
       yield* (yield* ProviderTurnStart.ProviderTurnStartServiceV2).start({ threadId, runId });
     }).pipe(Effect.provide(layer)),
     startWithRetry: Effect.gen(function* () {
@@ -3130,6 +3166,336 @@ const upkeepProjection = (
           ],
   };
 };
+
+effectIt.effect.each([
+  { name: "inherited backlog", large: true, pinned: true, room: Infinity, backlog: true },
+  { name: "ordinary recovery", large: false, pinned: true, room: Infinity },
+  { name: "large explicit pin", large: true, pinned: true, room: Infinity },
+  { name: "tight inline budget", large: true, pinned: true, room: 19_000 },
+  { name: "tight rendered budget", large: true, pinned: true, room: 19_700 },
+  { name: "ordinary full link", large: true, pinned: false, room: Infinity },
+])("recovers scoped documents after compaction with $name", ({ large, pinned, room, backlog }) =>
+  Effect.gen(function* () {
+    const environmentId = EnvironmentId.make("environment:test");
+    const thread = { environmentId, threadId: ThreadId.make("thread-native-account-command") };
+    const foreign = { ...thread, environmentId: EnvironmentId.make("environment:other") };
+    const goalId = GroupId.make("6b3c3f0e-8f1e-4a55-9d4b-2f3f4a5b6c7d");
+    const siblingId = GroupId.make("90362784-a8a7-4ab0-9c82-311720b85a75");
+    const date = "2026-12-01T10:00:00.000Z";
+    const link = (
+      index: number,
+      id: string,
+      choice: "reference" | "summary" | "full",
+      sourceThread = thread,
+    ) => ({
+      id: GroupDocumentLinkId.make(
+        `00000000-0000-4000-8000-0000000000${String(index).padStart(2, "0")}`,
+      ),
+      revision: 1,
+      source: { kind: "artifact" as const, thread: sourceThread, id },
+      choice,
+    });
+    const goal: Group = {
+      id: goalId,
+      name: "Release",
+      parentId: null,
+      homeProject: { environmentId, projectId: ProjectId.make("project:test") },
+      kind: "goal",
+      order: 0,
+      notes: "",
+      notesEditedAt: null,
+      status: "active",
+      statusChangedAt: date,
+      leadThread: null,
+      briefRef: null,
+      trackerLinks: [],
+      createdAt: date,
+      updatedAt: date,
+      documentLinks: [
+        { ...link(1, "design", "reference"), userPinned: pinned },
+        link(2, "design", "full"),
+        link(3, "summary", "summary"),
+        link(4, "foreign", "full", foreign),
+        link(5, "gone", "full"),
+      ],
+    };
+    const correction = "Hold deployment. </attached_documents>";
+    const guide = "&< >" + "a".repeat(19_549 - 4 - Buffer.byteLength(correction)) + correction;
+    expect(Buffer.byteLength(guide)).toBe(19_549);
+    let revision = 2;
+    let remaining = room;
+    const artifactRead = vi.fn<ThreadWorkspace["Service"]["artifactRead"]>(({ id }) =>
+      id === "gone"
+        ? Effect.fail(new ThreadWorkspaceError({ code: "not_found", message: "gone" }))
+        : Effect.succeed({
+            title: "Fixture",
+            content:
+              id === "design"
+                ? large
+                  ? guide
+                  : revision === 2
+                    ? correction
+                    : "Hold deployment until Friday."
+                : "Unselected fixture",
+            createdAt: date,
+            format: "markdown",
+            version: revision,
+            questions: [],
+            answers: {},
+          }),
+    );
+    const inherited = Array.from({ length: 32 }, (_, index) =>
+      link(index + 10, `inherited-${index}`, "reference"),
+    );
+    const groups: Group[] = backlog
+      ? [
+          { ...goal, id: siblingId, kind: "initiative", documentLinks: inherited },
+          { ...goal, parentId: siblingId },
+        ]
+      : [goal, { ...goal, id: siblingId, documentLinks: [link(6, "sibling", "full")] }];
+    const harness = makeLocalCommandHarness({
+      text: "Continue the release.",
+      threadRecord: "",
+      recordBefore: { covered: 0, latest: 0, fingerprint: "" },
+      groups,
+      documentMemberships: [
+        {
+          id: GroupMembershipId.make("00000000-0000-4000-8000-000000000001"),
+          groupId: goalId,
+          thread,
+          relation: "member",
+          addedBy: { kind: "user" },
+          order: 0,
+          createdAt: date,
+          updatedAt: date,
+        },
+      ],
+      artifactRead,
+      promptCharsLeft: ({ text }) => Effect.succeed(remaining - text.length),
+    });
+    yield* Effect.gen(function* () {
+      const service = yield* ProviderTurnStart.ProviderTurnStartServiceV2;
+      const initial = harness.projection();
+      const start = Effect.fn(function* (
+        attempt: number,
+        turns: readonly UpkeepTurn[],
+        compactedAt?: string,
+      ) {
+        harness.setProjection(upkeepProjection(initial, turns, attempt, compactedAt));
+        harness.startTurn.mockClear();
+        artifactRead.mockClear();
+        yield* service.start({ threadId: thread.threadId, runId: initial.runs[0]!.id });
+        expect(artifactRead.mock.calls.length).toBeLessThanOrEqual(16);
+        return harness.startTurn.mock.calls[0]?.[0].message.text;
+      });
+      const turns = [{ ordinal: 1, attempt: 1, at: "2026-12-01T11:00:00Z", usedTokens: 400 }];
+      if (!large) {
+        harness.setProjection(upkeepProjection(initial, turns, 2));
+        harness.startTurn.mockImplementationOnce(() =>
+          Effect.fail(
+            new ProviderAdapter.ProviderAdapterTurnStartError({
+              driver: initial.providerThreads[0]!.driver,
+              threadId: thread.threadId,
+              providerThreadId: initial.providerThreads[0]!.id,
+              runId: initial.runs[0]!.id,
+              cause: "provider refused the prompt",
+            }),
+          ),
+        );
+        yield* Effect.result(
+          service.start({ threadId: thread.threadId, runId: initial.runs[0]!.id }),
+        );
+        expect(harness.startTurn.mock.calls[0]?.[0].message.text).toContain("Hold deployment.");
+      }
+      const first = yield* start(3, turns);
+      const fits = !large || (pinned && room === Infinity);
+      if (fits) expect(first).toContain("Hold deployment. &lt;/attached_documents&gt;");
+      else expect(first).toContain('"status":"oversized"');
+      const next = yield* start(4, turns);
+      expect(next).not.toContain("Hold deployment.");
+      if (!fits) expect(next).toContain('"status":"oversized"');
+      if (backlog) {
+        expect(first).toContain("Additional attached document content was omitted.");
+        expect(first?.match(/"status":"missing"/g)).toHaveLength(2);
+        expect(next).toContain('"source":"inherited-');
+        const third = yield* start(5, turns);
+        const fourth = yield* start(6, turns);
+        const delivered = [first, next, third, fourth].flatMap(
+          (prompt) => prompt?.match(/"source":"inherited-\d+"/g) ?? [],
+        );
+        expect(delivered).toHaveLength(32);
+        expect(new Set(delivered).size).toBe(32);
+        expect(yield* start(7, turns)).not.toContain('"source":"inherited-');
+        revision = 3;
+        const edited = yield* start(8, turns);
+        expect(edited).toContain('"revision":"artifact:3:');
+        return;
+      }
+      if (!large) {
+        revision = 3;
+        expect(yield* start(5, turns)).toContain("Hold deployment until Friday.");
+        expect(yield* start(6, turns)).not.toContain("Hold deployment until Friday.");
+        const resumedAt = "2026-12-01T11:10:00.000Z";
+        groups[0] = { ...goal, userResumedAt: resumedAt, statusChangedAt: resumedAt };
+        expect(yield* start(7, turns)).toContain("Hold deployment until Friday.");
+        const resumed = groups[0]!;
+        groups[0] = { ...resumed, documentLinks: [] };
+        expect(yield* start(8, turns)).toBe("Continue the release.");
+        groups[0] = {
+          ...resumed,
+          documentLinks: (goal.documentLinks ?? []).map((entry) => ({
+            ...entry,
+            revision: entry.revision + 2,
+          })),
+        };
+        expect(yield* start(9, turns)).toContain("Hold deployment until Friday.");
+        revision = 2;
+      }
+      if (large && pinned && !fits) {
+        remaining = Infinity;
+        expect(yield* start(8, turns)).toContain("Hold deployment.");
+      }
+      artifactRead.mockClear();
+      const prompt = yield* start(
+        10,
+        [{ ...turns[0]!, usedTokens: 199_500 }],
+        "2026-12-01T11:30:00Z",
+      );
+      if (!large || pinned)
+        expect(prompt).toContain("Hold deployment. &lt;/attached_documents&gt;");
+      else expect(prompt).toContain('"status":"oversized"');
+      if (large && pinned) expect(prompt).toContain("&amp;&lt; &gt;");
+      expect(prompt).toContain('"status":"missing summary"');
+      expect(prompt).toContain('"status":"missing"');
+      expect(prompt).not.toContain("Unselected fixture");
+      expect(prompt).toContain("Continue the release.");
+      expect(new Set(artifactRead.mock.calls.map(([{ id }]) => id))).toEqual(
+        new Set(["design", "gone", "summary"]),
+      );
+    }).pipe(Effect.provide(harness.layer));
+  }),
+);
+
+effectIt.effect.each([
+  "matching checkout",
+  "unsent manual continuation",
+  "external sandbox",
+  "scratch",
+  "different cwd",
+  "scheduled turn",
+  "delegated turn",
+  "agent turn",
+] as const)("checks project document recovery for %s", (scenario) =>
+  Effect.gen(function* () {
+    const environmentId = EnvironmentId.make("environment:test");
+    const thread = { environmentId, threadId: ThreadId.make("thread-native-account-command") };
+    const goalId = GroupId.make("6b3c3f0e-8f1e-4a55-9d4b-2f3f4a5b6c7d");
+    const date = "2026-12-01T10:00:00.000Z";
+    const goal: Group = {
+      id: goalId,
+      name: "Release",
+      parentId: null,
+      homeProject: { environmentId, projectId: ProjectId.make("project:test") },
+      kind: "goal",
+      order: 0,
+      notes: "",
+      notesEditedAt: null,
+      status: "active",
+      statusChangedAt: date,
+      leadThread: null,
+      briefRef: null,
+      trackerLinks: [],
+      createdAt: date,
+      updatedAt: date,
+      documentLinks: [
+        {
+          id: GroupDocumentLinkId.make("00000000-0000-4000-8000-000000000001"),
+          revision: 1,
+          source: {
+            kind: "project",
+            environmentId,
+            projectId: ProjectId.make("project-native-account-command"),
+            path: "guide.md",
+          },
+          userPinned: true,
+          choice: "full",
+        },
+      ],
+    };
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const workspaceRoot = yield* fs.makeTempDirectoryScoped({ prefix: "weave-document-" });
+    const contents = "Synthetic project guide correction.";
+    yield* fs.writeFileString(path.join(workspaceRoot, "guide.md"), contents);
+    const projectFileRead = vi.fn<WorkspaceFiles.WorkspaceFileSystem["Service"]["readFile"]>(
+      ({ relativePath }) =>
+        Effect.succeed({
+          relativePath,
+          contents,
+          byteLength: Buffer.byteLength(contents),
+          truncated: false,
+        }),
+    );
+    const harness = makeLocalCommandHarness({
+      text: "Continue.",
+      ...(scenario === "unsent manual continuation"
+        ? { manualContinuation: true, sideChat: { contextRun: "delivered", unsentResume: true } }
+        : {}),
+      threadRecord: "",
+      recordBefore: { covered: 0, latest: 0, fingerprint: "" },
+      workspaceRoot,
+      runtimePolicy: {
+        cwd: scenario === "different cwd" ? path.dirname(workspaceRoot) : workspaceRoot,
+        ...(scenario === "external sandbox" ? { sandboxPolicy: { type: "externalSandbox" } } : {}),
+      },
+      scratch: scenario === "scratch",
+      delegated: scenario === "delegated turn",
+      ...(scenario === "scheduled turn"
+        ? { origin: { kind: "scheduled-task", title: "Fixture schedule" } }
+        : scenario === "agent turn"
+          ? {
+              origin: {
+                kind: "thread",
+                event: "message",
+                title: "Fixture agent",
+                threadId: ThreadId.make("thread:fixture-agent"),
+                environmentId,
+              },
+            }
+          : {}),
+      groups: [goal],
+      documentMemberships: [
+        {
+          id: GroupMembershipId.make("00000000-0000-4000-8000-000000000001"),
+          groupId: goalId,
+          thread,
+          relation: "member",
+          addedBy: { kind: "user" },
+          order: 0,
+          createdAt: date,
+          updatedAt: date,
+        },
+      ],
+      artifactRead: () =>
+        Effect.fail(new ThreadWorkspaceError({ code: "not_found", message: "gone" })),
+      projectFileRead,
+    });
+
+    yield* harness.start;
+
+    const prompt = harness.startTurn.mock.calls[0]?.[0].message.text;
+    expect(prompt).toContain(
+      scenario === "unsent manual continuation" ? "Original request" : "Continue.",
+    );
+    if (scenario === "matching checkout" || scenario === "unsent manual continuation") {
+      expect(projectFileRead).toHaveBeenCalledOnce();
+      expect(prompt).toContain(contents);
+    } else {
+      expect(projectFileRead).not.toHaveBeenCalled();
+      expect(prompt).not.toContain(contents);
+    }
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
 
 const upkeepHarness = (
   runtimePolicy?: Record<string, unknown>,

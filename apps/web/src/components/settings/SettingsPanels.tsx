@@ -596,6 +596,9 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...(settings.addProjectBaseDirectory !== DEFAULT_UNIFIED_SETTINGS.addProjectBaseDirectory
       ? ["Add project base directory"]
       : []),
+    ...(settings.designDocumentsDirectory !== DEFAULT_UNIFIED_SETTINGS.designDocumentsDirectory
+      ? ["Design documents folder"]
+      : []),
     ...(settings.ghqCloneLayout !== DEFAULT_UNIFIED_SETTINGS.ghqCloneLayout
       ? ["Clone into host folders"]
       : []),
@@ -740,6 +743,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       newWorktreesStartFromOrigin: DEFAULT_UNIFIED_SETTINGS.newWorktreesStartFromOrigin,
       scratchStartDirectory: DEFAULT_UNIFIED_SETTINGS.scratchStartDirectory,
       addProjectBaseDirectory: DEFAULT_UNIFIED_SETTINGS.addProjectBaseDirectory,
+      designDocumentsDirectory: DEFAULT_UNIFIED_SETTINGS.designDocumentsDirectory,
       ghqCloneLayout: DEFAULT_UNIFIED_SETTINGS.ghqCloneLayout,
       incomingCardSummaries: DEFAULT_UNIFIED_SETTINGS.incomingCardSummaries,
       commentChecks: DEFAULT_UNIFIED_SETTINGS.commentChecks,
@@ -1866,6 +1870,7 @@ export function ThreadsSettingsPanel() {
     true,
   );
   const mixedAddProjectBaseDirectory = useScopedSettingsMixed(["addProjectBaseDirectory"]);
+  const mixedDesignDocumentsDirectory = useScopedSettingsMixed(["designDocumentsDirectory"]);
   const mixedTextGenerationModel = useScopedSettingsMixed([
     "textGenerationModelSelection",
     "textGenerationFollowsThread",
@@ -1935,6 +1940,37 @@ export function ThreadsSettingsPanel() {
           }
         />
       </SettingsSection>
+
+      {!isProjectScope ? (
+        <SettingsSection id="design-documents" title="Design documents">
+          <SettingsRow
+            serverScoped
+            settingKeys={["designDocumentsDirectory"]}
+            {...searchableSetting("design-documents-folder")}
+            description="Applies to new files only. Blank uses the documents folder under the server’s Weavewing home (usually ~/.weave/documents). Existing files stay put. Read access is granted file by file."
+            resetAction={
+              mixedDesignDocumentsDirectory || settings.designDocumentsDirectory !== "" ? (
+                <SettingResetButton
+                  label="design documents folder"
+                  onClick={() => updateSettings({ designDocumentsDirectory: "" })}
+                />
+              ) : null
+            }
+            control={
+              <DraftInput
+                size="sm"
+                className="w-full sm:w-72"
+                value={mixedDesignDocumentsDirectory ? "" : settings.designDocumentsDirectory}
+                onCommit={(next) => updateSettings({ designDocumentsDirectory: next.trim() })}
+                normalizeDraft={resolvePastedPath}
+                placeholder={mixedDesignDocumentsDirectory ? "Mixed" : "Server default"}
+                spellCheck={false}
+                aria-label="Design documents folder"
+              />
+            }
+          />
+        </SettingsSection>
+      ) : null}
 
       <ProjectDefaultsSettings category="general" />
 

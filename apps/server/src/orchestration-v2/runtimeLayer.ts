@@ -1,3 +1,4 @@
+import * as AttachedDocuments from "../threadWorkspace/AttachedDocuments.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ContextRecords from "../threadInsights/ContextRecords.ts";
 import * as MonitoringStore from "../monitoring/MonitoringStore.ts";
@@ -569,6 +570,8 @@ export const layerProduction = Layer.mergeAll(
     Layer.provide(Layer.merge(layerThreadManagementProvided, ProjectionStore.layer)),
   ),
   layer.pipe(
+    // Turn start captures AttachedDocuments here and GroupService from the production layer below.
+    Layer.provide(AttachedDocuments.layer.pipe(Layer.provide(layerThreadWorkspaceProvided))),
     Layer.provide(layerProjectService),
     Layer.provide(layerManagedProjectFoldersProvided),
     Layer.provide(layerDevelopmentEnvironmentDiscoveryProvided),
