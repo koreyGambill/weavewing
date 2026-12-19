@@ -443,7 +443,7 @@ it.effect("keeps current summary receipts scoped to the supplying goal link", ()
     const metadata = yield* documents.summaryMetadata(inspect);
     expect(metadata).toEqual([
       {
-        ...link,
+        ...referenceLink,
         sourceRevision: missing[0]!.revision,
         summaryRevision: 0,
         summaryStatus: "missing",
