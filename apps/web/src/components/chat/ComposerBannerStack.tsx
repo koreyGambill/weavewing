@@ -7,9 +7,10 @@ import { ComposerBanner, type ComposerBannerVariant } from "./ComposerBanner";
 import { observeResize } from "~/lib/observeResize";
 
 /**
- * Keeps environment notices first, followed by attention items and then scheduled messages.
+ * Where a notice sits in the stack. The machine comes first, then what needs you; the
+ * order is fixed so rows never trade places as notices come and go.
  */
-export type ComposerBannerGroup = "environment" | "attention" | "scheduled";
+export type ComposerBannerGroup = "environment" | "attention";
 
 export interface ComposerBannerStackItem {
   readonly id: string;
@@ -28,7 +29,7 @@ export interface ComposerBannerStackItem {
   readonly onEscape?: () => void;
 }
 
-const GROUPS = ["environment", "attention", "scheduled"] as const;
+const GROUPS = ["environment", "attention"] as const;
 
 const FADE_IN =
   "transition-opacity duration-150 ease-out starting:opacity-0 motion-reduce:transition-none";

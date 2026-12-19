@@ -1,7 +1,11 @@
 import { createMemoryHistory } from "@tanstack/react-router";
 import type { CommentView } from "@weave/client-runtime/comments";
+import { executeAtomQuery } from "@weave/client-runtime/state/runtime";
 import { scopeThreadRef } from "@weave/client-runtime/environment";
 import {
+  type AuthEnvironmentScope,
+  AuthOrchestrationOperateScope,
+  AuthStandardClientScopes,
   CommentId,
   THREAD_FLAG_ROWS_LIMIT,
   type DecisionList,
@@ -11,6 +15,9 @@ import {
   NodeId,
   ProviderSessionId,
   RuntimeRequestId,
+  ScheduledTaskId,
+  type ScheduledTaskSummary,
+  type ScheduledTaskSummaryListResult,
   type ThreadFlag,
   type ThreadWorkspace,
   type ThreadFlagWaitingRow,
@@ -23,6 +30,7 @@ import type * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Stream from "effect/Stream";
 import { Atom } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -33,6 +41,9 @@ import "~/index.css";
 import { messageRevealFromLocation } from "~/lib/assistantCitationNavigation";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { getRouter } from "~/router";
+import { appAtomRegistry } from "~/rpc/atomRegistry";
+import { serverEnvironment } from "~/state/server";
+import { environmentSession } from "~/state/session";
 import { usePromptStashStore } from "~/promptStashStore";
 import { useComposerDraftStore } from "../../composerDraftStore";
 import { useThreadContextSidebarStore } from "../../threadContextSidebarStore";
@@ -45,6 +56,7 @@ import type { ThreadGoals } from "../initiative/GoalsStrip";
 import {
   ENVIRONMENT_ID,
   answerRpc,
+  answerStream,
   emitThreadShell,
   installFakeEnvironment,
   setFakeServerSettings,
@@ -1371,5 +1383,179 @@ it("keeps comment revisions unseen until each update is dismissed or viewed", as
     await expect.element(updates).not.toBeInTheDocument();
   } finally {
     commentFixture.views = null;
+  }
+});
+
+const SEND_TIME = "2099-09-02T15:30:00.000Z";
+const scheduledTab = () => page.getByRole("button", { name: /^Scheduled:/ });
+const scheduledArea = () => area("Scheduled messages in this thread");
+const scheduledMessage = (
+  id: string,
+  preview: string,
+  attachmentCount = 0,
+): ScheduledTaskSummary => ({
+  id: ScheduledTaskId.make(id),
+  title: "Scheduled message",
+  threadId: current.id,
+  enabled: true,
+  schedule: { type: "once", runAt: SEND_TIME },
+  nextRunAt: SEND_TIME,
+  wake: true,
+  message: { preview, attachmentCount },
+});
+
+function answerScheduledSummaries() {
+  const stream = answerStream<ScheduledTaskSummaryListResult>(
+    WS_METHODS.scheduledTasksSubscribeSummaries,
+  );
+  // The shared registry can still hold the previous test's subscription.
+  appAtomRegistry.refresh(
+    serverEnvironment.scheduledTaskSummariesLive({ environmentId: ENVIRONMENT_ID, input: {} }),
+  );
+  return stream;
+}
+
+it("shows this thread's scheduled count and removes the tab and its area at zero", async () => {
+  using _environment = installFakeEnvironment([current, busy]);
+  using summaries = answerScheduledSummaries();
+  await using _app = await mountApp();
+  const first = scheduledMessage("scheduled-first", "First message");
+  const second = scheduledMessage("scheduled-second", "Second message", 2);
+  const elsewhere = {
+    ...scheduledMessage("scheduled-elsewhere", "Different thread"),
+    threadId: busy.id,
+  };
+
+  await act(() => summaries.emit({ tasks: [first, second, elsewhere] }));
+  await expect.element(scheduledTab()).toHaveAccessibleName("Scheduled: 2 scheduled messages");
+  await scheduledTab().click();
+  await expect.element(scheduledArea().getByText("First message")).toBeVisible();
+  await expect.element(scheduledArea().getByText("2 files")).toBeVisible();
+  await expect
+    .element(
+      scheduledArea()
+        .getByText(/^Sends in/)
+        .first(),
+    )
+    .toBeVisible();
+  await expect.element(scheduledArea().getByText(/2099/).first()).toBeVisible();
+  await expect.element(scheduledArea().getByText("Different thread")).not.toBeInTheDocument();
+
+  await act(() => summaries.emit({ tasks: [elsewhere] }));
+  await expect.element(scheduledTab()).not.toBeInTheDocument();
+  await expect.element(scheduledArea()).not.toBeInTheDocument();
+});
+
+it("opens the full scheduled message and supports Send now, Cancel, and Edit into the draft", async () => {
+  using _environment = installFakeEnvironment([current, busy]);
+  using summaries = answerScheduledSummaries();
+  const send = scheduledMessage("send", "Send this");
+  const cancel = scheduledMessage("cancel", "Cancel this", 1);
+  const original = "Full scheduled message text";
+  const message = { text: original, attachments: [] };
+  const edit = {
+    ...scheduledMessage("edit", "Full scheduled…"),
+    nextRunAt: null,
+    wakeError: "Previous attempt failed",
+  };
+  using _details = answerRpc(WS_METHODS.scheduledTasksSubscribe, () =>
+    Stream.make({ tasks: [{ id: edit.id, message }] }),
+  );
+  const runNow = vi.fn((input: { readonly id: ScheduledTaskId }) =>
+    Effect.promise(() => summaries.emit({ tasks: [cancel, edit] })).pipe(
+      Effect.as({ task: { id: input.id } }),
+    ),
+  );
+  const remove = vi.fn((input: { readonly id: ScheduledTaskId }) =>
+    Effect.promise(() => summaries.emit({ tasks: input.id === cancel.id ? [edit] : [] })).pipe(
+      Effect.as({ id: input.id, ...(input.id === edit.id ? { message } : {}) }),
+    ),
+  );
+  using _runNow = answerRpc(WS_METHODS.scheduledTasksRunNow, runNow);
+  using _remove = answerRpc(WS_METHODS.scheduledTasksDelete, remove);
+  await using _app = await mountApp();
+  await act(() => summaries.emit({ tasks: [send, cancel, edit] }));
+  await scheduledTab().click();
+
+  const row = (text: string) => scheduledArea().getByRole("listitem").filter({ hasText: text });
+  await expect
+    .element(row("Full scheduled…").getByText("Not sent: Previous attempt failed"))
+    .toBeVisible();
+  await row("Full scheduled…")
+    .getByRole("button", { name: /Show scheduled message/ })
+    .click();
+  await expect
+    .element(page.getByRole("dialog", { name: "Scheduled message details" }).getByText(original))
+    .toBeVisible();
+  await userEvent.keyboard("{Escape}");
+
+  const attachedEdit = row("Cancel this").getByRole("button", { name: "Edit scheduled message" });
+  await expect.element(attachedEdit).toBeDisabled();
+  await page.elementLocator(attachedEdit.element().parentElement!).hover();
+  await expect
+    .element(page.getByText("Messages with files can be sent now or cancelled."))
+    .toBeVisible();
+  await row("Send this").getByRole("button", { name: "Send now" }).click();
+  await expect.element(scheduledTab()).toHaveAccessibleName("Scheduled: 2 scheduled messages");
+  expect(runNow).toHaveBeenCalledWith({ id: send.id });
+  await row("Cancel this").getByRole("button", { name: "Cancel scheduled message" }).click();
+  await expect.element(scheduledTab()).toHaveAccessibleName("Scheduled: 1 scheduled message");
+
+  const editor = page.getByTestId("composer-editor");
+  await act(() => useComposerDraftStore.getState().setPrompt(threadRef, "Keep this draft"));
+  const editButton = row("Full scheduled…").getByRole("button", { name: "Edit scheduled message" });
+  await expect.element(editButton).toBeDisabled();
+  await page.elementLocator(editButton.element().parentElement!).hover();
+  await expect.element(page.getByText("Send or clear the composer's draft first.")).toBeVisible();
+  await act(() => useComposerDraftStore.getState().setPrompt(threadRef, ""));
+  await editButton.click();
+  await expect.element(editor).toHaveTextContent(original);
+  expect(remove.mock.calls).toEqual([[{ id: cancel.id }], [{ id: edit.id }]]);
+});
+
+it("keeps the Scheduled area available when a question blocks editing", async () => {
+  const asking: FakeThread = {
+    ...threadWithQuestion("local-current", "Which branch?"),
+    shell: current.shell!,
+  };
+  using _environment = installFakeEnvironment([asking]);
+  using summaries = answerScheduledSummaries();
+  await using _app = await mountApp();
+  await act(() =>
+    summaries.emit({ tasks: [scheduledMessage("asked", "Message after the question")] }),
+  );
+  await expect.element(page.getByText("Which branch?").first()).toBeVisible();
+  await scheduledTab().click();
+
+  const edit = scheduledArea().getByRole("button", { name: "Edit scheduled message" });
+  await expect.element(edit).toBeDisabled();
+  await page.elementLocator(edit.element().parentElement!).hover();
+  await expect.element(page.getByText("Answer or dismiss the question first.")).toBeVisible();
+  await expect.element(scheduledArea().getByRole("button", { name: "Send now" })).toBeEnabled();
+  await expect
+    .element(scheduledArea().getByRole("button", { name: "Cancel scheduled message" }))
+    .toBeEnabled();
+});
+
+it("shows scheduled messages on a read-only connection with their mutations disabled", async () => {
+  const scopes: AuthEnvironmentScope[] = AuthStandardClientScopes.filter(
+    (scope) => scope !== AuthOrchestrationOperateScope,
+  );
+  using _environment = installFakeEnvironment([current], { scopes });
+  using summaries = answerScheduledSummaries();
+  await using _app = await mountApp();
+  const session = environmentSession.sessionStateAtom(ENVIRONMENT_ID);
+  await using restore = new AsyncDisposableStack();
+  restore.defer(async () => {
+    scopes.splice(0, scopes.length, ...AuthStandardClientScopes);
+    await executeAtomQuery(appAtomRegistry, session, { refresh: true });
+  });
+  await act(() => executeAtomQuery(appAtomRegistry, session, { refresh: true }));
+  await act(() => summaries.emit({ tasks: [scheduledMessage("read-only", "Still readable")] }));
+  await scheduledTab().click();
+
+  await expect.element(scheduledArea().getByText("Still readable")).toBeVisible();
+  for (const name of ["Send now", "Edit scheduled message", "Cancel scheduled message"]) {
+    await expect.element(scheduledArea().getByRole("button", { name })).toBeDisabled();
   }
 });

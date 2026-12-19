@@ -7,7 +7,7 @@ import { formatShortTimestamp, formatUpcomingTimestamp } from "~/timestampFormat
 import { customSnoozeAt } from "../questions/questionSnooze.logic";
 import { Input } from "../ui/input";
 import { Menu, MenuGroup, MenuItem, MenuPopup, MenuSeparator } from "../ui/menu";
-import { parseSendLaterTime } from "./sendLaterTime.logic";
+import { isSendLaterTime, parseSendLaterTime } from "./sendLaterTime.logic";
 
 const PRESETS = [
   { value: "15m", label: "15 minutes" },
@@ -81,12 +81,12 @@ function SendLaterOptions({
   };
   const applyCustom = () => {
     const parsed = customSnoozeAt(customAt, new Date());
-    if (parsed === null) setInvalidCustomTime(true);
+    if (parsed === null || !isSendLaterTime(parsed)) setInvalidCustomTime(true);
     else onPick(parsed);
   };
   const fieldKeys = (event: KeyboardEvent<HTMLInputElement>, apply: () => void) => {
     // Keep typing in the field, while letting Escape dismiss the menu.
-    if (event.key === "Escape" || event.key === "Tab") return;
+    if (event.key === "Escape") return;
     event.stopPropagation();
     if (event.key === "Enter" && !event.nativeEvent.isComposing) {
       event.preventDefault();
@@ -111,10 +111,25 @@ function SendLaterOptions({
           aria-invalid={invalidTime || undefined}
           onChange={(event) => setTime(event.target.value)}
           onKeyDown={(event) => {
-            if (event.key !== "ArrowDown") fieldKeys(event, () => pickTime(time));
+            fieldKeys(event, () => pickTime(time));
+            if (event.key === "ArrowDown") {
+              event.preventDefault();
+              event.currentTarget
+                .closest('[role="menu"]')
+                ?.querySelector<HTMLElement>('[role="menuitem"]')
+                ?.focus();
+            }
           }}
         />
-        <p id={previewId} aria-live="polite" className="min-h-4 text-xs text-muted-foreground">
+        <p
+          id={previewId}
+          aria-live="polite"
+          className={
+            invalidTime
+              ? "min-h-4 text-xs text-destructive"
+              : "min-h-4 text-xs text-muted-foreground"
+          }
+        >
           {at === null ? (invalidTime ? "Enter a future time." : "") : `Sends ${label}`}
         </p>
       </div>
@@ -154,7 +169,7 @@ function SendLaterOptions({
             />
           </div>
           {invalidCustomTime ? (
-            <p id={customErrorId} role="alert" className="px-2 py-1 text-xs text-muted-foreground">
+            <p id={customErrorId} role="alert" className="px-2 py-1 text-xs text-destructive">
               Choose a time in the future.
             </p>
           ) : null}

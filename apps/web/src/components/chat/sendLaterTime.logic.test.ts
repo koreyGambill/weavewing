@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 
 import { parseSendLaterTime } from "./sendLaterTime.logic";
 
@@ -45,6 +45,20 @@ describe("parseSendLaterTime", () => {
     );
   });
 
+  it("uses the second occurrence of a repeated clock time before rolling to tomorrow", () => {
+    vi.stubEnv("TZ", "America/Denver");
+    try {
+      expect(parseSendLaterTime("1:30am", new Date("2026-11-01T01:45:00-06:00"))).toBe(
+        "2026-11-01T08:30:00.000Z",
+      );
+      expect(parseSendLaterTime("1:30am", new Date("2026-11-01T01:45:00-07:00"))).toBe(
+        "2026-11-02T08:30:00.000Z",
+      );
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it.each([
     "",
     "soon",
@@ -57,6 +71,8 @@ describe("parseSendLaterTime", () => {
     "1h and 30m",
     "1h extra",
     "999999999999999m",
+    "2912100d",
+    "9999999999",
     "tomorrow 3",
     "0pm",
     "13pm",
