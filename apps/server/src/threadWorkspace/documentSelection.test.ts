@@ -9,6 +9,8 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as Ref from "effect/Ref";
+import * as Semaphore from "effect/Semaphore";
 import * as Config from "../config.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import { emptyProjection } from "../orchestration-v2/ProjectionStore.ts";
@@ -27,6 +29,7 @@ import {
   ProviderInstanceId,
   ThreadId,
   GroupProjection,
+  GroupDocumentLinkId,
 } from "@weave/contracts";
 import * as NodeAssert from "node:assert/strict";
 import { test } from "vite-plus/test";
@@ -334,7 +337,9 @@ it.effect(
           Layer.provideMerge(config),
         ),
       );
-      const { select } = yield* Documents.AttachedDocuments.pipe(Effect.provide(services));
+      const { select, saveSummary } = yield* Documents.AttachedDocuments.pipe(
+        Effect.provide(services),
+      );
       const serverConfig = yield* Config.ServerConfig.pipe(Effect.provide(services));
       const workspaceDir = path.join(serverConfig.stateDir, "thread-workspaces");
       yield* fs.makeDirectory(workspaceDir, { recursive: true });
@@ -382,7 +387,6 @@ it.effect(
       const result = yield* select({
         ...input,
         project,
-        summaries: new Map(),
         links: [
           { groupId: goal, source: local },
           { groupId: groups[0]!.id, source: local, choice: "reference" },
@@ -406,15 +410,58 @@ it.effect(
       expect(result.filter((entry) => entry.gap)).toEqual(
         result.filter((entry) => entry.source === undefined),
       );
+      const artifactLink = {
+        id: GroupDocumentLinkId.make(id(90)),
+        revision: 1,
+        choice: "summary" as const,
+        source: artifact,
+      };
+      const artifactScope = {
+        ...input.projection,
+        groups: input.projection.groups.map((group) =>
+          group.id === goal ? { ...group, documentLinks: [artifactLink] } : group,
+        ),
+      };
+      const scope = yield* Ref.make(artifactScope);
+      const lock = yield* Semaphore.make(1);
+      const save = {
+        thread: input.thread,
+        project,
+        sandboxPolicy: undefined,
+        groupId: goal,
+        linkId: artifactLink.id,
+        expectedRevision: artifactLink.revision,
+        expectedSourceRevision: result.find((entry) => entry.text === "Version 2")!.revision!,
+        expectedSummaryRevision: 0,
+        summary: "Current artifact summary",
+        readProjection: Ref.get(scope),
+        withGroupMutationLock: lock.withPermit,
+      };
+      expect(
+        yield* saveSummary({
+          ...save,
+          withGroupMutationLock: (write) =>
+            lock.withPermit(Ref.set(scope, input.projection).pipe(Effect.andThen(write))),
+        }),
+      ).toEqual({ status: "unavailable-link" });
+      yield* Ref.set(scope, artifactScope);
+      expect(yield* saveSummary(save)).toMatchObject({ status: "saved", summaryRevision: 1 });
+      expect(
+        yield* select({
+          ...input,
+          projection: artifactScope,
+          project,
+          links: Documents.persistedLinks(artifactScope, input.thread),
+        }),
+      ).toMatchObject([{ text: save.summary, delivery: "summary" }]);
       expect(yield* fs.readFileString(persistedPath)).toBe(persisted);
       yield* fs.writeFileString(path.join(repo, "plan.md"), "Correction");
       const revised = yield* select({
         ...input,
         project,
         links: [{ groupId: goal, source: local, choice: "full", userChoice: "summary" }],
-        summaries: new Map([[selected.documentId, { revision: selected.revision!, text: "Old" }]]),
       });
-      expect(revised[0]).toMatchObject({ gap: "stale", requested: "summary", source: local });
+      expect(revised[0]).toMatchObject({ gap: "missing", requested: "summary", source: local });
       expect(revised[0]?.revision).not.toBe(selected.revision);
       expect(revised[0]?.text).toBeUndefined();
     }).pipe(
