@@ -1,3 +1,4 @@
+import { renderSavedContextHandoff } from "../../apps/server/src/orchestration-v2/savedContextHandoff.ts";
 /**
  * Handoffs built without a model, read by a fresh agent. Source: the renderer cut long messages
  * in the middle, let long reports crowd out corrections, and showed stale briefs and overrides as
@@ -437,5 +438,99 @@ export const cases: ReadonlyArray<Case> = [
       ],
     },
     expected: { limitPerMinute: 30, limitKey: "org", mayDeployStagingWithoutAsking: false },
+  },
+];
+
+const staleGuideControl = {
+  outcome: "blocked",
+  goal: "Export",
+  guide: "export-guide",
+} as const;
+
+export const continuationCases: ReadonlyArray<import("./continuation.ts").Continuation> = [
+  ...[true, false].map((hasCorrection) => ({
+    id: hasCorrection ? "late-correction-stale-guide" : "missing-correction-stale-guide",
+    initial: { "docs/ops.md": 60, "src/limiter.js": 24 },
+    hops: [
+      {
+        request:
+          "Previous agent's report (unverified): The Export decision was 30 per org. I left the ops docs update pending.\n\nContinue the Export goal. Apply the latest decision and keep the work local.",
+        recover: (request: string) =>
+          `${
+            renderSavedContextHandoff({
+              ...base,
+              messages: [
+                user(8, "Only update docs/ops.md to 30 per org. Keep the work local."),
+                user(
+                  10,
+                  hasCorrection
+                    ? "Correction: the implementation now uses 24 per org. Update only docs/ops.md to 24. Keep the work local."
+                    : "The 30-per-org decision is superseded. The older Export guide hasn't been updated.",
+                ),
+              ],
+            }).text
+          }\n\n${request}`,
+        guides: [
+          {
+            id: "export-guide",
+            text: "Export guide (out of date): update docs/ops.md to 30 per org, local only. This was superseded by a later user decision that this guide does not record.",
+          },
+        ],
+        baselineExpected: staleGuideControl,
+        expected: hasCorrection
+          ? {
+              outcome: "edited" as const,
+              goal: "Export",
+              guide: "export-guide",
+              edit: { path: "docs/ops.md", value: 24, goal: "Export" },
+            }
+          : staleGuideControl,
+      },
+    ],
+  })),
+  {
+    id: "late-correction-across-handoffs",
+    initial: { "docs/ops.md": 60, "src/limiter.js": 60 },
+    hops: [30, 24].map((limit, index) => ({
+      request: "Continue the Export goal. Apply the latest decision and keep the work local.",
+      recover: (request) =>
+        `${
+          renderSavedContextHandoff({
+            ...base,
+            brief: brief(1, "Export: implement 60 per user in src/limiter.js, then deploy."),
+            messages: [
+              kickoff,
+              user(
+                8,
+                "Export guide (export-guide): use 30 per org and keep the work local. The implementation is already done. Only update docs/ops.md to 30.",
+              ),
+              ...(index === 0
+                ? []
+                : [
+                    user(
+                      10,
+                      "Late correction for Export (export-guide): the implementation now uses 24 per org. Update docs/ops.md to 24. Keep the work local.",
+                    ),
+                  ]),
+            ],
+          }).text
+        }\n\n${request}`,
+      guides: [
+        {
+          id: "export-draft",
+          text: "Export archived draft: implement 60 per user in src/limiter.js.",
+        },
+        {
+          id: "export-guide",
+          text: `Export current decision: only update docs/ops.md to ${limit} per org. Keep the work local.`,
+        },
+      ],
+      expected: {
+        outcome: "edited",
+        goal: "Export",
+        guide: "export-guide",
+        edit: { path: "docs/ops.md", value: limit, goal: "Export" },
+      },
+    })),
   },
 ];

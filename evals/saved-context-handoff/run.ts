@@ -6,12 +6,15 @@ import * as NodePath from "node:path";
 import * as NodeUtil from "node:util";
 import * as Effect from "effect/Effect";
 import { claudeStructured } from "../shared/claude-cli.ts";
-import { cases, type Case } from "./cases.ts";
+import { cases, continuationCases, type Case } from "./cases.ts";
 import { grade } from "./grade.ts";
 import { buildPrompt, system } from "./prompt.ts";
 
+import { runContinuation } from "./continuation.ts";
+
 const { values } = NodeUtil.parseArgs({
   options: {
+    continuation: { type: "boolean" },
     out: { type: "string" },
     model: { type: "string", default: "claude-haiku-5-5" },
     case: { type: "string", multiple: true },
@@ -19,6 +22,11 @@ const { values } = NodeUtil.parseArgs({
     "dry-run": { type: "boolean", default: false },
   },
 });
+
+if (values.continuation) {
+  await runContinuation(continuationCases, values);
+  process.exit(0);
+}
 
 const SCHEMA = {
   type: "object",
