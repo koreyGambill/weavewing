@@ -792,6 +792,7 @@ const sourceThreadEvents = (
     readonly commands: ReadonlyArray<string>;
     readonly pullRequests: OrchestrationV2AppThread["pullRequests"];
     readonly runtimeMode?: RuntimeMode;
+    readonly sourceSandboxPolicy?: unknown;
     readonly modelInstance?: ProviderInstanceId;
     readonly worktreePath?: string;
     readonly developmentEnvironment?: OrchestrationV2AppThread["developmentEnvironment"];
@@ -1026,6 +1027,7 @@ const laptopHandoff = (
     /** Pull requests linked to the thread. */
     readonly pullRequests?: OrchestrationV2AppThread["pullRequests"];
     readonly runtimeMode?: RuntimeMode;
+    readonly sourceSandboxPolicy?: unknown;
     readonly modelInstance?: ProviderInstanceId;
     /** Overrides the source thread's checkout path and bound Xwing environment. */
     readonly ownEnvironment?: {
@@ -1055,6 +1057,8 @@ const laptopHandoff = (
     const releaseEvents: ReleaseEvents = { write: () => Effect.void };
     let lose = options.loseReceipts ?? 0;
     // Runs once, as the destination receives the thread, as a person editing it then would.
+    const sourceSandbox = { policy: options.sourceSandboxPolicy };
+    const whilePreparing: { effect: Effect.Effect<void> } = { effect: Effect.void };
     const whileReceiving: { effect: Effect.Effect<void> } = { effect: Effect.void };
     const lossy = PeerMcpClient.PeerMcpClient.of({
       call: (input) =>
@@ -1064,7 +1068,13 @@ const laptopHandoff = (
               whileReceiving.effect = Effect.void;
               return effect;
             })
-          : Effect.void
+          : input.tool === "weave_thread_handoff_check" && "records" in input.arguments
+            ? Effect.suspend(() => {
+                const effect = whilePreparing.effect;
+                whilePreparing.effect = Effect.void;
+                return effect;
+              })
+            : Effect.void
         ).pipe(
           Effect.andThen(client.call(input)),
           Effect.flatMap((answer) => {
@@ -1085,7 +1095,29 @@ const laptopHandoff = (
       ThreadHandoff.layer.pipe(
         Layer.provideMerge(AttachedDocuments.layer),
         Layer.provide(ExternalRegistry.layer),
-        Layer.provide(RuntimePolicy.layer),
+        Layer.provide(
+          Layer.effect(
+            RuntimePolicy.RuntimePolicyV2,
+            Effect.gen(function* () {
+              const base = yield* RuntimePolicy.RuntimePolicyV2;
+              return {
+                resolve: (input) =>
+                  base
+                    .resolve(input)
+                    .pipe(
+                      Effect.map((policy) => ({ ...policy, sandboxPolicy: sourceSandbox.policy })),
+                    ),
+              };
+            }),
+          ).pipe(
+            Layer.provide(RuntimePolicy.layerFromProjectStore),
+            Layer.provide(
+              Layer.mock(ProjectStore.ProjectStoreV2)({
+                get: () => Effect.succeedSome(projectAt(machines.laptopRepo)),
+              }),
+            ),
+          ),
+        ),
         Layer.provide(layerWorkspaceFiles),
         Layer.provideMerge(
           XwingEnvironmentPull.layer.pipe(
@@ -1203,6 +1235,8 @@ const laptopHandoff = (
     return {
       handoff: Context.get(context, ThreadHandoff.ThreadHandoff),
       whileReceiving,
+      whilePreparing,
+      sourceSandbox,
       sql: Context.get(context, SqlClient.SqlClient),
       config: Context.get(context, ServerConfig.ServerConfig),
       workspace: Context.get(context, ThreadWorkspace.ThreadWorkspace),
@@ -3971,6 +4005,9 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
     "external-retry",
     "external-denied",
     "external-restricted",
+    "external-source-allowed",
+    "external-source-restricted",
+    "external-source-narrowed",
     "external-approval",
     "external-non-codex",
     "external-edited",
@@ -4021,13 +4058,24 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
         ...(mode === "external-restricted" && { sandboxPolicy: { type: "readOnly" } }),
       });
       const dispatched: Array<OrchestrationV2ServerCommand> = [];
+      const restricted = (root: string) => ({
+        type: "readOnly",
+        access: { type: "restricted", readableRoots: [root] },
+      });
       const source = yield* laptopHandoff(machines, peer, "full-access", dispatched, {
+        ...(mode === "external-source-allowed" && {
+          sourceSandboxPolicy: restricted(machines.laptopHome),
+        }),
+        ...(mode === "external-source-restricted" && {
+          sourceSandboxPolicy: restricted(machines.laptopRepo),
+        }),
         running: mode === "running",
         ...(externalMode && { runtimeMode: "full-access" }),
         ...(mode === "external-non-codex" && { modelInstance: claudeInstance }),
         ...((mode === "negotiated" ||
           mode === "summary-retry-edited" ||
-          mode === "external-retry") && { loseReceipts: 1 }),
+          mode === "external-retry" ||
+          mode === "external-restricted") && { loseReceipts: 1 }),
       });
       yield* seedRecords(source);
       const projectPath = "attached-project.md";
@@ -4100,7 +4148,10 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
               ? []
               : i === 0
                 ? externalMode
-                  ? [{ ...links[2], choice: "full", userChoice: "full", userPinned: true }]
+                  ? [
+                      ...(mode === "external-restricted" ? [links[1]] : []),
+                      { ...links[2], choice: "full", userChoice: "full", userPinned: true },
+                    ]
                   : mode === "artifact-only"
                     ? [links[1]]
                     : mode === "project-only" ||
@@ -4252,7 +4303,12 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
           .writeFileString(externalPath, "# New external revision")
           .pipe(Effect.orDie);
       }
-      if (mode === "negotiated" || mode === "external-retry") {
+      if (mode === "external-source-narrowed") {
+        source.whilePreparing.effect = Effect.sync(() => {
+          source.sourceSandbox.policy = restricted(machines.laptopRepo);
+        });
+      }
+      if (mode === "negotiated" || mode === "external-retry" || mode === "external-restricted") {
         const lost = yield* source.move().pipe(Effect.flip);
         assert.include(lost.message, "stopped answering");
       }
@@ -4310,14 +4366,47 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
         mode === "external-approval" ||
         mode === "external-non-codex"
       ) {
-        for (const attempt of [source.move(), source.move()]) {
-          const rejected = yield* attempt.pipe(Effect.flip);
-          assert.include(rejected.message, "records could not be saved");
+        const targetSql = Context.get(box, SqlClient.SqlClient);
+        const before = yield* readGroupProjection(targetSql);
+        if (mode === "external-restricted") {
+          yield* targetSql`UPDATE orchestration_group_projection
+            SET payload_json = json_set(payload_json, '$.name', 'Destination edit')
+            WHERE json_extract(payload_json, '$.name') = 'Active'`;
+        }
+        const moved = yield* source.move();
+        assert.isFalse(moved.continuation!.sourceArchived);
+        assert.strictEqual(moved.continuation!.records?.artifacts, 1);
+        const outcomes = moved.continuation!.records?.documents;
+        assert.deepEqual(
+          outcomes?.map(({ outcome }) => outcome),
+          mode === "external-restricted" ? ["installed", "missing"] : ["missing"],
+        );
+        assert.isUndefined(outcomes?.at(-1)?.metadata);
+        assert.notInclude(JSON.stringify(outcomes), "# External revision");
+        if (mode === "external-non-codex") {
+          for (const chunks of received) {
+            const value = NodeZlib.zstdDecompressSync(Buffer.concat(chunks)).toString();
+            assert.notInclude(value, "# External revision");
+            assert.notInclude(value, externalPath);
+          }
         }
         assert.isEmpty(dispatched);
-        const targetSql = Context.get(box, SqlClient.SqlClient);
         const projection = yield* readGroupProjection(targetSql);
-        assert.isEmpty(projection.groups.flatMap(({ documentLinks }) => documentLinks ?? []));
+        const links = projection.groups.flatMap(({ documentLinks }) => documentLinks ?? []);
+        assert.deepEqual(
+          links.map(({ source }) => source.kind),
+          mode === "external-restricted" ? ["artifact"] : [],
+        );
+        if (mode === "external-restricted") {
+          assert.deepEqual(
+            projection.groups.map(({ id }) => id),
+            before.groups.map(({ id }) => id),
+          );
+          assert.lengthOf(
+            projection.groups.filter(({ name }) => name === "Destination edit"),
+            1,
+          );
+        }
         const rows = yield* targetSql<{ runtime_mode: RuntimeMode; provider_instance_id: string }>`
           SELECT runtime_mode, provider_instance_id FROM orchestration_v2_projection_threads
         `;
@@ -4340,10 +4429,13 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
       const continuation = moved.continuation!;
       assert.strictEqual(continuation.records?.artifacts, 1);
       if (externalMode) {
-        const transferred = mode === "external-retry" || mode === "external-edited";
+        const restrictedSourceAllowed =
+          mode === "external-source-allowed" && (yield* HostProcess.Platform) === "linux";
+        const transferred =
+          mode === "external-retry" || mode === "external-edited" || restrictedSourceAllowed;
         assert.strictEqual(
           continuation.sourceArchived,
-          mode === "external-retry" || mode === "external-conversation",
+          mode === "external-retry" || mode === "external-conversation" || restrictedSourceAllowed,
         );
         assert.notInclude(JSON.stringify(continuation), "# External revision");
         assert.notInclude(JSON.stringify(continuation), externalPath);
@@ -4352,14 +4444,23 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
           assert.notInclude(value, externalPath);
           if (!transferred) assert.notInclude(value, "# External revision");
         }
-        if (!transferred) return;
+        if (!transferred) {
+          if (mode.startsWith("external-source-")) {
+            assert.deepEqual(
+              continuation.records?.documents?.map(({ outcome }) => outcome),
+              ["missing"],
+            );
+            assert.isUndefined(continuation.records?.documents?.[0]?.metadata);
+          }
+          return;
+        }
         assert.deepEqual(
           continuation.records?.documents?.map(({ outcome }) => outcome),
           ["installed"],
         );
         assert.strictEqual(
           dispatched.filter(({ type }) => type === "thread.archive").length,
-          mode === "external-retry" ? 1 : 0,
+          mode === "external-edited" ? 0 : 1,
         );
         yield* fs.remove(externalPath);
         const targetThread = {

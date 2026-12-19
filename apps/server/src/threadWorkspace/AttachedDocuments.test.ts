@@ -554,7 +554,13 @@ it.effect("recovers a private external move snapshot only for its imported threa
       },
     });
     const access = "authorized-workspace" as const;
-    const request = { access, source: original, groupId, linkId };
+    const request = {
+      access,
+      source: original,
+      groupId,
+      linkId,
+      readAccess: Effect.succeed({ kind: "full" as const }),
+    };
     expect(
       yield* registry.exportSnapshot({ ...request, access: "conversation-only" }),
     ).toBeUndefined();

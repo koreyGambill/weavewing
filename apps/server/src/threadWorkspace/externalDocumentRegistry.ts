@@ -22,6 +22,8 @@ import { makeIsProtectedAttachmentPath } from "../workspace/WorkspaceFileSystem.
 import {
   EXTERNAL_SNAPSHOT_BYTES,
   externalDocumentRevision,
+  canReadExternalDocumentPath,
+  type externalDocumentReadAccess,
   externalMarkdownPath,
   readExternalDocument,
   type ExternalDocumentSource,
@@ -78,7 +80,7 @@ export const externalDocumentNamespace = (source: Reference) =>
   hash([source.environmentId, source.projectId]);
 const matchesOriginal = (source: Reference, snapshot: Snapshot) =>
   externalDocumentNamespace(source) === snapshot.namespace && source.id === snapshot.originalId;
-const validSnapshot = (snapshot: Snapshot) => {
+export const validExternalDocumentSnapshot = (snapshot: Snapshot) => {
   const bytes = Buffer.byteLength(snapshot.text);
   return (
     bytes <= EXTERNAL_SNAPSHOT_BYTES &&
@@ -117,7 +119,7 @@ export const makeSnapshotStore = Effect.gen(function* () {
     if (
       record === undefined ||
       !matchesScope(record.scope, scope) ||
-      !validSnapshot(record.snapshot)
+      !validExternalDocumentSnapshot(record.snapshot)
     )
       return undefined;
     return record.snapshot;
@@ -192,10 +194,16 @@ const makeExternalDocumentRegistry = Effect.gen(function* () {
   const readOriginal = Effect.fn("ExternalDocumentRegistry.readOriginal")(function* (
     scope: Pick<CopyScope, "source" | "groupId" | "linkId">,
     platform: NodeJS.Platform,
+    authorize?: Effect.Effect<ReturnType<typeof externalDocumentReadAccess>>,
   ) {
     const source = yield* resolve(scope.source, scope.groupId, scope.linkId);
     if (source === undefined) return undefined;
     if (yield* isProtected(source.locator.path)) return undefined;
+    if (authorize !== undefined) {
+      const access = yield* authorize;
+      if (access === undefined || !canReadExternalDocumentPath(access, source.locator.path))
+        return undefined;
+    }
     return yield* Effect.promise(() =>
       readExternalDocument(source.locator, platform, EXTERNAL_SNAPSHOT_BYTES).catch(
         () => undefined,
@@ -221,10 +229,11 @@ const makeExternalDocumentRegistry = Effect.gen(function* () {
       groupId: GroupId;
       linkId: typeof GroupDocumentLinkId.Type;
       expectedRevision?: string;
+      readAccess: Effect.Effect<ReturnType<typeof externalDocumentReadAccess>>;
     }) {
       if (input.access !== "authorized-workspace") return undefined;
       const platform = yield* HostProcess.Platform;
-      const file = yield* readOriginal(input, platform);
+      const file = yield* readOriginal(input, platform, input.readAccess);
       if (file === undefined || file === "oversized" || !file.exact) return undefined;
       const revision = externalDocumentRevision(file.byteLength, file.contents);
       if (input.expectedRevision !== undefined && input.expectedRevision !== revision)
@@ -247,7 +256,7 @@ const makeExternalDocumentRegistry = Effect.gen(function* () {
         !isCopyScope(scope) ||
         scope.thread.environmentId !== scope.source.environmentId ||
         !isSnapshot(snapshot) ||
-        !validSnapshot(snapshot)
+        !validExternalDocumentSnapshot(snapshot)
       )
         return "unavailable" as const;
       const platform = yield* HostProcess.Platform;

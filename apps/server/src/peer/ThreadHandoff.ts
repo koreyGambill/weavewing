@@ -78,6 +78,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
+import type * as Scope from "effect/Scope";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 
@@ -118,6 +119,7 @@ import { AttachedDocuments, persistedLinks } from "../threadWorkspace/AttachedDo
 import {
   ExternalDocumentRegistry,
   externalDocumentNamespace,
+  validExternalDocumentSnapshot,
 } from "../threadWorkspace/externalDocumentRegistry.ts";
 import { externalDocumentReadAccess } from "../threadWorkspace/externalDocumentSource.ts";
 import * as ThreadWorkspace from "../threadWorkspace/ThreadWorkspace.ts";
@@ -1486,6 +1488,36 @@ const make = Effect.gen(function* () {
         ),
       );
 
+  const sourceExternalAccess = Effect.fn("ThreadHandoff.sourceExternalAccess")(function* (
+    thread: OrchestrationV2AppThread,
+  ) {
+    const { projection } = yield* snapshotOf(thread.id);
+    const current = projection.thread;
+    if (
+      current.projectId !== thread.projectId ||
+      current.deletedAt !== null ||
+      current.archivedAt !== null
+    )
+      return undefined;
+    const project = yield* projects.getById(current.projectId);
+    if (Option.isNone(project)) return undefined;
+    const checkout = current.worktreePath ?? project.value.workspaceRoot;
+    if (!path.isAbsolute(checkout) || isNetworkPath(checkout)) return undefined;
+    if (
+      yield* managedFolders?.isScratchProject(current.projectId, checkout) ?? Effect.succeed(false)
+    )
+      return undefined;
+    const scope = yield* summaryScope(current, checkout);
+    if (scope === undefined) return undefined;
+    const instance = yield* instances.getInstance(current.modelSelection.instanceId);
+    return externalDocumentReadAccess(
+      instance?.driverKind,
+      yield* HostProcess.Platform,
+      scope.sandboxPolicy,
+      scope.runtimeMode,
+    );
+  });
+
   /**
    * The JSON of the thread's records as they travel, and its sha256: its question cards,
    * checklist, artifacts, notes and linked pull requests.
@@ -1603,7 +1635,15 @@ const make = Effect.gen(function* () {
                 source.projectId === thread.projectId
               ) {
                 const copy = yield* externalDocuments
-                  .exportSnapshot({ access: "authorized-workspace", source, groupId, linkId: id })
+                  .exportSnapshot({
+                    access: "authorized-workspace",
+                    source,
+                    groupId,
+                    linkId: id,
+                    readAccess: sourceExternalAccess(thread).pipe(
+                      Effect.orElseSucceed(() => undefined),
+                    ),
+                  })
                   .pipe(Effect.orElseSucceed(() => undefined));
                 if (copy !== undefined) {
                   return {
@@ -1613,6 +1653,8 @@ const make = Effect.gen(function* () {
                   };
                 }
               }
+              if (source.kind === "external-reference" && !needsPrivateSummary(key.metadata))
+                return { groupId, linkId: id, revision };
               if (!sameThread) return key;
               const artifact = workspace.artifacts.find((entry) => entry.id === source.id);
               const latest = artifact?.versions.at(-1);
@@ -1851,10 +1893,13 @@ const make = Effect.gen(function* () {
     label: string,
     candidate: NativeCandidate | null,
     peerUrl: string,
-    packedConversation: {
-      readonly history: HandoffBlobs.PackedBlob;
-      readonly records: HandoffBlobs.PackedBlob;
-    },
+    sendPreparedConversation: (
+      answer: typeof ThreadHandoffAcceptance.Type,
+    ) => Effect.Effect<
+      Effect.Success<ReturnType<typeof sendConversation>>,
+      OrchestratorMcpFailure,
+      Scope.Scope
+    >,
   ) {
     const { thread } = projection;
     const captured = yield* transfer
@@ -1966,7 +2011,7 @@ const make = Effect.gen(function* () {
       yield* upload(peerUrl, uploads[index]!.relativeUrl, file.path, label);
     }
     // Before the session's and siblings' files, which may fail without failing the handoff.
-    const conversation = yield* sendConversation(answer, packedConversation, peerUrl, label);
+    const conversation = yield* sendPreparedConversation(answer);
     let sentScratch: ThreadHandoffWorkspace["scratch"] | undefined;
     let scratchStayProblem: string | null = null;
     if (packedScratchBlob !== null) {
@@ -2437,7 +2482,7 @@ const make = Effect.gen(function* () {
             ...(forwardedContextCarry !== undefined && { contextCarry: forwardedContextCarry }),
           });
           // The messages and records travel as blobs, so their size never rides in a tool call.
-          const packedRecords = inline
+          let packedRecords = inline
             ? null
             : yield* packRecords(
                 thread,
@@ -2447,7 +2492,7 @@ const make = Effect.gen(function* () {
                 carrySummaries,
                 carryExternalCopies,
               ).pipe(Effect.mapError((error) => (stopped ? afterStop(error) : error)));
-          const packedConversation =
+          let packedConversation =
             packedRecords === null
               ? null
               : {
@@ -2476,6 +2521,59 @@ const make = Effect.gen(function* () {
               },
               success: ThreadHandoffAcceptance,
             });
+          const sendPreparedConversation = Effect.fn("ThreadHandoff.sendPreparedConversation")(
+            function* (answer: typeof ThreadHandoffAcceptance.Type) {
+              if (packedConversation === null || packedRecords === null)
+                return yield* unavailable();
+              if (!packedRecords.documents?.some(({ externalCopy }) => externalCopy !== undefined))
+                return yield* sendConversation(answer, packedConversation, resolved.url, label);
+              const historyBlob = yield* sendBlob(
+                answer.history,
+                packedConversation.history,
+                resolved.url,
+                label,
+                "the conversation",
+              );
+              const refresh = (externalCopies: boolean) =>
+                recordsJson(
+                  thread,
+                  carriedDocumentLinks,
+                  carryGroups,
+                  readProjectDocuments,
+                  carrySummaries,
+                  externalCopies,
+                );
+              const offer = Effect.fn("ThreadHandoff.offerRefreshedRecords")(function* (
+                current: Effect.Success<ReturnType<typeof recordsJson>>,
+              ) {
+                const packed = yield* blobs
+                  .pack(Stream.succeed(current.json))
+                  .pipe(Effect.mapError(unavailable));
+                packedRecords = { packed, sha256: current.sha256, documents: current.documents };
+                if (packedConversation === null) return yield* unavailable();
+                packedConversation = { ...packedConversation, records: packed };
+                return yield* ask();
+              });
+              const current = yield* refresh(carryExternalCopies);
+              if (current.sha256 !== packedRecords.sha256) {
+                answer = yield* offer(current);
+                if (
+                  current.documents?.some(({ externalCopy }) => externalCopy !== undefined) &&
+                  (yield* refresh(carryExternalCopies)).sha256 !== current.sha256
+                )
+                  answer = yield* offer(yield* refresh(false));
+              }
+              if (packedConversation === null) return yield* unavailable();
+              const recordsBlob = yield* sendBlob(
+                answer.records,
+                packedConversation.records,
+                resolved.url,
+                label,
+                "this thread's records",
+              );
+              return { historyBlob, recordsBlob };
+            },
+          );
           const sending =
             workspacePlan === null || packedConversation === null
               ? null
@@ -2486,7 +2584,7 @@ const make = Effect.gen(function* () {
                   label,
                   candidate,
                   resolved.url,
-                  packedConversation,
+                  sendPreparedConversation,
                 ).pipe(Effect.mapError((error) => (stopped ? afterStop(error) : error)));
           let sent = sending?.workspace ?? null;
           let native =
@@ -2746,6 +2844,7 @@ const make = Effect.gen(function* () {
     input: IncomingConversation,
     origin: OrchestrationV2LinkOrigin,
     threadId: ThreadId,
+    externalSender: EnvironmentId | undefined,
   ) {
     if (!("recordsBlob" in input) || input.recordsBlob === undefined) return null;
     const file = yield* takeBlob(input.recordsBlob, "thread's records", RECORDS_MAX_BYTES, {
@@ -2765,6 +2864,27 @@ const make = Effect.gen(function* () {
       ),
     );
     const documents = records.documents ?? [];
+    for (const { externalCopy, metadata, contentVersion } of documents) {
+      if (externalCopy === undefined) continue;
+      const source = metadata?.source;
+      if (
+        externalSender === undefined ||
+        source?.kind !== "external-reference" ||
+        needsPrivateSummary(metadata) ||
+        source.id !== externalCopy.originalId ||
+        externalCopy.namespace !==
+          externalDocumentNamespace({
+            ...source,
+            environmentId: externalSender,
+            projectId: externalCopy.projectId,
+          }) ||
+        contentVersion !== externalCopy.revision.slice("sha256:".length) ||
+        !validExternalDocumentSnapshot(externalCopy)
+      )
+        return yield* refused(
+          "The transferred work contains an invalid or unauthorized external copy.",
+        );
+    }
     const documentKeys = new Set(
       documents.map(({ groupId, linkId }) => JSON.stringify([groupId, linkId])),
     );
@@ -2879,7 +2999,15 @@ const make = Effect.gen(function* () {
       Effect.fn("ThreadHandoff.rebindDocument")(function* (entry) {
         const { summary: _summary, externalCopy, ...requirement } = entry;
         const metadata = requirement.metadata;
-        const missing = { ...requirement, outcome: "missing" as const };
+        const missing =
+          metadata?.source.kind === "external-reference"
+            ? {
+                groupId: entry.groupId,
+                linkId: entry.linkId,
+                revision: entry.revision,
+                outcome: "missing" as const,
+              }
+            : { ...requirement, outcome: "missing" as const };
         if (metadata === undefined || entry.contentVersion === undefined) return { missing };
         const source = metadata.source;
         let rebound: NonNullable<Group["documentLinks"]>[number]["source"];
@@ -2895,18 +3023,8 @@ const make = Effect.gen(function* () {
           rebound = { ...source, ...homeProject };
         } else if (
           source.kind === "external-reference" &&
-          supportsExternalCopies &&
-          !needsPrivateSummary(metadata) &&
-          externalSender !== undefined &&
           externalCopy !== undefined &&
-          externalAccess?.kind === "full" &&
-          source.id === externalCopy.originalId &&
-          externalCopy.namespace ===
-            externalDocumentNamespace({
-              ...source,
-              environmentId: externalSender,
-              projectId: externalCopy.projectId,
-            })
+          externalAccess?.kind === "full"
         ) {
           version = externalCopy.revision.slice("sha256:".length);
           rebound = { ...source, ...homeProject };
@@ -3038,7 +3156,11 @@ const make = Effect.gen(function* () {
           observed.userPinned !== link.userPinned
         )
           return missing;
-        const { outcome: _outcome, ...requirement } = missing;
+        const {
+          externalCopy: _copy,
+          summary: _summary,
+          ...requirement
+        } = carried.documents![index]!;
         if (link.source.kind === "external-reference") {
           if ((observed.attachmentRevision ?? observed.revision) !== link.revision) return missing;
           const copy = carried.documents?.[index]?.externalCopy;
@@ -3088,15 +3210,26 @@ const make = Effect.gen(function* () {
         };
       }),
     );
-    if (
-      carried.documents?.some(
-        (entry, index) =>
-          entry.externalCopy !== undefined && documents[index]?.outcome !== "installed",
-      )
-    ) {
-      return yield* refused("An attached document could not be verified on the destination.");
-    }
     if (previous === undefined && groupRecords.length > 0) {
+      const failedExternalLinks = new Set<NonNullable<Group["documentLinks"]>[number]>(
+        reboundDocuments.flatMap(({ target }, index) =>
+          target?.link.source.kind === "external-reference" &&
+          documents[index]?.outcome === "missing"
+            ? [target.link]
+            : [],
+        ),
+      );
+      const savedGroups = groupRecords.map((group) => {
+        const { documentLinks, documentLinkRevision: _revision, ...rest } = group;
+        const links = documentLinks?.filter((link) => !failedExternalLinks.has(link));
+        return links === undefined || links.length === 0
+          ? rest
+          : {
+              ...rest,
+              documentLinks: links,
+              documentLinkRevision: Math.max(...links.map(({ revision }) => revision)),
+            };
+      });
       yield* sink.commitGroupChange(
         Effect.gen(function* () {
           const [saved] = yield* sql<{ sequence: number }>`
@@ -3110,7 +3243,7 @@ const make = Effect.gen(function* () {
             command: { id: commandId, requestDigest: incoming.sha256 },
             before,
             after: {
-              groups: [...before.groups, ...groupRecords],
+              groups: [...before.groups, ...savedGroups],
               memberships: [...before.memberships, ...memberships],
             },
             now,
@@ -4554,7 +4687,14 @@ const make = Effect.gen(function* () {
                 runtimeMode: admitted.runtimeMode,
                 messages: yield* incomingMessages(input),
               };
-          const carried = yield* incomingRecords(input, origin, threadId);
+          const externalSender =
+            workspace !== undefined &&
+            target !== null &&
+            origin.access === "full-access" &&
+            pairedEnvironment === source.environmentId
+              ? pairedEnvironment
+              : undefined;
+          const carried = yield* incomingRecords(input, origin, threadId, externalSender);
           const latest = sink.latestSequence({ threadId }).pipe(Effect.mapError(unavailable));
           const common = { conversation, threadId, source, origin, interactionMode };
           if (workspace === undefined || target === null) {
@@ -4583,8 +4723,7 @@ const make = Effect.gen(function* () {
             ...common,
             created,
             workspace,
-            ...(origin.access === "full-access" &&
-              pairedEnvironment === source.environmentId && { externalSender: pairedEnvironment }),
+            ...(externalSender !== undefined && { externalSender }),
             target,
             records: carried,
           });
