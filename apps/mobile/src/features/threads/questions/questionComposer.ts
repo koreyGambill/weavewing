@@ -4,9 +4,9 @@ import {
   syncComposerQuestionAnswers,
   threadQuestionAnswerRecord,
   threadQuestionsInComposer,
-  withComposerQuestionAnswer,
   withoutComposerQuestionAnswer,
   withoutThreadQuestionRecords,
+  withScopedComposerQuestionAnswer,
 } from "@weave/client-runtime/state/thread-questions";
 import type {
   ArtifactAnswerContextRecord,
@@ -46,6 +46,7 @@ export function useQuestionsInComposer(
 ): ReadonlyMap<string, "answer" | "discuss"> {
   return threadQuestionsInComposer(
     composerQuestionRecords(useComposerDraft(draftKeyOf(threadRef)).context),
+    threadRef.threadId,
   );
 }
 
@@ -53,6 +54,7 @@ export function useQuestionsInComposer(
 export function questionAnswersInComposer(threadRef: QuestionThreadRef): ReadonlySet<string> {
   const held = threadQuestionsInComposer(
     composerQuestionRecords(getComposerDraftSnapshot(draftKeyOf(threadRef)).context),
+    threadRef.threadId,
   );
   return new Set([...held].flatMap(([id, kind]) => (kind === "answer" ? [id] : [])));
 }
@@ -62,7 +64,9 @@ export function addQuestionRecordToComposer(
   threadRef: QuestionThreadRef,
   record: ArtifactAnswerContextRecord,
 ) {
-  setQuestionRecords(threadRef, (records) => withComposerQuestionAnswer(records, record));
+  setQuestionRecords(threadRef, (records) =>
+    withScopedComposerQuestionAnswer(records, record, threadRef.threadId),
+  );
 }
 
 /** Puts each answer in the composer, replacing whatever it held for the same question. */
@@ -71,13 +75,18 @@ export function addQuestionRecordsToComposer(
   records: ReadonlyArray<ArtifactAnswerContextRecord>,
 ) {
   setQuestionRecords(threadRef, (current) =>
-    records.reduce<ReadonlyArray<ArtifactAnswerContextRecord>>(withComposerQuestionAnswer, current),
+    records.reduce<ReadonlyArray<ArtifactAnswerContextRecord>>(
+      (next, record) => withScopedComposerQuestionAnswer(next, record, threadRef.threadId),
+      current,
+    ),
   );
 }
 
 /** Takes a question's answer or discussion out of the composer; its draft stays on the question. */
 export function removeQuestionRecordFromComposer(threadRef: QuestionThreadRef, questionId: string) {
-  setQuestionRecords(threadRef, (records) => withoutComposerQuestionAnswer(records, questionId));
+  setQuestionRecords(threadRef, (records) =>
+    withoutComposerQuestionAnswer(records, questionId, threadRef.threadId),
+  );
 }
 
 /** Brings the composer's question records in line with a snapshot of the thread's questions. */
