@@ -13,6 +13,7 @@ import {
   type Group,
   type GroupCommand,
   type GroupDispatchInput,
+  type GroupAttachExternalDocumentInput,
   type GroupHistoryInput,
   type GroupHistoryPage,
   type GroupMembership,
@@ -421,7 +422,7 @@ const setup = Effect.fnUntraced(function* (
     options.scopes ? { scopes: options.scopes } : {},
   );
   const subscription = answerRpc(WS_METHODS.groupsSubscribe, subscribe);
-  const dispatch = answerRpc(WS_METHODS.groupsDispatch, (input: GroupDispatchInput) =>
+  const dispatchGroup = (input: GroupDispatchInput) =>
     Effect.gen(function* () {
       const { commandId, commands: batch } = input;
       const previous = (yield* SubscriptionRef.get(live)) ?? initial;
@@ -556,8 +557,8 @@ const setup = Effect.fnUntraced(function* (
       const sequence = previous.sequence + 1;
       yield* SubscriptionRef.set(live, { sequence, groups, memberships });
       return { sequence };
-    }),
-  );
+    });
+  const dispatch = answerRpc(WS_METHODS.groupsDispatch, dispatchGroup);
   const original = { ...completed, notes: "Original report", statusChangedAt: timestamp };
   const repeatedEntries: GroupHistoryPage["entries"] = [
     {
@@ -668,6 +669,7 @@ const setup = Effect.fnUntraced(function* (
     lead,
     helper,
     commands,
+    dispatchGroup,
     evidenceIds,
     loadHistory,
     subscribe,
@@ -1621,6 +1623,56 @@ it.effect("renders read-only initiative history with the shared UTC preference a
   }),
 );
 
+it.effect("attaches a hosting-machine Markdown path and detaches its link", () =>
+  Effect.gen(function* () {
+    using fixture = yield* setup();
+    const attach = vi.fn((input: GroupAttachExternalDocumentInput) =>
+      Effect.gen(function* () {
+        expect(input.path).toBe("~/private/Synthetic.md");
+        return yield* fixture.dispatchGroup({
+          commandId: input.commandId,
+          commands: [
+            {
+              type: "group.attach-document",
+              groupId: input.groupId,
+              linkId: input.linkId,
+              choice: "reference",
+              source: {
+                kind: "external-reference",
+                environmentId: ENVIRONMENT_ID,
+                projectId: PROJECT_ID,
+                id: "bdfb3edb-9fc3-43a5-8bdf-3e6f4099b806",
+                label: "Synthetic.md",
+              },
+            },
+          ],
+        });
+      }),
+    );
+    using _external = answerRpc(WS_METHODS.groupsAttachExternalDocument, attach);
+    yield* Effect.promise(async () => {
+      await using _app = await openApp(fixture.pageUrl);
+      const documents = page.getByRole("region", { name: "Documents" });
+      await documents.getByRole("button", { name: "Add document" }).click();
+      await documents
+        .getByRole("textbox", { name: "Markdown path" })
+        .fill("~/private/Synthetic.md");
+      await expect
+        .element(documents.getByText(/External file on the hosting machine/))
+        .toBeVisible();
+      await documents.getByRole("button", { name: "Attach" }).click();
+      await expect.element(documents.getByText("Synthetic.md", { exact: true })).toBeVisible();
+      await expect.element(documents.getByText(/private\//)).not.toBeInTheDocument();
+      await documents.getByRole("button", { name: "Manage Synthetic.md" }).click();
+      await page.getByRole("menuitem", { name: "Detach Synthetic.md" }).click();
+      await expect
+        .element(documents.getByText("Synthetic.md", { exact: true }))
+        .not.toBeInTheDocument();
+      expect(attach).toHaveBeenCalledTimes(1);
+    });
+  }),
+);
+
 it.effect("attaches a project document and detaches its link", () =>
   Effect.gen(function* () {
     using fixture = yield* setup();
@@ -1628,8 +1680,8 @@ it.effect("attaches a project document and detaches its link", () =>
       await using _app = await openApp(fixture.pageUrl);
       const documents = page.getByRole("region", { name: "Documents" });
       await documents.getByRole("button", { name: "Add document" }).click();
-      const path = documents.getByRole("textbox", { name: "Project-relative Markdown path" });
-      await path.fill("/docs/design.md");
+      const path = documents.getByRole("textbox", { name: "Markdown path" });
+      await path.fill("/docs/design.txt");
       await expect.element(documents.getByRole("button", { name: "Attach" })).toBeDisabled();
       await path.fill("docs/design.md");
       await documents.getByRole("button", { name: "Attach" }).click();

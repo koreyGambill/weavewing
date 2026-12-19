@@ -132,7 +132,18 @@ export const GroupDocumentLinkId = Schema.String.check(Schema.isUUID()).pipe(
   Schema.brand("GroupDocumentLinkId"),
 );
 export const GroupDocumentChoice = Schema.Literals(["reference", "summary", "full"]);
-export const GroupDocumentSource = Schema.Union([
+export const ExternalGroupDocumentLabel = TrimmedNonEmptyString.check(
+  Schema.isMaxLength(255),
+  Schema.isPattern(/^[^/\\:\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]+\.md$/iu),
+);
+export const ExternalGroupDocumentReference = Schema.Struct({
+  kind: Schema.Literal("external-reference"),
+  ...ScopedProjectRef.fields,
+  id: Schema.String.check(Schema.isUUID()),
+  label: Schema.optionalKey(ExternalGroupDocumentLabel),
+});
+
+export const LocalGroupDocumentSource = Schema.Union([
   Schema.Struct({
     kind: Schema.Literal("project"),
     ...ScopedProjectRef.fields,
@@ -152,6 +163,10 @@ export const GroupDocumentSource = Schema.Union([
     thread: ScopedThreadRef,
     id: Schema.String.check(Schema.isPattern(/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/)),
   }),
+]);
+export const GroupDocumentSource = Schema.Union([
+  LocalGroupDocumentSource,
+  ExternalGroupDocumentReference,
 ]);
 const DocumentLoadingFields = {
   choice: GroupDocumentChoice,
@@ -389,6 +404,18 @@ export const GroupCommand = Schema.Union([
 export type GroupCommand = typeof GroupCommand.Type;
 
 /** Execute the supplied operations in order and commit the batch as a unit. */
+export const ExternalGroupDocumentPath = TrimmedNonEmptyString.check(
+  Schema.isMaxLength(4096),
+  Schema.isPattern(/^(?:\/|~\/)[^\\:\x00-\x1f]+\.md$/i),
+);
+export const GroupAttachExternalDocumentInput = Schema.Struct({
+  commandId: CommandId,
+  groupId: GroupId,
+  linkId: GroupDocumentLinkId,
+  path: ExternalGroupDocumentPath,
+});
+export type GroupAttachExternalDocumentInput = typeof GroupAttachExternalDocumentInput.Type;
+
 export const GroupDispatchInput = Schema.Struct({
   commandId: CommandId,
   commands: Schema.Array(GroupCommand).check(Schema.isNonEmpty(), Schema.isMaxLength(500)),
@@ -496,8 +523,10 @@ export class GroupError extends Schema.TaggedError<GroupError>()("GroupError", {
     "completion-not-found",
     "evidence-conflict",
     "document-link-conflict",
+    "document-link-already-attached",
     "document-link-limit",
     "document-link-scope",
+    "external-document-unavailable",
     "document-link-user-controlled",
     "decision-conflict",
     "decision-limit",
@@ -532,8 +561,12 @@ export class GroupError extends Schema.TaggedError<GroupError>()("GroupError", {
         return "Check the latest evidence and submit one report at a time.";
       case "document-link-conflict":
         return "The document link has changed. Check its latest revision.";
+      case "document-link-already-attached":
+        return "This external Markdown file is already linked to this initiative or goal.";
       case "document-link-limit":
         return `An initiative or goal can hold at most ${MAX_GROUP_DOCUMENT_LINKS} document links.`;
+      case "external-document-unavailable":
+        return "The external Markdown file is unavailable or in an unsupported location on the hosting machine.";
       case "document-link-scope":
         return "The document link requires an initiative or goal and a source within its scope.";
       case "document-link-user-controlled":

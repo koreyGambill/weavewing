@@ -1,5 +1,10 @@
+import * as HostProcess from "@weave/shared/HostProcess";
+import * as ExternalDocuments from "../threadWorkspace/externalDocumentRegistry.ts";
 import * as Documents from "../threadWorkspace/AttachedDocuments.ts";
 import * as WorkspaceFiles from "../workspace/WorkspaceFileSystem.ts";
+import * as KnownWorkspaces from "../workspace/KnownWorkspaces.ts";
+import * as WorkspaceEntries from "../workspace/WorkspaceEntries.ts";
+import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import { ServerEnvironmentIdentity } from "../environment/ServerEnvironment.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -602,6 +607,8 @@ function makeLocalCommandHarness(input: {
   readonly groups?: ReadonlyArray<Group>;
   readonly documentMemberships?: ReadonlyArray<GroupMembership>;
   readonly artifactRead?: ThreadWorkspace["Service"]["artifactRead"];
+  readonly externalDocumentState?: string;
+  readonly inspectHostMarkdown?: WorkspaceFiles.WorkspaceFileSystem["Service"]["inspectHostMarkdown"];
   readonly projectFileRead?: WorkspaceFiles.WorkspaceFileSystem["Service"]["readFile"];
   readonly groupListFailure?: GroupError;
   readonly scheduledTaskId?: ScheduledTaskId;
@@ -1536,16 +1543,31 @@ function makeLocalCommandHarness(input: {
   const layer = ProviderTurnStart.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
+        input.externalDocumentState === undefined
+          ? Layer.empty
+          : ExternalDocuments.layer.pipe(
+              Layer.provide(
+                ServerConfig.ServerConfig.layerTest("/project", input.externalDocumentState),
+              ),
+              Layer.provide(NodeServices.layer),
+            ),
         input.artifactRead === undefined
           ? Layer.empty
           : Documents.layer.pipe(
               Layer.provide(
                 Layer.mergeAll(
-                  Layer.mock(WorkspaceFiles.WorkspaceFileSystem)(
-                    input.projectFileRead === undefined ? {} : { readFile: input.projectFileRead },
-                  ),
+                  Layer.mock(WorkspaceFiles.WorkspaceFileSystem)({
+                    ...(input.projectFileRead === undefined
+                      ? {}
+                      : { readFile: input.projectFileRead }),
+                    ...(input.inspectHostMarkdown === undefined
+                      ? {}
+                      : { inspectHostMarkdown: input.inspectHostMarkdown }),
+                  }),
                   Layer.mock(ThreadWorkspace)({ artifactRead: input.artifactRead }),
-                  NodeServices.layer,
+                  ServerConfig.ServerConfig.layerTest("/project", {
+                    prefix: "provider-document-recovery-",
+                  }).pipe(Layer.provideMerge(NodeServices.layer)),
                 ),
               ),
             ),
@@ -3378,6 +3400,16 @@ effectIt.effect.each([
 
 effectIt.effect.each([
   "matching checkout",
+  ...(["linux", "darwin"].includes(HostProcess.Platform.defaultValue())
+    ? ([
+        "external first turn",
+        "external only",
+        "external Claude",
+        "external registry missing",
+        "external restricted",
+        "external stale folder",
+      ] as const)
+    : []),
   "unsent manual continuation",
   "external sandbox",
   "scratch",
@@ -3427,6 +3459,61 @@ effectIt.effect.each([
     const workspaceRoot = yield* fs.makeTempDirectoryScoped({ prefix: "weave-document-" });
     const contents = "Synthetic project guide correction.";
     yield* fs.writeFileString(path.join(workspaceRoot, "guide.md"), contents);
+    const external = scenario.startsWith("external ");
+    const externalDocumentState = external
+      ? yield* fs.makeTempDirectoryScoped({ prefix: "weave-document-state-" })
+      : undefined;
+    const externalPath = path.join(
+      yield* fs.realPath(yield* fs.makeTempDirectoryScoped({ prefix: "weave-external-" })),
+      "external",
+      "guide.md",
+    );
+    const link = goal.documentLinks![0]!;
+    const externalReference = {
+      kind: "external-reference" as const,
+      environmentId,
+      projectId: ProjectId.make("project-native-account-command"),
+      id: "5bd6f010-3bd8-49d5-ae48-f5ec7367a87d",
+      label: "display-only.md",
+    };
+    if (externalDocumentState !== undefined) {
+      const parent = path.dirname(externalPath);
+      yield* fs.makeDirectory(parent);
+      yield* fs.writeFileString(
+        externalPath,
+        scenario === "external first turn" ? contents : "Original synthetic draft.",
+      );
+      const stat = yield* fs.stat(parent);
+      yield* Effect.gen(function* () {
+        const registry = yield* ExternalDocuments.ExternalDocumentRegistry;
+        if (scenario === "external registry missing") return;
+        yield* registry.save({
+          source: externalReference,
+          groupId: goalId,
+          linkId: link.id,
+          locator: {
+            path: externalPath,
+            directoryDevice: String(stat.dev),
+            directoryInode: String(Option.getOrThrow(stat.ino)),
+          },
+        });
+      }).pipe(
+        Effect.provide(
+          ExternalDocuments.layer.pipe(
+            Layer.provide(ServerConfig.ServerConfig.layerTest("/project", externalDocumentState)),
+          ),
+        ),
+      );
+      if (scenario === "external stale folder") {
+        yield* fs.rename(parent, parent + "-old");
+        yield* fs.makeDirectory(parent);
+        yield* fs.writeFileString(externalPath, contents);
+      } else if (scenario !== "external first turn") {
+        const replacement = path.join(parent, "replacement.md");
+        yield* fs.writeFileString(replacement, contents);
+        yield* fs.rename(replacement, externalPath);
+      }
+    }
     const projectFileRead = vi.fn<WorkspaceFiles.WorkspaceFileSystem["Service"]["readFile"]>(
       ({ relativePath }) =>
         Effect.succeed({
@@ -3436,16 +3523,43 @@ effectIt.effect.each([
           truncated: false,
         }),
     );
+    const { inspectHostMarkdown } = yield* WorkspaceFiles.WorkspaceFileSystem.pipe(
+      Effect.provide(
+        WorkspaceFiles.layer.pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              WorkspacePaths.layer,
+              Layer.mock(KnownWorkspaces.KnownWorkspaces)({ assertContains: () => Effect.void }),
+              Layer.mock(WorkspaceEntries.WorkspaceEntries)({}),
+              ServerConfig.ServerConfig.layerTest(workspaceRoot, {
+                prefix: "provider-external-inspection-",
+              }),
+            ),
+          ),
+        ),
+      ),
+    );
     const harness = makeLocalCommandHarness({
       text: "Continue.",
       ...(scenario === "unsent manual continuation"
         ? { manualContinuation: true, sideChat: { contextRun: "delivered", unsentResume: true } }
         : {}),
       threadRecord: "",
-      recordBefore: { covered: 0, latest: 0, fingerprint: "" },
+      ...(scenario === "external first turn"
+        ? {}
+        : { recordBefore: { covered: 0, latest: 0, fingerprint: "" } }),
       workspaceRoot,
+      ...(scenario === "external Claude" ? { recordDriver: "claudeAgent" } : {}),
       runtimePolicy: {
         cwd: scenario === "different cwd" ? path.dirname(workspaceRoot) : workspaceRoot,
+        ...(scenario === "external restricted"
+          ? {
+              sandboxPolicy: {
+                type: "readOnly",
+                access: { type: "restricted", readableRoots: ["/unrelated"] },
+              },
+            }
+          : {}),
         ...(scenario === "external sandbox" ? { sandboxPolicy: { type: "externalSandbox" } } : {}),
       },
       scratch: scenario === "scratch",
@@ -3463,7 +3577,18 @@ effectIt.effect.each([
               },
             }
           : {}),
-      groups: [goal],
+      groups: external
+        ? [
+            {
+              ...goal,
+              homeProject: { environmentId, projectId: externalReference.projectId },
+              documentLinks: [{ ...link, source: externalReference }],
+            },
+          ]
+        : [goal],
+      ...(externalDocumentState === undefined
+        ? {}
+        : { externalDocumentState, inspectHostMarkdown }),
       documentMemberships: [
         {
           id: GroupMembershipId.make("00000000-0000-4000-8000-000000000001"),
@@ -3487,7 +3612,28 @@ effectIt.effect.each([
     expect(prompt).toContain(
       scenario === "unsent manual continuation" ? "Original request" : "Continue.",
     );
-    if (scenario === "matching checkout" || scenario === "unsent manual continuation") {
+    if (
+      scenario === "external Claude" ||
+      scenario === "external restricted" ||
+      scenario === "external sandbox" ||
+      scenario === "external registry missing"
+    ) {
+      expect(prompt).not.toContain(contents);
+      expect(prompt).not.toContain(externalPath);
+      expect(prompt).not.toContain(externalReference.label);
+      if (scenario === "external registry missing") {
+        expect(prompt).toMatch(/"source":"[a-f0-9]{64}".*"status":"missing"/);
+      } else {
+        expect(prompt).not.toContain('"status":"missing"');
+      }
+      expect(prompt).not.toContain('"revision":');
+    }
+    if (scenario === "external only" || scenario === "external first turn") {
+      expect(prompt).toContain(contents);
+      expect(prompt).not.toContain(externalPath);
+      expect(prompt).not.toContain(externalReference.label);
+      expect(projectFileRead).not.toHaveBeenCalled();
+    } else if (scenario === "matching checkout" || scenario === "unsent manual continuation") {
       expect(projectFileRead).toHaveBeenCalledOnce();
       expect(prompt).toContain(contents);
     } else {

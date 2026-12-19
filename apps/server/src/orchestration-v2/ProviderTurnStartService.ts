@@ -1,4 +1,10 @@
 import { eligibleGroups, type RetainedDelivery } from "../threadWorkspace/documentSelection.ts";
+import * as HostProcess from "@weave/shared/HostProcess";
+import {
+  canReadExternalDocumentPath,
+  externalDocumentReadAccess,
+} from "../threadWorkspace/externalDocumentSource.ts";
+import { ExternalDocumentRegistry } from "../threadWorkspace/externalDocumentRegistry.ts";
 import * as Documents from "../threadWorkspace/AttachedDocuments.ts";
 import {
   compactionConnectionGeneration,
@@ -586,6 +592,9 @@ export const layer: Layer.Layer<
     const turnAnalytics = yield* ProviderUsageAnalytics.ProviderTurnAnalytics;
     const contextHandoffService = yield* ContextHandoffService.ContextHandoffServiceV2;
     const idAllocator = yield* IdAllocator.IdAllocatorV2;
+    const externalDocuments = Option.getOrUndefined(
+      yield* Effect.serviceOption(ExternalDocumentRegistry),
+    );
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const projects = yield* ProjectService.ProjectService;
@@ -2015,7 +2024,14 @@ export const layer: Layer.Layer<
         documentCompactionFor,
         measuredPrompt,
       } = yield* preparePrompt({
-        policy: resolvedRuntimePolicy,
+        policy: {
+          ...resolvedRuntimePolicy,
+          sandboxPolicy:
+            resolvedRuntimePolicy.sandboxPolicy === undefined &&
+            resolvedRuntimePolicy.runtimeMode === "full-access"
+              ? { type: "dangerFullAccess" }
+              : resolvedRuntimePolicy.sandboxPolicy,
+        },
         documentCheckout:
           isScratch || sandboxKind === "externalSandbox"
             ? undefined
@@ -4343,7 +4359,7 @@ export const layer: Layer.Layer<
         if (bytes <= 0) return undefined;
         const root = input.documentCheckout;
         const project =
-          root === undefined || !documentLinks.some(({ source }) => source.kind === "project")
+          root === undefined || !documentLinks.some(({ source }) => source.kind !== "artifact")
             ? undefined
             : yield* projects.getById(projection.thread.projectId).pipe(
                 Effect.map(Option.getOrUndefined),
@@ -4385,10 +4401,36 @@ export const layer: Layer.Layer<
         const nativeKnown = shape.target.nativeThreadRef?.nativeId != null;
         const previous = nativeKnown && prior?.scope === scope ? prior : undefined;
         const retained = previous?.receipts ?? [];
+        const access = externalDocumentReadAccess(
+          shape.target.driver,
+          yield* HostProcess.Platform,
+          input.policy.sandboxPolicy,
+        );
+        const recoveryLinks = yield* Effect.forEach(
+          documentLinks,
+          Effect.fnUntraced(function* (link) {
+            const source = link.source;
+            if (source.kind !== "external-reference") return link;
+            if (
+              access === undefined ||
+              checkout === undefined ||
+              source.projectId !== projection.thread.projectId ||
+              source.environmentId !== documentThread.environmentId
+            )
+              return undefined;
+            const external = yield* (
+              externalDocuments?.resolve(source, link.groupId, link.id) ?? Effect.undefined
+            );
+            if (external === undefined) return link;
+            return canReadExternalDocumentPath(access, external.locator.path)
+              ? { ...link, source: external }
+              : undefined;
+          }),
+        );
         const recovered = yield* documents.recover({
           projection: documentProjection,
           thread: documentThread,
-          links: documentLinks,
+          links: recoveryLinks.filter((link) => link !== undefined),
           ...(root === undefined ||
           checkout === undefined ||
           !path.isAbsolute(checkout) ||
@@ -4399,6 +4441,7 @@ export const layer: Layer.Layer<
           offset: previous?.nextOffset ?? 0,
           summaries: new Map(),
           bodyBudgetBytes: bytes,
+          sandboxPolicy: input.policy.sandboxPolicy,
           pinBudgetBytes: Math.min(32 * 1024 - 32, availableBytes),
         });
         return {

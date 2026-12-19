@@ -10,6 +10,9 @@ import {
   AuthProvidersManageScope,
   AuthSettingsWriteScope,
   DEFAULT_SERVER_SETTINGS,
+  CommandId,
+  GroupId,
+  GroupDocumentLinkId,
   ProviderDriverKind,
   ProjectId,
   ProviderInstanceId,
@@ -1244,3 +1247,82 @@ it("lets readers browse Bitwing and guards each read on the client too", () => {
     expect(clientRpcRequiredScopes(method, {})).toEqual([AuthOrchestrationReadScope]);
   }
 });
+
+it.effect("requires both destination grants before attaching an external Markdown file", () =>
+  Effect.gen(function* () {
+    const method = WS_METHODS.groupsAttachExternalDocument;
+    const group = WsRpcGroup.omit(
+      ...[...WsRpcGroup.requests.keys()].filter(
+        (tag): tag is Exclude<keyof typeof RPC_REQUIRED_SCOPES, typeof method> => tag !== method,
+      ),
+    );
+    let handled = 0;
+    const handler = group.toLayerHandler(method, () =>
+      Effect.sync(() => {
+        handled++;
+        return { sequence: 1 };
+      }),
+    );
+    const clientWith = (scopes: Parameters<typeof RpcAuthorization.layer>[0]) =>
+      RpcTest.makeClient(group).pipe(
+        Effect.provide(Layer.merge(handler, RpcAuthorization.layer(scopes))),
+      );
+    const input = {
+      commandId: CommandId.make("attach"),
+      groupId: GroupId.make("44c73848-f3c6-45fa-b906-43ccbc6cba32"),
+      linkId: GroupDocumentLinkId.make("0a80d634-86f7-4e2e-8c1b-95458ed886a0"),
+      path: "~/synthetic.md",
+    };
+    const reader = yield* clientWith([AuthFilesystemReadScope]);
+    expect(yield* reader[method](input).pipe(Effect.flip)).toMatchObject({
+      requiredPermission: AuthOrchestrationOperateScope,
+    });
+    const operator = yield* clientWith([AuthOrchestrationOperateScope]);
+    expect(yield* operator[method](input).pipe(Effect.flip)).toMatchObject({
+      requiredPermission: AuthFilesystemReadScope,
+    });
+    expect(handled).toBe(0);
+    const allowed = yield* clientWith([AuthFilesystemReadScope, AuthOrchestrationOperateScope]);
+    expect(yield* allowed[method](input)).toEqual({ sequence: 1 });
+    expect(handled).toBe(1);
+  }),
+);
+
+it.effect("requires both outside-workspace write grants to create a design document", () =>
+  Effect.gen(function* () {
+    const method = WS_METHODS.groupsCreateDesignDocument;
+    const input = { filename: "Synthetic.md" };
+    expect(clientRpcRequiredScopes(method, input)).toEqual([
+      AuthFilesystemWriteScope,
+      AuthTerminalOperateScope,
+    ]);
+    const group = WsRpcGroup.omit(
+      ...[...WsRpcGroup.requests.keys()].filter(
+        (tag): tag is Exclude<keyof typeof RPC_REQUIRED_SCOPES, typeof method> => tag !== method,
+      ),
+    );
+    let handled = 0;
+    const handler = group.toLayerHandler(method, () =>
+      Effect.sync(() => {
+        handled++;
+        return { path: "/synthetic/Synthetic.md" };
+      }),
+    );
+    const clientWith = (scopes: Parameters<typeof RpcAuthorization.layer>[0]) =>
+      RpcTest.makeClient(group).pipe(
+        Effect.provide(Layer.merge(handler, RpcAuthorization.layer(scopes))),
+      );
+    const fileWriter = yield* clientWith([AuthFilesystemWriteScope]);
+    expect(yield* fileWriter[method](input).pipe(Effect.flip)).toMatchObject({
+      requiredPermission: AuthTerminalOperateScope,
+    });
+    const terminalOperator = yield* clientWith([AuthTerminalOperateScope]);
+    expect(yield* terminalOperator[method](input).pipe(Effect.flip)).toMatchObject({
+      requiredPermission: AuthFilesystemWriteScope,
+    });
+    expect(handled).toBe(0);
+    const writer = yield* clientWith([AuthFilesystemWriteScope, AuthTerminalOperateScope]);
+    expect(yield* writer[method](input)).toEqual({ path: "/synthetic/Synthetic.md" });
+    expect(handled).toBe(1);
+  }),
+);

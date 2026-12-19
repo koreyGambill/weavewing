@@ -1,3 +1,12 @@
+import { attachExternalDocument } from "../threadWorkspace/attachExternalDocument.ts";
+import * as Path from "effect/Path";
+import * as ServerConfig from "../config.ts";
+import * as RuntimePolicy from "../orchestration-v2/RuntimePolicy.ts";
+import * as ExternalDocuments from "../threadWorkspace/externalDocumentRegistry.ts";
+import * as WorkspaceFileSystem from "../workspace/WorkspaceFileSystem.ts";
+import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
+import * as WorkspaceEntries from "../workspace/WorkspaceEntries.ts";
+import * as KnownWorkspaces from "../workspace/KnownWorkspaces.ts";
 import { EventId, GroupDocumentLinkId, GroupHistoryPage, GroupId } from "@weave/contracts";
 import * as DateTime from "effect/DateTime";
 import { ServerEnvironmentIdentity } from "../environment/ServerEnvironment.ts";
@@ -26,6 +35,7 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   type ProviderOptionDescriptor,
+  OrchestrationProjectShell,
   type ServerProvider,
   ThreadId,
 } from "@weave/contracts";
@@ -395,6 +405,25 @@ describe("orchestrator MCP toolkit", () => {
         Layer.provide(layerProviderRegistry),
         Layer.provide(ServerSettings.layerTest()),
         Layer.provide(layerUnusedScheduledTaskStub),
+        Layer.provide(
+          RuntimePolicy.layerWithOverride({ cwd }).pipe(Layer.provide(RuntimePolicy.layer)),
+        ),
+        Layer.provideMerge(
+          Layer.mergeAll(
+            ExternalDocuments.layer,
+            WorkspaceFileSystem.layer.pipe(
+              Layer.provide(
+                Layer.mock(KnownWorkspaces.KnownWorkspaces)({ assertContains: () => Effect.void }),
+              ),
+              Layer.provide(WorkspaceEntries.layer),
+              Layer.provide(WorkspacePaths.layer),
+            ),
+          ).pipe(
+            Layer.provide(
+              ServerConfig.ServerConfig.layerTest(cwd, { prefix: "mcp-external-document-state-" }),
+            ),
+          ),
+        ),
         Layer.provide(Layer.mock(PeerForwarding.PeerForwarding)({})),
         Layer.provide(Layer.mock(PeerLinkRequests.PeerLinkRequests)({})),
         Layer.provide(Layer.mock(PeerLinks.PeerLinks)({})),
@@ -407,7 +436,7 @@ describe("orchestrator MCP toolkit", () => {
           ),
         ),
         Layer.provide(Layer.mock(RemoteDelegation.RemoteDelegation)({})),
-        Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+        Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
       );
 
       yield* Effect.gen(function* () {
@@ -592,10 +621,174 @@ describe("orchestrator MCP toolkit", () => {
           expect((yield* invoke("weave_group_list", { groupId })).structuredContent).toMatchObject({
             documentLinks: [],
           });
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          if (path.sep === "/") {
+            const outside = yield* fs.realPath(
+              yield* fs.makeTempDirectoryScoped({ prefix: "mcp-external-document-" }),
+            );
+            const target = path.join(outside, "design.md");
+            yield* fs.writeFileString(target, "Synthetic external document.");
+            const externalAttach = {
+              ...attach,
+              clientRequestId: "attach-external-document",
+              source: { kind: "external", path: target },
+            };
+            const attached = yield* invoke("weave_thread_group_update", externalAttach);
+            expect(attached.isError, JSON.stringify(attached.structuredContent)).not.toBe(true);
+            const retry = yield* invoke("weave_thread_group_update", externalAttach);
+            expect(retry.isError).not.toBe(true);
+            expect(retry.structuredContent).toEqual(attached.structuredContent);
+            const inspected = yield* invoke("weave_group_list", { groupId });
+            expect(inspected.structuredContent).toMatchObject({
+              documentLinks: [
+                {
+                  id: linkId,
+                  source: { kind: "external-reference", label: "design.md" },
+                  revision: 4,
+                },
+              ],
+            });
+            expect(JSON.stringify(inspected.structuredContent)).not.toContain(target);
+            const history = yield* invoke("weave_group_list", {
+              history: { initiativeId: groupId },
+            });
+            expect(JSON.stringify(history.structuredContent)).not.toContain("design.md");
+            const projection = yield* groups.list();
+            expect(JSON.stringify(projection.groups)).not.toContain(target);
+            const reference = projection.groups.find(({ id }) => id === groupId)?.documentLinks?.[0]
+              ?.source;
+            expect(reference?.kind).toBe("external-reference");
+            expect(
+              (yield* invoke("weave_thread_group_update", { ...detach, expectedRevision: 4 }))
+                .isError,
+            ).not.toBe(true);
+            const forged = yield* groups
+              .dispatch({
+                commandId: CommandId.make("reuse-detached-external-reference"),
+                commands: [
+                  {
+                    type: "group.attach-document",
+                    groupId,
+                    linkId: GroupDocumentLinkId.make(linkId),
+                    source: reference!,
+                    choice: "full",
+                  },
+                ],
+              })
+              .pipe(Effect.flip);
+            expect(forged.reason).toBe("document-link-scope");
+            const direct = {
+              commandId: CommandId.make("direct-external-document"),
+              groupId,
+              linkId: GroupDocumentLinkId.make(linkId),
+              path: target,
+            };
+            const attachDirect = (input: typeof direct) =>
+              attachExternalDocument(input).pipe(
+                Effect.provideService(ServerEnvironmentIdentity, {
+                  getEnvironmentId: Effect.succeed(EnvironmentId.make("environment:mcp-replay")),
+                }),
+                Effect.provide(
+                  Layer.mock(ProjectService.ProjectService)({
+                    getShell: () =>
+                      Effect.succeedSome(
+                        OrchestrationProjectShell.make({
+                          id: projectId,
+                          title: "Synthetic",
+                          workspaceRoot: cwd,
+                          defaultModelSelection: null,
+                          scripts: [],
+                          createdAt: "2026-01-01T00:00:00.000Z",
+                          updatedAt: "2026-01-01T00:00:00.000Z",
+                        }),
+                      ),
+                  }),
+                ),
+              );
+            const rejected = yield* attachDirect({
+              ...direct,
+              path: path.join(outside, "missing.md"),
+            }).pipe(Effect.flip);
+            expect(rejected.reason).toBe("external-document-unavailable");
+            const result = yield* attachDirect(direct);
+            expect(yield* attachDirect(direct)).toEqual(result);
+            const duplicate = yield* invoke("weave_thread_group_update", {
+              ...externalAttach,
+              clientRequestId: "duplicate-external-document",
+              linkId: "a2d8635c-43f1-44f4-9cbd-29d0748eae35",
+              choice: "full",
+            });
+            expect(duplicate.isError).toBe(true);
+            yield* attachDirect({
+              ...direct,
+              commandId: CommandId.make("attach-external-in-new-goal"),
+              groupId: goalId,
+            });
+            const directProjection = yield* groups.list();
+            const link = directProjection.groups.find(({ id }) => id === groupId)
+              ?.documentLinks?.[0];
+            expect(link?.source).toMatchObject({ kind: "external-reference", label: "design.md" });
+            expect(JSON.stringify(directProjection)).not.toContain(target);
+            yield* groups.dispatch({
+              commandId: CommandId.make("detach-direct-external-document"),
+              commands: [
+                {
+                  type: "group.detach-document",
+                  groupId,
+                  linkId: direct.linkId,
+                  expectedRevision: link!.revision,
+                },
+              ],
+            });
+            const remaining = (yield* groups.list()).groups.find(({ id }) => id === goalId)
+              ?.documentLinks?.[0];
+            expect(remaining?.source).toMatchObject({ kind: "external-reference" });
+            expect(remaining?.source).not.toEqual(link?.source);
+            yield* groups.dispatch({
+              commandId: CommandId.make("detach-external-in-new-goal"),
+              commands: [
+                {
+                  type: "group.detach-document",
+                  groupId: goalId,
+                  linkId: direct.linkId,
+                  expectedRevision: remaining!.revision,
+                },
+              ],
+            });
+          }
           expect(
             (yield* invoke("weave_thread_group_update", { groupId: goalId, action: "add" }))
               .isError,
           ).not.toBe(true);
+          if (path.sep === "/") {
+            const outside = yield* fs.realPath(
+              yield* fs.makeTempDirectoryScoped({ prefix: "mcp-new-goal-document-" }),
+            );
+            const target = path.join(outside, "design.md");
+            yield* fs.writeFileString(target, "Synthetic goal document.");
+            const attachment = {
+              ...attach,
+              groupId: goalId,
+              source: { kind: "external", path: target },
+            };
+            expect(
+              (yield* groups.list()).groups.find(({ id }) => id === goalId)?.status,
+            ).toBeNull();
+            const attached = yield* invoke("weave_thread_group_update", attachment);
+            expect(attached.isError, JSON.stringify(attached.structuredContent)).not.toBe(true);
+            expect(JSON.stringify(attached.structuredContent)).not.toContain(target);
+            const saved = (yield* groups.list()).groups.find(({ id }) => id === goalId)
+              ?.documentLinks?.[0];
+            expect(saved?.source).toMatchObject({ kind: "external-reference", label: "design.md" });
+            expect(
+              (yield* invoke("weave_thread_group_update", {
+                ...detach,
+                groupId: goalId,
+                expectedRevision: saved!.revision,
+              })).isError,
+            ).not.toBe(true);
+          }
           yield* groups.dispatch({
             commandId: CommandId.make("pin-group-document-for-mcp"),
             commands: [
@@ -614,12 +807,17 @@ describe("orchestrator MCP toolkit", () => {
           ).toMatchObject({
             documentLinks: [{ id: linkId, userChoice: "summary", userPinned: true }],
           });
-          expect(
-            (yield* invoke("weave_thread_group_update", { ...change, groupId: goalId })).isError,
-          ).toBe(true);
-          expect(
-            (yield* invoke("weave_thread_group_update", { ...detach, groupId: goalId })).isError,
-          ).toBe(true);
+          const pinned = (yield* groups.list()).groups.find(({ id }) => id === goalId)
+            ?.documentLinks?.[0];
+          for (const action of [change, detach]) {
+            expect(
+              (yield* invoke("weave_thread_group_update", {
+                ...action,
+                groupId: goalId,
+                expectedRevision: pinned!.revision,
+              })).isError,
+            ).toBe(true);
+          }
           expect(
             (yield* invoke("weave_thread_group_update", { groupId: goalId, action: "remove" }))
               .isError,

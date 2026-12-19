@@ -8,7 +8,7 @@ import {
   GroupDocumentChoice,
   GroupDocumentLink,
   GroupDocumentLinkId,
-  GroupDocumentSource,
+  LocalGroupDocumentSource,
   GroupHistoryChange,
   GroupHistoryEntry,
   GroupHistoryInput,
@@ -797,7 +797,13 @@ export const OrchestratorMcpThreadGroupUpdateInput = Schema.Union([
     ...GroupUpdateFields,
     action: Schema.Literal("attach_document"),
     linkId: GroupDocumentLinkId,
-    source: GroupDocumentSource,
+    source: Schema.Union([
+      LocalGroupDocumentSource,
+      Schema.Struct({
+        kind: Schema.Literal("external"),
+        path: TrimmedNonEmptyString.check(Schema.isMaxLength(4096)),
+      }),
+    ]),
     choice: GroupDocumentChoice,
   }),
   Schema.Struct({

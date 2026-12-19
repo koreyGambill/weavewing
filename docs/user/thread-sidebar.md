@@ -354,15 +354,34 @@ versions. Open the goal to inspect its history.
 
 To share a design with the agents working on it, open the initiative or expand
 a goal. Under **Documents**, choose **Add document** and enter the Markdown
-file's path relative to the project, such as `docs/design.md`. A new link
-starts as a reference. Choose **Manage → Pin full text** to give the document
-priority when context is restored. It still has to fit. Pausing the work
-suspends automatic loading through that link. Detaching it keeps the file.
+file’s path relative to the home project, such as `docs/design.md`, or enter an
+absolute or `~/` path on the machine hosting the environment. The form shows
+which scope applies. External attachments require filesystem read and orchestration
+operate access and display the filename while keeping the host path private.
+
+A new link starts as a reference. Choose **Manage → Pin full text** to give the
+document priority when context is restored. It still has to fit. Pausing the
+work suspends automatic loading through that link. Detaching it keeps the file.
+External links can be added to open initiatives and goals, including paused work.
+Use a local Markdown file on a supported Linux filesystem or on macOS.
+Only Codex can attach external files through agent tools or load them
+automatically. With the standard settings, both require **Full access**.
+On Linux, an explicit sandbox policy can also allow reads from specific
+folders. On macOS, full filesystem read access is required. Other providers
+skip external links when restoring context.
+
+On a supported Linux server, choose **New design document**, enter a new Markdown
+filename such as `Design.md`, and choose **Create**. Your connection needs both
+`filesystem:write` and `terminal:operate` on the hosting environment. The default folder is
+`~/.weave/documents` on that server, or `documents` under a custom Weavewing home.
+To change it, use **Settings → Threads → Design documents**.
 
 On a Mac running its own Weavewing server, **New design document** opens
 the Save dialog. Choose a new filename ending in `.md`. Set the starting folder
-in **Settings → Threads → Design documents**. Saving creates the file only.
-To attach it here, save it inside the project and link it separately.
+in **Settings → Threads → Design documents**.
+
+On either platform, attach the saved file separately. Choose **Add document**
+and enter the path shown after saving.
 
 Expand a goal and choose **Goal history** to see who changed it and when.
 Open **Change details** to compare notes, assignments or ticket links. Choose

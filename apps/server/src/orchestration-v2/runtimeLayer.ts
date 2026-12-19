@@ -101,7 +101,7 @@ export const layerEventInfrastructure = Layer.mergeAll(
   OrchestrationCommandReceipts.layer,
 );
 
-const layerRuntimePolicyProvided = AutomationLimits.runtimePolicyLayer.pipe(
+export const layerRuntimePolicyProvided = AutomationLimits.runtimePolicyLayer.pipe(
   Layer.provide(RuntimePolicy.layerFromProjectStore.pipe(Layer.provide(ProjectStore.layer))),
 );
 

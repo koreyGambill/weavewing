@@ -9,12 +9,14 @@ import type {
 } from "@weave/contracts";
 import { isNetworkPath } from "@weave/shared/path";
 import * as Context from "effect/Context";
+import * as HostProcess from "@weave/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Option from "effect/Option";
 
+import { effectiveReadAccess } from "../provider/effectiveReadAccess.ts";
 import * as WorkspaceFiles from "../workspace/WorkspaceFileSystem.ts";
 import * as Workspaces from "./ThreadWorkspace.ts";
 import {
@@ -26,6 +28,16 @@ import {
   type Mode,
   type RetainedDelivery,
 } from "./documentSelection.ts";
+
+import {
+  externalDocumentIdentity,
+  externalMarkdownPath,
+  readCheckedExternalMarkdown,
+  readExternalMarkdown,
+  type ExternalDocumentSource,
+} from "./externalDocumentSource.ts";
+
+type RecoverySource = GroupDocumentSource | ExternalDocumentSource;
 
 const MAX_RECOVERED_DOCUMENTS = 16;
 const ORDINARY_RECOVERY_BYTES = 8 * 1024;
@@ -43,13 +55,14 @@ export function persistedLinks(projection: GroupProjection, thread: ScopedThread
 interface SelectInput {
   readonly projection: GroupProjection;
   readonly thread: ScopedThreadRef;
-  readonly links: readonly (Omit<Link, "documentId"> & { readonly source: GroupDocumentSource })[];
+  readonly links: readonly (Omit<Link, "documentId"> & { readonly source: RecoverySource })[];
   // Server-supplied after authorizing the current thread's local project and checkout.
   readonly project?: { readonly id: ProjectId; readonly root: string };
   readonly summaries: ReadonlyMap<string, NonNullable<AuthorizedDocument["summary"]>>;
   readonly retained: readonly RetainedDelivery[];
   readonly bodyBudgetBytes: number;
   readonly recovery?: boolean;
+  readonly sandboxPolicy?: unknown;
   readonly offset?: number;
   readonly pinBudgetBytes?: number;
 }
@@ -73,11 +86,13 @@ export class AttachedDocuments extends Context.Service<
 const digest = (parts: readonly (string | number)[]) =>
   NodeCrypto.createHash("sha256").update(JSON.stringify(parts)).digest("hex");
 
-const documentId = (source: GroupDocumentSource) =>
+const documentId = (source: RecoverySource) =>
   digest(
     source.kind === "project"
       ? [source.kind, source.environmentId, source.projectId, source.path]
-      : [source.kind, source.thread.environmentId, source.thread.threadId, source.id],
+      : source.kind === "external" || source.kind === "external-reference"
+        ? ["external", source.environmentId, source.projectId, source.id]
+        : [source.kind, source.thread.environmentId, source.thread.threadId, source.id],
   );
 
 const make = Effect.gen(function* () {
@@ -85,13 +100,17 @@ const make = Effect.gen(function* () {
   const workspaces = yield* Workspaces.ThreadWorkspace;
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+  const platform = yield* HostProcess.Platform;
+
+  const isProtectedAttachmentPath = yield* WorkspaceFiles.makeIsProtectedAttachmentPath;
 
   const resolve = Effect.fn("AttachedDocuments.resolve")(function* (
-    source: GroupDocumentSource,
-    { project, thread, recovery }: SelectInput,
+    source: RecoverySource,
+    { project, thread, recovery, sandboxPolicy }: SelectInput,
     requested: Mode,
     pinned: boolean,
   ): Effect.fn.Return<AuthorizedDocument | "oversized" | undefined> {
+    if (source.kind === "external-reference") return undefined;
     if (source.kind === "artifact") {
       if (
         source.thread.threadId !== thread.threadId ||
@@ -105,6 +124,58 @@ const make = Effect.gen(function* () {
       return {
         revision: `artifact:${artifact.version}:${digest([artifact.content])}`,
         text: artifact.content,
+      };
+    }
+
+    if (source.kind === "external") {
+      if (
+        (platform !== "linux" && platform !== "darwin") ||
+        !recovery ||
+        source.environmentId !== thread.environmentId ||
+        project?.id !== source.projectId ||
+        !path.isAbsolute(project.root) ||
+        isNetworkPath(project.root) ||
+        !externalMarkdownPath(source.locator.path)
+      )
+        return undefined;
+      const access = effectiveReadAccess(sandboxPolicy);
+      if (
+        access.kind === "unknown" ||
+        (platform === "darwin" && access.kind !== "full") ||
+        (access.kind === "restricted" &&
+          !access.roots.some((root) => {
+            if (!path.isAbsolute(root) || isNetworkPath(root) || path.normalize(root) !== root)
+              return false;
+            const relative = path.relative(root, source.locator.path);
+            return (
+              relative !== ".." &&
+              !relative.startsWith(".." + path.sep) &&
+              !path.isAbsolute(relative)
+            );
+          }))
+      )
+        return undefined;
+      if (yield* isProtectedAttachmentPath(source.locator.path)) return undefined;
+      const limit =
+        requested === "full" && !pinned ? ORDINARY_RECOVERY_BYTES : PINNED_RECOVERY_BYTES;
+      const locator = source.locator;
+      const inspect = () =>
+        files.inspectHostMarkdown({ cwd: project.root, relativePath: locator.path });
+      const matches = (observed: typeof locator | undefined) =>
+        observed?.path === locator.path &&
+        observed.directoryDevice === locator.directoryDevice &&
+        observed.directoryInode === locator.directoryInode;
+      if (platform === "darwin" && !matches(yield* inspect())) return undefined;
+      const read =
+        platform === "darwin"
+          ? () => readCheckedExternalMarkdown(locator.path, limit)
+          : () => readExternalMarkdown(locator, limit);
+      const file = yield* Effect.promise(() => read().catch(() => undefined));
+      if (platform === "darwin" && !matches(yield* inspect())) return undefined;
+      if (file === undefined || file === "oversized") return file;
+      return {
+        revision: `sha256:${digest([file.byteLength, file.contents])}`,
+        ...(requested === "full" ? { text: file.contents } : {}),
       };
     }
 
@@ -135,8 +206,45 @@ const make = Effect.gen(function* () {
       .lstat(path.join(target, segments.at(-1)!))
       .pipe(Effect.orElseSucceed(() => undefined));
     if (stat?.type !== "File" || Option.getOrElse(stat.nlink, () => 1n) !== 1n) return undefined;
+    const access = effectiveReadAccess(sandboxPolicy);
+    if (
+      sandboxPolicy !== undefined &&
+      access.kind === "unknown" &&
+      !(
+        typeof sandboxPolicy === "object" &&
+        sandboxPolicy !== null &&
+        "type" in sandboxPolicy &&
+        sandboxPolicy.type === "workspaceWrite" &&
+        !("readOnlyAccess" in sandboxPolicy)
+      )
+    )
+      return undefined;
+    const roots =
+      access.kind === "restricted"
+        ? yield* Effect.forEach(
+            access.roots.filter((root) => path.isAbsolute(root) && !isNetworkPath(root)),
+            (root) => fs.realPath(root).pipe(Effect.orElseSucceed(() => undefined)),
+          )
+        : undefined;
+    const authorizeCanonicalPath =
+      roots === undefined
+        ? undefined
+        : (target: string) =>
+            !isNetworkPath(target) &&
+            roots.some((root) => {
+              if (root === undefined || isNetworkPath(root)) return false;
+              const relative = path.relative(root, target);
+              return (
+                !path.isAbsolute(relative) &&
+                relative !== ".." &&
+                !relative.startsWith(".." + path.sep)
+              );
+            });
     const file = yield* files
-      .readFile({ cwd: project.root, relativePath: source.path, allowMissing: true })
+      .readFile(
+        { cwd: project.root, relativePath: source.path, allowMissing: true },
+        authorizeCanonicalPath === undefined ? undefined : { authorizeCanonicalPath },
+      )
       .pipe(Effect.orElseSucceed(() => undefined));
     if (file === undefined || file.exists === false || file.relativePath !== source.path)
       return undefined;
@@ -151,14 +259,28 @@ const make = Effect.gen(function* () {
 
   const load = Effect.fn("AttachedDocuments.load")(function* (input: SelectInput) {
     const eligible = eligibleGroups(input.projection, input.thread);
-    const sources = new Map<string, GroupDocumentSource>();
+    const sources = new Map<string, RecoverySource>();
+    const externalIds = new Map<string, string>();
     const links = input.links.flatMap(({ source, ...link }) => {
       if (
         !eligible.has(link.groupId) ||
+        ((source.kind === "external" || source.kind === "external-reference") &&
+          !input.projection.groups.some(
+            ({ id, homeProject }) =>
+              id === link.groupId &&
+              homeProject?.projectId === source.projectId &&
+              homeProject.environmentId === source.environmentId,
+          )) ||
         ((link.userChoice ?? link.choice) === "detach" && !link.userPinned)
       )
         return [];
-      const id = documentId(source);
+      let id = documentId(source);
+      if (source.kind === "external") {
+        const identity = externalDocumentIdentity(source);
+        const previous = externalIds.get(identity);
+        if (previous === undefined) externalIds.set(identity, id);
+        else id = previous;
+      }
       sources.set(id, source);
       return [{ ...link, documentId: id }];
     });
@@ -184,11 +306,14 @@ const make = Effect.gen(function* () {
       ...input,
       documents,
       bodyBudgetBytes: input.recovery ? Infinity : input.bodyBudgetBytes,
-    }).map((delivery): Delivery =>
-      !documents.has(delivery.documentId)
+    }).map((delivery): Delivery => {
+      const source = sources.get(delivery.documentId);
+      return !documents.has(delivery.documentId) ||
+        source === undefined ||
+        source.kind === "external"
         ? delivery
-        : { ...delivery, source: sources.get(delivery.documentId)! },
-    );
+        : { ...delivery, source };
+    });
     const attempted = new Set(batch.map(({ documentId }) => documentId));
     const settled = new Set(input.retained.map(({ documentId }) => documentId));
     return {
@@ -202,7 +327,12 @@ const make = Effect.gen(function* () {
   });
 
   const select = Effect.fn("AttachedDocuments.select")(function* (input: SelectInput) {
-    const { deliveries, hasOmissions } = yield* load(input);
+    const { deliveries, hasOmissions } = yield* load({
+      ...input,
+      links: input.links.filter(
+        ({ source }) => source.kind !== "external" && source.kind !== "external-reference",
+      ),
+    });
     return input.recovery
       ? packRecovery(deliveries, input.bodyBudgetBytes, hasOmissions).deliveries
       : deliveries;

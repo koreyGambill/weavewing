@@ -28,7 +28,12 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 
+import {
+  externalMarkdownPath,
+  supportsExternalMarkdownLocation,
+} from "../threadWorkspace/externalDocumentSource.ts";
 import { makeIsServerInternalPath, makeIsServerStatePath } from "../auth/serverInternalPaths.ts";
+import { ServerConfig } from "../config.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
 import {
   InstructionFileAllowlist,
@@ -131,6 +136,10 @@ export interface OutsideEditOptions {
   readonly grantedEdits?: boolean;
 }
 
+interface ReadOptions extends OutsideEditOptions {
+  readonly authorizeCanonicalPath?: (target: string) => boolean;
+}
+
 export class WorkspaceFileSystem extends Context.Service<
   WorkspaceFileSystem,
   {
@@ -138,9 +147,15 @@ export class WorkspaceFileSystem extends Context.Service<
       input: FilesystemGetMetadataInput,
     ) => Effect.Effect<FilesystemGetMetadataResult>;
 
+    readonly inspectHostMarkdown: (
+      input: ProjectReadFileInput,
+    ) => Effect.Effect<
+      | { readonly path: string; readonly directoryDevice: string; readonly directoryInode: string }
+      | undefined
+    >;
     readonly readFile: (
       input: ProjectReadFileInput,
-      options?: OutsideEditOptions,
+      options?: ReadOptions,
     ) => Effect.Effect<
       ProjectReadFileResult,
       WorkspaceFileSystemError | WorkspacePaths.WorkspacePathOutsideRootError
@@ -192,6 +207,45 @@ async function startsWithUtf8Bom(filePath: string): Promise<boolean> {
   }
 }
 
+/** Checks attachment reads after scope authorization and before file inspection or recovery. */
+export const makeIsProtectedAttachmentPath = Effect.gen(function* () {
+  const config = yield* ServerConfig;
+  const path = yield* Path.Path;
+  const isState = yield* makeIsServerStatePath;
+  const documents = path.join(config.baseDir, "documents");
+  const realPath = (target: string) =>
+    Effect.promise(() => NodeFSP.realpath(target).catch(() => undefined));
+
+  return Effect.fn("WorkspaceFileSystem.isProtectedAttachmentPath")(function* (target: string) {
+    if (!(yield* isState(target, { lexicalTarget: true }))) return false;
+    if (
+      !externalMarkdownPath(target) ||
+      path.dirname(target) !== documents ||
+      (yield* realPath(target)) !== target
+    )
+      return true;
+
+    const home = yield* HostProcess.HomeDirectory;
+    const realHome = yield* realPath(home);
+    if (isCredentialPath(target, home) || isCredentialPath(target, realHome ?? home)) return true;
+
+    const privatePaths = [
+      config.stateDir,
+      config.secretsDir,
+      config.settingsPath,
+      ...credentialLocations(home),
+    ];
+    const canonicalPaths = yield* Effect.forEach(privatePaths, realPath, {
+      concurrency: "unbounded",
+    });
+    return [...privatePaths, ...canonicalPaths].some(
+      (root) =>
+        root !== undefined &&
+        KnownWorkspaces.isWithinRoot(path, target.toLowerCase(), root.toLowerCase()),
+    );
+  });
+});
+
 /** @public */
 export const make = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
@@ -201,6 +255,7 @@ export const make = Effect.gen(function* () {
   const workspaceEntries = yield* WorkspaceEntries.WorkspaceEntries;
   const isServerInternalPath = yield* makeIsServerInternalPath;
   const isServerStatePath = yield* makeIsServerStatePath;
+  const isProtectedAttachmentPath = yield* makeIsProtectedAttachmentPath;
   const instructionFiles = yield* Effect.serviceOption(InstructionFileAllowlist);
   const serverSettings = yield* Effect.serviceOption(ServerSettingsService);
   const grantUpdates = yield* Semaphore.make(1);
@@ -540,6 +595,46 @@ export const make = Effect.gen(function* () {
     };
   });
 
+  const inspectHostMarkdown: WorkspaceFileSystem["Service"]["inspectHostMarkdown"] = Effect.fn(
+    "WorkspaceFileSystem.inspectHostMarkdown",
+  )(function* (input) {
+    const target = input.relativePath;
+    const platform = yield* HostProcess.Platform;
+    if (!externalMarkdownPath(target) || isNetworkPath(target)) return undefined;
+    if (!(yield* knownWorkspaces.assertContains(input.cwd).pipe(Effect.isSuccess)))
+      return undefined;
+    const resolved = yield* resolveReadTarget(input).pipe(Effect.orElseSucceed(() => undefined));
+    if (
+      resolved?.realTargetPath !== target ||
+      (yield* isServerInternalPath(target)) ||
+      (yield* isProtectedAttachmentPath(target))
+    )
+      return undefined;
+    return yield* Effect.promise(() =>
+      (async () => {
+        if (!(await supportsExternalMarkdownLocation(target, platform))) return undefined;
+        const parentPath = path.dirname(target);
+        const before = await NodeFSP.lstat(parentPath, { bigint: true });
+        if (!before.isDirectory()) return undefined;
+        const file = await NodeFSP.lstat(target);
+        if (!file.isFile() || file.nlink !== 1) return undefined;
+        await NodeFSP.access(target, NodeFS.constants.R_OK);
+        const after = await NodeFSP.lstat(parentPath, { bigint: true });
+        if (
+          before.dev !== after.dev ||
+          before.ino !== after.ino ||
+          (await NodeFSP.realpath(target)) !== target
+        )
+          return undefined;
+        return {
+          path: target,
+          directoryDevice: String(before.dev),
+          directoryInode: String(before.ino),
+        };
+      })().catch(() => undefined),
+    );
+  });
+
   const readFileAt: WorkspaceFileSystem["Service"]["readFile"] = Effect.fn(
     "WorkspaceFileSystem.readFileAt",
   )(function* (input, options) {
@@ -552,7 +647,8 @@ export const make = Effect.gen(function* () {
       exists: false,
     };
     const realTargetPath = target.realTargetPath;
-    if (realTargetPath === null) return absentResult;
+    if (realTargetPath === null || options?.authorizeCanonicalPath?.(realTargetPath) === false)
+      return absentResult;
     if (yield* isServerInternalPath(realTargetPath)) {
       return yield* new WorkspacePaths.WorkspacePathOutsideRootError({
         workspaceRoot: input.cwd,
@@ -876,6 +972,7 @@ export const make = Effect.gen(function* () {
   return WorkspaceFileSystem.of({
     getMetadata,
     readFile,
+    inspectHostMarkdown,
     writeFile,
     allowOutsideEdits,
     revokeOutsideEdits,

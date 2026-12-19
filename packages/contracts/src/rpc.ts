@@ -10,6 +10,7 @@ import {
 import {
   GroupCommandResult,
   GroupDispatchInput,
+  GroupAttachExternalDocumentInput,
   GroupError,
   GroupHistoryInput,
   GroupHistoryPage,
@@ -733,6 +734,8 @@ export const WS_METHODS = {
   channelsPosts: "channels.posts",
   channelsPost: "channels.post",
   channelsDispatch: "channels.dispatch",
+  groupsCreateDesignDocument: "groups.createDesignDocument",
+  groupsAttachExternalDocument: "groups.attachExternalDocument",
   groupsDispatch: "groups.dispatch",
   groupsImport: "groups.import",
   groupsSubscribe: "groups.subscribe",
@@ -2126,6 +2129,23 @@ const WsChannelsDispatchRpc = Rpc.make(WS_METHODS.channelsDispatch, {
   error: Schema.Union([ChannelError, EnvironmentAuthorizationError]),
 });
 
+export const DESIGN_DOCUMENT_STARTER = "# Design\n";
+
+export class CreateDesignDocumentError extends Schema.TaggedError<CreateDesignDocumentError>()(
+  "CreateDesignDocumentError",
+  { message: Schema.String },
+) {}
+
+const WsGroupsCreateDesignDocumentRpc = Rpc.make(WS_METHODS.groupsCreateDesignDocument, {
+  payload: Schema.Struct({ filename: Schema.String.check(Schema.isMaxLength(123)) }),
+  success: Schema.Struct({ path: Schema.String }),
+  error: Schema.Union([CreateDesignDocumentError, EnvironmentAuthorizationError]),
+});
+const WsGroupsAttachExternalDocumentRpc = Rpc.make(WS_METHODS.groupsAttachExternalDocument, {
+  payload: GroupAttachExternalDocumentInput,
+  success: GroupCommandResult,
+  error: Schema.Union([GroupError, EnvironmentAuthorizationError]),
+});
 const WsGroupsDispatchRpc = Rpc.make(WS_METHODS.groupsDispatch, {
   payload: GroupDispatchInput,
   success: GroupCommandResult,
@@ -3396,6 +3416,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsChannelsPostRpc,
   WsChannelsDispatchRpc,
   WsGroupsDispatchRpc,
+  WsGroupsCreateDesignDocumentRpc,
+  WsGroupsAttachExternalDocumentRpc,
   WsGroupsImportRpc,
   WsGroupsSubscribeRpc,
   WsGroupsHistoryRpc,

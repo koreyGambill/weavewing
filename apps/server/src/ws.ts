@@ -121,6 +121,8 @@ import {
   type TerminalMetadataStreamEvent,
   type PullRequestRef,
   WS_METHODS,
+  CreateDesignDocumentError,
+  DESIGN_DOCUMENT_STARTER,
   WsRpcGroup,
 } from "@weave/contracts";
 import {
@@ -147,6 +149,10 @@ import * as CommandOutputHub from "./orchestration-v2/CommandOutputHub.ts";
 import * as McpAppRequests from "./mcpApps/McpAppRequests.ts";
 import * as ProviderSessionManager from "./orchestration-v2/ProviderSessionManager.ts";
 import * as ThreadLaunchService from "./orchestration-v2/ThreadLaunchService.ts";
+import * as DesignDocumentFiles from "./threadWorkspace/DesignDocumentFiles.ts";
+import { attachExternalDocument } from "./threadWorkspace/attachExternalDocument.ts";
+import { ExternalDocumentRegistry } from "./threadWorkspace/externalDocumentRegistry.ts";
+import { ServerEnvironmentIdentity } from "./environment/ServerEnvironment.ts";
 import * as GroupService from "./orchestration-v2/groups/GroupService.ts";
 import * as ThreadMessageIntake from "./orchestration-v2/ThreadMessageIntake.ts";
 import * as DocumentText from "./provider/DocumentText.ts";
@@ -1505,6 +1511,7 @@ export const layerWsRpc = (
 ) =>
   Layer.effectContext(
     Effect.gen(function* () {
+      const designDocumentFiles = yield* DesignDocumentFiles.DesignDocumentFiles;
       const currentSessionId = currentSession.sessionId;
       const sql = yield* SqlClient.SqlClient;
       const threadManagement = yield* ThreadManagementService.ThreadManagementService;
@@ -2019,6 +2026,7 @@ export const layerWsRpc = (
           shellOlderSettled: true,
           shellWaitingUnchanged: true,
           threadResumeCompletionMarker: true,
+          designDocumentCreation: (yield* HostProcess.Platform) === "linux",
           threadSnapshotPagination: true,
           threadFind: true,
           threadFindProgressive: true,
@@ -2095,6 +2103,13 @@ export const layerWsRpc = (
       });
 
       const handlers = ServerWsRpcGroup.of({
+        [WS_METHODS.groupsCreateDesignDocument]: ({ filename }) =>
+          designDocumentFiles
+            .create({ filename, body: DESIGN_DOCUMENT_STARTER })
+            .pipe(
+              Effect.mapError((error) => new CreateDesignDocumentError({ message: error.message })),
+            ),
+        [WS_METHODS.groupsAttachExternalDocument]: attachExternalDocument,
         [WS_METHODS.groupsDispatch]: (input) => groups.dispatch(input),
         [WS_METHODS.groupsImport]: (input) => groups.importGroups(input),
         [WS_METHODS.groupsSubscribe]: () => groups.subscribe(),
@@ -3980,7 +3995,7 @@ export const layerWsRpc = (
         yield* OtherWsRpcGroup.toHandlers(otherHandlers),
       );
     }),
-  );
+  ).pipe(Layer.provide(DesignDocumentFiles.layer));
 
 // Long enough for a client to close a tab or two; a refusal is never permanent.
 const CONNECTION_LIMIT_RETRY_AFTER_SECONDS = 5;
@@ -4004,6 +4019,8 @@ export const layer = Layer.unwrap(
     const peerLinkRequests = yield* PeerLinkRequests.PeerLinkRequests;
     const sql = yield* SqlClient.SqlClient;
     const attemptLog = yield* ConnectionAttemptLog.ConnectionAttemptLog;
+    const externalDocuments = yield* Effect.serviceOption(ExternalDocumentRegistry);
+    const environmentIdentity = yield* Effect.serviceOption(ServerEnvironmentIdentity);
     return HttpRouter.add(
       "GET",
       "/ws",
@@ -4094,6 +4111,18 @@ export const layer = Layer.unwrap(
           Effect.provide(
             layerWsRpc(session, clientAnalyticsProps, serverBrowser, reportProfiles).pipe(
               Layer.provideMerge(RpcSerialization.layerJson),
+              Layer.provide(
+                Option.match(externalDocuments, {
+                  onNone: () => Layer.empty,
+                  onSome: (registry) => Layer.succeed(ExternalDocumentRegistry, registry),
+                }),
+              ),
+              Layer.provide(
+                Option.match(environmentIdentity, {
+                  onNone: () => Layer.empty,
+                  onSome: (identity) => Layer.succeed(ServerEnvironmentIdentity, identity),
+                }),
+              ),
               // Handler-context reporters see only request defects, not server-wide defects.
               Layer.provide(DefectReporter.layer),
               Layer.provide(

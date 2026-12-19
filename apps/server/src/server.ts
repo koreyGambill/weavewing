@@ -81,6 +81,7 @@ import * as SecretResolver from "./secrets/SecretResolver.ts";
 import * as ProviderInstanceRegistryHydration from "./provider/ProviderInstanceRegistryHydration.ts";
 import * as ProjectSettingsOverrideSweep from "./provider/ProjectSettingsOverrideSweep.ts";
 import * as TerminalManager from "./terminal/Manager.ts";
+import * as ExternalDocumentRegistry from "./threadWorkspace/externalDocumentRegistry.ts";
 import * as McpHttpServer from "./mcp/McpHttpServer.ts";
 import * as WorktreeMcpService from "./mcp/WorktreeMcpService.ts";
 import * as PeerForwarding from "./peer/PeerForwarding.ts";
@@ -565,6 +566,7 @@ const layerDevelopmentEnvironmentCheckouts = DevelopmentEnvironmentCheckouts.lay
 );
 
 const layerOrchestrationV2Runtime = RuntimeLayer.layerProduction.pipe(
+  Layer.provide(ExternalDocumentRegistry.layer),
   Layer.provide(layerDevelopmentEnvironmentHolds),
   Layer.provide(layerDevelopmentEnvironmentCheckouts),
   Layer.provide(UsageLimitSources.layerResetFallback),
@@ -862,12 +864,14 @@ const layerMakeRoutes = Layer.mergeAll(
     DeviceHubProxy.layer,
     ServerBrowserStream.routeLayer,
     ServerHttp.layerStaticAndDevRoute,
-    Ws.layer,
+    Ws.layer.pipe(Layer.provide(ExternalDocumentRegistry.layer)),
     speechStreamRouteLayer,
   ),
   McpHttpServer.layer.pipe(
     Layer.provide(ProviderAdapterRegistry.layerFromProviderInstanceRegistry),
     Layer.provide(McpOAuth.layerMcpClientAuthenticator),
+    Layer.provide(RuntimeLayer.layerRuntimePolicyProvided),
+    Layer.provide(ExternalDocumentRegistry.layer),
   ),
   // Follows delegated tasks running in linked environments, including after a restart.
   Layer.effectDiscard(
