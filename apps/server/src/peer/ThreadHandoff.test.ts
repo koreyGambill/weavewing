@@ -209,7 +209,7 @@ const layerFor = (options?: {
     ),
     Layer.provideMerge(EventSink.layer),
     Layer.provideMerge(Layer.merge(EventStore.layer, ProjectionStore.layer)),
-    Layer.provide(Sqlite.layerMemory),
+    Layer.provideMerge(Sqlite.layerMemory),
     Layer.provide(NodeCryptoLayer.layer),
     Layer.provide(
       Layer.mergeAll(

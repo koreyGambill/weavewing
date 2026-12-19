@@ -3,11 +3,13 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeZlib from "node:zlib";
 
 import { NodeHttpServer } from "@effect/platform-node";
+import * as NodeFS from "node:fs";
 import * as NodeCryptoLayer from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
   GroupId,
+  GroupDocumentLinkId,
   DEFAULT_SERVER_SETTINGS,
   EventId,
   type ExecutionEnvironmentDescriptor,
@@ -50,6 +52,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 
 import * as AssetSigner from "../assets/AssetSigner.ts";
@@ -72,6 +75,7 @@ import {
 } from "../orchestration-v2/importedHistory.ts";
 import { importedProviderThread } from "../project/AgentSessionImporter.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
+import * as ExternalRegistry from "../threadWorkspace/externalDocumentRegistry.ts";
 import * as QuestionTargets from "../orchestration-v2/groups/QuestionTargets.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProviderSessionManager from "../orchestration-v2/ProviderSessionManager.ts";
@@ -395,7 +399,7 @@ const layerThreads = (dispatched: Array<OrchestrationV2ServerCommand> = []) =>
   ).pipe(
     Layer.provideMerge(EventSink.layer),
     Layer.provideMerge(Layer.merge(EventStore.layer, ProjectionStore.layer)),
-    Layer.provide(Sqlite.layerMemory),
+    Layer.provideMerge(Sqlite.layerMemory),
   );
 
 /** A machine's question cards, checklist, artifacts and notes, kept under its state folder. */
@@ -1154,6 +1158,8 @@ const laptopHandoff = (
     return {
       handoff: Context.get(context, ThreadHandoff.ThreadHandoff),
       whileReceiving,
+      sql: Context.get(context, SqlClient.SqlClient),
+      config: Context.get(context, ServerConfig.ServerConfig),
       workspace: Context.get(context, ThreadWorkspace.ThreadWorkspace),
       notes: Context.get(context, ThreadNotes.ThreadNotes),
       move: (
@@ -3883,4 +3889,239 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
         assert.include(notice, "972");
       }).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest)),
   );
+  it.effect.each(["workspace", "conversation", "running", "changed", "negotiated"] as const)(
+    "protects attached documents during %s handoff",
+    (mode) =>
+      Effect.gen(function* () {
+        const machines = yield* makeMachines;
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const received: Uint8Array[][] = [];
+        const destination =
+          mode === "negotiated"
+            ? descriptorOf("box", "Box", {
+                threadHandoffWorkspace: true,
+                threadHandoffDocuments: true,
+              })
+            : workspaceCapable;
+        const { peer, box } = yield* serveBox(machines, destination, [], { received });
+        const dispatched: Array<OrchestrationV2ServerCommand> = [];
+        const source = yield* laptopHandoff(machines, peer, "full-access", dispatched, {
+          running: mode === "running",
+        });
+        yield* seedRecords(source);
+        const projectPath = "attached-project.md";
+        const externalPath = path.join(machines.laptopHome, "private-original.md");
+        yield* write(path.join(machines.laptopRepo, projectPath), "# Project revision\n");
+        yield* write(externalPath, "# External revision\n");
+        const thread = { environmentId: laptop.environmentId, threadId: sourceThreadId };
+        const project = { environmentId: laptop.environmentId, projectId };
+        const id = (n: number) => "00000000-0000-4000-8000-" + String(n).padStart(12, "0");
+        const external = {
+          kind: "external-reference",
+          ...project,
+          id: id(9),
+          label: "Original.md",
+        } as const;
+        const links = [
+          {
+            id: id(1),
+            source: { kind: "project", ...project, path: projectPath },
+            revision: 2,
+            choice: "reference",
+          },
+          {
+            id: id(2),
+            source: { kind: "artifact", thread, id: "plan" },
+            revision: 3,
+            choice: "full",
+            userPinned: true,
+          },
+          { id: id(3), source: external, revision: 4, choice: "summary", userChoice: "summary" },
+        ];
+        const sql = source.sql;
+        for (const [i, status] of [null, "paused", null].entries()) {
+          const groupId = id(20 + i);
+          const group = {
+            id: groupId,
+            name: ["Active", "Paused", "Unrelated"][i],
+            kind: "goal",
+            parentId: null,
+            homeProject: project,
+            order: i,
+            notes: "",
+            notesEditedAt: null,
+            status,
+            statusChangedAt: status === null ? null : now,
+            leadThread: null,
+            briefRef: null,
+            trackerLinks: [],
+            createdAt: now,
+            updatedAt: now,
+            documentLinks:
+              i === 0
+                ? links
+                : [
+                    {
+                      ...links[0],
+                      id: id(30 + i),
+                      source: { ...links[0]!.source, path: i === 1 ? "paused.md" : "unrelated.md" },
+                    },
+                  ],
+          };
+          const memberThread = i === 2 ? { ...thread, threadId: "unrelated" } : thread;
+          const member = {
+            id: id(40 + i),
+            groupId,
+            thread: memberThread,
+            relation: "member",
+            order: 0,
+            addedBy: { kind: "user" },
+            createdAt: now,
+            updatedAt: now,
+          };
+          yield* sql`INSERT INTO orchestration_group_projection (group_id,payload_json)
+        VALUES (${groupId},${JSON.stringify(group)})`;
+          yield* sql`INSERT INTO orchestration_group_membership_projection
+        (membership_id,group_id,thread_id,thread_environment_id,payload_json)
+        VALUES (${member.id},${groupId},${memberThread.threadId},${memberThread.environmentId},${JSON.stringify(member)})`;
+        }
+        const registry = yield* Layer.build(
+          ExternalRegistry.layer.pipe(
+            Layer.provide(Layer.succeed(ServerConfig.ServerConfig, source.config)),
+          ),
+        );
+        const sourceRegistry = Context.get(registry, ExternalRegistry.ExternalDocumentRegistry);
+        const externalArgs = [
+          external,
+          GroupId.make(id(20)),
+          GroupDocumentLinkId.make(id(3)),
+        ] as const;
+        const stat = NodeFS.statSync(machines.laptopHome, { bigint: true });
+        yield* sourceRegistry.save({
+          source: external,
+          groupId: externalArgs[1],
+          linkId: externalArgs[2],
+          locator: {
+            path: externalPath,
+            directoryDevice: String(stat.dev),
+            directoryInode: String(stat.ino),
+          },
+        });
+        assert.strictEqual(
+          (yield* sourceRegistry.resolve(...externalArgs))?.locator.path,
+          externalPath,
+        );
+        if (mode === "running") {
+          const result = yield* source.move({ stopFirst: true }).pipe(Effect.result);
+          assert.strictEqual(result._tag, "Failure");
+          assert.isEmpty(dispatched);
+          return;
+        }
+        if (mode === "changed") {
+          source.whileReceiving.effect =
+            sql`DELETE FROM orchestration_group_membership_projection`.pipe(
+              Effect.asVoid,
+              Effect.orDie,
+            );
+        }
+        const moved = yield* source.move(mode === "conversation" ? { workspace: "skip" } : {});
+        const continuation = moved.continuation!;
+        assert.strictEqual(continuation.records?.artifacts, 1);
+        assert.isUndefined(continuation.records?.documents);
+        assert.strictEqual(continuation.sourceArchived, mode === "conversation");
+        assert.deepStrictEqual(
+          dispatched.map(({ type }) => type),
+          mode === "conversation" ? ["thread.archive"] : [],
+        );
+        assert.include(
+          continuation.notice,
+          mode === "changed" ? "attachments changed" : "3 attached documents",
+        );
+        assert.notInclude(continuation.notice, externalPath);
+        assert.notInclude(continuation.notice, external.label);
+        assert.notInclude(continuation.notice, projectPath);
+        assert.isFalse(yield* fs.exists(path.join(machines.boxHome, "private-original.md")));
+        const targetRegistry = yield* Layer.build(
+          ExternalRegistry.layer.pipe(
+            Layer.provide(
+              Layer.succeed(ServerConfig.ServerConfig, Context.get(box, ServerConfig.ServerConfig)),
+            ),
+          ),
+        );
+        assert.isUndefined(
+          yield* Context.get(targetRegistry, ExternalRegistry.ExternalDocumentRegistry).resolve(
+            ...externalArgs,
+          ),
+        );
+        if (mode === "negotiated") {
+          const records = received
+            .map((chunks) => NodeZlib.zstdDecompressSync(Buffer.concat(chunks)).toString())
+            .find(
+              (json) =>
+                json.startsWith("{") &&
+                json.includes('"documents"') &&
+                json.includes('"artifacts"'),
+            );
+          assert.isDefined(records);
+          for (const value of [
+            externalPath,
+            external.label,
+            projectPath,
+            "# External revision",
+            id(31),
+            id(32),
+          ]) {
+            assert.notInclude(records!, value);
+          }
+          assert.include(records!, '"contentVersion"');
+        }
+      }).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest)),
+  );
+  it("requires a matching installed receipt for every scoped document version", () => {
+    const groupId = GroupId.make("00000000-0000-4000-8000-000000000101");
+    const linkId = GroupDocumentLinkId.make("00000000-0000-4000-8000-000000000102");
+    const contentVersion = "a".repeat(64);
+    const entry = { groupId, linkId, revision: 2, contentVersion };
+    const second = { ...entry, groupId: GroupId.make("00000000-0000-4000-8000-000000000103") };
+    const installed = { ...entry, outcome: "installed" } as const;
+    const installedSecond = { ...second, outcome: "installed" } as const;
+    const receipt = {
+      sha256: "records",
+      questions: 0,
+      openQuestions: 0,
+      checklistItems: 0,
+      artifacts: 1,
+      notes: false,
+      pullRequests: 0,
+    };
+    const covers = (
+      documents: NonNullable<
+        Parameters<typeof ThreadHandoff.coversHandoffDocuments>[2]
+      >["documents"],
+    ) =>
+      ThreadHandoff.coversHandoffDocuments([entry, second], "records", {
+        ...receipt,
+        ...(documents !== undefined && { documents }),
+      });
+    assert.isTrue(covers([installedSecond, installed]));
+    assert.isFalse(covers(undefined));
+    assert.isFalse(covers([installed]));
+    assert.isFalse(covers([installed, installed]));
+    assert.isFalse(covers([installed, { ...installedSecond, outcome: "omitted" }]));
+    assert.isFalse(covers([installed, { ...installedSecond, revision: 1 }]));
+    assert.isFalse(covers([installed, { ...installedSecond, contentVersion: "b".repeat(64) }]));
+    assert.isFalse(
+      ThreadHandoff.coversHandoffDocuments([entry], "different", {
+        ...receipt,
+        documents: [installed],
+      }),
+    );
+    assert.isFalse(
+      ThreadHandoff.coversHandoffDocuments([{ groupId, linkId, revision: 2 }], "records", {
+        ...receipt,
+        documents: [installed],
+      }),
+    );
+  });
 });

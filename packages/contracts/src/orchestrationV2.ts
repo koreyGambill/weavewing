@@ -60,7 +60,7 @@ import {
   TrimmedNonEmptyString,
   TurnItemId,
 } from "./baseSchemas.ts";
-import { GroupId, GroupThreadSource } from "./groups.ts";
+import { GroupDocumentLinkId, GroupId, GroupThreadSource } from "./groups.ts";
 import { AuthMcpClientAccess } from "./auth.ts";
 import { ChatAttachment } from "./chatAttachment.ts";
 import { StoredThreadTags, ThreadTag } from "./threadTags.ts";
@@ -5106,6 +5106,15 @@ const ThreadHandoffNativeSessionReceipt = Schema.NullOr(
   Schema.Struct({ driver: ProviderDriverKind }),
 );
 
+export const THREAD_HANDOFF_DOCUMENTS_MAX = 64;
+
+const handoffDocumentKey = {
+  groupId: GroupId,
+  linkId: GroupDocumentLinkId,
+  revision: PositiveInt,
+};
+const handoffDocumentVersion = Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/));
+
 /**
  * A thread's own records, which travel as a handoff blob holding this JSON: its question cards,
  * open and answered, with their Q-numbers; its checklist; every version of its artifacts; its
@@ -5113,6 +5122,14 @@ const ThreadHandoffNativeSessionReceipt = Schema.NullOr(
  * since the destination's messages have other ids.
  */
 export const ThreadHandoffRecords = Schema.Struct({
+  documents: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        ...handoffDocumentKey,
+        contentVersion: Schema.optionalKey(handoffDocumentVersion),
+      }),
+    ).check(Schema.isMaxLength(THREAD_HANDOFF_DOCUMENTS_MAX)),
+  ),
   questions: Schema.Array(ThreadQuestion),
   checklist: Schema.Struct({
     items: Schema.Array(ListItem),
@@ -5138,9 +5155,19 @@ export type ThreadHandoffRecords = typeof ThreadHandoffRecords.Type;
 /**
  * How many of each record the destination thread holds from a handoff, and the sha256 of the
  * records JSON they came from. The destination answers only for records it saved, or found saved
- * from that same JSON, so the source archives only when the digest is the one it sent.
+ * from that same JSON. Document coverage also requires an installed outcome for each scoped
+ * link and content version.
  */
 export const ThreadHandoffRecordsReceipt = Schema.Struct({
+  documents: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        ...handoffDocumentKey,
+        contentVersion: Schema.optionalKey(handoffDocumentVersion),
+        outcome: Schema.Literals(["installed", "omitted", "missing"]),
+      }),
+    ).check(Schema.isMaxLength(THREAD_HANDOFF_DOCUMENTS_MAX)),
+  ),
   sha256: TrimmedNonEmptyString,
   questions: NonNegativeInt,
   openQuestions: NonNegativeInt,

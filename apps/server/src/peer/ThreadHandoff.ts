@@ -31,6 +31,7 @@ import {
   type ThreadHandoffRecordsReceipt,
   type ThreadHandoffScratchReceipt,
   type ThreadHandoffSibling,
+  THREAD_HANDOFF_DOCUMENTS_MAX,
   THREAD_HANDOFF_SIBLING_REPOSITORIES_MAX,
   THREAD_HANDOFF_SIBLINGS_MAX,
   type ThreadHandoffWorkspace,
@@ -68,6 +69,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
@@ -75,6 +77,7 @@ import { readWorktreeProvider } from "../git/worktreeProvider.ts";
 import { ProjectToolkit } from "../mcp/toolkits/project/tools.ts";
 import { runtimeModeRank } from "../mcp/delegatedTaskModes.ts";
 import * as WorktreeMcpService from "../mcp/WorktreeMcpService.ts";
+import { readGroupProjection } from "../orchestration-v2/groups/GroupStore.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import { importedMessageEvents } from "../orchestration-v2/importedHistory.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
@@ -100,6 +103,7 @@ import {
   threadPullRequestsOf,
 } from "../sourceControl/threadPullRequests.ts";
 import * as ThreadNotes from "../threadNotes/ThreadNotes.ts";
+import { persistedLinks } from "../threadWorkspace/AttachedDocuments.ts";
 import * as ThreadWorkspace from "../threadWorkspace/ThreadWorkspace.ts";
 import * as EvidenceTransfer from "./EvidenceTransfer.ts";
 import * as HandoffBlobs from "./HandoffBlobs.ts";
@@ -401,6 +405,31 @@ const carriedWorkspace = (records: ThreadHandoffRecords): ThreadWorkspace.Carrie
     lastTaskRef: records.checklist.lastTaskRef,
   }),
 });
+
+export function coversHandoffDocuments(
+  documents: NonNullable<ThreadHandoffRecords["documents"]>,
+  sha256: string,
+  receipt: ThreadHandoffRecordsReceipt | undefined,
+) {
+  if (receipt?.sha256 !== sha256 || receipt.documents?.length !== documents.length) return false;
+  const outcomes = new Map(
+    receipt.documents.map((entry) => [JSON.stringify([entry.groupId, entry.linkId]), entry]),
+  );
+  return (
+    outcomes.size === documents.length &&
+    documents.every((requirement) => {
+      const key = JSON.stringify([requirement.groupId, requirement.linkId]);
+      const outcome = outcomes.get(key);
+      outcomes.delete(key);
+      return (
+        requirement.contentVersion !== undefined &&
+        outcome?.outcome === "installed" &&
+        outcome.revision === requirement.revision &&
+        outcome.contentVersion === requirement.contentVersion
+      );
+    })
+  );
+}
 
 function recordsReceiptOf(
   records: ThreadHandoffRecords,
@@ -933,6 +962,7 @@ function nativeSessionRefusal(
 }
 
 const make = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
   const projects = yield* ProjectService.ProjectService;
   const repositoryIdentities = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
   const registry = yield* ProviderRegistry.ProviderRegistry;
@@ -965,6 +995,17 @@ const make = Effect.gen(function* () {
   const random = yield* SecureRandom.SecureRandom;
   const locks = yield* KeyedLock.make<ThreadId>();
   const checkoutLocks = yield* KeyedLock.make<string>();
+
+  const sourceDocuments = Effect.fn("ThreadHandoff.sourceDocuments")(function* (
+    environmentId: EnvironmentId,
+    threadId: ThreadId,
+  ) {
+    const scope = { environmentId, threadId };
+    const projection = yield* readGroupProjection(sql, scope).pipe(Effect.mapError(unavailable));
+    return persistedLinks(projection, scope).sort(
+      (a, b) => a.groupId.localeCompare(b.groupId) || a.id.localeCompare(b.id),
+    );
+  });
 
   /** The messages' JSON and what names them, or a refusal past the caps for how they travel. */
   const describeHistory = Effect.fn("ThreadHandoff.describeHistory")(function* (
@@ -1308,6 +1349,7 @@ const make = Effect.gen(function* () {
    */
   const recordsJson = Effect.fn("ThreadHandoff.recordsJson")(function* (
     thread: OrchestrationV2AppThread,
+    documentLinks?: Effect.Success<ReturnType<typeof sourceDocuments>>,
   ) {
     const unreadable = (what: string) => () =>
       refused(`This thread's ${what} could not be read for the handoff. Try again.`);
@@ -1321,7 +1363,34 @@ const make = Effect.gen(function* () {
       workspace.lastTaskRef ?? 0,
       ...workspace.items.map((item) => Number(/^T(\d+)$/.exec(item.ref ?? "")?.[1] ?? 0)),
     );
+    const documents =
+      documentLinks === undefined
+        ? undefined
+        : yield* Effect.forEach(
+            documentLinks,
+            Effect.fn("ThreadHandoff.documentRequirement")(function* ({
+              groupId,
+              id,
+              revision,
+              source,
+            }) {
+              const key = { groupId, linkId: id, revision };
+              // Only a same-thread artifact already has authorized content in these records.
+              if (source.kind !== "artifact" || source.thread.threadId !== thread.id) return key;
+              const here = yield* environment.getEnvironmentId;
+              if (source.thread.environmentId !== here) return key;
+              const artifact = workspace.artifacts.find((entry) => entry.id === source.id);
+              const latest = artifact?.versions.at(-1);
+              if (latest?.format !== "markdown") return key;
+              const bytes = new TextEncoder().encode(`${latest.version}:${latest.content}`);
+              const hash = yield* digest
+                .digest(Digest.sha256, bytes)
+                .pipe(Effect.mapError(unavailable));
+              return { ...key, contentVersion: Hex.encode(hash) };
+            }),
+          );
     const records = withoutMessageRefs({
+      ...(documents !== undefined && { documents }),
       questions: workspace.questions,
       checklist: {
         items: workspace.items,
@@ -1353,16 +1422,17 @@ const make = Effect.gen(function* () {
       );
     }
     const hash = yield* digest.digest(Digest.sha256, json).pipe(Effect.mapError(unavailable));
-    return { json, sha256: Hex.encode(hash) };
+    return { json, sha256: Hex.encode(hash), documents };
   });
 
   /** The thread's records packed in this call's scope, read after any stop so they are its last. */
   const packRecords = Effect.fn("ThreadHandoff.packRecords")(function* (
     thread: OrchestrationV2AppThread,
+    documentLinks?: Effect.Success<ReturnType<typeof sourceDocuments>>,
   ) {
-    const { json, sha256 } = yield* recordsJson(thread);
+    const { json, sha256, documents } = yield* recordsJson(thread, documentLinks);
     const packed = yield* blobs.pack(Stream.succeed(json)).pipe(Effect.mapError(unavailable));
-    return { packed, sha256 };
+    return { packed, sha256, documents };
   });
 
   /** Uploads one packed blob of the conversation through the link the destination issued. */
@@ -1906,6 +1976,17 @@ const make = Effect.gen(function* () {
           // A destination without handoff blobs takes the conversation inline, under smaller caps.
           const inline = resolved.capabilities.threadHandoffWorkspace !== true;
           let { snapshotSequence, projection } = yield* snapshotOf(input.threadId);
+          const documentLinks = yield* sourceDocuments(here, input.threadId);
+          const omitDocuments = input.workspace === "skip";
+          const documentCount = documentLinks.length;
+          const carriedDocumentLinks =
+            omitDocuments ||
+            inline ||
+            resolved.capabilities.threadHandoffDocuments !== true ||
+            documentCount === 0 ||
+            documentCount > THREAD_HANDOFF_DOCUMENTS_MAX
+              ? undefined
+              : documentLinks;
           let projectId: ProjectId | undefined;
           let stopped = false;
           const active =
@@ -1920,6 +2001,11 @@ const make = Effect.gen(function* () {
             active &&
             !isChildThread(projection.thread) &&
             threadWorkInFlight(projection);
+          if (stoppable && !omitDocuments && documentCount > 0) {
+            return yield* conversationOnly(
+              "The attached documents cannot be verified on the destination. This thread is still running.",
+            );
+          }
           // Stop holds a queued follow-up, and the guard below would then refuse it.
           if (stoppable && threadHasHeldQueuedRun(projection)) {
             return yield* queuedWork();
@@ -1976,6 +2062,11 @@ const make = Effect.gen(function* () {
               yield* Effect.scoped(collectSiblings(outsideWritesOf(projection).otherEnvironments));
             }
             if (stoppable) {
+              if (!omitDocuments && (yield* sourceDocuments(here, input.threadId)).length > 0) {
+                return yield* conversationOnly(
+                  "Documents were attached during the destination check. This thread is still running.",
+                );
+              }
               ({ snapshotSequence, projection } = yield* stopForHandoff(
                 projection,
                 snapshotSequence,
@@ -2045,7 +2136,7 @@ const make = Effect.gen(function* () {
           // The messages and records travel as blobs, so their size never rides in a tool call.
           const packedRecords = inline
             ? null
-            : yield* packRecords(thread).pipe(
+            : yield* packRecords(thread, carriedDocumentLinks).pipe(
                 Effect.mapError((error) => (stopped ? afterStop(error) : error)),
               );
           const packedConversation =
@@ -2153,11 +2244,24 @@ const make = Effect.gen(function* () {
           const changedSince =
             packedRecords === null
               ? false
-              : yield* recordsJson(thread).pipe(
+              : yield* recordsJson(thread, carriedDocumentLinks).pipe(
                   Effect.map(({ sha256 }) => sha256 !== packedRecords.sha256),
                   Effect.orElseSucceed(() => true),
                 );
+          const documentsChanged = yield* sourceDocuments(here, input.threadId).pipe(
+            Effect.map((current) => JSON.stringify(current) !== JSON.stringify(documentLinks)),
+            Effect.orElseSucceed(() => true),
+          );
+          const documentsCovered =
+            packedRecords?.documents !== undefined &&
+            coversHandoffDocuments(packedRecords.documents, packedRecords.sha256, landed.records);
+          const documentsProblem = documentsChanged
+            ? "This thread's document attachments changed during the handoff, so it stays here."
+            : !omitDocuments && documentCount > 0 && !documentsCovered
+              ? `${label} did not confirm it holds ${counted(documentCount, "attached document")}, so this thread stays here.`
+              : null;
           const problem =
+            documentsProblem ??
             (sent === null ? null : uncovered(sent, landed, label)) ??
             sending?.siblingProblem ??
             recordsProblem ??
@@ -2208,13 +2312,22 @@ const make = Effect.gen(function* () {
             skippedEvidenceNotice,
             skippedScratchNotice,
           ].filter((part) => part !== null);
-          const notice =
+          let receipt = landed.records;
+          if (receipt !== undefined && !documentsCovered) {
+            const { documents: _unverifiedDocuments, ...ordinaryReceipt } = receipt;
+            receipt = ordinaryReceipt;
+          }
+          const transferNotice =
             problem ??
             (sent === null
               ? "Only the conversation moved. This thread's files stay on this machine."
               : extraNotices.length > 0
                 ? extraNotices.join(" ")
                 : null);
+          const notice =
+            omitDocuments && documentCount > 0
+              ? `${transferNotice ?? ""} The conversation-only handoff omitted ${counted(documentCount, "attached document")}.`.trim()
+              : transferNotice;
           return {
             sequence: archived?._tag === "Success" ? archived.success.sequence : snapshotSequence,
             targetThreadId: target.threadId,
@@ -2226,7 +2339,7 @@ const make = Effect.gen(function* () {
               workspace: sent === null ? null : (landed.workspace ?? null),
               ...(landed.evidence !== undefined && { evidence: landed.evidence }),
               ...(landed.scratch !== undefined && { scratch: landed.scratch }),
-              ...(landed.records !== undefined && { records: landed.records }),
+              ...(receipt !== undefined && { records: receipt }),
               ...(landed.siblings !== undefined && { siblings: landed.siblings }),
               ...(nativeOutcome !== undefined && { nativeSession: nativeOutcome }),
               ...(notice !== null && { notice }),
