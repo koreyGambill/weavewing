@@ -21,6 +21,9 @@ import type { SqlError } from "effect/sql/SqlError";
 
 import * as CheckpointStore from "../../checkpointing/CheckpointStore.ts";
 import * as ServerConfig from "../../config.ts";
+import * as Documents from "../../threadWorkspace/AttachedDocuments.ts";
+import * as WorkspaceFiles from "../../workspace/WorkspaceFileSystem.ts";
+import type { GroupService } from "../groups/GroupService.ts";
 import * as SqlitePersistence from "../../persistence/Sqlite.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import * as ManagedPolicy from "../../policy/ManagedPolicy.ts";
@@ -310,6 +313,7 @@ export function layerWithRegistry<Error>(
     /** Replaces the empty workspace, such as with a seeded brief. */
     readonly workspaceLayer?: Layer.Layer<ThreadWorkspace>;
     readonly configureMcp?: boolean;
+    readonly groupLayer?: Layer.Layer<GroupService>;
   } = {},
 ): Layer.Layer<
   | Orchestrator.OrchestratorV2
@@ -497,6 +501,21 @@ export function layerWithRegistry<Error>(
         layerServerConfig,
         layerServerSettings,
         layerWorkspace,
+        ...(options.groupLayer === undefined
+          ? []
+          : [
+              options.groupLayer,
+              Documents.layer.pipe(
+                Layer.provide(
+                  Layer.mergeAll(
+                    layerWorkspace,
+                    layerServerConfig,
+                    NodeServices.layer,
+                    Layer.mock(WorkspaceFiles.WorkspaceFileSystem)({}),
+                  ),
+                ),
+              ),
+            ]),
         // The same store the session manager fills, so turn start sees each session's capabilities.
         McpProviderSessions.layer,
         ...(options.textGenerationLayer === undefined ? [] : [options.textGenerationLayer]),

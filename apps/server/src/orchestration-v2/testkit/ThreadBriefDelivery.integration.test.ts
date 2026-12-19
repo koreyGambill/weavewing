@@ -3,6 +3,12 @@ import { assert, it } from "@effect/vitest";
 import {
   CommandId,
   EventId,
+  EnvironmentId,
+  GroupId,
+  GroupDocumentLinkId,
+  GroupMembershipId,
+  type Group,
+  type ThreadQuestion,
   MessageId,
   ProjectId,
   ProviderDriverKind,
@@ -27,6 +33,8 @@ import { ThreadWorkspace } from "../../threadWorkspace/ThreadWorkspace.ts";
 import { ClaudeProviderCapabilitiesV2 } from "../Adapters/ClaudeAdapterV2.ts";
 import * as EffectWorker from "../EffectWorker.ts";
 import * as EventSink from "../EventSink.ts";
+import { GroupService } from "../groups/GroupService.ts";
+import { renderGoalCurationContext } from "../groups/goalCurationContext.ts";
 import * as Orchestrator from "../Orchestrator.ts";
 import * as ProviderAdapterRegistry from "../ProviderAdapterRegistry.ts";
 import { CLAUDE_MODEL_SELECTION } from "./fixtures/shared.ts";
@@ -36,11 +44,14 @@ import { type CapturedTurn, makeTestAdapter, waitForIdle } from "./ScriptedSwitc
 const CLAUDE_DRIVER = ProviderDriverKind.make("claudeAgent");
 const threadId = ThreadId.make("thread:brief-delivery");
 
+const NEXT_STEP = "Run the Work navigation smoke test before requesting deployment.";
 const BRIEF_TEXT = [
   "Goal: Tickets lives inside Work.",
   "The earlier plan gave Tickets its own toolbar slot; the user corrected that, so the toolbar gets no Tickets slot.",
   "Unfinished: the Work change is implemented on its branch but not deployed.",
+  NEXT_STEP,
 ].join("\n");
+const SUPERSEDED_TEXT = "Reserve the standalone Tickets toolbar slot.";
 const DECISION_TEXT = "Tickets lives inside Work; the toolbar gets no Tickets slot.";
 const OVERRIDE_TEXT = "Hold the Work deploy until the release window opens.";
 const EXCEPTION_LABEL = "Demo toolbar slot";
@@ -56,10 +67,80 @@ const brief = (at: string): ThreadBrief => ({
   sourceRunAt: at,
 });
 
+const environmentId = EnvironmentId.make("environment:replay");
+const projectId = ProjectId.make("project:brief-delivery");
+const at = "1970-01-01T00:00:00.000Z";
+const thread = { environmentId, threadId };
+const goal = (index: number, name: string, status: Group["status"], notes: string): Group => ({
+  id: GroupId.make(`00000000-0000-4000-8000-00000000000${index}`),
+  name,
+  notes,
+  notesEditedAt: at,
+  status,
+  statusChangedAt: at,
+  kind: "goal",
+  parentId: null,
+  homeProject: { environmentId, projectId },
+  order: index,
+  leadThread: thread,
+  briefRef: null,
+  trackerLinks: [],
+  createdAt: at,
+  updatedAt: at,
+  documentLinks: [
+    {
+      id: GroupDocumentLinkId.make(`10000000-0000-4000-8000-00000000000${index}`),
+      revision: 1,
+      source: { kind: "artifact", thread, id: `checklist-${index}` },
+      choice: "reference",
+      userPinned: true,
+    },
+  ],
+});
+const goals = [
+  goal(1, "Work navigation", "active", NEXT_STEP),
+  goal(2, "Release checklist", "active", "Confirm the staging smoke-test owner."),
+  goal(3, "Old export", "paused", "Wait until the archive review is complete."),
+];
+const question: ThreadQuestion = {
+  id: "Q4",
+  prompt: "Who owns the staging smoke test?",
+  targetGroupId: goals[1]!.id,
+  options: [],
+  recommendedOptionIds: [],
+  multiSelect: false,
+  state: "open",
+  createdAt: at,
+  closedAt: null,
+  answer: null,
+  answeredBy: null,
+  replacedBy: null,
+};
+
 const workspaceWith = (seeded: Ref.Ref<ThreadBrief | null>) =>
   Layer.mock(ThreadWorkspace)({
     readBrief: () => Ref.get(seeded),
-    waitingWork: () => Effect.succeed({ questions: [], tasks: [], asks: [] }),
+    waitingWork: () =>
+      Ref.get(seeded).pipe(
+        Effect.map((current) => ({
+          questions: current === null ? [] : [question],
+          tasks: [],
+          asks: [],
+        })),
+      ),
+    artifactRead: ({ id }) =>
+      Effect.succeed({
+        title: id,
+        content:
+          id === "checklist-3"
+            ? "Paused export checklist"
+            : "Review the Work smoke-test checklist.",
+        createdAt: at,
+        format: "markdown",
+        version: 1,
+        questions: [],
+        answers: {},
+      }),
     previewTrackedMessages: () =>
       Effect.map(Ref.get(seeded), (current) => ({
         workspaceRevision: 0,
@@ -75,7 +156,17 @@ type Step =
   | { readonly kind: "compact" }
   | { readonly kind: "restart" }
   | { readonly kind: "expire" }
-  | { readonly kind: "seed" };
+  | { readonly kind: "seed" }
+  | { readonly kind: "pause" }
+  | { readonly kind: "resume" };
+
+const HISTORY = Array.from({ length: 24 }, (_, index) => ({
+  kind: "send" as const,
+  text:
+    `Turn ${index + 1}: Check archive batch ${index + 1} against the original import. Verify ` +
+    "the record count, review the skipped rows, and compare the timestamps to the export. " +
+    "Record the discrepancies for the archive team without changing the Work navigation.",
+}));
 
 const SEQUENCE: ReadonlyArray<Step> = [
   { kind: "send", text: "turn-1 Plan: give Tickets its own toolbar slot." },
@@ -92,6 +183,10 @@ const SEQUENCE: ReadonlyArray<Step> = [
   { kind: "expire" },
   { kind: "send", text: "turn-9 Continue." },
   { kind: "send", text: "turn-10 Continue." },
+  { kind: "pause" },
+  { kind: "send", text: "turn-11 Continue." },
+  { kind: "resume" },
+  { kind: "send", text: "turn-12 Continue." },
 ];
 
 /** Runs the sequence against one database file, rebuilding the server runtime at each restart. */
@@ -107,7 +202,8 @@ const runSequence = (seed: boolean) =>
     const capturedTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
     const seededBrief = yield* Ref.make<ThreadBrief | null>(null);
     const nativeThreadGeneration = yield* Ref.make(0);
-    const steps = [...SEQUENCE];
+    let currentGoals = goals;
+    const steps = [...HISTORY, ...SEQUENCE];
     let created = false;
     let ordinal = 0;
 
@@ -137,6 +233,21 @@ const runSequence = (seed: boolean) =>
       while (steps.length > 0) {
         const step = steps.shift()!;
         if (step.kind === "restart") return false;
+        if (step.kind === "pause" || step.kind === "resume") {
+          yield* TestClock.adjust("1 second");
+          const changedAt = DateTime.formatIso(yield* DateTime.now);
+          currentGoals = goals.map((entry, index) =>
+            index !== 1
+              ? entry
+              : {
+                  ...entry,
+                  status: step.kind === "pause" ? "paused" : "active",
+                  statusChangedAt: changedAt,
+                  ...(step.kind === "resume" ? { userResumedAt: changedAt } : {}),
+                },
+          );
+          continue;
+        }
         if (step.kind === "seed") {
           if (!seed) continue;
           const now = yield* DateTime.now;
@@ -166,12 +277,21 @@ const runSequence = (seed: boolean) =>
             },
             "user",
           );
+          const older = yield* decisions.create({
+            threadId,
+            text: SUPERSEDED_TEXT,
+            condition: "Original navigation plan",
+            expiry: { kind: "replaced" },
+            questionId: "Q0",
+          });
+          yield* decisions.confirm({ id: older.id });
           const kept = yield* decisions.create({
             threadId,
             text: DECISION_TEXT,
             condition: "Tickets stays inside Work",
             expiry: { kind: "replaced" },
             questionId: "Q1",
+            replaces: older.id,
           });
           yield* decisions.confirm({ id: kept.id });
           const override = yield* decisions.create({
@@ -263,7 +383,13 @@ const runSequence = (seed: boolean) =>
           driver: CLAUDE_DRIVER,
           capabilities: ClaudeProviderCapabilitiesV2,
           modelSelection: CLAUDE_MODEL_SELECTION,
-          responseByRunOrdinal: {},
+          responseByRunOrdinal: Object.fromEntries(
+            HISTORY.map((_, index) => [
+              index + 1,
+              `Archive batch ${index + 1} reconciled. Rows with missing timestamps are queued for manual review. No navigation files changed.`,
+            ]),
+          ),
+          maxPromptChars: 4096,
           capturedTurns,
           nativeThreadGeneration,
         }),
@@ -287,6 +413,50 @@ const runSequence = (seed: boolean) =>
                 threadRecordLayer: decisionsLayer,
                 decisionsLayer,
                 workspaceLayer: workspaceWith(seededBrief),
+                configureMcp: true,
+                serverSettings: { waitingCardsEnabled: true },
+                groupLayer: Layer.mock(GroupService)({
+                  list: () =>
+                    Ref.get(seededBrief).pipe(
+                      Effect.map((current) => ({
+                        sequence: 0,
+                        groups: current === null ? [] : currentGoals,
+                        memberships:
+                          current === null
+                            ? []
+                            : goals.map((entry, index) => ({
+                                id: GroupMembershipId.make(
+                                  `20000000-0000-4000-8000-00000000000${index}`,
+                                ),
+                                groupId: entry.id,
+                                thread,
+                                relation: "member" as const,
+                                addedBy: { kind: "user" as const },
+                                order: index,
+                                createdAt: at,
+                                updatedAt: at,
+                              })),
+                      })),
+                    ),
+                  goalCurationContext: (_, { userTurn }) =>
+                    Effect.gen(function* () {
+                      const current = yield* Ref.get(seededBrief);
+                      const now = yield* DateTime.now;
+                      return renderGoalCurationContext(
+                        current === null
+                          ? []
+                          : currentGoals.map((entry) => ({
+                              goal: entry,
+                              initiative: "Release",
+                              parent: null,
+                              outsideEdit: null,
+                              leadEditedAt: at,
+                              helpers: [],
+                            })),
+                        { now: DateTime.toEpochMillis(now), userTurn },
+                      );
+                    }),
+                }),
               },
             ),
             decisionsLayer,
@@ -295,7 +465,7 @@ const runSequence = (seed: boolean) =>
         Effect.scoped,
       );
     }
-    return yield* Ref.get(capturedTurns);
+    return (yield* Ref.get(capturedTurns)).slice(HISTORY.length);
   });
 
 it.effect(
@@ -312,7 +482,12 @@ it.effect(
       );
       assert.lengthOf(seeded, userTexts.length);
       const prompt = (turn: number) => seeded[turn - 1]!.text;
-      for (const turn of [1, 2, 4, 6, 7, 8, 10]) assert.equal(prompt(turn), userTexts[turn - 1]);
+      for (const turn of [1, 2]) assert.equal(prompt(turn), userTexts[turn - 1]);
+      for (const turn of [4, 6, 7, 8, 10]) {
+        assert.include(prompt(turn), question.prompt);
+        assert.notInclude(prompt(turn), "<weave_thread_brief>");
+        assert.notInclude(prompt(turn), "<weave_decisions>");
+      }
 
       // The user's temporary exceptions close the guidance, after every standing rule.
       const exceptionsLast = (text: string) => {
@@ -329,7 +504,7 @@ it.effect(
 
       // The first turn after seeding carries the record and decisions, but not the brief.
       assert.include(prompt(3), "<weave_thread_record>");
-      assert.include(prompt(3), `D-1 (applies to this thread, until replaced): ${DECISION_TEXT}`);
+      assert.include(prompt(3), `D-2 (applies to this thread, until replaced): ${DECISION_TEXT}`);
       assert.include(prompt(3), OVERRIDE_TEXT);
       assert.notInclude(prompt(3), "<weave_thread_brief>");
       exceptionsLast(prompt(3));
@@ -337,19 +512,38 @@ it.effect(
       // After a compaction the brief returns with the decisions; Claude restores its record
       // natively, so only its exception is restated after them.
       assert.include(prompt(5), "<weave_thread_brief>");
-      assert.include(prompt(5), "not deployed");
+      assert.include(prompt(5), NEXT_STEP);
+      assert.include(prompt(5), "Work navigation");
+      assert.include(prompt(5), "Release checklist");
+      assert.include(prompt(5), question.prompt);
+      assert.include(prompt(5), '"Old export" [paused]');
+      assert.notInclude(prompt(5), "Wait until the archive review is complete.");
+      assert.notInclude(prompt(5), "<attached_documents>");
+      assert.include(prompt(6), "Review the Work smoke-test checklist.");
+      assert.include(prompt(3), '"status":"full"');
+      assert.notInclude(prompt(11), "checklist-2");
+      assert.include(prompt(12), "checklist-2");
+      for (const { text } of seeded) assert.notInclude(text, "Paused export checklist");
+      assert.notInclude(prompt(11), question.prompt);
+      assert.include(prompt(12), question.prompt);
+      for (const turn of [3, 5, 9]) {
+        assert.notInclude(prompt(turn), SUPERSEDED_TEXT);
+        assert.notInclude(prompt(turn), "Check archive batch");
+        assert.isAtMost(Buffer.byteLength(prompt(turn)), 5000);
+      }
+
       assert.include(prompt(5), DECISION_TEXT);
       assert.notInclude(prompt(5), "Tickets placement");
       exceptionsLast(prompt(5));
 
-      // A restart that resumes the same native conversation resends nothing.
+      // A restart resumes the same native conversation without resending the brief or decisions.
       assert.equal(seeded[6]!.nativeThreadId, seeded[5]!.nativeThreadId);
 
       // The ended decision is announced once and leaves the decisions in force.
       const [expired, inForce] = prompt(9).split("<weave_decisions>");
       assert.include(expired, "<weave_decisions_expired>");
       // Named by id alone, as the decisions block gave it.
-      assert.include(expired, ": D-2. ");
+      assert.include(expired, ": D-3. ");
       assert.notInclude(expired, OVERRIDE_TEXT);
       assert.include(inForce, DECISION_TEXT);
       assert.notInclude(inForce, OVERRIDE_TEXT);
