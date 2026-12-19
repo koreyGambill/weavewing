@@ -9,6 +9,7 @@ import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { TrackerLink } from "./TrackerLink";
+import { GoalEvidence } from "./GoalEvidence";
 import { GoalDecisionRecord } from "./GoalDecisions";
 import { ThreadLink } from "./GoalAssignments";
 import { findGoalCompletion } from "./goalCompletion.logic";
@@ -129,6 +130,7 @@ function CompletionHistory({ environmentId, initiativeId, goal, threads }: Props
         <RecordedCompletion
           key={completion.sequence}
           {...completion}
+          environmentId={environmentId}
           threads={threads}
           earlier={beforeCompletion !== undefined}
           matchesLeadNote={completion.notes === goal.notes}
@@ -150,6 +152,8 @@ function CompletionHistory({ environmentId, initiativeId, goal, threads }: Props
 
 function RecordedCompletion({
   actor,
+  goal,
+  environmentId,
   occurredAt,
   sequence,
   earlier,
@@ -159,7 +163,7 @@ function RecordedCompletion({
   notes,
   threads,
 }: NonNullable<ReturnType<typeof findGoalCompletion>> &
-  Pick<Props, "threads"> & { earlier: boolean; matchesLeadNote: boolean }) {
+  Pick<Props, "threads" | "environmentId"> & { earlier: boolean; matchesLeadNote: boolean }) {
   const utc = useSideToolPreferences((state) => state.utc);
   const { copyToClipboard, isCopied } = useCopyToClipboard({
     target: "completion report",
@@ -266,6 +270,12 @@ function RecordedCompletion({
           </>
         )}
       </details>
+      <GoalEvidence
+        environmentId={environmentId}
+        initiativeId={goal.initiativeId}
+        evidenceFor={{ goalId: goal.groupId, completionSequence: sequence }}
+        threads={threads}
+      />
     </>
   );
 }

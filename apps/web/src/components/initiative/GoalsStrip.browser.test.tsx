@@ -5,6 +5,7 @@ import {
   AuthStandardClientScopes,
   EnvironmentId,
   GroupId,
+  GroupError,
   GroupMembershipId,
   ThreadId,
   WS_METHODS,
@@ -96,6 +97,7 @@ const setup = Effect.fnUntraced(function* (
     active?: boolean;
     completed?: boolean;
     repeated?: boolean | "sparse";
+    evidence?: boolean;
     unchangedNote?: boolean;
     /** Adds a second initiative the lead thread leads, with one goal. */
     secondLead?: boolean;
@@ -408,6 +410,10 @@ const setup = Effect.fnUntraced(function* (
     Stream.filter(SubscriptionRef.changes(live), (value) => value !== null),
   );
   const commands: GroupCommand[] = [];
+  const evidenceIds: string[] = [];
+  const reports: GroupHistoryPage["entries"][number][] = [];
+  let rejectEvidence = options.evidence;
+
   let statusChanges = 0;
   const sequenceBump = () => ++statusChanges * 1000;
   const environment = installFakeEnvironment(
@@ -415,13 +421,39 @@ const setup = Effect.fnUntraced(function* (
     options.scopes ? { scopes: options.scopes } : {},
   );
   const subscription = answerRpc(WS_METHODS.groupsSubscribe, subscribe);
-  const dispatch = answerRpc(WS_METHODS.groupsDispatch, ({ commands: batch }: GroupDispatchInput) =>
+  const dispatch = answerRpc(WS_METHODS.groupsDispatch, (input: GroupDispatchInput) =>
     Effect.gen(function* () {
+      const { commandId, commands: batch } = input;
       const previous = (yield* SubscriptionRef.get(live)) ?? initial;
       let groups = [...previous.groups];
       let memberships = [...previous.memberships];
       commands.push(...batch);
       for (const command of batch) {
+        if (command.type === "group.add-evidence") {
+          evidenceIds.push(commandId);
+          if (rejectEvidence) {
+            rejectEvidence = false;
+            return yield* new GroupError({ reason: "evidence-conflict" });
+          }
+          const index = reports.findIndex(
+            (entry) => entry.sequence === command.report.correctsSequence,
+          );
+          if (index >= 0)
+            reports[index] = { ...reports[index]!, correctedBySequence: 10 + reports.length };
+          reports.unshift({
+            sequence: 10 + reports.length,
+            occurredAt: confirmedAt,
+            actor: { kind: "user" },
+            changes: [],
+            evidence: {
+              goalId: command.groupId,
+              completionSequence: command.completionSequence,
+              report: command.report,
+            },
+          });
+          return { sequence: reports[0]!.sequence };
+        }
+
         if (command.type === "group.create")
           groups.push({
             ...group(command.groupId, command.name),
@@ -557,8 +589,19 @@ const setup = Effect.fnUntraced(function* (
       nextBeforeSequence: entries.length > 1 ? entries[0]!.sequence : null,
     };
   }
-  const loadHistory = vi.fn(({ beforeSequence }: GroupHistoryInput) =>
-    Effect.succeed<GroupHistoryPage>(
+  const loadHistory = vi.fn(({ beforeSequence, evidenceFor }: GroupHistoryInput) => {
+    if (options.evidence && evidenceFor) {
+      return Effect.succeed<GroupHistoryPage>({
+        evidenceFor,
+        entries: reports.filter(
+          (entry) =>
+            entry.evidence?.completionSequence === evidenceFor.completionSequence &&
+            entry.evidence.goalId === evidenceFor.goalId,
+        ),
+        nextBeforeSequence: null,
+      });
+    }
+    return Effect.succeed<GroupHistoryPage>(
       options.repeated
         ? repeatedPage(beforeSequence)
         : options.completed
@@ -598,8 +641,8 @@ const setup = Effect.fnUntraced(function* (
               ],
               nextBeforeSequence: beforeSequence ? null : 2,
             },
-    ),
-  );
+    );
+  });
   const history = answerRpc(WS_METHODS.groupsHistory, loadHistory);
   const doneTickets = new Set<string>();
   const ticketStates = vi.fn(() =>
@@ -625,6 +668,7 @@ const setup = Effect.fnUntraced(function* (
     lead,
     helper,
     commands,
+    evidenceIds,
     loadHistory,
     subscribe,
     pageUrl: `/initiatives/${initiativeId}?initiativeEnvironment=${ENVIRONMENT_ID}`,
@@ -1359,6 +1403,16 @@ it.effect("compares separate completions of the same goal without changing the c
       await page.getByRole("button", { name: "Completion report", exact: true }).click();
       const report = page.getByRole("region", { name: "Completion report" });
       await expect.element(report.getByText(/The new navigation is ready/)).toBeVisible();
+      expect(fixture.loadHistory.mock.calls.every(([input]) => !input.evidenceFor)).toBe(true);
+      const evidence = report.getByRole("button", { name: "Evidence", exact: true });
+      await evidence.click();
+      await expect
+        .element(report.getByText("Evidence is unavailable on this server."))
+        .toBeVisible();
+      await expect
+        .element(report.getByRole("button", { name: "Add evidence" }))
+        .not.toBeInTheDocument();
+      await evidence.click();
       await report.getByRole("button", { name: "Earlier completion" }).click();
       await expect.element(report.getByText("Original report")).toBeVisible();
       await expect.element(report.getByText(/The new navigation is ready/)).not.toBeInTheDocument();
@@ -1371,6 +1425,70 @@ it.effect("compares separate completions of the same goal without changing the c
       await report.getByRole("button", { name: "Newer completion" }).click();
       await expect.element(report.getByText(/The new navigation is ready/)).toBeVisible();
       await expect.element(page.getByText(laterNote).first()).toBeVisible();
+    });
+  }),
+);
+
+it.effect("retries an evidence draft and scopes corrections to the selected completion", () =>
+  Effect.gen(function* () {
+    using fixture = yield* setup({ completed: true, repeated: true, evidence: true });
+    yield* Effect.promise(async () => {
+      await using _app = await openApp(fixture.pageUrl);
+      await page.getByRole("button", { name: "Completion report", exact: true }).click();
+      const report = page.getByRole("region", { name: "Completion report" });
+      await report.getByRole("button", { name: "Evidence", exact: true }).click();
+      const evidence = report.getByRole("region", { name: "Evidence" });
+      await expect.element(evidence.getByText("No evidence reported.")).toBeVisible();
+      await evidence.getByRole("button", { name: "Add evidence" }).click();
+      const summary = evidence.getByRole("textbox", { name: "Evidence summary" });
+      await summary.fill("Reported test outcome");
+      await evidence.getByText("Details (optional)").click();
+      await evidence.getByRole("textbox", { name: "Revision" }).fill("build-27");
+      await evidence.getByRole("textbox", { name: "Destination" }).fill("Review laptop");
+      const save = evidence.getByRole("button", { name: "Save evidence" });
+      await save.click();
+      await expect
+        .element(evidence.getByRole("alert"))
+        .toHaveTextContent("Check the latest evidence and submit one report at a time.");
+      await expect.element(summary).toHaveValue("Reported test outcome");
+      await save.click();
+      await expect.element(evidence.getByText("Reported test outcome")).toBeVisible();
+      await evidence.getByRole("button", { name: "Correct entry #10" }).click();
+      await evidence
+        .getByRole("textbox", { name: "Correction to entry #10" })
+        .fill("Revised outcome");
+      await save.click();
+      await expect.element(evidence.getByText("Corrects entry #10")).toBeVisible();
+      await expect.element(evidence.getByText("Corrected by entry #11")).toBeVisible();
+      await expect
+        .element(evidence.getByRole("button", { name: "Correct entry #10" }))
+        .not.toBeInTheDocument();
+      await expect.element(evidence.getByText("Reported test outcome")).toBeVisible();
+      expect(fixture.evidenceIds).toHaveLength(3);
+      expect(fixture.evidenceIds[0]).toBe(fixture.evidenceIds[1]);
+      expect(fixture.evidenceIds[2]).not.toBe(fixture.evidenceIds[1]);
+      expect(fixture.commands.at(-1)).toEqual({
+        type: "group.add-evidence",
+        groupId: fixture.firstId,
+        initiativeId: fixture.initiativeId,
+        completionSequence: 4,
+        report: {
+          kind: "other",
+          summary: "Revised outcome",
+          revision: "build-27",
+          destination: "Review laptop",
+          correctsSequence: 10,
+        },
+      });
+      await report.getByRole("button", { name: "Earlier completion" }).click();
+      await report.getByRole("button", { name: "Evidence", exact: true }).click();
+      await expect.element(evidence.getByText("No evidence reported.")).toBeVisible();
+      expect(fixture.loadHistory).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          initiativeId: fixture.initiativeId,
+          evidenceFor: { goalId: fixture.firstId, completionSequence: 2 },
+        }),
+      );
     });
   }),
 );

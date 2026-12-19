@@ -384,8 +384,16 @@ reports. Earlier reports show the completion time above the text.
 **Search older history** looks farther back when the next result is outside
 the loaded history. **Copy report** copies the report you are viewing.
 
-A completion records what the lead reported. Check the linked source for
-evidence of a release or installation.
+Open **Evidence** under the report you want to update. Choose **Add evidence**
+and enter a summary. Under **Details (optional)** you can specify the kind of
+work, result, revision, destination and a source link. For example, record
+a release and an installation separately so readers can tell which build
+reached which machine.
+
+Each entry shows who reported it and when. **Correct entry** adds a dated
+correction and keeps the original. Reopening a goal and finishing it again
+starts a separate list. Evidence is optional. A reported result or link
+alone does not independently verify delivery.
 
 The **Bitwing** tab shows the Bitwing tickets on the environment's computer: the tickets the
 thread links or mentions, the group tree, search across every ticket, and each ticket's

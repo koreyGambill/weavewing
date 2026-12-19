@@ -44,6 +44,7 @@ import {
   readOpenGoals,
   recordGroupChange,
   requireOpenGoal,
+  validateGoalEvidence,
 } from "./GroupStore.ts";
 import { renderGoalCurationContext, type GoalCurationContext } from "./goalCurationContext.ts";
 
@@ -208,6 +209,35 @@ const make = Effect.gen(function* () {
           }
 
           const before = yield* list();
+          if (input.type === "dispatch") {
+            const command = input.request.commands.find(
+              (item) => item.type === "group.add-evidence",
+            );
+            if (command !== undefined) {
+              if (input.request.commands.length !== 1) {
+                return yield* new GroupError({ reason: "evidence-conflict" });
+              }
+              const { groupId, initiativeId, completionSequence, report } = command;
+              const goal = before.groups.find(({ id }) => id === groupId);
+              if (goal?.kind !== "goal" || goal.homeProject.environmentId !== environmentId) {
+                return yield* new GroupError({ reason: "group-not-found" });
+              }
+              const entry = { goalId: groupId, completionSequence, report };
+              yield* validateGoalEvidence(sql, initiativeId, entry, environmentId);
+              return {
+                committed: true,
+                sequence: yield* recordGroupChange(sql, {
+                  type: "groups.dispatched",
+                  command: { id: commandId, requestDigest },
+                  before,
+                  after: before,
+                  now: DateTime.formatIso(yield* DateTime.now),
+                  actor: input.actor,
+                  evidence: { initiativeId, entry },
+                }),
+              };
+            }
+          }
           const priorLeads = new Map(before.groups.map((group) => [group.id, group.leadThread]));
           const threadIds =
             input.type === "import"
