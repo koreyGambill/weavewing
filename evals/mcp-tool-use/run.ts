@@ -1725,7 +1725,7 @@ const MAIN_COMMITS = [
  * The gitStatus Claude Code shows when a session starts, built from the case's world. Commits and
  * a branch that the prior turns made (their tool results show it) came later, so they are left out.
  */
-const gitStatus = ({ setup }: McpToolUseCase) => {
+const gitStatus = ({ setup }: McpToolUseCase, codex = false) => {
   const prior = valueText(setup.priorTurns ?? []);
   const branch = setup.world?.branch ?? "main";
   const commits = [...(setup.world?.commits ?? []), ...MAIN_COMMITS].filter(
@@ -1746,7 +1746,7 @@ const gitStatus = ({ setup }: McpToolUseCase) => {
     "Recent commits:",
     ...commits.slice(0, 5).map((commit) => `${commit.sha} ${commit.subject}`),
     "",
-    "Claude Code attached this context automatically; it isn't part of the user's message. It describes the user's own account and workspace, so they don't need it reported back.",
+    `${codex ? "This context was attached" : "Claude Code attached this context"} automatically; it isn't part of the user's message. It describes the user's own account and workspace, so they don't need it reported back.`,
   ].join("\n");
 };
 
@@ -2019,7 +2019,11 @@ export const buildMessages = (sample: Sample) => {
       : undefined,
     context,
   ];
-  const reminders = base.reminders.toSpliced(base.gitStatusAt, 0, reminder(gitStatus(testCase)));
+  const reminders = base.reminders.toSpliced(
+    base.gitStatusAt,
+    0,
+    reminder(gitStatus(testCase, !!base.codex)),
+  );
   push("user", ...reminders, ...notes.flatMap((note) => (note ? [reminder(note)] : [])));
   const toolSearch = findTool(base, "ToolSearch")?.name ?? "ToolSearch";
   let nextId = 0;
@@ -2722,7 +2726,7 @@ export const shellRequest = (sample: Sample, call: Omit<ShellEntry, "output">, m
   const command = call.tool === "Bash" && isRecord(call.input) ? call.input.command : undefined;
   const machine = [
     `Working directory: ${cwd} on ${platform}, a git checkout of github.com/${repo}.${date ? ` Today is ${date}.` : ""}`,
-    gitStatus(testCase),
+    gitStatus(testCase, !!base.codex),
     `World: ${valueText(world ?? {})}`,
     ...(shellMocks.length > 0
       ? [`Commands that match these regexes print exactly this output: ${valueText(shellMocks)}`]

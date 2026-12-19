@@ -77,6 +77,8 @@ it("builds the Codex decision recovery requests from the shipped template", () =
     assert.lengthOf(request.match(/<weave_runtime>/g) ?? [], 1);
     assert.notInclude(request, "<weave_runtime></weave_runtime>");
     assert.notInclude(request, "t3_code_runtime");
+    assert.notInclude(request, "Claude Code attached this context");
+    assert.include(request, "# gitStatus");
     assert.notInclude(request, "indigo-7");
     assert.notInclude(request, "silver-2");
     assert.include(request, "<weave_goals>");
