@@ -890,6 +890,7 @@ const layerMakeRoutes = Layer.mergeAll(
   ),
   Layer.provide(
     ThreadHandoff.layer.pipe(
+      Layer.provide(layerWorkspaceFileSystem),
       Layer.provide(layerPersistence),
       Layer.provide(RuntimeLayer.layerEventSink),
       Layer.provide(

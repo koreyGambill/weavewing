@@ -137,6 +137,7 @@ export interface OutsideEditOptions {
 }
 
 interface ReadOptions extends OutsideEditOptions {
+  readonly exactWorkspaceFile?: boolean;
   readonly authorizeCanonicalPath?: (target: string) => boolean;
 }
 
@@ -638,7 +639,10 @@ export const make = Effect.gen(function* () {
   const readFileAt: WorkspaceFileSystem["Service"]["readFile"] = Effect.fn(
     "WorkspaceFileSystem.readFileAt",
   )(function* (input, options) {
-    const target = yield* resolveReadTarget(input);
+    const target =
+      options?.exactWorkspaceFile && isHostPath(input.relativePath)
+        ? { relativePath: input.relativePath, realTargetPath: null }
+        : yield* resolveReadTarget(input);
     const absentResult = {
       relativePath: target.relativePath,
       contents: "",
@@ -648,6 +652,12 @@ export const make = Effect.gen(function* () {
     };
     const realTargetPath = target.realTargetPath;
     if (realTargetPath === null || options?.authorizeCanonicalPath?.(realTargetPath) === false)
+      return absentResult;
+    if (
+      options?.exactWorkspaceFile &&
+      (realTargetPath !== path.resolve(input.cwd, input.relativePath) ||
+        (yield* isProtectedAttachmentPath(realTargetPath)))
+    )
       return absentResult;
     if (yield* isServerInternalPath(realTargetPath)) {
       return yield* new WorkspacePaths.WorkspacePathOutsideRootError({
@@ -662,7 +672,9 @@ export const make = Effect.gen(function* () {
         try: () =>
           NodeFSP.open(
             realTargetPath,
-            NodeFS.constants.O_RDONLY | (NodeFS.constants.O_NONBLOCK ?? 0),
+            NodeFS.constants.O_RDONLY |
+              (NodeFS.constants.O_NONBLOCK ?? 0) |
+              (options?.exactWorkspaceFile ? (NodeFS.constants.O_NOFOLLOW ?? 0) : 0),
           ),
         catch: (cause) =>
           new WorkspaceFileSystemOperationError({
@@ -722,6 +734,27 @@ export const make = Effect.gen(function* () {
             if (bytesRead <= 0) break;
             offset += bytesRead;
           }
+          if (options?.exactWorkspaceFile) {
+            const after = yield* Effect.promise(() =>
+              Promise.all([NodeFSP.lstat(realTargetPath), NodeFSP.realpath(realTargetPath)])
+                .then(([current, canonical]) =>
+                  canonical === realTargetPath ? current : undefined,
+                )
+                .catch(() => undefined),
+            );
+            if (
+              stat.nlink !== 1 ||
+              offset !== stat.size ||
+              !after?.isFile() ||
+              after.dev !== stat.dev ||
+              after.ino !== stat.ino ||
+              after.nlink !== 1 ||
+              after.size !== stat.size ||
+              after.mtimeMs !== stat.mtimeMs ||
+              after.ctimeMs !== stat.ctimeMs
+            )
+              return absentResult;
+          }
           const fileBytes = buffer.subarray(0, offset);
           const truncated = stat.size > PROJECT_READ_FILE_MAX_BYTES;
           const binaryFileError = () =>
@@ -735,7 +768,10 @@ export const make = Effect.gen(function* () {
           // Streaming decode drops a character the byte limit split, instead of rejecting it.
           const contents = yield* Effect.try({
             try: () =>
-              new TextDecoder("utf-8", { fatal: true }).decode(fileBytes, { stream: truncated }),
+              new TextDecoder("utf-8", {
+                fatal: true,
+                ignoreBOM: options?.exactWorkspaceFile ?? false,
+              }).decode(fileBytes, { stream: truncated }),
             catch: binaryFileError,
           });
           return { relativePath: target.relativePath, contents, byteLength: stat.size, truncated };

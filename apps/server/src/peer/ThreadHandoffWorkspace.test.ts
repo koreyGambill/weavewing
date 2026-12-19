@@ -93,6 +93,10 @@ import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts
 import * as ServerSettings from "../serverSettings.ts";
 import * as ThreadNotes from "../threadNotes/ThreadNotes.ts";
 import * as ThreadWorkspace from "../threadWorkspace/ThreadWorkspace.ts";
+import * as WorkspaceFileSystem from "../workspace/WorkspaceFileSystem.ts";
+import * as WorkspaceEntries from "../workspace/WorkspaceEntries.ts";
+import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
+import * as KnownWorkspaces from "../workspace/KnownWorkspaces.ts";
 import * as TicketTracker from "../ticketTracker/TicketTracker.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
@@ -404,6 +408,12 @@ const layerThreads = (dispatched: Array<OrchestrationV2ServerCommand> = []) =>
   );
 
 /** A machine's question cards, checklist, artifacts and notes, kept under its state folder. */
+const layerWorkspaceFiles = WorkspaceFileSystem.layer.pipe(
+  Layer.provide(Layer.mock(KnownWorkspaces.KnownWorkspaces)({})),
+  Layer.provide(WorkspacePaths.layer),
+  Layer.provide(WorkspaceEntries.layer.pipe(Layer.provide(WorkspacePaths.layer))),
+);
+
 const layerRecords = Layer.mergeAll(ThreadWorkspace.layer, ThreadNotes.layer).pipe(
   Layer.provide(
     Layer.mergeAll(
@@ -632,6 +642,7 @@ const serveBox = (
     const threadsContext = yield* Layer.build(layerThreads(options.dispatched));
     const box = yield* Layer.build(
       ThreadHandoff.layer.pipe(
+        Layer.provide(layerWorkspaceFiles),
         Layer.provideMerge(
           XwingEnvironmentPull.layer.pipe(
             Layer.provide(
@@ -1044,6 +1055,7 @@ const laptopHandoff = (
     });
     const context = yield* Layer.build(
       ThreadHandoff.layer.pipe(
+        Layer.provide(layerWorkspaceFiles),
         Layer.provideMerge(
           XwingEnvironmentPull.layer.pipe(
             Layer.provide(
@@ -1170,13 +1182,17 @@ const laptopHandoff = (
           readonly nativeSession?: "skip";
           readonly contextCarry?: OrchestrationV2ContextCarry;
         } = {},
+        filesystemRead = true,
       ) =>
-        Context.get(context, ThreadHandoff.ThreadHandoff).move({
-          threadId: sourceThreadId,
-          destination: workspaceCapable.environmentId,
-          projectId,
-          ...request,
-        }),
+        Context.get(context, ThreadHandoff.ThreadHandoff).move(
+          {
+            threadId: sourceThreadId,
+            destination: workspaceCapable.environmentId,
+            projectId,
+            ...request,
+          },
+          filesystemRead,
+        ),
     };
   });
 
@@ -3897,19 +3913,29 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
     "changed",
     "negotiated",
     "artifact-only",
+    "project-only",
+    "project-edited",
+    "project-denied",
+    "summary-only",
   ] as const)("protects attached documents during %s handoff", (mode) =>
     Effect.gen(function* () {
       const machines = yield* makeMachines;
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const received: Uint8Array[][] = [];
-      const destination =
-        mode === "negotiated" || mode === "artifact-only"
-          ? descriptorOf("box", "Box", {
-              threadHandoffWorkspace: true,
-              threadHandoffDocuments: true,
-            })
-          : workspaceCapable;
+      const destination = [
+        "negotiated",
+        "artifact-only",
+        "project-only",
+        "project-edited",
+        "project-denied",
+        "summary-only",
+      ].includes(mode)
+        ? descriptorOf("box", "Box", {
+            threadHandoffWorkspace: true,
+            threadHandoffDocuments: true,
+          })
+        : workspaceCapable;
       const { peer, box } = yield* serveBox(machines, destination, [], { received });
       const dispatched: Array<OrchestrationV2ServerCommand> = [];
       const source = yield* laptopHandoff(machines, peer, "full-access", dispatched, {
@@ -3920,6 +3946,8 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
       const projectPath = "attached-project.md";
       const externalPath = path.join(machines.laptopHome, "private-original.md");
       yield* write(path.join(machines.laptopRepo, projectPath), "# Project revision\n");
+      yield* git(machines.laptopRepo, "add", projectPath);
+      yield* git(machines.laptopRepo, "commit", "-m", "Track the attached Markdown fixture");
       yield* write(externalPath, "# External revision\n");
       const thread = { environmentId: laptop.environmentId, threadId: sourceThreadId };
       const project = { environmentId: laptop.environmentId, projectId };
@@ -3986,7 +4014,13 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
               : i === 0
                 ? mode === "artifact-only"
                   ? [links[1]]
-                  : links
+                  : mode === "project-only" ||
+                      mode === "project-edited" ||
+                      mode === "project-denied"
+                    ? [links[0]]
+                    : mode === "summary-only"
+                      ? [{ ...links[1], choice: "summary", userPinned: false }]
+                      : links
                 : [
                     {
                       ...links[0],
@@ -4048,6 +4082,14 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
         assert.isEmpty(dispatched);
         return;
       }
+      if (mode === "project-edited") {
+        source.whileReceiving.effect = fs
+          .writeFileString(
+            path.join(machines.laptopRepo, projectPath),
+            "# Source edited while receiving\n",
+          )
+          .pipe(Effect.orDie);
+      }
       if (mode === "changed") {
         source.whileReceiving.effect =
           sql`DELETE FROM orchestration_group_membership_projection`.pipe(
@@ -4059,15 +4101,23 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
         const lost = yield* source.move().pipe(Effect.flip);
         assert.include(lost.message, "stopped answering");
       }
-      const moved = yield* source.move(mode === "conversation" ? { workspace: "skip" } : {});
+      const moved = yield* source.move(
+        mode === "conversation" ? { workspace: "skip" } : {},
+        mode !== "project-denied",
+      );
       const continuation = moved.continuation!;
       assert.strictEqual(continuation.records?.artifacts, 1);
       if (mode === "negotiated") {
         assert.deepEqual(
           continuation.records?.documents?.map(({ outcome }) => outcome),
-          ["missing", "installed", "missing"],
+          ["installed", "installed", "missing"],
         );
-      } else if (mode === "artifact-only") {
+      } else if (mode === "summary-only" || mode === "project-denied") {
+        assert.deepEqual(
+          continuation.records?.documents?.map(({ outcome }) => outcome),
+          ["missing"],
+        );
+      } else if (mode === "artifact-only" || mode === "project-only" || mode === "project-edited") {
         assert.deepEqual(
           continuation.records?.documents?.map(({ outcome }) => outcome),
           ["installed"],
@@ -4075,16 +4125,31 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
       } else {
         assert.isUndefined(continuation.records?.documents);
       }
-      const archived = mode === "conversation" || mode === "artifact-only";
+      const archived =
+        mode === "conversation" || mode === "artifact-only" || mode === "project-only";
       assert.strictEqual(continuation.sourceArchived, archived);
       assert.deepStrictEqual(
         dispatched.map(({ type }) => type),
         archived ? ["thread.archive"] : [],
       );
-      if (mode !== "artifact-only") {
+      if (
+        mode === "workspace" ||
+        mode === "conversation" ||
+        mode === "changed" ||
+        mode === "negotiated"
+      ) {
         assert.include(
           continuation.notice,
           mode === "changed" ? "attachments changed" : "3 attached documents",
+        );
+      }
+      if (mode === "project-edited") {
+        assert.include(continuation.notice, "changed while they were sent");
+      }
+      if (mode === "summary-only") {
+        assert.include(
+          yield* noticeOn(box, moved.targetThreadId),
+          "Private summaries were not imported",
         );
       }
       assert.notInclude(continuation.notice ?? "", externalPath);
@@ -4111,7 +4176,14 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
               json.startsWith("{") && json.includes('"documents"') && json.includes('"artifacts"'),
           );
         assert.isDefined(records);
-        for (const value of [externalPath, "# External revision", id(31), id(32)]) {
+        for (const value of [
+          machines.laptopRepo,
+          externalPath,
+          "# Project revision",
+          "# External revision",
+          id(31),
+          id(32),
+        ]) {
           assert.notInclude(records!, value);
         }
         assert.include(records!, '"contentVersion"');
@@ -4132,10 +4204,21 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
         });
         assert.include(
           yield* noticeOn(box, moved.targetThreadId),
-          "1 of 3 attached documents recovered",
+          "2 of 3 attached documents recovered",
         );
         assert.notStrictEqual(active?.id, id(20));
         assert.deepEqual(active?.documentLinks, [
+          {
+            id: GroupDocumentLinkId.make(id(1)),
+            revision: 2,
+            choice: "reference",
+            source: {
+              kind: "project",
+              environmentId: workspaceCapable.environmentId,
+              projectId,
+              path: projectPath,
+            },
+          },
           {
             id: GroupDocumentLinkId.make(id(2)),
             revision: 3,
@@ -4191,6 +4274,18 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
     assert.isFalse(covers([installed, { ...installedSecond, outcome: "omitted" }]));
     assert.isFalse(covers([installed, { ...installedSecond, revision: 1 }]));
     assert.isFalse(covers([installed, { ...installedSecond, contentVersion: "b".repeat(64) }]));
+    for (const source of [
+      { kind: "artifact", id: "plan" },
+      { kind: "project", path: "plan.md" },
+    ] as const) {
+      const summary = { ...entry, metadata: { source, choice: "summary" as const } };
+      assert.isFalse(
+        ThreadHandoff.coversHandoffDocuments([summary], "records", {
+          ...receipt,
+          documents: [{ ...summary, outcome: "installed" }],
+        }),
+      );
+    }
     assert.isFalse(
       ThreadHandoff.coversHandoffDocuments([entry], "different", {
         ...receipt,

@@ -2128,25 +2128,27 @@ export const layerWsRpc = (
                     }),
                   ),
                 onSome: (handoff) =>
-                  handoff.move(command).pipe(
-                    Effect.map(({ sequence, continuation }) => ({
-                      sequence,
-                      ...(continuation && { continuation }),
-                    })),
-                    Effect.mapError(
-                      (cause) =>
-                        new OrchestrationV2DispatchCommandError({
-                          commandId: command.commandId,
-                          commandType: command.type,
-                          message: cause.message,
-                          detail: cause.message,
-                          ...(cause._tag === "ThreadHandoffConversationOnly" && {
-                            conversationOnly: cause.reason,
+                  handoff
+                    .move(command, currentSession.scopes.includes(AuthFilesystemReadScope))
+                    .pipe(
+                      Effect.map(({ sequence, continuation }) => ({
+                        sequence,
+                        ...(continuation && { continuation }),
+                      })),
+                      Effect.mapError(
+                        (cause) =>
+                          new OrchestrationV2DispatchCommandError({
+                            commandId: command.commandId,
+                            commandType: command.type,
+                            message: cause.message,
+                            detail: cause.message,
+                            ...(cause._tag === "ThreadHandoffConversationOnly" && {
+                              conversationOnly: cause.reason,
+                            }),
+                            cause,
                           }),
-                          cause,
-                        }),
+                      ),
                     ),
-                  ),
               })
             : Effect.annotateCurrentSpan({
                 "orchestration_v2.command_id": command.commandId,

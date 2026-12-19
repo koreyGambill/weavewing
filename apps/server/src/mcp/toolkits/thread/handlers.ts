@@ -493,17 +493,22 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
               return Option.isNone(handoff)
                 ? yield* unavailable()
                 : yield* handoff.value
-                    .move({
-                      threadId: projection.thread.id,
-                      destination,
-                      ...(input.projectId === undefined ? {} : { projectId: input.projectId }),
-                      ...(input.stopFirst === true ? { stopFirst: true } : {}),
-                      ...(input.workspace === "skip" ? { workspace: "skip" as const } : {}),
-                      ...(input.nativeSession === "skip" ? { nativeSession: "skip" as const } : {}),
-                      ...(input.contextCarry === undefined
-                        ? {}
-                        : { contextCarry: input.contextCarry }),
-                    })
+                    .move(
+                      {
+                        threadId: projection.thread.id,
+                        destination,
+                        ...(input.projectId === undefined ? {} : { projectId: input.projectId }),
+                        ...(input.stopFirst === true ? { stopFirst: true } : {}),
+                        ...(input.workspace === "skip" ? { workspace: "skip" as const } : {}),
+                        ...(input.nativeSession === "skip"
+                          ? { nativeSession: "skip" as const }
+                          : {}),
+                        ...(input.contextCarry === undefined
+                          ? {}
+                          : { contextCarry: input.contextCarry }),
+                      },
+                      caller.scope.capabilities.has("terminal"),
+                    )
                     .pipe(
                       Effect.catchTags({
                         ThreadHandoffConversationOnly: (refusal) =>

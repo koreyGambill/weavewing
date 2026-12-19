@@ -58,6 +58,7 @@ import * as IdAllocator from "@weave/provider-core/server/IdAllocator";
 import { expandHomePath } from "@weave/provider-core/server/pathExpansion";
 import * as HostProcess from "@weave/shared/HostProcess";
 import * as KeyedLock from "@weave/shared/KeyedLock";
+import { isNetworkPath } from "@weave/shared/path";
 import { resolveProjectSettings } from "@weave/shared/projectSettings";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
@@ -110,6 +111,7 @@ import {
 import * as ThreadNotes from "../threadNotes/ThreadNotes.ts";
 import { persistedLinks } from "../threadWorkspace/AttachedDocuments.ts";
 import * as ThreadWorkspace from "../threadWorkspace/ThreadWorkspace.ts";
+import * as WorkspaceFiles from "../workspace/WorkspaceFileSystem.ts";
 import * as EvidenceTransfer from "./EvidenceTransfer.ts";
 import * as HandoffBlobs from "./HandoffBlobs.ts";
 import * as HandoffImportRecords from "./HandoffImportRecords.ts";
@@ -262,6 +264,7 @@ export class ThreadHandoff extends Context.Service<
      */
     readonly move: (
       input: TransferDestination,
+      filesystemRead?: boolean,
     ) => Effect.Effect<
       typeof ThreadTransferTarget.Type,
       OrchestratorMcpFailure | ThreadHandoffConversationOnly
@@ -411,6 +414,27 @@ const carriedWorkspace = (records: ThreadHandoffRecords): ThreadWorkspace.Carrie
   }),
 });
 
+const needsPrivateSummary = (
+  metadata: NonNullable<ThreadHandoffRecords["documents"]>[number]["metadata"],
+) => (metadata?.userChoice ?? metadata?.choice) === "summary";
+
+function markMissingSummaries(
+  receipt: ThreadHandoffRecordsReceipt,
+  requirements?: ThreadHandoffRecords["documents"],
+): ThreadHandoffRecordsReceipt {
+  if (receipt.documents === undefined) return receipt;
+  const summaries = requirements?.filter(({ metadata }) => needsPrivateSummary(metadata)) ?? [];
+  return {
+    ...receipt,
+    documents: receipt.documents.map((entry) =>
+      needsPrivateSummary(entry.metadata) ||
+      summaries.some(({ groupId, linkId }) => groupId === entry.groupId && linkId === entry.linkId)
+        ? { ...entry, outcome: "missing" as const }
+        : entry,
+    ),
+  };
+}
+
 export function coversHandoffDocuments(
   documents: NonNullable<ThreadHandoffRecords["documents"]>,
   sha256: string,
@@ -427,6 +451,7 @@ export function coversHandoffDocuments(
       const outcome = outcomes.get(key);
       outcomes.delete(key);
       return (
+        !needsPrivateSummary(requirement.metadata) &&
         requirement.contentVersion !== undefined &&
         outcome?.outcome === "installed" &&
         outcome.revision === requirement.revision &&
@@ -609,7 +634,8 @@ function missingDocumentsLine(records: ThreadHandoffRecordsReceipt | undefined) 
     return peerText(label ?? linkId);
   });
   const remaining = missing.length - labels.length;
-  return `Document links saved with this handoff still need their originals: ${labels.join(", ")}${remaining === 0 ? "" : ` and ${remaining} more`}.`;
+  const summary = missing.some(({ metadata }) => needsPrivateSummary(metadata));
+  return `Document links still need their originals or saved summaries: ${labels.join(", ")}${remaining === 0 ? "" : ` and ${remaining} more`}.${summary ? " Private summaries were not imported." : ""}`;
 }
 
 /** One line naming the records a thread holds, or null when it holds none. */
@@ -1020,12 +1046,26 @@ const make = Effect.gen(function* () {
   const threadCommands = yield* ThreadCommandExecutor.ThreadCommandExecutor;
   const repositories = yield* SourceControlRepositoryService.SourceControlRepositoryService;
   const workspaces = yield* ThreadWorkspace.ThreadWorkspace;
+  const workspaceFiles = yield* Effect.serviceOption(WorkspaceFiles.WorkspaceFileSystem);
   const notes = yield* ThreadNotes.ThreadNotes;
   const pulls = yield* XwingEnvironmentPull.XwingEnvironmentPull;
   const path = yield* Path.Path;
   const random = yield* SecureRandom.SecureRandom;
   const locks = yield* KeyedLock.make<ThreadId>();
   const checkoutLocks = yield* KeyedLock.make<string>();
+
+  const projectDocumentVersion = Effect.fn("ThreadHandoff.projectDocumentVersion")(function* (
+    checkout: string,
+    relativePath: string,
+  ) {
+    if (Option.isNone(workspaceFiles) || !path.isAbsolute(checkout) || isNetworkPath(checkout))
+      return undefined;
+    const file = yield* workspaceFiles.value
+      .readFile({ cwd: checkout, relativePath, allowMissing: true }, { exactWorkspaceFile: true })
+      .pipe(Effect.orElseSucceed(() => undefined));
+    if (file === undefined || file.exists === false || file.truncated) return undefined;
+    return Hex.encode(yield* digest.digest(Digest.sha256, new TextEncoder().encode(file.contents)));
+  });
 
   const sourceDocuments = Effect.fn("ThreadHandoff.sourceDocuments")(function* (
     environmentId: EnvironmentId,
@@ -1430,6 +1470,7 @@ const make = Effect.gen(function* () {
     thread: OrchestrationV2AppThread,
     documentLinks?: Effect.Success<ReturnType<typeof sourceDocuments>>,
     carryGroups = false,
+    readProjectDocuments = false,
   ) {
     const unreadable = (what: string) => () =>
       refused(`This thread's ${what} could not be read for the handoff. Try again.`);
@@ -1443,6 +1484,9 @@ const make = Effect.gen(function* () {
       workspace.lastTaskRef ?? 0,
       ...workspace.items.map((item) => Number(/^T(\d+)$/.exec(item.ref ?? "")?.[1] ?? 0)),
     );
+    const project = readProjectDocuments
+      ? yield* projects.getById(thread.projectId).pipe(Effect.mapError(unavailable))
+      : Option.none();
     const documents =
       documentLinks === undefined
         ? undefined
@@ -1464,7 +1508,9 @@ const make = Effect.gen(function* () {
                 source.thread.threadId === thread.id;
               const reference =
                 source.kind === "project"
-                  ? { kind: source.kind, path: source.path }
+                  ? source.environmentId === here && source.projectId === thread.projectId
+                    ? { kind: source.kind, path: source.path }
+                    : { kind: "unavailable" as const }
                   : source.kind === "external-reference"
                     ? {
                         kind: source.kind,
@@ -1485,7 +1531,19 @@ const make = Effect.gen(function* () {
                   ...(userPinned !== undefined && { userPinned }),
                 },
               };
-              // Only a same-thread artifact already has authorized content in these records.
+              if (
+                source.kind === "project" &&
+                source.environmentId === here &&
+                source.projectId === thread.projectId &&
+                Option.isSome(project)
+              ) {
+                const contentVersion = yield* projectDocumentVersion(
+                  thread.worktreePath ?? project.value.workspaceRoot,
+                  source.path,
+                ).pipe(Effect.mapError(unavailable));
+                return { ...key, ...(contentVersion !== undefined && { contentVersion }) };
+              }
+
               if (!sameThread) return key;
               const artifact = workspace.artifacts.find((entry) => entry.id === source.id);
               const latest = artifact?.versions.at(-1);
@@ -1547,8 +1605,14 @@ const make = Effect.gen(function* () {
     thread: OrchestrationV2AppThread,
     documentLinks?: Effect.Success<ReturnType<typeof sourceDocuments>>,
     carryGroups = false,
+    readProjectDocuments = false,
   ) {
-    const { json, sha256, documents } = yield* recordsJson(thread, documentLinks, carryGroups);
+    const { json, sha256, documents } = yield* recordsJson(
+      thread,
+      documentLinks,
+      carryGroups,
+      readProjectDocuments,
+    );
     const packed = yield* blobs.pack(Stream.succeed(json)).pipe(Effect.mapError(unavailable));
     return { packed, sha256, documents };
   });
@@ -2053,7 +2117,10 @@ const make = Effect.gen(function* () {
     };
   });
 
-  const move = Effect.fn("ThreadHandoff.move")(function* (input: TransferDestination) {
+  const move = Effect.fn("ThreadHandoff.move")(function* (
+    input: TransferDestination,
+    filesystemRead = false,
+  ) {
     if (input.contextCarry?.mode === "recent" && input.contextCarry.tokens < 4_000) {
       return yield* refused("Carry at least 4,000 recent tokens.");
     }
@@ -2120,16 +2187,25 @@ const make = Effect.gen(function* () {
             active &&
             !isChildThread(projection.thread) &&
             threadWorkInFlight(projection);
+          const readProjectDocuments =
+            filesystemRead && workspacePlan !== null && link.value.access === "full-access";
+          const preflightDocuments =
+            stoppable && carriedDocumentLinks !== undefined
+              ? (yield* recordsJson(
+                  projection.thread,
+                  carriedDocumentLinks,
+                  false,
+                  readProjectDocuments,
+                )).documents
+              : undefined;
           if (
             stoppable &&
             !omitDocuments &&
             documentCount > 0 &&
-            (carriedDocumentLinks === undefined ||
-              carriedDocumentLinks.some(
-                ({ source }) =>
-                  source.kind !== "artifact" ||
-                  source.thread.threadId !== input.threadId ||
-                  source.thread.environmentId !== here,
+            (preflightDocuments === undefined ||
+              preflightDocuments.some(
+                ({ metadata, contentVersion }) =>
+                  contentVersion === undefined || needsPrivateSummary(metadata),
               ))
           ) {
             return yield* conversationOnly(
@@ -2192,9 +2268,13 @@ const make = Effect.gen(function* () {
               yield* Effect.scoped(collectSiblings(outsideWritesOf(projection).otherEnvironments));
             }
             if (stoppable) {
-              if (!omitDocuments && (yield* sourceDocuments(here, input.threadId)).length > 0) {
+              if (
+                !omitDocuments &&
+                JSON.stringify(yield* sourceDocuments(here, input.threadId)) !==
+                  JSON.stringify(documentLinks)
+              ) {
                 return yield* conversationOnly(
-                  "Documents were attached during the destination check. This thread is still running.",
+                  "The attached documents changed during the destination check. This thread is still running.",
                 );
               }
               ({ snapshotSequence, projection } = yield* stopForHandoff(
@@ -2266,9 +2346,12 @@ const make = Effect.gen(function* () {
           // The messages and records travel as blobs, so their size never rides in a tool call.
           const packedRecords = inline
             ? null
-            : yield* packRecords(thread, carriedDocumentLinks, carryGroups).pipe(
-                Effect.mapError((error) => (stopped ? afterStop(error) : error)),
-              );
+            : yield* packRecords(
+                thread,
+                carriedDocumentLinks,
+                carryGroups,
+                readProjectDocuments,
+              ).pipe(Effect.mapError((error) => (stopped ? afterStop(error) : error)));
           const packedConversation =
             packedRecords === null
               ? null
@@ -2374,7 +2457,12 @@ const make = Effect.gen(function* () {
           const changedSince =
             packedRecords === null
               ? false
-              : yield* recordsJson(thread, carriedDocumentLinks, carryGroups).pipe(
+              : yield* recordsJson(
+                  thread,
+                  carriedDocumentLinks,
+                  carryGroups,
+                  readProjectDocuments,
+                ).pipe(
                   Effect.map(({ sha256 }) => sha256 !== packedRecords.sha256),
                   Effect.orElseSucceed(() => true),
                 );
@@ -2396,7 +2484,7 @@ const make = Effect.gen(function* () {
             sending?.siblingProblem ??
             recordsProblem ??
             (changedSince
-              ? `This thread's question cards, checklist, artifacts or notes changed while they were sent, so this thread stays here. Continue it on ${label} again to send the latest.`
+              ? `This thread's question cards, checklist, documents, artifacts or notes changed while they were sent, so this thread stays here. Continue it on ${label} again to send the latest.`
               : null);
           const target = {
             environmentId: input.destination,
@@ -2446,9 +2534,16 @@ const make = Effect.gen(function* () {
           if (receipt !== undefined && receipt.sha256 !== packedRecords?.sha256) {
             const { documents: _unverifiedDocuments, ...ordinaryReceipt } = receipt;
             receipt = ordinaryReceipt;
+          } else if (receipt !== undefined) {
+            receipt = markMissingSummaries(receipt, packedRecords?.documents);
           }
           const transferNotice =
-            problem ??
+            (problem !== null &&
+            receipt?.documents?.some(
+              ({ outcome, metadata }) => outcome === "missing" && needsPrivateSummary(metadata),
+            )
+              ? `${problem} Private document summaries were not imported.`
+              : problem) ??
             (sent === null
               ? "Only the conversation moved. This thread's files stay on this machine."
               : extraNotices.length > 0
@@ -2603,6 +2698,7 @@ const make = Effect.gen(function* () {
     threadId: ThreadId,
     projectId: ProjectId,
     incoming: IncomingRecords,
+    checkout?: string,
   ) {
     const carried = incoming.records;
     const groups = carried.groups ?? [];
@@ -2618,17 +2714,28 @@ const make = Effect.gen(function* () {
       carried.documents ?? [],
       Effect.fn("ThreadHandoff.rebindDocument")(function* (entry) {
         const metadata = entry.metadata;
-        if (metadata?.source.kind !== "artifact" || entry.contentVersion === undefined) {
+        if (
+          metadata === undefined ||
+          entry.contentVersion === undefined ||
+          needsPrivateSummary(metadata)
+        )
+          return { ...entry, outcome: "missing" as const };
+        const source = metadata.source;
+        let rebound: NonNullable<Group["documentLinks"]>[number]["source"];
+        let version: string | undefined;
+        if (source.kind === "artifact") {
+          const revision = carried.artifacts.find(({ id }) => id === source.id)?.versions.at(-1);
+          if (revision?.format !== "markdown") return { ...entry, outcome: "missing" as const };
+          const bytes = new TextEncoder().encode(`${revision.version}:${revision.content}`);
+          version = Hex.encode(yield* digest.digest(Digest.sha256, bytes));
+          rebound = { ...source, thread };
+        } else if (source.kind === "project" && checkout !== undefined) {
+          version = yield* projectDocumentVersion(checkout, source.path);
+          rebound = { ...source, ...homeProject };
+        } else {
           return { ...entry, outcome: "missing" as const };
         }
-        const artifactId = metadata.source.id;
-        const revision = carried.artifacts.find(({ id }) => id === artifactId)?.versions.at(-1);
-        if (revision?.format !== "markdown") return { ...entry, outcome: "missing" as const };
-        const bytes = new TextEncoder().encode(`${revision.version}:${revision.content}`);
-        const hash = yield* digest.digest(Digest.sha256, bytes);
-        if (Hex.encode(hash) !== entry.contentVersion) {
-          return { ...entry, outcome: "missing" as const };
-        }
+        if (version !== entry.contentVersion) return { ...entry, outcome: "missing" as const };
         const groupId = groupIds.get(entry.groupId) ?? fallback;
         const links = importedDocuments.get(groupId) ?? [];
         if (
@@ -2641,7 +2748,7 @@ const make = Effect.gen(function* () {
           ...metadata,
           id: entry.linkId,
           revision: entry.revision,
-          source: { kind: "artifact", thread, id: artifactId },
+          source: rebound,
         });
         importedDocuments.set(groupId, links);
         return { ...entry, outcome: "installed" as const };
@@ -2725,8 +2832,20 @@ const make = Effect.gen(function* () {
         group.member,
       );
     }
+    const commandId = CommandId.make(`thread-handoff:${threadId}:groups`);
+    const [previous] = yield* sql<{ request_digest: string }>`
+      SELECT request_digest FROM orchestration_group_events WHERE command_id = ${commandId}
+    `;
+    if (previous !== undefined) {
+      if (previous.request_digest !== incoming.sha256) return yield* unavailable();
+      return {
+        ...(carried.groups !== undefined && { groups: groups.length }),
+        ...(carried.documents !== undefined && {
+          documents: documents.map((entry) => ({ ...entry, outcome: "missing" as const })),
+        }),
+      };
+    }
     if (groupRecords.length > 0) {
-      const commandId = CommandId.make(`thread-handoff:${threadId}:groups`);
       yield* sink.commitGroupChange(
         Effect.gen(function* () {
           const [saved] = yield* sql<{ sequence: number; request_digest: string }>`
@@ -2769,6 +2888,7 @@ const make = Effect.gen(function* () {
     threadId: ThreadId,
     projectId: ProjectId,
     incoming: IncomingRecords,
+    checkout?: string,
   ) {
     const failed = () =>
       new OrchestratorMcpFailure({
@@ -2776,7 +2896,11 @@ const make = Effect.gen(function* () {
         message: "The thread's records could not be saved on the destination. Try again.",
       });
     const accepted = yield* records.readRecords(threadId).pipe(Effect.mapError(failed));
-    if (accepted !== null) return accepted;
+    if (accepted !== null)
+      return markMissingSummaries(
+        accepted,
+        accepted.sha256 === incoming.sha256 ? incoming.records.documents : undefined,
+      );
     const carried = incoming.records;
     const notOurs = (store: string) =>
       Effect.logWarning("thread-handoff.records-not-saved", { threadId, store }).pipe(
@@ -2827,7 +2951,9 @@ const make = Effect.gen(function* () {
     }
     const receipt: ThreadHandoffRecordsReceipt = {
       ...recordsReceiptOf(carried, incoming.sha256),
-      ...(yield* importGroupRecords(threadId, projectId, incoming).pipe(Effect.mapError(failed))),
+      ...(yield* importGroupRecords(threadId, projectId, incoming, checkout).pipe(
+        Effect.mapError(failed),
+      )),
       pullRequests: carried.pullRequests.length - dropped,
       ...(dropped > 0 && { droppedPullRequests: dropped }),
     };
@@ -3732,9 +3858,18 @@ const make = Effect.gen(function* () {
      */
     let recordsReceipt: ThreadHandoffRecordsReceipt | null = null;
     /** Imports the carried records once the thread exists; their own record makes it once. */
-    const withRecords = Effect.fn("ThreadHandoff.withRecords")(function* () {
-      if (input.records !== null)
-        recordsReceipt = yield* importRecords(threadId, conversation.projectId, input.records);
+    const withRecords = Effect.fn("ThreadHandoff.withRecords")(function* (checkout?: string) {
+      if (input.records === null) return;
+      const current =
+        checkout === undefined
+          ? null
+          : yield* threads.getThreadShell(threadId).pipe(Effect.mapError(unavailable));
+      recordsReceipt = yield* importRecords(
+        threadId,
+        conversation.projectId,
+        input.records,
+        current?.worktreePath === checkout ? checkout : undefined,
+      );
     });
     const receiptOf = (next: HandoffImportRecords.HandoffImportRecord) => ({
       ...(next.receipt !== undefined && { workspace: next.receipt }),
@@ -3934,7 +4069,7 @@ const make = Effect.gen(function* () {
     const publishBound = Effect.fn("ThreadHandoff.publishBound")(function* (
       boundCheckout: HandoffImportRecords.HandoffImportRecord,
     ) {
-      yield* withRecords();
+      yield* withRecords(boundCheckout.receipt?.worktreePath ?? undefined);
       const bound = yield* withSiblings(yield* withNativeSession(boundCheckout));
       const staged = bound.evidence !== undefined ? undefined : yield* stageEvidence(workspace);
       const stagedScratch =
@@ -3944,7 +4079,7 @@ const make = Effect.gen(function* () {
 
     if (record !== null && samePayload && record.stage === "complete") {
       // A lost answer: replay what the first attempt applied.
-      yield* withRecords();
+      yield* withRecords(record.receipt?.worktreePath ?? undefined);
       const finished = yield* withSiblings(record);
       if (finished !== record) {
         return yield* finish({
@@ -4067,7 +4202,6 @@ const make = Effect.gen(function* () {
     if (input.created !== null) {
       yield* createThread({ ...input, ...input.created, branch: plan.checkout.branch });
     }
-    yield* withRecords();
     const launched = yield* worktrees
       .launchIntoXwingEnvironment({
         threadId,
@@ -4083,6 +4217,12 @@ const make = Effect.gen(function* () {
       .pipe(Effect.result);
     const renamed = plan.renamedFrom === null ? {} : { renamedFrom: plan.renamedFrom };
     if (launched._tag === "Failure") {
+      if (
+        !input.records?.records.documents?.some(
+          ({ metadata }) => metadata?.source.kind === "project",
+        )
+      )
+        yield* withRecords();
       // Nothing bound, so no evidence is published and a later payload may still import.
       const failed = {
         ...imported,
@@ -4114,6 +4254,7 @@ const make = Effect.gen(function* () {
       environmentRootPath: launchedRoot,
     };
     yield* records.write(threadId, checkout).pipe(Effect.mapError(unavailable));
+    yield* withRecords(launched.success.worktreePath);
     const bound = yield* withSiblings(yield* withNativeSession(checkout));
     return yield* publishBoundFiles(bound, staged, stagedScratch);
   });
