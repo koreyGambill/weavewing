@@ -40,7 +40,9 @@ const sameDocumentSource = (left: GroupDocumentSource, right: GroupDocumentSourc
       left.environmentId === right.environmentId &&
       left.projectId === right.projectId &&
       left.path === right.path
-    : right.kind === "artifact" && sameThread(left.thread, right.thread) && left.id === right.id;
+    : left.kind === "external-reference"
+      ? right.kind === left.kind && left.id === right.id
+      : right.kind === "artifact" && sameThread(left.thread, right.thread) && left.id === right.id;
 
 type MembershipId = GroupMembership["id"];
 
@@ -322,8 +324,9 @@ export class GroupDecision {
         if (command.type === "group.attach-document") {
           const { source } = command;
           if (
-            source.kind === "project"
-              ? source.environmentId !== environmentId ||
+            source.kind !== "artifact"
+              ? (source.kind === "external-reference" && current.status !== "active") ||
+                source.environmentId !== environmentId ||
                 source.projectId !== homeProject.projectId ||
                 !context.projects.has(source.projectId)
               : !isMember(source.thread) ||

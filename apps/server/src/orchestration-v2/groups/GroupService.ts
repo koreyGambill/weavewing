@@ -54,6 +54,7 @@ export class GroupService extends Context.Service<
     readonly dispatch: (
       input: GroupDispatchInput,
       actor?: GroupMembershipActor,
+      registeredExternalId?: string,
     ) => Effect.Effect<GroupCommandResult, GroupError>;
     readonly importGroups: (
       input: GroupImportInput,
@@ -285,7 +286,10 @@ const make = Effect.gen(function* () {
                   ),
                 ]
               : input.request.commands.flatMap((command) => {
-                  if (command.type === "group.attach-document" && command.source.kind === "project")
+                  if (
+                    command.type === "group.attach-document" &&
+                    command.source.kind !== "artifact"
+                  )
                     return [command.source.projectId];
                   return command.type === "group.create" && command.homeProjectId !== undefined
                     ? [command.homeProjectId]
@@ -420,10 +424,22 @@ const make = Effect.gen(function* () {
       const now = DateTime.toEpochMillis(yield* DateTime.now);
       return renderGoalCurationContext(goals, { now, userTurn: turn.userTurn });
     }),
-    dispatch: Effect.fn("GroupService.dispatch")(
-      (request: GroupDispatchInput, actor: GroupMembershipActor = userActor) =>
-        commit({ type: "dispatch", request, actor }),
-    ),
+    dispatch: Effect.fn("GroupService.dispatch")(function* (
+      request: GroupDispatchInput,
+      actor: GroupMembershipActor = userActor,
+      registeredExternalId?: string,
+    ) {
+      if (
+        request.commands.some(
+          (command) =>
+            command.type === "group.attach-document" &&
+            command.source.kind === "external-reference" &&
+            command.source.id !== registeredExternalId,
+        )
+      )
+        return yield* new GroupError({ reason: "document-link-scope" });
+      return yield* commit({ type: "dispatch", request, actor });
+    }),
     importGroups: Effect.fn("GroupService.importGroups")((request: GroupImportInput) =>
       commit({ type: "import", request }),
     ),

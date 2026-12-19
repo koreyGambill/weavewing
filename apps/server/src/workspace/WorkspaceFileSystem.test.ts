@@ -293,6 +293,29 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
       }),
     );
 
+    it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+      "inspects an external Markdown file without opening it",
+      () =>
+        Effect.gen(function* () {
+          const files = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const cwd = yield* makeTempDir;
+          const outsideDir = yield* fs.realPath(yield* makeTempDir);
+          const target = path.join(outsideDir, "document.md");
+          yield* fs.writeFileString(target, "# Synthetic source");
+          const open = vi.mocked(NodeFSP.open);
+          const before = open.mock.calls.filter(([file]) => file === target).length;
+          const locator = yield* files.inspectHostMarkdown({ cwd, relativePath: target });
+          expect(locator).toMatchObject({
+            path: target,
+            directoryDevice: /^\d+$/,
+            directoryInode: /^\d+$/,
+          });
+          expect(open.mock.calls.filter(([file]) => file === target)).toHaveLength(before);
+        }),
+    );
+
     it.effect("reads host files outside the workspace root by absolute path", () =>
       Effect.gen(function* () {
         const workspaceFileSystem = yield* WorkspaceFileSystem.WorkspaceFileSystem;

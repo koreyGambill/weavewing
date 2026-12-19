@@ -28,6 +28,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 
+import { externalMarkdownPath } from "../threadWorkspace/externalDocumentSource.ts";
 import { makeIsServerInternalPath, makeIsServerStatePath } from "../auth/serverInternalPaths.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
 import {
@@ -142,6 +143,12 @@ export class WorkspaceFileSystem extends Context.Service<
       input: FilesystemGetMetadataInput,
     ) => Effect.Effect<FilesystemGetMetadataResult>;
 
+    readonly inspectHostMarkdown: (
+      input: ProjectReadFileInput,
+    ) => Effect.Effect<
+      | { readonly path: string; readonly directoryDevice: string; readonly directoryInode: string }
+      | undefined
+    >;
     readonly readFile: (
       input: ProjectReadFileInput,
       options?: ReadOptions,
@@ -544,6 +551,44 @@ export const make = Effect.gen(function* () {
     };
   });
 
+  const inspectHostMarkdown: WorkspaceFileSystem["Service"]["inspectHostMarkdown"] = Effect.fn(
+    "WorkspaceFileSystem.inspectHostMarkdown",
+  )(function* (input) {
+    const target = input.relativePath;
+    if (!externalMarkdownPath(target) || isNetworkPath(target)) return undefined;
+    if (!(yield* knownWorkspaces.assertContains(input.cwd).pipe(Effect.isSuccess)))
+      return undefined;
+    const resolved = yield* resolveReadTarget(input).pipe(Effect.orElseSucceed(() => undefined));
+    if (
+      resolved?.realTargetPath !== target ||
+      (yield* isServerInternalPath(target)) ||
+      (yield* isServerStatePath(target))
+    )
+      return undefined;
+    return yield* Effect.promise(() =>
+      (async () => {
+        const parentPath = path.dirname(target);
+        const before = await NodeFSP.lstat(parentPath, { bigint: true });
+        if (!before.isDirectory()) return undefined;
+        const file = await NodeFSP.lstat(target);
+        if (!file.isFile() || file.nlink !== 1) return undefined;
+        await NodeFSP.access(target, NodeFS.constants.R_OK);
+        const after = await NodeFSP.lstat(parentPath, { bigint: true });
+        if (
+          before.dev !== after.dev ||
+          before.ino !== after.ino ||
+          (await NodeFSP.realpath(target)) !== target
+        )
+          return undefined;
+        return {
+          path: target,
+          directoryDevice: String(before.dev),
+          directoryInode: String(before.ino),
+        };
+      })().catch(() => undefined),
+    );
+  });
+
   const readFileAt: WorkspaceFileSystem["Service"]["readFile"] = Effect.fn(
     "WorkspaceFileSystem.readFileAt",
   )(function* (input, options) {
@@ -881,6 +926,7 @@ export const make = Effect.gen(function* () {
   return WorkspaceFileSystem.of({
     getMetadata,
     readFile,
+    inspectHostMarkdown,
     writeFile,
     allowOutsideEdits,
     revokeOutsideEdits,

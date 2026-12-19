@@ -111,6 +111,11 @@ import {
   visibleThreadPullRequests,
 } from "../sourceControl/threadPullRequests.ts";
 import * as Clock from "effect/Clock";
+import { ExternalDocumentRegistry } from "../threadWorkspace/externalDocumentRegistry.ts";
+import { RuntimePolicyV2 } from "../orchestration-v2/RuntimePolicy.ts";
+import { WorkspaceFileSystem } from "../workspace/WorkspaceFileSystem.ts";
+import { effectiveReadAccess } from "../provider/effectiveReadAccess.ts";
+import * as Path from "effect/Path";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
@@ -1493,6 +1498,12 @@ function summarizeGroup(group: Group): OrchestratorMcpGroupListResult["groups"][
 const make = Effect.gen(function* () {
   const random = yield* SecureRandom.SecureRandom;
   const threadManagement = yield* ThreadManagementService.ThreadManagementService;
+  const externalDocuments = Option.getOrUndefined(
+    yield* Effect.serviceOption(ExternalDocumentRegistry),
+  );
+  const runtimePolicy = Option.getOrUndefined(yield* Effect.serviceOption(RuntimePolicyV2));
+  const workspaceFiles = Option.getOrUndefined(yield* Effect.serviceOption(WorkspaceFileSystem));
+  const hostPath = Option.getOrUndefined(yield* Effect.serviceOption(Path.Path));
   const groupService = yield* Effect.serviceOption(GroupService.GroupService);
   const requireGroups = Effect.fromOption(groupService).pipe(
     Effect.mapError(() => failure("orchestration_error", "Groups are unavailable.")),
@@ -4355,6 +4366,8 @@ const make = Effect.gen(function* () {
       function* (scope, input) {
         const service = yield* requireGroups;
         const commands: GroupCommand[] = [];
+        let registeredExternalId: string | undefined;
+        let newExternalRegistration = false;
         const groupId = input.groupId;
         if (
           input.action === "create_goal" ||
@@ -4484,15 +4497,128 @@ const make = Effect.gen(function* () {
                 expectedVersion: input.expectedVersion,
               });
               break;
-            case "attach_document":
-              commands.push({
-                type: "group.attach-document",
-                groupId,
-                linkId: input.linkId,
-                source: input.source,
-                choice: input.choice,
-              });
+            case "attach_document": {
+              let source: GroupCommand & { type: "group.attach-document" };
+              if (input.source.kind === "external") {
+                const target = input.source.path;
+                const unavailable = failure(
+                  "invalid_request",
+                  "The external Markdown file is unavailable to this caller.",
+                );
+                if (
+                  externalDocuments === undefined ||
+                  workspaceFiles === undefined ||
+                  runtimePolicy === undefined ||
+                  hostPath === undefined
+                )
+                  return yield* unavailable;
+                const { groups, memberships } = yield* service
+                  .list(parent.thread.id)
+                  .pipe(Effect.mapError(threadManagementFailure));
+                const group = groups.find(({ id }) => id === groupId);
+                if (
+                  group === undefined ||
+                  group.kind === "group" ||
+                  group.status !== "active" ||
+                  group.homeProject.environmentId !== scope.environmentId ||
+                  group.homeProject.projectId !== parent.thread.projectId ||
+                  !memberships.some(
+                    (membership) =>
+                      membership.groupId === groupId && membership.relation === "member",
+                  )
+                )
+                  return yield* failure(
+                    "invalid_request",
+                    "The initiative or goal is outside this thread's document scope.",
+                  );
+                const run = ThreadManagementService.latestActiveRun(parent);
+                if (run === undefined) return yield* unavailable;
+                const policy = yield* runtimePolicy
+                  .resolve({ thread: parent.thread, modelSelection: run.modelSelection })
+                  .pipe(Effect.mapError(() => unavailable));
+                const access = effectiveReadAccess(
+                  policy.sandboxPolicy === undefined && policy.runtimeMode === "full-access"
+                    ? { type: "dangerFullAccess" }
+                    : policy.sandboxPolicy,
+                );
+                if (
+                  policy.cwd == null ||
+                  access.kind === "unknown" ||
+                  (access.kind === "restricted" &&
+                    !access.roots.some((root) => {
+                      if (
+                        !hostPath.isAbsolute(root) ||
+                        hostPath.normalize(root) !== root ||
+                        root.startsWith("//")
+                      )
+                        return false;
+                      const relative = hostPath.relative(root, target);
+                      return (
+                        relative !== ".." &&
+                        !relative.startsWith("../") &&
+                        !hostPath.isAbsolute(relative)
+                      );
+                    }))
+                )
+                  return yield* unavailable;
+                const locator = yield* workspaceFiles.inspectHostMarkdown({
+                  cwd: policy.cwd,
+                  relativePath: target,
+                });
+                if (locator === undefined) return yield* unavailable;
+                const existing = group.documentLinks?.find(({ id }) => id === input.linkId)?.source;
+                const saved =
+                  existing?.kind === "external-reference"
+                    ? yield* externalDocuments.resolve(existing, groupId, input.linkId)
+                    : undefined;
+                if (
+                  existing !== undefined &&
+                  (saved?.locator.path !== locator.path ||
+                    saved.locator.directoryDevice !== locator.directoryDevice ||
+                    saved.locator.directoryInode !== locator.directoryInode)
+                )
+                  return yield* failure(
+                    "invalid_request",
+                    "This document link ID is already in use.",
+                  );
+                registeredExternalId = saved?.id ?? (yield* random.uuidV4());
+                const reference = {
+                  ...group.homeProject,
+                  kind: "external-reference" as const,
+                  id: registeredExternalId,
+                };
+                if (saved === undefined) {
+                  yield* externalDocuments
+                    .save({ source: reference, groupId, linkId: input.linkId, locator })
+                    .pipe(
+                      Effect.mapError(() =>
+                        failure(
+                          "orchestration_error",
+                          "The external document link could not be stored.",
+                        ),
+                      ),
+                    );
+                  newExternalRegistration = true;
+                }
+                source = {
+                  type: "group.attach-document",
+                  groupId,
+                  linkId: input.linkId,
+                  source: reference,
+                  choice: input.choice,
+                };
+              } else {
+                source = {
+                  type: "group.attach-document",
+                  groupId,
+                  linkId: input.linkId,
+                  source: input.source,
+                  choice: input.choice,
+                };
+              }
+              commands.push(source);
               break;
+            }
             case "set_document_loading":
               commands.push({
                 type: "group.set-document-loading",
@@ -4599,8 +4725,16 @@ const make = Effect.gen(function* () {
           (group) => group.id === groupId && group.kind === "goal" && group.status === "paused",
         );
         const result = yield* service
-          .dispatch({ commandId, commands }, actor)
+          .dispatch({ commandId, commands }, actor, registeredExternalId)
           .pipe(
+            Effect.tapError((cause) =>
+              newExternalRegistration &&
+              registeredExternalId !== undefined &&
+              cause.reason !== "storage" &&
+              externalDocuments !== undefined
+                ? externalDocuments.discard(registeredExternalId)
+                : Effect.void,
+            ),
             Effect.mapError((cause) =>
               failure(
                 cause.reason === "storage" ? "orchestration_error" : "invalid_request",

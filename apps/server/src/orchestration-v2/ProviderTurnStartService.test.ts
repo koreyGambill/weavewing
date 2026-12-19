@@ -1,3 +1,4 @@
+import * as ExternalDocuments from "../threadWorkspace/externalDocumentRegistry.ts";
 import * as Documents from "../threadWorkspace/AttachedDocuments.ts";
 import * as WorkspaceFiles from "../workspace/WorkspaceFileSystem.ts";
 import { ServerEnvironmentIdentity } from "../environment/ServerEnvironment.ts";
@@ -602,6 +603,7 @@ function makeLocalCommandHarness(input: {
   readonly groups?: ReadonlyArray<Group>;
   readonly documentMemberships?: ReadonlyArray<GroupMembership>;
   readonly artifactRead?: ThreadWorkspace["Service"]["artifactRead"];
+  readonly externalDocumentState?: string;
   readonly projectFileRead?: WorkspaceFiles.WorkspaceFileSystem["Service"]["readFile"];
   readonly groupListFailure?: GroupError;
   readonly scheduledTaskId?: ScheduledTaskId;
@@ -1536,6 +1538,14 @@ function makeLocalCommandHarness(input: {
   const layer = ProviderTurnStart.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
+        input.externalDocumentState === undefined
+          ? Layer.empty
+          : ExternalDocuments.layer.pipe(
+              Layer.provide(
+                ServerConfig.ServerConfig.layerTest("/project", input.externalDocumentState),
+              ),
+              Layer.provide(NodeServices.layer),
+            ),
         input.artifactRead === undefined
           ? Layer.empty
           : Documents.layer.pipe(
@@ -3380,6 +3390,9 @@ effectIt.effect.each([
 
 effectIt.effect.each([
   "matching checkout",
+  "external only",
+  "external restricted",
+  "external stale folder",
   "unsent manual continuation",
   "external sandbox",
   "scratch",
@@ -3429,6 +3442,50 @@ effectIt.effect.each([
     const workspaceRoot = yield* fs.makeTempDirectoryScoped({ prefix: "weave-document-" });
     const contents = "Synthetic project guide correction.";
     yield* fs.writeFileString(path.join(workspaceRoot, "guide.md"), contents);
+    const external = scenario.startsWith("external ");
+    const externalDocumentState = external
+      ? yield* fs.makeTempDirectoryScoped({ prefix: "weave-document-state-" })
+      : undefined;
+    const externalPath = path.join(workspaceRoot, "external", "guide.md");
+    const link = goal.documentLinks![0]!;
+    const externalReference = {
+      kind: "external-reference" as const,
+      environmentId,
+      projectId: ProjectId.make("project-native-account-command"),
+      id: "5bd6f010-3bd8-49d5-ae48-f5ec7367a87d",
+    };
+    if (externalDocumentState !== undefined) {
+      const parent = path.dirname(externalPath);
+      yield* fs.makeDirectory(parent);
+      yield* fs.writeFileString(externalPath, "Original synthetic draft.");
+      const stat = yield* fs.stat(parent);
+      yield* Effect.gen(function* () {
+        const registry = yield* ExternalDocuments.ExternalDocumentRegistry;
+        yield* registry.save({
+          source: externalReference,
+          groupId: goalId,
+          linkId: link.id,
+          locator: {
+            path: externalPath,
+            directoryDevice: String(stat.dev),
+            directoryInode: String(Option.getOrThrow(stat.ino)),
+          },
+        });
+      }).pipe(
+        Effect.provide(
+          ExternalDocuments.layer.pipe(
+            Layer.provide(ServerConfig.ServerConfig.layerTest("/project", externalDocumentState)),
+          ),
+        ),
+      );
+      if (scenario === "external stale folder") {
+        yield* fs.rename(parent, parent + "-old");
+        yield* fs.makeDirectory(parent);
+      } else {
+        yield* fs.rename(externalPath, path.join(parent, "old.md"));
+      }
+      yield* fs.writeFileString(externalPath, contents);
+    }
     const projectFileRead = vi.fn<WorkspaceFiles.WorkspaceFileSystem["Service"]["readFile"]>(
       ({ relativePath }) =>
         Effect.succeed({
@@ -3448,6 +3505,14 @@ effectIt.effect.each([
       workspaceRoot,
       runtimePolicy: {
         cwd: scenario === "different cwd" ? path.dirname(workspaceRoot) : workspaceRoot,
+        ...(scenario === "external restricted"
+          ? {
+              sandboxPolicy: {
+                type: "readOnly",
+                access: { type: "restricted", readableRoots: ["/unrelated"] },
+              },
+            }
+          : {}),
         ...(scenario === "external sandbox" ? { sandboxPolicy: { type: "externalSandbox" } } : {}),
       },
       scratch: scenario === "scratch",
@@ -3465,7 +3530,16 @@ effectIt.effect.each([
               },
             }
           : {}),
-      groups: [goal],
+      groups: external
+        ? [
+            {
+              ...goal,
+              homeProject: { environmentId, projectId: externalReference.projectId },
+              documentLinks: [{ ...link, source: externalReference }],
+            },
+          ]
+        : [goal],
+      ...(externalDocumentState === undefined ? {} : { externalDocumentState }),
       documentMemberships: [
         {
           id: GroupMembershipId.make("00000000-0000-4000-8000-000000000001"),
@@ -3489,7 +3563,11 @@ effectIt.effect.each([
     expect(prompt).toContain(
       scenario === "unsent manual continuation" ? "Original request" : "Continue.",
     );
-    if (scenario === "matching checkout" || scenario === "unsent manual continuation") {
+    if (scenario === "external only") {
+      expect(prompt).toContain(contents);
+      expect(prompt).not.toContain(externalPath);
+      expect(projectFileRead).not.toHaveBeenCalled();
+    } else if (scenario === "matching checkout" || scenario === "unsent manual continuation") {
       expect(projectFileRead).toHaveBeenCalledOnce();
       expect(prompt).toContain(contents);
     } else {

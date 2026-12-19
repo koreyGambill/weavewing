@@ -36,7 +36,9 @@ import {
   type ExternalDocumentSource,
 } from "./externalDocumentSource.ts";
 
-type RecoverySource = GroupDocumentSource | ExternalDocumentSource;
+type RecoverySource =
+  | Exclude<GroupDocumentSource, { kind: "external-reference" }>
+  | ExternalDocumentSource;
 
 const MAX_RECOVERED_DOCUMENTS = 16;
 const ORDINARY_RECOVERY_BYTES = 8 * 1024;
