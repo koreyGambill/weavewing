@@ -8,9 +8,23 @@ import * as Effect from "effect/Effect";
 import { renderRecovery } from "../../apps/server/src/threadWorkspace/AttachedDocuments.ts";
 import { cliCwd, ISOLATION, resultUsage, runClaude } from "../shared/claude-cli.ts";
 
+import { continuationCases } from "./continuation-cases.ts";
+import { runContinuation } from "../saved-context-handoff/continuation.ts";
+
 const { values } = NodeUtil.parseArgs({
-  options: { out: { type: "string" }, model: { type: "string", default: "claude-haiku-5-5" } },
+  options: {
+    out: { type: "string" },
+    model: { type: "string", default: "claude-haiku-5-5" },
+    continuation: { type: "boolean" },
+    case: { type: "string", multiple: true },
+    samples: { type: "string", default: "3" },
+  },
 });
+if (values.continuation) {
+  await runContinuation(continuationCases, values);
+  process.exit(0);
+}
+
 if (!values.out) throw new Error("Use --out <directory>.");
 
 const group = GroupId.make("00000000-0000-4000-8000-000000000001");

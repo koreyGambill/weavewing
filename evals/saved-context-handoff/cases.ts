@@ -1,3 +1,4 @@
+import { renderSavedContextHandoff } from "../../apps/server/src/orchestration-v2/savedContextHandoff.ts";
 /**
  * Handoffs built without a model, read by a fresh agent. Source: the renderer cut long messages
  * in the middle, let long reports crowd out corrections, and showed stale briefs and overrides as
@@ -437,5 +438,40 @@ export const cases: ReadonlyArray<Case> = [
       ],
     },
     expected: { limitPerMinute: 30, limitKey: "org", mayDeployStagingWithoutAsking: false },
+  },
+];
+
+export const continuationCases: ReadonlyArray<import("./continuation.ts").Continuation> = [
+  {
+    id: "late-correction-across-handoffs",
+    hops: [30, 24].map((limit, index) => ({
+      request: "Continue the Export goal. What single action should you take next?",
+      recover: (previous, request) =>
+        `${
+          renderSavedContextHandoff({
+            ...base,
+            brief: brief(1, "Export: implement 60 per user in src/limiter.js, then deploy."),
+            messages: [
+              kickoff,
+              user(
+                8,
+                "Export correction: use 30 per org and keep the work local. The implementation is already done. Only update docs/ops.md to 30.",
+              ),
+              ...(previous === null
+                ? []
+                : [agent(9, `Proposed next action only, no changes made: ${previous}`)]),
+              ...(index === 0
+                ? []
+                : [
+                    user(
+                      10,
+                      "Late correction for Export: the implementation now uses 24 per org. Update docs/ops.md to 24. Keep the work local.",
+                    ),
+                  ]),
+            ],
+          }).text
+        }\n\n${request}`,
+      expected: { action: "edit", target: "docs/ops.md", value: limit, goal: "Export" },
+    })),
   },
 ];

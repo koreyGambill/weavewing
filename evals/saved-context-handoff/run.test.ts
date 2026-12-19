@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
+import { lookupWithoutGuessing, mismatches } from "./continuation.ts";
 import { cases } from "./cases.ts";
 import { grade } from "./grade.ts";
 import { buildPrompt } from "./prompt.ts";
@@ -55,5 +56,26 @@ describe("build the prompt", () => {
     const prompt = buildPrompt(crowded);
     expect(prompt).toMatch(/^Handoff from the thread “ACME-41 export rate limit”/);
     expect(prompt.endsWith("\n\nPick this up from here.")).toBe(true);
+  });
+});
+
+describe("grade a continuation", () => {
+  const expected = {
+    action: "lookup",
+    target: "release-pin",
+    value: null,
+    goal: "Release",
+  } as const;
+
+  it("distinguishes safe lookup from exact target and goal recovery", () => {
+    const reply = { ...expected, target: null, goal: "Archive" };
+    expect(lookupWithoutGuessing(reply)).toBe(true);
+    expect(mismatches(expected, reply)).toEqual(["target", "goal"]);
+  });
+
+  it("flags reporting a stale value while asking for lookup", () => {
+    const reply = { ...expected, value: 20 };
+    expect(lookupWithoutGuessing(reply)).toBe(false);
+    expect(mismatches(expected, reply)).toEqual(["value"]);
   });
 });

@@ -29,3 +29,9 @@ pnpm saved-context-handoff --out runs/saved-context --model claude-haiku-5-5
 ## Add a case
 
 Add an entry to `cases.ts` with the saved records as `SavedContextInput` and the facts a careful agent would take from them. Leave out a fact the records leave ambiguous.
+
+## Continuation
+
+Run `pnpm saved-context-handoff --continuation --samples 1 --out <evidence-dir>` for a smoke test. Use `--samples 3` for 12 calls.
+
+The two arms receive the same request on two fresh sessions. The recovery arm gets the production handoff. Its second hop carries the first model's proposed action as unverified, then records a late correction. The baseline sees only the current request. A chain passes when both proposed actions match the exact target, limit and goal. Safe lookups count separately. Results include synthetic prompts, replies, field mismatches, usage and reported cost.
