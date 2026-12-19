@@ -471,10 +471,13 @@ function ThreadRouteContent(
       historyCursor: history.historyCursor,
       loading: history.loading,
       error: history.error,
-      onLoadEarlier: async (): Promise<ThreadHistoryLoadOutcome> => {
+      onLoadEarlier: async (throughEntryId?: string): Promise<ThreadHistoryLoadOutcome> => {
         const result = await loadEarlierHistory({
           environmentId: selectedThread.environmentId,
-          input: { threadId: selectedThread.id },
+          input: {
+            threadId: selectedThread.id,
+            ...(throughEntryId === undefined ? {} : { throughEntryId }),
+          },
         });
         if (result._tag === "Failure" || result.value._tag === "error") return "failed";
         if (result.value._tag === "noop") return "skipped";

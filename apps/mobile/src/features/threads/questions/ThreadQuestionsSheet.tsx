@@ -67,20 +67,6 @@ export function ThreadQuestionsSheet(props: {
           : workspace.questions.length === 0
             ? "No questions yet. When an agent asks one, it shows here and in the chat."
             : null;
-  const sections = sectionThreadQuestions(
-    note === null && error === null ? currentThreadQuestions(workspace?.questions ?? []) : [],
-  );
-  const rows = THREAD_QUESTION_SECTIONS.flatMap<QuestionRow>((section) =>
-    sections[section].length === 0
-      ? []
-      : [
-          { kind: "heading", section },
-          ...sections[section].map((question) => ({
-            kind: "question" as const,
-            questionId: question.id,
-          })),
-        ],
-  );
   if (!showAll && note === null && error === null && workspace != null)
     return (
       <Sheet title="Questions" fullHeight onClose={props.onClose}>
@@ -98,6 +84,20 @@ export function ThreadQuestionsSheet(props: {
         />
       </Sheet>
     );
+  const sections = sectionThreadQuestions(
+    note === null && error === null ? currentThreadQuestions(workspace?.questions ?? []) : [],
+  );
+  const rows = THREAD_QUESTION_SECTIONS.flatMap<QuestionRow>((section) =>
+    sections[section].length === 0
+      ? []
+      : [
+          { kind: "heading", section },
+          ...sections[section].map((question) => ({
+            kind: "question" as const,
+            questionId: question.id,
+          })),
+        ],
+  );
   const backToQueue = () => setShowAll(false);
   return (
     <Sheet

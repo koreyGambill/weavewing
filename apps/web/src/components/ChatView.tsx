@@ -620,6 +620,8 @@ export default function ChatView(props: ChatViewProps) {
           lastVisitedAt: fallbackLastVisitedAt,
         });
   const promptRef = useRef("");
+  const [composerLocalControlsOutlet, setComposerLocalControlsOutlet] =
+    useState<HTMLDivElement | null>(null);
   const localComposerRef = useRef<ChatComposerHandle | null>(null);
   const composerRef = useComposerHandleContext() ?? localComposerRef;
   const queuedRunEdit = useQueuedRunEdit({
@@ -4247,12 +4249,12 @@ export default function ChatView(props: ChatViewProps) {
                 ref={threadPanelPopoverAnchorRef}
                 data-chat-composer-stack="true"
                 data-chat-composer-thread={routeThreadKey}
-                className="group/composer-stack pointer-events-auto relative z-10 mx-auto w-full max-w-(--chat-content-max-width)"
+                className="pointer-events-auto relative z-10 mx-auto w-full max-w-(--chat-content-max-width)"
               >
                 {isDraftHeroState ? (
                   <div className="absolute inset-x-0 bottom-full">
                     <div
-                      className="pb-4 [:where([class~='group/composer-stack']):has([data-composer-shoulder-tab])_&]:pb-0"
+                      className="pb-4"
                       style={
                         forceExpandedMobileComposer
                           ? { viewTransitionName: MOBILE_DRAFT_HEADLINE_VIEW_TRANSITION_NAME }
@@ -4280,27 +4282,7 @@ export default function ChatView(props: ChatViewProps) {
                   {composerMounted && threadWaiting !== null && !composerRequestOpen ? (
                     <ComposerOverrideReceipts threadRef={threadWaiting.threadRef} />
                   ) : null}
-                  {composerMounted && isServerThread && activeThreadRef ? (
-                    <ComposerLocalControls
-                      threadRef={activeThreadRef}
-                      waiting={threadWaiting}
-                      stepAside={composerRequestOpen}
-                      commentsEnabled={commentsEnabled}
-                      navigation={
-                        showComposerTimelineNavigation ? (
-                          <TimelineNavigationControls
-                            previous={promptNavigation.previous}
-                            next={promptNavigation.next}
-                            awayFromEnd={showScrollToBottom}
-                            summary={scrollToEndSummary}
-                            onPrevious={() => promptNavigation.go("previous")}
-                            onNext={() => promptNavigation.go("next")}
-                            onEnd={scrollToEndFromComposer}
-                          />
-                        ) : undefined
-                      }
-                    />
-                  ) : null}
+                  <div ref={setComposerLocalControlsOutlet} />
                   <div className="relative">
                     <ComposerSurface.Shell contextRow={showComposerContextStrip}>
                       <ComposerSurface.Host
@@ -4334,6 +4316,33 @@ export default function ChatView(props: ChatViewProps) {
                           ) : null}
                           {!composerMounted ? null : (
                             <ChatComposer
+                              localControlsOutlet={composerLocalControlsOutlet}
+                              renderLocalControls={
+                                isServerThread && activeThreadRef
+                                  ? (stash) => (
+                                      <ComposerLocalControls
+                                        stash={stash}
+                                        threadRef={activeThreadRef}
+                                        waiting={threadWaiting}
+                                        stepAside={composerRequestOpen}
+                                        commentsEnabled={commentsEnabled}
+                                        navigation={
+                                          showComposerTimelineNavigation ? (
+                                            <TimelineNavigationControls
+                                              previous={promptNavigation.previous}
+                                              next={promptNavigation.next}
+                                              awayFromEnd={showScrollToBottom}
+                                              summary={scrollToEndSummary}
+                                              onPrevious={() => promptNavigation.go("previous")}
+                                              onNext={() => promptNavigation.go("next")}
+                                              onEnd={scrollToEndFromComposer}
+                                            />
+                                          ) : undefined
+                                        }
+                                      />
+                                    )
+                                  : undefined
+                              }
                               footerLeadingControls={
                                 isServerThread ? (
                                   <>

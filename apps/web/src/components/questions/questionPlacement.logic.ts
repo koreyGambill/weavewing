@@ -1,5 +1,15 @@
-import { questionCorrectionChains } from "@weave/client-runtime/state/thread-questions";
-import { isWaitingItemState, type ThreadQuestion, type WaitingItemSummary } from "@weave/contracts";
+import { resolveUserMessagePresentation } from "@weave/client-runtime/user-message";
+import {
+  composerAnsweredQuestionIds,
+  questionCorrectionChains,
+} from "@weave/client-runtime/state/thread-questions";
+import {
+  isWaitingItemState,
+  type ArtifactAnswerContextRecord,
+  type QuestionCorrectionChain,
+  type ThreadQuestion,
+  type WaitingItemSummary,
+} from "@weave/contracts";
 
 import type { TimelineEntry } from "../../session-logic";
 import { collapseWaitingGroups } from "@weave/client-runtime/design-groups";
@@ -89,4 +99,66 @@ export function withUnplacedQuestionCards(
     questionIds: [id],
   }));
   return [...cards, ...entries];
+}
+
+type QuestionMessage = Pick<
+  Extract<TimelineEntry, { kind: "message" }>,
+  "message" | "projectedItem"
+>;
+
+export function localQuestionAnswers(
+  { message, projectedItem }: QuestionMessage,
+  threadId: string,
+): ArtifactAnswerContextRecord[] {
+  if (
+    message.role !== "user" ||
+    message.senderThreadId !== undefined ||
+    (projectedItem !== undefined &&
+      (projectedItem.visibility !== "local" || projectedItem.sourceThreadId !== threadId))
+  )
+    return [];
+  const records = (message.context?.records ?? []).filter(
+    (record): record is ArtifactAnswerContextRecord =>
+      record.kind === "artifact-answer" &&
+      "questionId" in record &&
+      composerAnsweredQuestionIds(threadId, [record]).length > 0,
+  );
+  if (records.length === 0) return records;
+  const { attribution, sender } = resolveUserMessagePresentation(message);
+  return attribution === null && !sender ? records : [];
+}
+
+export function submittedCorrectionRef(
+  record: ArtifactAnswerContextRecord,
+  messageId: string,
+  corrections: ReadonlyMap<string, QuestionCorrectionChain>,
+): string | undefined {
+  const chain = corrections.get(record.questionId);
+  if (
+    chain &&
+    [chain.latest, ...chain.prior].some(
+      (question) =>
+        question.id === record.questionId &&
+        question.prompt === record.question &&
+        question.sentInMessageId === messageId,
+    )
+  )
+    return chain.prior[0]?.id;
+}
+
+export function submittedCorrectionRefs(
+  entries: ReadonlyArray<TimelineEntry>,
+  threadId: string,
+  questions: readonly ThreadQuestion[],
+): string[] {
+  const corrections = questionCorrectionChains(questions);
+  if (corrections.size === 0) return [];
+  return entries.flatMap((entry) =>
+    entry.kind === "message"
+      ? localQuestionAnswers(entry, threadId).flatMap((record) => {
+          const ref = submittedCorrectionRef(record, entry.message.id, corrections);
+          return ref === undefined ? [] : [ref];
+        })
+      : [],
+  );
 }

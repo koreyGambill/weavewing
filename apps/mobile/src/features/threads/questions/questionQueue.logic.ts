@@ -73,8 +73,13 @@ export function questionQueueSteps(
   answered: ReadonlySet<string>,
   currentId: string | null,
 ): QueueStep[] {
+  const byId = new Map<string, QueueFields>();
+  for (const question of questions) {
+    const { id } = question;
+    if (!byId.has(id)) byId.set(id, question);
+  }
   return order.flatMap((id) => {
-    const question = questions.find((entry) => entry.id === id);
+    const question = byId.get(id);
     if (question === undefined) return [];
     const kind: QueueStepKind | null =
       question.sentInMessageId !== undefined || question.state === "answered"

@@ -12,6 +12,8 @@ export interface TimelineHistorySearchRequest<Row> {
   readonly locate: (rows: ReadonlyArray<Row>) => number;
   /** The history entry to load through in one request, when the caller knows it. */
   readonly throughEntryId?: string | undefined;
+  /** Jump directly when the destination is outside the rendered list buffer. */
+  readonly jumpIfUnbuffered?: boolean | undefined;
   readonly afterScroll?: (() => void) | undefined;
   readonly notFound: () => void;
 }
@@ -68,7 +70,7 @@ export function useTimelineHistorySearch<Row>(input: {
   readonly key: string;
   readonly rows: ReadonlyArray<Row>;
   readonly history: TimelineHistorySearchControls | undefined;
-  readonly reveal: (index: number, afterScroll?: () => void) => boolean;
+  readonly reveal: (index: number, request: TimelineHistorySearchRequest<Row>) => boolean;
 }) {
   const { key, rows, history } = input;
   // Each snapshot is examined until it loads a page or ends; the page's settle sets the next one.
@@ -110,7 +112,7 @@ export function useTimelineHistorySearch<Row>(input: {
       return;
     }
     hideLoadingToast();
-    if (step._tag === "reveal" && reveal(step.index, search.afterScroll)) return;
+    if (step._tag === "reveal" && reveal(step.index, search)) return;
     if (step._tag !== "drop") search.notFound();
   }, [search, key, rows, history]);
 

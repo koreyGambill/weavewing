@@ -1,5 +1,6 @@
 import {
   isListedThreadLineage,
+  isScheduledTaskCronExpression,
   isWebhookDedupeTemplate,
   scheduledTaskEventLabel,
   scheduledTaskEventProjectIds,
@@ -62,6 +63,7 @@ export function scheduleLabel(
   if (wake !== null) return wake;
   if (schedule.type === "webhook") return "On webhook";
   if (schedule.type === "event") return scheduledTaskEventLabel(schedule);
+  if (schedule.type === "cron") return `Cron ${schedule.expression}`;
   if (schedule.type === "once") return `Once, ${ONCE_FORMATTER.format(new Date(schedule.runAt))}`;
   if (schedule.type === "interval") {
     if (schedule.idleCheckin) return "Idle work check-in · after 30 min idle";
@@ -137,7 +139,14 @@ export type ScheduledTaskDraftPreset = Partial<
   >
 >;
 
-export type ScheduleMode = "fixed" | "once" | "interval" | "webhook" | "idle_checkin" | "event";
+export type ScheduleMode =
+  | "fixed"
+  | "once"
+  | "cron"
+  | "interval"
+  | "webhook"
+  | "idle_checkin"
+  | "event";
 export type WorkspaceMode = "root" | "worktree" | "existing_worktree";
 
 export interface DraftState {
@@ -152,6 +161,7 @@ export interface DraftState {
     "wakeWhen" | "checkin" | "alwaysRun"
   >;
   readonly timeOfDay: string;
+  readonly cronExpression?: string;
   /** Local date and time as a `datetime-local` input value, such as 2026-11-02T15:00. */
   readonly runAt: string;
   /** The stored ISO run time, sent back unchanged when the field was not edited. */
@@ -276,6 +286,16 @@ export function scheduleDraftErrors(draft: DraftState) {
         description: "Only an event trigger can run in the thread that triggered it.",
       },
     ];
+  if (draft.scheduleMode === "cron") {
+    return isScheduledTaskCronExpression(draft.cronExpression ?? "")
+      ? []
+      : [
+          {
+            title: "Invalid cron expression",
+            description: "Enter five fields, such as */5 * * * *.",
+          },
+        ];
+  }
   if (draft.scheduleMode === "once") {
     const runAt = new Date(draft.runAt);
     if (Number.isNaN(runAt.getTime()))
@@ -388,6 +408,8 @@ export function webhookDeliveryLabel(delivery: {
 
 export function scheduleFromDraft(draft: DraftState): ScheduledTaskUpsertSchedule | null {
   if (scheduleDraftErrors(draft).length > 0) return null;
+  if (draft.scheduleMode === "cron")
+    return { type: "cron", expression: draft.cronExpression?.trim() ?? "" };
   if (draft.scheduleMode === "once") {
     const saved = draft.savedRunAt ? new Date(draft.savedRunAt) : null;
     if (saved !== null && toDateTimeLocalValue(saved) === draft.runAt)
@@ -524,6 +546,7 @@ export function taskToDraft(task: ScheduledTask): DraftState {
       schedule.type === "interval" ? String(Math.max(1, schedule.everyMs / 60_000)) : "15",
     // A time input shows nothing for an unpadded hour such as 9:05, which agents may save.
     timeOfDay: schedule.type === "fixed_time" ? schedule.timeOfDay.padStart(5, "0") : "09:00",
+    ...(schedule.type === "cron" ? { cronExpression: schedule.expression } : {}),
     runAt: schedule.type === "once" ? toDateTimeLocalValue(new Date(schedule.runAt)) : "",
     savedRunAt: schedule.type === "once" ? schedule.runAt : "",
     weekdays,

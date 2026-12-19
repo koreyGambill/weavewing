@@ -81,6 +81,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { createPortal } from "react-dom";
 import { flushSync } from "react-dom";
 import {
   clampCollapsedComposerCursor,
@@ -126,7 +127,8 @@ import {
   useComposerQuestionNoteImages,
   useComposerThreadDraft,
 } from "../../composerDraftStore";
-import { ComposerStashBadge } from "./ComposerStashBadge";
+import { ComposerStashBadge, type ComposerStashBadgeProps } from "./ComposerStashBadge";
+import { ComposerLocalControlRow } from "./ComposerLocalControls";
 import { ComposerStashMenu } from "./ComposerStashMenu";
 import { useComposerTriggerState } from "./useComposerTriggerState";
 import { useComposerMenuItems } from "./useComposerMenuItems";
@@ -307,6 +309,7 @@ import { useRestingComposerControlsLayout } from "./useRestingComposerControlsLa
 import { useProviderWorkspaceSnapshotRefresh } from "./useProviderWorkspaceSnapshotRefresh";
 import { useComposerProviderModel } from "./useComposerProviderModel";
 import { useComposerImageGroups } from "./useComposerImageGroups";
+import { useComposerLocalArea } from "./composerLocalAreaState";
 import { useComposerStash } from "./useComposerStash";
 import { useComposerContextImport } from "./useComposerContextImport";
 import { useComposerAttachmentIntake } from "./useComposerAttachmentIntake";
@@ -406,6 +409,8 @@ export interface ChatComposerHandle {
 }
 
 export interface ChatComposerProps {
+  localControlsOutlet: HTMLDivElement | null;
+  renderLocalControls?: ((stash: ComposerStashBadgeProps) => React.ReactNode) | undefined;
   cornerControls?: React.ReactNode;
   /** Shown beside the attach button, for actions that only apply in some threads. */
   footerLeadingControls?: React.ReactNode;
@@ -2692,6 +2697,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       dismissPromptSuggestion,
     })(key, event, isTaskItem);
 
+  const composerLocalArea = useComposerLocalArea(props.renderLocalControls ? routeThreadRef : null);
   const {
     stashQueue,
     isStashMenuOpen,
@@ -2728,6 +2734,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     setComposerTrigger,
     importContextRecords,
     expandMobileComposer: expandMobileComposerStable,
+    onOpenMenu: () => {
+      if (composerLocalArea.open !== null) composerLocalArea.select(null);
+    },
   });
   const hasBlockingComposerTopDrawer = pendingUserInputs.length > 0;
   const composerControlsCollapsed = isComposerCollapsedMobile;
@@ -3722,7 +3731,27 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       focusComposer={focusComposer}
     />
   ) : null;
-  return (
+  const [stashButton, setStashButton] = useState<HTMLButtonElement | null>(null);
+  const stashBadge = {
+    buttonRef: setStashButton,
+    count: stashQueue.length,
+    menuOpen: isStashMenuOpen,
+    pulseKey: stashPulseKey,
+    onToggleMenu: toggleStashMenuStable,
+    onClose: () => setIsStashMenuOpen(false),
+  };
+
+  const localControls = props.renderLocalControls ? (
+    props.renderLocalControls(stashBadge)
+  ) : stashBadge.count > 0 ? (
+    <div className="@container mb-1.5">
+      <ComposerLocalControlRow>
+        <ComposerStashBadge {...stashBadge} />
+      </ComposerLocalControlRow>
+    </div>
+  ) : null;
+
+  const form = (
     <form
       ref={composerFormRef}
       onSubmit={submitComposerStable}
@@ -3819,12 +3848,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             </ComposerBanner.Attachment>
           ) : null}
         </ComposerBanner.Column>
-        <ComposerStashBadge
-          count={stashQueue.length}
-          menuOpen={isStashMenuOpen}
-          pulseKey={stashPulseKey}
-          onToggleMenu={toggleStashMenuStable}
-        />
       </ComposerBanner.Dock>
       <div className="relative">
         <ComposerSurface.Main
@@ -3944,7 +3967,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
               )}
             >
               {isStashMenuOpen && !composerMenuOpen && (
-                <ComposerCommandMenuLayer anchor={composerMenuAnchor} canOverflowTop>
+                <ComposerCommandMenuLayer
+                  anchor={composerMenuAnchor}
+                  canOverflowTop
+                  topAnchor={stashButton}
+                >
                   <ComposerStashMenu
                     composerFormRef={composerFormRef}
                     entries={stashQueue}
@@ -4338,5 +4365,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         </ComposerSurface.Main>
       </div>
     </form>
+  );
+
+  return (
+    <>
+      {props.localControlsOutlet && createPortal(localControls, props.localControlsOutlet)}
+      {form}
+    </>
   );
 });

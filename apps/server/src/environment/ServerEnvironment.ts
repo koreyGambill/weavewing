@@ -308,6 +308,7 @@ export const make = Effect.gen(function* () {
       ignoredFileListing: true,
       ignoredFileSearch: true,
       triage: true,
+      cronSchedules: true,
       oneTimeSchedules: true,
       freshContext: true,
       contextCarry: true,

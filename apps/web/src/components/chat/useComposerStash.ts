@@ -103,6 +103,7 @@ export function useComposerStash(input: {
     sourceEnvironmentId: EnvironmentId | null,
     threadDraftTarget?: ChatComposerProps["composerDraftTarget"],
   ) => ReadonlyMap<string, string>;
+  readonly onOpenMenu?: () => void;
   readonly expandMobileComposer: () => void;
 }) {
   const {
@@ -158,6 +159,10 @@ export function useComposerStash(input: {
   const [isStashMenuOpen, setIsStashMenuOpen] = useState(false);
   // Each stash bumps the key; the badge replays its one-shot pulse animation per key.
   const [stashPulseKey, setStashPulseKey] = useState(0);
+  const toggleMenu = () => {
+    if (!isStashMenuOpen) input.onOpenMenu?.();
+    setIsStashMenuOpen(!isStashMenuOpen);
+  };
   const stashInFlightRef = useRef<Set<string>>(new Set());
 
   const stashQueue = usePromptStashStore((state) => state.entries);
@@ -537,7 +542,7 @@ export function useComposerStash(input: {
       if (entry && !entry.pendingImageCount) {
         await restoreStashEntry(entry);
       } else {
-        setIsStashMenuOpen((open) => !open);
+        toggleMenu();
       }
       return;
     }
@@ -728,10 +733,11 @@ export function useComposerStash(input: {
   const toggleStashMenu = () => {
     if (isComposerCollapsedMobile) {
       expandMobileComposer();
+      input.onOpenMenu?.();
       setIsStashMenuOpen(true);
       return;
     }
-    setIsStashMenuOpen((open) => !open);
+    toggleMenu();
   };
   const toggleStashMenuStable = useStableCallback(toggleStashMenu);
 
@@ -753,7 +759,7 @@ export function useComposerStash(input: {
     event.stopPropagation();
     if (isCommandPaletteOpen() || isRevertingCheckpoint()) return;
     if (pendingUserInputs.length > 0) {
-      setIsStashMenuOpen((open) => !open);
+      toggleMenu();
       return;
     }
     if (projectSelectionRequired || activePendingProgress !== null) return;

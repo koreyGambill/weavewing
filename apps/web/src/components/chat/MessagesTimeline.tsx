@@ -1,3 +1,4 @@
+import { localQuestionAnswers } from "../questions/questionPlacement.logic";
 import { flushSync } from "react-dom";
 
 import { threadEnvironment } from "../../state/threads";
@@ -437,6 +438,11 @@ export function MessagesTimeline(props: MessagesTimelineProps) {
 }
 
 const NO_TURN_TIMES: ReadonlyArray<number | null> = [];
+
+function useTimelineQuestions(threadRef: ScopedThreadRef | null, enabled: boolean) {
+  const { workspace } = useThreadQuestionsWorkspace(threadRef, enabled);
+  return { workspace, corrections: questionCorrectionChains(workspace?.questions ?? []) };
+}
 
 const ConversationTimeline = memo(function ConversationTimeline({
   pendingApprovals = EMPTY_PENDING_APPROVALS,
@@ -939,11 +945,17 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const pendingApprovalRequestIds = new Set(
     pendingApprovals.filter(isVisiblePendingApproval).map((approval) => approval.requestId),
   );
-  const { workspace: questionsWorkspace } = useThreadQuestionsWorkspace(
+  const { workspace: questionsWorkspace, corrections } = useTimelineQuestions(
     citationThreadRef,
-    timelineEntries.some((entry) => entry.kind === "thread-questions"),
+    timelineEntries.some(
+      (entry) =>
+        entry.kind === "thread-questions" ||
+        (entry.kind === "message" &&
+          citationThreadRef !== null &&
+          citationThreadRef.environmentId === activeThreadEnvironmentId &&
+          localQuestionAnswers(entry, citationThreadRef.threadId).length > 0),
+    ),
   );
-  const corrections = questionCorrectionChains(questionsWorkspace?.questions ?? []);
   const wokenQuestionAt = new Map(
     (questionsWorkspace?.questions ?? []).flatMap((question) =>
       // A woken card snoozed again stays where it woke.
@@ -1056,7 +1068,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
   // An in-flow timeline, such as an inline side chat, has no list of its own to scroll.
   const inFlowTranscriptRef = useRef<HTMLDivElement | null>(null);
   const navigateTimeline = () => viewportRef.current?.navigate({ releasesFollow: true });
-  const revealRow = (index: number, afterScroll?: () => void) => {
+  const revealRow = (index: number, request: TimelineHistorySearchRequest<MessagesTimelineRow>) => {
+    const { afterScroll, jumpIfUnbuffered } = request;
     if (index < 0) return false;
     if (inFlow) {
       const shown = revealInFlowRow(
@@ -1071,11 +1084,13 @@ const ConversationTimeline = memo(function ConversationTimeline({
     // A list that is not mounted cannot show the row, so the reveal reports failure.
     const list = listRef.current;
     if (!list) return false;
+    const { startBuffered, endBuffered } = list.getState();
+    const jump = jumpIfUnbuffered && (index < startBuffered || index > endBuffered);
     navigateTimeline();
     void list
       .scrollToIndex({
         index,
-        animated: !window.matchMedia("(prefers-reduced-motion: reduce)").matches,
+        animated: !jump && !window.matchMedia("(prefers-reduced-motion: reduce)").matches,
         viewOffset: TIMELINE_MINIMAP_TARGET_OFFSET,
       })
       .then(afterScroll);
@@ -1089,7 +1104,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   });
   const revealOrSearch = (request: TimelineHistorySearchRequest<MessagesTimelineRow>) => {
     const index = request.locate(rows);
-    return index >= 0 ? revealRow(index, request.afterScroll) : searchHistory(request);
+    return index >= 0 ? revealRow(index, request) : searchHistory(request);
   };
   useQuestionReveal(routeThreadKey, rows.length, (target, notFound) => {
     const answer = parseAnswerReveal(target);
@@ -1097,6 +1112,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     const questionId = corrections.get(target)?.prior[0]?.id ?? target;
     return revealOrSearch({
       notFound,
+      jumpIfUnbuffered: answer === null && taskRef === null,
       throughEntryId: answer?.kind === "message" ? answer.id : undefined,
       locate: (list) =>
         list.findIndex((row) =>
@@ -1532,6 +1548,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     timestampFormat,
     routeThreadKey,
     threadRef: citationThreadRef,
+    questionCorrections: corrections,
     markdownCwd,
     resolvedTheme,
     workspaceRoot,

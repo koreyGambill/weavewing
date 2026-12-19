@@ -13,6 +13,7 @@ import type { ThreadHistoryPrefetchStatus } from "./threadHistoryPrefetch";
 export function ThreadHistoryStatusRow(props: {
   readonly status: ThreadHistoryPrefetchStatus;
   readonly onLoad: () => void;
+  readonly onCancelJump?: () => void;
   /** Names the conversation in accessibility labels when several share a screen. */
   readonly subject?: string;
   readonly align?: "center" | "start";
@@ -56,6 +57,9 @@ export function ThreadHistoryStatusRow(props: {
           accessibilityLabel={`Load earlier messages${suffix}`}
           onPress={props.onLoad}
         />
+      ) : null}
+      {props.onCancelJump && (props.status === "loading" || props.status === "failed") ? (
+        <Button label="Cancel jump" size="compact" onPress={props.onCancelJump} />
       ) : null}
     </View>
   );

@@ -159,10 +159,15 @@ const isQuestionRecord = isThreadQuestionRecord;
 /** What a composer holds for each question: its answer, or a comment to discuss it. */
 export function threadQuestionsInComposer(
   records: ReadonlyArray<ArtifactAnswerContextRecord>,
+  threadId?: string,
 ): ReadonlyMap<string, "answer" | "discuss"> {
   return new Map(
     records
-      .filter(isQuestionRecord)
+      .filter((record) =>
+        threadId === undefined
+          ? isQuestionRecord(record)
+          : isQuestionRecordForThread(threadId, record),
+      )
       .map((record) => [record.questionId, isQuestionAnswer(record) ? "answer" : "discuss"]),
   );
 }
@@ -172,6 +177,14 @@ const CHOICE_SEPARATOR = ", ";
 
 const answerContextId = (threadId: string, questionId: string) =>
   toComposerContextId(`answer_${threadId}:${questionId}`);
+
+const commentContextId = (threadId: string, questionId: string) =>
+  toComposerContextId(`comment_${threadId}:${questionId}`);
+
+const isQuestionRecordForThread = (threadId: string, record: ArtifactAnswerContextRecord) =>
+  isQuestionRecord(record) &&
+  record.contextId ===
+    (isQuestionAnswer(record) ? answerContextId : commentContextId)(threadId, record.questionId);
 
 /**
  * The composer record that carries a question's draft, or null without a draft. Its context id
@@ -252,7 +265,7 @@ export function threadQuestionDiscussRecord(
   return {
     version: 1,
     kind: "artifact-answer",
-    contextId: toComposerContextId(`comment_${threadId}:${question.id}`),
+    contextId: commentContextId(threadId, question.id),
     label: sanitizeComposerContextLabel(title, "artifact-answer"),
     artifactId: THREAD_QUESTION_COMMENTS_ARTIFACT_ID,
     questionId: question.id,
@@ -278,7 +291,7 @@ export function syncComposerQuestionAnswers(
 ): ArtifactAnswerContextRecord[] | null {
   let changed = false;
   const next = records.flatMap((record) => {
-    if (!isQuestionRecord(record)) return [record];
+    if (!isQuestionRecordForThread(threadId, record)) return [record];
     const question = workspace.questions.find((entry) => entry.id === record.questionId);
     // Another tile can hold an older snapshot: one older than the chip's draft changes nothing.
     if (question === undefined || workspace.revision < record.answerRevision) return [record];
@@ -306,8 +319,22 @@ export function withComposerQuestionAnswer(
   records: ReadonlyArray<ArtifactAnswerContextRecord>,
   record: ArtifactAnswerContextRecord,
 ): ArtifactAnswerContextRecord[] {
+  return withScopedComposerQuestionAnswer(records, record);
+}
+
+export function withScopedComposerQuestionAnswer(
+  records: ReadonlyArray<ArtifactAnswerContextRecord>,
+  record: ArtifactAnswerContextRecord,
+  threadId?: string,
+): ArtifactAnswerContextRecord[] {
+  const local = threadId !== undefined && isQuestionRecordForThread(threadId, record);
   const index = records.findIndex(
-    (entry) => isQuestionRecord(entry) && entry.questionId === record.questionId,
+    (entry) =>
+      isQuestionRecord(entry) &&
+      entry.questionId === record.questionId &&
+      (threadId === undefined ||
+        entry.contextId === record.contextId ||
+        (local && isQuestionRecordForThread(threadId, entry))),
   );
   if (index < 0) return [...records, record];
   return records.map((entry, position) => (position === index ? record : entry));
@@ -316,8 +343,15 @@ export function withComposerQuestionAnswer(
 export function withoutComposerQuestionAnswer(
   records: ReadonlyArray<ArtifactAnswerContextRecord>,
   questionId: string,
+  threadId?: string,
 ): ArtifactAnswerContextRecord[] {
-  return records.filter((entry) => !(isQuestionRecord(entry) && entry.questionId === questionId));
+  return records.filter(
+    (entry) =>
+      entry.questionId !== questionId ||
+      !(threadId === undefined
+        ? isQuestionRecord(entry)
+        : isQuestionRecordForThread(threadId, entry)),
+  );
 }
 
 /**
@@ -346,6 +380,14 @@ export function composerQuestionAnswer(
   return { status: threadQuestionHasDraft(question) ? "draft" : "empty", question };
 }
 
+export function questionComposerDisplayRef(
+  questionId: string,
+  questions: readonly ThreadQuestion[],
+  fallback = questionId,
+): string {
+  return questionCorrectionChains(questions).get(questionId)?.prior[0]?.id ?? fallback;
+}
+
 const CHIP_TITLE_MAX = 28;
 
 /** A question's title or chosen options cut to fit a chip, at a word where one is near. */
@@ -367,9 +409,10 @@ function chipText(text: string): string {
 export function threadQuestionChipLabel(
   record: ArtifactAnswerContextRecord,
   answer: ComposerQuestionAnswer | null,
+  ref = record.questionId,
 ): { readonly text: string; readonly note: boolean } | null {
   if (!isQuestionRecord(record)) return null;
-  const head = `${record.questionId} · ${chipText(record.question)}`;
+  const head = `${ref} · ${chipText(record.question)}`;
   const hasNote = (notes: string) => notes.trim() !== "";
   if (isQuestionComment(record)) return { text: `${head} · discuss`, note: hasNote(record.note) };
   if (answer === null || answer.status === "unknown") {

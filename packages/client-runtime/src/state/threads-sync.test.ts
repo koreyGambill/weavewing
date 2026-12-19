@@ -1894,7 +1894,7 @@ describe("EnvironmentThreads", () => {
     }),
   );
 
-  it.effect.each(["complete", "replacement snapshot", "retry"] as const)(
+  it.effect.each(["complete", "replacement snapshot", "retry", "targeted retry"] as const)(
     "progressively reveals conversation history before activity, then handles %s",
     (mode) =>
       Effect.gen(function* () {
@@ -1951,6 +1951,7 @@ describe("EnvironmentThreads", () => {
         const activityStarted = yield* Deferred.make<void>();
         const releaseActivity = yield* Deferred.make<void>();
         let activityRequests = 0;
+        const targetedViews: Array<string | null> = [];
         const harness = yield* makeHarness({
           historyHttpClient: HttpClient.make((request, url) =>
             Effect.gen(function* () {
@@ -1965,11 +1966,14 @@ describe("EnvironmentThreads", () => {
                   }),
                 );
               expect(url.searchParams.get("cursor")).toBe("progressive-cursor");
-              const conversationOnly = url.searchParams.get("view") === "conversation";
+              const view = url.searchParams.get("view");
+              if (url.searchParams.get("throughEntryId") === message.messageId)
+                targetedViews.push(view);
+              const conversationOnly = view === "conversation";
               if (!conversationOnly && activityRequests++ === 0) {
                 yield* Deferred.succeed(activityStarted, undefined);
                 yield* Deferred.await(releaseActivity);
-                if (mode === "retry")
+                if (mode === "retry" || mode === "targeted retry")
                   return HttpClientResponse.fromWeb(
                     request,
                     new Response("Activity unavailable", { status: 503 }),
@@ -2001,6 +2005,7 @@ describe("EnvironmentThreads", () => {
         );
         const loading = yield* harness.loadEarlier(message.messageId).pipe(Effect.forkScoped);
         yield* Deferred.await(activityStarted);
+        expect(targetedViews).toEqual(["conversation", null]);
         const preview = yield* SubscriptionRef.get(harness.threadState);
         expect(preview.history).toMatchObject({
           loading: true,
@@ -2031,6 +2036,10 @@ describe("EnvironmentThreads", () => {
         if (mode === "retry") {
           expect(result._tag).toBe("error");
           expect(yield* harness.loadEarlier()).toEqual({ _tag: "loaded" });
+        } else if (mode === "targeted retry") {
+          expect(result._tag).toBe("error");
+          expect(yield* harness.loadEarlier(message.messageId)).toEqual({ _tag: "loaded" });
+          expect(targetedViews).toEqual(["conversation", null, "conversation", null]);
         } else expect(result).toEqual({ _tag: "loaded" });
         const complete = yield* SubscriptionRef.get(harness.threadState);
         expect(complete.history).toMatchObject({

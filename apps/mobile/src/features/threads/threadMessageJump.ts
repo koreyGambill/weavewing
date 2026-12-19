@@ -8,7 +8,7 @@ const PENDING_JUMP_MS = 30_000;
 let pending: {
   readonly threadKey: string;
   readonly messageId: MessageId;
-  readonly at: number;
+  readonly at: number | null;
 } | null = null;
 const listeners = new Set<() => void>();
 
@@ -23,9 +23,14 @@ export function requestThreadMessageJump(threadKey: string, messageId: MessageId
 
 /** The message this thread should open at, if a palette pick asked for one. */
 export function pendingThreadMessageJump(threadKey: string): MessageId | null {
-  return pending?.threadKey === threadKey && Date.now() - pending.at < PENDING_JUMP_MS
+  return pending?.threadKey === threadKey &&
+    (pending.at === null || Date.now() - pending.at < PENDING_JUMP_MS)
     ? pending.messageId
     : null;
+}
+
+export function retainThreadMessageJump(threadKey: string): void {
+  if (pending?.threadKey === threadKey) pending = { ...pending, at: null };
 }
 
 export function finishThreadMessageJump(threadKey: string): void {

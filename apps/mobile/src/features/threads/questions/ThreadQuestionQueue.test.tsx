@@ -360,6 +360,24 @@ it("opens on the question it was asked to start from", async () => {
   expect(queue.container.textContent).toContain("3 of 3");
 });
 
+it("renders an actionable deep-linked card with linear work in a large workspace", async () => {
+  let idReads = 0;
+  const records = Array.from({ length: 2000 }, (_, index) => {
+    const id = `large-${index}`;
+    return {
+      ...question(id, index % 4 === 0 ? "answered" : "open"),
+      get id() {
+        idReads++;
+        return id;
+      },
+    };
+  });
+  await using queue = await renderQueue({ questions: records, startQuestionId: "large-1999" });
+  expect(queue.cards()).toEqual(["large-1999"]);
+  expect(queue.button("Add to message")?.disabled).toBe(false);
+  expect(idReads).toBeLessThan(records.length * 40);
+});
+
 it("swipes past the last question to the review and back, and still sends from it", async () => {
   await using queue = await renderQueue({ startQuestionId: "Q5" });
   await queue.press("Add to message");

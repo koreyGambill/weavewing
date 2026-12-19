@@ -41,6 +41,11 @@ import {
 } from "../waiting/waitingStrip.logic";
 import { cn } from "~/lib/utils";
 import { CommentUpdates, useCommentUpdates } from "./comments/CommentUpdates";
+import {
+  ComposerStashBadge,
+  composerLocalControlLabelClass,
+  type ComposerStashBadgeProps,
+} from "./ComposerStashBadge";
 import { ComposerLocalArea } from "./ComposerLocalArea";
 import {
   dropComposerLocalArea,
@@ -78,6 +83,7 @@ interface LocalControlsProps {
   readonly waiting: ThreadWaiting | null;
   readonly commentsEnabled?: boolean;
   readonly navigation?: ReactNode;
+  readonly stash?: ComposerStashBadgeProps;
   /** While the composer holds the agent's question, its Questions button steps aside. */
   readonly stepAside?: boolean;
 }
@@ -92,6 +98,7 @@ function LocalControls({
   waiting,
   commentsEnabled = false,
   navigation,
+  stash,
   stepAside = false,
 }: LocalControlsProps) {
   const goals = useThreadGoals(threadRef);
@@ -145,7 +152,9 @@ function LocalControls({
   useEffect(() => {
     if (local !== null && shown === null) dropComposerLocalArea(threadRef);
   }, [local, shown, threadRef]);
-  const compact = tabs.length + (navigation === undefined ? 0 : 1) > 3;
+  const showStash = stash !== undefined && stash.count > 0;
+  const chipCount = tabs.length + Number(showStash);
+  const compact = chipCount + Number(navigation !== undefined) > 3;
   return (
     // Escape from a button restores or closes the open quick look too, as from inside it; the quick
     // look's own handler runs first and marks the event handled.
@@ -182,14 +191,10 @@ function LocalControls({
           />
         )}
       </div>
-      {tabs.length === 0 && navigation === undefined ? null : (
+      {chipCount === 0 && navigation === undefined ? null : (
         <div className="@container flex min-w-0 items-center justify-between gap-1">
-          {tabs.length === 0 ? null : (
-            <div
-              role="group"
-              aria-label="This thread's items"
-              className="flex min-w-0 gap-1 overflow-x-auto px-0.5 py-0.5 [scrollbar-width:none]"
-            >
+          {chipCount === 0 ? null : (
+            <ComposerLocalControlRow>
               {tabs.map((tab) => (
                 <Button
                   key={tab.kind}
@@ -200,24 +205,34 @@ function LocalControls({
                   aria-label={`${tab.label}: ${tab.spoken}`}
                   data-selected={shown?.kind === tab.kind || undefined}
                   title={tab.label}
-                  onClick={(event) => toggle(tab.kind, event.currentTarget)}
+                  onClick={(event) => {
+                    stash?.onClose();
+                    toggle(tab.kind, event.currentTarget);
+                  }}
                 >
                   {TAB_ICON[tab.kind]}
-                  <span
-                    className={cn(
-                      compact ? "hidden @min-[36rem]:inline" : "hidden @min-[19rem]:inline",
-                    )}
-                  >
-                    {tab.label}
-                  </span>
+                  <span className={composerLocalControlLabelClass(compact)}>{tab.label}</span>
                   <span className="font-semibold tabular-nums">{tab.count}</span>
                 </Button>
               ))}
-            </div>
+              {showStash && <ComposerStashBadge {...stash} compact={compact} />}
+            </ComposerLocalControlRow>
           )}
           {navigation}
         </div>
       )}
+    </div>
+  );
+}
+
+export function ComposerLocalControlRow({ children }: { children: ReactNode }) {
+  return (
+    <div
+      role="group"
+      aria-label="This thread's items"
+      className="flex min-w-0 gap-1 overflow-x-auto px-0.5 py-0.5 [scrollbar-width:none]"
+    >
+      {children}
     </div>
   );
 }

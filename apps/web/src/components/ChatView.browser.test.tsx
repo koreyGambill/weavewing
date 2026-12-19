@@ -755,7 +755,14 @@ it("a question that opens while a stashed file is checked keeps a machine stash"
     router: false,
   });
   await expect.element(page.getByText("Answer 0 for thread-stash-late-question.")).toBeVisible();
-  await userEvent.click(page.getByRole("button", { name: /^Stashed prompts/ }));
+  const stashButton = page
+    .getByRole("group", { name: "This thread's items" })
+    .getByRole("button", { name: "Stashed prompts: 1" });
+  await userEvent.click(stashButton);
+  await expect.element(stashButton).toHaveAttribute("aria-expanded", "true");
+  await userEvent.click(stashButton);
+  await expect.element(stashButton).toHaveAttribute("aria-expanded", "false");
+  await userEvent.click(stashButton);
   await userEvent.click(page.getByRole("button", { name: /^Restore stashed prompt/ }));
 
   // The question opens while the restore still waits on the server's file check.

@@ -427,10 +427,17 @@ it("acts on the latest correction while showing answer history on Q1", async () 
     answer: { chosenOptionIds: ["memory"], notes: "Agent interpretation", submittedAt: at },
     settledFromMessageId: MessageId.make("exact-source"),
   };
-  harness.workspace = { ...harness.workspace, questions: [original, recorded] };
+  const questions = [
+    original,
+    recorded,
+    ...Array.from({ length: 998 }, (_, index) => ({ ...initial, id: `Q${index + 4}` })),
+  ];
+  const mapQuestions = vi.spyOn(questions, "map");
+  harness.workspace = { ...harness.workspace, questions };
   harness.update.mockClear();
   harness.jump.mockClear();
   await using card = await renderCard(false, {}, ["Q1", "Q2", "Q3"]);
+  expect(mapQuestions).toHaveBeenCalledTimes(1);
   expect(card.text().match(/Which cache should we keep\?/g)).toHaveLength(1);
   expect(card.button("Reopen")?.getAttribute("aria-label")).toBe("Reopen Q1");
   await act(async () => card.button("Reopen")!.click());
@@ -457,6 +464,8 @@ it("acts on the latest correction while showing answer history on Q1", async () 
   const sourceButtons = [...card.container.querySelectorAll("button")].filter(
     (button) => button.textContent === "Show source message",
   );
+  await act(async () => sourceButtons[0]!.click());
+  expect(harness.jump).toHaveBeenLastCalledWith(expect.any(String), "original");
   await act(async () => sourceButtons[1]!.click());
   expect(harness.jump).toHaveBeenLastCalledWith(expect.any(String), "exact-source");
 
@@ -484,6 +493,6 @@ it("acts on the latest correction while showing answer history on Q1", async () 
     ],
   };
   await card.rerender();
-  await act(async () => card.button("Show your correction")!.click());
+  await act(async () => card.button("Show your answer")!.click());
   expect(harness.jump).toHaveBeenLastCalledWith(expect.any(String), "resubmitted");
 });

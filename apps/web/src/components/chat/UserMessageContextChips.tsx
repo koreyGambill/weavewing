@@ -272,6 +272,7 @@ interface UserMessageContextRenderContext {
   onOpenFile: (file: ChatFileAttachment) => void;
   /** The message's images a question answer chip's note marks. */
   noteImages: ReadonlyArray<ChatImageAttachment>;
+  questionDisplayRef?: string | undefined;
 }
 
 function UnavailableUserMessageContextChip(props: UserMessageContextRenderContext) {
@@ -321,6 +322,7 @@ const userMessageContextPresentationRegistry = createContextPresentationRegistry
             sent={{
               copyMarkdown: context.copyMarkdown,
               noteImages: context.noteImages,
+              displayRef: context.questionDisplayRef,
               onOpenImage: (imageId) => {
                 const image = context.noteImages.find((entry) => entry.id === imageId);
                 if (image) context.onExpandImage(image);
@@ -578,6 +580,7 @@ export function UserMessageContextReferenceChip(props: {
   onExpandVideo: (file: ChatFileAttachment) => void;
   onOpenFile: (file: ChatFileAttachment) => void;
   noteImages?: ReadonlyArray<ChatImageAttachment> | undefined;
+  questionDisplayRef?: string | undefined;
 }) {
   const { resolvedTheme, activeThreadEnvironmentId, threadRef } = use(TimelineRowCtx);
   const copyMarkdown = formatComposerContextReference({
@@ -597,5 +600,6 @@ export function UserMessageContextReferenceChip(props: {
     onExpandVideo: props.onExpandVideo,
     onOpenFile: props.onOpenFile,
     noteImages: props.noteImages ?? [],
+    questionDisplayRef: props.questionDisplayRef,
   });
 }
