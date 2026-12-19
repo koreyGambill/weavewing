@@ -240,10 +240,12 @@ it("manages a legacy external document without showing its opaque identifier", a
   );
   const manage = screen.getByRole("button", { name: "Manage External Markdown file" });
   await expect.element(screen.getByText(externalId)).not.toBeInTheDocument();
-  await userEvent.click(manage);
-  await userEvent.click(
-    page.getByRole("menuitem", { name: "Pin full text for External Markdown file" }),
-  );
+  manage.element().focus();
+  await userEvent.keyboard("{Enter}");
+  const pin = page.getByRole("menuitem", { name: "Pin full text for External Markdown file" });
+  await expect.element(pin).toBeVisible();
+  pin.element().focus();
+  await userEvent.keyboard("{Enter}");
   expect(change).toHaveBeenLastCalledWith({
     type: "group.set-document-loading",
     groupId: group.id,
@@ -252,8 +254,12 @@ it("manages a legacy external document without showing its opaque identifier", a
     choice: "reference",
     userPinned: true,
   });
-  await userEvent.click(manage);
-  await userEvent.click(page.getByRole("menuitem", { name: "Detach External Markdown file" }));
+  manage.element().focus();
+  await userEvent.keyboard("{Enter}");
+  const detach = page.getByRole("menuitem", { name: "Detach External Markdown file" });
+  await expect.element(detach).toBeVisible();
+  detach.element().focus();
+  await userEvent.keyboard("{Enter}");
   expect(change).toHaveBeenLastCalledWith({
     type: "group.detach-document",
     groupId: group.id,
