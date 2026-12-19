@@ -3404,6 +3404,8 @@ effectIt.effect.each([
     ? ([
         "external first turn",
         "external only",
+        "external Claude",
+        "external registry missing",
         "external restricted",
         "external stale folder",
       ] as const)
@@ -3484,6 +3486,7 @@ effectIt.effect.each([
       const stat = yield* fs.stat(parent);
       yield* Effect.gen(function* () {
         const registry = yield* ExternalDocuments.ExternalDocumentRegistry;
+        if (scenario === "external registry missing") return;
         yield* registry.save({
           source: externalReference,
           groupId: goalId,
@@ -3546,6 +3549,7 @@ effectIt.effect.each([
         ? {}
         : { recordBefore: { covered: 0, latest: 0, fingerprint: "" } }),
       workspaceRoot,
+      ...(scenario === "external Claude" ? { recordDriver: "claudeAgent" } : {}),
       runtimePolicy: {
         cwd: scenario === "different cwd" ? path.dirname(workspaceRoot) : workspaceRoot,
         ...(scenario === "external restricted"
@@ -3608,6 +3612,13 @@ effectIt.effect.each([
     expect(prompt).toContain(
       scenario === "unsent manual continuation" ? "Original request" : "Continue.",
     );
+    if (scenario === "external Claude" || scenario === "external registry missing") {
+      expect(prompt).not.toContain(contents);
+      expect(prompt).not.toContain(externalPath);
+      expect(prompt).not.toContain(externalReference.label);
+      expect(prompt).toMatch(/"source":"[a-f0-9]{64}".*"status":"missing"/);
+      expect(prompt).not.toContain('"revision":');
+    }
     if (scenario === "external only" || scenario === "external first turn") {
       expect(prompt).toContain(contents);
       expect(prompt).not.toContain(externalPath);

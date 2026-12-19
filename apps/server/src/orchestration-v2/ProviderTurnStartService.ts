@@ -4396,22 +4396,25 @@ export const layer: Layer.Layer<
         const nativeKnown = shape.target.nativeThreadRef?.nativeId != null;
         const previous = nativeKnown && prior?.scope === scope ? prior : undefined;
         const retained = previous?.receipts ?? [];
-        const recoveryLinks = (yield* Effect.forEach(
+        const recoveryLinks = yield* Effect.forEach(
           documentLinks,
           Effect.fnUntraced(function* (link) {
             const source = link.source;
-            if (source.kind !== "external-reference") return { ...link, source };
+            // Codex receives the sandbox policy on turn/start. Other adapters can apply
+            // provider-side Read rules that the turn starter cannot evaluate.
             if (
+              source.kind !== "external-reference" ||
+              shape.target.driver !== "codex" ||
               externalDocuments === undefined ||
               checkout === undefined ||
               source.projectId !== projection.thread.projectId ||
               source.environmentId !== documentThread.environmentId
             )
-              return undefined;
+              return link;
             const external = yield* externalDocuments.resolve(source, link.groupId, link.id);
-            return external === undefined ? undefined : { ...link, source: external };
+            return external === undefined ? link : { ...link, source: external };
           }),
-        )).filter((link) => link !== undefined);
+        );
         const recovered = yield* documents.recover({
           projection: documentProjection,
           thread: documentThread,

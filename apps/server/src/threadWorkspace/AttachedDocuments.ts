@@ -37,9 +37,7 @@ import {
   type ExternalDocumentSource,
 } from "./externalDocumentSource.ts";
 
-type RecoverySource =
-  | Exclude<GroupDocumentSource, { kind: "external-reference" }>
-  | ExternalDocumentSource;
+type RecoverySource = GroupDocumentSource | ExternalDocumentSource;
 
 const MAX_RECOVERED_DOCUMENTS = 16;
 const ORDINARY_RECOVERY_BYTES = 8 * 1024;
@@ -92,8 +90,8 @@ const documentId = (source: RecoverySource) =>
   digest(
     source.kind === "project"
       ? [source.kind, source.environmentId, source.projectId, source.path]
-      : source.kind === "external"
-        ? [source.kind, source.environmentId, source.projectId, source.id]
+      : source.kind === "external" || source.kind === "external-reference"
+        ? ["external", source.environmentId, source.projectId, source.id]
         : [source.kind, source.thread.environmentId, source.thread.threadId, source.id],
   );
 
@@ -112,6 +110,7 @@ const make = Effect.gen(function* () {
     requested: Mode,
     pinned: boolean,
   ): Effect.fn.Return<AuthorizedDocument | "oversized" | undefined> {
+    if (source.kind === "external-reference") return undefined;
     if (source.kind === "artifact") {
       if (
         source.thread.threadId !== thread.threadId ||
@@ -264,7 +263,7 @@ const make = Effect.gen(function* () {
     const links = input.links.flatMap(({ source, ...link }) => {
       if (
         !eligible.has(link.groupId) ||
-        (source.kind === "external" &&
+        ((source.kind === "external" || source.kind === "external-reference") &&
           !input.projection.groups.some(
             ({ id, homeProject }) =>
               id === link.groupId &&
@@ -323,7 +322,9 @@ const make = Effect.gen(function* () {
   const select = Effect.fn("AttachedDocuments.select")(function* (input: SelectInput) {
     const { deliveries, hasOmissions } = yield* load({
       ...input,
-      links: input.links.filter(({ source }) => source.kind !== "external"),
+      links: input.links.filter(
+        ({ source }) => source.kind !== "external" && source.kind !== "external-reference",
+      ),
     });
     return input.recovery
       ? packRecovery(deliveries, input.bodyBudgetBytes, hasOmissions).deliveries
