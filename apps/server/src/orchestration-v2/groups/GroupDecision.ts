@@ -377,6 +377,7 @@ export class GroupDecision {
           id: command.linkId,
           source: command.type === "group.attach-document" ? command.source : previous!.source,
           revision,
+          attachmentRevision: previous?.attachmentRevision ?? previous?.revision ?? revision,
           ...loading,
         };
         update({

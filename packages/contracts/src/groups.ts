@@ -185,9 +185,12 @@ export const GroupDocumentLink = Schema.Struct({
   id: GroupDocumentLinkId,
   source: GroupDocumentSource,
   revision: PositiveInt,
+  attachmentRevision: Schema.optionalKey(PositiveInt),
   ...DocumentLoadingFields,
   userChoice: Schema.optionalKey(GroupDocumentChoice),
 });
+
+export type GroupDocumentLink = typeof GroupDocumentLink.Type;
 
 export const GroupConfirmation = Schema.Struct({ at: IsoDateTime, by: GroupMembershipActor });
 export type GroupConfirmation = typeof GroupConfirmation.Type;

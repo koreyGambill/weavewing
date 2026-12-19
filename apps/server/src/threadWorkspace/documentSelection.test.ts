@@ -422,7 +422,7 @@ it.effect(
           group.id === goal ? { ...group, documentLinks: [artifactLink] } : group,
         ),
       };
-      const scope = yield* Ref.make(artifactScope);
+      const scope = yield* Ref.make<GroupProjection>(artifactScope);
       const lock = yield* Semaphore.make(1);
       const save = {
         thread: input.thread,

@@ -315,6 +315,7 @@ export function GroupDocuments({
                 : source.kind === "external-reference"
                   ? [source.label ?? "External Markdown file", "External file"]
                   : [source.id, "Artifact"];
+            const supportsSummary = source.kind !== "external-reference";
             return (
               <li
                 key={link.id}
@@ -340,10 +341,12 @@ export function GroupDocuments({
                       Manage
                     </MenuTrigger>
                     <MenuPopup>
-                      {(["reference", "full"] as const).map((next) => (
+                      {(["reference", "summary", "full"] as const).map((next) => (
                         <MenuItem
                           key={next}
-                          disabled={link.userChoice === next}
+                          disabled={
+                            link.userChoice === next || (next === "summary" && !supportsSummary)
+                          }
                           onClick={() =>
                             void mutation.change({
                               type: "group.set-document-loading",
@@ -352,10 +355,11 @@ export function GroupDocuments({
                             })
                           }
                         >
-                          {choiceLabels[next]}
+                          {next === "summary" && !supportsSummary
+                            ? "Summary unavailable for external files"
+                            : choiceLabels[next]}
                         </MenuItem>
                       ))}
-                      <MenuItem disabled>Summary loading unavailable</MenuItem>
                       <MenuItem
                         aria-label={`${link.userPinned ? "Unpin" : "Pin"} full text for ${name}`}
                         onClick={() =>
@@ -385,8 +389,16 @@ export function GroupDocuments({
           })}
         </ul>
       )}
-      {links.some((link) => !link.userPinned && (link.userChoice ?? link.choice) === "summary") && (
-        <p className="text-xs text-muted-foreground">Summary loading is unavailable.</p>
+      {links.some(
+        (link) =>
+          !link.userPinned &&
+          link.source.kind !== "external-reference" &&
+          (link.userChoice ?? link.choice) === "summary",
+      ) && (
+        <p className="text-xs text-muted-foreground">
+          Summary mode uses a saved summary while the original is current. Ask your agent to save or
+          refresh it.
+        </p>
       )}
       {mutation.error && (
         <p role="alert" className="text-xs text-destructive">

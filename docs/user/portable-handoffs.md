@@ -171,3 +171,9 @@ most 1,048,576 characters in one request. When Codex receives history inside the
 directly, Weavewing keeps the whole request, including the lines that name your attachments, under
 that length. Image resolution, dense text such as hashes, custom models,
 and hidden native context can differ, so the provider may still reject an input.
+
+## Summaries for linked documents
+
+In an initiative or goal's document menu, choose Summary for a project Markdown file or a Markdown artifact from the current thread. Ask your agent to read the original and save a summary, or refresh it after the original changes. Weavewing loads a saved summary only while it matches the current original. Changing the loading preference preserves the saved summary.
+
+A full-text pin takes precedence over the loading preference. External Markdown links support reference and full-text loading. Detaching a link leaves its original in place. A newly attached link starts without a summary.

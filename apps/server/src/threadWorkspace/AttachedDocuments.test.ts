@@ -434,6 +434,21 @@ it.effect("keeps current summary receipts scoped to the supplying goal link", ()
     };
     const missing = yield* documents.select(input);
     expect(missing.map(({ gap }) => gap)).toEqual(["missing", "missing"]);
+    const referenceLink = { ...link, choice: "reference" as const };
+    const referenceScope = {
+      ...scope,
+      groups: [{ ...group, documentLinks: [referenceLink] }, scope.groups[1]!],
+    };
+    const inspect = { ...input, projection: referenceScope, groupId, sandboxPolicy: undefined };
+    const metadata = yield* documents.summaryMetadata(inspect);
+    expect(metadata).toEqual([
+      {
+        ...referenceLink,
+        sourceRevision: missing[0]!.revision,
+        summaryRevision: 0,
+        summaryStatus: "missing",
+      },
+    ]);
     const save = {
       thread: caller,
       project,
@@ -444,7 +459,7 @@ it.effect("keeps current summary receipts scoped to the supplying goal link", ()
       expectedSourceRevision: missing[0]!.revision!,
       expectedSummaryRevision: 0,
       summary: "A goal-specific summary",
-      readProjection: Effect.succeed(scope),
+      readProjection: Effect.succeed(referenceScope),
       withGroupMutationLock: lock.withPermit,
     };
     expect(yield* documents.saveSummary(save)).toEqual({
@@ -453,6 +468,19 @@ it.effect("keeps current summary receipts scoped to the supplying goal link", ()
       summaryRevision: 1,
     });
     expect(yield* documents.saveSummary(save)).toEqual({ status: "summary-changed" });
+    const edited = { ...link, attachmentRevision: 1, revision: 2, userChoice: "summary" as const };
+    expect(yield* documents.select({ ...input, links: [{ ...edited, groupId }] })).toMatchObject([
+      { linkRevision: 2, text: save.summary },
+    ]);
+    const detached = { ...scope, groups: [{ ...group, documentLinks: [] }, scope.groups[1]!] };
+    expect(yield* documents.summaryMetadata({ ...inspect, projection: detached })).toEqual([]);
+    expect(
+      yield* documents.saveSummary({ ...save, readProjection: Effect.succeed(detached) }),
+    ).toEqual({ status: "unavailable-link" });
+    const replaced = { ...edited, attachmentRevision: 4, revision: 4 };
+    expect(yield* documents.select({ ...input, links: [{ ...replaced, groupId }] })).toMatchObject([
+      { gap: "missing" },
+    ]);
     const first = yield* documents.recover(input);
     expect(first.content).toContain(save.summary);
     expect(first.content).toContain("missing summary");
@@ -485,6 +513,9 @@ it.effect("keeps current summary receipts scoped to the supplying goal link", ()
     expect(yield* documents.saveSummary({ ...save, expectedSummaryRevision: 2 })).toEqual({
       status: "source-changed",
     });
+    expect(yield* documents.summaryMetadata(inspect)).toMatchObject([
+      { summaryRevision: 2, summaryStatus: "stale" },
+    ]);
     const stale = yield* documents.recover({ ...input, retained: refreshed.receipts });
     expect(stale.content).toContain('"status":"stale"');
     expect(stale.content).toContain("missing summary");

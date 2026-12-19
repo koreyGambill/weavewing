@@ -693,7 +693,16 @@ export const OrchestratorMcpGroupListResult = Schema.Struct({
       ),
     })),
   ),
-  documentLinks: Group.fields.documentLinks,
+  documentLinks: Schema.optionalKey(
+    Schema.Array(
+      GroupDocumentLink.mapFields((fields) => ({
+        ...fields,
+        sourceRevision: Schema.optionalKey(Schema.String),
+        summaryRevision: Schema.optionalKey(Schema.Number),
+        summaryStatus: Schema.optionalKey(Schema.Literals(["missing", "current", "stale"])),
+      })),
+    ),
+  ),
   openGoals: Schema.optionalKey(
     Schema.Array(
       Schema.Struct({
