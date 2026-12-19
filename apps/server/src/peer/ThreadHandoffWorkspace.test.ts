@@ -9,6 +9,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
   GroupId,
+  GoalDecisionId,
   GroupDocumentLinkId,
   DEFAULT_SERVER_SETTINGS,
   EventId,
@@ -40,6 +41,7 @@ import {
 import type { ProviderInstance } from "@weave/provider-core/server/driver";
 import * as IdAllocator from "@weave/provider-core/server/IdAllocator";
 import * as HostProcess from "@weave/shared/HostProcess";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -53,6 +55,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
 import * as Semaphore from "effect/Semaphore";
@@ -61,10 +64,12 @@ import * as AssetSigner from "../assets/AssetSigner.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as DevelopmentEnvironmentLifecycle from "../developmentEnvironments/DevelopmentEnvironmentLifecycle.ts";
+import * as DevelopmentEnvironments from "../developmentEnvironments/DevelopmentEnvironments.ts";
 import * as SourceControlRepositoryService from "../sourceControl/SourceControlRepositoryService.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ServerHttp from "../http.ts";
 import * as McpHttpServer from "../mcp/McpHttpServer.ts";
+import * as OrchestratorMcpService from "../mcp/OrchestratorMcpService.ts";
 import * as WorktreeMcpService from "../mcp/WorktreeMcpService.ts";
 import * as MonitoringDialogue from "../monitoring/MonitoringDialogue.ts";
 import * as NotificationService from "../notifications/NotificationService.ts";
@@ -82,11 +87,14 @@ import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import { documentRecoverySandboxPolicy } from "../threadWorkspace/externalDocumentSource.ts";
 import * as AttachedDocuments from "../threadWorkspace/AttachedDocuments.ts";
 import * as ExternalRegistry from "../threadWorkspace/externalDocumentRegistry.ts";
+import * as Groups from "../orchestration-v2/groups/GroupService.ts";
 import { readGroupProjection } from "../orchestration-v2/groups/GroupStore.ts";
 import * as QuestionTargets from "../orchestration-v2/groups/QuestionTargets.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ProviderSessionManager from "../orchestration-v2/ProviderSessionManager.ts";
 import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
+import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as ThreadSearch from "../orchestration-v2/ThreadSearch.ts";
 import * as ContextRecords from "../threadInsights/ContextRecords.ts";
@@ -96,8 +104,10 @@ import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolv
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
+import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as ThreadNotes from "../threadNotes/ThreadNotes.ts";
+import * as ThreadMarks from "../threadWorkspace/ThreadMarks.ts";
 import * as ThreadWorkspace from "../threadWorkspace/ThreadWorkspace.ts";
 import * as WorkspaceFileSystem from "../workspace/WorkspaceFileSystem.ts";
 import * as WorkspaceEntries from "../workspace/WorkspaceEntries.ts";
@@ -114,6 +124,7 @@ import * as NativeSessionTransfer from "./NativeSessionTransfer.ts";
 import * as PeerLinks from "./PeerLinks.ts";
 import { descriptorOf, layerLinkingEnvironment, linkTo, servePeer } from "./PeerLinks.testkit.ts";
 import * as PeerMcpClient from "./PeerMcpClient.ts";
+import * as RemoteDelegation from "./RemoteDelegation.ts";
 import * as ThreadHandoff from "./ThreadHandoff.ts";
 import * as WorkspaceTransfer from "./WorkspaceTransfer.ts";
 import * as XwingEnvironmentPull from "./XwingEnvironmentPull.ts";
@@ -373,7 +384,10 @@ const layerSessionImport = (
  * A machine's event store and projections, with thread reads served from them. Archive refuses
  * a handoff whose snapshot is older than the thread, as the orchestrator does.
  */
-const layerThreads = (dispatched: Array<OrchestrationV2ServerCommand> = []) =>
+const layerThreads = (
+  dispatched: Array<OrchestrationV2ServerCommand> = [],
+  databasePath?: string,
+) =>
   Layer.unwrap(
     Effect.gen(function* () {
       const projections = yield* ProjectionStore.ProjectionStoreV2;
@@ -388,6 +402,8 @@ const layerThreads = (dispatched: Array<OrchestrationV2ServerCommand> = []) =>
       const threads = Layer.mock(ThreadManagement.ThreadManagementService)({
         getThreadShell: (id) => projections.getThreadShell(id).pipe(Effect.orDie),
         getThreadSnapshot: (id) => projections.getThreadSnapshot(id).pipe(Effect.orDie),
+        getThreadRecords: (id, fields, filter) =>
+          projections.getThreadRecords(id, fields, filter).pipe(Effect.orDie),
         ensureLegacyTranscript: () => Effect.void,
         dispatch: (command) =>
           Effect.gen(function* () {
@@ -412,7 +428,10 @@ const layerThreads = (dispatched: Array<OrchestrationV2ServerCommand> = []) =>
   ).pipe(
     Layer.provideMerge(EventSink.layer),
     Layer.provideMerge(Layer.merge(EventStore.layer, ProjectionStore.layer)),
-    Layer.provideMerge(Sqlite.layerMemory),
+    Layer.provideMerge(
+      databasePath === undefined ? Sqlite.layerMemory : Sqlite.layerFromPath(databasePath),
+    ),
+    Layer.provide(NodeServices.layer),
   );
 
 /** A machine's question cards, checklist, artifacts and notes, kept under its state folder. */
@@ -633,6 +652,7 @@ const serveBox = (
     readonly interrupt?: { afterAttach?: number; afterBind: number };
     /** This machine's own link back to the source, which the notice's pull calls name. */
     readonly linkedBackTo?: EnvironmentId;
+    readonly databasePath?: string;
     /** Each upload's bytes as they arrived on the route. */
     readonly received?: Array<Array<Uint8Array>>;
     /** Commands the box's threads dispatched, such as pull request links. */
@@ -648,7 +668,9 @@ const serveBox = (
 ) =>
   Effect.gen(function* () {
     const worktreeProvider = options.worktreeProvider ?? "xwing";
-    const threadsContext = yield* Layer.build(layerThreads(options.dispatched));
+    const threadsContext = yield* Layer.build(
+      layerThreads(options.dispatched, options.databasePath),
+    );
     const box = yield* Layer.build(
       ThreadHandoff.layer.pipe(
         Layer.provideMerge(AttachedDocuments.layer),
@@ -4067,13 +4089,16 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
         mode === "summary-retry-edited";
       const privateMarker = "Private handoff summary marker";
       const pinnedSummary = mode === "summary-project-pinned";
+      const destinationScope = yield* Scope.fork(yield* Scope.Scope);
+      const databasePath = path.join(machines.root, "box", "handoff.sqlite");
       const { peer, box } = yield* serveBox(machines, destination, [], {
+        ...(mode === "negotiated" && { databasePath }),
         received,
         ...(externalMode && {
           projectRuntimeMode: mode === "external-approval" ? "approval-required" : "full-access",
         }),
         ...(mode === "external-restricted" && { sandboxPolicy: { type: "readOnly" } }),
-      });
+      }).pipe(Scope.provide(destinationScope));
       const dispatched: Array<OrchestrationV2ServerCommand> = [];
       const restricted = (root: string) => ({
         type: "readOnly",
@@ -4126,6 +4151,30 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
         },
         { id: id(3), source: external, revision: 4, choice: "summary", userChoice: "summary" },
       ];
+      const notes =
+        "Keep the project link for provenance and the plan artifact for implementation.";
+      const decisions = [
+        {
+          id: GoalDecisionId.make(id(50)),
+          version: 2,
+          kind: "design",
+          choice: "Keep the corrected plan",
+          rationale: "The original plan omitted the project link.",
+          decidedBy: "user",
+          recordedAt: now,
+          withdrawn: false,
+        },
+        {
+          id: GoalDecisionId.make(id(51)),
+          version: 3,
+          kind: "engineering",
+          choice: "Copy the external file",
+          rationale: "The external file must stay on the source machine.",
+          decidedBy: "agent",
+          recordedAt: now,
+          withdrawn: true,
+        },
+      ] as const;
       const sql = source.sql;
       for (const [i, status] of [null, "paused", null, "active"].entries()) {
         const groupId = id(20 + i);
@@ -4136,29 +4185,21 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
           parentId: i < 2 ? id(23) : null,
           homeProject: project,
           order: i,
-          notes: "",
-          notesEditedAt: null,
+          notes: i === 0 ? notes : "",
+          notesEditedAt: i === 0 ? now : null,
           status,
           statusChangedAt: status === null ? null : now,
-          leadThread: null,
+          leadThread: i === 0 ? thread : null,
           briefRef: null,
           trackerLinks: [],
           createdAt: now,
           updatedAt: now,
           ...(i === 0 && {
-            decisions: [
-              {
-                id: id(50),
-                version: 1,
-                kind: "design",
-                choice: "Keep the plan",
-                rationale: "Preserve context.",
-                decidedBy: "user",
-                recordedBy: { kind: "user" },
-                recordedAt: now,
-                withdrawn: false,
-              },
-            ],
+            decisions: decisions.map((decision) => ({
+              ...decision,
+              recordedBy: { kind: "thread", ...thread },
+              source: { ...thread, messageId: MessageId.make("sender-decision-message") },
+            })),
           }),
           documentLinks:
             i === 3
@@ -4328,6 +4369,7 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
       if (mode === "negotiated" || mode === "external-retry" || mode === "external-restricted") {
         const lost = yield* source.move().pipe(Effect.flip);
         assert.include(lost.message, "stopped answering");
+        assert.isEmpty(dispatched);
       }
       if (mode === "summary-retry-edited") {
         const lost = yield* source.move().pipe(Effect.flip);
@@ -4681,22 +4723,110 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
         assert.include(records!, external.label);
         assert.include(records!, projectPath);
         assert.strictEqual(continuation.records?.groups, 3);
-        const targetSql = Context.get(box, SqlClient.SqlClient);
-        const { groups } = yield* readGroupProjection(targetSql);
+        assert.include(
+          yield* noticeOn(box, moved.targetThreadId),
+          "2 of 3 attached documents recovered",
+        );
+        yield* Scope.close(destinationScope, Exit.void);
+        const reopened = yield* Layer.build(layerThreads([], databasePath));
+        const targetSql = Context.get(reopened, SqlClient.SqlClient);
+        const { groups, memberships } = yield* readGroupProjection(targetSql);
         const active = groups.find(({ name }) => name === "Active");
         assert.isDefined(active);
         assert.lengthOf(groups, 3);
         const parent = groups.find(({ name }) => name === "Parent initiative");
         assert.isDefined(parent);
         assert.strictEqual(active?.parentId, parent?.id);
-        assert.deepInclude(active?.decisions?.[0], {
-          choice: "Keep the plan",
-          recordedBy: { kind: "system" },
-        });
-        assert.include(
-          yield* noticeOn(box, moved.targetThreadId),
-          "2 of 3 attached documents recovered",
+        if (active === undefined || parent === undefined)
+          return yield* Effect.die("Expected the transferred goal and initiative.");
+        const localThread = {
+          environmentId: destination.environmentId,
+          threadId: moved.targetThreadId,
+        };
+        assert.isNull(active.leadThread);
+        assert.notStrictEqual(parent.id, id(23));
+        assert.deepEqual(
+          memberships
+            .filter(({ groupId }) => groupId === active.id)
+            .map(({ thread, relation, addedBy }) => ({ thread, relation, addedBy })),
+          [{ thread: localThread, relation: "member", addedBy: { kind: "system" } }],
         );
+
+        const services = yield* Layer.build(
+          OrchestratorMcpService.layer.pipe(
+            Layer.provide(
+              Groups.layer.pipe(
+                Layer.provide(
+                  Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
+                    getEnvironmentId: Effect.succeed(destination.environmentId),
+                  }),
+                ),
+                Layer.provide(Layer.mock(NotificationService.NotificationService)({})),
+                Layer.provide(Layer.mock(TicketTracker.TicketTracker)({})),
+              ),
+            ),
+            Layer.provide(Layer.succeedContext(reopened)),
+            Layer.provide(
+              Layer.mergeAll(
+                SecureRandom.layerWebCrypto,
+                Layer.mock(ThreadLaunchService.ThreadLaunchService)({}),
+                Layer.mock(ThreadWorkspace.ThreadWorkspace)({}),
+                Layer.mock(ThreadMarks.ThreadMarks)({}),
+                Layer.mock(ProviderRegistry.ProviderRegistry)({}),
+                Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({}),
+                Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
+                Layer.mock(ProjectService.ProjectService)({}),
+                Layer.mock(SecretRequests.SecretRequests)({}),
+                Layer.mock(ServerSettings.ServerSettingsService)({}),
+                Layer.mock(RemoteDelegation.RemoteDelegation)({}),
+                Layer.mock(DevelopmentEnvironmentLifecycle.DevelopmentEnvironmentLifecycle)({}),
+                Layer.mock(DevelopmentEnvironments.DevelopmentEnvironments)({}),
+              ),
+            ),
+          ),
+        );
+        const service = Context.get(services, OrchestratorMcpService.OrchestratorMcpService);
+        const caller = {
+          environmentId: localThread.environmentId,
+          requestNamespace: "handoff-test",
+          thread: {
+            threadId: localThread.threadId,
+            providerSessionId: "handoff-test",
+            providerInstanceId: provider,
+          },
+          client: undefined,
+          capabilities: new Set(["orchestration"] as const),
+          issuedAt: 1,
+        };
+        const targeted = yield* service.listGroups(caller, { goalId: active.id });
+        assert.deepEqual(
+          targeted.decisions,
+          decisions.map((decision) => ({
+            ...decision,
+            recordedBy: { kind: "system" },
+          })),
+        );
+        assert.strictEqual(targeted.notes, notes);
+        assert.strictEqual(targeted.groups[0]?.parentId, parent.id);
+        const broad = yield* service.listGroups(caller, {});
+        assert.deepEqual(
+          broad.groups.find(({ id }) => id === active.id),
+          targeted.groups[0],
+        );
+        assert.notProperty(broad, "decisions");
+        assert.notProperty(broad, "notes");
+        assert.isTrue(
+          broad.groups.some(({ id, kind }) => id === parent.id && kind === "initiative"),
+        );
+        assert.notInclude(JSON.stringify(broad), notes);
+        assert.notInclude(JSON.stringify(broad), decisions[0].choice);
+        assert.isFalse(
+          yield* service
+            .listGroups(caller, { goalId: GroupId.make(id(20)) })
+            .pipe(Effect.isSuccess),
+        );
+        const scoped = yield* service.listGroups(caller, { groupId: active.id });
+        assert.deepEqual(scoped.documentLinks, active.documentLinks);
         assert.notStrictEqual(active?.id, id(20));
         assert.deepEqual(active?.documentLinks, [
           {
