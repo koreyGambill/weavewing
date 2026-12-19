@@ -520,7 +520,7 @@ linked to it, as links. Open questions stay open on the destination, where you
 answer them as before. A link whose URL names a different pull request than it
 claims stays behind, and the destination says how many. The thread stays open
 on the source when its records change while they are sent, or when the
-destination already holds other records for it. Attachments and turn checkpoints stay on the source
+destination already holds other records for it. Message attachments and turn checkpoints stay on the source
 machine. A thread with more than 12,500 messages, more than 16 MiB of message
 text, more than 64 MiB of tool output or more than 64 MiB of records is too
 large to hand off.
@@ -639,6 +639,11 @@ an agent's `weave_thread_transfer` handoff accepts `contextCarry` for the same c
 On supported machines, the transferred thread brings along its goals, parent
 initiatives and recorded decisions. These are independent copies. Later edits
 stay on the machine where you make them.
+
+Questions keep their link to a goal or initiative that moves with the thread.
+If that work is paused, its questions stay out of the agent’s restored context
+until you resume it. Questions arrive without a tag if the linked work stays
+behind or either machine runs an older version without this feature.
 
 A workspace handoff checks linked project files and Markdown artifacts against
 the originals before restoring their links and saved summaries. An external
