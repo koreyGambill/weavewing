@@ -16,7 +16,7 @@ if (!NodeFS.existsSync(NodePath.join(distDir, "index.html"))) {
   process.exit(1);
 }
 
-const browser = await chromium.launch();
+const browser = await chromium.launch({ channel: "chromium", headless: true });
 try {
   const page = await browser.newPage();
   const errors: string[] = [];

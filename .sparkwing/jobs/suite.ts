@@ -27,14 +27,15 @@ async function suiteCheckout(ctx: Context): Promise<Checkout> {
   // A plain install: `xwing app install` would link the main checkout's env files into it.
   await ctx.exec(["vp", "i"], { cwd: root, env: { PATH: path } }).run();
   const co = checkoutAt(ctx, root);
+  // The web suite needs full Chromium and server browser tests still need its headless shell.
   await ctx
-    .exec(["node", "apps/web/node_modules/playwright/cli.js", "install", "--only-shell", "chromium"], {
+    .exec(["node", "apps/web/node_modules/playwright/cli.js", "install", "chromium"], {
       cwd: root,
       env: co.env,
     })
     .run()
     .catch((error: unknown) => {
-      throw new Error("Installing Playwright's Chromium for the web suite failed", { cause: error });
+      throw new Error("Installing Playwright's Chromium for the test suites failed", { cause: error });
     });
   return co;
 }
