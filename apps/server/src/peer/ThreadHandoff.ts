@@ -1491,8 +1491,7 @@ const make = Effect.gen(function* () {
   const sourceExternalAccess = Effect.fn("ThreadHandoff.sourceExternalAccess")(function* (
     thread: OrchestrationV2AppThread,
   ) {
-    const { projection } = yield* snapshotOf(thread.id);
-    const current = projection.thread;
+    const { thread: current } = yield* orchestrator.getThreadRecords(thread.id, []);
     if (
       current.projectId !== thread.projectId ||
       current.deletedAt !== null ||
