@@ -131,6 +131,10 @@ export interface OutsideEditOptions {
   readonly grantedEdits?: boolean;
 }
 
+interface ReadOptions extends OutsideEditOptions {
+  readonly authorizeCanonicalPath?: (target: string) => boolean;
+}
+
 export class WorkspaceFileSystem extends Context.Service<
   WorkspaceFileSystem,
   {
@@ -140,7 +144,7 @@ export class WorkspaceFileSystem extends Context.Service<
 
     readonly readFile: (
       input: ProjectReadFileInput,
-      options?: OutsideEditOptions,
+      options?: ReadOptions,
     ) => Effect.Effect<
       ProjectReadFileResult,
       WorkspaceFileSystemError | WorkspacePaths.WorkspacePathOutsideRootError
@@ -552,7 +556,8 @@ export const make = Effect.gen(function* () {
       exists: false,
     };
     const realTargetPath = target.realTargetPath;
-    if (realTargetPath === null) return absentResult;
+    if (realTargetPath === null || options?.authorizeCanonicalPath?.(realTargetPath) === false)
+      return absentResult;
     if (yield* isServerInternalPath(realTargetPath)) {
       return yield* new WorkspacePaths.WorkspacePathOutsideRootError({
         workspaceRoot: input.cwd,

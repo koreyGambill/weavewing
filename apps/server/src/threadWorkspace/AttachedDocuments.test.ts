@@ -101,6 +101,34 @@ it.effect("recovers a complete pinned Markdown file with expanded headroom", () 
     };
     const ordinaryBudget = 8192 - 32;
     const expandedBudget = 32 * 1024 - 32;
+    for (const sandboxPolicy of [
+      { type: "readOnly", access: { type: "restricted", readableRoots: [] } },
+      {
+        type: "workspaceWrite",
+        readOnlyAccess: { type: "restricted", readableRoots: ["relative"] },
+      },
+      { type: "externalSandbox" },
+    ]) {
+      const denied = yield* recover({
+        ...selection,
+        sandboxPolicy,
+        bodyBudgetBytes: expandedBudget,
+      });
+      expect(denied.content).not.toContain("Final correction");
+      expect(denied.receipts).toEqual([]);
+    }
+    for (const sandboxPolicy of [
+      { type: "readOnly", access: { type: "fullAccess" } },
+      { type: "workspaceWrite", readOnlyAccess: { type: "restricted", readableRoots: [root] } },
+    ]) {
+      const allowed = yield* recover({
+        ...selection,
+        sandboxPolicy,
+        bodyBudgetBytes: expandedBudget,
+      });
+      expect(allowed.content).toContain("Final correction");
+      expect(allowed.receipts).toHaveLength(1);
+    }
     const ordinary = yield* select({ ...selection, bodyBudgetBytes: ordinaryBudget });
     expect(Documents.renderRecovery(ordinary, ordinaryBudget)).toContain('"status":"oversized"');
     const expanded = yield* select({ ...selection, bodyBudgetBytes: expandedBudget });

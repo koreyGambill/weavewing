@@ -15,6 +15,7 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Option from "effect/Option";
 
+import { effectiveReadAccess } from "../provider/effectiveReadAccess.ts";
 import * as WorkspaceFiles from "../workspace/WorkspaceFileSystem.ts";
 import * as Workspaces from "./ThreadWorkspace.ts";
 import {
@@ -50,6 +51,7 @@ interface SelectInput {
   readonly retained: readonly RetainedDelivery[];
   readonly bodyBudgetBytes: number;
   readonly recovery?: boolean;
+  readonly sandboxPolicy?: unknown;
   readonly offset?: number;
   readonly pinBudgetBytes?: number;
 }
@@ -88,7 +90,7 @@ const make = Effect.gen(function* () {
 
   const resolve = Effect.fn("AttachedDocuments.resolve")(function* (
     source: GroupDocumentSource,
-    { project, thread, recovery }: SelectInput,
+    { project, thread, recovery, sandboxPolicy }: SelectInput,
     requested: Mode,
     pinned: boolean,
   ): Effect.fn.Return<AuthorizedDocument | "oversized" | undefined> {
@@ -135,8 +137,34 @@ const make = Effect.gen(function* () {
       .lstat(path.join(target, segments.at(-1)!))
       .pipe(Effect.orElseSucceed(() => undefined));
     if (stat?.type !== "File" || Option.getOrElse(stat.nlink, () => 1n) !== 1n) return undefined;
+    const access = effectiveReadAccess(sandboxPolicy);
+    if (sandboxPolicy !== undefined && access.kind === "unknown") return undefined;
+    const roots =
+      access.kind === "restricted"
+        ? yield* Effect.forEach(
+            access.roots.filter((root) => path.isAbsolute(root) && !isNetworkPath(root)),
+            (root) => fs.realPath(root).pipe(Effect.orElseSucceed(() => undefined)),
+          )
+        : undefined;
+    const authorizeCanonicalPath =
+      roots === undefined
+        ? undefined
+        : (target: string) =>
+            !isNetworkPath(target) &&
+            roots.some((root) => {
+              if (root === undefined || isNetworkPath(root)) return false;
+              const relative = path.relative(root, target);
+              return (
+                !path.isAbsolute(relative) &&
+                relative !== ".." &&
+                !relative.startsWith(".." + path.sep)
+              );
+            });
     const file = yield* files
-      .readFile({ cwd: project.root, relativePath: source.path, allowMissing: true })
+      .readFile(
+        { cwd: project.root, relativePath: source.path, allowMissing: true },
+        authorizeCanonicalPath === undefined ? undefined : { authorizeCanonicalPath },
+      )
       .pipe(Effect.orElseSucceed(() => undefined));
     if (file === undefined || file.exists === false || file.relativePath !== source.path)
       return undefined;
