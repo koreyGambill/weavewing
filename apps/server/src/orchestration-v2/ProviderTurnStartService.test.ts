@@ -1,3 +1,4 @@
+import * as HostProcess from "@weave/shared/HostProcess";
 import * as ExternalDocuments from "../threadWorkspace/externalDocumentRegistry.ts";
 import * as Documents from "../threadWorkspace/AttachedDocuments.ts";
 import * as WorkspaceFiles from "../workspace/WorkspaceFileSystem.ts";
@@ -3390,9 +3391,9 @@ effectIt.effect.each([
 
 effectIt.effect.each([
   "matching checkout",
-  "external only",
-  "external restricted",
-  "external stale folder",
+  ...(HostProcess.Platform.defaultValue() === "linux"
+    ? (["external only", "external restricted", "external stale folder"] as const)
+    : []),
   "unsent manual continuation",
   "external sandbox",
   "scratch",
