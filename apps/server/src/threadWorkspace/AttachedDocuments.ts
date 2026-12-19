@@ -16,7 +16,6 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Option from "effect/Option";
 
-import { makeIsServerStatePath } from "../auth/serverInternalPaths.ts";
 import { effectiveReadAccess } from "../provider/effectiveReadAccess.ts";
 import * as WorkspaceFiles from "../workspace/WorkspaceFileSystem.ts";
 import * as Workspaces from "./ThreadWorkspace.ts";
@@ -103,7 +102,7 @@ const make = Effect.gen(function* () {
   const path = yield* Path.Path;
   const platform = yield* HostProcess.Platform;
 
-  const isServerStatePath = yield* makeIsServerStatePath;
+  const isProtectedAttachmentPath = yield* WorkspaceFiles.makeIsProtectedAttachmentPath;
 
   const resolve = Effect.fn("AttachedDocuments.resolve")(function* (
     source: RecoverySource,
@@ -156,7 +155,7 @@ const make = Effect.gen(function* () {
           }))
       )
         return undefined;
-      if (yield* isServerStatePath(source.locator.path, { lexicalTarget: true })) return undefined;
+      if (yield* isProtectedAttachmentPath(source.locator.path)) return undefined;
       const limit =
         requested === "full" && !pinned ? ORDINARY_RECOVERY_BYTES : PINNED_RECOVERY_BYTES;
       const locator = source.locator;

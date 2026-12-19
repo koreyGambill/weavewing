@@ -65,7 +65,7 @@ const files = WorkspaceFiles.layer.pipe(
   ),
 );
 const layer = Documents.layer.pipe(
-  Layer.provide(Layer.mergeAll(files, Workspaces.layerTest)),
+  Layer.provideMerge(Layer.mergeAll(files, Workspaces.layerTest)),
   Layer.provideMerge(
     Config.ServerConfig.layerTest("/project", { prefix: "attached-documents-state-" }),
   ),
@@ -321,18 +321,57 @@ it.effect("recovers one external original by scope and follows replacement of it
     yield* fs.symlink(neighbor, target);
     expect((yield* recover(input)).content).not.toContain("neighbor body");
 
+    const files = yield* WorkspaceFiles.WorkspaceFileSystem;
+    const home = path.join(directory, "home");
+    const documents = path.join(config.baseDir, "documents");
+    const document = path.join(documents, "design.md");
+    const privateRecord = path.join(config.secretsDir, "private.md");
+    const credential = path.join(documents, "credential.md");
+    const settings = path.join(documents, "settings.md");
+    const otherDocuments = path.join(home, ".weave", "documents");
+    yield* fs.makeDirectory(documents);
+    yield* fs.makeDirectory(config.secretsDir, { recursive: true });
+    yield* fs.makeDirectory(otherDocuments, { recursive: true });
+    yield* fs.writeFileString(document, "saved design body");
+    yield* fs.writeFileString(privateRecord, "private body");
+    yield* fs.writeFileString(credential, "private body");
+    yield* fs.writeFileString(settings, "private body");
+    yield* fs.symlink(credential, path.join(home, ".netrc"));
+    yield* fs.symlink(settings, config.settingsPath);
+    yield* fs.writeFileString(path.join(otherDocuments, "design.md"), "other server body");
+    yield* fs.symlink(privateRecord, path.join(documents, "alias.md"));
+    yield* fs.symlink(documents, path.join(directory, "alias"));
     const protectedPath = path.join(config.baseDir, "protected.md");
     yield* fs.writeFileString(protectedPath, "protected body");
-    const protectedSource = {
-      ...source,
-      locator: yield* locatorFor(config.baseDir, protectedPath),
-    };
-    const protectedResult = yield* recover({
-      ...input,
-      sandboxPolicy: { type: "dangerFullAccess" },
-      links: [{ ...link, source: protectedSource }],
-    });
-    expect(protectedResult.content).not.toContain("protected body");
+
+    for (const [candidate, allowed] of [
+      [document, true],
+      [protectedPath, false],
+      [privateRecord, false],
+      [credential, false],
+      [settings, false],
+      [path.join(otherDocuments, "design.md"), false],
+      [path.join(documents, "alias.md"), false],
+      [path.join(directory, "alias", "design.md"), false],
+    ] as const) {
+      const inspected = yield* files
+        .inspectHostMarkdown({ cwd: "/project", relativePath: candidate })
+        .pipe(Effect.provideService(HostProcess.HomeDirectory, home));
+      expect(inspected?.path).toBe(allowed ? candidate : undefined);
+      const locator = yield* locatorFor(path.dirname(candidate), candidate);
+      const recovered = yield* recover({
+        ...input,
+        sandboxPolicy: { type: "dangerFullAccess" },
+        links: [{ ...link, source: { ...source, locator } }],
+      }).pipe(Effect.provideService(HostProcess.HomeDirectory, home));
+      expect(recovered.receipts).toHaveLength(allowed ? 1 : 0);
+      if (allowed) expect(recovered.content).toContain("saved design body");
+      else
+        expect(recovered.content).not.toMatch(
+          /(?:saved design|private|other server|protected) body/,
+        );
+    }
+
     yield* fs.rename(replacement, target);
     const newParent = path.join(directory, "new-parent");
     yield* fs.makeDirectory(newParent);

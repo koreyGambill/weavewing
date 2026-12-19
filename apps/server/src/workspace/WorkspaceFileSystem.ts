@@ -33,6 +33,7 @@ import {
   supportsExternalMarkdownLocation,
 } from "../threadWorkspace/externalDocumentSource.ts";
 import { makeIsServerInternalPath, makeIsServerStatePath } from "../auth/serverInternalPaths.ts";
+import { ServerConfig } from "../config.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
 import {
   InstructionFileAllowlist,
@@ -206,6 +207,45 @@ async function startsWithUtf8Bom(filePath: string): Promise<boolean> {
   }
 }
 
+/** Checks attachment reads after scope authorization and before file inspection or recovery. */
+export const makeIsProtectedAttachmentPath = Effect.gen(function* () {
+  const config = yield* ServerConfig;
+  const path = yield* Path.Path;
+  const isState = yield* makeIsServerStatePath;
+  const documents = path.join(config.baseDir, "documents");
+  const realPath = (target: string) =>
+    Effect.promise(() => NodeFSP.realpath(target).catch(() => undefined));
+
+  return Effect.fn("WorkspaceFileSystem.isProtectedAttachmentPath")(function* (target: string) {
+    if (!(yield* isState(target, { lexicalTarget: true }))) return false;
+    if (
+      !externalMarkdownPath(target) ||
+      path.dirname(target) !== documents ||
+      (yield* realPath(target)) !== target
+    )
+      return true;
+
+    const home = yield* HostProcess.HomeDirectory;
+    const realHome = yield* realPath(home);
+    if (isCredentialPath(target, home) || isCredentialPath(target, realHome ?? home)) return true;
+
+    const privatePaths = [
+      config.stateDir,
+      config.secretsDir,
+      config.settingsPath,
+      ...credentialLocations(home),
+    ];
+    const canonicalPaths = yield* Effect.forEach(privatePaths, realPath, {
+      concurrency: "unbounded",
+    });
+    return [...privatePaths, ...canonicalPaths].some(
+      (root) =>
+        root !== undefined &&
+        KnownWorkspaces.isWithinRoot(path, target.toLowerCase(), root.toLowerCase()),
+    );
+  });
+});
+
 /** @public */
 export const make = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
@@ -215,6 +255,7 @@ export const make = Effect.gen(function* () {
   const workspaceEntries = yield* WorkspaceEntries.WorkspaceEntries;
   const isServerInternalPath = yield* makeIsServerInternalPath;
   const isServerStatePath = yield* makeIsServerStatePath;
+  const isProtectedAttachmentPath = yield* makeIsProtectedAttachmentPath;
   const instructionFiles = yield* Effect.serviceOption(InstructionFileAllowlist);
   const serverSettings = yield* Effect.serviceOption(ServerSettingsService);
   const grantUpdates = yield* Semaphore.make(1);
@@ -566,7 +607,7 @@ export const make = Effect.gen(function* () {
     if (
       resolved?.realTargetPath !== target ||
       (yield* isServerInternalPath(target)) ||
-      (yield* isServerStatePath(target))
+      (yield* isProtectedAttachmentPath(target))
     )
       return undefined;
     return yield* Effect.promise(() =>
