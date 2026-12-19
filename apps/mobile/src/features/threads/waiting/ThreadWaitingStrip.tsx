@@ -20,6 +20,7 @@ import { SymbolView, type AppSymbolName } from "../../../components/ui/AppSymbol
 import { AppText as Text } from "../../../components/ui/AppText";
 import { Button } from "../../../components/ui/Button";
 import { Sheet } from "../../../components/ui/Sheet";
+import { useBarOverlap } from "../../../components/ui/useBarInset";
 import { cn } from "../../../lib/cn";
 import { NativeScrollView } from "../../../native/NativeScrollViewMarker";
 import { useThreadShell } from "../../../state/entities";
@@ -499,30 +500,32 @@ function WaitingSheet(
     }
     return (
       <Sheet title={title} open={navigation.open} onClose={navigation.onSheetClose}>
-        <LegendList
-          renderScrollComponent={NativeScrollView}
-          ref={questionsList}
-          data={questionItems}
-          initialScrollIndex={initialScrollIndex}
-          keyExtractor={(row) => row.key}
-          renderItem={({ item }) => renderWaitingRow(item)}
-          extraData={renderWaitingRow}
-          estimatedItemSize={60}
-          drawDistance={120}
-          contentInsetAdjustmentBehavior="automatic"
-          keyboardShouldPersistTaps="handled"
-          contentContainerStyle={contentInsets}
-          ListHeaderComponent={summaryNote}
-          ListHeaderComponentStyle={{ marginBottom: note === null ? 0 : 16 }}
-          ListEmptyComponent={
-            <Text className="px-1 font-sans text-sm text-foreground-secondary">
-              No questions in this thread right now.
-            </Text>
-          }
-          ListFooterComponent={unlistedNote}
-          ListFooterComponentStyle={{ marginTop: unlisted > 0 ? 16 : 0 }}
-          ItemSeparatorComponent={WaitingRowSeparator}
-        />
+        <QuestionsListViewport>
+          <LegendList
+            renderScrollComponent={NativeScrollView}
+            ref={questionsList}
+            data={questionItems}
+            initialScrollIndex={initialScrollIndex}
+            keyExtractor={(row) => row.key}
+            renderItem={({ item }) => renderWaitingRow(item)}
+            extraData={renderWaitingRow}
+            estimatedItemSize={60}
+            drawDistance={120}
+            contentInsetAdjustmentBehavior="never"
+            keyboardShouldPersistTaps="handled"
+            contentContainerStyle={contentInsets}
+            ListHeaderComponent={summaryNote}
+            ListHeaderComponentStyle={{ marginBottom: note === null ? 0 : 16 }}
+            ListEmptyComponent={
+              <Text className="px-1 font-sans text-sm text-foreground-secondary">
+                No questions in this thread right now.
+              </Text>
+            }
+            ListFooterComponent={unlistedNote}
+            ListFooterComponentStyle={{ marginTop: unlisted > 0 ? 16 : 0 }}
+            ItemSeparatorComponent={WaitingRowSeparator}
+          />
+        </QuestionsListViewport>
       </Sheet>
     );
   }
@@ -809,4 +812,13 @@ function WaitingRow(props: {
 
 function SlotNote(props: { readonly text: string }) {
   return <Text className="px-2 font-sans text-sm text-foreground-secondary">{props.text}</Text>;
+}
+
+function QuestionsListViewport({ children }: { readonly children: ReactNode }) {
+  const barOverlap = useBarOverlap();
+  return (
+    <View className="flex-1" style={{ paddingTop: barOverlap }}>
+      {children}
+    </View>
+  );
 }

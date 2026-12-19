@@ -111,6 +111,7 @@ vi.mock("@legendapp/list/react-native", () => ({
     );
   },
 }));
+vi.mock("../../../components/ui/useBarInset", () => ({ useBarOverlap: () => 0 }));
 vi.mock("../../../native/NativeScrollViewMarker", () => ({ NativeScrollView: () => null }));
 vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ bottom: 0 }) }));
 vi.mock("../../../components/ui/AppSymbol", () => ({ SymbolView: () => null }));
