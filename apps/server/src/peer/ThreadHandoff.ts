@@ -471,6 +471,9 @@ function recordsReceiptOf(
 
 const RecordsJson = Schema.fromJsonString(ThreadHandoffRecords);
 const encodeRecords = Schema.encodeEffect(RecordsJson);
+const encodeGroupIdentity = Schema.encodeEffect(
+  Schema.fromJsonString(Schema.Tuple([Schema.String, Schema.String, Schema.String])),
+);
 const decodeRecords = Schema.decodeUnknownEffect(RecordsJson);
 
 const MessagesJson = Schema.fromJsonString(Schema.Array(ThreadHandoffMessage));
@@ -2776,7 +2779,9 @@ const make = Effect.gen(function* () {
       sourceId: string,
     ) {
       const bytes = new TextEncoder().encode(
-        JSON.stringify([commandId, incoming.sha256, sourceId]),
+        yield* encodeGroupIdentity([commandId, incoming.sha256, sourceId]).pipe(
+          Effect.mapError(unavailable),
+        ),
       );
       const hash = Hex.encode(yield* digest.digest(Digest.sha256, bytes));
       return GroupId.make(

@@ -1,5 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off - Recovery checks file identity across no-follow opens.
-import { createHash } from "node:crypto";
+import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
@@ -159,7 +159,7 @@ export const EXTERNAL_SNAPSHOT_BYTES = 32 * 1024;
 
 export const externalDocumentRevision = (byteLength: number, text: string) =>
   "sha256:" +
-  createHash("sha256")
+  NodeCrypto.createHash("sha256")
     .update(JSON.stringify([byteLength, text]))
     .digest("hex");
 

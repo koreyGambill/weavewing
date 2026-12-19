@@ -1,5 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off - Snapshot identities and revisions use SHA-256.
-import { createHash } from "node:crypto";
+import * as NodeCrypto from "node:crypto";
 import {
   ExternalGroupDocumentReference,
   GroupDocumentLinkId,
@@ -43,7 +43,7 @@ const encodeRegistration = Schema.encodeEffect(RegistrationJson);
 const decodeRegistration = Schema.decodeUnknownEffect(RegistrationJson);
 
 const hash = (parts: readonly string[]) =>
-  createHash("sha256").update(JSON.stringify(parts)).digest("hex");
+  NodeCrypto.createHash("sha256").update(JSON.stringify(parts)).digest("hex");
 
 const digest = Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/));
 const revision = Schema.String.check(Schema.isPattern(/^sha256:[a-f0-9]{64}$/));
@@ -62,6 +62,8 @@ const CopyScope = Schema.Struct({
   attachmentRevision: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
 });
 const CopyJson = Schema.fromJsonString(Schema.Struct({ scope: CopyScope, snapshot: Snapshot }));
+const decodeCopy = Schema.decodeUnknownEffect(CopyJson);
+const encodeCopy = Schema.encodeEffect(CopyJson);
 const isSnapshot = Schema.is(Snapshot);
 const isCopyScope = Schema.is(CopyScope);
 
@@ -108,7 +110,7 @@ export const makeSnapshotStore = Effect.gen(function* () {
         const file = yield* fs.open(target, { flag: "r" });
         const bytes = yield* file.readAlloc(limit + 1);
         if (Option.isNone(bytes) || bytes.value.length > limit) return undefined;
-        return yield* Schema.decodeUnknownEffect(CopyJson)(new TextDecoder().decode(bytes.value));
+        return yield* decodeCopy(new TextDecoder().decode(bytes.value));
       }),
     ).pipe(Effect.orElseSucceed(() => undefined));
     if (
@@ -131,7 +133,7 @@ export const makeSnapshotStore = Effect.gen(function* () {
       existing.revision === snapshot.revision;
     const existing = yield* read(scope);
     if (existing !== undefined) return matches(existing);
-    const contents = yield* Schema.encodeEffect(CopyJson)({ scope, snapshot });
+    const contents = yield* encodeCopy({ scope, snapshot });
     yield* fs.makeDirectory(directory, { recursive: true, mode: 0o700 });
     return yield* Effect.scoped(
       Effect.gen(function* () {
@@ -216,7 +218,7 @@ const makeExternalDocumentRegistry = Effect.gen(function* () {
       access: TransferAccess;
       source: Reference;
       groupId: GroupId;
-      linkId: GroupDocumentLinkId;
+      linkId: typeof GroupDocumentLinkId.Type;
       expectedRevision?: string;
     }) {
       if (input.access !== "authorized-workspace") return undefined;
