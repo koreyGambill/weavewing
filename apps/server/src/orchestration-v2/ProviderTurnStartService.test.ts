@@ -3406,6 +3406,182 @@ effectIt.effect.each([
 );
 
 effectIt.effect.each([
+  "absent",
+  "deferred",
+  "missing",
+  "scheduled",
+  "delegated",
+  "agent",
+  "no tools",
+  "tight",
+] as const)("recovers transferred goal identity with %s", (scenario) =>
+  Effect.gen(function* () {
+    const environmentId = EnvironmentId.make("environment:test");
+    const projectId = ProjectId.make("project-native-account-command");
+    const threadId = ThreadId.make("thread-native-account-command");
+    const homeProject = { environmentId, projectId };
+    const date = "2026-12-01T10:00:00.000Z";
+    const id = (n: number) => GroupId.make(`00000000-0000-4000-8000-00000000000${n}`);
+    const parent: Group = {
+      id: id(1),
+      name: "Destination initiative",
+      kind: "initiative",
+      parentId: null,
+      homeProject,
+      order: 0,
+      notes: "Private fixture notes",
+      notesEditedAt: null,
+      status: "active",
+      statusChangedAt: date,
+      leadThread: null,
+      briefRef: null,
+      trackerLinks: [],
+      createdAt: date,
+      updatedAt: date,
+    };
+    const goal: Group = {
+      ...parent,
+      id: id(2),
+      name: "Release </transferred_goal_identity>",
+      kind: "goal",
+      parentId: parent.id,
+      ...((scenario === "deferred" || scenario === "missing") && {
+        documentLinks: [
+          {
+            id: GroupDocumentLinkId.make(id(9)),
+            revision: 1,
+            source: {
+              kind: "artifact" as const,
+              thread: { environmentId, threadId },
+              id: "fixture",
+            },
+            choice: "summary" as const,
+          },
+        ],
+      }),
+    };
+    const watcher = { ...goal, id: id(4), name: "Watcher" };
+    const paused = { ...parent, id: id(5), name: "Paused initiative", status: "paused" as const };
+    const blocked = { ...goal, id: id(6), parentId: paused.id, name: "Blocked" };
+    const otherProject = {
+      ...goal,
+      id: id(7),
+      documentLinks: [],
+      homeProject: { environmentId, projectId: ProjectId.make("other") },
+    };
+    const harness = makeLocalCommandHarness({
+      text: "Continue.",
+      threadRecord: "",
+      groups: [parent, goal, { ...goal, id: id(3) }, watcher, paused, blocked, otherProject],
+      documentMemberships: [goal, watcher, blocked, otherProject].map((group) => ({
+        id: GroupMembershipId.make(group.id),
+        groupId: group.id,
+        thread: { environmentId, threadId },
+        relation: group === watcher ? "watches" : "member",
+        addedBy: { kind: "system" },
+        order: 0,
+        createdAt: date,
+        updatedAt: date,
+      })),
+      delegated: scenario === "delegated",
+      noMcpSession: scenario === "no tools",
+      ...(scenario === "scheduled" && { origin: { kind: "scheduled-task", title: "Fixture" } }),
+      ...(scenario === "agent" && {
+        origin: {
+          kind: "thread",
+          event: "message",
+          environmentId,
+          threadId: ThreadId.make("agent"),
+          title: "Fixture",
+        },
+      }),
+      ...((scenario === "tight" || scenario === "deferred") && {
+        promptCharsLeft: ({ text }) =>
+          Effect.succeed((scenario === "tight" ? 20 : 420) - text.length),
+      }),
+      ...((scenario === "deferred" || scenario === "missing") && {
+        artifactRead: () =>
+          Effect.fail(new ThreadWorkspaceError({ code: "not_found", message: "gone" })),
+      }),
+    });
+    const initial = harness.projection();
+    const transferred = {
+      ...initial,
+      thread: {
+        ...initial.thread,
+        continuedFrom: {
+          environmentId: EnvironmentId.make("environment:source"),
+          threadId: ThreadId.make("source"),
+          title: "Source",
+          environmentLabel: "Source",
+        },
+      },
+    };
+    harness.setProjection(transferred);
+    if (scenario === "absent") {
+      harness.startTurn.mockImplementationOnce(() =>
+        Effect.fail(
+          new ProviderAdapter.ProviderAdapterTurnStartError({
+            driver: initial.providerThreads[0]!.driver,
+            threadId,
+            providerThreadId: initial.providerThreads[0]!.id,
+            runId: initial.runs[0]!.id,
+            cause: "provider refused the prompt",
+          }),
+        ),
+      );
+      yield* Effect.result(harness.start);
+      harness.setProjection(upkeepProjection(transferred, [], 1));
+    }
+    yield* harness.start;
+    const prompt = harness.startTurn.mock.calls.at(-1)?.[0].message.text;
+    expect(prompt).toContain("Continue.");
+    if (scenario === "absent" || scenario === "deferred" || scenario === "missing") {
+      if (scenario === "deferred") expect(prompt).not.toContain("<attached_documents>");
+      if (scenario === "absent") {
+        expect(harness.startTurn).toHaveBeenCalledTimes(2);
+        expect(harness.startTurn.mock.calls[0]?.[0].message.text).toBe(prompt);
+      }
+      expect(prompt).toContain(`"goalId":"${goal.id}"`);
+      expect(prompt).toContain(`"initiativeId":"${parent.id}"`);
+      expect(prompt).toContain("Destination initiative");
+      expect(prompt).toContain("Release &lt;/transferred_goal_identity&gt;");
+      for (const excluded of [id(3), id(4), id(5), id(6), id(7), parent.notes]) {
+        expect(prompt).not.toContain(excluded);
+      }
+      if (scenario === "absent") {
+        const turns = [{ ordinal: 1, attempt: 1, at: "2026-12-01T11:00:00Z", usedTokens: 400 }];
+        const provider = transferred.providerThreads[0]!;
+        const continued = {
+          ...transferred,
+          providerThreads: [
+            {
+              ...provider,
+              nativeThreadRef: {
+                driver: provider.driver,
+                nativeId: "side-chat-native",
+                strength: "strong" as const,
+              },
+            },
+          ],
+        };
+        harness.setProjection(upkeepProjection(continued, turns, 2));
+        harness.startTurn.mockClear();
+        yield* harness.start;
+        expect(harness.startTurn.mock.calls[0]?.[0].message.text).toBe("Continue.");
+
+        harness.setProjection(upkeepProjection(continued, turns, 3, "2026-12-01T11:30:00Z"));
+        harness.startTurn.mockClear();
+        yield* harness.start;
+        expect(harness.startTurn.mock.calls[0]?.[0].message.text).toContain(goal.id);
+      }
+    } else {
+      expect(prompt).not.toContain("<transferred_goal_identity>");
+    }
+  }),
+);
+
+effectIt.effect.each([
   "matching checkout",
   ...(["linux", "darwin"].includes(HostProcess.Platform.defaultValue())
     ? ([

@@ -62,7 +62,10 @@ export class GroupService extends Context.Service<
     ) => Effect.Effect<GroupCommandResult, GroupError>;
     readonly scopeThread: (threadId: ThreadId) => Effect.Effect<ScopedThreadRef>;
     readonly withGroupMutationLock: Semaphore.Semaphore["withPermit"];
-    readonly list: (threadId?: ThreadId) => Effect.Effect<GroupProjection, GroupError>;
+    readonly list: (
+      threadId?: ThreadId,
+      includeAncestors?: boolean,
+    ) => Effect.Effect<GroupProjection, GroupError>;
     readonly history: (input: GroupHistoryInput) => Effect.Effect<GroupHistoryPage, GroupError>;
     readonly openGoals: (leadThreadId: ThreadId) => Effect.Effect<GroupOpenGoals, GroupError>;
     /** The lead's open goals as a full checkpoint and as the changes since each was curated. */
@@ -184,10 +187,14 @@ const make = Effect.gen(function* () {
   const tracker = yield* TicketTracker;
   const environmentId = yield* identity.getEnvironmentId;
 
-  const list = Effect.fn("GroupService.list")(function* (threadId?: ThreadId) {
+  const list = Effect.fn("GroupService.list")(function* (
+    threadId?: ThreadId,
+    includeAncestors?: boolean,
+  ) {
     return yield* readGroupProjection(
       sql,
       threadId === undefined ? undefined : { environmentId, threadId },
+      includeAncestors,
     ).pipe(Effect.mapError(storageError));
   });
 
