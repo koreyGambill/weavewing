@@ -32,6 +32,7 @@ import {
 
 import {
   externalMarkdownPath,
+  readCheckedExternalMarkdown,
   readExternalMarkdown,
   type ExternalDocumentSource,
 } from "./externalDocumentSource.ts";
@@ -129,7 +130,7 @@ const make = Effect.gen(function* () {
 
     if (source.kind === "external") {
       if (
-        platform !== "linux" ||
+        (platform !== "linux" && platform !== "darwin") ||
         !recovery ||
         source.environmentId !== thread.environmentId ||
         project?.id !== source.projectId ||
@@ -141,6 +142,7 @@ const make = Effect.gen(function* () {
       const access = effectiveReadAccess(sandboxPolicy);
       if (
         access.kind === "unknown" ||
+        (platform === "darwin" && access.kind !== "full") ||
         (access.kind === "restricted" &&
           !access.roots.some((root) => {
             if (!path.isAbsolute(root) || isNetworkPath(root) || path.normalize(root) !== root)
@@ -157,9 +159,20 @@ const make = Effect.gen(function* () {
       if (yield* isServerStatePath(source.locator.path, { lexicalTarget: true })) return undefined;
       const limit =
         requested === "full" && !pinned ? ORDINARY_RECOVERY_BYTES : PINNED_RECOVERY_BYTES;
-      const file = yield* Effect.promise(() =>
-        readExternalMarkdown(source.locator, limit).catch(() => undefined),
-      );
+      const locator = source.locator;
+      const inspect = () =>
+        files.inspectHostMarkdown({ cwd: project.root, relativePath: locator.path });
+      const matches = (observed: typeof locator | undefined) =>
+        observed?.path === locator.path &&
+        observed.directoryDevice === locator.directoryDevice &&
+        observed.directoryInode === locator.directoryInode;
+      if (platform === "darwin" && !matches(yield* inspect())) return undefined;
+      const read =
+        platform === "darwin"
+          ? () => readCheckedExternalMarkdown(locator.path, limit)
+          : () => readExternalMarkdown(locator, limit);
+      const file = yield* Effect.promise(() => read().catch(() => undefined));
+      if (platform === "darwin" && !matches(yield* inspect())) return undefined;
       if (file === undefined || file === "oversized") return file;
       return {
         revision: `sha256:${digest([file.byteLength, file.contents])}`,

@@ -1,3 +1,5 @@
+import * as Cron from "effect/Cron";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 
 import {
@@ -68,6 +70,24 @@ const ScheduledTaskIntervalSchedule = Schema.Struct({
   idleCheckin: Schema.optional(Schema.Literal(true)),
   ...CheckinFields,
   ...WakeWhenFields,
+});
+
+export function isScheduledTaskCronExpression(expression: string): boolean {
+  const fields = expression.trim().split(/\s+/);
+  return (
+    expression.length <= 256 &&
+    fields.length === 5 &&
+    Result.isSuccess(Cron.parse(fields.join(" ")))
+  );
+}
+
+const ScheduledTaskCronSchedule = Schema.Struct({
+  type: Schema.Literal("cron"),
+  expression: TrimmedNonEmptyString.check(
+    Schema.makeFilter(isScheduledTaskCronExpression, { expected: "a five-field cron expression" }),
+  ).annotate({
+    description: "Five-field cron in the environment time zone, for example */5 * * * *.",
+  }),
 });
 
 const ScheduledTaskFixedTimeSchedule = Schema.Struct({
@@ -335,6 +355,7 @@ export function scheduledTaskEventMatchesProject(
 export const ScheduledTaskSchedule = Schema.Union([
   ScheduledTaskIntervalSchedule,
   ScheduledTaskFixedTimeSchedule,
+  ScheduledTaskCronSchedule,
   ScheduledTaskOnceSchedule,
   ScheduledTaskWebhookSchedule,
   ScheduledTaskEventSchedule,
@@ -360,6 +381,7 @@ const ScheduledTaskUpsertIntervalSchedule = Schema.Struct({
 export const ScheduledTaskUpsertSchedule = Schema.Union([
   ScheduledTaskUpsertIntervalSchedule,
   ScheduledTaskFixedTimeSchedule,
+  ScheduledTaskCronSchedule,
   ScheduledTaskOnceSchedule,
   ScheduledTaskUpsertWebhookSchedule,
   ScheduledTaskEventSchedule,
@@ -373,6 +395,7 @@ export type ScheduledTaskUpsertSchedule = typeof ScheduledTaskUpsertSchedule.Typ
 export const ScheduledTaskAgentUpsertSchedule = Schema.Union([
   Schema.Struct(ScheduledTaskUpsertIntervalFields),
   ScheduledTaskFixedTimeSchedule,
+  ScheduledTaskCronSchedule,
   ScheduledTaskOnceSchedule,
   ScheduledTaskUpsertWebhookSchedule,
   ScheduledTaskAgentEventSchedule,

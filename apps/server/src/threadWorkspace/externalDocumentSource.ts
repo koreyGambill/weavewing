@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Descriptor-relative opens prevent symlink races during recovery.
+// @effect-diagnostics nodeBuiltinImport:off - Recovery checks file identity across no-follow opens.
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
@@ -45,6 +45,52 @@ const localFileSystems = new Set(
 
 const descriptor = (handle: NodeFSP.FileHandle) => `/proc/self/fd/${handle.fd}`;
 
+// A concurrent local writer can replace and restore ancestors between path checks.
+export async function readCheckedExternalMarkdown(target: string, limit: number) {
+  const before = await NodeFSP.lstat(target, { bigint: true });
+  if (!before.isFile() || before.nlink !== 1n || (await NodeFSP.realpath(target)) !== target)
+    return undefined;
+  const file = await NodeFSP.open(
+    target,
+    NodeFS.constants.O_RDONLY | NodeFS.constants.O_NONBLOCK | NodeFS.constants.O_NOFOLLOW,
+  );
+  try {
+    const opened = await file.stat({ bigint: true });
+    if (
+      !opened.isFile() ||
+      opened.nlink !== 1n ||
+      opened.dev !== before.dev ||
+      opened.ino !== before.ino
+    )
+      return undefined;
+    const result = opened.size > limit ? ("oversized" as const) : await readBounded(file, limit);
+    const after = await NodeFSP.lstat(target, { bigint: true });
+    if (
+      !after.isFile() ||
+      after.nlink !== 1n ||
+      after.dev !== opened.dev ||
+      after.ino !== opened.ino ||
+      (await NodeFSP.realpath(target)) !== target
+    )
+      return undefined;
+    return result;
+  } finally {
+    await file.close();
+  }
+}
+
+async function readBounded(file: NodeFSP.FileHandle, limit: number) {
+  const data = Buffer.alloc(limit + 1);
+  let length = 0;
+  while (length < data.length) {
+    const { bytesRead } = await file.read(data, length, data.length - length, length);
+    if (bytesRead === 0) break;
+    length += bytesRead;
+  }
+  if (length > limit) return "oversized" as const;
+  return { byteLength: length, contents: new TextDecoder().decode(data.subarray(0, length)) };
+}
+
 export async function readExternalMarkdown(
   locator: ExternalDocumentSource["locator"],
   limit: number,
@@ -85,15 +131,7 @@ export async function readExternalMarkdown(
       const stat = await file.stat();
       if (!stat.isFile() || stat.nlink !== 1) return undefined;
       if (stat.size > limit) return "oversized" as const;
-      const data = Buffer.alloc(limit + 1);
-      let length = 0;
-      while (length < data.length) {
-        const { bytesRead } = await file.read(data, length, data.length - length, length);
-        if (bytesRead === 0) break;
-        length += bytesRead;
-      }
-      if (length > limit) return "oversized" as const;
-      return { byteLength: length, contents: new TextDecoder().decode(data.subarray(0, length)) };
+      return await readBounded(file, limit);
     } finally {
       await file.close();
     }

@@ -85,7 +85,9 @@ ones across your connected environments. Use the settings filter to narrow the
 list by environment or project. For a thread event, use **Trigger projects** to
 choose which projects can start a run, or select **All projects**. Each task runs on the environment you choose,
 using its project, model, and workspace settings. Fixed-time schedules use that
-environment's time zone, which may differ from your phone's. Choose **Once**
+environment's time zone, which may differ from your phone's. **Cron** uses that same time zone.
+Enter five fields for minute, hour, day of month, month, and day of week.
+For example, `*/5 * * * *` runs at every fifth minute on the clock. Choose **Once**
 to run a task a single time at a date and time in your own time zone. If the
 environment is offline then, the task runs when it is back.
 

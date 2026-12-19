@@ -1966,6 +1966,9 @@ function ScheduledTaskEditorForm({
   const offersOnce =
     environment?.serverConfig?.environment.capabilities.oneTimeSchedules === true ||
     task?.schedule.type === "once";
+  const offersCron =
+    environment?.serverConfig?.environment.capabilities.cronSchedules === true ||
+    task?.schedule.type === "cron";
   const offersThreadModes =
     environment?.serverConfig?.environment.capabilities.scheduledTaskThreadModes === true;
   const eventTriggersSupported =
@@ -2613,6 +2616,7 @@ function ScheduledTaskEditorForm({
                     mode === "idle_checkin" ||
                     mode === "fixed" ||
                     mode === "once" ||
+                    mode === "cron" ||
                     mode === "interval" ||
                     mode === "webhook" ||
                     mode === "event"
@@ -2651,6 +2655,9 @@ function ScheduledTaskEditorForm({
                   <Toggle value="once">Once</Toggle>
                 ) : null}
                 <Toggle value="interval">Interval</Toggle>
+                {offersCron || draft.scheduleMode === "cron" ? (
+                  <Toggle value="cron">Cron</Toggle>
+                ) : null}
                 {idleCheckinDenial === null ? (
                   <Toggle value="idle_checkin">Idle check-in</Toggle>
                 ) : (
@@ -2856,6 +2863,23 @@ function ScheduledTaskEditorForm({
                     setDraft((current) => ({ ...current, runAt: event.target.value }))
                   }
                 />
+              </div>
+            ) : draft.scheduleMode === "cron" ? (
+              <div className="space-y-2">
+                <Label htmlFor="scheduled-task-cron">Cron expression</Label>
+                <Input
+                  id="scheduled-task-cron"
+                  value={draft.cronExpression ?? ""}
+                  placeholder="*/5 * * * *"
+                  aria-describedby="scheduled-task-cron-help"
+                  onChange={(event) =>
+                    setDraft((current) => ({ ...current, cronExpression: event.target.value }))
+                  }
+                />
+                <p id="scheduled-task-cron-help" className="text-xs text-muted-foreground">
+                  Minute, hour, day of month, month, day of week. Uses the environment time zone
+                  {runAtZone === undefined ? "." : ` (${runAtZone}).`}
+                </p>
               </div>
             ) : draft.scheduleMode === "fixed" ? (
               <div className="flex flex-wrap items-center gap-3">

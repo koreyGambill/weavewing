@@ -115,7 +115,7 @@ export function automationAgenda(input: {
       continue;
     const next = Date.parse(task.nextRunAt);
     const schedule = task.schedule;
-    if (schedule.type === "once") {
+    if (schedule.type === "once" || schedule.type === "cron") {
       if (next >= from && next < to) timed.push({ kind: "at", task, at: next });
     } else if (schedule.type === "fixed_time") {
       for (const at of fixedTimeRuns(schedule, Math.max(from, next), to, input.timeZone))
