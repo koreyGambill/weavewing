@@ -639,9 +639,19 @@ describe("orchestrator MCP toolkit", () => {
             expect(retry.structuredContent).toEqual(attached.structuredContent);
             const inspected = yield* invoke("weave_group_list", { groupId });
             expect(inspected.structuredContent).toMatchObject({
-              documentLinks: [{ id: linkId, source: { kind: "external-reference" }, revision: 4 }],
+              documentLinks: [
+                {
+                  id: linkId,
+                  source: { kind: "external-reference", label: "design.md" },
+                  revision: 4,
+                },
+              ],
             });
             expect(JSON.stringify(inspected.structuredContent)).not.toContain(target);
+            const history = yield* invoke("weave_group_list", {
+              history: { initiativeId: groupId },
+            });
+            expect(JSON.stringify(history.structuredContent)).not.toContain("design.md");
             const projection = yield* groups.list();
             expect(JSON.stringify(projection.groups)).not.toContain(target);
             const reference = projection.groups.find(({ id }) => id === groupId)?.documentLinks?.[0]

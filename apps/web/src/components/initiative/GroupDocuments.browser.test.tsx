@@ -14,12 +14,14 @@ import { GroupDocuments } from "./GroupDocuments";
 vi.mock("../../state/environments", () => ({
   usePrimaryEnvironmentId: () => localId,
 }));
+const { change } = vi.hoisted(() => ({ change: vi.fn() }));
 vi.mock("./state", () => ({
-  useGoalMutation: () => ({ allowed: true, pending: false }),
+  useGoalMutation: () => ({ allowed: true, pending: false, change }),
 }));
 
 const localId = EnvironmentId.make(PRIMARY_LOCAL_ENVIRONMENT_ID);
-const group = Schema.decodeSync(Group)({
+const decodeGroup = Schema.decodeUnknownSync(Group);
+const group = decodeGroup({
   id: "44c73848-f3c6-45fa-b906-43ccbc6cba32",
   name: "Design",
   parentId: null,
@@ -154,4 +156,51 @@ it("offers Save for the local group and clears the pending state after cancel, e
   } finally {
     vi.unstubAllGlobals();
   }
+});
+
+it("manages a legacy external document without showing its opaque identifier", async () => {
+  change.mockReset();
+  const id = "0a80d634-86f7-4e2e-8c1b-95458ed886a0";
+  const externalId = "50d9fc67-844d-40b5-8517-4a17e471a806";
+  const link = {
+    id,
+    source: { ...group.homeProject, kind: "external-reference", id: externalId },
+    choice: "reference",
+    revision: 3,
+  };
+  const externalGroup = decodeGroup({ ...group, documentLinks: [link] });
+  await using screen = await render(
+    <GroupDocuments environmentId={localId} group={externalGroup} />,
+  );
+  const manage = screen.getByRole("button", { name: "Manage External Markdown file" });
+  await expect.element(screen.getByText(externalId)).not.toBeInTheDocument();
+  await userEvent.click(manage);
+  await userEvent.click(
+    page.getByRole("menuitem", { name: "Pin full text for External Markdown file" }),
+  );
+  expect(change).toHaveBeenLastCalledWith({
+    type: "group.set-document-loading",
+    groupId: group.id,
+    linkId: id,
+    expectedRevision: 3,
+    choice: "reference",
+    userPinned: true,
+  });
+  await userEvent.click(manage);
+  await userEvent.click(page.getByRole("menuitem", { name: "Detach External Markdown file" }));
+  expect(change).toHaveBeenLastCalledWith({
+    type: "group.detach-document",
+    groupId: group.id,
+    linkId: id,
+    expectedRevision: 3,
+  });
+  const namedGroup = decodeGroup({
+    ...group,
+    documentLinks: [{ ...link, source: { ...link.source, label: "design.md" } }],
+  });
+  await screen.rerender(<GroupDocuments environmentId={localId} group={namedGroup} />);
+  await expect.element(screen.getByRole("button", { name: "Manage design.md" })).toBeVisible();
+  await expect
+    .element(screen.getByText("External file · Agent choice · Reference only"))
+    .toBeVisible();
 });

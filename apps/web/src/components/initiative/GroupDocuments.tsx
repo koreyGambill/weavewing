@@ -169,7 +169,13 @@ export function GroupDocuments({
           {links.map((link) => {
             const target = { groupId: group.id, linkId: link.id, expectedRevision: link.revision };
             const choice = link.userChoice ?? link.choice;
-            const name = link.source.kind === "project" ? link.source.path : link.source.id;
+            const { source } = link;
+            const [name, sourceType] =
+              source.kind === "project"
+                ? [source.path, "Project file"]
+                : source.kind === "external-reference"
+                  ? [source.label ?? "External Markdown file", "External file"]
+                  : [source.id, "Artifact"];
             return (
               <li
                 key={link.id}
@@ -178,7 +184,7 @@ export function GroupDocuments({
                 <div className="min-w-0">
                   <span className="block break-words">{name}</span>
                   <span className="text-muted-foreground">
-                    {link.source.kind === "project" ? "Project file" : "Artifact"}
+                    {sourceType}
                     {" · "}
                     {link.userPinned
                       ? `Full text pinned · ${choiceLabels[choice]} when unpinned`

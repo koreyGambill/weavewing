@@ -12,6 +12,7 @@ import { assertNotLinked } from "./linkOrigin.ts";
 import {
   isIndefiniteThreadSnooze,
   CommandId,
+  ExternalGroupDocumentLabel,
   GroupError,
   type RunId,
   isProviderAvailable,
@@ -367,6 +368,7 @@ export class OrchestratorMcpService extends Context.Service<
 >()("weave/mcp/OrchestratorMcpService") {}
 
 const isGroupError = Schema.is(GroupError);
+const isExternalGroupDocumentLabel = Schema.is(ExternalGroupDocumentLabel);
 const isThreadManagementError = Schema.is(ThreadManagementService.ThreadManagementError);
 
 function failure(code: OrchestratorMcpFailure["code"], message: string): OrchestratorMcpFailure {
@@ -4582,10 +4584,12 @@ const make = Effect.gen(function* () {
                     "This document link ID is already in use.",
                   );
                 registeredExternalId = saved?.id ?? (yield* random.uuidV4());
+                const label = hostPath.basename(locator.path);
                 const reference = {
                   ...group.homeProject,
                   kind: "external-reference" as const,
                   id: registeredExternalId,
+                  ...(isExternalGroupDocumentLabel(label) ? { label } : {}),
                 };
                 if (saved === undefined) {
                   yield* externalDocuments

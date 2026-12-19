@@ -3454,6 +3454,7 @@ effectIt.effect.each([
       environmentId,
       projectId: ProjectId.make("project-native-account-command"),
       id: "5bd6f010-3bd8-49d5-ae48-f5ec7367a87d",
+      label: "display-only.md",
     };
     if (externalDocumentState !== undefined) {
       const parent = path.dirname(externalPath);
@@ -3567,6 +3568,7 @@ effectIt.effect.each([
     if (scenario === "external only") {
       expect(prompt).toContain(contents);
       expect(prompt).not.toContain(externalPath);
+      expect(prompt).not.toContain(externalReference.label);
       expect(projectFileRead).not.toHaveBeenCalled();
     } else if (scenario === "matching checkout" || scenario === "unsent manual continuation") {
       expect(projectFileRead).toHaveBeenCalledOnce();

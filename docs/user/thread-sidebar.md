@@ -359,6 +359,11 @@ starts as a reference. Choose **Manage → Pin full text** to give the document
 priority when context is restored. It still has to fit. Pausing the work
 suspends automatic loading through that link. Detaching it keeps the file.
 
+Agents can also attach an external Markdown file where the source server supports
+it and the agent already has read access. External links show the filename
+when available. Use **Manage** to change loading, pin or unpin full text, or
+detach the link. **Add document** takes project-relative paths.
+
 On a Mac running its own Weavewing server, **New design document** opens
 the Save dialog. Choose a new filename ending in `.md`. Set the starting folder
 in **Settings → Threads → Design documents**. Saving creates the file only.

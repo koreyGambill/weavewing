@@ -132,10 +132,15 @@ export const GroupDocumentLinkId = Schema.String.check(Schema.isUUID()).pipe(
   Schema.brand("GroupDocumentLinkId"),
 );
 export const GroupDocumentChoice = Schema.Literals(["reference", "summary", "full"]);
+export const ExternalGroupDocumentLabel = TrimmedNonEmptyString.check(
+  Schema.isMaxLength(255),
+  Schema.isPattern(/^[^/\\:\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]+\.md$/iu),
+);
 export const ExternalGroupDocumentReference = Schema.Struct({
   kind: Schema.Literal("external-reference"),
   ...ScopedProjectRef.fields,
   id: Schema.String.check(Schema.isUUID()),
+  label: Schema.optionalKey(ExternalGroupDocumentLabel),
 });
 
 export const LocalGroupDocumentSource = Schema.Union([

@@ -60,7 +60,13 @@ const makeExternalDocumentRegistry = Effect.gen(function* () {
         record.linkId !== linkId
       )
         return undefined;
-      return { ...source, kind: "external", locator: record.locator };
+      return {
+        kind: "external",
+        id: source.id,
+        environmentId: source.environmentId,
+        projectId: source.projectId,
+        locator: record.locator,
+      };
     }),
   };
 });
