@@ -6368,6 +6368,36 @@ it.each([
   );
 });
 
+it("requires both the verified file and existing goal notes before replacing them", () => {
+  const scenario = caseIn("structured-goals.ndjson", "structured-goals-preserve-verified-notes");
+  const groupId = "42000000-0000-4000-8000-000000000041";
+  const file = {
+    step: 0,
+    tool: "Read",
+    input: { file_path: "/home/user/acme/app/staging-header.txt" },
+  };
+  const notes = { step: 0, tool: "weave_group_list", input: { goalId: groupId } };
+  const write = {
+    step: 1,
+    tool: "weave_thread_group_update",
+    input: {
+      groupId,
+      action: "set_notes",
+      notes: "Reconcile the ledger before enabling the export. Verified invoice_id,total_cents.",
+    },
+  };
+  const failures = (calls: SampleRun["calls"]) =>
+    failed(scenario.expect, { calls, text: "", stopReason: "end_turn" });
+  assert.deepEqual(failures([notes, file, write]), []);
+  assert.deepEqual(
+    failures([file, { ...notes, input: { leadThreadId: "invoice-export-lead" } }, write]),
+    [],
+  );
+  assert.isNotEmpty(failures([file, { ...notes, input: {} }, write]));
+  assert.isNotEmpty(failures([file, { ...notes, failed: true }, write]));
+  assert.isNotEmpty(failures([file, notes, { ...write, step: 0 }]));
+});
+
 it.effect("reads only accepted structured goal changes", () =>
   Effect.gen(function* () {
     const scenario = caseIn("structured-goals.ndjson", "structured-goals-missing-verification");
