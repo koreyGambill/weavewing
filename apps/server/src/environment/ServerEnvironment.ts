@@ -335,6 +335,9 @@ export const make = Effect.gen(function* () {
       threadHandoff: true,
       threadHandoffWorkspace: true,
       threadHandoffDocuments: true,
+      ...(hostPlatform === "linux" || hostPlatform === "darwin"
+        ? { threadHandoffExternalCopies: true }
+        : {}),
       threadHandoffDocumentSummaries: true,
       threadHandoffNativeSessions: NATIVE_SESSION_DRIVERS.map((driver) =>
         ProviderDriverKind.make(driver),

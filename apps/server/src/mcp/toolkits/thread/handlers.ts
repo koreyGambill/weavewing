@@ -133,7 +133,11 @@ const linkedHandoffSender = Effect.fn("ThreadToolkit.linkedHandoffSender")(funct
       message: "Only a linked environment can send a thread handoff.",
     });
   }
-  return { thread: client.senderThread, origin: linkOrigin };
+  return {
+    thread: client.senderThread,
+    origin: linkOrigin,
+    peerEnvironmentId: client.peerEnvironmentId,
+  };
 });
 /**
  * A linked machine may hand off only to itself, pulling the thread there: to the environment it
@@ -581,6 +585,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
               interactionMode,
               input.workspace,
               runtimeMode,
+              sender.peerEnvironmentId,
             );
       }),
     "stamped",

@@ -126,6 +126,33 @@ const failureReason = (exit: Exit.Exit<unknown, unknown>) => {
   return reason?._tag === "Fail" ? (reason.error as { reason?: string }).reason : reason?._tag;
 };
 
+it.effect("takes bound records only for the uploading link and destination thread", () =>
+  Effect.gen(function* () {
+    const blobs = yield* HandoffBlobs.HandoffBlobs;
+    const fs = yield* FileSystem.FileSystem;
+    const binding = { owner: "laptop-link", targetThread: "destination-thread" };
+    const issued = yield* blobs.issueUpload({
+      ...binding,
+      sizeBytes: bytes.length,
+      sha256: sha256(bytes),
+    });
+    yield* upload(tokenOf(issued.relativeUrl), bytes);
+    const blob = refOf(issued);
+    for (const wrong of [
+      undefined,
+      { ...binding, owner: "other-link" },
+      { ...binding, targetThread: "other-thread" },
+    ]) {
+      assert.strictEqual(
+        failureReason(yield* Effect.exit(blobs.take(blob, 1024, wrong))),
+        "missing",
+      );
+    }
+    const file = yield* blobs.take(blob, 1024, binding);
+    assert.deepEqual(yield* fs.readFile(file), plain);
+  }).pipe(Effect.scoped, Effect.provide(layer)),
+);
+
 it.effect("caps the bytes one link may have waiting until a handoff takes them", () =>
   Effect.gen(function* () {
     const blobs = yield* HandoffBlobs.HandoffBlobs;

@@ -647,6 +647,7 @@ const serveBox = (
     const box = yield* Layer.build(
       ThreadHandoff.layer.pipe(
         Layer.provideMerge(AttachedDocuments.layer),
+        Layer.provide(ExternalRegistry.layer),
         Layer.provide(
           Layer.mock(RuntimePolicyV2)({
             resolve: ({ thread }) =>
@@ -1072,6 +1073,7 @@ const laptopHandoff = (
     const context = yield* Layer.build(
       ThreadHandoff.layer.pipe(
         Layer.provideMerge(AttachedDocuments.layer),
+        Layer.provide(ExternalRegistry.layer),
         Layer.provide(
           Layer.mock(RuntimePolicyV2)({
             resolve: ({ thread }) =>
@@ -1366,18 +1368,28 @@ const codexRollout = (id: string, cwd: string) =>
  */
 /** Compresses `plain` and stages it on `box` as a sender's upload would. */
 const stageOn = Effect.fn("test.stageOn")(function* (
-  box: Context.Context<HandoffBlobs.HandoffBlobs>,
+  box: Context.Context<HandoffBlobs.HandoffBlobs | ThreadHandoff.ThreadHandoff>,
   plain: Uint8Array,
+  recordsForHistory?: string,
 ) {
   const blobs = Context.get(box, HandoffBlobs.HandoffBlobs);
   const fileSystem = yield* FileSystem.FileSystem;
   const packed = yield* blobs.pack(Stream.succeed(plain));
   const bytes = yield* fileSystem.readFile(packed.path);
-  const issued = yield* blobs.issueUpload({
-    sizeBytes: packed.sizeBytes,
-    sha256: packed.sha256,
-    owner: "laptop-session",
-  });
+  const request = { sizeBytes: packed.sizeBytes, sha256: packed.sha256 };
+  const issued =
+    recordsForHistory === undefined
+      ? yield* blobs.issueUpload({ ...request, owner: "laptop-session" })
+      : (yield* Context.get(box, ThreadHandoff.ThreadHandoff).check(
+          {
+            projectId,
+            title: "Ship the handoff",
+            history: { sha256: recordsForHistory, messageCount: 1 },
+            recordsUpload: request,
+          },
+          { environmentId: laptop.environmentId, threadId: sourceThreadId, title: "x" },
+          { sessionId: "laptop-session", label: "Laptop", access: "full-access" },
+        )).records!;
   yield* blobs.receive({
     token: issued.relativeUrl.slice(`${HandoffBlobs.HANDOFF_BLOB_ROUTE_PREFIX}/`.length),
     contentLength: String(bytes.byteLength),
@@ -3523,6 +3535,7 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
             ],
           }),
         ),
+        NodeCrypto.createHash("sha256").update(json).digest("hex"),
       );
 
       const refusal = yield* Context.get(box, ThreadHandoff.ThreadHandoff)
@@ -3579,6 +3592,7 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
             ],
           }),
         ),
+        NodeCrypto.createHash("sha256").update(json).digest("hex"),
       );
 
       const landed = yield* Context.get(box, ThreadHandoff.ThreadHandoff).receive(
@@ -3952,32 +3966,39 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
     "summary-conversation",
     "summary-changed-in-transit",
     "summary-retry-edited",
+    "external-retry",
+    "external-denied",
+    "external-edited",
+    "external-conversation",
   ] as const)("protects attached documents during %s handoff", (mode) =>
     Effect.gen(function* () {
       const machines = yield* makeMachines;
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const received: Uint8Array[][] = [];
-      const destination = [
-        "negotiated",
-        "artifact-only",
-        "project-only",
-        "project-edited",
-        "project-denied",
-        "summary-only",
-        "summary-installed",
-        "summary-project-pinned",
-        "summary-stale",
-        "summary-conversation",
-        "summary-changed-in-transit",
-        "summary-retry-edited",
-      ].includes(mode)
-        ? descriptorOf("box", "Box", {
-            threadHandoffWorkspace: true,
-            threadHandoffDocuments: true,
-            threadHandoffDocumentSummaries: true,
-          })
-        : workspaceCapable;
+      const externalMode = mode.startsWith("external-");
+      const destination =
+        [
+          "negotiated",
+          "artifact-only",
+          "project-only",
+          "project-edited",
+          "project-denied",
+          "summary-only",
+          "summary-installed",
+          "summary-project-pinned",
+          "summary-stale",
+          "summary-conversation",
+          "summary-changed-in-transit",
+          "summary-retry-edited",
+        ].includes(mode) || externalMode
+          ? descriptorOf("box", "Box", {
+              threadHandoffWorkspace: true,
+              threadHandoffDocuments: true,
+              threadHandoffDocumentSummaries: true,
+              ...(externalMode && { threadHandoffExternalCopies: true }),
+            })
+          : workspaceCapable;
       const carriesSummary = mode === "summary-installed" || mode === "summary-project-pinned";
       const hasSummary =
         carriesSummary ||
@@ -3991,7 +4012,9 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
       const dispatched: Array<OrchestrationV2ServerCommand> = [];
       const source = yield* laptopHandoff(machines, peer, "full-access", dispatched, {
         running: mode === "running",
-        ...((mode === "negotiated" || mode === "summary-retry-edited") && { loseReceipts: 1 }),
+        ...((mode === "negotiated" ||
+          mode === "summary-retry-edited" ||
+          mode === "external-retry") && { loseReceipts: 1 }),
       });
       yield* seedRecords(source);
       const projectPath = "attached-project.md";
@@ -4063,21 +4086,23 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
             i === 3
               ? []
               : i === 0
-                ? mode === "artifact-only"
-                  ? [links[1]]
-                  : mode === "project-only" ||
-                      mode === "project-edited" ||
-                      mode === "project-denied"
-                    ? [links[0]]
-                    : mode === "summary-only" || hasSummary
-                      ? [
-                          {
-                            ...links[pinnedSummary ? 0 : 1],
-                            choice: "summary",
-                            userPinned: pinnedSummary,
-                          },
-                        ]
-                      : links
+                ? externalMode
+                  ? [{ ...links[2], choice: "full", userChoice: "full", userPinned: true }]
+                  : mode === "artifact-only"
+                    ? [links[1]]
+                    : mode === "project-only" ||
+                        mode === "project-edited" ||
+                        mode === "project-denied"
+                      ? [links[0]]
+                      : mode === "summary-only" || hasSummary
+                        ? [
+                            {
+                              ...links[pinnedSummary ? 0 : 1],
+                              choice: "summary",
+                              userPinned: pinnedSummary,
+                            },
+                          ]
+                        : links
                 : [
                     {
                       ...links[0],
@@ -4209,7 +4234,12 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
             Effect.orDie,
           );
       }
-      if (mode === "negotiated") {
+      if (mode === "external-edited") {
+        source.whileReceiving.effect = fs
+          .writeFileString(externalPath, "# New external revision")
+          .pipe(Effect.orDie);
+      }
+      if (mode === "negotiated" || mode === "external-retry") {
         const lost = yield* source.move().pipe(Effect.flip);
         assert.include(lost.message, "stopped answering");
       }
@@ -4263,11 +4293,82 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
         return;
       }
       const moved = yield* source.move(
-        mode === "conversation" || mode === "summary-conversation" ? { workspace: "skip" } : {},
-        mode !== "project-denied",
+        mode === "conversation" ||
+          mode === "summary-conversation" ||
+          mode === "external-conversation"
+          ? { workspace: "skip" }
+          : {},
+        mode !== "project-denied" && mode !== "external-denied",
       );
       const continuation = moved.continuation!;
       assert.strictEqual(continuation.records?.artifacts, 1);
+      if (externalMode) {
+        const transferred = mode === "external-retry" || mode === "external-edited";
+        assert.strictEqual(
+          continuation.sourceArchived,
+          mode === "external-retry" || mode === "external-conversation",
+        );
+        assert.notInclude(JSON.stringify(continuation), "# External revision");
+        assert.notInclude(JSON.stringify(continuation), externalPath);
+        for (const chunks of received) {
+          const value = NodeZlib.zstdDecompressSync(Buffer.concat(chunks)).toString();
+          assert.notInclude(value, externalPath);
+          if (!transferred) assert.notInclude(value, "# External revision");
+        }
+        if (!transferred) return;
+        assert.deepEqual(
+          continuation.records?.documents?.map(({ outcome }) => outcome),
+          ["installed"],
+        );
+        assert.strictEqual(
+          dispatched.filter(({ type }) => type === "thread.archive").length,
+          mode === "external-retry" ? 1 : 0,
+        );
+        yield* fs.remove(externalPath);
+        const targetThread = {
+          environmentId: destination.environmentId,
+          threadId: moved.targetThreadId,
+        };
+        const targetSql = Context.get(box, SqlClient.SqlClient);
+        const projection = yield* readGroupProjection(targetSql, targetThread, true);
+        const target = yield* boxThreads(box).getThreadProjection(moved.targetThreadId);
+        const rebuilt = yield* Layer.build(
+          AttachedDocuments.layer.pipe(
+            Layer.provide(layerWorkspaceFiles),
+            Layer.provide(Layer.succeedContext(box)),
+          ),
+        );
+        const targetLinks = AttachedDocuments.persistedLinks(projection, targetThread);
+        assert.lengthOf(targetLinks, 1);
+        assert.lengthOf(
+          projection.groups.filter(({ name }) => name === "Active"),
+          1,
+        );
+        assert.lengthOf(
+          projection.groups.filter(({ name }) => name === "Parent initiative"),
+          1,
+        );
+        assert.notStrictEqual(targetLinks[0]?.groupId, id(20));
+        const recovered = yield* Context.get(rebuilt, AttachedDocuments.AttachedDocuments).recover({
+          projection,
+          thread: targetThread,
+          project: { id: projectId, root: target.thread.worktreePath! },
+          links: targetLinks,
+          retained: [],
+          bodyBudgetBytes: 8192,
+          sandboxPolicy: { type: "dangerFullAccess" },
+        });
+        assert.include(recovered.content, "# External revision");
+        return;
+      }
+      if (mode === "negotiated") {
+        for (const chunks of received) {
+          assert.notInclude(
+            NodeZlib.zstdDecompressSync(Buffer.concat(chunks)).toString(),
+            "# External revision",
+          );
+        }
+      }
       if (mode === "negotiated") {
         assert.deepEqual(
           continuation.records?.documents?.map(({ outcome }) => outcome),

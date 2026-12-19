@@ -899,6 +899,7 @@ const layerMakeRoutes = Layer.mergeAll(
           WorkspaceTransfer.layer,
           EvidenceTransfer.layer,
           HandoffImportRecords.layer,
+          ExternalDocumentRegistry.layer,
           NativeSessionTransfer.layer,
           // Memoized, so the native session import takes the same thread locks as commands.
           ThreadCommandExecutor.layer,

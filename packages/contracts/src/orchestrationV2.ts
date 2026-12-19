@@ -5170,6 +5170,15 @@ export const ThreadHandoffRecords = Schema.Struct({
         ...handoffDocumentKey,
         metadata: Schema.optionalKey(handoffDocumentMetadata),
         contentVersion: Schema.optionalKey(handoffDocumentVersion),
+        externalCopy: Schema.optionalKey(
+          Schema.Struct({
+            projectId: ProjectId,
+            namespace: handoffDocumentVersion,
+            originalId: GroupDocumentSource.members[1].fields.id,
+            revision: Schema.String.check(Schema.isPattern(/^sha256:[a-f0-9]{64}$/)),
+            text: Schema.String.check(Schema.isMaxLength(32 * 1024)),
+          }),
+        ),
         summary: Schema.optionalKey(
           Schema.Struct({
             ...handoffSummaryVersion,

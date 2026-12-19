@@ -103,6 +103,7 @@ import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.t
 import { importedProviderThread } from "../project/AgentSessionImporter.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
+import { effectiveReadAccess } from "../provider/effectiveReadAccess.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -114,6 +115,10 @@ import {
 } from "../sourceControl/threadPullRequests.ts";
 import * as ThreadNotes from "../threadNotes/ThreadNotes.ts";
 import { AttachedDocuments, persistedLinks } from "../threadWorkspace/AttachedDocuments.ts";
+import {
+  ExternalDocumentRegistry,
+  externalDocumentNamespace,
+} from "../threadWorkspace/externalDocumentRegistry.ts";
 import * as ThreadWorkspace from "../threadWorkspace/ThreadWorkspace.ts";
 import * as WorkspaceFiles from "../workspace/WorkspaceFileSystem.ts";
 import * as EvidenceTransfer from "./EvidenceTransfer.ts";
@@ -286,6 +291,7 @@ export class ThreadHandoff extends Context.Service<
       workspace?: ThreadHandoffWorkspace,
       /** The broadest runtime mode the link allows this call; the thread never runs above it. */
       linkRuntimeMode?: RuntimeMode,
+      pairedEnvironment?: EnvironmentId,
     ) => Effect.Effect<typeof ThreadTransferTarget.Type, OrchestratorMcpFailure>;
     /**
      * Runs every check `receive` does, without importing anything. With `workspace`, answers
@@ -1048,6 +1054,9 @@ const make = Effect.gen(function* () {
   const locks = yield* KeyedLock.make<ThreadId>();
   const checkoutLocks = yield* KeyedLock.make<string>();
 
+  const externalDocuments = Option.getOrUndefined(
+    yield* Effect.serviceOption(ExternalDocumentRegistry),
+  );
   const privateDocuments = Option.getOrUndefined(yield* Effect.serviceOption(AttachedDocuments));
   const runtimePolicy = Option.getOrUndefined(yield* Effect.serviceOption(RuntimePolicyV2));
   const summaryScope = Effect.fn("ThreadHandoff.summaryScope")(function* (
@@ -1484,6 +1493,7 @@ const make = Effect.gen(function* () {
     carryGroups = false,
     readProjectDocuments = false,
     carrySummaries = false,
+    carryExternalCopies = false,
   ) {
     const unreadable = (what: string) => () =>
       refused(`This thread's ${what} could not be read for the handoff. Try again.`);
@@ -1581,6 +1591,25 @@ const make = Effect.gen(function* () {
                 };
               }
 
+              if (
+                carryExternalCopies &&
+                !needsPrivateSummary(key.metadata) &&
+                externalDocuments !== undefined &&
+                source.kind === "external-reference" &&
+                source.environmentId === here &&
+                source.projectId === thread.projectId
+              ) {
+                const copy = yield* externalDocuments
+                  .exportSnapshot({ access: "authorized-workspace", source, groupId, linkId: id })
+                  .pipe(Effect.orElseSucceed(() => undefined));
+                if (copy !== undefined) {
+                  return {
+                    ...key,
+                    contentVersion: copy.revision.slice("sha256:".length),
+                    externalCopy: { ...copy, projectId: source.projectId },
+                  };
+                }
+              }
               if (!sameThread) return key;
               const artifact = workspace.artifacts.find((entry) => entry.id === source.id);
               const latest = artifact?.versions.at(-1);
@@ -1644,6 +1673,7 @@ const make = Effect.gen(function* () {
     carryGroups = false,
     readProjectDocuments = false,
     carrySummaries = false,
+    carryExternalCopies = false,
   ) {
     const { json, sha256, documents } = yield* recordsJson(
       thread,
@@ -1651,6 +1681,7 @@ const make = Effect.gen(function* () {
       carryGroups,
       readProjectDocuments,
       carrySummaries,
+      carryExternalCopies,
     );
     const packed = yield* blobs.pack(Stream.succeed(json)).pipe(Effect.mapError(unavailable));
     return { packed, sha256, documents };
@@ -2230,6 +2261,8 @@ const make = Effect.gen(function* () {
             filesystemRead && workspacePlan !== null && link.value.access === "full-access";
           const carrySummaries =
             readProjectDocuments && resolved.capabilities.threadHandoffDocumentSummaries === true;
+          const carryExternalCopies =
+            readProjectDocuments && resolved.capabilities.threadHandoffExternalCopies === true;
           const preflightDocuments =
             stoppable && carriedDocumentLinks !== undefined
               ? (yield* recordsJson(
@@ -2238,6 +2271,7 @@ const make = Effect.gen(function* () {
                   false,
                   readProjectDocuments,
                   carrySummaries,
+                  carryExternalCopies,
                 )).documents
               : undefined;
           if (
@@ -2319,13 +2353,14 @@ const make = Effect.gen(function* () {
                   "The attached documents changed during the destination check. This thread is still running.",
                 );
               }
-              if (preflightDocuments !== undefined && carrySummaries) {
+              if (preflightDocuments !== undefined && (carrySummaries || carryExternalCopies)) {
                 const current = yield* recordsJson(
                   projection.thread,
                   carriedDocumentLinks,
                   false,
                   readProjectDocuments,
                   carrySummaries,
+                  carryExternalCopies,
                 );
                 if (!NodeUtil.isDeepStrictEqual(current.documents, preflightDocuments))
                   return yield* conversationOnly(
@@ -2407,6 +2442,7 @@ const make = Effect.gen(function* () {
                 carryGroups,
                 readProjectDocuments,
                 carrySummaries,
+                carryExternalCopies,
               ).pipe(Effect.mapError((error) => (stopped ? afterStop(error) : error)));
           const packedConversation =
             packedRecords === null
@@ -2519,6 +2555,7 @@ const make = Effect.gen(function* () {
                   carryGroups,
                   readProjectDocuments,
                   carrySummaries,
+                  carryExternalCopies,
                 ).pipe(
                   Effect.map(({ sha256 }) => sha256 !== packedRecords.sha256),
                   Effect.orElseSucceed(() => true),
@@ -2704,9 +2741,14 @@ const make = Effect.gen(function* () {
   /** The records an incoming conversation carries, checked whole before anything is imported. */
   const incomingRecords = Effect.fn("ThreadHandoff.incomingRecords")(function* (
     input: IncomingConversation,
+    origin: OrchestrationV2LinkOrigin,
+    threadId: ThreadId,
   ) {
     if (!("recordsBlob" in input) || input.recordsBlob === undefined) return null;
-    const file = yield* takeBlob(input.recordsBlob, "thread's records", RECORDS_MAX_BYTES);
+    const file = yield* takeBlob(input.recordsBlob, "thread's records", RECORDS_MAX_BYTES, {
+      owner: origin.sessionId,
+      targetThread: threadId,
+    });
     const bytes = yield* fileSystem.readFile(file).pipe(Effect.mapError(unavailable));
     const sha256 = Hex.encode(
       yield* digest.digest(Digest.sha256, bytes).pipe(Effect.mapError(unavailable)),
@@ -2760,6 +2802,7 @@ const make = Effect.gen(function* () {
     projectId: ProjectId,
     incoming: IncomingRecords,
     checkout?: string,
+    externalSender?: EnvironmentId,
   ) {
     const carried = incoming.records;
     const groups = carried.groups ?? [];
@@ -2795,8 +2838,16 @@ const make = Effect.gen(function* () {
       checkout !== undefined &&
       carried.documents?.some(({ summary }) => summary !== undefined) &&
       (yield* environment.getDescriptor).capabilities.threadHandoffDocumentSummaries === true;
+    const supportsExternalCopies =
+      checkout !== undefined &&
+      path.isAbsolute(checkout) &&
+      !isNetworkPath(checkout) &&
+      externalSender !== undefined &&
+      externalDocuments !== undefined &&
+      carried.documents?.some(({ externalCopy }) => externalCopy !== undefined) &&
+      (yield* environment.getDescriptor).capabilities.threadHandoffExternalCopies === true;
     const destinationThread =
-      supportsSummaries && privateDocuments !== undefined
+      (supportsSummaries && privateDocuments !== undefined) || supportsExternalCopies
         ? (yield* snapshotOf(threadId)).projection.thread
         : undefined;
     const scope =
@@ -2807,7 +2858,7 @@ const make = Effect.gen(function* () {
     const reboundDocuments = yield* Effect.forEach(
       carried.documents ?? [],
       Effect.fn("ThreadHandoff.rebindDocument")(function* (entry) {
-        const { summary: _summary, ...requirement } = entry;
+        const { summary: _summary, externalCopy, ...requirement } = entry;
         const metadata = requirement.metadata;
         const missing = { ...requirement, outcome: "missing" as const };
         if (metadata === undefined || entry.contentVersion === undefined) return { missing };
@@ -2822,6 +2873,24 @@ const make = Effect.gen(function* () {
           rebound = { ...source, thread };
         } else if (source.kind === "project" && checkout !== undefined) {
           version = yield* projectDocumentVersion(checkout, source.path);
+          rebound = { ...source, ...homeProject };
+        } else if (
+          source.kind === "external-reference" &&
+          supportsExternalCopies &&
+          !needsPrivateSummary(metadata) &&
+          externalSender !== undefined &&
+          externalCopy !== undefined &&
+          scope !== undefined &&
+          effectiveReadAccess(scope.sandboxPolicy).kind === "full" &&
+          source.id === externalCopy.originalId &&
+          externalCopy.namespace ===
+            externalDocumentNamespace({
+              ...source,
+              environmentId: externalSender,
+              projectId: externalCopy.projectId,
+            })
+        ) {
+          version = externalCopy.revision.slice("sha256:".length);
           rebound = { ...source, ...homeProject };
         } else {
           return { missing };
@@ -2952,10 +3021,34 @@ const make = Effect.gen(function* () {
         )
           return missing;
         const { outcome: _outcome, ...requirement } = missing;
+        if (link.source.kind === "external-reference") {
+          if ((observed.attachmentRevision ?? observed.revision) !== link.revision) return missing;
+          const copy = carried.documents?.[index]?.externalCopy;
+          if (copy === undefined || externalDocuments === undefined) return missing;
+          const installed = yield* externalDocuments
+            .importSnapshot({
+              access: "authorized-workspace",
+              scope: {
+                thread,
+                source: link.source,
+                groupId,
+                linkId: link.id,
+                attachmentRevision: link.revision,
+              },
+              snapshot: copy,
+            })
+            .pipe(Effect.orElseSucceed(() => "unavailable" as const));
+          if (installed !== "copy") return missing;
+        }
         if (!needsPrivateSummary(requirement.metadata))
           return { ...requirement, outcome: "installed" as const };
         const summary = carried.documents?.[index]?.summary;
-        if (summary === undefined || privateDocuments === undefined || scope === undefined)
+        if (
+          !supportsSummaries ||
+          summary === undefined ||
+          privateDocuments === undefined ||
+          scope === undefined
+        )
           return missing;
         const saved = yield* privateDocuments
           .handoffSummary({
@@ -2977,6 +3070,14 @@ const make = Effect.gen(function* () {
         };
       }),
     );
+    if (
+      carried.documents?.some(
+        (entry, index) =>
+          entry.externalCopy !== undefined && documents[index]?.outcome !== "installed",
+      )
+    ) {
+      return yield* refused("An attached document could not be verified on the destination.");
+    }
     if (previous === undefined && groupRecords.length > 0) {
       yield* sink.commitGroupChange(
         Effect.gen(function* () {
@@ -3018,6 +3119,7 @@ const make = Effect.gen(function* () {
     projectId: ProjectId,
     incoming: IncomingRecords,
     checkout?: string,
+    externalSender?: EnvironmentId,
   ) {
     const failed = () =>
       new OrchestratorMcpFailure({
@@ -3030,7 +3132,7 @@ const make = Effect.gen(function* () {
         return accepted;
       return {
         ...accepted,
-        ...(yield* importGroupRecords(threadId, projectId, incoming, checkout).pipe(
+        ...(yield* importGroupRecords(threadId, projectId, incoming, checkout, externalSender).pipe(
           Effect.mapError(failed),
         )),
       };
@@ -3085,7 +3187,7 @@ const make = Effect.gen(function* () {
     }
     const receipt: ThreadHandoffRecordsReceipt = {
       ...recordsReceiptOf(carried, incoming.sha256),
-      ...(yield* importGroupRecords(threadId, projectId, incoming, checkout).pipe(
+      ...(yield* importGroupRecords(threadId, projectId, incoming, checkout, externalSender).pipe(
         Effect.mapError(failed),
       )),
       pullRequests: carried.pullRequests.length - dropped,
@@ -3399,11 +3501,17 @@ const make = Effect.gen(function* () {
     const named = "repository" in checked ? { projectId } : {};
     const threadId = yield* incomingThreadId(input, source);
     const admitted = yield* admit(input, threadId, origin, linkRuntimeMode);
-    const issue = (blob: typeof ThreadHandoffBlobRequest.Type) =>
-      blobs.issueUpload({ ...blob, owner: origin.sessionId }).pipe(
-        Effect.map(({ blobId, relativeUrl }) => ({ blobId, relativeUrl })),
-        Effect.mapError((error) => refused(error.message)),
-      );
+    const issue = (blob: typeof ThreadHandoffBlobRequest.Type, targetThread?: ThreadId) =>
+      blobs
+        .issueUpload({
+          ...blob,
+          owner: origin.sessionId,
+          ...(targetThread !== undefined && { targetThread }),
+        })
+        .pipe(
+          Effect.map(({ blobId, relativeUrl }) => ({ blobId, relativeUrl })),
+          Effect.mapError((error) => refused(error.message)),
+        );
     // Issued only once the rest is accepted, so a refusal leaves no upload reserved.
     const historyLink = Effect.gen(function* () {
       return {
@@ -3411,7 +3519,7 @@ const make = Effect.gen(function* () {
           history: yield* issue(checked.historyUpload),
         }),
         ...(checked.recordsUpload !== undefined && {
-          records: yield* issue(checked.recordsUpload),
+          records: yield* issue(checked.recordsUpload, threadId),
         }),
       };
     });
@@ -3431,11 +3539,11 @@ const make = Effect.gen(function* () {
     }
     // The conversation's own blobs are reserved first, so optional ones never crowd them out.
     const conversationLinks = yield* historyLink;
-    const uploads = yield* Effect.forEach(workspace.blobs, issue);
+    const uploads = yield* Effect.forEach(workspace.blobs, (blob) => issue(blob));
     // The session and sibling environments are optional, so links they cannot have, such as
     // over the link's quota, refuse only them.
     const optionalLinks = (requests: ReadonlyArray<typeof ThreadHandoffBlobRequest.Type>) =>
-      Effect.forEach(requests, issue).pipe(
+      Effect.forEach(requests, (blob) => issue(blob)).pipe(
         Effect.map((issued) => ({ uploads: issued })),
         Effect.catch((error) => Effect.succeed({ refused: error.message })),
       );
@@ -3476,9 +3584,14 @@ const make = Effect.gen(function* () {
     } as const;
   });
 
-  const takeBlob = (blob: ThreadHandoffBlob, what: string, maxBytes: number) =>
+  const takeBlob = (
+    blob: ThreadHandoffBlob,
+    what: string,
+    maxBytes: number,
+    binding?: { readonly owner: string; readonly targetThread: ThreadId },
+  ) =>
     blobs
-      .take(blob, maxBytes)
+      .take(blob, maxBytes, binding)
       .pipe(
         Effect.mapError((error) =>
           refused(`The ${what} did not arrive intact, so nothing was imported. ${error.message}`),
@@ -3927,6 +4040,7 @@ const make = Effect.gen(function* () {
     readonly origin: OrchestrationV2LinkOrigin;
     readonly interactionMode: ProviderInteractionMode;
     readonly workspace: ThreadHandoffWorkspace;
+    readonly externalSender?: EnvironmentId;
     readonly target: { readonly repositoryPath: string; readonly remote: string };
     /** The thread's carried records, or null when none were sent. */
     readonly records: IncomingRecords | null;
@@ -4003,6 +4117,7 @@ const make = Effect.gen(function* () {
         conversation.projectId,
         input.records,
         current?.worktreePath === checkout ? checkout : undefined,
+        input.externalSender,
       );
     });
     const receiptOf = (next: HandoffImportRecords.HandoffImportRecord) => ({
@@ -4400,6 +4515,7 @@ const make = Effect.gen(function* () {
     interactionMode: ProviderInteractionMode,
     workspace?: ThreadHandoffWorkspace,
     linkRuntimeMode: RuntimeMode = "approval-required",
+    pairedEnvironment?: EnvironmentId,
   ) {
     const conversation = yield* admissionOf(input);
     const threadId = yield* incomingThreadId(conversation, source);
@@ -4420,7 +4536,7 @@ const make = Effect.gen(function* () {
                 runtimeMode: admitted.runtimeMode,
                 messages: yield* incomingMessages(input),
               };
-          const carried = yield* incomingRecords(input);
+          const carried = yield* incomingRecords(input, origin, threadId);
           const latest = sink.latestSequence({ threadId }).pipe(Effect.mapError(unavailable));
           const common = { conversation, threadId, source, origin, interactionMode };
           if (workspace === undefined || target === null) {
@@ -4449,6 +4565,8 @@ const make = Effect.gen(function* () {
             ...common,
             created,
             workspace,
+            ...(origin.access === "full-access" &&
+              pairedEnvironment === source.environmentId && { externalSender: pairedEnvironment }),
             target,
             records: carried,
           });

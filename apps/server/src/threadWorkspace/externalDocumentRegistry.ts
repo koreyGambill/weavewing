@@ -74,9 +74,10 @@ type Snapshot = typeof Snapshot.Type;
 // Peer callers authorize the exact source attachment and destination thread/link before using this API.
 type TransferAccess = "authorized-workspace" | "conversation-only" | "denied";
 
-const namespace = (source: Reference) => hash([source.environmentId, source.projectId]);
+export const externalDocumentNamespace = (source: Reference) =>
+  hash([source.environmentId, source.projectId]);
 const matchesOriginal = (source: Reference, snapshot: Snapshot) =>
-  namespace(source) === snapshot.namespace && source.id === snapshot.originalId;
+  externalDocumentNamespace(source) === snapshot.namespace && source.id === snapshot.originalId;
 const validSnapshot = (snapshot: Snapshot) => {
   const bytes = Buffer.byteLength(snapshot.text);
   return (
@@ -159,6 +160,7 @@ const makeExternalDocumentRegistry = Effect.gen(function* () {
 
   const registration = yield* Semaphore.make(1);
   const copies = yield* makeSnapshotStore;
+  const isProtected = yield* makeIsProtectedAttachmentPath;
   const isReference = Schema.is(ExternalGroupDocumentReference);
   const resolve = Effect.fn("ExternalDocumentRegistry.resolve")(function* (
     source: typeof ExternalGroupDocumentReference.Type,
@@ -193,7 +195,6 @@ const makeExternalDocumentRegistry = Effect.gen(function* () {
   ) {
     const source = yield* resolve(scope.source, scope.groupId, scope.linkId);
     if (source === undefined) return undefined;
-    const isProtected = yield* makeIsProtectedAttachmentPath;
     if (yield* isProtected(source.locator.path)) return undefined;
     return yield* Effect.promise(() =>
       readExternalDocument(source.locator, platform, EXTERNAL_SNAPSHOT_BYTES).catch(
@@ -229,7 +230,7 @@ const makeExternalDocumentRegistry = Effect.gen(function* () {
       if (input.expectedRevision !== undefined && input.expectedRevision !== revision)
         return undefined;
       return {
-        namespace: namespace(input.source),
+        namespace: externalDocumentNamespace(input.source),
         originalId: input.source.id,
         revision,
         text: file.contents,
@@ -264,7 +265,13 @@ const makeExternalDocumentRegistry = Effect.gen(function* () {
           : ("conflict" as const);
       }
       const stored = yield* registration.withPermit(copies.install(scope, snapshot));
-      return stored ? ("copy" as const) : ("conflict" as const);
+      if (!stored) return "conflict" as const;
+      const readBack = yield* copies.read(scope);
+      return readBack?.revision === snapshot.revision &&
+        readBack.namespace === snapshot.namespace &&
+        readBack.originalId === snapshot.originalId
+        ? ("copy" as const)
+        : ("unavailable" as const);
     }),
   };
 });

@@ -124,6 +124,7 @@ export class HandoffBlobs extends Context.Service<
       readonly sizeBytes: number;
       readonly sha256: string;
       readonly owner: string;
+      readonly targetThread?: string;
     }) => Effect.Effect<
       { readonly blobId: string; readonly relativeUrl: string; readonly expiresAt: number },
       HandoffBlobError
@@ -142,6 +143,7 @@ export class HandoffBlobs extends Context.Service<
     readonly take: (
       blob: HandoffBlobRef,
       maxBytes: number,
+      binding?: { readonly owner: string; readonly targetThread: string },
     ) => Effect.Effect<string, HandoffBlobError | PlatformError.PlatformError, Scope.Scope>;
     /** Compresses `source` into a file in the caller's scope, ready to upload or offer. */
     readonly pack: <E>(
@@ -200,7 +202,10 @@ const make = Effect.gen(function* () {
   // Files an upload is writing or a handoff holds, which the sweep must leave alone.
   const active = new Set<string>();
   // Bytes each link may still upload or have staged, until taken or past the staged lifetime.
-  const reserved = new Map<string, { owner: string; sizeBytes: number; until: number }>();
+  const reserved = new Map<
+    string,
+    { owner: string; sizeBytes: number; until: number; targetThread?: string }
+  >();
   let lastSweep: number | undefined;
 
   const fail = (reason: HandoffBlobError["reason"]) => new HandoffBlobError({ reason });
@@ -259,6 +264,7 @@ const make = Effect.gen(function* () {
     readonly sizeBytes: number;
     readonly sha256: string;
     readonly owner: string;
+    readonly targetThread?: string;
   }) {
     if (
       !Number.isInteger(input.sizeBytes) ||
@@ -285,6 +291,7 @@ const make = Effect.gen(function* () {
       owner: input.owner,
       sizeBytes: input.sizeBytes,
       until: expiresAt + STAGED_TTL_MS,
+      ...(input.targetThread !== undefined && { targetThread: input.targetThread }),
     });
     return { blobId, expiresAt };
   });
@@ -442,9 +449,17 @@ const make = Effect.gen(function* () {
   );
 
   const take: HandoffBlobs["Service"]["take"] = Effect.fn("HandoffBlobs.take")(
-    function* (blob, maxBytes) {
+    function* (blob, maxBytes, binding) {
       if (!BLOB_ID.test(blob.blobId)) return yield* fail("missing");
-      reserved.delete(blob.blobId);
+      const reservation = reserved.get(blob.blobId);
+      if (
+        binding === undefined
+          ? reservation?.targetThread !== undefined
+          : reservation?.owner !== binding.owner ||
+            reservation.targetThread !== binding.targetThread
+      )
+        return yield* fail("missing");
+      if (binding === undefined) reserved.delete(blob.blobId);
       const suffix = yield* random.uuidV4().pipe(Effect.orDie);
       const held = `${stagedPath(blob.blobId)}.taken-${instance}-${suffix}`;
       const taken = yield* Effect.acquireRelease(
@@ -462,6 +477,7 @@ const make = Effect.gen(function* () {
             .remove(file, { force: true })
             .pipe(Effect.ignore, Effect.andThen(Effect.sync(() => active.delete(file)))),
       );
+      reserved.delete(blob.blobId);
       if (Number((yield* fileSystem.stat(taken)).size) !== blob.sizeBytes) {
         return yield* fail("size-mismatch");
       }
