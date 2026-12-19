@@ -2312,6 +2312,7 @@ it.effect(
       const pinned = {
         id: linkId,
         source,
+        attachmentRevision: 1,
         revision: 4,
         choice: "summary",
         userChoice: "summary",

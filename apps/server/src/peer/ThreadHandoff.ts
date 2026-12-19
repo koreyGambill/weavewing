@@ -66,6 +66,7 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Hex from "effect/encoding/Hex";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as FileSystem from "effect/FileSystem";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpBody from "effect/http/HttpBody";
@@ -1487,7 +1488,7 @@ const make = Effect.gen(function* () {
     const project = readProjectDocuments
       ? yield* projects.getById(thread.projectId).pipe(Effect.mapError(unavailable))
       : Option.none();
-    const documents =
+    const documents: ThreadHandoffRecords["documents"] =
       documentLinks === undefined
         ? undefined
         : yield* Effect.forEach(
@@ -2270,8 +2271,7 @@ const make = Effect.gen(function* () {
             if (stoppable) {
               if (
                 !omitDocuments &&
-                JSON.stringify(yield* sourceDocuments(here, input.threadId)) !==
-                  JSON.stringify(documentLinks)
+                !Equal.equals(yield* sourceDocuments(here, input.threadId), documentLinks)
               ) {
                 return yield* conversationOnly(
                   "The attached documents changed during the destination check. This thread is still running.",
@@ -2467,7 +2467,7 @@ const make = Effect.gen(function* () {
                   Effect.orElseSucceed(() => true),
                 );
           const documentsChanged = yield* sourceDocuments(here, input.threadId).pipe(
-            Effect.map((current) => JSON.stringify(current) !== JSON.stringify(documentLinks)),
+            Effect.map((current) => !Equal.equals(current, documentLinks)),
             Effect.orElseSucceed(() => true),
           );
           const documentsCovered =
