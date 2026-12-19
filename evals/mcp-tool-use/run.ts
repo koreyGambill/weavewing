@@ -2874,7 +2874,7 @@ const fixtureGoalList = (sample: Sample, input: Record<string, unknown>, mock: u
     };
     const goal = {
       ...group,
-      notes: updatedNotes ?? notes,
+      notes: updatedNotes ?? notes ?? "",
       leadThread,
       briefRef: null,
       trackerLinks: [],
@@ -2890,7 +2890,11 @@ const fixtureGoalList = (sample: Sample, input: Record<string, unknown>, mock: u
     if (goal === undefined) return undefined;
     return input.goalId === undefined
       ? { groups: [goal.group], documentLinks: [] }
-      : { groups: [goal.group], decisions: goal.decision === undefined ? [] : [goal.decision] };
+      : {
+          groups: [goal.group],
+          notes: goal.goal.notes,
+          decisions: goal.decision === undefined ? [] : [goal.decision],
+        };
   }
   if (input.leadThreadId !== undefined) {
     const open = goals.filter(
@@ -2984,6 +2988,15 @@ export const answerToolCall = Effect.fn("evaluateMcpToolUse.answerToolCall")(fun
       );
     }
     if (name === "weave_group_list") {
+      if (
+        (input.goalId !== undefined || input.groupId !== undefined) &&
+        [input.goalId, input.groupId, input.leadThreadId, input.history].filter(
+          (selector) => selector !== undefined,
+        ).length > 1
+      )
+        return failed(
+          input.groupId === undefined ? "Use goalId on its own." : "Use groupId on its own.",
+        );
       const result = fixtureGoalList(sample, input, mock);
       return result === undefined
         ? failed("The goal was not found in this environment.")

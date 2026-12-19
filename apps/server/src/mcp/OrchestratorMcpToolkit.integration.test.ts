@@ -590,6 +590,7 @@ describe("orchestrator MCP toolkit", () => {
           const attach = { action: "attach_document", groupId, linkId, source, choice: "full" };
           expect((yield* invoke("weave_thread_group_update", attach)).isError).not.toBe(true);
           const documentRead = yield* invoke("weave_group_list", { groupId });
+          expect(documentRead.structuredContent).not.toHaveProperty("notes");
           expect(documentRead.structuredContent).toMatchObject({
             groups: [{ id: groupId }],
             documentLinks: [{ id: linkId, source, choice: "full", revision: 1 }],
@@ -822,6 +823,16 @@ describe("orchestrator MCP toolkit", () => {
             (yield* invoke("weave_thread_group_update", { groupId: goalId, action: "remove" }))
               .isError,
           ).not.toBe(true);
+          expect((yield* invoke("weave_group_list", { goalId })).structuredContent).toMatchObject({
+            notes: "Find slow database queries.",
+          });
+          for (const selector of [
+            { groupId: goalId },
+            { leadThreadId: parentThreadId },
+            { history: { initiativeId: groupId } },
+          ]) {
+            expect((yield* invoke("weave_group_list", { goalId, ...selector })).isError).toBe(true);
+          }
           const notes = yield* invoke("weave_thread_group_update", {
             action: "set_notes",
             groupId: goalId,
@@ -862,8 +873,19 @@ describe("orchestrator MCP toolkit", () => {
           expect(foreignSource.isError).toBe(true);
           const recorded = yield* invoke("weave_thread_group_update", decision);
           expect(recorded.isError).not.toBe(true);
+          const noOrchestration = { ...invocation, capabilities: new Set<never>() };
+          for (const selector of [
+            { goalId },
+            { leadThreadId: parentThreadId },
+            { history: { initiativeId: groupId } },
+          ]) {
+            expect((yield* invoke("weave_group_list", selector, noOrchestration)).isError).toBe(
+              true,
+            );
+          }
           const targeted = yield* invoke("weave_group_list", { goalId });
           expect(targeted.structuredContent).toMatchObject({
+            notes: "Measure query latency.",
             decisions: [
               {
                 id: decisionId,
@@ -948,6 +970,9 @@ describe("orchestrator MCP toolkit", () => {
             ],
           });
           expect(list.structuredContent).not.toHaveProperty("openGoals.0.goal.decisions");
+          expect(
+            (yield* invoke("weave_group_list", { goalId: subgoalId })).structuredContent,
+          ).toMatchObject({ notes: "" });
           const pause = {
             action: "set_status",
             groupId: goalId,
@@ -956,6 +981,14 @@ describe("orchestrator MCP toolkit", () => {
           };
           const resume = { action: "set_status", groupId: goalId, status: "active" };
           expect((yield* invoke("weave_thread_group_update", pause)).isError).not.toBe(true);
+          expect((yield* invoke("weave_group_list", { goalId })).structuredContent).toMatchObject({
+            groups: [{ id: goalId, status: "paused" }],
+            notes: "Measure query latency.",
+          });
+          const broad = (yield* invoke("weave_group_list", {})).structuredContent;
+          expect(broad).not.toHaveProperty("notes");
+          expect(broad).not.toHaveProperty("groups.0.notes");
+
           const withoutQuestions = yield* invoke("weave_thread_group_update", resume);
           expect(withoutQuestions.structuredContent).not.toHaveProperty("restoredQuestions");
           expect((yield* invoke("weave_thread_group_update", pause)).isError).not.toBe(true);
