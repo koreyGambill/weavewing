@@ -59,7 +59,7 @@ const files = WorkspaceFiles.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
       WorkspacePaths.layer,
-      Layer.mock(KnownWorkspaces.KnownWorkspaces)({}),
+      Layer.mock(KnownWorkspaces.KnownWorkspaces)({ assertContains: () => Effect.void }),
       Layer.mock(WorkspaceEntries.WorkspaceEntries)({}),
     ),
   ),
@@ -228,7 +228,8 @@ it.effect("recovers one external original by scope and follows replacement of it
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const config = yield* Config.ServerConfig;
-    const directory = yield* fs.makeTempDirectoryScoped();
+    const directory = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
+    const platform = yield* HostProcess.Platform;
     const target = path.join(directory, "original.md");
     const neighbor = path.join(directory, "neighbor.md");
     const projectId = ProjectId.make("work");
@@ -252,6 +253,10 @@ it.effect("recovers one external original by scope and follows replacement of it
       locator: yield* locatorFor(directory, target),
     };
     const link = { groupId, source, choice: "full" as const };
+    const restricted = {
+      type: "readOnly",
+      access: { type: "restricted", readableRoots: [directory] },
+    };
     const input = {
       projection,
       thread: member.thread,
@@ -260,12 +265,14 @@ it.effect("recovers one external original by scope and follows replacement of it
       summaries: new Map(),
       retained: [],
       bodyBudgetBytes: 4096,
-      sandboxPolicy: {
-        type: "readOnly",
-        access: { type: "restricted", readableRoots: [directory] },
-      },
+      sandboxPolicy:
+        platform === "darwin"
+          ? { type: "workspaceWrite", readOnlyAccess: { type: "fullAccess" } }
+          : restricted,
     };
     expect(yield* select({ ...input, recovery: true })).toEqual([]);
+    if (platform === "darwin")
+      expect((yield* recover({ ...input, sandboxPolicy: restricted })).receipts).toEqual([]);
     for (const denied of [
       { ...input, sandboxPolicy: { type: "workspaceWrite" } },
       { ...input, project: { id: ProjectId.make("other"), root: "/project" } },
@@ -278,7 +285,7 @@ it.effect("recovers one external original by scope and follows replacement of it
     const first = yield* recover(input);
     expect(first.content).not.toContain(target);
     expect(first.content).not.toContain("neighbor body");
-    if ((yield* HostProcess.Platform) !== "linux") {
+    if (platform !== "linux" && platform !== "darwin") {
       expect(first.receipts).toEqual([]);
       return;
     }
@@ -316,10 +323,19 @@ it.effect("recovers one external original by scope and follows replacement of it
       links: [{ ...link, source: protectedSource }],
     });
     expect(protectedResult.content).not.toContain("protected body");
-    const replacedParent = { ...source, locator: { ...source.locator, directoryInode: "-1" } };
     yield* fs.rename(replacement, target);
+    const newParent = path.join(directory, "new-parent");
+    yield* fs.makeDirectory(newParent);
     expect(
-      (yield* recover({ ...input, links: [{ ...link, source: replacedParent }] })).content,
+      (yield* recover({
+        ...input,
+        links: [
+          {
+            ...link,
+            source: { ...source, locator: yield* locatorFor(newParent, target) },
+          },
+        ],
+      })).content,
     ).not.toContain("replacement body");
   }).pipe(Effect.provide(layer)),
 );
