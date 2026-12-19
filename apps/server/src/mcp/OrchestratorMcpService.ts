@@ -112,6 +112,7 @@ import {
 } from "../sourceControl/threadPullRequests.ts";
 import * as Clock from "effect/Clock";
 import { registerExternalDocument } from "../threadWorkspace/attachExternalDocument.ts";
+import { AttachedDocuments } from "../threadWorkspace/AttachedDocuments.ts";
 import { ExternalDocumentRegistry } from "../threadWorkspace/externalDocumentRegistry.ts";
 import { RuntimePolicyV2 } from "../orchestration-v2/RuntimePolicy.ts";
 import { WorkspaceFileSystem } from "../workspace/WorkspaceFileSystem.ts";
@@ -1506,6 +1507,7 @@ const make = Effect.gen(function* () {
   const externalDocuments = Option.getOrUndefined(
     yield* Effect.serviceOption(ExternalDocumentRegistry),
   );
+  const attachedDocuments = Option.getOrUndefined(yield* Effect.serviceOption(AttachedDocuments));
   const runtimePolicy = Option.getOrUndefined(yield* Effect.serviceOption(RuntimePolicyV2));
   const workspaceFiles = Option.getOrUndefined(yield* Effect.serviceOption(WorkspaceFileSystem));
   const hostPath = Option.getOrUndefined(yield* Effect.serviceOption(Path.Path));
@@ -4383,6 +4385,7 @@ const make = Effect.gen(function* () {
           input.action === "withdraw_decision" ||
           input.action === "attach_document" ||
           input.action === "set_document_loading" ||
+          input.action === "save_document_summary" ||
           input.action === "detach_document" ||
           input.action === "confirm" ||
           input.action === "clear_lead"
@@ -4606,6 +4609,62 @@ const make = Effect.gen(function* () {
               }
               commands.push(source);
               break;
+            }
+            case "save_document_summary": {
+              const unavailable = failure(
+                "invalid_request",
+                "The calling thread's document scope is unavailable.",
+              );
+              const run = ThreadManagementService.latestActiveRun(parent);
+              if (
+                attachedDocuments === undefined ||
+                runtimePolicy === undefined ||
+                hostPath === undefined ||
+                run === undefined ||
+                (run.runtimeMode !== undefined && run.runtimeMode !== parent.thread.runtimeMode)
+              )
+                return yield* unavailable;
+              const policy = yield* runtimePolicy
+                .resolve({
+                  thread: parent.thread,
+                  modelSelection: run.modelSelection,
+                })
+                .pipe(Effect.mapError(() => unavailable));
+              const project = yield* requireProject(parent.thread.projectId);
+              const root = parent.thread.worktreePath ?? project.workspaceRoot;
+              if (
+                policy.cwd == null ||
+                !hostPath.isAbsolute(root) ||
+                hostPath.resolve(policy.cwd) !== hostPath.resolve(root)
+              )
+                return yield* unavailable;
+              const saved = yield* attachedDocuments
+                .saveSummary({
+                  ...input,
+                  thread: { threadId: parent.thread.id, environmentId: scope.environmentId },
+                  project: { id: parent.thread.projectId, root },
+                  sandboxPolicy: policy.sandboxPolicy,
+                  readProjection: service.list(parent.thread.id),
+                  withGroupMutationLock: service.withGroupMutationLock,
+                })
+                .pipe(
+                  Effect.mapError(() =>
+                    failure("orchestration_error", "Could not store the document summary."),
+                  ),
+                );
+              if (saved.status !== "saved") {
+                const messages = {
+                  "invalid-summary": "Provide a nonempty summary of at most 4096 UTF-8 bytes.",
+                  "unavailable-link":
+                    "The link changed, was detached, or is outside this thread's summary scope.",
+                  "unavailable-source": "The original Markdown is unavailable to this thread.",
+                  "source-changed":
+                    "The original Markdown changed. Read the current source before saving.",
+                  "summary-changed": "The link summary changed. Use the current summary revision.",
+                };
+                return yield* failure("invalid_request", messages[saved.status]);
+              }
+              return { sequence: saved.sequence, summaryRevision: saved.summaryRevision };
             }
             case "set_document_loading":
               commands.push({

@@ -815,6 +815,15 @@ export const OrchestratorMcpThreadGroupUpdateInput = Schema.Union([
   }),
   Schema.Struct({
     ...GroupUpdateFields,
+    action: Schema.Literal("save_document_summary"),
+    linkId: GroupDocumentLinkId,
+    expectedRevision: GroupDocumentLink.fields.revision,
+    expectedSourceRevision: TrimmedNonEmptyString.check(Schema.isMaxLength(256)),
+    expectedSummaryRevision: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+    summary: TrimmedNonEmptyString.check(Schema.isMaxLength(4096)),
+  }),
+  Schema.Struct({
+    ...GroupUpdateFields,
     action: Schema.Literal("detach_document"),
     linkId: GroupDocumentLinkId,
     expectedRevision: GroupDocumentLink.fields.revision,

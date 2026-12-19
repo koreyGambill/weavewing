@@ -12,15 +12,21 @@ export type Link = {
 export interface AuthorizedDocument {
   revision: string;
   text?: string;
-  summary?: { revision: string; text: string };
+  summary?: { revision: string; summaryRevision?: number; text: string };
 }
 
-export type RetainedDelivery = { documentId: string; revision: string; mode: Mode };
+export type RetainedDelivery = {
+  documentId: string;
+  revision: string;
+  mode: Mode;
+  summaryRevision?: number;
+};
 type Selection = {
   documentId: string;
   groups: GroupId[];
   requested: Mode;
   revision?: string;
+  summaryRevision?: number;
   delivery?: "retained" | Mode;
   gap?: "missing" | "stale" | "oversized";
   text?: string;
@@ -130,13 +136,21 @@ export function deliverDocuments(
     const document = input.documents.get(documentId);
     if (!document) return { ...base, gap: "missing" };
     if (document === "oversized") return { ...base, gap: "oversized" };
-    const current = { ...base, revision: document.revision };
+    const summaryRevision = mode === "summary" ? document.summary?.summaryRevision : undefined;
+    const current = {
+      ...base,
+      revision: document.revision,
+      ...(summaryRevision === undefined ? {} : { summaryRevision }),
+    };
     if (
       input.retained.some(
         (receipt) =>
           receipt.documentId === documentId &&
           receipt.revision === document.revision &&
-          strength[receipt.mode] >= strength[mode],
+          strength[receipt.mode] >= strength[mode] &&
+          (mode !== "summary" ||
+            (document.summary?.revision === document.revision &&
+              receipt.summaryRevision === summaryRevision)),
       )
     ) {
       return { ...current, delivery: "retained" };

@@ -4439,7 +4439,6 @@ export const layer: Layer.Layer<
             : { project: { id: projection.thread.projectId, root: checkout } }),
           retained,
           offset: previous?.nextOffset ?? 0,
-          summaries: new Map(),
           bodyBudgetBytes: bytes,
           sandboxPolicy: input.policy.sandboxPolicy,
           pinBudgetBytes: Math.min(32 * 1024 - 32, availableBytes),
