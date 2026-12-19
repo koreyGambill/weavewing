@@ -562,6 +562,10 @@ export const layer = Layer.mergeAll(
   layerLegacyV1ThreadImporterProvided,
 );
 
+const layerAttachedDocuments = AttachedDocuments.layer.pipe(
+  Layer.provide(layerThreadWorkspaceProvided),
+);
+
 export const layerProduction = Layer.mergeAll(
   layerMessageSummaryProvided,
   layerCommentServiceProvided,
@@ -571,7 +575,7 @@ export const layerProduction = Layer.mergeAll(
   ),
   layer.pipe(
     // Turn start captures AttachedDocuments here and GroupService from the production layer below.
-    Layer.provide(AttachedDocuments.layer.pipe(Layer.provide(layerThreadWorkspaceProvided))),
+    Layer.provide(layerAttachedDocuments),
     Layer.provide(layerProjectService),
     Layer.provide(layerManagedProjectFoldersProvided),
     Layer.provide(layerDevelopmentEnvironmentDiscoveryProvided),
@@ -625,6 +629,7 @@ export const layerProduction = Layer.mergeAll(
     Layer.provide(Layer.merge(layerOrchestratorProvided, layerThreadManagementProvided)),
   ),
   layerThreadWorkspaceProvided,
+  layerAttachedDocuments,
   QuestionSnoozeWaker.layer.pipe(
     Layer.provide(Layer.merge(layerThreadWorkspaceProvided, layerOrchestratorProvided)),
   ),

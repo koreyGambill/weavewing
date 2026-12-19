@@ -1,6 +1,12 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
-import { GroupProjection, ProjectId, ThreadId } from "@weave/contracts";
+import {
+  GroupId,
+  GroupDocumentLinkId,
+  GroupProjection,
+  ProjectId,
+  ThreadId,
+} from "@weave/contracts";
 import * as HostProcess from "@weave/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -8,6 +14,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 
 import * as Config from "../config.ts";
 import * as KnownWorkspaces from "../workspace/KnownWorkspaces.ts";
@@ -99,7 +106,6 @@ it.effect("recovers a complete pinned Markdown file with expanded headroom", () 
         },
       ],
       project: { id: projectId, root },
-      summaries: new Map(),
       retained: [],
       recovery: true,
     };
@@ -262,7 +268,6 @@ it.effect("recovers one external original by scope and follows replacement of it
       thread: member.thread,
       links: [link],
       project: { id: projectId, root: "/project" },
-      summaries: new Map(),
       retained: [],
       bodyBudgetBytes: 4096,
       sandboxPolicy:
@@ -387,4 +392,102 @@ it.effect("recovers one external original by scope and follows replacement of it
       })).content,
     ).not.toContain("replacement body");
   }).pipe(Effect.provide(layer)),
+);
+
+it.effect("keeps current summary receipts scoped to the supplying goal link", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const documents = yield* Documents.AttachedDocuments;
+    const lock = yield* Semaphore.make(1);
+    const root = yield* fs.makeTempDirectoryScoped();
+    const project = { id: ProjectId.make("work"), root };
+    const caller = projection.memberships[0]!.thread;
+    const source = {
+      kind: "project" as const,
+      environmentId: caller.environmentId,
+      projectId: project.id,
+      path: "plan.md",
+    };
+    const file = path.join(root, source.path);
+    yield* fs.writeFileString(file, "# Original");
+    const link = {
+      id: GroupDocumentLinkId.make("00000000-0000-4000-8000-000000000003"),
+      revision: 1,
+      choice: "summary" as const,
+      source,
+    };
+    const other = GroupId.make("00000000-0000-4000-8000-000000000004");
+    const group = { ...projection.groups[0]!, documentLinks: [link] };
+    const scope = {
+      ...projection,
+      groups: [group, { ...group, id: other }],
+      memberships: [projection.memberships[0]!, { ...projection.memberships[0]!, groupId: other }],
+    };
+    const input = {
+      projection: scope,
+      thread: caller,
+      links: Documents.persistedLinks(scope, caller),
+      project,
+      retained: [],
+      bodyBudgetBytes: 8192,
+    };
+    const missing = yield* documents.select(input);
+    expect(missing.map(({ gap }) => gap)).toEqual(["missing", "missing"]);
+    const save = {
+      thread: caller,
+      project,
+      sandboxPolicy: undefined,
+      groupId,
+      linkId: link.id,
+      expectedRevision: 1,
+      expectedSourceRevision: missing[0]!.revision!,
+      expectedSummaryRevision: 0,
+      summary: "A goal-specific summary",
+      readProjection: Effect.succeed(scope),
+      withGroupMutationLock: lock.withPermit,
+    };
+    expect(yield* documents.saveSummary(save)).toEqual({
+      status: "saved",
+      sequence: scope.sequence,
+      summaryRevision: 1,
+    });
+    expect(yield* documents.saveSummary(save)).toEqual({ status: "summary-changed" });
+    const first = yield* documents.recover(input);
+    expect(first.content).toContain(save.summary);
+    expect(first.content).toContain("missing summary");
+    const retained = yield* documents.recover({ ...input, retained: first.receipts });
+    expect(retained.content).toContain("missing summary");
+    expect(retained.content).not.toContain(save.summary);
+
+    const replacement = "Updated summary for the same original";
+    expect(
+      yield* documents.saveSummary({
+        ...save,
+        expectedSummaryRevision: 1,
+        summary: replacement,
+      }),
+    ).toMatchObject({ status: "saved", summaryRevision: 2 });
+    const refreshed = yield* documents.recover({ ...input, retained: first.receipts });
+    expect(refreshed.content).toContain(replacement);
+    const pinned = yield* documents.recover({
+      ...input,
+      links: [
+        { ...link, groupId, userPinned: true },
+        { ...link, groupId: other },
+      ],
+    });
+    expect(pinned.content).toContain("# Original");
+    expect(pinned.content).not.toContain(replacement);
+    expect(pinned.content).not.toContain("missing summary");
+
+    yield* fs.writeFileString(file, "# Revised");
+    expect(yield* documents.saveSummary({ ...save, expectedSummaryRevision: 2 })).toEqual({
+      status: "source-changed",
+    });
+    const stale = yield* documents.recover({ ...input, retained: refreshed.receipts });
+    expect(stale.content).toContain('"status":"stale"');
+    expect(stale.content).toContain("missing summary");
+    expect(stale.content).not.toContain(replacement);
+  }).pipe(Effect.scoped, Effect.provide(layer)),
 );

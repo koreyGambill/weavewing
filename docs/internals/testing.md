@@ -26,6 +26,12 @@ Rules for writing tests, and for asking for them in review. AGENTS.md points her
 
 ## Web browser tests
 
+Web browser tests and the built web client boot check use full Chromium in headless mode.
+From the repository root, install it with
+`node apps/web/node_modules/playwright/cli.js install --no-shell chromium`.
+On Linux, add `--with-deps` if system libraries are missing. For a local Sparkwing
+CI run that also covers server browser tests, omit `--no-shell` to install both variants.
+
 - Web browser tests are `*.browser.test.tsx` or `*.browser.test.ts` and render with `await using screen = await render(...)` from `apps/web/test/render.tsx`. `weave/require-disposable-render` errors on the old patterns.
   - Acquire what the test drives after mounting (fake timers it advances, spies it sets up after mounting) after the render, so it disposes before the unmount. Anything the first render reads comes before it.
   - A helper that renders and then waits or clicks puts the screen in an `AsyncDisposableStack` and `move()`s it out only on success, so a failed wait still unmounts.

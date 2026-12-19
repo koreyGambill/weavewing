@@ -3,6 +3,8 @@ import * as NodeCrypto from "node:crypto";
 
 import type {
   GroupDocumentSource,
+  GroupDocumentLink,
+  GroupId,
   GroupProjection,
   ProjectId,
   ScopedThreadRef,
@@ -15,6 +17,11 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+import type * as Semaphore from "effect/Semaphore";
+import { writeFileStringAtomically } from "@weave/shared/atomicWrite";
+
+import * as ServerConfig from "../config.ts";
 
 import { effectiveReadAccess } from "../provider/effectiveReadAccess.ts";
 import * as WorkspaceFiles from "../workspace/WorkspaceFileSystem.ts";
@@ -55,10 +62,13 @@ export function persistedLinks(projection: GroupProjection, thread: ScopedThread
 interface SelectInput {
   readonly projection: GroupProjection;
   readonly thread: ScopedThreadRef;
-  readonly links: readonly (Omit<Link, "documentId"> & { readonly source: RecoverySource })[];
+  readonly links: readonly (Omit<Link, "documentId"> & {
+    readonly source: RecoverySource;
+    readonly id?: GroupDocumentLink["id"];
+    readonly revision?: number;
+  })[];
   // Server-supplied after authorizing the current thread's local project and checkout.
   readonly project?: { readonly id: ProjectId; readonly root: string };
-  readonly summaries: ReadonlyMap<string, NonNullable<AuthorizedDocument["summary"]>>;
   readonly retained: readonly RetainedDelivery[];
   readonly bodyBudgetBytes: number;
   readonly recovery?: boolean;
@@ -69,19 +79,21 @@ interface SelectInput {
 
 type Delivery = ReturnType<typeof deliverDocuments>[number] & {
   readonly source?: GroupDocumentSource;
+  readonly linkId?: GroupDocumentLink["id"];
+  readonly linkRevision?: number;
 };
 
-export class AttachedDocuments extends Context.Service<
-  AttachedDocuments,
-  {
-    readonly select: (input: SelectInput) => Effect.Effect<readonly Delivery[]>;
-    readonly recover: (input: SelectInput) => Effect.Effect<{
-      readonly content: string;
-      readonly receipts: readonly RetainedDelivery[];
-      readonly nextOffset: number;
-    }>;
-  }
->()("weave/threadWorkspace/AttachedDocuments") {}
+const SummaryJson = Schema.fromJsonString(
+  Schema.Struct({
+    linkRevision: Schema.Number,
+    sourceRevision: Schema.String,
+    summaryRevision: Schema.Number,
+    text: Schema.String,
+  }),
+);
+const decodeSummary = Schema.decodeUnknownEffect(SummaryJson);
+const encodeSummary = Schema.encodeEffect(SummaryJson);
+const MAX_SUMMARY_BYTES = 4096;
 
 const digest = (parts: readonly (string | number)[]) =>
   NodeCrypto.createHash("sha256").update(JSON.stringify(parts)).digest("hex");
@@ -101,12 +113,37 @@ const make = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const platform = yield* HostProcess.Platform;
+  const { secretsDir } = yield* ServerConfig.ServerConfig;
+  const summaryDir = path.join(secretsDir, "document-summaries");
+  const summaryPath = (key: string) => path.join(summaryDir, key + ".json");
+  const readSummary = Effect.fn("AttachedDocuments.readSummary")((key: string) =>
+    fs.readFileString(summaryPath(key)).pipe(
+      Effect.catchIf(
+        (error) => error.reason._tag === "NotFound",
+        () => Effect.succeed(undefined),
+      ),
+      Effect.flatMap((contents) =>
+        contents === undefined ? Effect.undefined : decodeSummary(contents),
+      ),
+    ),
+  );
+  const summaryKey = (
+    thread: ScopedThreadRef,
+    groupId: GroupId,
+    linkId: GroupDocumentLink["id"],
+    linkRevision: number,
+  ) => digest(["summary", thread.environmentId, groupId, linkId, linkRevision]);
 
   const isProtectedAttachmentPath = yield* WorkspaceFiles.makeIsProtectedAttachmentPath;
 
   const resolve = Effect.fn("AttachedDocuments.resolve")(function* (
     source: RecoverySource,
-    { project, thread, recovery, sandboxPolicy }: SelectInput,
+    {
+      project,
+      thread,
+      recovery,
+      sandboxPolicy,
+    }: Pick<SelectInput, "project" | "thread" | "recovery" | "sandboxPolicy">,
     requested: Mode,
     pinned: boolean,
   ): Effect.fn.Return<AuthorizedDocument | "oversized" | undefined> {
@@ -257,10 +294,80 @@ const make = Effect.gen(function* () {
     };
   });
 
+  const saveSummary = Effect.fn("AttachedDocuments.saveSummary")(function* <E>(input: {
+    readonly thread: ScopedThreadRef;
+    readonly project: NonNullable<SelectInput["project"]>;
+    readonly sandboxPolicy: unknown;
+    readonly groupId: GroupId;
+    readonly linkId: GroupDocumentLink["id"];
+    readonly expectedRevision: number;
+    readonly expectedSourceRevision: string;
+    readonly expectedSummaryRevision: number;
+    readonly summary: string;
+    readonly readProjection: Effect.Effect<GroupProjection, E>;
+    readonly withGroupMutationLock: Semaphore.Semaphore["withPermit"];
+  }) {
+    if (!input.summary.trim() || Buffer.byteLength(input.summary) > MAX_SUMMARY_BYTES)
+      return { status: "invalid-summary" } as const;
+    const findLink = (projection: GroupProjection) => {
+      const group = projection.groups.find(({ id }) => id === input.groupId);
+      const link = group?.documentLinks?.find(({ id }) => id === input.linkId);
+      if (
+        group?.homeProject?.projectId !== input.project.id ||
+        group.homeProject.environmentId !== input.thread.environmentId ||
+        !eligibleGroups(projection, input.thread).has(input.groupId) ||
+        !projection.memberships.some(
+          ({ groupId, relation, thread }) =>
+            groupId === input.groupId &&
+            relation === "member" &&
+            thread.environmentId === input.thread.environmentId &&
+            thread.threadId === input.thread.threadId,
+        ) ||
+        link?.revision !== input.expectedRevision ||
+        (link.userChoice ?? link.choice) === "detach"
+      )
+        return undefined;
+      return link;
+    };
+    const link = findLink(yield* input.readProjection);
+    if (link === undefined || link.source.kind === "external-reference")
+      return { status: "unavailable-link" } as const;
+    const document = yield* resolve(link.source, input, "summary", false);
+    if (document === undefined || document === "oversized")
+      return { status: "unavailable-source" } as const;
+    if (document.revision !== input.expectedSourceRevision)
+      return { status: "source-changed" } as const;
+    const key = summaryKey(input.thread, input.groupId, input.linkId, link.revision);
+    return yield* input.withGroupMutationLock(
+      Effect.gen(function* () {
+        const projection = yield* input.readProjection;
+        if (findLink(projection) === undefined) return { status: "unavailable-link" } as const;
+        const previous = yield* readSummary(key);
+        const summaryRevision = (previous?.summaryRevision ?? 0) + 1;
+        if (summaryRevision !== input.expectedSummaryRevision + 1)
+          return { status: "summary-changed" } as const;
+        const contents = yield* encodeSummary({
+          linkRevision: link.revision,
+          sourceRevision: document.revision,
+          summaryRevision,
+          text: input.summary,
+        });
+        yield* fs.makeDirectory(summaryDir, { recursive: true, mode: 0o700 });
+        yield* writeFileStringAtomically({ filePath: summaryPath(key), contents }).pipe(
+          Effect.provideService(FileSystem.FileSystem, fs),
+          Effect.provideService(Path.Path, path),
+          Effect.provideService(HostProcess.Platform, platform),
+        );
+        return { status: "saved", sequence: projection.sequence, summaryRevision } as const;
+      }),
+    );
+  });
+
   const load = Effect.fn("AttachedDocuments.load")(function* (input: SelectInput) {
     const eligible = eligibleGroups(input.projection, input.thread);
     const sources = new Map<string, RecoverySource>();
     const externalIds = new Map<string, string>();
+    const summaryLinks = new Map<string, { id: GroupDocumentLink["id"]; revision: number }>();
     const links = input.links.flatMap(({ source, ...link }) => {
       if (
         !eligible.has(link.groupId) ||
@@ -284,7 +391,25 @@ const make = Effect.gen(function* () {
       sources.set(id, source);
       return [{ ...link, documentId: id }];
     });
-    const candidates = documentCandidates({ ...input, links });
+    const pinnedSources = new Set(
+      links.filter(({ userPinned }) => userPinned).map(({ documentId }) => documentId),
+    );
+    const candidates = documentCandidates({
+      ...input,
+      links: links.map((link) => {
+        if (
+          pinnedSources.has(link.documentId) ||
+          (link.userChoice ?? link.choice) !== "summary" ||
+          link.id === undefined ||
+          link.revision === undefined
+        )
+          return link;
+        const key = summaryKey(input.thread, link.groupId, link.id, link.revision);
+        sources.set(key, sources.get(link.documentId)!);
+        summaryLinks.set(key, { id: link.id, revision: link.revision });
+        return { ...link, documentId: key };
+      }),
+    });
     const offset = (input.offset ?? 0) % (candidates.length || 1);
     const batch = input.recovery
       ? [...candidates.slice(offset), ...candidates.slice(0, offset)].slice(
@@ -296,7 +421,19 @@ const make = Effect.gen(function* () {
     for (const { documentId: id, requested, pinned } of batch) {
       const document = yield* resolve(sources.get(id)!, input, requested, pinned);
       if (document === undefined) continue;
-      const summary = input.summaries.get(id);
+      const link = summaryLinks.get(id);
+      const saved =
+        link === undefined || document === "oversized"
+          ? undefined
+          : yield* readSummary(id).pipe(Effect.orElseSucceed(() => undefined));
+      const summary =
+        saved !== undefined && saved.linkRevision === link?.revision
+          ? {
+              revision: saved.sourceRevision,
+              summaryRevision: saved.summaryRevision,
+              text: saved.text,
+            }
+          : undefined;
       documents.set(
         id,
         document === "oversized" || summary === undefined ? document : { ...document, summary },
@@ -306,7 +443,17 @@ const make = Effect.gen(function* () {
       ...input,
       documents,
       bodyBudgetBytes: input.recovery ? Infinity : input.bodyBudgetBytes,
-    }).map((delivery): Delivery => {
+    }).map((selected): Delivery => {
+      const link = summaryLinks.get(selected.documentId);
+      const delivery =
+        link === undefined
+          ? selected
+          : {
+              ...selected,
+              linkId: link.id,
+              linkRevision: link.revision,
+              summaryRevision: selected.summaryRevision ?? 0,
+            };
       const source = sources.get(delivery.documentId);
       return !documents.has(delivery.documentId) ||
         source === undefined ||
@@ -369,8 +516,13 @@ const make = Effect.gen(function* () {
     return { content: packed.content, receipts: packed.receipts, nextOffset };
   });
 
-  return AttachedDocuments.of({ select, recover });
+  return { select, recover, saveSummary };
 });
+
+export class AttachedDocuments extends Context.Service<
+  AttachedDocuments,
+  Effect.Success<typeof make>
+>()("weave/threadWorkspace/AttachedDocuments") {}
 
 export const layer = Layer.effect(AttachedDocuments, make);
 
@@ -393,6 +545,9 @@ function recoveryRow(entry: Delivery) {
     JSON.stringify({
       source: label,
       groups: entry.groups,
+      linkId: entry.linkId,
+      linkRevision: entry.linkRevision,
+      summaryRevision: entry.summaryRevision,
       revision: entry.revision,
       requested: entry.requested,
       status,
@@ -430,7 +585,12 @@ function packRecovery(entries: readonly Delivery[], budget: number, hasOmissions
     remaining -= Buffer.byteLength(row);
     deliveries.push(entry);
     if (mode !== undefined && entry.delivery === mode && entry.revision !== undefined) {
-      receipts.push({ documentId: entry.documentId, revision: entry.revision, mode });
+      receipts.push({
+        documentId: entry.documentId,
+        revision: entry.revision,
+        mode,
+        ...(entry.summaryRevision === undefined ? {} : { summaryRevision: entry.summaryRevision }),
+      });
     }
   }
   if ((hasOmissions || omittedIds.length > 0) && Buffer.byteLength(omitted) <= remaining)

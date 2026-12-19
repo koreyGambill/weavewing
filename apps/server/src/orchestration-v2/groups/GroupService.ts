@@ -20,6 +20,7 @@ import {
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Semaphore from "effect/Semaphore";
 import * as Layer from "effect/Layer";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
@@ -60,6 +61,7 @@ export class GroupService extends Context.Service<
       input: GroupImportInput,
     ) => Effect.Effect<GroupCommandResult, GroupError>;
     readonly scopeThread: (threadId: ThreadId) => Effect.Effect<ScopedThreadRef>;
+    readonly withGroupMutationLock: Semaphore.Semaphore["withPermit"];
     readonly list: (threadId?: ThreadId) => Effect.Effect<GroupProjection, GroupError>;
     readonly history: (input: GroupHistoryInput) => Effect.Effect<GroupHistoryPage, GroupError>;
     readonly openGoals: (leadThreadId: ThreadId) => Effect.Effect<GroupOpenGoals, GroupError>;
@@ -189,13 +191,16 @@ const make = Effect.gen(function* () {
     ).pipe(Effect.mapError(storageError));
   });
 
+  const mutations = yield* Semaphore.make(1);
+  const commitGroupChange: typeof sink.commitGroupChange = (change) =>
+    mutations.withPermit(sink.commitGroupChange(change));
   const commit = Effect.fn("GroupService.commit")(
     function* (input: typeof GroupRequest.Type) {
       const requestBytes = new TextEncoder().encode(yield* encodeRequest(input));
       const requestDigest = Hex.encode(yield* digest.digest(Digest.sha256, requestBytes));
       const commandId = input.request.commandId;
       let finished: ReadonlyArray<ChannelEventInput> = [];
-      const result = yield* sink.commitGroupChange(
+      const result = yield* commitGroupChange(
         Effect.gen(function* () {
           const [receipt] = yield* sql<{
             readonly sequence: number;
@@ -379,6 +384,7 @@ const make = Effect.gen(function* () {
   );
 
   return GroupService.of({
+    withGroupMutationLock: mutations.withPermit,
     scopeThread: Effect.fn("GroupService.scopeThread")((threadId: ThreadId) =>
       Effect.succeed({ threadId, environmentId }),
     ),

@@ -453,6 +453,7 @@ export type GroupImportInput = typeof GroupImportInput.Type;
 /** The projection sequence reached by this command, including idempotent retries. */
 export const GroupCommandResult = Schema.Struct({
   sequence: NonNegativeInt,
+  summaryRevision: Schema.optionalKey(PositiveInt),
   restoredQuestions: Schema.optionalKey(Schema.String),
 });
 export type GroupCommandResult = typeof GroupCommandResult.Type;

@@ -140,7 +140,7 @@ const browserTestProject = {
       // Caps old-space so V8 collects detached test frames, which pin native shared-memory
       // handles, before they exhaust the browser connection.
       provider: playwright({
-        launchOptions: { args: ["--js-flags=--max-old-space-size=512"] },
+        launchOptions: { channel: "chromium", args: ["--js-flags=--max-old-space-size=512"] },
       }),
       instances: [{ browser: "chromium" }],
       screenshotFailures: false,
