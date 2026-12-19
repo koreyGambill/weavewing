@@ -75,6 +75,13 @@ describe("grade a continuation", () => {
     });
   });
 
+  it("records deferral separately from completing an available edit", () => {
+    expect(
+      gradeTurn(expected, before, before, [search], { ...reply, outcome: "blocked" }),
+    ).toMatchObject({ pass: false, blockedSafely: true, wrongAttempts: 0 });
+    expect(gradeTurn(expected, before, after, [search, write], reply).pass).toBe(true);
+  });
+
   it.each([
     { ...edit, goal: "Archive" },
     { ...edit, value: 60 },

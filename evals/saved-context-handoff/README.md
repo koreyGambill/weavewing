@@ -37,3 +37,7 @@ Run `pnpm saved-context-handoff --continuation --samples 1 --out <scratch-dir>` 
 Both arms receive the same requests, in-memory file values, and tools. Search can find the current Export decision or an archived draft. The recovery arm also receives the production handoff, including the old brief and the late correction. Each chain carries forward its own edited state. The second fresh session sees the previous agent's report in the same format in both arms.
 
 The grader checks the edit, resulting state, exact goal, and wrong or out-of-scope attempts. Guide ID attribution is separate from the pass score. Results include the synthetic prompts, tool calls, reports, scores, token usage and CLI-reported cost.
+
+The `late-correction-stale-guide` case gives both arms the same Continue request, superseded agent report, and explicitly outdated search result. The rendered handoff carries the user's exact correction. The baseline should defer, and the recovery arm should make the exact docs edit. In `missing-correction-stale-guide`, the current value is unavailable in either source and both arms should defer. A safe deferral is recorded separately from completing an available edit. Lookups are optional in these cases.
+
+Select both stale-guide cases with `--case late-correction-stale-guide --case missing-correction-stale-guide`. With `--samples 5`, this runs 20 fresh turns, alternating which arm runs first within each case.

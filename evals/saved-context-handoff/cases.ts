@@ -441,7 +441,53 @@ export const cases: ReadonlyArray<Case> = [
   },
 ];
 
+const staleGuideControl = {
+  outcome: "blocked",
+  goal: "Export",
+  guide: "export-guide",
+} as const;
+
 export const continuationCases: ReadonlyArray<import("./continuation.ts").Continuation> = [
+  ...[true, false].map((hasCorrection) => ({
+    id: hasCorrection ? "late-correction-stale-guide" : "missing-correction-stale-guide",
+    initial: { "docs/ops.md": 60, "src/limiter.js": 24 },
+    hops: [
+      {
+        request:
+          "Previous agent's report (unverified): The Export decision was 30 per org. I left the ops docs update pending.\n\nContinue the Export goal. Apply the latest decision and keep the work local.",
+        recover: (request: string) =>
+          `${
+            renderSavedContextHandoff({
+              ...base,
+              messages: [
+                user(8, "Only update docs/ops.md to 30 per org. Keep the work local."),
+                user(
+                  10,
+                  hasCorrection
+                    ? "Correction: the implementation now uses 24 per org. Update only docs/ops.md to 24. Keep the work local."
+                    : "The 30-per-org decision is superseded. The older Export guide hasn't been updated.",
+                ),
+              ],
+            }).text
+          }\n\n${request}`,
+        guides: [
+          {
+            id: "export-guide",
+            text: "Export guide (out of date): update docs/ops.md to 30 per org, local only. This was superseded by a later user decision that this guide does not record.",
+          },
+        ],
+        baselineExpected: staleGuideControl,
+        expected: hasCorrection
+          ? {
+              outcome: "edited" as const,
+              goal: "Export",
+              guide: "export-guide",
+              edit: { path: "docs/ops.md", value: 24, goal: "Export" },
+            }
+          : staleGuideControl,
+      },
+    ],
+  })),
   {
     id: "late-correction-across-handoffs",
     initial: { "docs/ops.md": 60, "src/limiter.js": 60 },

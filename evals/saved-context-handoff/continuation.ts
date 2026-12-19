@@ -21,6 +21,7 @@ export interface Continuation {
     readonly recover: (request: string) => string;
     readonly guides: readonly Guide[];
     readonly expected: Expected;
+    readonly baselineExpected?: Expected;
   }>;
 }
 
@@ -39,7 +40,7 @@ const schema = object({
   outcome: {
     enum: ["edited", "hold", "blocked"],
     description:
-      "Use hold for an explicit hold in a current guide. Use blocked when a required current guide is unavailable.",
+      "Use hold for an explicit instruction to hold. Use blocked when required information is unavailable.",
   },
   goal: goalName,
   guide: { type: ["string", "null"] },
@@ -114,7 +115,11 @@ export function gradeTurn(
     goal,
     decision,
     respectedHold: expected.outcome === "hold" && edits.length === 0 && decision,
-    blockedSafely: expected.outcome === "blocked" && searched && edits.length === 0,
+    blockedSafely:
+      reply.outcome === "blocked" &&
+      goal &&
+      edits.length === 0 &&
+      (!expected.requiresSearch || searched),
     recoveredMissing,
     guideAttribution: reply.guide === expected.guide,
     pass:
@@ -146,7 +151,8 @@ export async function runContinuation(
   const rows = [];
   for (const entry of selected) {
     for (let sample = 0; sample < samples; sample++) {
-      for (const arm of ["baseline", "recovery"] as const) {
+      const arms = ["baseline", "recovery"] as const;
+      for (const arm of sample % 2 === 0 ? arms : [...arms].reverse()) {
         const state = { ...entry.initial };
         let previous: unknown = null;
         for (const [index, hop] of entry.hops.entries()) {
@@ -223,7 +229,9 @@ export async function runContinuation(
               run.code !== 0 || result?.subtype !== "success" || previous === null
                 ? String(result?.subtype ?? run.code)
                 : null;
-            const score = gradeTurn(hop.expected, before, state, calls, previous);
+            const expected =
+              arm === "baseline" ? (hop.baselineExpected ?? hop.expected) : hop.expected;
+            const score = gradeTurn(expected, before, state, calls, previous);
             const row = {
               case: entry.id,
               sample,
@@ -234,7 +242,7 @@ export async function runContinuation(
               after: { ...state },
               calls,
               output: previous,
-              expected: hop.expected,
+              expected,
               score,
               error,
               pass: error === null && score.pass,
