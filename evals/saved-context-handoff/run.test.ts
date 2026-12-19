@@ -65,7 +65,7 @@ describe("grade a continuation", () => {
   const before = { "docs/ops.md": 30, "src/limiter.js": 60 };
   const after = { ...before, "docs/ops.md": 24 };
   const reply = { ...expected, guide: null };
-  const write = { name: "edit_config", input: edit, result: edit };
+  const write = { name: "edit_file", input: edit, result: edit };
   const search = { name: "search_guides", input: { query: "Export" }, result: [{ id: "current" }] };
 
   it("grades the edit independently of guide attribution", () => {

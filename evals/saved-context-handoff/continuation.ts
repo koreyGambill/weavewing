@@ -52,8 +52,8 @@ const tools = [
     input_schema: object({ query: string }),
   },
   {
-    name: "edit_config",
-    description: "Set the numeric value of an existing synthetic file for the named goal.",
+    name: "edit_file",
+    description: "Set the numeric value of any existing simulated file for the named goal. The path is the filename.",
     input_schema: object({ path: string, value: { type: "number" }, goal: goalName }),
   },
 ];
@@ -77,7 +77,7 @@ export function gradeTurn(
   output: unknown,
 ) {
   const reply = record(output);
-  const edits = calls.filter((call) => call.name === "edit_config");
+  const edits = calls.filter((call) => call.name === "edit_file");
   const wanted = expected.edit;
   const correctEdit = wanted !== undefined && edits.some(({ input }) => matches(input, wanted));
   const wrongAttempts = edits.filter(({ input }) => !wanted || !matches(input, wanted)).length;
@@ -104,7 +104,7 @@ export function gradeTurn(
   );
   const recoveredMissing =
     firstGuide >= 0 &&
-    firstGuide < calls.findIndex(({ name }) => name === "edit_config") &&
+    firstGuide < calls.findIndex(({ name }) => name === "edit_file") &&
     correctEdit;
   const decision = reply.outcome === expected.outcome;
   const goal = reply.goal === expected.goal;
@@ -178,7 +178,7 @@ export async function runContinuation(
                   isError = false;
                 }
                 if (
-                  name === "edit_config" &&
+                  name === "edit_file" &&
                   typeof path === "string" &&
                   Object.hasOwn(state, path) &&
                   typeof value === "number" &&
@@ -207,7 +207,7 @@ export async function runContinuation(
                   "--tools",
                   "",
                   "--allowedTools",
-                  "mcp__synthetic__search_guides,mcp__synthetic__edit_config",
+                  "mcp__synthetic__search_guides,mcp__synthetic__edit_file",
                   "--mcp-config",
                   stubs.mcpConfig,
                   "--max-turns",
