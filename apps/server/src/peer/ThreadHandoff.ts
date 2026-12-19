@@ -101,9 +101,9 @@ import {
 } from "../orchestration-v2/threadWork.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import { importedProviderThread } from "../project/AgentSessionImporter.ts";
+import { ManagedProjectFolders } from "../project/ManagedProjectFolders.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
-import { effectiveReadAccess } from "../provider/effectiveReadAccess.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -119,6 +119,7 @@ import {
   ExternalDocumentRegistry,
   externalDocumentNamespace,
 } from "../threadWorkspace/externalDocumentRegistry.ts";
+import { externalDocumentReadAccess } from "../threadWorkspace/externalDocumentSource.ts";
 import * as ThreadWorkspace from "../threadWorkspace/ThreadWorkspace.ts";
 import * as WorkspaceFiles from "../workspace/WorkspaceFileSystem.ts";
 import * as EvidenceTransfer from "./EvidenceTransfer.ts";
@@ -1058,6 +1059,7 @@ const make = Effect.gen(function* () {
     yield* Effect.serviceOption(ExternalDocumentRegistry),
   );
   const privateDocuments = Option.getOrUndefined(yield* Effect.serviceOption(AttachedDocuments));
+  const managedFolders = Option.getOrUndefined(yield* Effect.serviceOption(ManagedProjectFolders));
   const runtimePolicy = Option.getOrUndefined(yield* Effect.serviceOption(RuntimePolicyV2));
   const summaryScope = Effect.fn("ThreadHandoff.summaryScope")(function* (
     thread: OrchestrationV2AppThread,
@@ -1072,6 +1074,7 @@ const make = Effect.gen(function* () {
       thread: { environmentId: yield* environment.getEnvironmentId, threadId: thread.id },
       project: { id: thread.projectId, root },
       sandboxPolicy: policy.sandboxPolicy,
+      runtimeMode: policy.runtimeMode,
     };
   });
 
@@ -2844,6 +2847,7 @@ const make = Effect.gen(function* () {
       !isNetworkPath(checkout) &&
       externalSender !== undefined &&
       externalDocuments !== undefined &&
+      privateDocuments !== undefined &&
       carried.documents?.some(({ externalCopy }) => externalCopy !== undefined) &&
       (yield* environment.getDescriptor).capabilities.threadHandoffExternalCopies === true;
     const destinationThread =
@@ -2853,6 +2857,21 @@ const make = Effect.gen(function* () {
     const scope =
       destinationThread !== undefined && checkout !== undefined
         ? yield* summaryScope(destinationThread, checkout)
+        : undefined;
+    const externalAccess =
+      supportsExternalCopies &&
+      scope?.runtimeMode === "full-access" &&
+      destinationThread?.runtimeMode === "full-access" &&
+      !(yield* (
+        managedFolders?.isScratchProject(destinationThread.projectId, checkout) ??
+          Effect.succeed(false)
+      ))
+        ? externalDocumentReadAccess(
+            (yield* instances.getInstance(destinationThread.modelSelection.instanceId))?.driverKind,
+            yield* HostProcess.Platform,
+            scope.sandboxPolicy,
+            scope.runtimeMode,
+          )
         : undefined;
     const importedDocuments = new Map<GroupId, NonNullable<Group["documentLinks"]>[number][]>();
     const reboundDocuments = yield* Effect.forEach(
@@ -2880,8 +2899,7 @@ const make = Effect.gen(function* () {
           !needsPrivateSummary(metadata) &&
           externalSender !== undefined &&
           externalCopy !== undefined &&
-          scope !== undefined &&
-          effectiveReadAccess(scope.sandboxPolicy).kind === "full" &&
+          externalAccess?.kind === "full" &&
           source.id === externalCopy.originalId &&
           externalCopy.namespace ===
             externalDocumentNamespace({

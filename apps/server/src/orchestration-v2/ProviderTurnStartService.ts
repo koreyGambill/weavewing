@@ -2,6 +2,7 @@ import { eligibleGroups, type RetainedDelivery } from "../threadWorkspace/docume
 import * as HostProcess from "@weave/shared/HostProcess";
 import {
   canReadExternalDocumentPath,
+  documentRecoverySandboxPolicy,
   externalDocumentReadAccess,
 } from "../threadWorkspace/externalDocumentSource.ts";
 import { ExternalDocumentRegistry } from "../threadWorkspace/externalDocumentRegistry.ts";
@@ -2026,11 +2027,10 @@ export const layer: Layer.Layer<
       } = yield* preparePrompt({
         policy: {
           ...resolvedRuntimePolicy,
-          sandboxPolicy:
-            resolvedRuntimePolicy.sandboxPolicy === undefined &&
-            resolvedRuntimePolicy.runtimeMode === "full-access"
-              ? { type: "dangerFullAccess" }
-              : resolvedRuntimePolicy.sandboxPolicy,
+          sandboxPolicy: documentRecoverySandboxPolicy(
+            resolvedRuntimePolicy.sandboxPolicy,
+            resolvedRuntimePolicy.runtimeMode,
+          ),
         },
         documentCheckout:
           isScratch || sandboxKind === "externalSandbox"

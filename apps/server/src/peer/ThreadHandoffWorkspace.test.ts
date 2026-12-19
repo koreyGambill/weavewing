@@ -77,7 +77,9 @@ import {
 } from "../orchestration-v2/importedHistory.ts";
 import { importedProviderThread } from "../project/AgentSessionImporter.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
-import { RuntimePolicyV2 } from "../orchestration-v2/RuntimePolicy.ts";
+import * as RuntimePolicy from "../orchestration-v2/RuntimePolicy.ts";
+import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
+import { documentRecoverySandboxPolicy } from "../threadWorkspace/externalDocumentSource.ts";
 import * as AttachedDocuments from "../threadWorkspace/AttachedDocuments.ts";
 import * as ExternalRegistry from "../threadWorkspace/externalDocumentRegistry.ts";
 import { readGroupProjection } from "../orchestration-v2/groups/GroupStore.ts";
@@ -359,6 +361,8 @@ const layerSessionImport = (
     Layer.mock(ProviderInstanceRegistry.ProviderInstanceRegistry)({
       getInstance: (instanceId) =>
         Effect.succeed({
+          driverKind: ProviderDriverKind.make(instanceId),
+          snapshot: { getSnapshot: Effect.succeed({}) },
           nativeSessionHome:
             instanceId === claudeInstance ? providerHomes.claude : providerHomes.codex,
         } as ProviderInstance),
@@ -639,6 +643,7 @@ const serveBox = (
     readonly failedSiblingLaunches?: number;
     /** The project's default runtime mode here. */
     readonly projectRuntimeMode?: RuntimeMode;
+    readonly sandboxPolicy?: unknown;
   } = {},
 ) =>
   Effect.gen(function* () {
@@ -648,16 +653,20 @@ const serveBox = (
       ThreadHandoff.layer.pipe(
         Layer.provideMerge(AttachedDocuments.layer),
         Layer.provide(ExternalRegistry.layer),
-        Layer.provide(
-          Layer.mock(RuntimePolicyV2)({
-            resolve: ({ thread }) =>
-              Effect.succeed({
-                runtimeMode: thread.runtimeMode,
-                interactionMode: thread.interactionMode,
-                cwd: thread.worktreePath ?? "",
-                sandboxPolicy: { type: "dangerFullAccess" },
+        Layer.provideMerge(
+          options.sandboxPolicy === undefined
+            ? RuntimePolicy.layerFromProjectStore.pipe(
+                Layer.provide(Layer.mock(ProjectStore.ProjectStoreV2)({})),
+              )
+            : Layer.mock(RuntimePolicy.RuntimePolicyV2)({
+                resolve: ({ thread }) =>
+                  Effect.succeed({
+                    runtimeMode: thread.runtimeMode,
+                    interactionMode: thread.interactionMode,
+                    cwd: thread.worktreePath,
+                    sandboxPolicy: options.sandboxPolicy,
+                  }),
               }),
-          }),
         ),
         Layer.provide(layerWorkspaceFiles),
         Layer.provideMerge(
@@ -783,6 +792,7 @@ const sourceThreadEvents = (
     readonly commands: ReadonlyArray<string>;
     readonly pullRequests: OrchestrationV2AppThread["pullRequests"];
     readonly runtimeMode?: RuntimeMode;
+    readonly modelInstance?: ProviderInstanceId;
     readonly worktreePath?: string;
     readonly developmentEnvironment?: OrchestrationV2AppThread["developmentEnvironment"];
   } = { commands: [], pullRequests: undefined },
@@ -823,9 +833,9 @@ const sourceThreadEvents = (
     id: sourceThreadId,
     projectId,
     title: "Ship the handoff",
-    providerInstanceId: session?.instanceId ?? provider,
+    providerInstanceId: session?.instanceId ?? extra.modelInstance ?? provider,
     modelSelection: {
-      instanceId: session?.instanceId ?? provider,
+      instanceId: session?.instanceId ?? extra.modelInstance ?? provider,
       model: session?.model ?? "gpt-5.4",
     },
     runtimeMode: extra.runtimeMode ?? "approval-required",
@@ -1016,6 +1026,7 @@ const laptopHandoff = (
     /** Pull requests linked to the thread. */
     readonly pullRequests?: OrchestrationV2AppThread["pullRequests"];
     readonly runtimeMode?: RuntimeMode;
+    readonly modelInstance?: ProviderInstanceId;
     /** Overrides the source thread's checkout path and bound Xwing environment. */
     readonly ownEnvironment?: {
       readonly worktreePath: string;
@@ -1074,17 +1085,7 @@ const laptopHandoff = (
       ThreadHandoff.layer.pipe(
         Layer.provideMerge(AttachedDocuments.layer),
         Layer.provide(ExternalRegistry.layer),
-        Layer.provide(
-          Layer.mock(RuntimePolicyV2)({
-            resolve: ({ thread }) =>
-              Effect.succeed({
-                runtimeMode: thread.runtimeMode,
-                interactionMode: thread.interactionMode,
-                cwd: thread.worktreePath ?? "",
-                sandboxPolicy: { type: "dangerFullAccess" },
-              }),
-          }),
-        ),
+        Layer.provide(RuntimePolicy.layer),
         Layer.provide(layerWorkspaceFiles),
         Layer.provideMerge(
           XwingEnvironmentPull.layer.pipe(
@@ -1180,6 +1181,7 @@ const laptopHandoff = (
           ...sourceThreadEvents(machines, options.session, {
             commands: options.xwing?.commands ?? [],
             pullRequests: options.pullRequests,
+            ...(options.modelInstance !== undefined && { modelInstance: options.modelInstance }),
             ...(options.runtimeMode !== undefined && { runtimeMode: options.runtimeMode }),
             ...(options.ownEnvironment !== undefined && {
               worktreePath: options.ownEnvironment.worktreePath,
@@ -3968,6 +3970,9 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
     "summary-retry-edited",
     "external-retry",
     "external-denied",
+    "external-restricted",
+    "external-approval",
+    "external-non-codex",
     "external-edited",
     "external-conversation",
   ] as const)("protects attached documents during %s handoff", (mode) =>
@@ -4008,10 +4013,18 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
         mode === "summary-retry-edited";
       const privateMarker = "Private handoff summary marker";
       const pinnedSummary = mode === "summary-project-pinned";
-      const { peer, box } = yield* serveBox(machines, destination, [], { received });
+      const { peer, box } = yield* serveBox(machines, destination, [], {
+        received,
+        ...(externalMode && {
+          projectRuntimeMode: mode === "external-approval" ? "approval-required" : "full-access",
+        }),
+        ...(mode === "external-restricted" && { sandboxPolicy: { type: "readOnly" } }),
+      });
       const dispatched: Array<OrchestrationV2ServerCommand> = [];
       const source = yield* laptopHandoff(machines, peer, "full-access", dispatched, {
         running: mode === "running",
+        ...(externalMode && { runtimeMode: "full-access" }),
+        ...(mode === "external-non-codex" && { modelInstance: claudeInstance }),
         ...((mode === "negotiated" ||
           mode === "summary-retry-edited" ||
           mode === "external-retry") && { loseReceipts: 1 }),
@@ -4292,6 +4305,30 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
         assert.isEmpty(dispatched);
         return;
       }
+      if (
+        mode === "external-restricted" ||
+        mode === "external-approval" ||
+        mode === "external-non-codex"
+      ) {
+        for (const attempt of [source.move(), source.move()]) {
+          const rejected = yield* attempt.pipe(Effect.flip);
+          assert.include(rejected.message, "records could not be saved");
+        }
+        assert.isEmpty(dispatched);
+        const targetSql = Context.get(box, SqlClient.SqlClient);
+        const projection = yield* readGroupProjection(targetSql);
+        assert.isEmpty(projection.groups.flatMap(({ documentLinks }) => documentLinks ?? []));
+        const rows = yield* targetSql<{ runtime_mode: RuntimeMode; provider_instance_id: string }>`
+          SELECT runtime_mode, provider_instance_id FROM orchestration_v2_projection_threads
+        `;
+        assert.deepEqual(rows, [
+          {
+            runtime_mode: mode === "external-approval" ? "approval-required" : "full-access",
+            provider_instance_id: mode === "external-non-codex" ? claudeInstance : provider,
+          },
+        ]);
+        return;
+      }
       const moved = yield* source.move(
         mode === "conversation" ||
           mode === "summary-conversation" ||
@@ -4349,6 +4386,12 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
           1,
         );
         assert.notStrictEqual(targetLinks[0]?.groupId, id(20));
+        assert.strictEqual(target.thread.runtimeMode, "full-access");
+        const policy = yield* Context.get(box, RuntimePolicy.RuntimePolicyV2).resolve({
+          thread: target.thread,
+          modelSelection: target.thread.modelSelection,
+        });
+        assert.isUndefined(policy.sandboxPolicy);
         const recovered = yield* Context.get(rebuilt, AttachedDocuments.AttachedDocuments).recover({
           projection,
           thread: targetThread,
@@ -4356,7 +4399,7 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
           links: targetLinks,
           retained: [],
           bodyBudgetBytes: 8192,
-          sandboxPolicy: { type: "dangerFullAccess" },
+          sandboxPolicy: documentRecoverySandboxPolicy(policy.sandboxPolicy, policy.runtimeMode),
         });
         assert.include(recovered.content, "# External revision");
         return;

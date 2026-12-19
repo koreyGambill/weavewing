@@ -8,6 +8,12 @@ import type { GroupDocumentSource } from "@weave/contracts";
 import { isNetworkPath } from "@weave/shared/path";
 import { effectiveReadAccess } from "../provider/effectiveReadAccess.ts";
 
+export function documentRecoverySandboxPolicy(sandboxPolicy: unknown, runtimeMode?: string) {
+  return sandboxPolicy === undefined && runtimeMode === "full-access"
+    ? { type: "dangerFullAccess" }
+    : sandboxPolicy;
+}
+
 export function externalDocumentReadAccess(
   driver: string | undefined,
   platform: NodeJS.Platform,
@@ -16,11 +22,7 @@ export function externalDocumentReadAccess(
 ) {
   // Codex sends its sandbox policy on turn start. Other adapters may enforce additional read rules.
   if (driver !== "codex" || (platform !== "linux" && platform !== "darwin")) return undefined;
-  const access = effectiveReadAccess(
-    sandboxPolicy === undefined && runtimeMode === "full-access"
-      ? { type: "dangerFullAccess" }
-      : sandboxPolicy,
-  );
+  const access = effectiveReadAccess(documentRecoverySandboxPolicy(sandboxPolicy, runtimeMode));
   if (access.kind === "unknown" || (platform === "darwin" && access.kind !== "full"))
     return undefined;
   return access;
