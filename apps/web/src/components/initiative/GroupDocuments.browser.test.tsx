@@ -1,9 +1,11 @@
 import {
+  CreateDesignDocumentError,
   EnvironmentId,
   Group,
   PRIMARY_LOCAL_ENVIRONMENT_ID,
   type DesktopBridge,
 } from "@weave/contracts";
+import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -18,6 +20,62 @@ const { change } = vi.hoisted(() => ({ change: vi.fn() }));
 vi.mock("./state", () => ({
   useGoalMutation: () => ({ allowed: true, pending: false, change }),
 }));
+
+const server = vi.hoisted(() => ({
+  capabilities: {} as { designDocumentCreation?: boolean },
+  writeAllowed: false,
+  readAllowed: false,
+  create: vi.fn(),
+  attach: vi.fn(),
+}));
+
+vi.mock(import("../../state/groups"), async (original) => {
+  const { Atom } = await import("effect/reactivity");
+  const { groupEnvironment } = await original();
+  return {
+    groupEnvironment: {
+      ...groupEnvironment,
+      createDesignDocument: {
+        ...groupEnvironment.createDesignDocument,
+        permissionAtom: () => Atom.make(server.writeAllowed),
+      },
+      attachExternalDocument: {
+        ...groupEnvironment.attachExternalDocument,
+        permissionAtom: () => Atom.make(server.readAllowed),
+      },
+    },
+  };
+});
+
+vi.mock(import("../../state/server"), async (original) => {
+  const actual = await original();
+  const { Atom } = await import("effect/reactivity");
+  return {
+    ...actual,
+    serverEnvironment: {
+      ...actual.serverEnvironment,
+      configValueAtom: (() => Atom.make(server.capabilities)) as never,
+    },
+  };
+});
+
+vi.mock(import("../../state/use-atom-command"), async (original) => {
+  const { groupEnvironment } = await import("../../state/groups");
+  return {
+    ...(await original()),
+    useAtomCommand: ((command: unknown) =>
+      command === groupEnvironment.createDesignDocument ? server.create : server.attach) as never,
+  };
+});
+
+function setupDocuments(capabilities: typeof server.capabilities, writeAllowed: boolean) {
+  server.capabilities = capabilities;
+  server.writeAllowed = writeAllowed;
+  server.readAllowed = true;
+  server.create.mockReset();
+  server.attach.mockReset();
+  change.mockReset();
+}
 
 const localId = EnvironmentId.make(PRIMARY_LOCAL_ENVIRONMENT_ID);
 const decodeGroup = Schema.decodeUnknownSync(Group);
@@ -74,6 +132,7 @@ it.each([
     },
   ],
 ])("keeps document actions and pin labels with %s", async (_scenario, bootstrap) => {
+  setupDocuments({}, false);
   using _platform = vi.spyOn(window.navigator, "platform", "get").mockReturnValue("MacIntel");
   vi.stubGlobal("desktopBridge", { ...bootstrap, saveDesignDocument: vi.fn() });
   try {
@@ -102,6 +161,7 @@ it.each([
 });
 
 it("offers Save for the local group and clears the pending state after cancel, error, and success", async () => {
+  setupDocuments({ designDocumentCreation: false }, true);
   using _platform = vi.spyOn(window.navigator, "platform", "get").mockReturnValue("MacIntel");
   const saveDesignDocument = vi
     .fn<DesktopBridge["saveDesignDocument"]>()
@@ -141,15 +201,18 @@ it("offers Save for the local group and clears the pending state after cancel, e
     await expect.element(screen.getByRole("button", { name: "Add document" })).toBeVisible();
     await screen.rerender(<GroupDocuments environmentId={localId} group={group} />);
     const save = screen.getByRole("button", { name: "New design document" });
-    await userEvent.click(save);
+    save.element().focus();
+    await userEvent.keyboard("{Enter}");
     await expect.element(save).toBeEnabled();
     await expect.element(screen.getByRole("status")).not.toBeInTheDocument();
-    await userEvent.click(save);
+    save.element().focus();
+    await userEvent.keyboard("{Enter}");
     await expect
       .element(screen.getByText("Choose a different name.", { exact: true }))
       .toBeVisible();
     await expect.element(save).toBeEnabled();
-    await userEvent.click(save);
+    save.element().focus();
+    await userEvent.keyboard("{Enter}");
     await expect
       .element(screen.getByRole("status"))
       .toHaveTextContent(
@@ -162,7 +225,7 @@ it("offers Save for the local group and clears the pending state after cancel, e
 });
 
 it("manages a legacy external document without showing its opaque identifier", async () => {
-  change.mockReset();
+  setupDocuments({}, false);
   const id = "0a80d634-86f7-4e2e-8c1b-95458ed886a0";
   const externalId = "50d9fc67-844d-40b5-8517-4a17e471a806";
   const link = {
@@ -206,4 +269,97 @@ it("manages a legacy external document without showing its opaque identifier", a
   await expect
     .element(screen.getByText("External file · Agent choice · Reference only"))
     .toBeVisible();
+});
+
+const remoteId = EnvironmentId.make("remote");
+const remoteGroup = {
+  ...group,
+  homeProject: { ...group.homeProject, environmentId: remoteId },
+};
+
+it.each([
+  { scenario: "unsupported Linux", capability: { designDocumentCreation: false }, write: true },
+  { scenario: "older Linux", capability: {}, write: true },
+  {
+    scenario: "Linux without filesystem write access",
+    capability: { designDocumentCreation: true },
+    write: false,
+  },
+])("hides creation for $scenario", async ({ capability, write }) => {
+  setupDocuments(capability, write);
+  using _platform = vi.spyOn(window.navigator, "platform", "get").mockReturnValue("Linux x86_64");
+  await using screen = await render(
+    <GroupDocuments environmentId={remoteId} group={remoteGroup} initiative />,
+  );
+  await expect
+    .element(screen.getByRole("button", { name: "New design document" }))
+    .not.toBeInTheDocument();
+  await expect.element(screen.getByRole("button", { name: "Add document" })).toBeVisible();
+});
+
+it("creates a Linux design document and attaches it only on a separate action", async () => {
+  setupDocuments({ designDocumentCreation: true }, true);
+  using _platform = vi.spyOn(window.navigator, "platform", "get").mockReturnValue("Linux x86_64");
+  const message = "A file with that name already exists in the design documents directory.";
+  const path = "/home/test/.weave/documents/Proposal.md";
+  server.create
+    .mockResolvedValueOnce({
+      _tag: "Failure",
+      cause: Cause.fail(new CreateDesignDocumentError({ message })),
+    })
+    .mockResolvedValueOnce({ _tag: "Success", value: { path } });
+  server.attach.mockResolvedValue({ _tag: "Success", value: undefined });
+
+  await using screen = await render(
+    <GroupDocuments environmentId={remoteId} group={remoteGroup} initiative />,
+  );
+  const create = screen.getByRole("button", { name: "New design document" });
+  const filename = screen.getByRole("textbox", { name: "Markdown filename" });
+  const submit = screen.getByRole("button", { name: "Create", exact: true });
+
+  await userEvent.click(create);
+  await expect.element(filename).toHaveValue("Design.md");
+  await userEvent.click(screen.getByRole("button", { name: "Cancel", exact: true }));
+  await expect.element(filename).not.toBeInTheDocument();
+  expect(server.create).not.toHaveBeenCalled();
+
+  await userEvent.click(create);
+  await userEvent.click(submit);
+  await expect.element(screen.getByRole("alert")).toHaveTextContent(message);
+  await expect.element(filename).toHaveValue("Design.md");
+  expect(server.create).toHaveBeenNthCalledWith(1, {
+    environmentId: remoteId,
+    input: { filename: "Design.md" },
+  });
+
+  await filename.fill("Proposal.md");
+  await userEvent.click(submit);
+  await expect
+    .element(screen.getByRole("status"))
+    .toHaveTextContent(
+      `Saved to ${path}. To link it here, choose Add document and enter the saved path.`,
+    );
+  await expect.element(filename).not.toBeInTheDocument();
+  expect(server.create).toHaveBeenNthCalledWith(2, {
+    environmentId: remoteId,
+    input: { filename: "Proposal.md" },
+  });
+  expect(server.attach).not.toHaveBeenCalled();
+  expect(change).not.toHaveBeenCalled();
+
+  await userEvent.click(screen.getByRole("button", { name: "Add document" }));
+  const markdownPath = screen.getByRole("textbox", { name: "Markdown path" });
+  await markdownPath.fill(path);
+  await userEvent.click(screen.getByRole("button", { name: "Attach", exact: true }));
+  await expect.element(markdownPath).not.toBeInTheDocument();
+  expect(server.attach).toHaveBeenCalledExactlyOnceWith({
+    environmentId: remoteId,
+    input: {
+      commandId: expect.any(String),
+      groupId: remoteGroup.id,
+      linkId: expect.any(String),
+      path,
+    },
+  });
+  expect(change).not.toHaveBeenCalled();
 });

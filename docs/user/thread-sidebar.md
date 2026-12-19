@@ -370,10 +370,18 @@ On Linux, an explicit sandbox policy can also allow reads from specific
 folders. On macOS, full filesystem read access is required. Other providers
 skip external links when restoring context.
 
+On a supported Linux server, choose **New design document**, enter a new Markdown
+filename such as `Design.md`, and choose **Create**. This requires filesystem
+write access on the hosting environment. The default folder is
+`~/.weave/documents` on that server, or `documents` under a custom Weavewing home.
+To change it, use **Settings → Threads → Design documents**.
+
 On a Mac running its own Weavewing server, **New design document** opens
 the Save dialog. Choose a new filename ending in `.md`. Set the starting folder
-in **Settings → Threads → Design documents**. Saving creates the file only.
-To attach it here, choose **Add document** and enter the saved path.
+in **Settings → Threads → Design documents**.
+
+On either platform, attach the saved file separately. Choose **Add document**
+and enter the path shown after saving.
 
 Expand a goal and choose **Goal history** to see who changed it and when.
 Open **Change details** to compare notes, assignments or ticket links. Choose
