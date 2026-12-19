@@ -19,6 +19,19 @@ export interface ExternalDocumentSource {
   };
 }
 
+export const externalDocumentIdentity = ({
+  environmentId,
+  projectId,
+  locator,
+}: Omit<ExternalDocumentSource, "kind" | "id">) =>
+  JSON.stringify([
+    environmentId,
+    projectId,
+    locator.path,
+    locator.directoryDevice,
+    locator.directoryInode,
+  ]);
+
 export function externalMarkdownPath(target: string) {
   return (
     target.length <= 4096 &&
@@ -42,6 +55,16 @@ const localFileSystems = new Set(
     zfs: 0x2fc12fc1,
   }),
 );
+
+export async function supportsExternalMarkdownLocation(target: string, platform: NodeJS.Platform) {
+  if (platform === "darwin") return true;
+  if (platform !== "linux") return false;
+
+  for (let current = target; ; current = NodePath.posix.dirname(current)) {
+    if (!localFileSystems.has((await NodeFSP.statfs(current)).type)) return false;
+    if (current === "/") return true;
+  }
+}
 
 const descriptor = (handle: NodeFSP.FileHandle) => `/proc/self/fd/${handle.fd}`;
 

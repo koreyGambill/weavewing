@@ -31,6 +31,7 @@ import {
 } from "./documentSelection.ts";
 
 import {
+  externalDocumentIdentity,
   externalMarkdownPath,
   readCheckedExternalMarkdown,
   readExternalMarkdown,
@@ -260,6 +261,7 @@ const make = Effect.gen(function* () {
   const load = Effect.fn("AttachedDocuments.load")(function* (input: SelectInput) {
     const eligible = eligibleGroups(input.projection, input.thread);
     const sources = new Map<string, RecoverySource>();
+    const externalIds = new Map<string, string>();
     const links = input.links.flatMap(({ source, ...link }) => {
       if (
         !eligible.has(link.groupId) ||
@@ -273,7 +275,13 @@ const make = Effect.gen(function* () {
         ((link.userChoice ?? link.choice) === "detach" && !link.userPinned)
       )
         return [];
-      const id = documentId(source);
+      let id = documentId(source);
+      if (source.kind === "external") {
+        const identity = externalDocumentIdentity(source);
+        const previous = externalIds.get(identity);
+        if (previous === undefined) externalIds.set(identity, id);
+        else id = previous;
+      }
       sources.set(id, source);
       return [{ ...link, documentId: id }];
     });

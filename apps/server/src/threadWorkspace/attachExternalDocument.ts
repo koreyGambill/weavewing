@@ -1,6 +1,9 @@
 import {
   ExternalGroupDocumentLabel,
+  type ExternalGroupDocumentReference,
   GroupError,
+  type GroupCommand,
+  type GroupMembershipActor,
   type GroupAttachExternalDocumentInput,
 } from "@weave/contracts";
 import * as HostProcess from "@weave/shared/HostProcess";
@@ -16,6 +19,8 @@ import { ProjectService } from "../project/ProjectService.ts";
 import { WorkspaceFileSystem } from "../workspace/WorkspaceFileSystem.ts";
 import { ExternalDocumentRegistry } from "./externalDocumentRegistry.ts";
 
+import { externalDocumentIdentity, type ExternalDocumentSource } from "./externalDocumentSource.ts";
+
 const isLabel = Schema.is(ExternalGroupDocumentLabel);
 
 export const attachExternalDocument = Effect.fn("attachExternalDocument")(function* (
@@ -25,8 +30,6 @@ export const attachExternalDocument = Effect.fn("attachExternalDocument")(functi
   const projects = yield* ProjectService;
   const workspace = yield* WorkspaceFileSystem;
   const identity = yield* Effect.serviceOption(ServerEnvironmentIdentity);
-  const path = yield* Path.Path;
-  const random = yield* SecureRandom.SecureRandom;
   const unavailable = new GroupError({ reason: "external-document-unavailable" });
   const registry = yield* Effect.serviceOption(ExternalDocumentRegistry);
   if (Option.isNone(registry) || Option.isNone(identity)) return yield* unavailable;
@@ -51,54 +54,90 @@ export const attachExternalDocument = Effect.fn("attachExternalDocument")(functi
   });
   if (locator === undefined) return yield* unavailable;
 
-  const existing = group.documentLinks?.find(({ id }) => id === input.linkId)?.source;
-  const saved =
-    existing?.kind === "external-reference"
-      ? yield* registry.value.resolve(existing, group.id, input.linkId)
-      : undefined;
-  if (
-    existing !== undefined &&
-    (saved?.locator.path !== locator.path ||
-      saved.locator.directoryDevice !== locator.directoryDevice ||
-      saved.locator.directoryInode !== locator.directoryInode)
-  )
-    return yield* new GroupError({ reason: "document-link-conflict" });
+  return yield* registerExternalDocument(
+    { ...input, locator, choice: "reference", homeProject: group.homeProject },
+    groups,
+    registry.value,
+  );
+});
 
-  const id = saved?.id ?? (yield* random.uuidV4());
-  const label = path.basename(locator.path);
-  const source = {
-    ...group.homeProject,
-    kind: "external-reference" as const,
-    id,
-    ...(isLabel(label) ? { label } : {}),
-  };
-  if (saved === undefined) {
-    yield* registry.value
-      .save({ source, groupId: group.id, linkId: input.linkId, locator })
-      .pipe(Effect.mapError(() => unavailable));
-  }
-  return yield* groups
-    .dispatch(
-      {
-        commandId: input.commandId,
-        commands: [
-          {
-            type: "group.attach-document",
-            groupId: group.id,
-            linkId: input.linkId,
-            source,
-            choice: "reference",
-          },
-        ],
-      },
-      undefined,
-      id,
+export const registerExternalDocument = Effect.fn("registerExternalDocument")(function* (
+  input: Pick<GroupAttachExternalDocumentInput, "commandId" | "groupId" | "linkId"> & {
+    locator: ExternalDocumentSource["locator"];
+    homeProject: Pick<ExternalDocumentSource, "environmentId" | "projectId">;
+    choice: Extract<GroupCommand, { type: "group.attach-document" }>["choice"];
+  },
+  groups: GroupService["Service"],
+  registry: ExternalDocumentRegistry["Service"],
+  actor?: GroupMembershipActor,
+) {
+  const path = yield* Path.Path;
+  const random = yield* SecureRandom.SecureRandom;
+  return yield* Effect.gen(function* () {
+    const { groups: inventory } = yield* groups.list();
+    const group = inventory.find(({ id }) => id === input.groupId);
+    if (group === undefined) return yield* new GroupError({ reason: "group-not-found" });
+    if (
+      group.kind === "group" ||
+      group.homeProject.environmentId !== input.homeProject.environmentId ||
+      group.homeProject.projectId !== input.homeProject.projectId
     )
-    .pipe(
-      Effect.tapError((error) =>
-        saved === undefined && error.reason !== "storage"
-          ? registry.value.discard(id)
-          : Effect.void,
-      ),
-    );
+      return yield* new GroupError({ reason: "document-link-scope" });
+
+    const identity = externalDocumentIdentity({ ...group.homeProject, locator: input.locator });
+    let existing: typeof ExternalGroupDocumentReference.Type | undefined;
+    let duplicate = false;
+    for (const link of group.documentLinks ?? []) {
+      const registered =
+        link.source.kind === "external-reference"
+          ? yield* registry.resolve(link.source, group.id, link.id)
+          : undefined;
+      const matches = registered !== undefined && externalDocumentIdentity(registered) === identity;
+      if (link.id === input.linkId) {
+        if (!matches || link.source.kind !== "external-reference")
+          return yield* new GroupError({ reason: "document-link-conflict" });
+        existing = link.source;
+      } else if (matches) {
+        duplicate = true;
+      }
+    }
+    if (duplicate && existing === undefined)
+      return yield* new GroupError({ reason: "document-link-already-attached" });
+
+    const id = existing?.id ?? (yield* random.uuidV4());
+    const label = path.basename(input.locator.path);
+    const source = existing ?? {
+      ...group.homeProject,
+      kind: "external-reference" as const,
+      id,
+      ...(isLabel(label) ? { label } : {}),
+    };
+    if (existing === undefined) {
+      yield* registry
+        .save({ source, groupId: group.id, linkId: input.linkId, locator: input.locator })
+        .pipe(Effect.mapError(() => new GroupError({ reason: "storage" })));
+    }
+    return yield* groups
+      .dispatch(
+        {
+          commandId: input.commandId,
+          commands: [
+            {
+              type: "group.attach-document",
+              groupId: group.id,
+              linkId: input.linkId,
+              source,
+              choice: input.choice,
+            },
+          ],
+        },
+        actor,
+        id,
+      )
+      .pipe(
+        Effect.tapError((error) =>
+          existing === undefined && error.reason !== "storage" ? registry.discard(id) : Effect.void,
+        ),
+      );
+  }).pipe(Effect.uninterruptible, registry.withRegistrationLock);
 });

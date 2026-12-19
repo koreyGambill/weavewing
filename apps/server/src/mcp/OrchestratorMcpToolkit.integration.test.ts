@@ -713,6 +713,31 @@ describe("orchestrator MCP toolkit", () => {
             expect(rejected.reason).toBe("external-document-unavailable");
             const result = yield* attachDirect(direct);
             expect(yield* attachDirect(direct)).toEqual(result);
+            const duplicate = yield* invoke("weave_thread_group_update", {
+              ...externalAttach,
+              clientRequestId: "duplicate-external-document",
+              linkId: "a2d8635c-43f1-44f4-9cbd-29d0748eae35",
+              choice: "full",
+            });
+            expect(duplicate.isError).toBe(true);
+            const otherGroupId = GroupId.make("a2d8635c-43f1-44f4-9cbd-29d0748eae36");
+            yield* groups.dispatch({
+              commandId: CommandId.make("create-other-external-document-initiative"),
+              commands: [
+                {
+                  type: "group.create",
+                  groupId: otherGroupId,
+                  kind: "initiative",
+                  homeProjectId: projectId,
+                  name: "Other initiative",
+                },
+              ],
+            });
+            yield* attachDirect({
+              ...direct,
+              commandId: CommandId.make("attach-external-in-other-initiative"),
+              groupId: otherGroupId,
+            });
             const directProjection = yield* groups.list();
             const link = directProjection.groups.find(({ id }) => id === groupId)
               ?.documentLinks?.[0];
@@ -726,6 +751,21 @@ describe("orchestrator MCP toolkit", () => {
                   groupId,
                   linkId: direct.linkId,
                   expectedRevision: link!.revision,
+                },
+              ],
+            });
+            const remaining = (yield* groups.list()).groups.find(({ id }) => id === otherGroupId)
+              ?.documentLinks?.[0];
+            expect(remaining?.source).toMatchObject({ kind: "external-reference" });
+            expect(remaining?.source).not.toEqual(link?.source);
+            yield* groups.dispatch({
+              commandId: CommandId.make("detach-external-in-other-initiative"),
+              commands: [
+                {
+                  type: "group.detach-document",
+                  groupId: otherGroupId,
+                  linkId: direct.linkId,
+                  expectedRevision: remaining!.revision,
                 },
               ],
             });

@@ -12,7 +12,6 @@ import { assertNotLinked } from "./linkOrigin.ts";
 import {
   isIndefiniteThreadSnooze,
   CommandId,
-  ExternalGroupDocumentLabel,
   GroupError,
   type RunId,
   isProviderAvailable,
@@ -112,6 +111,7 @@ import {
   visibleThreadPullRequests,
 } from "../sourceControl/threadPullRequests.ts";
 import * as Clock from "effect/Clock";
+import { registerExternalDocument } from "../threadWorkspace/attachExternalDocument.ts";
 import { ExternalDocumentRegistry } from "../threadWorkspace/externalDocumentRegistry.ts";
 import { RuntimePolicyV2 } from "../orchestration-v2/RuntimePolicy.ts";
 import { WorkspaceFileSystem } from "../workspace/WorkspaceFileSystem.ts";
@@ -368,7 +368,6 @@ export class OrchestratorMcpService extends Context.Service<
 >()("weave/mcp/OrchestratorMcpService") {}
 
 const isGroupError = Schema.is(GroupError);
-const isExternalGroupDocumentLabel = Schema.is(ExternalGroupDocumentLabel);
 const isThreadManagementError = Schema.is(ThreadManagementService.ThreadManagementError);
 
 function failure(code: OrchestratorMcpFailure["code"], message: string): OrchestratorMcpFailure {
@@ -4368,8 +4367,6 @@ const make = Effect.gen(function* () {
       function* (scope, input) {
         const service = yield* requireGroups;
         const commands: GroupCommand[] = [];
-        let registeredExternalId: string | undefined;
-        let newExternalRegistration = false;
         const groupId = input.groupId;
         if (
           input.action === "create_goal" ||
@@ -4505,7 +4502,7 @@ const make = Effect.gen(function* () {
                 const target = input.source.path;
                 const unavailable = failure(
                   "invalid_request",
-                  "The external Markdown file is unavailable to this caller.",
+                  "The external Markdown file is unavailable to this caller or in an unsupported location.",
                 );
                 if (
                   externalDocuments === undefined ||
@@ -4568,49 +4565,37 @@ const make = Effect.gen(function* () {
                   relativePath: target,
                 });
                 if (locator === undefined) return yield* unavailable;
-                const existing = group.documentLinks?.find(({ id }) => id === input.linkId)?.source;
-                const saved =
-                  existing?.kind === "external-reference"
-                    ? yield* externalDocuments.resolve(existing, groupId, input.linkId)
-                    : undefined;
-                if (
-                  existing !== undefined &&
-                  (saved?.locator.path !== locator.path ||
-                    saved.locator.directoryDevice !== locator.directoryDevice ||
-                    saved.locator.directoryInode !== locator.directoryInode)
-                )
-                  return yield* failure(
-                    "invalid_request",
-                    "This document link ID is already in use.",
-                  );
-                registeredExternalId = saved?.id ?? (yield* random.uuidV4());
-                const label = hostPath.basename(locator.path);
-                const reference = {
-                  ...group.homeProject,
-                  kind: "external-reference" as const,
-                  id: registeredExternalId,
-                  ...(isExternalGroupDocumentLabel(label) ? { label } : {}),
-                };
-                if (saved === undefined) {
-                  yield* externalDocuments
-                    .save({ source: reference, groupId, linkId: input.linkId, locator })
-                    .pipe(
-                      Effect.mapError(() =>
-                        failure(
-                          "orchestration_error",
-                          "The external document link could not be stored.",
-                        ),
-                      ),
-                    );
-                  newExternalRegistration = true;
-                }
-                source = {
-                  type: "group.attach-document",
-                  groupId,
-                  linkId: input.linkId,
-                  source: reference,
-                  choice: input.choice,
-                };
+                const commandId = stableCommandId({
+                  scope,
+                  requestKey: yield* requestKey(input.clientRequestId),
+                  operation: "thread-group-update",
+                });
+                return yield* registerExternalDocument(
+                  {
+                    commandId,
+                    groupId,
+                    linkId: input.linkId,
+                    locator,
+                    choice: input.choice,
+                    homeProject: group.homeProject,
+                  },
+                  service,
+                  externalDocuments,
+                  {
+                    kind: "thread",
+                    threadId: parent.thread.id,
+                    environmentId: scope.environmentId,
+                  },
+                ).pipe(
+                  Effect.provideService(Path.Path, hostPath),
+                  Effect.provideService(SecureRandom.SecureRandom, random),
+                  Effect.mapError((cause) =>
+                    failure(
+                      cause.reason === "storage" ? "orchestration_error" : "invalid_request",
+                      cause.message,
+                    ),
+                  ),
+                );
               } else {
                 source = {
                   type: "group.attach-document",
@@ -4729,16 +4714,8 @@ const make = Effect.gen(function* () {
           (group) => group.id === groupId && group.kind === "goal" && group.status === "paused",
         );
         const result = yield* service
-          .dispatch({ commandId, commands }, actor, registeredExternalId)
+          .dispatch({ commandId, commands }, actor)
           .pipe(
-            Effect.tapError((cause) =>
-              newExternalRegistration &&
-              registeredExternalId !== undefined &&
-              cause.reason !== "storage" &&
-              externalDocuments !== undefined
-                ? externalDocuments.discard(registeredExternalId)
-                : Effect.void,
-            ),
             Effect.mapError((cause) =>
               failure(
                 cause.reason === "storage" ? "orchestration_error" : "invalid_request",
