@@ -362,8 +362,12 @@ operate access and display the filename while keeping the host path private.
 A new link starts as a reference. Choose **Manage → Pin full text** to give the
 document priority when context is restored. It still has to fit. Pausing the
 work suspends automatic loading through that link. Detaching it keeps the file.
-Agents can also attach external Markdown files when they have read access and
-the server supports it.
+External links can be added to open initiatives and goals, including paused work.
+Use a local Markdown file on a supported Linux filesystem or on macOS.
+Agent attachment through MCP and automatic loading of external files require
+Codex. On Linux, Codex needs read access to the file’s location. On macOS,
+Codex needs full filesystem read access. Other providers skip external links
+when restoring context.
 
 On a Mac running its own Weavewing server, **New design document** opens
 the Save dialog. Choose a new filename ending in `.md`. Set the starting folder

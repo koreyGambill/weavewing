@@ -38,7 +38,12 @@ export const attachExternalDocument = Effect.fn("attachExternalDocument")(functi
   const { groups: inventory } = yield* groups.list();
   const group = inventory.find(({ id }) => id === input.groupId);
   if (group === undefined) return yield* new GroupError({ reason: "group-not-found" });
-  if (group.kind === "group" || group.homeProject.environmentId !== environmentId)
+  if (
+    group.kind === "group" ||
+    group.status === "done" ||
+    group.status === "dropped" ||
+    group.homeProject.environmentId !== environmentId
+  )
     return yield* new GroupError({ reason: "document-link-scope" });
 
   const project = yield* projects

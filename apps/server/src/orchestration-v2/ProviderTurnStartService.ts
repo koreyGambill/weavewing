@@ -1,4 +1,9 @@
 import { eligibleGroups, type RetainedDelivery } from "../threadWorkspace/documentSelection.ts";
+import * as HostProcess from "@weave/shared/HostProcess";
+import {
+  canReadExternalDocumentPath,
+  externalDocumentReadAccess,
+} from "../threadWorkspace/externalDocumentSource.ts";
 import { ExternalDocumentRegistry } from "../threadWorkspace/externalDocumentRegistry.ts";
 import * as Documents from "../threadWorkspace/AttachedDocuments.ts";
 import {
@@ -4396,29 +4401,36 @@ export const layer: Layer.Layer<
         const nativeKnown = shape.target.nativeThreadRef?.nativeId != null;
         const previous = nativeKnown && prior?.scope === scope ? prior : undefined;
         const retained = previous?.receipts ?? [];
+        const access = externalDocumentReadAccess(
+          shape.target.driver,
+          yield* HostProcess.Platform,
+          input.policy.sandboxPolicy,
+        );
         const recoveryLinks = yield* Effect.forEach(
           documentLinks,
           Effect.fnUntraced(function* (link) {
             const source = link.source;
-            // Codex receives the sandbox policy on turn/start. Other adapters can apply
-            // provider-side Read rules that the turn starter cannot evaluate.
+            if (source.kind !== "external-reference") return link;
             if (
-              source.kind !== "external-reference" ||
-              shape.target.driver !== "codex" ||
-              externalDocuments === undefined ||
+              access === undefined ||
               checkout === undefined ||
               source.projectId !== projection.thread.projectId ||
               source.environmentId !== documentThread.environmentId
             )
-              return link;
-            const external = yield* externalDocuments.resolve(source, link.groupId, link.id);
-            return external === undefined ? link : { ...link, source: external };
+              return undefined;
+            const external = yield* (
+              externalDocuments?.resolve(source, link.groupId, link.id) ?? Effect.undefined
+            );
+            if (external === undefined) return link;
+            return canReadExternalDocumentPath(access, external.locator.path)
+              ? { ...link, source: external }
+              : undefined;
           }),
         );
         const recovered = yield* documents.recover({
           projection: documentProjection,
           thread: documentThread,
-          links: recoveryLinks,
+          links: recoveryLinks.filter((link) => link !== undefined),
           ...(root === undefined ||
           checkout === undefined ||
           !path.isAbsolute(checkout) ||

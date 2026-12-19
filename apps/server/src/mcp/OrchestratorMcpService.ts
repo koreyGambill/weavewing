@@ -115,7 +115,11 @@ import { registerExternalDocument } from "../threadWorkspace/attachExternalDocum
 import { ExternalDocumentRegistry } from "../threadWorkspace/externalDocumentRegistry.ts";
 import { RuntimePolicyV2 } from "../orchestration-v2/RuntimePolicy.ts";
 import { WorkspaceFileSystem } from "../workspace/WorkspaceFileSystem.ts";
-import { effectiveReadAccess } from "../provider/effectiveReadAccess.ts";
+import * as HostProcess from "@weave/shared/HostProcess";
+import {
+  canReadExternalDocumentPath,
+  externalDocumentReadAccess,
+} from "../threadWorkspace/externalDocumentSource.ts";
 import * as Path from "effect/Path";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -4518,7 +4522,8 @@ const make = Effect.gen(function* () {
                 if (
                   group === undefined ||
                   group.kind === "group" ||
-                  group.status !== "active" ||
+                  group.status === "done" ||
+                  group.status === "dropped" ||
                   group.homeProject.environmentId !== scope.environmentId ||
                   group.homeProject.projectId !== parent.thread.projectId ||
                   !memberships.some(
@@ -4531,33 +4536,27 @@ const make = Effect.gen(function* () {
                     "The initiative or goal is outside this thread's document scope.",
                   );
                 const run = ThreadManagementService.latestActiveRun(parent);
-                if (run === undefined) return yield* unavailable;
+                if (
+                  run === undefined ||
+                  (run.runtimeMode !== undefined && run.runtimeMode !== parent.thread.runtimeMode)
+                )
+                  return yield* unavailable;
                 const policy = yield* runtimePolicy
                   .resolve({ thread: parent.thread, modelSelection: run.modelSelection })
                   .pipe(Effect.mapError(() => unavailable));
-                const access = effectiveReadAccess(
-                  policy.sandboxPolicy === undefined && policy.runtimeMode === "full-access"
-                    ? { type: "dangerFullAccess" }
-                    : policy.sandboxPolicy,
+                const provider = (yield* loadProviders).find(
+                  ({ instanceId }) => instanceId === run.providerInstanceId,
+                );
+                const access = externalDocumentReadAccess(
+                  provider?.driver,
+                  yield* HostProcess.Platform,
+                  policy.sandboxPolicy,
+                  policy.runtimeMode,
                 );
                 if (
                   policy.cwd == null ||
-                  access.kind === "unknown" ||
-                  (access.kind === "restricted" &&
-                    !access.roots.some((root) => {
-                      if (
-                        !hostPath.isAbsolute(root) ||
-                        hostPath.normalize(root) !== root ||
-                        root.startsWith("//")
-                      )
-                        return false;
-                      const relative = hostPath.relative(root, target);
-                      return (
-                        relative !== ".." &&
-                        !relative.startsWith("../") &&
-                        !hostPath.isAbsolute(relative)
-                      );
-                    }))
+                  access === undefined ||
+                  !canReadExternalDocumentPath(access, target)
                 )
                   return yield* unavailable;
                 const locator = yield* workspaceFiles.inspectHostMarkdown({

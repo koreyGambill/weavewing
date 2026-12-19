@@ -325,7 +325,8 @@ export class GroupDecision {
           const { source } = command;
           if (
             source.kind !== "artifact"
-              ? (source.kind === "external-reference" && current.status !== "active") ||
+              ? (source.kind === "external-reference" &&
+                  (current.status === "done" || current.status === "dropped")) ||
                 source.environmentId !== environmentId ||
                 source.projectId !== homeProject.projectId ||
                 !context.projects.has(source.projectId)

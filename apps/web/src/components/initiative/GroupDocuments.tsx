@@ -86,8 +86,9 @@ export function GroupDocuments({
   const links = group.documentLinks ?? [];
   const source = { ...group.homeProject, kind: "project", path: path.trim() } as const;
   const external = source.path.startsWith("/") || source.path.startsWith("~/");
+  const externalClosed = group.status === "done" || group.status === "dropped";
   const validPath = external
-    ? externalAllowed && isExternalPath(source.path)
+    ? externalAllowed && !externalClosed && isExternalPath(source.path)
     : isDocumentSource(source);
   const pending = mutation.pending || externalPending;
   const canEdit = mutation.allowed && group.homeProject.environmentId === environmentId;
@@ -217,9 +218,11 @@ export function GroupDocuments({
           </Button>
           <p id={`document-scope-${group.id}`} className="basis-full text-xs text-muted-foreground">
             {external
-              ? externalAllowed
-                ? "External file on the hosting machine. Enter an absolute or ~/ Markdown path."
-                : "Attaching a file from the hosting machine requires filesystem read access."
+              ? externalClosed
+                ? "Reopen this work to attach an external file."
+                : externalAllowed
+                  ? "Use a local Markdown file on the Linux or Mac host. Automatic loading requires Codex read access (full access on Mac)."
+                  : "Attaching a file from the hosting machine requires filesystem read access."
               : "Home project. Enter a project-relative Markdown path or use an absolute or ~/ path for the hosting machine."}
           </p>
           {externalError && (

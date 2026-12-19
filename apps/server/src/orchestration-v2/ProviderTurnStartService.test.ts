@@ -3612,11 +3612,20 @@ effectIt.effect.each([
     expect(prompt).toContain(
       scenario === "unsent manual continuation" ? "Original request" : "Continue.",
     );
-    if (scenario === "external Claude" || scenario === "external registry missing") {
+    if (
+      scenario === "external Claude" ||
+      scenario === "external restricted" ||
+      scenario === "external sandbox" ||
+      scenario === "external registry missing"
+    ) {
       expect(prompt).not.toContain(contents);
       expect(prompt).not.toContain(externalPath);
       expect(prompt).not.toContain(externalReference.label);
-      expect(prompt).toMatch(/"source":"[a-f0-9]{64}".*"status":"missing"/);
+      if (scenario === "external registry missing") {
+        expect(prompt).toMatch(/"source":"[a-f0-9]{64}".*"status":"missing"/);
+      } else {
+        expect(prompt).not.toContain('"status":"missing"');
+      }
       expect(prompt).not.toContain('"revision":');
     }
     if (scenario === "external only" || scenario === "external first turn") {

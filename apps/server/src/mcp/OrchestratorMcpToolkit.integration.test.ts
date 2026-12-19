@@ -720,23 +720,10 @@ describe("orchestrator MCP toolkit", () => {
               choice: "full",
             });
             expect(duplicate.isError).toBe(true);
-            const otherGroupId = GroupId.make("a2d8635c-43f1-44f4-9cbd-29d0748eae36");
-            yield* groups.dispatch({
-              commandId: CommandId.make("create-other-external-document-initiative"),
-              commands: [
-                {
-                  type: "group.create",
-                  groupId: otherGroupId,
-                  kind: "initiative",
-                  homeProjectId: projectId,
-                  name: "Other initiative",
-                },
-              ],
-            });
             yield* attachDirect({
               ...direct,
-              commandId: CommandId.make("attach-external-in-other-initiative"),
-              groupId: otherGroupId,
+              commandId: CommandId.make("attach-external-in-new-goal"),
+              groupId: goalId,
             });
             const directProjection = yield* groups.list();
             const link = directProjection.groups.find(({ id }) => id === groupId)
@@ -754,16 +741,16 @@ describe("orchestrator MCP toolkit", () => {
                 },
               ],
             });
-            const remaining = (yield* groups.list()).groups.find(({ id }) => id === otherGroupId)
+            const remaining = (yield* groups.list()).groups.find(({ id }) => id === goalId)
               ?.documentLinks?.[0];
             expect(remaining?.source).toMatchObject({ kind: "external-reference" });
             expect(remaining?.source).not.toEqual(link?.source);
             yield* groups.dispatch({
-              commandId: CommandId.make("detach-external-in-other-initiative"),
+              commandId: CommandId.make("detach-external-in-new-goal"),
               commands: [
                 {
                   type: "group.detach-document",
-                  groupId: otherGroupId,
+                  groupId: goalId,
                   linkId: direct.linkId,
                   expectedRevision: remaining!.revision,
                 },
@@ -774,6 +761,34 @@ describe("orchestrator MCP toolkit", () => {
             (yield* invoke("weave_thread_group_update", { groupId: goalId, action: "add" }))
               .isError,
           ).not.toBe(true);
+          if (path.sep === "/") {
+            const outside = yield* fs.realPath(
+              yield* fs.makeTempDirectoryScoped({ prefix: "mcp-new-goal-document-" }),
+            );
+            const target = path.join(outside, "design.md");
+            yield* fs.writeFileString(target, "Synthetic goal document.");
+            const attachment = {
+              ...attach,
+              groupId: goalId,
+              source: { kind: "external", path: target },
+            };
+            expect(
+              (yield* groups.list()).groups.find(({ id }) => id === goalId)?.status,
+            ).toBeNull();
+            const attached = yield* invoke("weave_thread_group_update", attachment);
+            expect(attached.isError, JSON.stringify(attached.structuredContent)).not.toBe(true);
+            expect(JSON.stringify(attached.structuredContent)).not.toContain(target);
+            const saved = (yield* groups.list()).groups.find(({ id }) => id === goalId)
+              ?.documentLinks?.[0];
+            expect(saved?.source).toMatchObject({ kind: "external-reference", label: "design.md" });
+            expect(
+              (yield* invoke("weave_thread_group_update", {
+                ...detach,
+                groupId: goalId,
+                expectedRevision: saved!.revision,
+              })).isError,
+            ).not.toBe(true);
+          }
           yield* groups.dispatch({
             commandId: CommandId.make("pin-group-document-for-mcp"),
             commands: [
@@ -792,12 +807,17 @@ describe("orchestrator MCP toolkit", () => {
           ).toMatchObject({
             documentLinks: [{ id: linkId, userChoice: "summary", userPinned: true }],
           });
-          expect(
-            (yield* invoke("weave_thread_group_update", { ...change, groupId: goalId })).isError,
-          ).toBe(true);
-          expect(
-            (yield* invoke("weave_thread_group_update", { ...detach, groupId: goalId })).isError,
-          ).toBe(true);
+          const pinned = (yield* groups.list()).groups.find(({ id }) => id === goalId)
+            ?.documentLinks?.[0];
+          for (const action of [change, detach]) {
+            expect(
+              (yield* invoke("weave_thread_group_update", {
+                ...action,
+                groupId: goalId,
+                expectedRevision: pinned!.revision,
+              })).isError,
+            ).toBe(true);
+          }
           expect(
             (yield* invoke("weave_thread_group_update", { groupId: goalId, action: "remove" }))
               .isError,

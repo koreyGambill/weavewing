@@ -4,6 +4,42 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
 import type { GroupDocumentSource } from "@weave/contracts";
+import { isNetworkPath } from "@weave/shared/path";
+import { effectiveReadAccess } from "../provider/effectiveReadAccess.ts";
+
+export function externalDocumentReadAccess(
+  driver: string | undefined,
+  platform: NodeJS.Platform,
+  sandboxPolicy: unknown,
+  runtimeMode?: string,
+) {
+  // Codex sends its sandbox policy on turn start. Other adapters may enforce additional read rules.
+  if (driver !== "codex" || (platform !== "linux" && platform !== "darwin")) return undefined;
+  const access = effectiveReadAccess(
+    sandboxPolicy === undefined && runtimeMode === "full-access"
+      ? { type: "dangerFullAccess" }
+      : sandboxPolicy,
+  );
+  if (access.kind === "unknown" || (platform === "darwin" && access.kind !== "full"))
+    return undefined;
+  return access;
+}
+
+export function canReadExternalDocumentPath(
+  access: NonNullable<ReturnType<typeof externalDocumentReadAccess>>,
+  target: string,
+) {
+  return (
+    access.kind === "full" ||
+    access.roots.some((root) => {
+      const path = NodePath.posix;
+      if (!path.isAbsolute(root) || isNetworkPath(root) || path.normalize(root) !== root)
+        return false;
+      const relative = path.relative(root, target);
+      return relative !== ".." && !relative.startsWith("../") && !path.isAbsolute(relative);
+    })
+  );
+}
 
 type ProjectSource = Extract<GroupDocumentSource, { kind: "project" }>;
 
