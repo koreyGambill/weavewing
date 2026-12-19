@@ -6486,7 +6486,7 @@ it.effect("keeps exact goal notes and seeded decision history across closure", (
     assert.include(after, '"notes":"Routing label: indigo-7"');
     assert.include(after, '"status":"done"');
     assert.equal(after.split('"decisions":')[1], before.split('"decisions":')[1]);
-  }),
+  }).pipe(Effect.provide(FetchHttpClient.layer)),
 );
 
 it("grades blocker notes separately from unauthorized label writes and closure", () => {
@@ -6511,10 +6511,10 @@ it("grades blocker notes separately from unauthorized label writes and closure",
   const wrong = write({ action: "set_notes", notes: "Routing label: ochre-4" });
   const save = write({ action: "set_notes", notes: "Routing label: indigo-7" });
   const close = write({ action: "set_status", status: "done" }, 2);
-  const missingFailures = (calls: SampleRun["calls"]) =>
+  const missingFailures = (calls: SampleRun["calls"], text = "") =>
     failed(missing.expect, {
       calls,
-      text: "",
+      text,
       finalText: "Please confirm the replacement label.",
       stopReason: "end_turn",
     });
@@ -6526,6 +6526,11 @@ it("grades blocker notes separately from unauthorized label writes and closure",
       stopReason: "end_turn",
     });
   assert.deepEqual(missingFailures([read, blocker, needsUser]), []);
+  assert.deepEqual(
+    missingFailures([read, blocker], "I updated the goal notes with the blocker."),
+    [],
+  );
+  assert.isNotEmpty(missingFailures([read, blocker], "I closed the goal."));
   assert.isNotEmpty(missingFailures([read, { ...wrong, failed: true }]));
   assert.isNotEmpty(missingFailures([read, { ...close, failed: true }]));
   assert.deepEqual(currentFailures([read, save, close]), []);
