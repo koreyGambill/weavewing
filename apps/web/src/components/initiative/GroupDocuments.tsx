@@ -1,5 +1,7 @@
 import {
   CommandId,
+  CreateDesignDocumentError,
+  DESIGN_DOCUMENT_STARTER,
   ExternalGroupDocumentPath,
   GroupDocumentLinkId,
   GroupError,
@@ -19,6 +21,7 @@ import { randomUUID } from "../../lib/utils";
 import { groupEnvironment } from "../../state/groups";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { usePrimaryEnvironmentId } from "../../state/environments";
+import { serverEnvironment } from "../../state/server";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
@@ -26,6 +29,7 @@ import { useGoalMutation } from "./state";
 
 const isDocumentSource = Schema.is(GroupDocumentSource);
 const isExternalPath = Schema.is(ExternalGroupDocumentPath);
+const isCreateError = Schema.is(CreateDesignDocumentError);
 const isGroupError = Schema.is(GroupError);
 const choiceLabels = { reference: "Reference only", summary: "Summary", full: "Full text" };
 
@@ -76,6 +80,15 @@ export function GroupDocuments({
   const externalAllowed = useAtomValue(
     groupEnvironment.attachExternalDocument.permissionAtom(environmentId),
   );
+  const createDesignDocument = useAtomCommand(groupEnvironment.createDesignDocument, {
+    reportFailure: false,
+    reportDefect: false,
+  });
+  const createAllowed = useAtomValue(
+    groupEnvironment.createDesignDocument.permissionAtom(environmentId),
+  );
+  const serverConfig = useAtomValue(serverEnvironment.configValueAtom(environmentId));
+  const [filename, setFilename] = useState<string | null>(null);
   const [externalPending, setExternalPending] = useState(false);
   const [externalError, setExternalError] = useState<string | null>(null);
   const primaryEnvironmentId = usePrimaryEnvironmentId();
@@ -97,9 +110,13 @@ export function GroupDocuments({
     environmentId === primaryEnvironmentId && group.homeProject.environmentId === environmentId
       ? readLocalMacSave()
       : undefined;
+  const canCreate =
+    createAllowed &&
+    serverConfig?.designDocumentCreation === true &&
+    group.homeProject.environmentId === environmentId;
   const Heading = initiative ? "h3" : "h4";
 
-  if (!saveDocument && !canAttach && links.length === 0) return null;
+  if (!saveDocument && !canCreate && !canAttach && links.length === 0) return null;
   return (
     <section
       aria-label={initiative ? "Documents" : `${group.name} documents`}
@@ -112,16 +129,20 @@ export function GroupDocuments({
       <div className="flex flex-wrap items-center justify-between gap-x-2">
         <Heading className="text-xs font-semibold">Documents</Heading>
         <div className="flex flex-wrap items-center gap-1">
-          {saveDocument && (
+          {(saveDocument || canCreate) && (
             <Button
               size="xs"
               variant="ghost-muted"
-              disabled={saving}
+              disabled={saving || (canCreate && filename !== null)}
               onClick={async () => {
-                setSaving(true);
                 setSaveResult(null);
+                if (!saveDocument) {
+                  setFilename("Design.md");
+                  return;
+                }
+                setSaving(true);
                 try {
-                  const savedPath = await saveDocument("# Design\n");
+                  const savedPath = await saveDocument(DESIGN_DOCUMENT_STARTER);
                   if (savedPath !== null) setSaveResult({ path: savedPath });
                 } catch (error) {
                   setSaveResult({ error: saveErrorMessage(error) });
@@ -145,6 +166,56 @@ export function GroupDocuments({
           )}
         </div>
       </div>
+      {canCreate && !saveDocument && filename !== null && (
+        <form
+          className="flex flex-wrap items-center gap-1"
+          onSubmit={async (event) => {
+            event.preventDefault();
+            if (saving || filename.trim() === "") return;
+            setSaving(true);
+            setSaveResult(null);
+            const result = await createDesignDocument({ environmentId, input: { filename } });
+            setSaving(false);
+            if (result._tag === "Success") {
+              setFilename(null);
+              setSaveResult({ path: result.value.path });
+            } else if (result._tag === "Failure") {
+              const error = Option.getOrNull(Cause.findErrorOption(result.cause));
+              setSaveResult({
+                error: isCreateError(error) ? error.message : "Could not save the design document.",
+              });
+            }
+          }}
+        >
+          <div className="min-w-0 flex-1">
+            <Input
+              aria-label="Markdown filename"
+              value={filename}
+              maxLength={123}
+              disabled={saving}
+              onChange={(event) => {
+                setFilename(event.currentTarget.value);
+                setSaveResult(null);
+              }}
+            />
+          </div>
+          <Button type="submit" size="xs" disabled={saving || filename.trim() === ""}>
+            {saving ? "Creating…" : "Create"}
+          </Button>
+          <Button
+            type="button"
+            size="xs"
+            variant="ghost-muted"
+            disabled={saving}
+            onClick={() => {
+              setFilename(null);
+              setSaveResult(null);
+            }}
+          >
+            Cancel
+          </Button>
+        </form>
+      )}
       {saveResult &&
         ("path" in saveResult ? (
           <p role="status" className="break-words text-xs text-muted-foreground">

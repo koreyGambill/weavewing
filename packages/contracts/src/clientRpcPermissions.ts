@@ -34,6 +34,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.channelsPosts]: AuthOrchestrationReadScope,
   [WS_METHODS.channelsPost]: AuthOrchestrationOperateScope,
   [WS_METHODS.channelsDispatch]: AuthOrchestrationOperateScope,
+  [WS_METHODS.groupsCreateDesignDocument]: AuthFilesystemWriteScope,
   [WS_METHODS.groupsAttachExternalDocument]: AuthOrchestrationOperateScope,
   [WS_METHODS.groupsDispatch]: AuthOrchestrationOperateScope,
   [WS_METHODS.groupsImport]: AuthOrchestrationOperateScope,
@@ -249,6 +250,7 @@ export function clientRpcRequiredScopes(
   if (
     method === WS_METHODS.projectsAllowOutsideEdits ||
     method === WS_METHODS.projectsRevokeOutsideEdits ||
+    method === WS_METHODS.groupsCreateDesignDocument ||
     method === WS_METHODS.agentContextSave
   )
     return [AuthFilesystemWriteScope, AuthTerminalOperateScope];

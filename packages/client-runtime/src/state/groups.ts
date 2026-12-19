@@ -8,6 +8,10 @@ export function createGroupEnvironmentAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | R, E>,
 ) {
   return {
+    createDesignDocument: createEnvironmentRpcCommand(runtime, {
+      label: "environment-command:groups:create-design-document",
+      tag: WS_METHODS.groupsCreateDesignDocument,
+    }),
     attachExternalDocument: createEnvironmentRpcCommand(runtime, {
       label: "environment-command:groups:attach-external-document",
       tag: WS_METHODS.groupsAttachExternalDocument,
