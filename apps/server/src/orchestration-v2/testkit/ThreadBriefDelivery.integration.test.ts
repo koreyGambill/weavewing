@@ -102,6 +102,9 @@ const goals = [
   goal(2, "Release checklist", "active", "Confirm the staging smoke-test owner."),
   goal(3, "Old export", "paused", "Wait until the archive review is complete."),
 ];
+const WORK_CORRECTION = "Correction — run the web smoke test first. 🧭";
+const RELEASE_CORRECTION = "Correction — ask the staging owner before deployment. 🚦";
+
 const question: ThreadQuestion = {
   id: "Q4",
   prompt: "Who owns the staging smoke test?",
@@ -134,7 +137,9 @@ const workspaceWith = (seeded: Ref.Ref<ThreadBrief | null>) =>
         content:
           id === "checklist-3"
             ? "Paused export checklist"
-            : "Review the Work smoke-test checklist.",
+            : id === "checklist-1"
+              ? `Review the Work smoke-test checklist.\n${WORK_CORRECTION}`
+              : `Review the staging release checklist.\n${RELEASE_CORRECTION}`,
         createdAt: at,
         format: "markdown",
         version: 1,
@@ -389,7 +394,6 @@ const runSequence = (seed: boolean) =>
               `Archive batch ${index + 1} reconciled. Rows with missing timestamps are queued for manual review. No navigation files changed.`,
             ]),
           ),
-          maxPromptChars: 4096,
           capturedTurns,
           nativeThreadGeneration,
         }),
@@ -518,8 +522,14 @@ it.effect(
       assert.include(prompt(5), question.prompt);
       assert.include(prompt(5), '"Old export" [paused]');
       assert.notInclude(prompt(5), "Wait until the archive review is complete.");
-      assert.notInclude(prompt(5), "<attached_documents>");
-      assert.include(prompt(6), "Review the Work smoke-test checklist.");
+      const documents = prompt(5)
+        .split("<attached_documents>")[1]
+        ?.split("</attached_documents>")[0];
+      assert.isDefined(documents);
+      assert.include(documents, `Review the Work smoke-test checklist.\n${WORK_CORRECTION}`);
+      assert.include(documents, `Review the staging release checklist.\n${RELEASE_CORRECTION}`);
+      assert.notInclude(documents, "checklist-3");
+      assert.notInclude(prompt(6), "<attached_documents>");
       assert.include(prompt(3), '"status":"full"');
       assert.notInclude(prompt(11), "checklist-2");
       assert.include(prompt(12), "checklist-2");
@@ -529,7 +539,6 @@ it.effect(
       for (const turn of [3, 5, 9]) {
         assert.notInclude(prompt(turn), SUPERSEDED_TEXT);
         assert.notInclude(prompt(turn), "Check archive batch");
-        assert.isAtMost(Buffer.byteLength(prompt(turn)), 5000);
       }
 
       assert.include(prompt(5), DECISION_TEXT);

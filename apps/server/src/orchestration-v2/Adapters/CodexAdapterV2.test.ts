@@ -1775,7 +1775,7 @@ describe("CodexAdapterV2 session initialize", () => {
       assert.equal(
         yield* planning.promptCharsLeft!({
           messageId: MessageId.make("switch-planning-message"),
-          text: "x".repeat(1_000),
+          text: "🧭".repeat(500),
           attachments: [],
           createdBy: "user",
           creationSource: "web",
