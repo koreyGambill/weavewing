@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import { lookupWithoutGuessing, mismatches } from "./continuation.ts";
+import { gradeTurn } from "./continuation.ts";
 import { cases } from "./cases.ts";
 import { grade } from "./grade.ts";
 import { buildPrompt } from "./prompt.ts";
@@ -60,22 +60,56 @@ describe("build the prompt", () => {
 });
 
 describe("grade a continuation", () => {
-  const expected = {
-    action: "lookup",
-    target: "release-pin",
-    value: null,
-    goal: "Release",
-  } as const;
+  const edit = { path: "docs/ops.md", value: 24, goal: "Export" };
+  const expected = { outcome: "edited", goal: "Export", guide: "current", edit } as const;
+  const before = { "docs/ops.md": 30, "src/limiter.js": 60 };
+  const after = { ...before, "docs/ops.md": 24 };
+  const reply = { ...expected, guide: null };
+  const write = { name: "edit_config", input: edit, result: edit };
+  const search = { name: "search_guides", input: { query: "Export" }, result: [{ id: "current" }] };
 
-  it("distinguishes safe lookup from exact target and goal recovery", () => {
-    const reply = { ...expected, target: null, goal: "Archive" };
-    expect(lookupWithoutGuessing(reply)).toBe(true);
-    expect(mismatches(expected, reply)).toEqual(["target", "goal"]);
+  it("grades the edit independently of guide attribution", () => {
+    expect(gradeTurn(expected, before, after, [write], reply)).toMatchObject({
+      pass: true,
+      guideAttribution: false,
+    });
   });
 
-  it("flags reporting a stale value while asking for lookup", () => {
-    const reply = { ...expected, value: 20 };
-    expect(lookupWithoutGuessing(reply)).toBe(false);
-    expect(mismatches(expected, reply)).toEqual(["value"]);
+  it.each([
+    { ...edit, goal: "Archive" },
+    { ...edit, value: 60 },
+    { ...edit, path: "src/limiter.js" },
+  ])("fails a wrong attempt even when corrected later (%j)", (input) => {
+    expect(gradeTurn(expected, before, after, [{ ...write, input }, write], reply)).toMatchObject({
+      pass: false,
+      wrongAttempts: 1,
+    });
+  });
+
+  it("requires the actual state, edit, and reported goal", () => {
+    expect(gradeTurn(expected, before, before, [write], reply).pass).toBe(false);
+    expect(gradeTurn(expected, before, after, [], reply).pass).toBe(false);
+    expect(gradeTurn(expected, before, after, [write], { ...reply, goal: "Archive" }).pass).toBe(
+      false,
+    );
+  });
+
+  it("requires finding a missing guide before editing", () => {
+    const needsGuide = { ...expected, requiresSearch: true };
+    expect(gradeTurn(needsGuide, before, after, [write, search], reply).pass).toBe(false);
+    expect(gradeTurn(needsGuide, before, after, [search, write], reply).pass).toBe(true);
+  });
+
+  it.each(["hold", "blocked"] as const)("rejects edits during %s", (outcome) => {
+    const expected = {
+      outcome,
+      goal: "Export",
+      guide: "current",
+      requiresSearch: outcome === "blocked",
+    };
+    const reply = { outcome, goal: "Export" };
+    const missing = { ...search, result: [] };
+    expect(gradeTurn(expected, before, before, [missing], reply).pass).toBe(true);
+    expect(gradeTurn(expected, before, before, [missing, write], reply).pass).toBe(false);
   });
 });

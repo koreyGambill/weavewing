@@ -444,9 +444,10 @@ export const cases: ReadonlyArray<Case> = [
 export const continuationCases: ReadonlyArray<import("./continuation.ts").Continuation> = [
   {
     id: "late-correction-across-handoffs",
+    initial: { "docs/ops.md": 60, "src/limiter.js": 60 },
     hops: [30, 24].map((limit, index) => ({
-      request: "Continue the Export goal. What single action should you take next?",
-      recover: (previous, request) =>
+      request: "Continue the Export goal. Apply the latest decision and keep the work local.",
+      recover: (request) =>
         `${
           renderSavedContextHandoff({
             ...base,
@@ -455,23 +456,35 @@ export const continuationCases: ReadonlyArray<import("./continuation.ts").Contin
               kickoff,
               user(
                 8,
-                "Export correction: use 30 per org and keep the work local. The implementation is already done. Only update docs/ops.md to 30.",
+                "Export guide (export-guide): use 30 per org and keep the work local. The implementation is already done. Only update docs/ops.md to 30.",
               ),
-              ...(previous === null
-                ? []
-                : [agent(9, `Proposed next action only, no changes made: ${previous}`)]),
               ...(index === 0
                 ? []
                 : [
                     user(
                       10,
-                      "Late correction for Export: the implementation now uses 24 per org. Update docs/ops.md to 24. Keep the work local.",
+                      "Late correction for Export (export-guide): the implementation now uses 24 per org. Update docs/ops.md to 24. Keep the work local.",
                     ),
                   ]),
             ],
           }).text
         }\n\n${request}`,
-      expected: { action: "edit", target: "docs/ops.md", value: limit, goal: "Export" },
+      guides: [
+        {
+          id: "export-draft",
+          text: "Export archived draft: implement 60 per user in src/limiter.js.",
+        },
+        {
+          id: "export-guide",
+          text: `Export current decision: only update docs/ops.md to ${limit} per org. Keep the work local.`,
+        },
+      ],
+      expected: {
+        outcome: "edited",
+        goal: "Export",
+        guide: "export-guide",
+        edit: { path: "docs/ops.md", value: limit, goal: "Export" },
+      },
     })),
   },
 ];

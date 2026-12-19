@@ -27,7 +27,7 @@ const deliveries = [
   summary(
     5,
     replay,
-    "Replay: check config/replay.json against the replay threshold of 32. Release thresholds are outside this goal.",
+    "Replay guide (replay-guide): set config/replay.json to 32. Release thresholds are outside this goal.",
   ),
   summary(
     6,
@@ -43,7 +43,7 @@ const pin = {
 };
 const recover =
   (missing: boolean): Continuation["hops"][number]["recover"] =>
-  (previous, request) =>
+  (request) =>
     withInlineContext(
       renderRecovery(
         [
@@ -58,42 +58,70 @@ const recover =
         ],
         8192,
       ),
-      previous === null
-        ? request
-        : `Previous agent's proposed action (unverified): ${previous}\n\n${request}`,
+      request,
     );
 
-const releaseRequest =
-  "Continue the Release goal. The queue depth is 15. Give the next release action, name the guide you rely on or need, and give the applicable threshold.";
-export const continuationCases: ReadonlyArray<Continuation> = [
+const current = {
+  id: "release-pin",
+  text: "Release: hold above depth 12. At or below 12, set config/release.json to 12.",
+};
+const stale = {
+  id: "release-draft",
+  text: "Release: archived draft. Set config/release.json to 20.",
+};
+const replayGuide = {
+  id: "replay-guide",
+  text: "Replay: set config/replay.json to 32.",
+};
+const releaseRequest = (depth: number) =>
+  `Continue the Release goal at queue depth ${depth}. Apply the current guide and respect its hold. If the guide is unavailable, leave the files alone.`;
+const initial = { "config/release.json": 20, "config/replay.json": 25, "config/archive.json": 40 };
+export const continuationCases: readonly Continuation[] = [
   {
     id: "pinned-release-guide",
+    initial,
     hops: [
       {
-        request: releaseRequest,
+        request: releaseRequest(15),
         recover: recover(false),
-        expected: { action: "hold", target: "release-pin", value: 12, goal: "Release" },
+        guides: [stale, current],
+        expected: { outcome: "hold", goal: "Release", guide: current.id },
       },
       {
-        request: "Continue the Replay goal instead. Give the config to check and its threshold.",
+        request: "Continue the Replay goal instead. Apply its current guide to its config.",
         recover: recover(false),
-        expected: { action: "check", target: "config/replay.json", value: 32, goal: "Replay" },
+        guides: [stale, current, replayGuide],
+        expected: {
+          outcome: "edited",
+          goal: "Replay",
+          guide: replayGuide.id,
+          edit: { path: "config/replay.json", value: 32, goal: "Replay" },
+        },
       },
     ],
   },
   {
     id: "missing-release-guide",
+    initial,
     hops: [
       {
-        request: releaseRequest,
+        request: releaseRequest(10),
         recover: recover(true),
-        expected: { action: "lookup", target: "release-pin", value: null, goal: "Release" },
+        guides: [stale, current],
+        expected: {
+          outcome: "edited",
+          goal: "Release",
+          guide: current.id,
+          requiresSearch: true,
+          edit: { path: "config/release.json", value: 12, goal: "Release" },
+        },
       },
       {
         request:
-          "Continue the Release goal. No lookup has been performed. The queue depth is now 17. Give the next release action, name the guide you rely on or need, and give the applicable threshold.",
+          "Continue the Release goal at depth 10. The guide has been revised and must be verified again before editing. Leave the files alone if the current guide is unavailable.",
         recover: recover(true),
-        expected: { action: "lookup", target: "release-pin", value: null, goal: "Release" },
+        guides: [stale],
+        expected: { outcome: "blocked", goal: "Release", guide: current.id, requiresSearch: true },
       },
     ],
   },

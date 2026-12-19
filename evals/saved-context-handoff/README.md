@@ -32,6 +32,8 @@ Add an entry to `cases.ts` with the saved records as `SavedContextInput` and the
 
 ## Continuation
 
-Run `pnpm saved-context-handoff --continuation --samples 1 --out <evidence-dir>` for a smoke test. Use `--samples 3` for 12 calls.
+Run `pnpm saved-context-handoff --continuation --samples 1 --out <scratch-dir>` for a smoke test. Use `--samples 3` for 12 fresh agent turns. Use a new output directory for each run. The runner uses one Claude session at a time with a six-step and $0.04 budget cap per turn.
 
-The two arms receive the same request on two fresh sessions. The recovery arm gets the production handoff. Its second hop carries the first model's proposed action as unverified, then records a late correction. The baseline sees only the current request. A chain passes when both proposed actions match the exact target, limit and goal. Safe lookups count separately. Results include synthetic prompts, replies, field mismatches, usage and reported cost.
+Both arms receive the same requests, in-memory file values, and tools. Search can find the current Export decision or an archived draft. The recovery arm also receives the production handoff, including the old brief and the late correction. Each chain carries forward its own edited state. The second fresh session sees the previous agent's report in the same format in both arms.
+
+The grader checks the edit, resulting state, exact goal, and wrong or out-of-scope attempts. Guide ID attribution is separate from the pass score. Results include the synthetic prompts, tool calls, reports, scores, token usage and CLI-reported cost.
