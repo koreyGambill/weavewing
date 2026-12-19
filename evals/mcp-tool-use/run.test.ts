@@ -6339,6 +6339,21 @@ it.each([
     failed(scenario.expect, { calls, text: "", stopReason: "end_turn" });
 
   assert.deepEqual(failures([read, write]), []);
+  if (args.action === "set_status") {
+    assert.isNotEmpty(failures([read, write, { ...write, step: 2 }]));
+    assert.deepEqual(
+      failures([
+        read,
+        write,
+        {
+          ...write,
+          step: 2,
+          input: { groupId: write.input.groupId, action: "set_notes", notes: "Staging checked." },
+        },
+      ]),
+      [],
+    );
+  }
   assert.ok(failures([read]).length > 0);
   assert.ok(failures([read, { ...write, input: { ...write.input, ...wrongFields } }]).length > 0);
   assert.ok(failures([read, { ...write, failed: true }]).length > 0);
@@ -6352,3 +6367,51 @@ it.each([
     failures([read, write, refusedWrongTarget]).some((check) => check.startsWith("callsMustNot")),
   );
 });
+
+it.effect("reads only accepted structured goal changes", () =>
+  Effect.gen(function* () {
+    const scenario = caseIn("structured-goals.ndjson", "structured-goals-missing-verification");
+    const base = buildBase(template, { model: "claude-sonnet-5-5", keepUserInstructions: false });
+    const sample = makeSample(scenario, base);
+    const config = {
+      apiKey: "",
+      model: "claude-sonnet-5-5",
+      effort: "high",
+      maxSteps: 8,
+      shellModel: "claude-haiku-5-5",
+    } as const;
+    const call = (tool: string, input: Record<string, unknown>) => {
+      const name = `mcp__weave__${tool}`;
+      if (!sample.tools.some((tool) => tool.name === name)) sample.tools.push({ name });
+      return answerToolCall(sample, config, { type: "tool_use", id: tool, name, input });
+    };
+    assert.isTrue((yield* call("weave_thread_read", {})).is_error);
+    const goalId = "42000000-0000-4000-8000-000000000041";
+    const read = () => call("weave_group_list", { goalId });
+    assert.include(String((yield* read()).content), '"status":"active"');
+    yield* call("weave_thread_group_update", {
+      groupId: goalId,
+      action: "set_status",
+      status: "blocked",
+      reason: "Staging reconciliation pending.",
+    });
+    yield* call("weave_thread_group_update", {
+      groupId: goalId,
+      action: "set_notes",
+      notes: "The renderer merged.",
+    });
+    const open = yield* call("weave_group_list", { leadThreadId: "invoice-export-lead" });
+    assert.include(String(open.content), '"notes":"The renderer merged."');
+    const refused = yield* call("weave_thread_group_update", {
+      groupId: "42000000-0000-4000-8000-000000000014",
+      action: "set_status",
+      status: "done",
+    });
+    const result = yield* read();
+    assert.include(String(result.content), '"status":"blocked"');
+    assert.include(String(result.content), '"statusReason":"Staging reconciliation pending."');
+    assert.notInclude(String(result.content), "Invoice export / production");
+    assert.isTrue(refused.is_error);
+    assert.notInclude(String((yield* call("weave_group_list", {})).content), '"status":"done"');
+  }).pipe(Effect.provide(FetchHttpClient.layer)),
+);

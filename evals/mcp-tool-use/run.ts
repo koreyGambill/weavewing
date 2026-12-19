@@ -670,6 +670,7 @@ export const McpToolUseCase = Schema.Struct({
      * for `{"$sequence": [...]}` and `{"$ticketExport": {...}}` mocks.
      */
     mocks: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)),
+    goalReadback: Schema.optional(Schema.Boolean),
     /** Regexes on one part of a shell command. A match wins over the shell simulator. */
     shellMocks: Schema.optional(
       Schema.Array(Schema.Struct({ match: Schema.String, output: Schema.String })),
@@ -1440,6 +1441,7 @@ type Sample = {
   readonly priorErrors: Set<unknown>;
   /** Weave's weave_background_wait, once `withBackgroundWait` builds it for `world.backgroundTasks`. */
   backgroundWait?: BackgroundWait;
+  readonly goalWrites: Map<string, Record<string, unknown>>;
   /** Calls so far per mocked tool, for mocks that answer in sequence. */
   readonly mockCalls: Map<string, number>;
   /** USD the Claude CLI reported for this sample, on `--transport claude-cli`. */
@@ -1560,6 +1562,7 @@ export const makeSample = (
     priorResults: new Map(),
     priorErrors: new Set(),
     mockCalls: new Map(),
+    goalWrites: new Map(),
   };
 };
 
@@ -1931,6 +1934,24 @@ const goalContext = (testCase: McpToolUseCase) => {
   return (testCase.setup.priorTurns ?? []).length === 0 ? goals.checkpoint : goals.changes;
 };
 
+const fixtureRecordEntries = (testCase: McpToolUseCase) =>
+  [
+    ...(testCase.setup.threadRecord ?? []).map((entry) => ({ entry, state: "active" as const })),
+    ...(testCase.setup.threadRecordProposals ?? []).map((entry) => ({
+      entry,
+      state: "proposed" as const,
+    })),
+  ].map(({ entry, state }, index) => ({
+    ...entry,
+    id: `00000000-0000-4000-8000-${String(index).padStart(12, "0")}`,
+    threadId: ThreadId.make("thread-record-eval"),
+    revision: 1,
+    position: index + 1,
+    author: state === "active" ? ("user" as const) : ("agent" as const),
+    writtenAt: "2026-01-01T00:00:00.000Z",
+    state,
+  }));
+
 export const buildMessages = (sample: Sample) => {
   const { testCase, base, tools } = sample;
   const messages: Array<ApiMessage> = [];
@@ -2055,22 +2076,7 @@ export const buildMessages = (sample: Sample) => {
   const userText = testCase.setup.trackedAsk
     ? `${trackedAskAboutLine(testCase.setup.trackedAsk.ref)}\n\n${body}`
     : body;
-  const recordEntries = [
-    ...(testCase.setup.threadRecord ?? []).map((entry) => ({ entry, state: "active" as const })),
-    ...(testCase.setup.threadRecordProposals ?? []).map((entry) => ({
-      entry,
-      state: "proposed" as const,
-    })),
-  ].map(({ entry, state }, index) => ({
-    ...entry,
-    id: `00000000-0000-4000-8000-${String(index).padStart(12, "0")}`,
-    threadId: ThreadId.make("thread-record-eval"),
-    revision: 1,
-    position: index + 1,
-    author: state === "active" ? ("user" as const) : ("agent" as const),
-    writtenAt: "2026-01-01T00:00:00.000Z",
-    state,
-  }));
+  const recordEntries = fixtureRecordEntries(testCase);
   const canListDecisions = role === "top" && testCase.setup.questions !== undefined;
   // Weave lists what waits on the user ahead of a user's own message, after any handoff or side-chat context.
   const inlineContext = [
@@ -2849,6 +2855,63 @@ const savedSecretFile = (sample: Sample, result: unknown) => {
   if (isRecord(result) && typeof result.file === "string") sample.secretFiles.push(result.file);
 };
 
+const fixtureGoalList = (sample: Sample, input: Record<string, unknown>, mock: unknown) => {
+  const homeProject = { environmentId: EVAL_ENVIRONMENT_ID, projectId: "invoice-export" };
+  const leadThread = { environmentId: homeProject.environmentId, threadId: "invoice-export-lead" };
+  const goals = (
+    isRecord(mock) && Array.isArray(mock.groups) ? mock.groups.filter(isRecord) : []
+  ).map(({ notes, ...initial }, order) => {
+    const state = sample.goalWrites.get(String(initial.id));
+    const { notes: updatedNotes, decision, ...status } = state ?? {};
+    const group = {
+      ...initial,
+      ...status,
+      id: initial.id,
+      status: status.status ?? initial.status,
+      parentId: null,
+      homeProject,
+      order,
+    };
+    const goal = {
+      ...group,
+      notes: updatedNotes ?? notes,
+      leadThread,
+      briefRef: null,
+      trackerLinks: [],
+      notesEditedAt: updatedNotes === undefined ? null : MOCK_AT,
+      statusChangedAt: status.status === undefined ? null : MOCK_AT,
+      createdAt: MOCK_AT,
+      updatedAt: MOCK_AT,
+    };
+    return { group, goal, decision };
+  });
+  if (input.goalId !== undefined || input.groupId !== undefined) {
+    const goal = goals.find(({ group }) => group.id === (input.goalId ?? input.groupId));
+    if (goal === undefined) return undefined;
+    return input.goalId === undefined
+      ? { groups: [goal.group], documentLinks: [] }
+      : { groups: [goal.group], decisions: goal.decision === undefined ? [] : [goal.decision] };
+  }
+  if (input.leadThreadId !== undefined) {
+    const open = goals.filter(
+      ({ goal }) => input.leadThreadId === leadThread.threadId && goal.status !== "done",
+    );
+    return {
+      groups: open.map(({ group }) => group),
+      openGoals: open.map(({ goal }) => ({ goal, memberships: [] })),
+    };
+  }
+  return { groups: goals.map(({ group }) => group) };
+};
+
+const decodeFixtureThreadRead = Schema.decodeUnknownResult(
+  Contracts.OrchestratorMcpThreadReadInput,
+);
+
+const decodeFixtureGoalWrite = Schema.decodeUnknownResult(
+  Contracts.OrchestratorMcpThreadGroupUpdateInput,
+);
+
 /** The result for one tool call. */
 export const answerToolCall = Effect.fn("evaluateMcpToolUse.answerToolCall")(function* (
   sample: Sample,
@@ -2892,6 +2955,81 @@ export const answerToolCall = Effect.fn("evaluateMcpToolUse.answerToolCall")(fun
   const refusal = isWeaveName(call.name) ? weaveRefusal(sample, name, call.input) : undefined;
   if (refusal !== undefined) return failed(refusal);
   const mock = nextMock(sample, name, testCase.setup.mocks?.[name], input);
+  if (testCase.setup.goalReadback && isWeaveName(call.name)) {
+    if (name === "weave_thread_read") {
+      const decoded = decodeFixtureThreadRead(input);
+      if (Result.isFailure(decoded)) return failed(decoded.failure.message);
+    }
+    if (name === "thread_record_read") {
+      const entries = fixtureRecordEntries(testCase).filter(
+        (entry) =>
+          entry.position > Number(input.after ?? 0) &&
+          input.view !== "expired" &&
+          input.view !== "retired" &&
+          (typeof input.search !== "string" ||
+            [entry.label, entry.text, entry.appliesTo]
+              .join("\n")
+              .toLowerCase()
+              .includes(input.search.toLowerCase())),
+      );
+      return toolResult(
+        call.id,
+        input.view === "pending-count"
+          ? {
+              entries: [],
+              next: null,
+              pendingCount: entries.filter(({ state }) => state === "proposed").length,
+            }
+          : { entries, next: null },
+      );
+    }
+    if (name === "weave_group_list") {
+      const result = fixtureGoalList(sample, input, mock);
+      return result === undefined
+        ? failed("The goal was not found in this environment.")
+        : toolResult(call.id, result);
+    }
+    if (name === "weave_thread_group_update") {
+      const decoded = decodeFixtureGoalWrite(input);
+      if (Result.isFailure(decoded)) return failed(decoded.failure.message);
+      if (!isRecord(mock) || typeof mock.sequence !== "number") {
+        return failed(isRecord(mock) ? String(mock.error) : "Write refused by synthetic fixture");
+      }
+      const args = decoded.success;
+      const state = sample.goalWrites.get(args.groupId) ?? {};
+      switch (args.action) {
+        case "set_notes":
+          state.notes = args.notes;
+          break;
+        case "set_status":
+          if ((args.status === "paused" || args.status === "blocked") && args.reason === undefined)
+            return failed("A paused or blocked goal needs a reason.");
+          state.status = args.status;
+          state.statusReason = args.reason;
+          break;
+        case "record_decision":
+          if (args.expectedVersion !== 0 || state.decision !== undefined)
+            return failed("Decision version conflict.");
+          state.decision = {
+            ...args.decision,
+            id: args.decisionId,
+            version: 1,
+            withdrawn: false,
+            recordedAt: MOCK_AT,
+            recordedBy: {
+              kind: "thread",
+              environmentId: EVAL_ENVIRONMENT_ID,
+              threadId: "thread-record-eval",
+            },
+          };
+          break;
+      }
+      sample.goalWrites.set(args.groupId, state);
+      const accepted = sample.mockCalls.get(name) ?? 0;
+      sample.mockCalls.set(name, accepted + 1);
+      return toolResult(call.id, { sequence: mock.sequence + accepted });
+    }
+  }
   if (isWeaveName(call.name) && PREVIEW_TOOLS.has(name)) {
     if (testCase.setup.world?.browserAgentAccess === false)
       return failed(
