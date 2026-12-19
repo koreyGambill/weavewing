@@ -221,7 +221,7 @@ export function GroupDocuments({
               ? externalClosed
                 ? "Reopen this work to attach an external file."
                 : externalAllowed
-                  ? "Use a local Markdown file on the Linux or Mac host. Automatic loading requires Codex read access (full access on Mac)."
+                  ? "External file on the hosting machine. Choose a local Markdown file on Linux or Mac. Automatic loading requires Codex read access on Linux and full filesystem read access on Mac."
                   : "Attaching a file from the hosting machine requires filesystem read access."
               : "Home project. Enter a project-relative Markdown path or use an absolute or ~/ path for the hosting machine."}
           </p>
