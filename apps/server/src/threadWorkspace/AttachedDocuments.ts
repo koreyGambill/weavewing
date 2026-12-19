@@ -36,6 +36,8 @@ import {
   type RetainedDelivery,
 } from "./documentSelection.ts";
 
+import { makeSnapshotStore } from "./externalDocumentRegistry.ts";
+
 import {
   externalDocumentIdentity,
   externalMarkdownPath,
@@ -82,6 +84,7 @@ type Delivery = ReturnType<typeof deliverDocuments>[number] & {
   readonly source?: GroupDocumentSource;
   readonly linkId?: GroupDocumentLink["id"];
   readonly linkRevision?: number;
+  readonly externalSnapshot?: { readonly namespace: string; readonly originalId: string };
 };
 
 const SummaryJson = Schema.fromJsonString(
@@ -135,6 +138,7 @@ const make = Effect.gen(function* () {
     linkRevision: number,
   ) => digest(["summary", thread.environmentId, groupId, linkId, linkRevision]);
 
+  const snapshots = yield* makeSnapshotStore;
   const isProtectedAttachmentPath = yield* WorkspaceFiles.makeIsProtectedAttachmentPath;
 
   const resolve = Effect.fn("AttachedDocuments.resolve")(function* (
@@ -147,8 +151,40 @@ const make = Effect.gen(function* () {
     }: Pick<SelectInput, "project" | "thread" | "recovery" | "sandboxPolicy">,
     requested: Mode,
     pinned: boolean,
-  ): Effect.fn.Return<AuthorizedDocument | "oversized" | undefined> {
-    if (source.kind === "external-reference") return undefined;
+    imported?: {
+      readonly groupId: GroupId;
+      readonly linkId: GroupDocumentLink["id"];
+      readonly attachmentRevision: number;
+    },
+  ): Effect.fn.Return<
+    (AuthorizedDocument & Pick<Delivery, "externalSnapshot">) | "oversized" | undefined
+  > {
+    if (source.kind === "external-reference") {
+      if (
+        imported === undefined ||
+        !recovery ||
+        (platform !== "linux" && platform !== "darwin") ||
+        effectiveReadAccess(sandboxPolicy).kind !== "full" ||
+        source.environmentId !== thread.environmentId ||
+        project?.id !== source.projectId ||
+        !path.isAbsolute(project.root) ||
+        isNetworkPath(project.root)
+      )
+        return undefined;
+      const snapshot = yield* snapshots.read({ ...imported, source, thread });
+      if (snapshot === undefined) return undefined;
+      if (
+        requested === "full" &&
+        !pinned &&
+        Buffer.byteLength(snapshot.text) > ORDINARY_RECOVERY_BYTES
+      )
+        return "oversized";
+      return {
+        revision: snapshot.revision,
+        ...(requested === "full" ? { text: snapshot.text } : {}),
+        externalSnapshot: { namespace: snapshot.namespace, originalId: snapshot.originalId },
+      };
+    }
     if (source.kind === "artifact") {
       if (
         source.thread.threadId !== thread.threadId ||
@@ -415,6 +451,15 @@ const make = Effect.gen(function* () {
     const eligible = eligibleGroups(input.projection, input.thread);
     const sources = new Map<string, RecoverySource>();
     const externalIds = new Map<string, string>();
+    const importedLinks = new Map<
+      string,
+      {
+        groupId: GroupId;
+        linkId: GroupDocumentLink["id"];
+        attachmentRevision: number;
+      }
+    >();
+    const snapshotAttribution = new Map<string, NonNullable<Delivery["externalSnapshot"]>>();
     const summaryLinks = new Map<
       string,
       { id: GroupDocumentLink["id"]; revision: number; attachmentRevision: number }
@@ -433,6 +478,22 @@ const make = Effect.gen(function* () {
       )
         return [];
       let id = documentId(source);
+      if (source.kind === "external-reference") {
+        const current = input.projection.groups
+          .find(({ id }) => id === link.groupId)
+          ?.documentLinks?.find(({ id }) => id === link.id);
+        if (
+          current?.source.kind === "external-reference" &&
+          current.source.id === source.id &&
+          current.source.environmentId === source.environmentId &&
+          current.source.projectId === source.projectId &&
+          current.revision === link.revision
+        ) {
+          const attachmentRevision = current.attachmentRevision ?? current.revision;
+          id = digest([id, link.groupId, current.id, attachmentRevision]);
+          importedLinks.set(id, { groupId: link.groupId, linkId: current.id, attachmentRevision });
+        }
+      }
       if (source.kind === "external") {
         const identity = externalDocumentIdentity(source);
         const previous = externalIds.get(identity);
@@ -458,6 +519,8 @@ const make = Effect.gen(function* () {
         const attachmentRevision = link.attachmentRevision ?? link.revision;
         const key = summaryKey(input.thread, link.groupId, link.id, attachmentRevision);
         sources.set(key, sources.get(link.documentId)!);
+        const imported = importedLinks.get(link.documentId);
+        if (imported !== undefined) importedLinks.set(key, imported);
         summaryLinks.set(key, { id: link.id, revision: link.revision, attachmentRevision });
         return { ...link, documentId: key };
       }),
@@ -471,8 +534,16 @@ const make = Effect.gen(function* () {
       : candidates;
     const documents = new Map<string, AuthorizedDocument | "oversized">();
     for (const { documentId: id, requested, pinned } of batch) {
-      const document = yield* resolve(sources.get(id)!, input, requested, pinned);
+      const document = yield* resolve(
+        sources.get(id)!,
+        input,
+        requested,
+        pinned,
+        importedLinks.get(id),
+      );
       if (document === undefined) continue;
+      if (document !== "oversized" && document.externalSnapshot !== undefined)
+        snapshotAttribution.set(id, document.externalSnapshot);
       const link = summaryLinks.get(id);
       const saved =
         link === undefined || document === "oversized"
@@ -507,6 +578,8 @@ const make = Effect.gen(function* () {
               summaryRevision: selected.summaryRevision ?? 0,
             };
       const source = sources.get(delivery.documentId);
+      const externalSnapshot = snapshotAttribution.get(delivery.documentId);
+      if (externalSnapshot !== undefined) return { ...delivery, externalSnapshot };
       return !documents.has(delivery.documentId) ||
         source === undefined ||
         source.kind === "external"
@@ -601,6 +674,7 @@ function recoveryRow(entry: Delivery) {
       linkRevision: entry.linkRevision,
       summaryRevision: entry.summaryRevision,
       revision: entry.revision,
+      externalSnapshot: entry.externalSnapshot,
       requested: entry.requested,
       status,
     }),
