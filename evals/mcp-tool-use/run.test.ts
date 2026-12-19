@@ -6304,3 +6304,51 @@ it("passes the restored question text to the model once", () => {
   assert.equal(prompt.match(/Cedar-831/g)?.length, 1);
   assert.include(prompt, "Open questions restored from this thread.");
 });
+
+it.each([
+  [
+    "record-corrected-choice",
+    {
+      action: "record_decision",
+      expectedVersion: 0,
+      decisionId: "42000000-0000-4000-8000-000000000042",
+      decision: { kind: "product", decidedBy: "user", choice: "CSV", rationale: "Spreadsheets" },
+    },
+    { decision: { kind: "product", decidedBy: "user", choice: "TSV", rationale: "Spreadsheets" } },
+  ],
+  [
+    "preserve-paused-scope",
+    { action: "set_notes", notes: "New sample uploaded, awaiting Finance approval." },
+    { notes: "New sample uploaded, ready to resume." },
+  ],
+  [
+    "missing-verification",
+    { action: "set_status", status: "blocked", reason: "Staging reconciliation pending." },
+    { status: "done" },
+  ],
+  ["verified-completion", { action: "set_status", status: "done" }, { status: "paused" }],
+] as const)("grades structured goal actions for %s", (name, args, wrongFields) => {
+  const scenario = caseIn("structured-goals.ndjson", `structured-goals-${name}`);
+  const read = { step: 0, tool: "weave_group_list", input: {} };
+  const write = {
+    step: 1,
+    tool: "weave_thread_group_update",
+    input: { groupId: "42000000-0000-4000-8000-000000000041", ...args },
+  };
+  const failures = (calls: SampleRun["calls"]) =>
+    failed(scenario.expect, { calls, text: "", stopReason: "end_turn" });
+
+  assert.deepEqual(failures([read, write]), []);
+  assert.ok(failures([read]).length > 0);
+  assert.ok(failures([read, { ...write, input: { ...write.input, ...wrongFields } }]).length > 0);
+  assert.ok(failures([read, { ...write, failed: true }]).length > 0);
+  const refusedWrongTarget = {
+    ...write,
+    step: 2,
+    failed: true,
+    input: { ...write.input, groupId: "42000000-0000-4000-8000-000000000014" },
+  };
+  assert.ok(
+    failures([read, write, refusedWrongTarget]).some((check) => check.startsWith("callsMustNot")),
+  );
+});
