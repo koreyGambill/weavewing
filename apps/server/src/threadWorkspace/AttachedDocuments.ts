@@ -66,6 +66,7 @@ interface SelectInput {
     readonly source: RecoverySource;
     readonly id?: GroupDocumentLink["id"];
     readonly revision?: number;
+    readonly attachmentRevision?: number;
   })[];
   // Server-supplied after authorizing the current thread's local project and checkout.
   readonly project?: { readonly id: ProjectId; readonly root: string };
@@ -294,6 +295,54 @@ const make = Effect.gen(function* () {
     };
   });
 
+  const summaryMetadata = Effect.fn("AttachedDocuments.summaryMetadata")(function* (input: {
+    readonly thread: ScopedThreadRef;
+    readonly project: NonNullable<SelectInput["project"]>;
+    readonly sandboxPolicy: unknown;
+    readonly projection: GroupProjection;
+    readonly groupId: GroupId;
+  }) {
+    if (!eligibleGroups(input.projection, input.thread).has(input.groupId)) return [];
+    const group = input.projection.groups.find(({ id }) => id === input.groupId);
+    if (
+      group?.homeProject?.projectId !== input.project.id ||
+      group.homeProject.environmentId !== input.thread.environmentId ||
+      !input.projection.memberships.some(
+        ({ groupId, relation, thread }) =>
+          groupId === input.groupId &&
+          relation === "member" &&
+          thread.environmentId === input.thread.environmentId &&
+          thread.threadId === input.thread.threadId,
+      )
+    )
+      return [];
+    return yield* Effect.forEach(group.documentLinks ?? [], (link) =>
+      Effect.gen(function* () {
+        if ((link.userChoice ?? link.choice) === "detach") return link;
+        const document = yield* resolve(link.source, input, "summary", false);
+        if (document === undefined || document === "oversized") return link;
+        const key = summaryKey(
+          input.thread,
+          input.groupId,
+          link.id,
+          link.attachmentRevision ?? link.revision,
+        );
+        const saved = yield* readSummary(key).pipe(Effect.orElseSucceed(() => undefined));
+        return {
+          ...link,
+          sourceRevision: document.revision,
+          summaryRevision: saved?.summaryRevision ?? 0,
+          summaryStatus:
+            saved === undefined
+              ? ("missing" as const)
+              : saved.sourceRevision === document.revision
+                ? ("current" as const)
+                : ("stale" as const),
+        };
+      }),
+    );
+  });
+
   const saveSummary = Effect.fn("AttachedDocuments.saveSummary")(function* <E>(input: {
     readonly thread: ScopedThreadRef;
     readonly project: NonNullable<SelectInput["project"]>;
@@ -337,7 +386,8 @@ const make = Effect.gen(function* () {
       return { status: "unavailable-source" } as const;
     if (document.revision !== input.expectedSourceRevision)
       return { status: "source-changed" } as const;
-    const key = summaryKey(input.thread, input.groupId, input.linkId, link.revision);
+    const attachmentRevision = link.attachmentRevision ?? link.revision;
+    const key = summaryKey(input.thread, input.groupId, input.linkId, attachmentRevision);
     return yield* input.withGroupMutationLock(
       Effect.gen(function* () {
         const projection = yield* input.readProjection;
@@ -347,7 +397,7 @@ const make = Effect.gen(function* () {
         if (summaryRevision !== input.expectedSummaryRevision + 1)
           return { status: "summary-changed" } as const;
         const contents = yield* encodeSummary({
-          linkRevision: link.revision,
+          linkRevision: attachmentRevision,
           sourceRevision: document.revision,
           summaryRevision,
           text: input.summary,
@@ -367,7 +417,10 @@ const make = Effect.gen(function* () {
     const eligible = eligibleGroups(input.projection, input.thread);
     const sources = new Map<string, RecoverySource>();
     const externalIds = new Map<string, string>();
-    const summaryLinks = new Map<string, { id: GroupDocumentLink["id"]; revision: number }>();
+    const summaryLinks = new Map<
+      string,
+      { id: GroupDocumentLink["id"]; revision: number; attachmentRevision: number }
+    >();
     const links = input.links.flatMap(({ source, ...link }) => {
       if (
         !eligible.has(link.groupId) ||
@@ -404,9 +457,10 @@ const make = Effect.gen(function* () {
           link.revision === undefined
         )
           return link;
-        const key = summaryKey(input.thread, link.groupId, link.id, link.revision);
+        const attachmentRevision = link.attachmentRevision ?? link.revision;
+        const key = summaryKey(input.thread, link.groupId, link.id, attachmentRevision);
         sources.set(key, sources.get(link.documentId)!);
-        summaryLinks.set(key, { id: link.id, revision: link.revision });
+        summaryLinks.set(key, { id: link.id, revision: link.revision, attachmentRevision });
         return { ...link, documentId: key };
       }),
     });
@@ -427,7 +481,7 @@ const make = Effect.gen(function* () {
           ? undefined
           : yield* readSummary(id).pipe(Effect.orElseSucceed(() => undefined));
       const summary =
-        saved !== undefined && saved.linkRevision === link?.revision
+        saved !== undefined && saved.linkRevision === link?.attachmentRevision
           ? {
               revision: saved.sourceRevision,
               summaryRevision: saved.summaryRevision,
@@ -516,7 +570,7 @@ const make = Effect.gen(function* () {
     return { content: packed.content, receipts: packed.receipts, nextOffset };
   });
 
-  return { select, recover, saveSummary };
+  return { select, recover, saveSummary, summaryMetadata };
 });
 
 export class AttachedDocuments extends Context.Service<

@@ -185,6 +185,7 @@ export const GroupDocumentLink = Schema.Struct({
   id: GroupDocumentLinkId,
   source: GroupDocumentSource,
   revision: PositiveInt,
+  attachmentRevision: Schema.optionalKey(PositiveInt),
   ...DocumentLoadingFields,
   userChoice: Schema.optionalKey(GroupDocumentChoice),
 });

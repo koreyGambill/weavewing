@@ -2920,6 +2920,35 @@ const make = Effect.gen(function* () {
     },
   );
 
+  const documentScope = Effect.fn("OrchestratorMcpService.documentScope")(function* (
+    parent: NonNullable<Effect.Success<ReturnType<typeof loadCaller>>["parent"]>,
+  ) {
+    const run = ThreadManagementService.latestActiveRun(parent);
+    if (
+      attachedDocuments === undefined ||
+      runtimePolicy === undefined ||
+      hostPath === undefined ||
+      run === undefined ||
+      (run.runtimeMode !== undefined && run.runtimeMode !== parent.thread.runtimeMode)
+    )
+      return undefined;
+    const policy = yield* runtimePolicy
+      .resolve({
+        thread: parent.thread,
+        modelSelection: run.modelSelection,
+      })
+      .pipe(Effect.orElseSucceed(() => undefined));
+    const project = yield* requireProject(parent.thread.projectId);
+    const root = parent.thread.worktreePath ?? project.workspaceRoot;
+    if (
+      policy?.cwd == null ||
+      !hostPath.isAbsolute(root) ||
+      hostPath.resolve(policy.cwd) !== hostPath.resolve(root)
+    )
+      return undefined;
+    return { project: { id: parent.thread.projectId, root }, sandboxPolicy: policy.sandboxPolicy };
+  });
+
   return OrchestratorMcpService.of({
     scheduleTask: Effect.fn("OrchestratorMcpService.scheduleTask")(function* (scope, input) {
       yield* checkLimits(scope.thread?.threadId, (limits, id) => limits.refuseScheduling(id));
@@ -4298,7 +4327,7 @@ const make = Effect.gen(function* () {
       } satisfies OrchestratorMcpThreadListResult;
     }),
     listGroups: Effect.fn("OrchestratorMcpService.listGroups")(function* (scope, input) {
-      const { parent } = yield* loadCaller(scope, []);
+      const { parent } = yield* loadCaller(scope, input.groupId === undefined ? [] : ["runs"]);
       const service = yield* requireGroups;
       if (input.groupId !== undefined) {
         if (
@@ -4327,7 +4356,25 @@ const make = Effect.gen(function* () {
             "invalid_request",
             "The initiative or goal is outside this thread's document scope.",
           );
-        return { groups: [summarizeGroup(group)], documentLinks: group.documentLinks ?? [] };
+        const links = group.documentLinks ?? [];
+        const documents = attachedDocuments;
+        const context =
+          documents === undefined || links.length === 0
+            ? undefined
+            : yield* documentScope(parent).pipe(Effect.orElseSucceed(() => undefined));
+        const metadata =
+          context === undefined || documents === undefined
+            ? []
+            : yield* documents.summaryMetadata({
+                ...context,
+                thread: { threadId: parent.thread.id, environmentId: scope.environmentId },
+                projection: snapshot,
+                groupId: group.id,
+              });
+        return {
+          groups: [summarizeGroup(group)],
+          documentLinks: metadata.length ? metadata : links,
+        };
       }
       if (input.goalId !== undefined) {
         if (input.history !== undefined || input.leadThreadId !== undefined)
@@ -4615,35 +4662,14 @@ const make = Effect.gen(function* () {
                 "invalid_request",
                 "The calling thread's document scope is unavailable.",
               );
-              const run = ThreadManagementService.latestActiveRun(parent);
-              if (
-                attachedDocuments === undefined ||
-                runtimePolicy === undefined ||
-                hostPath === undefined ||
-                run === undefined ||
-                (run.runtimeMode !== undefined && run.runtimeMode !== parent.thread.runtimeMode)
-              )
-                return yield* unavailable;
-              const policy = yield* runtimePolicy
-                .resolve({
-                  thread: parent.thread,
-                  modelSelection: run.modelSelection,
-                })
-                .pipe(Effect.mapError(() => unavailable));
-              const project = yield* requireProject(parent.thread.projectId);
-              const root = parent.thread.worktreePath ?? project.workspaceRoot;
-              if (
-                policy.cwd == null ||
-                !hostPath.isAbsolute(root) ||
-                hostPath.resolve(policy.cwd) !== hostPath.resolve(root)
-              )
+              const context = yield* documentScope(parent);
+              if (attachedDocuments === undefined || context === undefined)
                 return yield* unavailable;
               const saved = yield* attachedDocuments
                 .saveSummary({
                   ...input,
                   thread: { threadId: parent.thread.id, environmentId: scope.environmentId },
-                  project: { id: parent.thread.projectId, root },
-                  sandboxPolicy: policy.sandboxPolicy,
+                  ...context,
                   readProjection: service.list(parent.thread.id),
                   withGroupMutationLock: service.withGroupMutationLock,
                 })
