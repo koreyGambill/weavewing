@@ -231,6 +231,38 @@ export const GroupThreadSource = Schema.Struct({
 });
 export type GroupThreadSource = typeof GroupThreadSource.Type;
 
+export const GoalCompletionRef = Schema.Struct({
+  goalId: GroupId,
+  completionSequence: PositiveInt,
+});
+export type GoalCompletionRef = typeof GoalCompletionRef.Type;
+
+/** A report is an assertion by the event actor. A link or a successful result does not verify it. */
+export const GoalEvidenceReport = Schema.Struct({
+  kind: Schema.Literals([
+    "implementation",
+    "review",
+    "test",
+    "landing",
+    "release",
+    "install",
+    "other",
+  ]),
+  summary: TrimmedNonEmptyString.check(Schema.isMaxLength(2000)),
+  result: Schema.optionalKey(Schema.Literals(["passed", "failed", "skipped", "partial"])),
+  revision: Schema.optionalKey(TrimmedNonEmptyString.check(Schema.isMaxLength(256))),
+  destination: Schema.optionalKey(TrimmedNonEmptyString.check(Schema.isMaxLength(256))),
+  url: Schema.optionalKey(TrackerLinkUrl),
+  correctsSequence: Schema.optionalKey(PositiveInt),
+});
+export type GoalEvidenceReport = typeof GoalEvidenceReport.Type;
+
+export const GoalEvidence = Schema.Struct({
+  ...GoalCompletionRef.fields,
+  report: GoalEvidenceReport,
+});
+export type GoalEvidence = typeof GoalEvidence.Type;
+
 const GroupTarget = { groupId: GroupId };
 const MembershipTarget = { ...GroupTarget, threadId: ThreadId };
 const OptionalPosition = { order: Schema.optionalKey(NonNegativeInt) };
@@ -253,6 +285,13 @@ export const GroupCommand = Schema.Union([
     name: GroupName,
   }),
   Schema.Struct({ type: Schema.Literal("group.set-notes"), ...GroupTarget, notes: GroupNotes }),
+  Schema.Struct({
+    type: Schema.Literal("group.add-evidence"),
+    ...GroupTarget,
+    initiativeId: GroupId,
+    completionSequence: PositiveInt,
+    report: GoalEvidenceReport,
+  }),
   Schema.Struct({
     type: Schema.Literal("group.record-decision"),
     ...GroupTarget,
@@ -410,9 +449,12 @@ export const GroupHistoryEntry = Schema.Struct({
   occurredAt: IsoDateTime,
   actor: GroupHistoryActor,
   changes: Schema.Array(GroupHistoryChange),
+  evidence: Schema.optionalKey(GoalEvidence),
+  correctedBySequence: Schema.optionalKey(Schema.NullOr(PositiveInt)),
 });
 
 export const GroupHistoryInput = Schema.Struct({
+  evidenceFor: Schema.optionalKey(GoalCompletionRef),
   initiativeId: GroupId,
   beforeSequence: Schema.optionalKey(NonNegativeInt),
   limit: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 100 }))),
@@ -421,6 +463,7 @@ export type GroupHistoryInput = typeof GroupHistoryInput.Type;
 
 /** Newest first. Pass nextBeforeSequence as beforeSequence to continue. */
 export const GroupHistoryPage = Schema.Struct({
+  evidenceFor: Schema.optionalKey(GoalCompletionRef),
   entries: Schema.Array(GroupHistoryEntry),
   nextBeforeSequence: Schema.NullOr(NonNegativeInt),
 });
@@ -450,6 +493,8 @@ export class GroupError extends Schema.TaggedError<GroupError>()("GroupError", {
     "group-exists",
     "link-exists",
     "tracker-link-limit",
+    "completion-not-found",
+    "evidence-conflict",
     "document-link-conflict",
     "document-link-limit",
     "document-link-scope",
@@ -481,6 +526,10 @@ export class GroupError extends Schema.TaggedError<GroupError>()("GroupError", {
         return "The thread no longer exists in this environment.";
       case "group-exists":
         return "A group already has this id.";
+      case "completion-not-found":
+        return "Could not find that completion for this goal.";
+      case "evidence-conflict":
+        return "Check the latest evidence and submit one report at a time.";
       case "document-link-conflict":
         return "The document link has changed. Check its latest revision.";
       case "document-link-limit":

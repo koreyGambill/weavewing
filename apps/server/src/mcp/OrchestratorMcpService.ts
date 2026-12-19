@@ -4362,6 +4362,7 @@ const make = Effect.gen(function* () {
           input.action === "rename" ||
           input.action === "set_status" ||
           input.action === "set_notes" ||
+          input.action === "add_evidence" ||
           input.action === "record_decision" ||
           input.action === "withdraw_decision" ||
           input.action === "attach_document" ||
@@ -4442,6 +4443,15 @@ const make = Effect.gen(function* () {
               break;
             case "set_notes":
               commands.push({ type: "group.set-notes", groupId, notes: input.notes });
+              break;
+            case "add_evidence":
+              commands.push({
+                type: "group.add-evidence",
+                groupId,
+                initiativeId: input.initiativeId,
+                completionSequence: input.completionSequence,
+                report: input.report,
+              });
               break;
             case "record_decision": {
               const { decision, decisionId, expectedVersion } = input;
