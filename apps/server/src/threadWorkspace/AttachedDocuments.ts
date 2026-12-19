@@ -156,6 +156,11 @@ const make = Effect.gen(function* () {
       readonly linkId: GroupDocumentLink["id"];
       readonly attachmentRevision: number;
     },
+    pendingMarkdown?: {
+      readonly version: number;
+      readonly content: string;
+      readonly format: "markdown";
+    },
   ): Effect.fn.Return<
     (AuthorizedDocument & Pick<Delivery, "externalSnapshot">) | "oversized" | undefined
   > {
@@ -191,9 +196,11 @@ const make = Effect.gen(function* () {
         source.thread.environmentId !== thread.environmentId
       )
         return undefined;
-      const artifact = yield* workspaces
-        .artifactRead({ threadId: thread.threadId, id: source.id }, { readOnly: true })
-        .pipe(Effect.orElseSucceed(() => undefined));
+      const artifact =
+        pendingMarkdown ??
+        (yield* workspaces
+          .artifactRead({ threadId: thread.threadId, id: source.id }, { readOnly: true })
+          .pipe(Effect.orElseSucceed(() => undefined)));
       if (artifact?.format !== "markdown") return undefined;
       return {
         revision: `artifact:${artifact.version}:${digest([artifact.content])}`,
@@ -356,10 +363,22 @@ const make = Effect.gen(function* () {
       readonly text: string;
     };
     readonly create?: boolean;
+    readonly pendingMarkdown?: {
+      readonly version: number;
+      readonly content: string;
+      readonly format: "markdown";
+    };
   }) {
     const { link, incoming } = input;
     if (link.source.kind !== "artifact" && link.source.kind !== "project") return undefined;
-    const document = yield* resolve(link.source, input, "summary", false);
+    const document = yield* resolve(
+      link.source,
+      input,
+      "summary",
+      false,
+      undefined,
+      input.pendingMarkdown,
+    );
     if (document === undefined || document === "oversized") return undefined;
     const linkRevision = link.attachmentRevision ?? link.revision;
     const key = summaryKey(input.thread, input.groupId, link.id, linkRevision);

@@ -2963,8 +2963,9 @@ const make = Effect.gen(function* () {
     projectId: ProjectId,
     incoming: IncomingRecords,
     { commandId, groupIds, fallback }: Effect.Success<ReturnType<typeof deriveGroupIds>>,
-    checkout?: string,
-    externalSender?: EnvironmentId,
+    checkout: string | undefined,
+    externalSender: EnvironmentId | undefined,
+    workspace: "pending" | "persisted",
   ) {
     const carried = incoming.records;
     const groups = carried.groups ?? [];
@@ -3034,12 +3035,19 @@ const make = Effect.gen(function* () {
         const source = metadata.source;
         let rebound: NonNullable<Group["documentLinks"]>[number]["source"];
         let version: string | undefined;
+        let pendingMarkdown: { version: number; content: string; format: "markdown" } | undefined;
         if (source.kind === "artifact") {
           const revision = carried.artifacts.find(({ id }) => id === source.id)?.versions.at(-1);
           if (revision?.format !== "markdown") return { missing };
           const bytes = new TextEncoder().encode(`${revision.version}:${revision.content}`);
           version = Hex.encode(yield* digest.digest(Digest.sha256, bytes));
           rebound = { ...source, thread };
+          if (workspace === "pending")
+            pendingMarkdown = {
+              version: revision.version,
+              content: revision.content,
+              format: "markdown",
+            };
         } else if (source.kind === "project" && checkout !== undefined) {
           version = yield* projectDocumentVersion(checkout, source.path);
           rebound = { ...source, ...homeProject };
@@ -3070,7 +3078,7 @@ const make = Effect.gen(function* () {
         };
         links.push(link);
         importedDocuments.set(groupId, links);
-        return { missing, target: { groupId, link } };
+        return { missing, target: { groupId, link, pendingMarkdown } };
       }),
     );
     const groupRecords: Group[] = [];
@@ -3165,7 +3173,7 @@ const make = Effect.gen(function* () {
       reboundDocuments,
       Effect.fn("ThreadHandoff.confirmDocument")(function* ({ missing, target }, index) {
         if (target === undefined) return missing;
-        const { groupId, link } = target;
+        const { groupId, link, pendingMarkdown } = target;
         const observed = eligible.find(
           (candidate) => candidate.groupId === groupId && candidate.id === link.id,
         );
@@ -3219,6 +3227,7 @@ const make = Effect.gen(function* () {
             link: observed,
             incoming: summary,
             create: previous === undefined,
+            ...(pendingMarkdown !== undefined && { pendingMarkdown }),
           })
           .pipe(Effect.orElseSucceed(() => undefined));
         if (saved === undefined) return missing;
@@ -3306,13 +3315,34 @@ const make = Effect.gen(function* () {
     )
       return accepted;
     const ids = yield* deriveGroupIds(threadId, incoming).pipe(Effect.mapError(failed));
-    const saveGroups = yield* Effect.cached(
-      importGroupRecords(threadId, projectId, incoming, ids, checkout, externalSender).pipe(
-        Effect.mapError(failed),
-      ),
-    );
+    const saveGroups = importGroupRecords(
+      threadId,
+      projectId,
+      incoming,
+      ids,
+      checkout,
+      externalSender,
+      "persisted",
+    ).pipe(Effect.mapError(failed));
     if (accepted !== null) return { ...accepted, ...(yield* saveGroups) };
     const carried = withoutMessageRefs(incoming.records, ids.groupIds);
+    // Scoped cards need their groups committed before publication. While adopt holds the
+    // workspace permit, summaries must use the verified artifact about to be published.
+    const saveScopedGroups = carried.questions.some(
+      ({ targetGroupId }) => targetGroupId !== undefined,
+    )
+      ? yield* Effect.cached(
+          importGroupRecords(
+            threadId,
+            projectId,
+            incoming,
+            ids,
+            checkout,
+            externalSender,
+            "pending",
+          ).pipe(Effect.mapError(failed)),
+        )
+      : undefined;
     const notOurs = (store: string) =>
       Effect.logWarning("thread-handoff.records-not-saved", { threadId, store }).pipe(
         Effect.as(null),
@@ -3321,10 +3351,7 @@ const make = Effect.gen(function* () {
       .adopt({
         threadId,
         records: carriedWorkspace(carried),
-        // A scoped card can become visible as soon as the workspace is written.
-        ...(carried.questions.some(({ targetGroupId }) => targetGroupId !== undefined) && {
-          beforeWrite: Effect.asVoid(saveGroups),
-        }),
+        ...(saveScopedGroups !== undefined && { beforeWrite: Effect.asVoid(saveScopedGroups) }),
       })
       .pipe(Effect.mapError(failed));
     if (adopted === "different") return yield* notOurs("workspace");
@@ -3369,7 +3396,9 @@ const make = Effect.gen(function* () {
     }
     const receipt: ThreadHandoffRecordsReceipt = {
       ...recordsReceiptOf(carried, incoming.sha256),
-      ...(yield* saveGroups),
+      ...(yield* adopted === "adopted" && saveScopedGroups !== undefined
+        ? saveScopedGroups
+        : saveGroups),
       pullRequests: carried.pullRequests.length - dropped,
       ...(dropped > 0 && { droppedPullRequests: dropped }),
     };

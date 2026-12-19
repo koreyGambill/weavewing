@@ -4368,6 +4368,12 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
           source.sourceSandbox.policy = restricted(machines.laptopRepo);
         });
       }
+      if (mode === "summary-installed" || mode === "summary-retry-edited") {
+        yield* source.workspace.questionAsk({
+          threadId: sourceThreadId,
+          questions: [{ prompt: "Active transfer question", targetGroupId: GroupId.make(id(20)) }],
+        });
+      }
       if (mode === "negotiated") {
         yield* source.workspace.questionAsk({
           threadId: sourceThreadId,
@@ -4692,6 +4698,15 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
         const targetLinks = AttachedDocuments.persistedLinks(projection, targetThread);
         assert.lengthOf(targetLinks, 1);
         assert.notStrictEqual(targetLinks[0]?.groupId, id(20));
+        if (mode === "summary-installed") {
+          const workspace = yield* Context.get(box, ThreadWorkspace.ThreadWorkspace).get({
+            threadId: moved.targetThreadId,
+          });
+          const question = workspace.questions.find(
+            ({ prompt }) => prompt === "Active transfer question",
+          );
+          assert.strictEqual(question?.targetGroupId, targetLinks[0]!.groupId);
+        }
         const recovery = {
           projection,
           thread: targetThread,
