@@ -2878,7 +2878,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const shelfItems = hasBlockingComposerTopDrawer
     ? bannerItems.filter(
         (item) =>
-          item.group === "environment" && (item.variant === "error" || item.variant === "warning"),
+          item.group === "scheduled" ||
+          (item.group === "environment" &&
+            (item.variant === "error" || item.variant === "warning")),
       )
     : bannerItems;
 
@@ -4142,6 +4144,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                 open={sendLaterOpen}
                 onOpenChange={setSendLaterOpen}
                 anchor={composerFormRef}
+                timestampFormat={settings.timestampFormat}
                 onPick={onSendLater}
               />
             )}

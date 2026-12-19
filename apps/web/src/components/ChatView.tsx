@@ -400,7 +400,7 @@ import {
 } from "./chat/ThreadErrorBanner";
 import { QueuedRunsControl, type QueuedRunsControlHandle } from "./chat/QueuedRunsControl";
 import { restoreMessageDraft } from "./chat/queuedMessageEdit";
-import { ScheduledMessagesControl } from "./chat/ScheduledMessagesControl";
+import { useScheduledMessageBannerItems } from "./chat/useScheduledMessageBannerItems";
 import { useThreadLinkedPullRequest } from "./pullRequest/useThreadLinkedPullRequest";
 import { useProactivePanels } from "../hooks/useProactivePanels";
 import { useIncrementalTimelineEntries } from "../hooks/useIncrementalTimelineEntries";
@@ -2829,6 +2829,34 @@ export default function ChatView(props: ChatViewProps) {
     activeThread !== undefined &&
     isListedThreadLineage(activeThread.lineage) &&
     delegatedFrom === null;
+  const composerHasDraft = useComposerDraftStore((store) =>
+    composerDraftHasUserContent(store.getComposerDraft(composerDraftTarget)),
+  );
+  const restoreScheduledMessage = (message: {
+    readonly text: string;
+    readonly context: OrchestrationMessageContext | undefined;
+  }) => {
+    restoreMessageDraft({
+      target: composerDraftTarget,
+      text: message.text,
+      context: message.context,
+      trackedAsks: [],
+    });
+    scheduleComposerFocusStable();
+  };
+  const scheduledMessageBannerItems = useScheduledMessageBannerItems({
+    threadRef: isServerThread && !isDraftHeroState ? routeThreadRef : null,
+    timestampFormat,
+    editBlockedReason:
+      pendingUserInputs.length > 0
+        ? "Answer or dismiss the question first."
+        : queuedRunEdit.isEditing
+          ? "Finish editing the queued message first."
+          : composerHasDraft
+            ? "Send or clear the composer's draft first."
+            : null,
+    onEdit: restoreScheduledMessage,
+  });
   const composerBannerItems = (() => {
     const fallbackSelection = draftFallback?.selection;
     const defaultSelection =
@@ -2939,6 +2967,10 @@ export default function ChatView(props: ChatViewProps) {
       }),
     ];
   })() as ComposerBannerStackItem[];
+  const dockBannerItems =
+    scheduledMessageBannerItems.length === 0
+      ? composerBannerItems
+      : [...composerBannerItems, ...scheduledMessageBannerItems];
 
   if (
     terminalUiLaunchContext !== null &&
@@ -3350,22 +3382,6 @@ export default function ChatView(props: ChatViewProps) {
   });
   const sendLaterAvailable =
     isServerThread && serverConfig?.environment.capabilities.scheduledMessages === true;
-  const composerHasDraft = useComposerDraftStore((store) =>
-    composerDraftHasUserContent(store.getComposerDraft(composerDraftTarget)),
-  );
-  const restoreScheduledMessage = (message: {
-    readonly text: string;
-    readonly context: OrchestrationMessageContext | undefined;
-  }) => {
-    restoreMessageDraft({
-      target: composerDraftTarget,
-      text: message.text,
-      context: message.context,
-      trackedAsks: [],
-    });
-    scheduleComposerFocusStable();
-  };
-  const restoreScheduledMessageStable = useStableCallback(restoreScheduledMessage);
   const sendPreviewAnnotation = (
     annotation: PreviewAnnotationPayload,
     image: ComposerImageAttachment | null,
@@ -3402,42 +3418,27 @@ export default function ChatView(props: ChatViewProps) {
   });
   const queuedRunsControl =
     isServerThread && activeThread ? (
-      <>
-        <ScheduledMessagesControl
-          environmentId={activeThread.environmentId}
-          threadId={activeThread.id}
-          timestampFormat={timestampFormat}
-          editBlockedReason={
-            queuedRunEdit.isEditing
-              ? "Finish editing the queued message first."
-              : composerHasDraft
-                ? "Send or clear the composer's draft first."
-                : null
-          }
-          onEdit={restoreScheduledMessageStable}
-        />
-        <QueuedRunsControl
-          ref={queuedRunsControlRef}
-          steerShortcutLabel={shortcutLabelForCommand(keybindings, "thread.steerQueuedMessage", {
-            context: { terminalFocus: false },
-          })}
-          editShortcutLabel={shortcutLabelForCommand(keybindings, "thread.editQueuedMessage", {
-            context: { composerFocus: true },
-          })}
-          environmentId={activeThread.environmentId}
-          threadId={activeThread.id}
-          optimisticMessages={optimisticUserMessages}
-          editingRunId={queuedRunEdit.editingRunId}
-          editBlockedReason={queuedRunEditBlockedReason({
-            openQuestionCount: pendingUserInputs.length,
-          })}
-          onEditQueuedRun={queuedRunEdit.beginEdit}
-          onCancelEdit={queuedRunEdit.cancelEdit}
-          timestampFormat={timestampFormat}
-          onOpenThread={onOpenRelatedThreadStable}
-          onImageExpand={onExpandDraftImage}
-        />
-      </>
+      <QueuedRunsControl
+        ref={queuedRunsControlRef}
+        steerShortcutLabel={shortcutLabelForCommand(keybindings, "thread.steerQueuedMessage", {
+          context: { terminalFocus: false },
+        })}
+        editShortcutLabel={shortcutLabelForCommand(keybindings, "thread.editQueuedMessage", {
+          context: { composerFocus: true },
+        })}
+        environmentId={activeThread.environmentId}
+        threadId={activeThread.id}
+        optimisticMessages={optimisticUserMessages}
+        editingRunId={queuedRunEdit.editingRunId}
+        editBlockedReason={queuedRunEditBlockedReason({
+          openQuestionCount: pendingUserInputs.length,
+        })}
+        onEditQueuedRun={queuedRunEdit.beginEdit}
+        onCancelEdit={queuedRunEdit.cancelEdit}
+        timestampFormat={timestampFormat}
+        onOpenThread={onOpenRelatedThreadStable}
+        onImageExpand={onExpandDraftImage}
+      />
     ) : null;
   const resendAfterWorkLocally = () => {
     setWorkLocallyResendDraftId(null);
@@ -4478,9 +4479,7 @@ export default function ChatView(props: ChatViewProps) {
                               }
                               isPreparingWorktree={isPreparingWorktree && !sendQueuesBehindSetup}
                               bannerItems={
-                                isDraftHeroState || composerBannerItems.length === 0
-                                  ? EMPTY_COMPOSER_BANNER_ITEMS
-                                  : composerBannerItems
+                                isDraftHeroState ? EMPTY_COMPOSER_BANNER_ITEMS : dockBannerItems
                               }
                               sideChatAvailable={sideChat.available}
                               sideChatDisabledReason={sideChatDisabledReason}
