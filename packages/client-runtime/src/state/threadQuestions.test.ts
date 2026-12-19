@@ -6,6 +6,7 @@ import {
   nextThreadQuestionImageNumber,
   sectionThreadQuestions,
   questionCorrectionChains,
+  questionComposerDisplayRef,
   sentAnswerChosenOptionIds,
   syncComposerQuestionAnswers,
   composerQuestionAnswer,
@@ -27,6 +28,7 @@ import {
   threadQuestionStatus,
   withQuestionsRefreshRequest,
   withComposerQuestionAnswer,
+  withScopedComposerQuestionAnswer,
   withoutComposerQuestionAnswer,
   withoutThreadQuestionRecords,
 } from "./threadQuestions.ts";
@@ -316,8 +318,10 @@ describe("thread questions", () => {
     expect(syncComposerQuestionAnswers("t1", [record, other], snapshot(1, drafted))).toBeNull();
     // A newer draft: the chip follows it in place.
     const moved = question("Q1", "open", { answer: draft(["b"], "", 3) });
-    expect(syncComposerQuestionAnswers("t1", [record], snapshot(3, moved))).toEqual([
+    const forwarded = threadQuestionAnswerRecord("t2", drafted)!;
+    expect(syncComposerQuestionAnswers("t1", [record, forwarded], snapshot(3, moved))).toEqual([
       threadQuestionAnswerRecord("t1", moved),
+      forwarded,
     ]);
     // Closed or sent in any snapshot: the chip leaves, unless kept to say so; an artifact answer
     // stays either way.
@@ -417,6 +421,13 @@ describe("thread questions", () => {
       question("Q2", "open", { answer: draft(["b"]) }),
     )!;
     const replaced = { ...first, choice: "Beta", answerRevision: 2 };
+    const forwarded = threadQuestionAnswerRecord(
+      "t2",
+      question("Q1", "open", { answer: draft(["b"]) }),
+    )!;
+    expect(withScopedComposerQuestionAnswer([forwarded], first, "t1")).toEqual([forwarded, first]);
+    expect(withoutComposerQuestionAnswer([forwarded, first], "Q1", "t1")).toEqual([forwarded]);
+    expect([...threadQuestionsInComposer([forwarded], "t1")]).toEqual([]);
     expect(withComposerQuestionAnswer([first], second)).toEqual([first, second]);
     expect(withComposerQuestionAnswer([first, second], replaced)).toEqual([replaced, second]);
     expect(withoutComposerQuestionAnswer([first, second], "Q1")).toEqual([second]);
@@ -441,6 +452,14 @@ describe("thread questions", () => {
       note: "why not b?",
     });
     expect(discuss.contextId).not.toBe(answer.contextId);
+    const forwarded = threadQuestionDiscussRecord("other", drafted)!;
+    expect(withScopedComposerQuestionAnswer([forwarded, answer], discuss, "t1")).toEqual([
+      forwarded,
+      discuss,
+    ]);
+    expect(
+      syncComposerQuestionAnswers("t1", [forwarded], { revision: 2, questions: [] }),
+    ).toBeNull();
     const withDiscuss = withComposerQuestionAnswer([answer], discuss);
     expect(withDiscuss).toEqual([discuss]);
     expect([...threadQuestionsInComposer(withDiscuss)]).toEqual([["Q1", "discuss"]]);
@@ -476,6 +495,25 @@ describe("thread questions", () => {
     ).toEqual([]);
     expect(threadQuestionStatus(after, undefined)).toBe("deferred");
     expect(threadQuestionStatus(after, "discuss")).toBe("comment-in-composer");
+  });
+
+  it("labels a reopened note-only answer by its original question without changing its identity", () => {
+    const answer = { ...draft([], "Earlier answer"), submittedAt: "2026-09-04T12:00:00.000Z" };
+    const original = question("Q1", "replaced", { answer, answeredBy: "user", replacedBy: "Q2" });
+    const prior = { ...original, id: "Q2", replacedBy: "Q3" };
+    const latest = question("Q3", "open", {
+      prompt: original.prompt,
+      answer: draft([], "New answer"),
+    });
+    const questions = [latest, prior, original];
+    const record = threadQuestionAnswerRecord("t1", latest)!;
+    const ref = questionComposerDisplayRef(record.questionId, questions);
+
+    expect(ref).toBe("Q1");
+    expect(
+      threadQuestionChipLabel(record, composerQuestionAnswer("t1", record, questions), ref),
+    ).toEqual({ text: "Q1 · Prompt Q1 · note only", note: false });
+    expect(record.questionId).toBe("Q3");
   });
 
   it("labels an answer chip with its question's live picks by their text and a note glyph", () => {

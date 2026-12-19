@@ -174,6 +174,7 @@ import {
   finishThreadMessageJump,
   pendingThreadMessageJump,
   requestThreadMessageJump,
+  retainThreadMessageJump,
   subscribeThreadMessageJump,
 } from "./threadMessageJump";
 import { PreviousPromptSheet } from "./previous-prompt-control";
@@ -1098,16 +1099,23 @@ function ThreadDetailBody(
   });
   const updatePromptViewport = previousPrompt.updateViewport;
   const historyForJump = props.historyControls;
-  // History down to the message in one request; another page if it is not
-  // there yet.
+  const historyWithJumpRetry =
+    historyForJump && jumpMessageId !== null && !jumpMessageLoaded
+      ? {
+          ...historyForJump,
+          onLoadEarlier: () => historyForJump.onLoadEarlier(jumpMessageId),
+          onCancelJump: () => finishThreadMessageJump(selectedThreadKey),
+        }
+      : historyForJump;
   const loadEarlierForJump = useEffectEvent(() => {
     if (jumpMessageId !== null) historyForJump?.onLoadThrough(jumpMessageId);
   });
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- requests earlier history from the server until the jump target message loads, or ends the jump
   useEffect(() => {
     if (jumpMessageId === null || jumpMessageLoaded || contentPresentationKind !== "ready") return;
-    if (historyForJump?.loading) return;
-    if (!historyForJump?.hasMoreHistory || historyForJump.error !== null) {
+    retainThreadMessageJump(selectedThreadKey);
+    if (historyForJump?.loading || historyForJump?.error != null) return;
+    if (!historyForJump?.hasMoreHistory) {
       finishThreadMessageJump(selectedThreadKey);
       return;
     }
@@ -1901,7 +1909,7 @@ function ThreadDetailBody(
                         (showFloatingStatus ? FLOATING_WORKING_CONTROL_COVERAGE : 0)
                   }
                   contentMaxWidth={contentMaxWidth}
-                  historyControls={props.historyControls}
+                  historyControls={historyWithJumpRetry}
                   suspendHistoryPrefetch={jumpMessageId !== null || previousPrompt.searching}
                   contentSideInsets={deriveContentSideInsets(nativeMetrics)}
                   layoutVariant={layoutVariant}

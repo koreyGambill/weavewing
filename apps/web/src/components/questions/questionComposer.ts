@@ -1,8 +1,9 @@
 import {
+  questionComposerDisplayRef,
   syncComposerQuestionAnswers,
   withoutThreadQuestionRecords,
   threadQuestionsInComposer,
-  withComposerQuestionAnswer,
+  withScopedComposerQuestionAnswer,
   withoutComposerQuestionAnswer,
 } from "@weave/client-runtime/state/thread-questions";
 import { waitingItemDiscussRecord } from "@weave/client-runtime/state/waiting-item-references";
@@ -39,7 +40,7 @@ const answersOf = (threadRef: ComposerThreadTarget) =>
 export function useQuestionsInComposer(
   threadRef: ScopedThreadRef | null,
 ): ReadonlyMap<string, "answer" | "discuss"> {
-  return threadQuestionsInComposer(useComposerArtifactAnswers(threadRef));
+  return threadQuestionsInComposer(useComposerArtifactAnswers(threadRef), threadRef?.threadId);
 }
 
 /**
@@ -52,7 +53,10 @@ export function addQuestionAnswersToComposer(
   records: ReadonlyArray<ArtifactAnswerContextRecord>,
 ): boolean {
   if (records.length === 0) return true;
-  const next = records.reduce(withComposerQuestionAnswer, answersOf(threadRef));
+  const next = records.reduce(
+    (held, record) => withScopedComposerQuestionAnswer(held, record, threadRef.threadId),
+    answersOf(threadRef),
+  );
   if (
     composerAttachmentCountWithQuestionChips(threadRef, next) > PROVIDER_SEND_TURN_MAX_ATTACHMENTS
   ) {
@@ -70,19 +74,21 @@ export function addQuestionAnswersToComposer(
 
 /** Takes a question's answer out of the composer; its draft stays on the question. */
 export function removeQuestionAnswerFromComposer(
-  threadRef: ComposerThreadTarget,
+  threadRef: ScopedThreadRef,
   questionId: string,
+  target: ComposerThreadTarget = threadRef,
 ) {
-  const current = answersOf(threadRef);
-  const next = withoutComposerQuestionAnswer(current, questionId);
+  const current = answersOf(target);
+  const next = withoutComposerQuestionAnswer(current, questionId, threadRef.threadId);
   if (next.length !== current.length)
-    useComposerDraftStore.getState().setArtifactAnswers(threadRef, next);
+    useComposerDraftStore.getState().setArtifactAnswers(target, next);
 }
 
 /** Puts a discussion of the question in the composer as its one chip; its draft note goes with it. */
 function addQuestionDiscussionToComposer(
   threadRef: ScopedThreadRef,
   question: Pick<ThreadQuestion, "id" | "prompt">,
+  ref: string,
 ) {
   removeQuestionAnswerFromComposer(threadRef, question.id);
   addWaitingItemDiscuss(
@@ -90,7 +96,7 @@ function addQuestionDiscussionToComposer(
     waitingItemDiscussRecord({
       itemKind: "question",
       key: question.id,
-      ref: question.id,
+      ref,
       title: threadQuestionTitle(question.prompt),
     }),
   );
@@ -119,7 +125,11 @@ export function addQuestionResponseToComposer(
   const latest = flushed.saved?.questions.find((question) => question.id === shown.id) ?? shown;
   const kind = questionResponseKind(latest, keepOpen);
   if (kind === "discussion") {
-    addQuestionDiscussionToComposer(threadRef, latest);
+    addQuestionDiscussionToComposer(
+      threadRef,
+      latest,
+      questionComposerDisplayRef(latest.id, flushed.saved?.questions ?? [], ref),
+    );
     return true;
   }
   const record = questionAnswerForComposer(threadRef.threadId, shown, flushed);
@@ -142,7 +152,7 @@ export function syncQuestionAnswersInComposer(
     ),
   );
   const answering = new Set(
-    [...threadQuestionsInComposer(answersOf(threadRef))].flatMap(([id, kind]) =>
+    [...threadQuestionsInComposer(answersOf(threadRef), threadRef.threadId)].flatMap(([id, kind]) =>
       kind === "answer" ? [id] : [],
     ),
   );
@@ -151,7 +161,12 @@ export function syncQuestionAnswersInComposer(
     answering,
     discussing,
   );
-  for (const question of toDiscussion) addQuestionDiscussionToComposer(threadRef, question);
+  for (const question of toDiscussion)
+    addQuestionDiscussionToComposer(
+      threadRef,
+      question,
+      questionComposerDisplayRef(question.id, workspace.questions),
+    );
   const answers = toAnswer.flatMap((question) => {
     const record = threadQuestionAnswerRecord(threadRef.threadId, question);
     return record === null ? [] : [record];
@@ -180,10 +195,11 @@ export async function addDraftedAnswersToComposer(input: {
   /** Only these questions' answers, such as a design group's choices. */
   readonly only?: ReadonlySet<string>;
 }): Promise<boolean> {
+  const flushed = await input.writer.flushAll(input.saveDraft);
   const drafted = draftedAnswersForComposer(
     input.threadRef.threadId,
     input.workspace,
-    await input.writer.flushAll(input.saveDraft),
+    flushed,
     input.only,
   );
   if (drafted === null) {
@@ -199,10 +215,12 @@ export async function addDraftedAnswersToComposer(input: {
       useComposerDraftStore.getState().getComposerDraft(input.threadRef)?.waitingItems ?? []
     ).flatMap((record) => (record.itemKind === "question" ? [record.key] : [])),
   );
+  const saved = flushed?.saved;
+  const workspace =
+    saved && saved.revision > (input.workspace?.revision ?? -1) ? saved : input.workspace;
+  const questions = workspace?.questions ?? [];
   const hasOptions = new Set(
-    (input.workspace?.questions ?? []).flatMap((question) =>
-      question.options.length > 0 ? [question.id] : [],
-    ),
+    questions.flatMap((question) => (question.options.length > 0 ? [question.id] : [])),
   );
   const isDiscussion = (record: ArtifactAnswerContextRecord) =>
     record.choice === "" && hasOptions.has(record.questionId);
@@ -212,10 +230,11 @@ export async function addDraftedAnswersToComposer(input: {
   );
   if (!addQuestionAnswersToComposer(input.threadRef, answers)) return false;
   for (const record of discussions)
-    addQuestionDiscussionToComposer(input.threadRef, {
-      id: record.questionId,
-      prompt: record.question,
-    });
+    addQuestionDiscussionToComposer(
+      input.threadRef,
+      { id: record.questionId, prompt: record.question },
+      questionComposerDisplayRef(record.questionId, questions),
+    );
   const added = answers.length + discussions.length;
   const elsewhere = input.elsewhereTitle ?? null;
   if (added > 0)

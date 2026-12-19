@@ -1,3 +1,4 @@
+import { threadQuestionAnswerRecord } from "@weave/client-runtime/state/thread-questions";
 import type { ReactNode } from "react";
 import { injectHtmlRenderBootstrap } from "@weave/shared/htmlRender";
 import { ContextSources } from "../../views/ContextSources";
@@ -49,7 +50,11 @@ import { ContextArchiveRow } from "./ContextArchiveRow";
 import { createWorkspaceFocusController, workspaceAreaProps } from "../../lib/workspaceFocus";
 import { resolveTimelineIsAtEnd } from "./MessagesTimeline.logic";
 import { makeStreamingTimelineFixture, makeThreadFixture } from "../../test-fixtures";
-import { revealAnswerInChat, revealTaskInChat } from "../questions/questionReveal";
+import {
+  revealAnswerInChat,
+  revealQuestionInChat,
+  revealTaskInChat,
+} from "../questions/questionReveal";
 import { captureAssistantMessageOpening } from "../../lib/assistantTextSelection";
 import { chatMarkdownClipboardPayload } from "../../markdown-clipboard";
 import {
@@ -105,12 +110,15 @@ const storedQuestions = vi.hoisted(() => ({
 }));
 vi.mock(import("~/state/threadQuestions"), async (original) => {
   const { useSyncExternalStore } = await import("react");
+  const { Atom } = await import("effect/reactivity");
+  const { EnvironmentId } = await import("@weave/contracts");
   const subscribe = (listener: () => void) => {
     storedQuestions.listeners.add(listener);
     return () => storedQuestions.listeners.delete(listener);
   };
   return {
     ...(await original()),
+    waitingCardsEnvironmentIdsAtom: Atom.make([EnvironmentId.make("environment-local")]),
     useThreadQuestionsWorkspace: ((_threadRef: unknown, enabled: boolean) => {
       const questions = useSyncExternalStore(subscribe, () => storedQuestions.value);
       return {
@@ -3987,6 +3995,65 @@ describe("question cards of a turn", () => {
     latestRun: { runId, status: "completed", startedAt: CREATED_AT, completedAt: CREATED_AT },
   } as const;
 
+  it.each(["loaded", "paged"])("jumps to an older %s question", async (history) => {
+    const question = { ...askedQuestion, id: "Q201" };
+    setup({ questions: [question] });
+    const props = baseProps();
+    const framedEntries = entries("The agent continued working.").map((entry) =>
+      entry.kind === "thread-questions" ? { ...entry, questionIds: [question.id] } : entry,
+    );
+    const filler = Array.from({ length: 160 }, (_, index) =>
+      message(
+        `Agent result ${index}\n\n${"More output from this turn. ".repeat(90)}`,
+        { role: "assistant" },
+        `result-${index}`,
+      ),
+    );
+    const page = pendingHistoryLoad();
+    const onLoadEarlier = vi.fn(() => page.promise);
+    const timeline = (loaded: boolean) => (
+      <MessagesTimeline
+        {...props}
+        timelineEntries={
+          loaded
+            ? [...filler.slice(0, 30), ...framedEntries, ...filler.slice(30)]
+            : filler.slice(80)
+        }
+        historyControls={{
+          hasMoreHistory: !loaded,
+          historyCursor: loaded ? null : "earlier",
+          loading: false,
+          error: null,
+          onLoadEarlier,
+        }}
+      />
+    );
+    await using screen = await renderElement(timeline(history === "loaded"));
+    const list = props.listRef.current!;
+    await vi.waitFor(() => expect(list.getState().startBuffered).toBeGreaterThan(31));
+    const session = cdp();
+    await session.send("Emulation.setEmulatedMedia", {
+      features: [{ name: "prefers-reduced-motion", value: "no-preference" }],
+    });
+    try {
+      using scroll = vi.spyOn(list, "scrollToIndex");
+      revealQuestionInChat(props.routeThreadKey, question.id);
+      if (history === "paged") {
+        await vi.waitFor(() => expect(onLoadEarlier).toHaveBeenCalledTimes(1));
+        await screen.rerender(timeline(true));
+        page.finish();
+      }
+      await vi.waitFor(() =>
+        expect(scroll).toHaveBeenCalledWith(expect.objectContaining({ animated: false })),
+      );
+      expect(onLoadEarlier).toHaveBeenCalledTimes(history === "paged" ? 1 : 0);
+      const card = screen.getByRole("region", { name: `${question.id}: ${question.prompt}` });
+      await expect.element(card).toBeInViewport();
+    } finally {
+      await session.send("Emulation.setEmulatedMedia", { features: [] });
+    }
+  });
+
   it("keeps submitted corrections on the original card across separate timeline calls", async () => {
     const submitted = (notes: string) => ({
       chosenOptionIds: ["local"],
@@ -4028,7 +4095,25 @@ describe("question cards of a turn", () => {
       runId,
       questionIds: [id],
     });
-    const props = baseProps();
+    const threadId = "correction-thread";
+    const props = { ...baseProps(), routeThreadKey: `${ENVIRONMENT_ID}:${threadId}` };
+    const draft = {
+      ...reopened,
+      answer: { ...submitted("Use it for smoke tests"), submittedAt: null },
+    };
+    const answer = threadQuestionAnswerRecord(threadId, draft)!;
+    const forwarded = threadQuestionAnswerRecord("other-thread", draft)!;
+    const sent = message(
+      `Use it for smoke tests. ${formatComposerContextReference(answer)}`,
+      { context: { version: 1, records: [answer] } },
+      "resubmission",
+    );
+    const forwardedMessage = message(
+      formatComposerContextReference(forwarded),
+      { context: { version: 1, records: [forwarded] } },
+      "forwarded-answer",
+    );
+    const chip = /^Q3 · .*Show what was sent$/;
     const initial = [call("Q1"), message("Only for unit tests, please.", {}, "original-answer")];
     const corrected = [
       ...initial,
@@ -4078,15 +4163,55 @@ describe("question cards of a turn", () => {
       ).toHaveAttribute("data-message-id", "agent-source"),
     );
 
+    await publish([resubmitted]);
+    await screen.rerender(ui([...open, sent]));
+    await expect.element(screen.getByRole("button", { name: chip })).toBeVisible();
+
     await publish([replace(original, "Q2"), replace(recorded, "Q3"), resubmitted]);
-    await screen.rerender(ui([...open, message("Use it for smoke tests.", {}, "resubmission")]));
+    const correctedChip = screen.getByRole("button", { name: /^Q1 · .*Show what was sent$/ });
+    await expect.element(correctedChip).toBeVisible();
+    await correctedChip.click();
+    await expect.element(page.getByText("Q1 · sent answer", { exact: true })).toBeVisible();
+    await expect.element(page.getByRole("button", { name: "Go to Q1", exact: true })).toBeVisible();
+    await userEvent.keyboard("{Escape}");
     await assertOriginalCard();
-    await card.getByRole("button", { name: "Show your correction" }).click();
+    await card.getByRole("button", { name: "Show your answer" }).click();
     await vi.waitFor(() =>
       expect(
         screen.container.querySelector("[data-reference-marked]")?.closest("[data-message-id]"),
       ).toHaveAttribute("data-message-id", "resubmission"),
     );
+    const adopted = [sent, forwardedMessage];
+    await screen.rerender(ui(adopted));
+    await expect.element(correctedChip).toBeVisible();
+    await screen.getByRole("button", { name: "Show the full question Q1" }).click();
+    const localBlock = screen.container.querySelector(
+      '[data-message-id="resubmission"] [data-question-reference="Q3"]',
+    );
+    expect(localBlock?.querySelector("span")?.textContent).toBe("Q1");
+
+    const adoptedTimeline = (entries: Entry[]) => (
+      <ThreadTimeline
+        {...props}
+        {...ended}
+        threadDetailRef={parseScopedThreadKey(props.routeThreadKey)}
+        entriesInput={{ optimisticMessages: [], waitingCards: true }}
+        draftEntries={entries}
+        questionDismissals={[]}
+        historyComplete
+        activeThreadKey={props.routeThreadKey}
+        syncing={false}
+        detailLoading={false}
+      />
+    );
+    await screen.rerender(adoptedTimeline([forwardedMessage]));
+    await expect.element(card).not.toBeInTheDocument();
+    await screen.rerender(adoptedTimeline(adopted));
+    await assertOriginalCard();
+    await expect
+      .element(screen.getByRole("button", { name: "Show the full question Q3" }))
+      .toBeVisible();
+    await expect.element(screen.getByRole("button", { name: chip })).toBeVisible();
   });
 
   it("lists a submitted correction chain once in Sources and keeps ordinary replacements", async () => {

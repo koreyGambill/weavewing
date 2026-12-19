@@ -4341,6 +4341,9 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
                   <ThreadHistoryStatusRow
                     status={historyPrefetch.status}
                     onLoad={historyPrefetch.loadNow}
+                    {...(props.historyControls?.onCancelJump === undefined
+                      ? {}
+                      : { onCancelJump: props.historyControls.onCancelJump })}
                   />
                 ) : null}
               </View>

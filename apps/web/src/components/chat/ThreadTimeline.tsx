@@ -13,7 +13,11 @@ import {
 import { useThreadQuestionsWorkspace } from "../../state/threadQuestions";
 import { useThreadWaitingQuestionIds } from "../../state/entities";
 import { withQuestionDismissals } from "../questions/questionDismissals.logic";
-import { withUnplacedQuestionCards } from "../questions/questionPlacement.logic";
+import {
+  localQuestionAnswers,
+  submittedCorrectionRefs,
+  withUnplacedQuestionCards,
+} from "../questions/questionPlacement.logic";
 import { useMountedTrackedAnswerTimeline, useThreadTrackedAsks } from "../../state/threads";
 import { withUnplacedAnswerCards } from "../answers/answerPlacement.logic";
 import { MessagesTimeline } from "./MessagesTimeline";
@@ -75,15 +79,29 @@ export function ThreadTimeline({
   const plainEntries =
     draftEntries ?? withQuestionDismissals(serverEntries, questionDismissals, historyComplete);
   const waitingQuestionIds = useThreadWaitingQuestionIds(threadDetailRef);
+  const hasLocalAnswer =
+    threadDetailRef !== null &&
+    plainEntries.some(
+      (entry) =>
+        entry.kind === "message" &&
+        localQuestionAnswers(entry, threadDetailRef.threadId).length > 0,
+    );
   const { workspace } = useThreadQuestionsWorkspace(
     threadDetailRef,
-    entriesInput.waitingCards === true && waitingQuestionIds !== "",
+    entriesInput.waitingCards === true && (waitingQuestionIds !== "" || hasLocalAnswer),
   );
   const withQuestions =
-    entriesInput.waitingCards === true && threadDetailRef !== null && waitingQuestionIds !== ""
+    entriesInput.waitingCards === true && threadDetailRef !== null
       ? withUnplacedQuestionCards(
           plainEntries,
-          waitingQuestionIds.split(","),
+          [
+            ...(waitingQuestionIds === "" ? [] : waitingQuestionIds.split(",")),
+            ...submittedCorrectionRefs(
+              plainEntries,
+              threadDetailRef.threadId,
+              workspace?.questions ?? [],
+            ),
+          ],
           historyComplete,
           scopedThreadKey(threadDetailRef),
           workspace?.questions,

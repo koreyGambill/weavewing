@@ -1,62 +1,57 @@
 import { BookmarkIcon } from "lucide-react";
-import { memo } from "react";
+import { memo, type Ref } from "react";
 
+import { Button } from "../ui/button";
 import { cn } from "~/lib/utils";
-import { ComposerBanner } from "./ComposerBanner";
 
-export const ComposerStashBadge = memo(function ComposerStashBadge(props: {
+export interface ComposerStashBadgeProps {
   count: number;
   menuOpen: boolean;
-  /** Bumped per stash; each new key replays the pulse. 0 means never pulsed. */
   pulseKey: number;
+  buttonRef: Ref<HTMLButtonElement>;
   onToggleMenu: () => void;
-}) {
-  if (props.count === 0) return null;
-  const pulsed = props.pulseKey > 0;
-  const count = (
-    <ComposerBanner.Count
-      // Remounting the count per stash restarts its CSS pulse; no timer has to end it.
-      key={props.pulseKey}
-      className={cn(
-        "text-muted-foreground",
-        pulsed &&
-          "animate-stash-pulse-count transition-[opacity,translate] duration-180 ease-out starting:translate-y-0.5 starting:opacity-0 motion-reduce:transition-none",
-      )}
-    >
-      {props.count}
-    </ComposerBanner.Count>
-  );
+  onClose: () => void;
+}
 
+export function composerLocalControlLabelClass(compact: boolean) {
+  return compact ? "hidden @min-[36rem]:inline" : "hidden @min-[19rem]:inline";
+}
+
+export const ComposerStashBadge = memo(function ComposerStashBadge({
+  count,
+  menuOpen,
+  pulseKey,
+  buttonRef,
+  onToggleMenu,
+  compact = false,
+}: ComposerStashBadgeProps & { compact?: boolean }) {
   return (
-    <ComposerBanner.Root
-      density="comfortable"
-      width="content"
-      data-composer-shoulder-tab
-      className="ml-auto"
+    <Button
+      ref={buttonRef}
+      type="button"
+      size="xs"
+      variant="glass"
+      data-prompt-stash-badge="true"
+      aria-label={`Stashed prompts: ${count}`}
+      aria-expanded={menuOpen}
+      data-selected={menuOpen || undefined}
+      title="Stashes"
+      onPointerDown={(event) => event.preventDefault()}
+      onClick={onToggleMenu}
     >
-      <ComposerBanner.Row
-        render={<button type="button" />}
-        data-prompt-stash-badge="true"
-        aria-label={`Stashed prompts: ${props.count}. Open stash.`}
-        aria-expanded={props.menuOpen}
+      <BookmarkIcon
         className={cn(
-          "transition-colors duration-200",
-          props.menuOpen && "pointer-events-none",
-          props.menuOpen ? "text-foreground" : "text-muted-foreground hover:text-foreground",
-          // The button keeps its identity (focus, hover) across stashes. Swapping between two
-          // identical keyframes restarts the row's animation instead.
-          pulsed &&
-            (props.pulseKey % 2 === 0 ? "animate-stash-pulse-row-alt" : "animate-stash-pulse-row"),
+          pulseKey > 0 &&
+            (pulseKey % 2 === 0 ? "animate-stash-pulse-row-alt" : "animate-stash-pulse-row"),
         )}
-        onPointerDown={(event) => event.preventDefault()}
-        onClick={props.onToggleMenu}
+      />
+      <span className={composerLocalControlLabelClass(compact)}>Stashes</span>
+      <span
+        key={pulseKey}
+        className={cn("font-semibold tabular-nums", pulseKey > 0 && "animate-stash-pulse-count")}
       >
-        <ComposerBanner.Icon>
-          <BookmarkIcon />
-        </ComposerBanner.Icon>
-        <ComposerBanner.Content>Stash</ComposerBanner.Content>
-        <ComposerBanner.Actions>{count}</ComposerBanner.Actions>
-      </ComposerBanner.Row>
-    </ComposerBanner.Root>
+        {count}
+      </span>
+    </Button>
   );
 });

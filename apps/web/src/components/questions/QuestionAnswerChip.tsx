@@ -3,6 +3,7 @@ import { THREAD_QUESTION_NOTE_MAX_CHARS } from "@weave/client-runtime/state/thre
 import {
   composerQuestionAnswer,
   isThreadQuestionRecord,
+  questionComposerDisplayRef,
   sentAnswerChosenOptionIds,
   threadQuestionChipLabel,
   threadQuestionImageMarkerNumbers,
@@ -11,6 +12,7 @@ import {
   withoutThreadQuestionImageMarkers,
   type ComposerQuestionAnswer,
 } from "@weave/client-runtime/state/thread-questions";
+import { waitingItemDiscussRecord } from "@weave/client-runtime/state/waiting-item-references";
 import {
   THREAD_QUESTION_COMMENTS_ARTIFACT_ID,
   threadQuestionAnswerable,
@@ -52,9 +54,10 @@ import {
 } from "./useQuestionDraftEdits";
 import { CARD_ID_HELP } from "./CardIdLabel";
 
-/** What a chip in a sent message shows: the record as sent, never the live question. */
+/** A sent chip keeps the recorded answer and can display its correction chain’s question reference. */
 export interface SentChip {
   readonly copyMarkdown: string;
+  readonly displayRef?: string | undefined;
   /** The message's images this chip's note marks. */
   readonly noteImages?: ReadonlyArray<NoteImage> | undefined;
   readonly onOpenImage?: ((imageId: string) => void) | undefined;
@@ -151,11 +154,13 @@ function LiveQuestionAnswerChip(props: {
   const answer = composerQuestionAnswer(threadRef.threadId, record, workspace?.questions ?? null);
   if (answer === null || answer.status === "unknown" || answer.question === null)
     return <StagedQuestionChip record={record} answer={answer} />;
+  const displayRef = questionComposerDisplayRef(record.questionId, workspace?.questions ?? []);
   return (
     <EditableQuestionAnswerChip
       record={record}
       threadRef={threadRef}
       answer={answer}
+      displayRef={displayRef}
       question={answer.question}
     />
   );
@@ -166,8 +171,9 @@ function SentQuestionAnswerChip(props: {
   readonly sent: SentChip;
 }) {
   const { record, sent } = props;
-  const goTo = useQuestionGoTo(use(TimelineRowCtx).threadRef, record.questionId);
-  const label = threadQuestionChipLabel(record, null);
+  const displayRef = sent.displayRef ?? record.questionId;
+  const goTo = useQuestionGoTo(use(TimelineRowCtx).threadRef, record.questionId, displayRef);
+  const label = threadQuestionChipLabel(record, null, displayRef);
   if (label === null || !isThreadQuestionRecord(record))
     return (
       <ContextChipShell
@@ -190,7 +196,7 @@ function SentQuestionAnswerChip(props: {
         aria-label={`${label.text}${label.note ? ", with a note" : ""}. Show what was sent`}
         copyMarkdown={sent.copyMarkdown}
         question={{ id: record.questionId, prompt: record.question }}
-        subtitle={`${record.questionId} · ${discuss ? "discuss" : "sent answer"}`}
+        subtitle={`${displayRef} · ${discuss ? "discuss" : "sent answer"}`}
         goTo={goTo}
       >
         <SentAnswerBody
@@ -201,7 +207,7 @@ function SentQuestionAnswerChip(props: {
       </QuestionChipPopover>
       <NoteImageGlyphs
         images={sent.noteImages ?? []}
-        owner={record.questionId}
+        owner={displayRef}
         kind={kind}
         onOpen={(imageId) => sent.onOpenImage?.(imageId)}
       />
@@ -213,12 +219,13 @@ function SentQuestionAnswerChip(props: {
 function useQuestionGoTo(
   threadRef: ScopedThreadRef | null | undefined,
   questionId: string,
+  displayRef = questionId,
 ): ReadonlyArray<ContextChipGoToTarget> | undefined {
   const enabledIds = useAtomValue(waitingCardsEnvironmentIdsAtom);
   if (!threadRef || !enabledIds.includes(threadRef.environmentId)) return undefined;
   return [
     {
-      label: `Go to ${questionId}`,
+      label: `Go to ${displayRef}`,
       onSelect: () =>
         revealQuestionInChat(scopedThreadKey(threadRef), questionId, () =>
           openWaitingTile(threadRef),
@@ -254,19 +261,20 @@ const statusLine = {
 function EditableQuestionAnswerChip(props: {
   readonly record: ArtifactAnswerContextRecord;
   readonly threadRef: ScopedThreadRef;
+  readonly displayRef: string;
   readonly answer: Exclude<ComposerQuestionAnswer, { status: "unknown" }>;
   readonly question: ThreadQuestion;
 }) {
-  const { record, threadRef, question } = props;
+  const { record, threadRef, question, displayRef } = props;
   const actions = use(ComposerContextActionsContext);
   const composerTarget = actions.composerTarget ?? threadRef;
   const noteImages = useComposerQuestionNoteImages(composerTarget, question.id);
-  const goTo = useQuestionGoTo(threadRef, question.id);
+  const goTo = useQuestionGoTo(threadRef, question.id, displayRef);
   const canAct = useAtomValue(threadQuestionDraft.permissionAtom(threadRef.environmentId));
-  const draft = useQuestionDraftEdits(threadRef, question, (id, reason) =>
+  const draft = useQuestionDraftEdits(threadRef, question, (_id, reason) =>
     toastManager.add({
       type: "error",
-      title: `${id}'s draft did not save`,
+      title: `${displayRef}'s draft did not save`,
       description: `${reason} What you typed stays in the composer.`,
     }),
   );
@@ -288,7 +296,7 @@ function EditableQuestionAnswerChip(props: {
           },
         }
       : props.answer;
-  const label = threadQuestionChipLabel(record, shown);
+  const label = threadQuestionChipLabel(record, shown, displayRef);
   // The card says the composer changed it only once the change saved.
   const markOnSave = (saved: Promise<boolean>) =>
     void saved.then((ok) => ok && markQuestionEditedFromComposer(threadRef, question.id));
@@ -332,12 +340,12 @@ function EditableQuestionAnswerChip(props: {
         label={label.text}
         note={label.note}
         aria-label={`${accessible}${draft.failed ? ", not saved" : ""}. Show and edit the answer`}
-        question={question}
-        subtitle={`${question.id} · ${question.multiSelect ? "pick any" : "pick one"}`}
+        question={{ id: displayRef, prompt: question.prompt }}
+        subtitle={`${displayRef} · ${question.multiSelect ? "pick any" : "pick one"}`}
         failed={draft.failed}
         onRetry={draft.retry}
         message={message}
-        onRemove={() => removeQuestionAnswerFromComposer(composerTarget, question.id)}
+        onRemove={() => removeQuestionAnswerFromComposer(threadRef, question.id, composerTarget)}
         goTo={goTo}
       >
         {question.options.length > 0 ? (
@@ -356,7 +364,7 @@ function EditableQuestionAnswerChip(props: {
         <QuestionNoteField
           size="sm"
           rows={2}
-          aria-label={`Note for ${question.id}`}
+          aria-label={`Note for ${displayRef}`}
           maxLength={THREAD_QUESTION_NOTE_MAX_CHARS}
           placeholder={question.options.length > 0 ? "Add a note…" : "Your answer…"}
           value={status === "sent" ? record.note : draft.notes}
@@ -367,7 +375,7 @@ function EditableQuestionAnswerChip(props: {
       </QuestionChipPopover>
       <NoteImageGlyphs
         images={noteImages}
-        owner={question.id}
+        owner={displayRef}
         kind="question"
         composerLayer
         onOpen={actions.expandImage}
@@ -473,7 +481,7 @@ function SentQuestionDiscussChip(props: {
   readonly sent: SentChip;
 }) {
   const { record } = props;
-  const goTo = useQuestionGoTo(use(TimelineRowCtx).threadRef, record.key);
+  const goTo = useQuestionGoTo(use(TimelineRowCtx).threadRef, record.key, record.ref);
   const hasNote = (record.note ?? "").trim() !== "";
   return (
     <QuestionChipPopover
@@ -504,22 +512,32 @@ function LiveQuestionDiscussChip(props: {
   const { workspace } = useThreadQuestionsWorkspace(props.threadRef, true);
   const question = workspace?.questions.find((entry) => entry.id === props.record.key);
   if (question === undefined) return <WaitingItemChip record={props.record} />;
-  return <EditableQuestionDiscussChip {...props} question={question} />;
+  const displayRef = questionComposerDisplayRef(
+    question.id,
+    workspace?.questions ?? [],
+    props.record.ref,
+  );
+  return <EditableQuestionDiscussChip {...props} question={question} displayRef={displayRef} />;
 }
 
 function EditableQuestionDiscussChip(props: {
   readonly record: WaitingItemContextRecord;
   readonly threadRef: ScopedThreadRef;
   readonly question: ThreadQuestion;
+  readonly displayRef: string;
 }) {
-  const { record, threadRef, question } = props;
+  const { record, threadRef, question, displayRef } = props;
+  const label =
+    displayRef === record.ref
+      ? record.label
+      : waitingItemDiscussRecord({ ...record, ref: displayRef }).label;
   const composerTarget = use(ComposerContextActionsContext).composerTarget ?? threadRef;
   const canAct = useAtomValue(threadQuestionDraft.permissionAtom(threadRef.environmentId));
-  const goTo = useQuestionGoTo(threadRef, question.id);
-  const draft = useQuestionDraftEdits(threadRef, question, (id, reason) =>
+  const goTo = useQuestionGoTo(threadRef, question.id, displayRef);
+  const draft = useQuestionDraftEdits(threadRef, question, (_id, reason) =>
     toastManager.add({
       type: "error",
-      title: `${id}'s draft did not save`,
+      title: `${displayRef}'s draft did not save`,
       description: `${reason} What you typed stays in the composer.`,
     }),
   );
@@ -536,18 +554,18 @@ function EditableQuestionDiscussChip(props: {
       kind="neutral"
       chipState={draft.failed ? { state: "invalid" } : waiting ? {} : { state: "unresolved" }}
       icon={<MessageCircleIcon />}
-      label={record.label}
+      label={label}
       note={hasNote}
-      aria-label={`${record.label}${hasNote ? ", with a note" : ""}${draft.failed ? ", not saved" : ""}. Show and edit the discussion`}
-      question={question}
-      subtitle={`${question.id} · discuss`}
+      aria-label={`${label}${hasNote ? ", with a note" : ""}${draft.failed ? ", not saved" : ""}. Show and edit the discussion`}
+      question={{ id: displayRef, prompt: question.prompt }}
+      subtitle={`${displayRef} · discuss`}
       failed={draft.failed}
       onRetry={draft.retry}
       message={
         !waiting
           ? statusLine.closed
           : keepsImages
-            ? `Edits here change the ${question.id} card too. Its images stay on the card.`
+            ? `Edits here change the ${displayRef} card too. Its images stay on the card.`
             : null
       }
       onRemove={() => removeWaitingItemDiscuss(composerTarget, "question", question.id)}
@@ -556,7 +574,7 @@ function EditableQuestionDiscussChip(props: {
       <QuestionNoteField
         size="sm"
         rows={3}
-        aria-label={`Note for ${question.id}`}
+        aria-label={`Note for ${displayRef}`}
         maxLength={THREAD_QUESTION_NOTE_MAX_CHARS}
         placeholder="What to discuss…"
         value={draft.notes}

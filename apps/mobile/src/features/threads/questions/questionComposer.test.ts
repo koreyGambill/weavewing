@@ -1,4 +1,7 @@
-import { threadQuestionAnswerRecord } from "@weave/client-runtime/state/thread-questions";
+import {
+  threadQuestionAnswerRecord,
+  threadQuestionDiscussRecord,
+} from "@weave/client-runtime/state/thread-questions";
 import {
   EnvironmentId,
   ThreadId,
@@ -40,7 +43,15 @@ vi.mock("../waiting/waitingItemDiscuss", () => ({
   removeWaitingItemDiscuss: (_key: string, _kind: string, id: string) => harness.dropped.push(id),
 }));
 
-import { addQuestionResponseToComposer, settleComposerQuestionAnswers } from "./questionComposer";
+import {
+  addQuestionRecordToComposer,
+  addQuestionRecordsToComposer,
+  addQuestionResponseToComposer,
+  questionAnswersInComposer,
+  removeQuestionResponseFromComposer,
+  settleComposerQuestionAnswers,
+  useQuestionsInComposer,
+} from "./questionComposer";
 
 const threadRef = { environmentId: EnvironmentId.make("env"), threadId: ThreadId.make("chat") };
 
@@ -142,4 +153,42 @@ it("sends a staged answer to a question deferred on another device, as saved", a
 it("saves nothing when the message stages no answers", async () => {
   await expect(settleComposerQuestionAnswers(threadRef, null)).resolves.toBeNull();
   expect(harness.flushed).toEqual([]);
+});
+
+it("edits, discusses, sends and removes local Q3 without changing another thread's Q3", async () => {
+  const local = question({ id: "Q3" });
+  const edited = question({
+    id: "Q3",
+    answer: { chosenOptionIds: ["memory"], notes: "Smaller", submittedAt: null, draftRevision: 2 },
+  });
+  const foreign = threadQuestionAnswerRecord("other-chat", local)!;
+  const answer = threadQuestionAnswerRecord(threadRef.threadId, local)!;
+  const discussion = threadQuestionDiscussRecord(threadRef.threadId, edited)!;
+  harness.draft = {
+    text: formatComposerContextReference(foreign),
+    context: { version: 1, records: [foreign] },
+  };
+
+  expect(useQuestionsInComposer(threadRef).size).toBe(0);
+  expect(questionAnswersInComposer(threadRef).size).toBe(0);
+  await expect(settleComposerQuestionAnswers(threadRef, null)).resolves.toBeNull();
+  expect(harness.flushed).toEqual([]);
+
+  addQuestionRecordsToComposer(threadRef, [answer]);
+  expect(records()).toEqual([foreign, answer]);
+  addQuestionRecordToComposer(threadRef, discussion);
+  expect(records()).toEqual([foreign, discussion]);
+  expect(useQuestionsInComposer(threadRef).get("Q3")).toBe("discuss");
+  expect(questionAnswersInComposer(threadRef).size).toBe(0);
+
+  expect(addQuestionResponseToComposer(threadRef, local)).toBe(true);
+  expect(records()).toEqual([foreign, answer]);
+  expect(questionAnswersInComposer(threadRef)).toEqual(new Set(["Q3"]));
+  harness.flushes.set("Q3", { saved: { revision: 5, questions: [edited] } });
+  await expect(settleComposerQuestionAnswers(threadRef, null)).resolves.toBeNull();
+  expect(harness.flushed).toEqual(["Q3"]);
+  expect(records()).toEqual([foreign, threadQuestionAnswerRecord(threadRef.threadId, edited)]);
+
+  removeQuestionResponseFromComposer(threadRef, "Q3");
+  expect(records()).toEqual([foreign]);
 });

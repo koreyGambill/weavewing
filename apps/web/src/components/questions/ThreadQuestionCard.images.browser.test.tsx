@@ -1,4 +1,5 @@
 import { scopedThreadKey, scopeThreadRef } from "@weave/client-runtime/environment";
+import { threadQuestionAnswerRecord } from "@weave/client-runtime/state/thread-questions";
 import { type EnvironmentId, type ThreadQuestion, ThreadId } from "@weave/contracts";
 import { useSyncExternalStore } from "react";
 import { expect, it, vi } from "vite-plus/test";
@@ -39,6 +40,7 @@ const saved = vi.hoisted(() => {
   const listeners = new Set<() => void>();
   return {
     latest: null as ThreadQuestion | null,
+    prior: [] as ThreadQuestion[],
     subscribe: (listener: () => void) => {
       listeners.add(listener);
       return () => listeners.delete(listener);
@@ -62,7 +64,7 @@ vi.mock(import("../../state/threadQuestions"), async (original) => {
     useThreadQuestionsWorkspace: () => {
       const shown = useSyncExternalStore(saved.subscribe, () => saved.latest) ?? question;
       return {
-        workspace: { revision, questions: [shown] },
+        workspace: { revision, questions: [...saved.prior, shown] },
         sentNotes: [],
         refresh: () => {},
         error: null,
@@ -141,11 +143,40 @@ function ComposerWithChips(props: { readonly onExpandImage: (imageId: string) =>
 function freshDrafts(): Disposable {
   return {
     [Symbol.dispose]: () => {
+      saved.prior = [];
       saved.show(null);
       useComposerDraftStore.setState({ draftsByThreadKey: {} });
     },
   };
 }
+
+it("keeps a forwarded answer's number when a local correction has the same id", async () => {
+  using _drafts = freshDrafts();
+  const latest = {
+    ...question,
+    id: "Q3",
+    answer: { chosenOptionIds: [], notes: "Local", submittedAt: null, draftRevision: 3 },
+  };
+  const prior: ThreadQuestion = {
+    ...question,
+    state: "replaced",
+    answer: { chosenOptionIds: [], notes: "Original", submittedAt: question.createdAt },
+    answeredBy: "user",
+    replacedBy: "Q2",
+    closedAt: question.createdAt,
+  };
+  saved.prior = [prior, { ...prior, id: "Q2", replacedBy: "Q3", answeredBy: "agent" }];
+  saved.show(latest);
+  useComposerDraftStore
+    .getState()
+    .setArtifactAnswers(threadRef, [
+      threadQuestionAnswerRecord(threadRef.threadId, latest)!,
+      threadQuestionAnswerRecord("other-thread", { ...latest, prompt: "Forwarded choice" })!,
+    ]);
+  await using screen = await render(<ComposerWithChips onExpandImage={() => {}} />);
+  await expect.element(screen.getByText(/^Q1 · Which layout/)).toBeVisible();
+  await expect.element(screen.getByText(/^Q3 · Forwarded choice/)).toBeVisible();
+});
 
 async function pngFile(): Promise<File> {
   const canvas = document.createElement("canvas");

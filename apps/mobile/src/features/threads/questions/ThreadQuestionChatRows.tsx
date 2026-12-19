@@ -1,7 +1,4 @@
-import {
-  questionCorrectionChains,
-  threadQuestionStatus,
-} from "@weave/client-runtime/state/thread-questions";
+import { threadQuestionStatus } from "@weave/client-runtime/state/thread-questions";
 import {
   threadQuestionAnswerable,
   threadQuestionRefLabel,
@@ -19,6 +16,7 @@ import {
   useWaitingCardsEnabled,
   type QuestionThreadRef,
 } from "../../../state/thread-questions";
+import { questionIndex } from "./questionIndex";
 import { useQuestionsInComposer } from "./questionComposer";
 import { OptionRow, StatusBadge, ThreadQuestionCard } from "./ThreadQuestionCard";
 
@@ -38,11 +36,10 @@ export function ThreadQuestionChatRows(props: {
   const cardsOn = useWaitingCardsEnabled(props.threadRef.environmentId) === true;
   const { workspace } = useThreadQuestionsWorkspace(props.threadRef);
   const inComposer = useQuestionsInComposer(props.threadRef);
-  const questions = props.questionIds.flatMap(
-    (id) => workspace?.questions.find((question) => question.id === id) ?? [],
-  );
-  if (!cardsOn || questions.length === 0) return props.renderToolRow();
-  const corrections = questionCorrectionChains(workspace?.questions ?? []);
+  if (!cardsOn || workspace == null) return props.renderToolRow();
+  const { byId, corrections } = questionIndex(workspace.questions);
+  const questions = props.questionIds.flatMap((id) => byId.get(id) ?? []);
+  if (questions.length === 0) return props.renderToolRow();
   const visible = questions.filter((question) => {
     const correction = corrections.get(question.id);
     return correction === undefined || correction.prior[0]?.id === question.id;

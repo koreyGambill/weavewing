@@ -1,3 +1,4 @@
+import { LegendList, type LegendListRef } from "@legendapp/list/react-native";
 import { scopedThreadKey } from "@weave/client-runtime/environment";
 import { earlierThreadFlags, threadFlagRowsCapped } from "@weave/client-runtime/state/thread-flags";
 import {
@@ -11,7 +12,7 @@ import {
   type WaitingItemKind,
   type WaitingItemSummary,
 } from "@weave/contracts";
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { Platform, Pressable, ScrollView, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -19,7 +20,9 @@ import { SymbolView, type AppSymbolName } from "../../../components/ui/AppSymbol
 import { AppText as Text } from "../../../components/ui/AppText";
 import { Button } from "../../../components/ui/Button";
 import { Sheet } from "../../../components/ui/Sheet";
+import { useBarOverlap } from "../../../components/ui/useBarInset";
 import { cn } from "../../../lib/cn";
+import { NativeScrollView } from "../../../native/NativeScrollViewMarker";
 import { useThreadShell } from "../../../state/entities";
 import {
   useThreadQuestionsWorkspace,
@@ -311,6 +314,12 @@ function WaitingSheet(
     null,
   );
   const [queueFrom, setQueueFrom] = useState<string | null>(null);
+  const questionsList = useRef<LegendListRef>(null);
+  const [questionReturn, setQuestionReturn] = useState<{
+    readonly key: string;
+    readonly index: number;
+    readonly viewOffset: number;
+  } | null>(null);
   const kindGroups = groupWaitingRows(props.rows).filter(
     (group) =>
       view === "all" ||
@@ -319,6 +328,7 @@ function WaitingSheet(
   );
   // One kind's sheet lists only what waits on the user; Collaboration keeps every row.
   const groups = view === "all" ? kindGroups : actionableWaitingGroups(kindGroups);
+  const questionItems = view === "questions" ? (groups[0]?.items ?? []) : [];
   const countOf = (kind: WaitingItemKind) =>
     summary?.counts.find((entry) => entry.kind === kind)?.count ?? 0;
   const unlisted =
@@ -424,6 +434,101 @@ function WaitingSheet(
       : view === "answers"
         ? answers.length === 0 && answersRead.error === null && !answersRead.isPending
         : groups.length === 0;
+  const renderWaitingRow = (row: WaitingItemSummary) => {
+    const id = `${row.kind}:${row.key}`;
+    const isOpen = expanded === id;
+    return (
+      <WaitingRow
+        key={id}
+        symbol={WAITING_KIND_SYMBOL[row.kind]}
+        refLabel={row.ref}
+        title={row.title}
+        note={waitingRowNote(row)}
+        noteWarns
+        age={userTurnAgeLabel(turnAgeOf(turnAges, row.since))}
+        highlighted={row.state === "open" && row.sent !== true}
+        expanded={isOpen}
+        onPress={() => {
+          const opensQueue =
+            row.kind === "question" &&
+            row.group === undefined &&
+            props.renderQuestionQueue !== undefined;
+          const opensCard = row.kind === "question" && props.renderQuestion !== undefined;
+          if (view === "questions" && (opensQueue || opensCard)) {
+            const anchor = questionsList.current?.anchorVisibleContent({
+              key: row.key,
+              hold: false,
+            });
+            setQuestionReturn({
+              key: row.key,
+              index: questionItems.findIndex((item) => item.key === row.key),
+              viewOffset: -(anchor?.offset ?? 0),
+            });
+          }
+          if (opensQueue) setQueueFrom(row.key);
+          else if (opensCard) setQuestion({ key: row.key, ref: row.ref });
+          else toggle(id);
+        }}
+      />
+    );
+  };
+  const contentInsets = {
+    paddingHorizontal: 16,
+    paddingTop: 12,
+    paddingBottom: Math.max(20, insets.bottom),
+  };
+  const summaryNote =
+    note === null ? null : (
+      <Text className="px-1 font-sans text-xs text-foreground-muted">{note}</Text>
+    );
+  const unlistedNote =
+    unlisted > 0 ? (
+      <Text className="px-1 font-sans text-xs text-foreground-muted">
+        {unlisted} more not listed here. See them on web or desktop.
+      </Text>
+    ) : null;
+  if (view === "questions") {
+    const returnIndex = questionReturn
+      ? questionItems.findIndex((row) => row.key === questionReturn.key)
+      : -1;
+    let initialScrollIndex: number | { index: number; viewOffset: number } | undefined;
+    if (questionReturn && questionItems.length > 0) {
+      initialScrollIndex =
+        returnIndex >= 0
+          ? { index: returnIndex, viewOffset: questionReturn.viewOffset }
+          : Math.max(0, Math.min(questionReturn.index, questionItems.length - 1));
+    }
+    return (
+      <Sheet title={title} open={navigation.open} onClose={navigation.onSheetClose}>
+        <QuestionsListViewport>
+          <LegendList
+            renderScrollComponent={NativeScrollView}
+            ref={questionsList}
+            data={questionItems}
+            initialScrollIndex={initialScrollIndex}
+            keyExtractor={(row) => row.key}
+            renderItem={({ item }) => renderWaitingRow(item)}
+            extraData={renderWaitingRow}
+            estimatedItemSize={60}
+            drawDistance={120}
+            contentInsetAdjustmentBehavior="never"
+            keyboardShouldPersistTaps="handled"
+            contentContainerStyle={contentInsets}
+            ListHeaderComponent={summaryNote}
+            ListHeaderComponentStyle={{ marginBottom: note === null ? 0 : 16 }}
+            ListEmptyComponent={
+              <Text className="px-1 font-sans text-sm text-foreground-secondary">
+                No questions in this thread right now.
+              </Text>
+            }
+            ListFooterComponent={unlistedNote}
+            ListFooterComponentStyle={{ marginTop: unlisted > 0 ? 16 : 0 }}
+            ItemSeparatorComponent={WaitingRowSeparator}
+          />
+        </QuestionsListViewport>
+      </Sheet>
+    );
+  }
   return (
     <Sheet
       title={hidden ? "Artifact" : title}
@@ -439,9 +544,7 @@ function WaitingSheet(
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={{
           gap: 16,
-          paddingHorizontal: 16,
-          paddingTop: 12,
-          paddingBottom: Math.max(20, insets.bottom),
+          ...contentInsets,
         }}
       >
         {view === "all" ? (
@@ -455,9 +558,7 @@ function WaitingSheet(
             />
           </View>
         ) : null}
-        {note === null ? null : (
-          <Text className="px-1 font-sans text-xs text-foreground-muted">{note}</Text>
-        )}
+        {summaryNote}
         {empty ? (
           <Text className="px-1 font-sans text-sm text-foreground-secondary">
             {view === "all"
@@ -472,34 +573,7 @@ function WaitingSheet(
                 {WAITING_KIND_HEADING[group.kind]}
               </Text>
             ) : null}
-            {group.items.map((row) => {
-              const id = `${row.kind}:${row.key}`;
-              const isOpen = expanded === id;
-              return (
-                <WaitingRow
-                  key={id}
-                  symbol={WAITING_KIND_SYMBOL[row.kind]}
-                  refLabel={row.ref}
-                  title={row.title}
-                  note={waitingRowNote(row)}
-                  noteWarns
-                  age={userTurnAgeLabel(turnAgeOf(turnAges, row.since))}
-                  highlighted={row.state === "open" && row.sent !== true}
-                  expanded={isOpen}
-                  onPress={() => {
-                    if (
-                      row.kind === "question" &&
-                      row.group === undefined &&
-                      props.renderQuestionQueue !== undefined
-                    )
-                      setQueueFrom(row.key);
-                    else if (row.kind === "question" && props.renderQuestion !== undefined)
-                      setQuestion({ key: row.key, ref: row.ref });
-                    else toggle(id);
-                  }}
-                />
-              );
-            })}
+            {group.items.map(renderWaitingRow)}
           </View>
         ))}
         {showsAnswers ? (
@@ -557,11 +631,7 @@ function WaitingSheet(
             )}
           </View>
         )}
-        {unlisted > 0 ? (
-          <Text className="px-1 font-sans text-xs text-foreground-muted">
-            {unlisted} more not listed here. See them on web or desktop.
-          </Text>
-        ) : null}
+        {unlistedNote}
 
         {view === "all" && props.cardsOn ? (
           <>
@@ -667,6 +737,10 @@ function BackToList(props: { readonly label: string; readonly onPress: () => voi
   );
 }
 
+function WaitingRowSeparator() {
+  return <View style={{ height: 4 }} />;
+}
+
 function WaitingRow(props: {
   readonly symbol: AppSymbolName;
   readonly refLabel: string;
@@ -738,4 +812,13 @@ function WaitingRow(props: {
 
 function SlotNote(props: { readonly text: string }) {
   return <Text className="px-2 font-sans text-sm text-foreground-secondary">{props.text}</Text>;
+}
+
+function QuestionsListViewport({ children }: { readonly children: ReactNode }) {
+  const barOverlap = useBarOverlap();
+  return (
+    <View className="flex-1" style={{ paddingTop: barOverlap }}>
+      {children}
+    </View>
+  );
 }
