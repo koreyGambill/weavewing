@@ -190,6 +190,7 @@ function describeSchedule(task: ScheduledTask, timeZone?: string): string {
     const runAt = new Date(task.schedule.runAt);
     return `Once, ${formatRunAtDate(runAt)} at ${formatRunAtTime(runAt)}`;
   }
+  if (task.schedule.type === "cron") return `Cron ${task.schedule.expression}`;
   if (task.schedule.type === "interval") return formatScheduledTaskInterval(task.schedule.everyMs);
   const days = task.schedule.weekdays?.length ? repeatLabel(task.schedule.weekdays) : "Every day";
   const zone = scheduleTimeZoneLabel(timeZone, task.nextRunAt);
@@ -1462,6 +1463,9 @@ function TaskForm({
       ? [{ value: "once" as const, label: "Once" }]
       : []),
     { value: "interval" as const, label: "Interval" },
+    ...(config?.environment.capabilities.cronSchedules === true || draft.schedule.mode === "cron"
+      ? [{ value: "cron" as const, label: "Cron" }]
+      : []),
     ...(webhookDenial === undefined || draft.schedule.mode === "webhook"
       ? [{ value: "webhook" as const, label: "On webhook" }]
       : []),
@@ -1712,6 +1716,10 @@ function TaskForm({
         return;
       }
       reviewAgent = update;
+    }
+    if (draft.schedule.mode === "cron" && schedule === null) {
+      Dialog.alert("Invalid cron expression", "Enter five fields, such as */5 * * * *.");
+      return;
     }
     if (draft.schedule.mode === "webhook" && schedule === null) {
       Dialog.alert(
@@ -2192,6 +2200,25 @@ function TaskForm({
             <Text className="border-t border-border-subtle px-4 py-3 text-sm text-foreground-muted">
               {`${webhookDenial} Switch the task to a timer, or turn it off, to save it.`}
             </Text>
+          ) : draft.schedule.mode === "cron" ? (
+            <>
+              <FormField
+                label="Cron expression"
+                value={draft.schedule.cronExpression ?? ""}
+                disabled={saving}
+                borderTop
+                onChange={(cronExpression) =>
+                  setDraft((current) => ({
+                    ...current,
+                    schedule: { ...current.schedule, cronExpression },
+                  }))
+                }
+              />
+              <Text className="px-4 pb-3 text-sm text-foreground-muted">
+                Five fields in the environment time zone. For example, */5 * * * * runs every five
+                minutes.
+              </Text>
+            </>
           ) : draft.schedule.mode === "once" ? (
             (["date", "time"] as const).map((field) => {
               const runAt = new Date(draft.schedule.runAt);

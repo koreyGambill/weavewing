@@ -1,5 +1,6 @@
 import {
   DEFAULT_REVIEW_TARGETS,
+  isScheduledTaskCronExpression,
   isWebhookDedupeTemplate,
   MAX_EVENT_CONTEXT_PERCENT,
   MAX_EVENT_EVERY_TURNS,
@@ -72,8 +73,9 @@ export function scheduledTaskDefaultModel(
 }
 
 export type ScheduleDraft = {
-  readonly mode: "fixed_time" | "once" | "interval" | "webhook" | "event";
+  readonly mode: "fixed_time" | "once" | "cron" | "interval" | "webhook" | "event";
   readonly timeOfDay: string;
+  readonly cronExpression?: string;
   /** ISO time for a one-time run. Empty until the user picks the "Once" mode. */
   readonly runAt: string;
   readonly weekdays: ReadonlyArray<number>;
@@ -366,6 +368,8 @@ export function scheduleDraftForTask(task: Pick<ScheduledTask, "schedule">): Sch
           ? [...new Set(task.schedule.weekdays)].sort((a, b) => a - b)
           : [0, 1, 2, 3, 4, 5, 6],
       };
+    case "cron":
+      return { ...DEFAULT_SCHEDULE, mode: "cron", cronExpression: task.schedule.expression };
     case "once":
       return { ...DEFAULT_SCHEDULE, mode: "once", runAt: task.schedule.runAt };
     case "interval":
@@ -444,6 +448,10 @@ export function scheduleFromDraft(draft: ScheduleDraft): ScheduledTaskUpsertSche
   if (draft.mode === "once") {
     const runAt = new Date(draft.runAt);
     return Number.isNaN(runAt.getTime()) ? null : { type: "once", runAt: runAt.toISOString() };
+  }
+  if (draft.mode === "cron") {
+    const expression = draft.cronExpression?.trim() ?? "";
+    return isScheduledTaskCronExpression(expression) ? { type: "cron", expression } : null;
   }
   if (draft.mode === "interval") {
     const minutes = parseIntervalMinutes(draft.intervalMinutes);

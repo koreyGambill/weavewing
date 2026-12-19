@@ -4,6 +4,14 @@ import * as DateTime from "effect/DateTime";
 import { isSameSchedule, nextScheduledRunAt } from "./Schedule.ts";
 
 describe("scheduled task schedule calculation", () => {
+  it("runs cron on the next matching wall-clock minute in the environment zone", () => {
+    const next = nextScheduledRunAt(
+      { type: "cron", expression: "0 9 * * MON-FRI" },
+      DateTime.makeZonedUnsafe("2026-07-03T16:00:00Z", { timeZone: "America/Los_Angeles" }),
+    );
+    expect(next && DateTime.formatIso(DateTime.toUtc(next))).toBe("2026-07-06T16:00:00.000Z");
+  });
+
   it("skips to the next matching fixed-time weekday", () => {
     const next = nextScheduledRunAt(
       { type: "fixed_time", timeOfDay: "09:00", weekdays: [1, 2, 3, 4, 5] },

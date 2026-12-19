@@ -128,6 +128,8 @@ export function compactScheduleLabel(schedule: ScheduledTaskSchedule): string | 
       if (!Number.isInteger(minutes)) return null;
       return minutes % 60 === 0 ? `Every ${minutes / 60}h` : `Every ${minutes}m`;
     }
+    case "cron":
+      return `Cron ${schedule.expression}`;
     case "fixed_time": {
       const weekdays = schedule.weekdays ?? [];
       return weekdays.length === 0 ? `Daily ${schedule.timeOfDay}` : null;
