@@ -89,7 +89,10 @@ it.each([
         }),
       )
       .toBeVisible();
-    await userEvent.click(screen.getByRole("button", { name: "Manage docs/design.md" }));
+    const manage = screen.getByRole("button", { name: "Manage docs/design.md" });
+    await expect.element(manage).toBeEnabled();
+    manage.element().focus();
+    await userEvent.keyboard("{Enter}");
     await expect
       .element(page.getByRole("menuitem", { name: "Unpin full text for docs/design.md" }))
       .toBeVisible();
