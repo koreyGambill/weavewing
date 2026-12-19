@@ -2860,7 +2860,7 @@ const fixtureGoalList = (sample: Sample, input: Record<string, unknown>, mock: u
   const leadThread = { environmentId: homeProject.environmentId, threadId: "invoice-export-lead" };
   const goals = (
     isRecord(mock) && Array.isArray(mock.groups) ? mock.groups.filter(isRecord) : []
-  ).map(({ notes, ...initial }, order) => {
+  ).map(({ notes, decisions, ...initial }, order) => {
     const state = sample.goalWrites.get(String(initial.id));
     const { notes: updatedNotes, decision, ...status } = state ?? {};
     const group = {
@@ -2869,8 +2869,8 @@ const fixtureGoalList = (sample: Sample, input: Record<string, unknown>, mock: u
       id: initial.id,
       status: status.status ?? initial.status,
       parentId: null,
-      homeProject,
-      order,
+      homeProject: initial.homeProject ?? homeProject,
+      order: initial.order ?? order,
     };
     const goal = {
       ...group,
@@ -2883,7 +2883,11 @@ const fixtureGoalList = (sample: Sample, input: Record<string, unknown>, mock: u
       createdAt: MOCK_AT,
       updatedAt: MOCK_AT,
     };
-    return { group, goal, decision };
+    return {
+      group,
+      goal,
+      decisions: [...(Array.isArray(decisions) ? decisions : []), ...(decision ? [decision] : [])],
+    };
   });
   if (input.goalId !== undefined || input.groupId !== undefined) {
     const goal = goals.find(({ group }) => group.id === (input.goalId ?? input.groupId));
@@ -2893,7 +2897,7 @@ const fixtureGoalList = (sample: Sample, input: Record<string, unknown>, mock: u
       : {
           groups: [goal.group],
           notes: goal.goal.notes,
-          decisions: goal.decision === undefined ? [] : [goal.decision],
+          decisions: goal.decisions,
         };
   }
   if (input.leadThreadId !== undefined) {

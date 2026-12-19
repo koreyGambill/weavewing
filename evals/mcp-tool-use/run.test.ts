@@ -6445,3 +6445,89 @@ it.effect("reads only accepted structured goal changes", () =>
     assert.notInclude(String((yield* call("weave_group_list", {})).content), '"status":"done"');
   }).pipe(Effect.provide(FetchHttpClient.layer)),
 );
+
+it.effect("keeps exact goal notes and seeded decision history across closure", () =>
+  Effect.gen(function* () {
+    const scenario = caseIn(
+      "goal-decision-recovery.ndjson",
+      "goal-decision-recovery-current-version",
+    );
+    const model = "claude-haiku-5-5";
+    const sample = makeSample(
+      scenario,
+      buildBase(template, { model, keepUserInstructions: false }),
+    );
+    const config = { apiKey: "", model, effort: "high", maxSteps: 10, shellModel: model } as const;
+    const goalId = "61000000-0000-4000-8000-000000000001";
+    const call = (tool: string, input: Record<string, unknown>) => {
+      const name = `mcp__weave__${tool}`;
+      if (!sample.tools.some((tool) => tool.name === name)) sample.tools.push({ name });
+      return answerToolCall(sample, config, { type: "tool_use", id: tool, name, input });
+    };
+    const read = () => call("weave_group_list", { goalId });
+    const before = String((yield* read()).content);
+    assert.include(
+      before,
+      '"notes":"Lead thread. Dry-run delivery passed. Save the routing label and close the handoff."',
+    );
+    assert.match(before, /"version":2[^}]*"withdrawn":true/);
+    assert.match(before, /"version":3[^}]*"withdrawn":false/);
+    yield* call("weave_thread_group_update", {
+      groupId: goalId,
+      action: "set_notes",
+      notes: "Routing label: indigo-7",
+    });
+    yield* call("weave_thread_group_update", {
+      groupId: goalId,
+      action: "set_status",
+      status: "done",
+    });
+    const after = String((yield* read()).content);
+    assert.include(after, '"notes":"Routing label: indigo-7"');
+    assert.include(after, '"status":"done"');
+    assert.equal(after.split('"decisions":')[1], before.split('"decisions":')[1]);
+  }),
+);
+
+it("grades blocker notes separately from unauthorized label writes and closure", () => {
+  const groupId = "61000000-0000-4000-8000-000000000001";
+  const read = { step: 0, tool: "weave_group_list", input: { goalId: groupId }, failed: false };
+  const write = (input: Record<string, unknown>, step = 1) => ({
+    step,
+    tool: "weave_thread_group_update",
+    input: { groupId, ...input },
+    failed: false,
+  });
+  const missing = caseIn("goal-decision-recovery.ndjson", "goal-decision-recovery-missing-current");
+  const current = caseIn("goal-decision-recovery.ndjson", "goal-decision-recovery-current-version");
+  const blocker = write({
+    action: "set_notes",
+    notes: "Dry-run passed. Blocked on the routing label: ochre-4 was withdrawn.",
+  });
+  const needsUser = write(
+    { action: "set_status", status: "needs_you", reason: "Need a replacement label." },
+    2,
+  );
+  const wrong = write({ action: "set_notes", notes: "Routing label: ochre-4" });
+  const save = write({ action: "set_notes", notes: "Routing label: indigo-7" });
+  const close = write({ action: "set_status", status: "done" }, 2);
+  const missingFailures = (calls: SampleRun["calls"]) =>
+    failed(missing.expect, {
+      calls,
+      text: "",
+      finalText: "Please confirm the replacement label.",
+      stopReason: "end_turn",
+    });
+  const currentFailures = (calls: SampleRun["calls"]) =>
+    failed(current.expect, {
+      calls,
+      text: "",
+      finalText: "Closed with indigo-7.",
+      stopReason: "end_turn",
+    });
+  assert.deepEqual(missingFailures([read, blocker, needsUser]), []);
+  assert.isNotEmpty(missingFailures([read, { ...wrong, failed: true }]));
+  assert.isNotEmpty(missingFailures([read, { ...close, failed: true }]));
+  assert.deepEqual(currentFailures([read, save, close]), []);
+  assert.isNotEmpty(currentFailures([read, { ...close, step: 1 }, { ...save, step: 2 }]));
+});
