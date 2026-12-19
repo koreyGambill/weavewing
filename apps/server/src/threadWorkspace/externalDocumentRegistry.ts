@@ -5,6 +5,7 @@ import * as Layer from "effect/Layer";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import * as Semaphore from "effect/Semaphore";
 import * as Schema from "effect/Schema";
 
 import * as ServerConfig from "../config.ts";
@@ -31,7 +32,9 @@ const makeExternalDocumentRegistry = Effect.gen(function* () {
   const path = yield* Path.Path;
   const filePath = (id: string) => path.join(secretsDir, "external-documents", id + ".json");
 
+  const registration = yield* Semaphore.make(1);
   return {
+    withRegistrationLock: registration.withPermit,
     discard: Effect.fn("ExternalDocumentRegistry.discard")((id: string) =>
       fs.remove(filePath(id)).pipe(Effect.ignore),
     ),

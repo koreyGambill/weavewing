@@ -28,7 +28,10 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 
-import { externalMarkdownPath } from "../threadWorkspace/externalDocumentSource.ts";
+import {
+  externalMarkdownPath,
+  supportsExternalMarkdownLocation,
+} from "../threadWorkspace/externalDocumentSource.ts";
 import { makeIsServerInternalPath, makeIsServerStatePath } from "../auth/serverInternalPaths.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
 import {
@@ -555,6 +558,7 @@ export const make = Effect.gen(function* () {
     "WorkspaceFileSystem.inspectHostMarkdown",
   )(function* (input) {
     const target = input.relativePath;
+    const platform = yield* HostProcess.Platform;
     if (!externalMarkdownPath(target) || isNetworkPath(target)) return undefined;
     if (!(yield* knownWorkspaces.assertContains(input.cwd).pipe(Effect.isSuccess)))
       return undefined;
@@ -567,6 +571,7 @@ export const make = Effect.gen(function* () {
       return undefined;
     return yield* Effect.promise(() =>
       (async () => {
+        if (!(await supportsExternalMarkdownLocation(target, platform))) return undefined;
         const parentPath = path.dirname(target);
         const before = await NodeFSP.lstat(parentPath, { bigint: true });
         if (!before.isDirectory()) return undefined;

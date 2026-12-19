@@ -290,6 +290,16 @@ it.effect("recovers one external original by scope and follows replacement of it
       return;
     }
     expect(first.content).toContain("original body");
+    const duplicate = { ...link, source: { ...source, id: "different-registration" } };
+    const deduplicated = yield* recover({ ...input, links: [link, duplicate] });
+    expect(deduplicated.receipts).toEqual(first.receipts);
+    const referenceOnly = yield* recover({
+      ...input,
+      links: [{ ...link, userChoice: "reference" }, duplicate],
+    });
+    expect(referenceOnly.content).not.toContain("original body");
+    expect(referenceOnly.receipts).toHaveLength(1);
+
     const laterThread = { ...member.thread, threadId: ThreadId.make("later") };
     const later = { ...member, thread: laterThread };
     for (const relation of ["watches", "member"] as const) {

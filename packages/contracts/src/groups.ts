@@ -523,6 +523,7 @@ export class GroupError extends Schema.TaggedError<GroupError>()("GroupError", {
     "completion-not-found",
     "evidence-conflict",
     "document-link-conflict",
+    "document-link-already-attached",
     "document-link-limit",
     "document-link-scope",
     "external-document-unavailable",
@@ -560,10 +561,12 @@ export class GroupError extends Schema.TaggedError<GroupError>()("GroupError", {
         return "Check the latest evidence and submit one report at a time.";
       case "document-link-conflict":
         return "The document link has changed. Check its latest revision.";
+      case "document-link-already-attached":
+        return "This external Markdown file is already linked to this initiative or goal.";
       case "document-link-limit":
         return `An initiative or goal can hold at most ${MAX_GROUP_DOCUMENT_LINKS} document links.`;
       case "external-document-unavailable":
-        return "The external Markdown file is unavailable on the hosting machine.";
+        return "The external Markdown file is unavailable or in an unsupported location on the hosting machine.";
       case "document-link-scope":
         return "The document link requires an initiative or goal and a source within its scope.";
       case "document-link-user-controlled":
