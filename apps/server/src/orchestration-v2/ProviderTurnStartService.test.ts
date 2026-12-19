@@ -1545,7 +1545,9 @@ function makeLocalCommandHarness(input: {
                     input.projectFileRead === undefined ? {} : { readFile: input.projectFileRead },
                   ),
                   Layer.mock(ThreadWorkspace)({ artifactRead: input.artifactRead }),
-                  NodeServices.layer,
+                  ServerConfig.ServerConfig.layerTest("/project", {
+                    prefix: "provider-document-recovery-",
+                  }).pipe(Layer.provideMerge(NodeServices.layer)),
                 ),
               ),
             ),

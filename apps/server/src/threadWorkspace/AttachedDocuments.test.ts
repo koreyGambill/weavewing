@@ -1,9 +1,11 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
-import { GroupProjection, ProjectId } from "@weave/contracts";
+import { GroupProjection, ProjectId, ThreadId } from "@weave/contracts";
+import * as HostProcess from "@weave/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
@@ -64,7 +66,9 @@ const files = WorkspaceFiles.layer.pipe(
 );
 const layer = Documents.layer.pipe(
   Layer.provide(Layer.mergeAll(files, Workspaces.layerTest)),
-  Layer.provide(Config.ServerConfig.layerTest("/project", { prefix: "attached-documents-state-" })),
+  Layer.provideMerge(
+    Config.ServerConfig.layerTest("/project", { prefix: "attached-documents-state-" }),
+  ),
   Layer.provideMerge(NodeServices.layer),
 );
 
@@ -119,6 +123,7 @@ it.effect("recovers a complete pinned Markdown file with expanded headroom", () 
     }
     for (const sandboxPolicy of [
       { type: "readOnly", access: { type: "fullAccess" } },
+      { type: "workspaceWrite", writableRoots: [], networkAccess: false },
       { type: "workspaceWrite", readOnlyAccess: { type: "restricted", readableRoots: [root] } },
     ]) {
       const allowed = yield* recover({
@@ -217,3 +222,104 @@ it("labels an escaped row that exceeds the envelope and keeps later rows", () =>
   expect(rendered).not.toContain("é&amp;");
   expect(Buffer.byteLength(rendered)).toBeLessThanOrEqual(450);
 });
+
+it.effect("recovers one external original by scope and follows replacement of its filename", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const config = yield* Config.ServerConfig;
+    const directory = yield* fs.makeTempDirectoryScoped();
+    const target = path.join(directory, "original.md");
+    const neighbor = path.join(directory, "neighbor.md");
+    const projectId = ProjectId.make("work");
+    const member = projection.memberships[0]!;
+    const { select, recover } = yield* Documents.AttachedDocuments;
+    const locatorFor = Effect.fnUntraced(function* (folder: string, target: string) {
+      const stat = yield* fs.stat(folder);
+      return {
+        path: target,
+        directoryDevice: String(stat.dev),
+        directoryInode: String(Option.getOrThrow(stat.ino)),
+      };
+    });
+    yield* fs.writeFileString(target, "original body");
+    yield* fs.writeFileString(neighbor, "neighbor body");
+    const source = {
+      kind: "external" as const,
+      id: "opaque",
+      environmentId: member.thread.environmentId,
+      projectId,
+      locator: yield* locatorFor(directory, target),
+    };
+    const link = { groupId, source, choice: "full" as const };
+    const input = {
+      projection,
+      thread: member.thread,
+      links: [link],
+      project: { id: projectId, root: "/project" },
+      summaries: new Map(),
+      retained: [],
+      bodyBudgetBytes: 4096,
+      sandboxPolicy: {
+        type: "readOnly",
+        access: { type: "restricted", readableRoots: [directory] },
+      },
+    };
+    expect(yield* select({ ...input, recovery: true })).toEqual([]);
+    for (const denied of [
+      { ...input, sandboxPolicy: { type: "workspaceWrite" } },
+      { ...input, project: { id: ProjectId.make("other"), root: "/project" } },
+      { ...input, projection: { ...projection, memberships: [] } },
+      { ...input, links: [{ ...link, choice: "detach" as const }] },
+    ]) {
+      expect((yield* recover(denied)).content).not.toContain("original body");
+    }
+
+    const first = yield* recover(input);
+    expect(first.content).not.toContain(target);
+    expect(first.content).not.toContain("neighbor body");
+    if ((yield* HostProcess.Platform) !== "linux") {
+      expect(first.receipts).toEqual([]);
+      return;
+    }
+    expect(first.content).toContain("original body");
+    const laterThread = { ...member.thread, threadId: ThreadId.make("later") };
+    const later = { ...member, thread: laterThread };
+    for (const relation of ["watches", "member"] as const) {
+      const delivery = yield* recover({
+        ...input,
+        thread: laterThread,
+        projection: { ...projection, memberships: [{ ...later, relation }] },
+      });
+      expect(delivery.content.includes("original body")).toBe(relation === "member");
+    }
+    const replacement = path.join(directory, "replacement.md");
+    yield* fs.writeFileString(replacement, "replacement body");
+    yield* fs.rename(replacement, target);
+    const second = yield* recover({ ...input, retained: first.receipts });
+    expect(second.content).toContain("replacement body");
+    expect(second.receipts[0]?.revision).not.toBe(first.receipts[0]?.revision);
+
+    yield* fs.rename(target, replacement);
+    yield* fs.symlink(neighbor, target);
+    expect((yield* recover(input)).content).not.toContain("neighbor body");
+
+    const protectedPath = path.join(config.baseDir, "protected.md");
+    yield* fs.writeFileString(protectedPath, "protected body");
+    const protectedSource = {
+      ...source,
+      locator: yield* locatorFor(config.baseDir, protectedPath),
+    };
+    const protectedResult = yield* recover({
+      ...input,
+      sandboxPolicy: { type: "dangerFullAccess" },
+      links: [{ ...link, source: protectedSource }],
+    });
+    expect(protectedResult.content).not.toContain("protected body");
+    const replacedParent = { ...source, locator: { ...source.locator, directoryInode: "-1" } };
+    yield* fs.rename(replacement, target);
+    expect(
+      (yield* recover({ ...input, links: [{ ...link, source: replacedParent }] })).content,
+    ).not.toContain("replacement body");
+  }).pipe(Effect.provide(layer)),
+);

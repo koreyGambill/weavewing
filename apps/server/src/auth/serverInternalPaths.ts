@@ -47,7 +47,10 @@ export const makeIsServerStatePath = Effect.gen(function* () {
       (relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative))
     );
   };
-  return Effect.fn("ServerInternalPaths.isServerStatePath")(function* (filePath: string) {
+  return Effect.fn("ServerInternalPaths.isServerStatePath")(function* (
+    filePath: string,
+    options?: { readonly lexicalTarget?: boolean },
+  ) {
     const home = yield* HostProcess.HomeDirectory;
     const roots = [
       config.baseDir,
@@ -55,10 +58,8 @@ export const makeIsServerStatePath = Effect.gen(function* () {
       path.join(home, ".weave"),
       path.join(home, ".t3"),
     ];
-    const resolved = yield* Effect.forEach([filePath, ...roots], realPath, {
-      concurrency: "unbounded",
-    });
-    const [file, ...realRoots] = resolved;
+    const realRoots = yield* Effect.forEach(roots, realPath, { concurrency: "unbounded" });
+    const file = options?.lexicalTarget ? undefined : yield* realPath(filePath);
     return [...roots, ...realRoots].some(
       (root) => within(path.resolve(filePath), root) || (file !== undefined && within(file, root)),
     );
