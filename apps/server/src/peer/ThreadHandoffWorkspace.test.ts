@@ -1058,6 +1058,7 @@ const laptopHandoff = (
     let lose = options.loseReceipts ?? 0;
     // Runs once, as the destination receives the thread, as a person editing it then would.
     const sourceSandbox = { policy: options.sourceSandboxPolicy };
+    const uploadOffers = { history: 0, records: 0 };
     const whilePreparing: { effect: Effect.Effect<void> } = { effect: Effect.void };
     const whileReceiving: { effect: Effect.Effect<void> } = { effect: Effect.void };
     const lossy = PeerMcpClient.PeerMcpClient.of({
@@ -1078,6 +1079,10 @@ const laptopHandoff = (
         ).pipe(
           Effect.andThen(client.call(input)),
           Effect.flatMap((answer) => {
+            if (input.tool === "weave_thread_handoff_check" && "records" in input.arguments) {
+              uploadOffers.records++;
+              if ("history" in input.arguments) uploadOffers.history++;
+            }
             if (input.tool !== "weave_thread_handoff_receive" || lose === 0) {
               return Effect.succeed(answer);
             }
@@ -1113,7 +1118,18 @@ const laptopHandoff = (
             Layer.provide(RuntimePolicy.layerFromProjectStore),
             Layer.provide(
               Layer.mock(ProjectStore.ProjectStoreV2)({
-                get: () => Effect.succeedSome(projectAt(machines.laptopRepo)),
+                get: () =>
+                  Effect.succeedSome({
+                    ...projectAt(machines.laptopRepo),
+                    projectId,
+                    hasCustomTitle: false,
+                    defaultThreadEnvMode: null,
+                    autoPull: false,
+                    faviconPath: null,
+                    projectIcon: null,
+                    pinnedAt: null,
+                    archivedAt: null,
+                  }),
               }),
             ),
           ),
@@ -1236,6 +1252,7 @@ const laptopHandoff = (
       handoff: Context.get(context, ThreadHandoff.ThreadHandoff),
       whileReceiving,
       whilePreparing,
+      uploadOffers,
       sourceSandbox,
       sql: Context.get(context, SqlClient.SqlClient),
       config: Context.get(context, ServerConfig.ServerConfig),
@@ -4428,6 +4445,9 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
       );
       const continuation = moved.continuation!;
       assert.strictEqual(continuation.records?.artifacts, 1);
+      if (mode === "external-source-narrowed") {
+        assert.deepEqual(source.uploadOffers, { history: 1, records: 2 });
+      }
       if (externalMode) {
         const restrictedSourceAllowed =
           mode === "external-source-allowed" && (yield* HostProcess.Platform) === "linux";

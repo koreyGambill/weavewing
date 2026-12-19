@@ -2500,17 +2500,22 @@ const make = Effect.gen(function* () {
                     .pipe(Effect.mapError(unavailable)),
                   records: packedRecords.packed,
                 };
-          const ask = (workspace?: typeof ThreadHandoffWorkspaceRequest.Type) =>
+          const ask = (
+            workspace?: typeof ThreadHandoffWorkspaceRequest.Type,
+            uploads: "conversation" | "records-only" = "conversation",
+          ) =>
             peer.call({
               ...receiver,
               tool: "weave_thread_handoff_check",
               arguments: {
                 ...conversation,
                 ...(packedConversation !== null && {
-                  history: {
-                    sizeBytes: packedConversation.history.sizeBytes,
-                    sha256: packedConversation.history.sha256,
-                  },
+                  ...(uploads === "conversation" && {
+                    history: {
+                      sizeBytes: packedConversation.history.sizeBytes,
+                      sha256: packedConversation.history.sha256,
+                    },
+                  }),
                   records: {
                     sizeBytes: packedConversation.records.sizeBytes,
                     sha256: packedConversation.records.sha256,
@@ -2551,7 +2556,7 @@ const make = Effect.gen(function* () {
                 packedRecords = { packed, sha256: current.sha256, documents: current.documents };
                 if (packedConversation === null) return yield* unavailable();
                 packedConversation = { ...packedConversation, records: packed };
-                return yield* ask();
+                return yield* ask(undefined, "records-only");
               });
               const current = yield* refresh(carryExternalCopies);
               if (current.sha256 !== packedRecords.sha256) {
@@ -2604,14 +2609,15 @@ const make = Effect.gen(function* () {
               };
             }
           }
+          const prepared = packedConversation;
           const sentConversation =
-            packedConversation === null
+            prepared === null
               ? null
               : sending !== null
                 ? sending
                 : yield* ask().pipe(
                     Effect.flatMap((answer) =>
-                      sendConversation(answer, packedConversation, resolved.url, label),
+                      sendConversation(answer, prepared, resolved.url, label),
                     ),
                     Effect.mapError((error) => (stopped ? afterStop(error) : error)),
                   );
@@ -2646,8 +2652,9 @@ const make = Effect.gen(function* () {
               : `${label} did not confirm it holds this thread's question cards, checklist and other records as they are here, so this thread stays here.`;
           // Workspace and note writes do not move the thread's sequence, which guards the archive,
           // so the records are read again: an edit made while they travelled stays here.
+          const sentDigest = packedRecords?.sha256;
           const changedSince =
-            packedRecords === null
+            sentDigest === undefined
               ? false
               : yield* recordsJson(
                   thread,
@@ -2657,7 +2664,7 @@ const make = Effect.gen(function* () {
                   carrySummaries,
                   carryExternalCopies,
                 ).pipe(
-                  Effect.map(({ sha256 }) => sha256 !== packedRecords.sha256),
+                  Effect.map(({ sha256 }) => sha256 !== sentDigest),
                   Effect.orElseSucceed(() => true),
                 );
           const documentsChanged = yield* sourceDocuments(here, input.threadId).pipe(

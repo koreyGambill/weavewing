@@ -636,13 +636,20 @@ an agent's `weave_thread_transfer` handoff accepts `contextCarry` for the same c
   destination keeps everything else and says why, and the thread stays open on
   the source; continuing it again finishes the rest.
 
-A workspace handoff can carry an attached external Markdown document as a private
-copy when the source grants file reads, the link has full access, and the
-destination supports external copies and can read the attachment. The copy
-belongs to the destination thread's imported link and remains available for
-context recovery when the source is offline. If a workspace handoff cannot
-verify an attachment, the source thread stays open. **Conversation only**
-omits external document copies.
+On supported machines, the transferred thread brings along its goals, parent
+initiatives and recorded decisions. These are independent copies. Later edits
+stay on the machine where you make them.
+
+A workspace handoff checks linked project files and Markdown artifacts against
+the originals before restoring their links and saved summaries. An external
+Markdown file can travel as a private, read-only copy of up to 32 KiB. This
+requires a full-access link, permission to read the original on the source
+and a destination Codex thread with full read access. The copy works offline
+and does not follow later edits to the original.
+
+If an attachment cannot be verified, the source thread stays open. Check the
+handoff notice before continuing. **Conversation only** omits document links
+and their saved summaries, even when an artifact travels with the conversation.
 
 The destination thread's notice lists what came: the branch and where it is
 checked out, each other environment and its new path, how many evidence files

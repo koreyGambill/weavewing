@@ -174,6 +174,13 @@ and hidden native context can differ, so the provider may still reject an input.
 
 ## Summaries for linked documents
 
-In an initiative or goal's document menu, choose Summary for a project Markdown file or a Markdown artifact from the current thread. Ask your agent to read the original and save a summary, or refresh it after the original changes. Weavewing loads a saved summary only while it matches the current original. Changing the loading preference preserves the saved summary.
+Under **Documents**, choose **Manage → Summary** for a project Markdown file or
+a Markdown artifact from the current thread. Ask your agent to read the original
+and save a summary for this link. Two goals can use the same file and keep
+different summaries. After the original changes, ask the agent to refresh each
+summary you still need. Weavewing skips summaries that no longer match the file.
 
-A full-text pin takes precedence over the loading preference. External Markdown links support reference and full-text loading. Detaching a link leaves its original in place. A newly attached link starts without a summary.
+Changing the loading preference preserves the saved summary. A full-text pin
+takes precedence until you unpin it. External Markdown links support reference
+and full-text loading. Detaching a link leaves its original in place. A newly
+attached link starts without a summary.
