@@ -55,6 +55,8 @@ import * as PlatformError from "effect/PlatformError";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 
+import * as Semaphore from "effect/Semaphore";
+
 import * as AssetSigner from "../assets/AssetSigner.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
@@ -75,6 +77,8 @@ import {
 } from "../orchestration-v2/importedHistory.ts";
 import { importedProviderThread } from "../project/AgentSessionImporter.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
+import { RuntimePolicyV2 } from "../orchestration-v2/RuntimePolicy.ts";
+import * as AttachedDocuments from "../threadWorkspace/AttachedDocuments.ts";
 import * as ExternalRegistry from "../threadWorkspace/externalDocumentRegistry.ts";
 import { readGroupProjection } from "../orchestration-v2/groups/GroupStore.ts";
 import * as QuestionTargets from "../orchestration-v2/groups/QuestionTargets.ts";
@@ -642,6 +646,18 @@ const serveBox = (
     const threadsContext = yield* Layer.build(layerThreads(options.dispatched));
     const box = yield* Layer.build(
       ThreadHandoff.layer.pipe(
+        Layer.provideMerge(AttachedDocuments.layer),
+        Layer.provide(
+          Layer.mock(RuntimePolicyV2)({
+            resolve: ({ thread }) =>
+              Effect.succeed({
+                runtimeMode: thread.runtimeMode,
+                interactionMode: thread.interactionMode,
+                cwd: thread.worktreePath ?? "",
+                sandboxPolicy: { type: "dangerFullAccess" },
+              }),
+          }),
+        ),
         Layer.provide(layerWorkspaceFiles),
         Layer.provideMerge(
           XwingEnvironmentPull.layer.pipe(
@@ -1055,6 +1071,18 @@ const laptopHandoff = (
     });
     const context = yield* Layer.build(
       ThreadHandoff.layer.pipe(
+        Layer.provideMerge(AttachedDocuments.layer),
+        Layer.provide(
+          Layer.mock(RuntimePolicyV2)({
+            resolve: ({ thread }) =>
+              Effect.succeed({
+                runtimeMode: thread.runtimeMode,
+                interactionMode: thread.interactionMode,
+                cwd: thread.worktreePath ?? "",
+                sandboxPolicy: { type: "dangerFullAccess" },
+              }),
+          }),
+        ),
         Layer.provide(layerWorkspaceFiles),
         Layer.provideMerge(
           XwingEnvironmentPull.layer.pipe(
@@ -1174,6 +1202,7 @@ const laptopHandoff = (
       sql: Context.get(context, SqlClient.SqlClient),
       config: Context.get(context, ServerConfig.ServerConfig),
       workspace: Context.get(context, ThreadWorkspace.ThreadWorkspace),
+      documents: Context.get(context, AttachedDocuments.AttachedDocuments),
       notes: Context.get(context, ThreadNotes.ThreadNotes),
       move: (
         request: {
@@ -3917,6 +3946,12 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
     "project-edited",
     "project-denied",
     "summary-only",
+    "summary-installed",
+    "summary-project-pinned",
+    "summary-stale",
+    "summary-conversation",
+    "summary-changed-in-transit",
+    "summary-retry-edited",
   ] as const)("protects attached documents during %s handoff", (mode) =>
     Effect.gen(function* () {
       const machines = yield* makeMachines;
@@ -3930,17 +3965,33 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
         "project-edited",
         "project-denied",
         "summary-only",
+        "summary-installed",
+        "summary-project-pinned",
+        "summary-stale",
+        "summary-conversation",
+        "summary-changed-in-transit",
+        "summary-retry-edited",
       ].includes(mode)
         ? descriptorOf("box", "Box", {
             threadHandoffWorkspace: true,
             threadHandoffDocuments: true,
+            threadHandoffDocumentSummaries: true,
           })
         : workspaceCapable;
+      const carriesSummary = mode === "summary-installed" || mode === "summary-project-pinned";
+      const hasSummary =
+        carriesSummary ||
+        mode === "summary-stale" ||
+        mode === "summary-conversation" ||
+        mode === "summary-changed-in-transit" ||
+        mode === "summary-retry-edited";
+      const privateMarker = "Private handoff summary marker";
+      const pinnedSummary = mode === "summary-project-pinned";
       const { peer, box } = yield* serveBox(machines, destination, [], { received });
       const dispatched: Array<OrchestrationV2ServerCommand> = [];
       const source = yield* laptopHandoff(machines, peer, "full-access", dispatched, {
         running: mode === "running",
-        ...(mode === "negotiated" && { loseReceipts: 1 }),
+        ...((mode === "negotiated" || mode === "summary-retry-edited") && { loseReceipts: 1 }),
       });
       yield* seedRecords(source);
       const projectPath = "attached-project.md";
@@ -4018,8 +4069,14 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
                       mode === "project-edited" ||
                       mode === "project-denied"
                     ? [links[0]]
-                    : mode === "summary-only"
-                      ? [{ ...links[1], choice: "summary", userPinned: false }]
+                    : mode === "summary-only" || hasSummary
+                      ? [
+                          {
+                            ...links[pinnedSummary ? 0 : 1],
+                            choice: "summary",
+                            userPinned: pinnedSummary,
+                          },
+                        ]
                       : links
                 : [
                     {
@@ -4049,6 +4106,61 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
         yield* sql`INSERT INTO orchestration_group_membership_projection
         (membership_id,group_id,thread_id,thread_environment_id,payload_json)
         VALUES (${member.id},${groupId},${memberThread.threadId},${memberThread.environmentId},${JSON.stringify(member)})`;
+      }
+      if (hasSummary) {
+        const groupId = GroupId.make(id(20));
+        const linkId = GroupDocumentLinkId.make(id(pinnedSummary ? 1 : 2));
+        const readProjection = readGroupProjection(sql, thread, true);
+        const scope = {
+          thread,
+          project: { id: projectId, root: machines.laptopRepo },
+          sandboxPolicy: { type: "dangerFullAccess" },
+          groupId,
+        };
+        const [link] = yield* source.documents.summaryMetadata({
+          ...scope,
+          projection: yield* readProjection,
+        });
+        if (link === undefined || !("sourceRevision" in link))
+          return yield* Effect.die("Expected the source revision of the attached Markdown.");
+
+        const lock = yield* Semaphore.make(1);
+        const save = {
+          ...scope,
+          linkId,
+          expectedRevision: pinnedSummary ? 2 : 3,
+          expectedSourceRevision: link.sourceRevision,
+          expectedSummaryRevision: 0,
+          summary: privateMarker,
+          readProjection,
+          withGroupMutationLock: lock.withPermit,
+        };
+        const saved = yield* source.documents.saveSummary(save);
+        assert.strictEqual(saved.status, "saved");
+        if (mode === "summary-changed-in-transit") {
+          source.whileReceiving.effect = source.documents
+            .saveSummary({
+              ...save,
+              expectedSummaryRevision: 1,
+              summary: "New source summary",
+            })
+            .pipe(
+              Effect.tap((result) => Effect.sync(() => assert.strictEqual(result.status, "saved"))),
+              Effect.asVoid,
+              Effect.orDie,
+            );
+        }
+        if (mode === "summary-stale") {
+          const current = yield* source.workspace.get({ threadId: sourceThreadId });
+          yield* source.workspace.artifactWrite({
+            threadId: sourceThreadId,
+            expectedRevision: current.revision,
+            id: "plan",
+            title: "Plan",
+            format: "markdown",
+            content: "# Changed original",
+          });
+        }
       }
       const registry = yield* Layer.build(
         ExternalRegistry.layer.pipe(
@@ -4101,8 +4213,57 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
         const lost = yield* source.move().pipe(Effect.flip);
         assert.include(lost.message, "stopped answering");
       }
+      if (mode === "summary-retry-edited") {
+        const lost = yield* source.move().pipe(Effect.flip);
+        assert.include(lost.message, "stopped answering");
+        const targetSql = Context.get(box, SqlClient.SqlClient);
+        const readProjection = readGroupProjection(targetSql);
+        const first = yield* readProjection;
+        const member = first.memberships.find(({ relation }) => relation === "member")!;
+        const group = first.groups.find(({ id }) => id === member.groupId)!;
+        const attached = group.documentLinks?.[0];
+        assert.isDefined(attached);
+        const target = yield* boxThreads(box).getThreadProjection(member.thread.threadId);
+        const store = Context.get(box, AttachedDocuments.AttachedDocuments);
+        const scope = {
+          thread: member.thread,
+          project: { id: projectId, root: target.thread.worktreePath! },
+          sandboxPolicy: { type: "dangerFullAccess" },
+          groupId: group.id,
+        };
+        const [metadata] = yield* store.summaryMetadata({ ...scope, projection: first });
+        if (metadata === undefined || !("sourceRevision" in metadata))
+          return yield* Effect.die("Expected the destination revision of the attached Markdown.");
+        const lock = yield* Semaphore.make(1);
+        const edited = yield* store.saveSummary({
+          ...scope,
+          linkId: attached!.id,
+          expectedRevision: attached!.revision,
+          expectedSourceRevision: metadata.sourceRevision,
+          expectedSummaryRevision: 1,
+          summary: "Destination edit",
+          readProjection,
+          withGroupMutationLock: lock.withPermit,
+        });
+        assert.strictEqual(edited.status, "saved");
+        const retried = yield* source.move();
+        assert.strictEqual(retried.continuation?.records?.documents?.[0]?.outcome, "missing");
+        assert.isFalse(retried.continuation?.sourceArchived);
+        assert.strictEqual(retried.targetThreadId, member.thread.threadId);
+        const recovered = yield* store.recover({
+          ...scope,
+          projection: yield* readProjection,
+          links: AttachedDocuments.persistedLinks(first, member.thread),
+          retained: [],
+          bodyBudgetBytes: 8192,
+        });
+        assert.include(recovered.content, "Destination edit");
+        assert.notInclude(recovered.content, privateMarker);
+        assert.isEmpty(dispatched);
+        return;
+      }
       const moved = yield* source.move(
-        mode === "conversation" ? { workspace: "skip" } : {},
+        mode === "conversation" || mode === "summary-conversation" ? { workspace: "skip" } : {},
         mode !== "project-denied",
       );
       const continuation = moved.continuation!;
@@ -4112,12 +4273,18 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
           continuation.records?.documents?.map(({ outcome }) => outcome),
           ["installed", "installed", "missing"],
         );
-      } else if (mode === "summary-only" || mode === "project-denied") {
+      } else if (mode === "summary-only" || mode === "summary-stale" || mode === "project-denied") {
         assert.deepEqual(
           continuation.records?.documents?.map(({ outcome }) => outcome),
           ["missing"],
         );
-      } else if (mode === "artifact-only" || mode === "project-only" || mode === "project-edited") {
+      } else if (
+        mode === "artifact-only" ||
+        mode === "project-only" ||
+        mode === "project-edited" ||
+        carriesSummary ||
+        mode === "summary-changed-in-transit"
+      ) {
         assert.deepEqual(
           continuation.records?.documents?.map(({ outcome }) => outcome),
           ["installed"],
@@ -4126,7 +4293,11 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
         assert.isUndefined(continuation.records?.documents);
       }
       const archived =
-        mode === "conversation" || mode === "artifact-only" || mode === "project-only";
+        mode === "conversation" ||
+        mode === "summary-conversation" ||
+        mode === "artifact-only" ||
+        mode === "project-only" ||
+        carriesSummary;
       assert.strictEqual(continuation.sourceArchived, archived);
       assert.deepStrictEqual(
         dispatched.map(({ type }) => type),
@@ -4168,6 +4339,61 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
           ...externalArgs,
         ),
       );
+      if (mode === "summary-conversation" || mode === "summary-stale") {
+        for (const chunks of received) {
+          const value = NodeZlib.zstdDecompressSync(Buffer.concat(chunks)).toString();
+          assert.notInclude(value, privateMarker);
+        }
+      }
+      if (carriesSummary) {
+        const marker = privateMarker;
+        const targetSql = Context.get(box, SqlClient.SqlClient);
+        const targetThread = {
+          environmentId: destination.environmentId,
+          threadId: moved.targetThreadId,
+        };
+        const projection = yield* readGroupProjection(targetSql, targetThread, true);
+        const target = yield* boxThreads(box).getThreadProjection(moved.targetThreadId);
+        const rebuilt = yield* Layer.build(
+          AttachedDocuments.layer.pipe(
+            Layer.provide(layerWorkspaceFiles),
+            Layer.provide(Layer.succeedContext(box)),
+          ),
+        );
+        const reader = Context.get(rebuilt, AttachedDocuments.AttachedDocuments);
+        const targetLinks = AttachedDocuments.persistedLinks(projection, targetThread);
+        assert.lengthOf(targetLinks, 1);
+        assert.notStrictEqual(targetLinks[0]?.groupId, id(20));
+        const recovery = {
+          projection,
+          thread: targetThread,
+          project: { id: projectId, root: target.thread.worktreePath! },
+          links: targetLinks,
+          retained: [],
+          bodyBudgetBytes: 8192,
+        };
+        const recovered = yield* reader.recover(recovery);
+        if (pinnedSummary) {
+          assert.include(recovered.content, "Project revision");
+          assert.notInclude(recovered.content, marker);
+          const unpinned = targetLinks.map((link) => ({
+            ...link,
+            userPinned: false,
+            attachmentRevision: link.revision,
+            revision: link.revision + 1,
+          }));
+          assert.include((yield* reader.recover({ ...recovery, links: unpinned })).content, marker);
+        } else {
+          assert.include(recovered.content, marker);
+        }
+        assert.strictEqual(
+          continuation.records?.documents?.[0]?.summaryVersion?.summaryRevision,
+          1,
+        );
+        assert.notInclude(JSON.stringify(continuation.records), marker);
+        assert.notInclude(JSON.stringify(projection), marker);
+        assert.notInclude(JSON.stringify(target), marker);
+      }
       if (mode === "negotiated") {
         const records = received
           .map((chunks) => NodeZlib.zstdDecompressSync(Buffer.concat(chunks)).toString())

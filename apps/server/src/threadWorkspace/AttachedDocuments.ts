@@ -295,6 +295,62 @@ const make = Effect.gen(function* () {
     };
   });
 
+  const writeSummary = Effect.fn("AttachedDocuments.writeSummary")(function* (
+    key: string,
+    value: NonNullable<Effect.Success<ReturnType<typeof readSummary>>>,
+  ) {
+    const contents = yield* encodeSummary(value);
+    yield* fs.makeDirectory(summaryDir, { recursive: true, mode: 0o700 });
+    yield* writeFileStringAtomically({ filePath: summaryPath(key), contents }).pipe(
+      Effect.provideService(FileSystem.FileSystem, fs),
+      Effect.provideService(Path.Path, path),
+      Effect.provideService(HostProcess.Platform, platform),
+    );
+  });
+
+  const handoffSummary = Effect.fn("AttachedDocuments.handoffSummary")(function* (input: {
+    readonly thread: ScopedThreadRef;
+    readonly project: NonNullable<SelectInput["project"]>;
+    readonly sandboxPolicy: unknown;
+    readonly groupId: GroupId;
+    readonly link: GroupDocumentLink;
+    readonly incoming?: {
+      readonly sourceRevision: string;
+      readonly summaryRevision: number;
+      readonly text: string;
+    };
+    readonly create?: boolean;
+  }) {
+    const { link, incoming } = input;
+    if (link.source.kind !== "artifact" && link.source.kind !== "project") return undefined;
+    const document = yield* resolve(link.source, input, "summary", false);
+    if (document === undefined || document === "oversized") return undefined;
+    const linkRevision = link.attachmentRevision ?? link.revision;
+    const key = summaryKey(input.thread, input.groupId, link.id, linkRevision);
+    const saved = yield* readSummary(key);
+    const valid = (value: typeof saved) =>
+      value !== undefined &&
+      value.linkRevision === linkRevision &&
+      value.sourceRevision === document.revision &&
+      Number.isSafeInteger(value.summaryRevision) &&
+      value.summaryRevision > 0 &&
+      value.text.trim() !== "" &&
+      Buffer.byteLength(value.text) <= MAX_SUMMARY_BYTES;
+    if (incoming === undefined) return valid(saved) ? saved : undefined;
+    const candidate = { ...incoming, linkRevision };
+    if (!valid(candidate)) return undefined;
+    if (saved !== undefined)
+      return saved.linkRevision === linkRevision &&
+        saved.sourceRevision === incoming.sourceRevision &&
+        saved.summaryRevision === incoming.summaryRevision &&
+        saved.text === incoming.text
+        ? saved
+        : undefined;
+    if (!input.create) return undefined;
+    yield* writeSummary(key, candidate);
+    return candidate;
+  });
+
   const summaryMetadata = Effect.fn("AttachedDocuments.summaryMetadata")(function* (input: {
     readonly thread: ScopedThreadRef;
     readonly project: NonNullable<SelectInput["project"]>;
@@ -394,18 +450,12 @@ const make = Effect.gen(function* () {
         const summaryRevision = (previous?.summaryRevision ?? 0) + 1;
         if (summaryRevision !== input.expectedSummaryRevision + 1)
           return { status: "summary-changed" } as const;
-        const contents = yield* encodeSummary({
+        yield* writeSummary(key, {
           linkRevision: attachmentRevision,
           sourceRevision: document.revision,
           summaryRevision,
           text: input.summary,
         });
-        yield* fs.makeDirectory(summaryDir, { recursive: true, mode: 0o700 });
-        yield* writeFileStringAtomically({ filePath: summaryPath(key), contents }).pipe(
-          Effect.provideService(FileSystem.FileSystem, fs),
-          Effect.provideService(Path.Path, path),
-          Effect.provideService(HostProcess.Platform, platform),
-        );
         return { status: "saved", sequence: projection.sequence, summaryRevision } as const;
       }),
     );
@@ -568,7 +618,7 @@ const make = Effect.gen(function* () {
     return { content: packed.content, receipts: packed.receipts, nextOffset };
   });
 
-  return { select, recover, saveSummary, summaryMetadata };
+  return { select, recover, saveSummary, summaryMetadata, handoffSummary };
 });
 
 export class AttachedDocuments extends Context.Service<

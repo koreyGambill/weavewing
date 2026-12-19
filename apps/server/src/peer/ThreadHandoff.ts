@@ -1,3 +1,5 @@
+// @effect-diagnostics nodeBuiltinImport:off -- compares decoded link records across the handoff.
+import * as NodeUtil from "node:util";
 import {
   CommandId,
   type EnvironmentId,
@@ -79,6 +81,7 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 
+import { RuntimePolicyV2 } from "../orchestration-v2/RuntimePolicy.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import { readWorktreeProvider } from "../git/worktreeProvider.ts";
 import { ProjectToolkit } from "../mcp/toolkits/project/tools.ts";
@@ -110,7 +113,7 @@ import {
   threadPullRequestsOf,
 } from "../sourceControl/threadPullRequests.ts";
 import * as ThreadNotes from "../threadNotes/ThreadNotes.ts";
-import { persistedLinks } from "../threadWorkspace/AttachedDocuments.ts";
+import { AttachedDocuments, persistedLinks } from "../threadWorkspace/AttachedDocuments.ts";
 import * as ThreadWorkspace from "../threadWorkspace/ThreadWorkspace.ts";
 import * as WorkspaceFiles from "../workspace/WorkspaceFileSystem.ts";
 import * as EvidenceTransfer from "./EvidenceTransfer.ts";
@@ -419,23 +422,6 @@ const needsPrivateSummary = (
   metadata: NonNullable<ThreadHandoffRecords["documents"]>[number]["metadata"],
 ) => (metadata?.userChoice ?? metadata?.choice) === "summary";
 
-function markMissingSummaries(
-  receipt: ThreadHandoffRecordsReceipt,
-  requirements?: ThreadHandoffRecords["documents"],
-): ThreadHandoffRecordsReceipt {
-  if (receipt.documents === undefined) return receipt;
-  const summaries = requirements?.filter(({ metadata }) => needsPrivateSummary(metadata)) ?? [];
-  return {
-    ...receipt,
-    documents: receipt.documents.map((entry) =>
-      needsPrivateSummary(entry.metadata) ||
-      summaries.some(({ groupId, linkId }) => groupId === entry.groupId && linkId === entry.linkId)
-        ? { ...entry, outcome: "missing" as const }
-        : entry,
-    ),
-  };
-}
-
 export function coversHandoffDocuments(
   documents: NonNullable<ThreadHandoffRecords["documents"]>,
   sha256: string,
@@ -452,9 +438,13 @@ export function coversHandoffDocuments(
       const outcome = outcomes.get(key);
       outcomes.delete(key);
       return (
-        !needsPrivateSummary(requirement.metadata) &&
+        (!needsPrivateSummary(requirement.metadata) ||
+          (requirement.summary !== undefined &&
+            outcome?.summaryVersion?.summaryRevision === requirement.summary.summaryRevision &&
+            outcome.summaryVersion.sourceRevision === requirement.summary.sourceRevision)) &&
         requirement.contentVersion !== undefined &&
         outcome?.outcome === "installed" &&
+        NodeUtil.isDeepStrictEqual(outcome.metadata, requirement.metadata) &&
         outcome.revision === requirement.revision &&
         outcome.contentVersion === requirement.contentVersion
       );
@@ -1055,6 +1045,24 @@ const make = Effect.gen(function* () {
   const locks = yield* KeyedLock.make<ThreadId>();
   const checkoutLocks = yield* KeyedLock.make<string>();
 
+  const privateDocuments = Option.getOrUndefined(yield* Effect.serviceOption(AttachedDocuments));
+  const runtimePolicy = Option.getOrUndefined(yield* Effect.serviceOption(RuntimePolicyV2));
+  const summaryScope = Effect.fn("ThreadHandoff.summaryScope")(function* (
+    thread: OrchestrationV2AppThread,
+    root: string,
+  ) {
+    if (runtimePolicy === undefined) return undefined;
+    const policy = yield* runtimePolicy
+      .resolve({ thread, modelSelection: thread.modelSelection })
+      .pipe(Effect.orElseSucceed(() => undefined));
+    if (policy?.cwd == null || policy.cwd !== root) return undefined;
+    return {
+      thread: { environmentId: yield* environment.getEnvironmentId, threadId: thread.id },
+      project: { id: thread.projectId, root },
+      sandboxPolicy: policy.sandboxPolicy,
+    };
+  });
+
   const projectDocumentVersion = Effect.fn("ThreadHandoff.projectDocumentVersion")(function* (
     checkout: string,
     relativePath: string,
@@ -1472,6 +1480,7 @@ const make = Effect.gen(function* () {
     documentLinks?: Effect.Success<ReturnType<typeof sourceDocuments>>,
     carryGroups = false,
     readProjectDocuments = false,
+    carrySummaries = false,
   ) {
     const unreadable = (what: string) => () =>
       refused(`This thread's ${what} could not be read for the handoff. Try again.`);
@@ -1488,20 +1497,23 @@ const make = Effect.gen(function* () {
     const project = readProjectDocuments
       ? yield* projects.getById(thread.projectId).pipe(Effect.mapError(unavailable))
       : Option.none();
+    const root = Option.isSome(project)
+      ? (thread.worktreePath ?? project.value.workspaceRoot)
+      : undefined;
+    const scope =
+      carrySummaries &&
+      documentLinks?.some((link) => needsPrivateSummary(link)) &&
+      root !== undefined &&
+      privateDocuments !== undefined
+        ? yield* summaryScope(thread, root)
+        : undefined;
     const documents: ThreadHandoffRecords["documents"] =
       documentLinks === undefined
         ? undefined
         : yield* Effect.forEach(
             documentLinks,
-            Effect.fn("ThreadHandoff.documentRequirement")(function* ({
-              groupId,
-              id,
-              revision,
-              source,
-              choice,
-              userChoice,
-              userPinned,
-            }) {
+            Effect.fn("ThreadHandoff.documentRequirement")(function* (link) {
+              const { groupId, id, revision, source, choice, userChoice, userPinned } = link;
               const here = yield* environment.getEnvironmentId;
               const sameThread =
                 source.kind === "artifact" &&
@@ -1532,6 +1544,24 @@ const make = Effect.gen(function* () {
                   ...(userPinned !== undefined && { userPinned }),
                 },
               };
+              const saved =
+                scope !== undefined &&
+                privateDocuments !== undefined &&
+                needsPrivateSummary(key.metadata)
+                  ? yield* privateDocuments
+                      .handoffSummary({ ...scope, groupId, link })
+                      .pipe(Effect.orElseSucceed(() => undefined))
+                  : undefined;
+              const summary =
+                saved === undefined
+                  ? {}
+                  : {
+                      summary: {
+                        sourceRevision: saved.sourceRevision,
+                        summaryRevision: saved.summaryRevision,
+                        text: saved.text,
+                      },
+                    };
               if (
                 source.kind === "project" &&
                 source.environmentId === here &&
@@ -1542,7 +1572,10 @@ const make = Effect.gen(function* () {
                   thread.worktreePath ?? project.value.workspaceRoot,
                   source.path,
                 ).pipe(Effect.mapError(unavailable));
-                return { ...key, ...(contentVersion !== undefined && { contentVersion }) };
+                return {
+                  ...key,
+                  ...(contentVersion !== undefined && { contentVersion, ...summary }),
+                };
               }
 
               if (!sameThread) return key;
@@ -1553,7 +1586,7 @@ const make = Effect.gen(function* () {
               const hash = yield* digest
                 .digest(Digest.sha256, bytes)
                 .pipe(Effect.mapError(unavailable));
-              return { ...key, contentVersion: Hex.encode(hash) };
+              return { ...key, ...summary, contentVersion: Hex.encode(hash) };
             }),
           );
     const groups = carryGroups
@@ -1607,12 +1640,14 @@ const make = Effect.gen(function* () {
     documentLinks?: Effect.Success<ReturnType<typeof sourceDocuments>>,
     carryGroups = false,
     readProjectDocuments = false,
+    carrySummaries = false,
   ) {
     const { json, sha256, documents } = yield* recordsJson(
       thread,
       documentLinks,
       carryGroups,
       readProjectDocuments,
+      carrySummaries,
     );
     const packed = yield* blobs.pack(Stream.succeed(json)).pipe(Effect.mapError(unavailable));
     return { packed, sha256, documents };
@@ -2190,6 +2225,8 @@ const make = Effect.gen(function* () {
             threadWorkInFlight(projection);
           const readProjectDocuments =
             filesystemRead && workspacePlan !== null && link.value.access === "full-access";
+          const carrySummaries =
+            readProjectDocuments && resolved.capabilities.threadHandoffDocumentSummaries === true;
           const preflightDocuments =
             stoppable && carriedDocumentLinks !== undefined
               ? (yield* recordsJson(
@@ -2197,6 +2234,7 @@ const make = Effect.gen(function* () {
                   carriedDocumentLinks,
                   false,
                   readProjectDocuments,
+                  carrySummaries,
                 )).documents
               : undefined;
           if (
@@ -2205,8 +2243,9 @@ const make = Effect.gen(function* () {
             documentCount > 0 &&
             (preflightDocuments === undefined ||
               preflightDocuments.some(
-                ({ metadata, contentVersion }) =>
-                  contentVersion === undefined || needsPrivateSummary(metadata),
+                ({ metadata, contentVersion, summary }) =>
+                  contentVersion === undefined ||
+                  (needsPrivateSummary(metadata) && summary === undefined),
               ))
           ) {
             return yield* conversationOnly(
@@ -2276,6 +2315,19 @@ const make = Effect.gen(function* () {
                 return yield* conversationOnly(
                   "The attached documents changed during the destination check. This thread is still running.",
                 );
+              }
+              if (preflightDocuments !== undefined && carrySummaries) {
+                const current = yield* recordsJson(
+                  projection.thread,
+                  carriedDocumentLinks,
+                  false,
+                  readProjectDocuments,
+                  carrySummaries,
+                );
+                if (!NodeUtil.isDeepStrictEqual(current.documents, preflightDocuments))
+                  return yield* conversationOnly(
+                    "The attached documents changed during the destination check. This thread is still running.",
+                  );
               }
               ({ snapshotSequence, projection } = yield* stopForHandoff(
                 projection,
@@ -2351,6 +2403,7 @@ const make = Effect.gen(function* () {
                 carriedDocumentLinks,
                 carryGroups,
                 readProjectDocuments,
+                carrySummaries,
               ).pipe(Effect.mapError((error) => (stopped ? afterStop(error) : error)));
           const packedConversation =
             packedRecords === null
@@ -2462,6 +2515,7 @@ const make = Effect.gen(function* () {
                   carriedDocumentLinks,
                   carryGroups,
                   readProjectDocuments,
+                  carrySummaries,
                 ).pipe(
                   Effect.map(({ sha256 }) => sha256 !== packedRecords.sha256),
                   Effect.orElseSucceed(() => true),
@@ -2534,8 +2588,6 @@ const make = Effect.gen(function* () {
           if (receipt !== undefined && receipt.sha256 !== packedRecords?.sha256) {
             const { documents: _unverifiedDocuments, ...ordinaryReceipt } = receipt;
             receipt = ordinaryReceipt;
-          } else if (receipt !== undefined) {
-            receipt = markMissingSummaries(receipt, packedRecords?.documents);
           }
           const transferNotice =
             (problem !== null &&
@@ -2664,6 +2716,12 @@ const make = Effect.gen(function* () {
         ),
       ),
     );
+    const documents = records.documents ?? [];
+    const documentKeys = new Set(
+      documents.map(({ groupId, linkId }) => JSON.stringify([groupId, linkId])),
+    );
+    if (documentKeys.size !== documents.length)
+      return yield* refused("The transferred work contains duplicate document links.");
     const groups = new Map(records.groups?.map((group) => [group.id, group]));
     if (records.groups !== undefined && groups.size !== records.groups.length) {
       return yield* refused("The transferred work contains duplicate goals or initiatives.");
@@ -2706,26 +2764,54 @@ const make = Effect.gen(function* () {
     const homeProject = { environmentId: thread.environmentId, projectId };
     const actor = { kind: "system" } as const;
     const now = DateTime.formatIso(yield* DateTime.now);
+    const commandId = CommandId.make(`thread-handoff:${threadId}:groups`);
+    const [previous] = yield* sql<{ request_digest: string }>`
+      SELECT request_digest FROM orchestration_group_events WHERE command_id = ${commandId}
+    `;
+    if (previous !== undefined && previous.request_digest !== incoming.sha256)
+      return yield* unavailable();
+    const projection =
+      previous === undefined ? undefined : yield* readGroupProjection(sql, thread, true);
+    const importedGroupId = Effect.fn("ThreadHandoff.importedGroupId")(function* (
+      sourceId: string,
+    ) {
+      const bytes = new TextEncoder().encode(
+        JSON.stringify([commandId, incoming.sha256, sourceId]),
+      );
+      const hash = Hex.encode(yield* digest.digest(Digest.sha256, bytes));
+      return GroupId.make(
+        `${hash.slice(0, 8)}-${hash.slice(8, 12)}-4${hash.slice(13, 16)}-8${hash.slice(17, 20)}-${hash.slice(20, 32)}`,
+      );
+    });
     const groupIds = new Map<GroupId, GroupId>();
-    for (const group of groups) groupIds.set(group.id, GroupId.make(yield* random.uuidV4()));
-    const fallback = GroupId.make(yield* random.uuidV4());
+    for (const group of groups) groupIds.set(group.id, yield* importedGroupId(group.id));
+    const fallback = yield* importedGroupId("fallback");
+    const supportsSummaries =
+      checkout !== undefined &&
+      carried.documents?.some(({ summary }) => summary !== undefined) &&
+      (yield* environment.getDescriptor).capabilities.threadHandoffDocumentSummaries === true;
+    const destinationThread =
+      supportsSummaries && privateDocuments !== undefined
+        ? (yield* snapshotOf(threadId)).projection.thread
+        : undefined;
+    const scope =
+      destinationThread !== undefined && checkout !== undefined
+        ? yield* summaryScope(destinationThread, checkout)
+        : undefined;
     const importedDocuments = new Map<GroupId, NonNullable<Group["documentLinks"]>[number][]>();
-    const documents = yield* Effect.forEach(
+    const reboundDocuments = yield* Effect.forEach(
       carried.documents ?? [],
       Effect.fn("ThreadHandoff.rebindDocument")(function* (entry) {
-        const metadata = entry.metadata;
-        if (
-          metadata === undefined ||
-          entry.contentVersion === undefined ||
-          needsPrivateSummary(metadata)
-        )
-          return { ...entry, outcome: "missing" as const };
+        const { summary: _summary, ...requirement } = entry;
+        const metadata = requirement.metadata;
+        const missing = { ...requirement, outcome: "missing" as const };
+        if (metadata === undefined || entry.contentVersion === undefined) return { missing };
         const source = metadata.source;
         let rebound: NonNullable<Group["documentLinks"]>[number]["source"];
         let version: string | undefined;
         if (source.kind === "artifact") {
           const revision = carried.artifacts.find(({ id }) => id === source.id)?.versions.at(-1);
-          if (revision?.format !== "markdown") return { ...entry, outcome: "missing" as const };
+          if (revision?.format !== "markdown") return { missing };
           const bytes = new TextEncoder().encode(`${revision.version}:${revision.content}`);
           version = Hex.encode(yield* digest.digest(Digest.sha256, bytes));
           rebound = { ...source, thread };
@@ -2733,25 +2819,26 @@ const make = Effect.gen(function* () {
           version = yield* projectDocumentVersion(checkout, source.path);
           rebound = { ...source, ...homeProject };
         } else {
-          return { ...entry, outcome: "missing" as const };
+          return { missing };
         }
-        if (version !== entry.contentVersion) return { ...entry, outcome: "missing" as const };
+        if (version !== entry.contentVersion) return { missing };
         const groupId = groupIds.get(entry.groupId) ?? fallback;
         const links = importedDocuments.get(groupId) ?? [];
         if (
           links.length >= MAX_GROUP_DOCUMENT_LINKS ||
           links.some(({ id }) => id === entry.linkId)
         ) {
-          return { ...entry, outcome: "missing" as const };
+          return { missing };
         }
-        links.push({
+        const link = {
           ...metadata,
           id: entry.linkId,
           revision: entry.revision,
           source: rebound,
-        });
+        };
+        links.push(link);
         importedDocuments.set(groupId, links);
-        return { ...entry, outcome: "installed" as const };
+        return { missing, target: { groupId, link } };
       }),
     );
     const groupRecords: Group[] = [];
@@ -2832,31 +2919,68 @@ const make = Effect.gen(function* () {
         group.member,
       );
     }
-    const commandId = CommandId.make(`thread-handoff:${threadId}:groups`);
-    const [previous] = yield* sql<{ request_digest: string }>`
-      SELECT request_digest FROM orchestration_group_events WHERE command_id = ${commandId}
-    `;
-    if (previous !== undefined) {
-      if (previous.request_digest !== incoming.sha256) return yield* unavailable();
-      return {
-        ...(carried.groups !== undefined && { groups: groups.length }),
-        ...(carried.documents !== undefined && {
-          documents: documents.map((entry) => ({ ...entry, outcome: "missing" as const })),
-        }),
-      };
+    const conflicts = (existing: readonly Group[]) => {
+      const ids = new Set(existing.map(({ id }) => id));
+      return groupRecords.some(({ id }) => ids.has(id));
+    };
+    if (previous === undefined && groupRecords.length > 0) {
+      const before = yield* readGroupProjection(sql);
+      if (conflicts(before.groups)) return yield* unavailable();
     }
-    if (groupRecords.length > 0) {
+    const draft = { sequence: 0, groups: groupRecords, memberships };
+    const eligible = persistedLinks(projection ?? draft, thread);
+    const documents = yield* Effect.forEach(
+      reboundDocuments,
+      Effect.fn("ThreadHandoff.confirmDocument")(function* ({ missing, target }, index) {
+        if (target === undefined) return missing;
+        const { groupId, link } = target;
+        const observed = eligible.find(
+          (candidate) => candidate.groupId === groupId && candidate.id === link.id,
+        );
+        if (
+          observed === undefined ||
+          observed.revision !== link.revision ||
+          !NodeUtil.isDeepStrictEqual(observed.source, link.source) ||
+          observed.choice !== link.choice ||
+          observed.userChoice !== link.userChoice ||
+          observed.userPinned !== link.userPinned
+        )
+          return missing;
+        const { outcome: _outcome, ...requirement } = missing;
+        if (!needsPrivateSummary(requirement.metadata))
+          return { ...requirement, outcome: "installed" as const };
+        const summary = carried.documents?.[index]?.summary;
+        if (summary === undefined || privateDocuments === undefined || scope === undefined)
+          return missing;
+        const saved = yield* privateDocuments
+          .handoffSummary({
+            ...scope,
+            groupId,
+            link: observed,
+            incoming: summary,
+            create: previous === undefined,
+          })
+          .pipe(Effect.orElseSucceed(() => undefined));
+        if (saved === undefined) return missing;
+        return {
+          ...requirement,
+          summaryVersion: {
+            sourceRevision: saved.sourceRevision,
+            summaryRevision: saved.summaryRevision,
+          },
+          outcome: "installed" as const,
+        };
+      }),
+    );
+    if (previous === undefined && groupRecords.length > 0) {
       yield* sink.commitGroupChange(
         Effect.gen(function* () {
-          const [saved] = yield* sql<{ sequence: number; request_digest: string }>`
-            SELECT sequence, request_digest FROM orchestration_group_events
-            WHERE command_id = ${commandId}
+          const [saved] = yield* sql<{ sequence: number }>`
+            SELECT sequence FROM orchestration_group_events WHERE command_id = ${commandId}
           `;
-          if (saved !== undefined) {
-            if (saved.request_digest !== incoming.sha256) return yield* unavailable();
-            return { sequence: saved.sequence, committed: false };
-          }
+          if (saved !== undefined) return yield* unavailable();
           const before = yield* readGroupProjection(sql);
+          if (conflicts(before.groups)) return yield* unavailable();
           const sequence = yield* recordGroupChange(sql, {
             type: "groups.imported",
             command: { id: commandId, requestDigest: incoming.sha256 },
@@ -2896,11 +3020,16 @@ const make = Effect.gen(function* () {
         message: "The thread's records could not be saved on the destination. Try again.",
       });
     const accepted = yield* records.readRecords(threadId).pipe(Effect.mapError(failed));
-    if (accepted !== null)
-      return markMissingSummaries(
-        accepted,
-        accepted.sha256 === incoming.sha256 ? incoming.records.documents : undefined,
-      );
+    if (accepted !== null) {
+      if (accepted.sha256 !== incoming.sha256 || incoming.records.documents === undefined)
+        return accepted;
+      return {
+        ...accepted,
+        ...(yield* importGroupRecords(threadId, projectId, incoming, checkout).pipe(
+          Effect.mapError(failed),
+        )),
+      };
+    }
     const carried = incoming.records;
     const notOurs = (store: string) =>
       Effect.logWarning("thread-handoff.records-not-saved", { threadId, store }).pipe(

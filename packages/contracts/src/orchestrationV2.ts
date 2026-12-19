@@ -5124,6 +5124,11 @@ const handoffDocumentKey = {
 };
 const handoffDocumentVersion = Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/));
 
+const handoffSummaryVersion = {
+  sourceRevision: Schema.String.check(Schema.isMaxLength(96)),
+  summaryRevision: PositiveInt,
+};
+
 const handoffDocumentMetadata = Schema.Struct({
   choice: GroupDocumentLink.fields.choice,
   userChoice: GroupDocumentLink.fields.userChoice,
@@ -5165,6 +5170,12 @@ export const ThreadHandoffRecords = Schema.Struct({
         ...handoffDocumentKey,
         metadata: Schema.optionalKey(handoffDocumentMetadata),
         contentVersion: Schema.optionalKey(handoffDocumentVersion),
+        summary: Schema.optionalKey(
+          Schema.Struct({
+            ...handoffSummaryVersion,
+            text: Schema.String.check(Schema.isMaxLength(4096)),
+          }),
+        ),
       }),
     ).check(Schema.isMaxLength(THREAD_HANDOFF_DOCUMENTS_MAX)),
   ),
@@ -5204,6 +5215,7 @@ export const ThreadHandoffRecordsReceipt = Schema.Struct({
         ...handoffDocumentKey,
         metadata: Schema.optionalKey(handoffDocumentMetadata),
         contentVersion: Schema.optionalKey(handoffDocumentVersion),
+        summaryVersion: Schema.optionalKey(Schema.Struct(handoffSummaryVersion)),
         outcome: Schema.Literals(["installed", "omitted", "missing"]),
       }),
     ).check(Schema.isMaxLength(THREAD_HANDOFF_DOCUMENTS_MAX)),
