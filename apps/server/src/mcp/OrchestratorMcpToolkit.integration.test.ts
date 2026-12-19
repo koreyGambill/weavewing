@@ -1,4 +1,4 @@
-import { EventId, GroupHistoryPage, GroupId } from "@weave/contracts";
+import { EventId, GroupDocumentLinkId, GroupHistoryPage, GroupId } from "@weave/contracts";
 import * as DateTime from "effect/DateTime";
 import { ServerEnvironmentIdentity } from "../environment/ServerEnvironment.ts";
 import { TicketTracker } from "../ticketTracker/TicketTracker.ts";
@@ -551,6 +551,79 @@ describe("orchestrator MCP toolkit", () => {
           expect((yield* groups.list()).groups.find(({ id }) => id === goalId)?.notes).toBe(
             "Find slow database queries.",
           );
+          const linkId = "a2d8635c-43f1-44f4-9cbd-29d0748eae34";
+          const source = {
+            kind: "project",
+            environmentId: invocation.environmentId,
+            projectId,
+            path: "docs/design.md",
+          };
+          const attach = { action: "attach_document", groupId, linkId, source, choice: "full" };
+          expect((yield* invoke("weave_thread_group_update", attach)).isError).not.toBe(true);
+          const documentRead = yield* invoke("weave_group_list", { groupId });
+          expect(documentRead.structuredContent).toMatchObject({
+            groups: [{ id: groupId }],
+            documentLinks: [{ id: linkId, source, choice: "full", revision: 1 }],
+          });
+          expect((yield* invoke("weave_group_list", {})).structuredContent).not.toHaveProperty(
+            "documentLinks",
+          );
+          const historyWithDocuments = yield* invoke("weave_group_list", {
+            history: { initiativeId: groupId },
+          });
+          expect(JSON.stringify(historyWithDocuments.structuredContent)).not.toContain(
+            "docs/design.md",
+          );
+          expect((yield* invoke("weave_group_list", { groupId: goalId })).isError).toBe(true);
+          const change = {
+            action: "set_document_loading",
+            groupId,
+            linkId,
+            expectedRevision: 1,
+            choice: "reference",
+          };
+          expect((yield* invoke("weave_thread_group_update", change)).isError).not.toBe(true);
+          const detach = { action: "detach_document", groupId, linkId, expectedRevision: 1 };
+          expect((yield* invoke("weave_thread_group_update", detach)).isError).toBe(true);
+          expect(
+            (yield* invoke("weave_thread_group_update", { ...detach, expectedRevision: 2 }))
+              .isError,
+          ).not.toBe(true);
+          expect((yield* invoke("weave_group_list", { groupId })).structuredContent).toMatchObject({
+            documentLinks: [],
+          });
+          expect(
+            (yield* invoke("weave_thread_group_update", { groupId: goalId, action: "add" }))
+              .isError,
+          ).not.toBe(true);
+          yield* groups.dispatch({
+            commandId: CommandId.make("pin-group-document-for-mcp"),
+            commands: [
+              {
+                type: "group.attach-document",
+                groupId: goalId,
+                linkId: GroupDocumentLinkId.make(linkId),
+                source: { ...source, kind: "project" },
+                choice: "summary",
+                userPinned: true,
+              },
+            ],
+          });
+          expect(
+            (yield* invoke("weave_group_list", { groupId: goalId })).structuredContent,
+          ).toMatchObject({
+            documentLinks: [{ id: linkId, userChoice: "summary", userPinned: true }],
+          });
+          expect(
+            (yield* invoke("weave_thread_group_update", { ...change, groupId: goalId })).isError,
+          ).toBe(true);
+          expect(
+            (yield* invoke("weave_thread_group_update", { ...detach, groupId: goalId })).isError,
+          ).toBe(true);
+          expect(
+            (yield* invoke("weave_thread_group_update", { groupId: goalId, action: "remove" }))
+              .isError,
+          ).not.toBe(true);
           const notes = yield* invoke("weave_thread_group_update", {
             action: "set_notes",
             groupId: goalId,
@@ -886,6 +959,19 @@ describe("orchestrator MCP toolkit", () => {
               linked: true,
             },
           };
+          expect((yield* invoke("weave_group_list", { groupId }, linkedInvocation)).isError).toBe(
+            true,
+          );
+          expect(
+            (yield* invoke("weave_thread_group_update", attach, linkedInvocation)).isError,
+          ).toBe(true);
+          const readOnlyInvocation = {
+            ...linkedInvocation,
+            client: { ...linkedInvocation.client, access: "read-only" as const, linked: false },
+          };
+          expect(
+            (yield* invoke("weave_thread_group_update", attach, readOnlyInvocation)).isError,
+          ).toBe(true);
           const denied = yield* invoke(
             "weave_thread_group_update",
             { groupId: goalId, action: "rename", name: "From a linked environment" },

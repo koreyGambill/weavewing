@@ -66,11 +66,21 @@ export class ElectronDialogShowErrorBoxError extends Schema.TaggedError<Electron
   }
 }
 
+export class ElectronDialogShowSaveDialogError extends Schema.TaggedError<ElectronDialogShowSaveDialogError>()(
+  "ElectronDialogShowSaveDialogError",
+  { cause: Schema.Defect() },
+) {
+  override get message(): string {
+    return "Failed to open the Electron save dialog.";
+  }
+}
+
 export const ElectronDialogError = Schema.Union([
   ElectronDialogPickFolderError,
   ElectronDialogPickFilesError,
   ElectronDialogShowMessageBoxError,
   ElectronDialogShowErrorBoxError,
+  ElectronDialogShowSaveDialogError,
 ]);
 export type ElectronDialogError = typeof ElectronDialogError.Type;
 
@@ -95,6 +105,10 @@ export class ElectronDialog extends Context.Service<
     readonly pickFiles: (
       input: ElectronDialogPickFilesInput,
     ) => Effect.Effect<readonly string[], ElectronDialogPickFilesError>;
+    readonly showSaveDialog: (
+      owner: Electron.BrowserWindow,
+      options: Electron.SaveDialogOptions,
+    ) => Effect.Effect<Electron.SaveDialogReturnValue, ElectronDialogShowSaveDialogError>;
     /** Pass `owner` to attach the box to that window so it cannot fall behind it. */
     readonly showMessageBox: (
       options: Electron.MessageBoxOptions,
@@ -165,6 +179,12 @@ export const make = ElectronDialog.of({
         }),
     });
     return result.canceled ? [] : result.filePaths;
+  }),
+  showSaveDialog: Effect.fn("desktop.electron.dialog.showSaveDialog")(function (owner, options) {
+    return Effect.tryPromise({
+      try: () => Electron.dialog.showSaveDialog(owner, options),
+      catch: (cause) => new ElectronDialogShowSaveDialogError({ cause }),
+    });
   }),
   showMessageBox: Effect.fn("ElectronDialog.showMessageBox")(function (options, owner) {
     return Effect.tryPromise({

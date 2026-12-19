@@ -284,6 +284,7 @@ export class ThreadWorkspace extends Context.Service<
     ) => Effect.Effect<Workspace, ThreadWorkspaceError>;
     readonly artifactRead: (
       input: ThreadArtifactReadInput,
+      options?: { readonly readOnly: true },
     ) => Effect.Effect<ThreadArtifactVersion, ThreadWorkspaceError>;
     /** Adds questions without blocking the asking turn; ids continue Q1, Q2, ... per thread. */
     readonly questionAsk: (
@@ -2858,8 +2859,11 @@ const make = Effect.gen(function* () {
       Effect.withSpan("ThreadWorkspace.timedSnoozeWakes"),
     ),
     timedSnoozeWake,
-    artifactRead: Effect.fn("ThreadWorkspace.artifactRead")(function* (input) {
-      const workspace = yield* read(input.threadId);
+    artifactRead: Effect.fn("ThreadWorkspace.artifactRead")(function* (input, options) {
+      if (options?.readOnly) yield* requireThread(input.threadId);
+      const workspace = yield* options?.readOnly
+        ? load(input.threadId, "read_only")
+        : read(input.threadId);
       const artifact = workspace.artifacts.find((entry) => entry.id === input.id);
       const version =
         input.version === undefined

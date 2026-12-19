@@ -66,6 +66,7 @@ const { showMessageBox, showErrorBox } = vi.hoisted(() => ({
 }));
 const layerDialog = Layer.succeed(ElectronDialog.ElectronDialog, {
   pickFolder: () => Effect.die("unused"),
+  showSaveDialog: () => Effect.die("unexpected save dialog"),
   pickFiles: () => Effect.die("unused"),
   showMessageBox: (options, owner) =>
     Effect.promise(async () => ({

@@ -17,6 +17,7 @@ import {
 } from "@weave/contracts";
 import { PROJECT_FAVICON_EXTENSIONS } from "@weave/shared/projectFavicon";
 import { resolveEditorCommand } from "@weave/shared/editor";
+import { fromLenientJson } from "@weave/shared/schemaJson";
 import { withPathDirectoryListings } from "@weave/shared/shell";
 import * as HostProcess from "@weave/shared/HostProcess";
 import * as FileSystem from "effect/FileSystem";
@@ -30,6 +31,7 @@ import * as DesktopBackendManager from "../../backend/DesktopBackendManager.ts";
 import * as DesktopBackendPool from "../../backend/DesktopBackendPool.ts";
 import * as DesktopLocalEnvironmentAuth from "../../backend/DesktopLocalEnvironmentAuth.ts";
 import * as DesktopEnvironment from "../../app/DesktopEnvironment.ts";
+import * as DesktopManagedPolicy from "../../app/DesktopManagedPolicy.ts";
 import * as DesktopPrimaryPaste from "../../app/DesktopPrimaryPaste.ts";
 import * as DesktopAppSettings from "../../settings/DesktopAppSettings.ts";
 import * as DesktopWslBackend from "../../wsl/DesktopWslBackend.ts";
@@ -46,6 +48,11 @@ import * as MacPermissions from "../../permissions/MacPermissions.ts";
 import { safariPermissionCheck } from "../../preview/BrowserImport/SafariPermission.ts";
 import * as IpcChannels from "../channels.ts";
 import * as DesktopIpc from "../DesktopIpc.ts";
+import {
+  MAX_DESIGN_DOCUMENT_BYTES,
+  SaveDesignDocumentError,
+  saveDesignDocument as saveNewMarkdown,
+} from "./saveDesignDocument.ts";
 import {
   extractDistroFromUncPath,
   resolveWslPickFolderDefaultPath,
@@ -265,6 +272,150 @@ export const toLocalBackendPath = DesktopIpc.makeIpcMethod({
     const uncDistro = extractDistroFromUncPath(path);
     if (uncDistro !== null && uncDistro.toLowerCase() !== runningDistro.toLowerCase()) return null;
     return Option.getOrNull(yield* windowsPathToWsl(runningDistro, path));
+  }),
+});
+
+const DesignDocumentSettings = fromLenientJson(
+  Schema.Struct({ designDocumentsDirectory: Schema.optionalKey(Schema.String) }),
+);
+const decodeDesignDocumentSettings = Schema.decodeUnknownEffect(DesignDocumentSettings);
+
+export const saveDesignDocument = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.SAVE_DESIGN_DOCUMENT_CHANNEL,
+  payload: Schema.String.check(Schema.isMaxLength(MAX_DESIGN_DOCUMENT_BYTES)),
+  result: Schema.NullOr(Schema.String),
+  handler: Effect.fn("desktop.ipc.window.saveDesignDocument")(function* (body) {
+    const environment = yield* DesktopEnvironment.DesktopEnvironment;
+    const appSettings = yield* DesktopAppSettings.DesktopAppSettings;
+    if (environment.platform !== "darwin" || !(yield* appSettings.get).localEnvironmentEnabled) {
+      return yield* new SaveDesignDocumentError({
+        message: "Saving design documents requires a local Mac environment.",
+      });
+    }
+
+    const pool = yield* DesktopBackendPool.DesktopBackendPool;
+    const primary = yield* pool.get(DesktopBackendManager.PRIMARY_INSTANCE_ID);
+    const config = Option.isSome(primary) ? yield* primary.value.currentConfig : Option.none();
+    if (
+      Option.isNone(config) ||
+      Option.isSome(config.value.preflightFailure) ||
+      config.value.runningDistro !== undefined ||
+      config.value.bootstrap.weaveHome !== environment.baseDir
+    ) {
+      return yield* new SaveDesignDocumentError({
+        message: "The local Mac environment is unavailable.",
+      });
+    }
+
+    const electronWindow = yield* ElectronWindow.ElectronWindow;
+    const owner = yield* electronWindow.currentMainOrFirst;
+    if (Option.isNone(owner)) {
+      return yield* new SaveDesignDocumentError({ message: "The app window is unavailable." });
+    }
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const expandHome = (value: string) =>
+      value === "~"
+        ? environment.homeDirectory
+        : value.startsWith("~/")
+          ? path.join(environment.homeDirectory, value.slice(2))
+          : value;
+    const home = path.resolve(config.value.cwd, expandHome(environment.baseDir));
+    const settingsPath = path.resolve(config.value.cwd, expandHome(environment.serverSettingsPath));
+    const raw = yield* fs.readFileString(settingsPath).pipe(
+      Effect.catchIf(
+        (cause) => cause.reason._tag === "NotFound",
+        (cause) =>
+          fs.lstat(settingsPath).pipe(
+            Effect.as(true),
+            Effect.catchIf(
+              (error) => error.reason._tag === "NotFound",
+              () => Effect.succeed(false),
+            ),
+            Effect.flatMap((exists) => (exists ? Effect.fail(cause) : Effect.succeed(null))),
+          ),
+      ),
+      Effect.mapError(
+        (cause) =>
+          new SaveDesignDocumentError({
+            message: "Could not read the local design document settings.",
+            cause,
+          }),
+      ),
+    );
+    const settings =
+      raw === null
+        ? {}
+        : yield* decodeDesignDocumentSettings(raw).pipe(
+            Effect.mapError(
+              (cause) =>
+                new SaveDesignDocumentError({
+                  message: "Could not parse the local design document settings.",
+                  cause,
+                }),
+            ),
+          );
+    const policy = yield* (yield* DesktopManagedPolicy.DesktopManagedPolicy).read.pipe(
+      Effect.mapError(
+        (cause) =>
+          new SaveDesignDocumentError({
+            message: "Could not read the managed design document settings.",
+            cause,
+          }),
+      ),
+    );
+    const managedDirectory = policy?.document.settings?.designDocumentsDirectory;
+    const effectiveDirectory =
+      managedDirectory &&
+      (managedDirectory.locked || settings.designDocumentsDirectory === undefined)
+        ? managedDirectory.value
+        : (settings.designDocumentsDirectory ?? "");
+    if (typeof effectiveDirectory !== "string") {
+      return yield* new SaveDesignDocumentError({
+        message: "The managed design documents directory must be a path.",
+      });
+    }
+    const configured = effectiveDirectory.trim();
+    const directory = configured === "" ? path.join(home, "documents") : expandHome(configured);
+    if (!path.isAbsolute(directory)) {
+      return yield* new SaveDesignDocumentError({
+        message: "The design documents directory must be an absolute path or start with ~/.",
+      });
+    }
+    if (configured === "") {
+      yield* fs.makeDirectory(directory, { mode: 0o700 }).pipe(
+        Effect.catchIf(
+          (cause) => cause.reason._tag === "AlreadyExists",
+          () => Effect.void,
+        ),
+        Effect.mapError(
+          (cause) =>
+            new SaveDesignDocumentError({
+              message: "Could not initialize the default design documents directory.",
+              cause,
+            }),
+        ),
+      );
+    }
+    const info = yield* fs.stat(directory).pipe(
+      Effect.mapError(
+        (cause) =>
+          new SaveDesignDocumentError({
+            message: "The design documents directory is unavailable.",
+            cause,
+          }),
+      ),
+    );
+    if (info.type !== "Directory") {
+      return yield* new SaveDesignDocumentError({
+        message: "The design documents path must be a directory.",
+      });
+    }
+
+    const dialog = yield* ElectronDialog.ElectronDialog;
+    return yield* saveNewMarkdown(directory, body, (options) =>
+      dialog.showSaveDialog(owner.value, options),
+    );
   }),
 });
 

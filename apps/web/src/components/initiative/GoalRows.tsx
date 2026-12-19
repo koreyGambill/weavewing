@@ -1,3 +1,4 @@
+import { GroupDocuments } from "./GroupDocuments";
 import { cn, randomUUID } from "../../lib/utils";
 import { ChevronDownIcon, CircleCheckIcon, ClockIcon, MoreHorizontalIcon } from "lucide-react";
 import * as Schema from "effect/Schema";
@@ -579,6 +580,7 @@ export function GoalRow({
         )}
       </div>
       <TrackerLinks links={goal.trackerLinks} />
+      <GroupDocuments environmentId={environmentId} group={goal} />
     </section>
   );
   const disclosure = (

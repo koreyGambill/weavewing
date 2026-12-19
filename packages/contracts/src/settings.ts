@@ -2021,6 +2021,7 @@ export const ServerSettings = Schema.Struct({
   ),
   scratchStartDirectory: TrimmedString.pipe(Schema.withDecodingDefault(Effect.succeed("~/code"))),
   addProjectBaseDirectory: TrimmedString.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
+  designDocumentsDirectory: TrimmedString.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
   /** Clones default to `<addProjectBaseDirectory>/<host>/<owner>/<repo>`, like ghq. */
   ghqCloneLayout: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   /** Summarize long messages from other threads and tasks into one line for their cards. */
@@ -2509,6 +2510,7 @@ export const ServerSettingsPatch = Schema.Struct({
   worktreeSubmodules: Schema.optionalKey(Schema.NullOr(WorktreeSubmodules)),
   scratchStartDirectory: Schema.optionalKey(TrimmedString),
   addProjectBaseDirectory: Schema.optionalKey(TrimmedString),
+  designDocumentsDirectory: Schema.optionalKey(TrimmedString),
   ghqCloneLayout: Schema.optionalKey(Schema.Boolean),
   incomingCardSummaries: Schema.optionalKey(Schema.Boolean),
   commentChecks: Schema.optionalKey(CommentChecksMode),

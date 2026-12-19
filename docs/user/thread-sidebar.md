@@ -352,6 +352,18 @@ Search also checks current goal notes, status reasons, ticket links, assigned
 session titles and current decisions. It skips withdrawn choices and earlier
 versions. Open the goal to inspect its history.
 
+To share a design with the agents working on it, open the initiative or expand
+a goal. Under **Documents**, choose **Add document** and enter the Markdown
+file's path relative to the project, such as `docs/design.md`. A new link
+starts as a reference. Choose **Manage → Pin full text** to give the document
+priority when context is restored. It still has to fit. Pausing the work
+suspends automatic loading through that link. Detaching it keeps the file.
+
+On a Mac running its own Weavewing server, **New design document** opens
+the Save dialog. Choose a new filename ending in `.md`. Set the starting folder
+in **Settings → Threads → Design documents**. Saving creates the file only.
+To attach it here, save it inside the project and link it separately.
+
 Expand a goal and choose **Goal history** to see who changed it and when.
 Open **Change details** to compare notes, assignments or ticket links. Choose
 a thread name to inspect the conversation beside your chat.

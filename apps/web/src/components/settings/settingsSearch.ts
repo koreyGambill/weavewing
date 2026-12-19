@@ -912,6 +912,14 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: ["base directory folder browser path home"],
   },
   {
+    id: "design-documents-folder",
+    title: "Design documents folder",
+    to: "/settings/threads",
+    scope: "environment-defaults",
+    searchTerms: ["new design document destination directory path"],
+    environmentOnly: true,
+  },
+  {
     id: "ghq-clone-layout",
     title: "Clone into host folders",
     to: "/settings/threads",
