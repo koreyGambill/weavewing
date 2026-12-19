@@ -111,7 +111,7 @@ function SourceList({ threadRef }: { threadRef: ScopedThreadRef }) {
                   {group.leadThread && scopedThreadKey(group.leadThread) === key
                     ? " · Lead thread"
                     : link
-                      ? ` · ${link.relation === "watches" ? "Watch added" : "Linked"} by ${link.addedBy.kind === "user" ? "a person" : "a thread"}`
+                      ? ` · ${link.relation === "watches" ? "Watch added" : "Linked"} by ${link.addedBy.kind === "user" ? "a person" : link.addedBy.kind === "thread" ? "a thread" : "the transfer"}`
                       : ""}
                 </p>
               </li>

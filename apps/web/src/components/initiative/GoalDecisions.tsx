@@ -91,8 +91,10 @@ export function GoalDecisionRecord({
           <dd className="inline">
             {record.recordedBy.kind === "user" ? (
               "A user"
-            ) : (
+            ) : record.recordedBy.kind === "thread" ? (
               <DecisionThread thread={record.recordedBy} threads={threads} />
+            ) : (
+              "Transferred record"
             )}
           </dd>
         </div>

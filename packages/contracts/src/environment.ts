@@ -268,9 +268,10 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   /** Receives a handed-off thread's branch, uncommitted edits and evidence folders. Older
       servers would drop the workspace, so a source carries one only when this is set. */
   threadHandoffWorkspace: Schema.optionalKey(Schema.Boolean),
+  /** Receives associated work and attachment metadata in the thread's handoff records. */
+  threadHandoffDocuments: Schema.optionalKey(Schema.Boolean),
   /** Drivers whose native session a handed-off workspace can carry here, so the next turn
       resumes it. A source sends a session only for a driver listed. */
-  threadHandoffDocuments: Schema.optionalKey(Schema.Boolean),
   threadHandoffNativeSessions: Schema.optionalKey(Schema.Array(ProviderDriverKind)),
   /** Sends an Xwing environment's repository work to a linked machine that pulls it. */
   xwingEnvironmentPull: Schema.optionalKey(Schema.Boolean),

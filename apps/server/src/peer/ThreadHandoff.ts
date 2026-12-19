@@ -2,6 +2,11 @@ import {
   CommandId,
   type EnvironmentId,
   EventId,
+  GroupId,
+  GroupMembershipId,
+  MAX_GROUP_DOCUMENT_LINKS,
+  type Group,
+  type GroupMembership,
   isProviderAvailable,
   OrchestratorMcpFailure,
   ProviderDriverKind,
@@ -77,7 +82,7 @@ import { readWorktreeProvider } from "../git/worktreeProvider.ts";
 import { ProjectToolkit } from "../mcp/toolkits/project/tools.ts";
 import { runtimeModeRank } from "../mcp/delegatedTaskModes.ts";
 import * as WorktreeMcpService from "../mcp/WorktreeMcpService.ts";
-import { readGroupProjection } from "../orchestration-v2/groups/GroupStore.ts";
+import { readGroupProjection, recordGroupChange } from "../orchestration-v2/groups/GroupStore.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import { importedMessageEvents } from "../orchestration-v2/importedHistory.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
@@ -588,10 +593,33 @@ const listedCapped = (paths: ReadonlyArray<string>) => {
     : `${shown.join(", ")} and ${total - shown.length} more`;
 };
 
+function missingDocumentsLine(records: ThreadHandoffRecordsReceipt | undefined) {
+  const missing = records?.documents?.filter(({ outcome }) => outcome === "missing") ?? [];
+  if (missing.length === 0) return null;
+  const labels = missing.slice(0, 5).map(({ metadata, linkId }) => {
+    const source = metadata?.source;
+    const label =
+      source?.kind === "project"
+        ? source.path
+        : source?.kind === "external-reference"
+          ? source.label
+          : source?.kind === "artifact"
+            ? source.id
+            : undefined;
+    return peerText(label ?? linkId);
+  });
+  const remaining = missing.length - labels.length;
+  return `Document links saved with this handoff still need their originals: ${labels.join(", ")}${remaining === 0 ? "" : ` and ${remaining} more`}.`;
+}
+
 /** One line naming the records a thread holds, or null when it holds none. */
 function recordsLine(records: ThreadHandoffRecordsReceipt | undefined) {
   if (records === undefined) return null;
   const parts = [
+    records.groups === undefined ? null : counted(records.groups, "goal or initiative"),
+    records.documents === undefined
+      ? null
+      : `${records.documents.filter(({ outcome }) => outcome === "installed").length} of ${records.documents.length} attached documents recovered`,
     records.questions === 0
       ? null
       : `${counted(records.questions, "question card")}${records.openQuestions === 0 ? "" : ` (${records.openQuestions} still open)`}`,
@@ -772,6 +800,7 @@ function workspaceNotice(input: {
       ? null
       : `- The ${driverLabel(input.nativeRestored)} session, which the next turn resumes.`,
   ].filter((line) => line !== null);
+  const missingDocuments = missingDocumentsLine(input.records);
   const lines = [
     carried.length === 0 ? null : `Carried from ${source}:\n${carried.join("\n")}`,
     receipt.worktreePath === null
@@ -780,6 +809,7 @@ function workspaceNotice(input: {
     receipt.renamedFrom === undefined
       ? null
       : `Branch '${peerText(receipt.renamedFrom)}' already exists here, so this work is on '${peerText(receipt.branch)}'.`,
+    missingDocuments,
     input.evidenceProblem,
     input.evidence === undefined || input.evidence.skipped.length === 0
       ? null
@@ -827,7 +857,8 @@ function workspaceNotice(input: {
       skippedFolderCount > 0 ||
       input.scratchProblem !== null ||
       skippedScratchCount > 0 ||
-      siblingFailures.length > 0
+      siblingFailures.length > 0 ||
+      missingDocuments !== null
         ? ("warning" as const)
         : ("info" as const),
   };
@@ -1001,10 +1032,58 @@ const make = Effect.gen(function* () {
     threadId: ThreadId,
   ) {
     const scope = { environmentId, threadId };
-    const projection = yield* readGroupProjection(sql, scope).pipe(Effect.mapError(unavailable));
+    const projection = yield* readGroupProjection(sql, scope, true).pipe(
+      Effect.mapError(unavailable),
+    );
     return persistedLinks(projection, scope).sort(
       (a, b) => a.groupId.localeCompare(b.groupId) || a.id.localeCompare(b.id),
     );
+  });
+
+  const sourceGroups = Effect.fn("ThreadHandoff.sourceGroups")(function* (
+    environmentId: EnvironmentId,
+    threadId: ThreadId,
+  ) {
+    const projection = yield* readGroupProjection(sql, { environmentId, threadId }, true).pipe(
+      Effect.mapError(unavailable),
+    );
+    const groups = new Map(projection.groups.map((group) => [group.id, group]));
+    const members = new Set(
+      projection.memberships
+        .filter(
+          (link) =>
+            link.thread.environmentId === environmentId &&
+            link.thread.threadId === threadId &&
+            link.relation !== "watches",
+        )
+        .map((link) => link.groupId),
+    );
+    const included = new Set<GroupId>();
+    for (const id of members) {
+      for (
+        let group = groups.get(id);
+        group && group.kind !== "group" && !included.has(group.id);
+        group = group.parentId === null ? undefined : groups.get(group.parentId)
+      ) {
+        included.add(group.id);
+      }
+    }
+    return [...included].sort().map((id) => {
+      const group = groups.get(id)!;
+      return {
+        id,
+        name: group.name,
+        parentId: group.parentId,
+        kind: group.kind,
+        notes: group.notes,
+        status: group.status,
+        member: members.has(id),
+        ...(group.statusReason !== undefined && { statusReason: group.statusReason }),
+        decisions: (group.decisions ?? []).map(
+          ({ recordedBy: _, source: _source, ...decision }) => decision,
+        ),
+      };
+    });
   });
 
   /** The messages' JSON and what names them, or a refusal past the caps for how they travel. */
@@ -1350,6 +1429,7 @@ const make = Effect.gen(function* () {
   const recordsJson = Effect.fn("ThreadHandoff.recordsJson")(function* (
     thread: OrchestrationV2AppThread,
     documentLinks?: Effect.Success<ReturnType<typeof sourceDocuments>>,
+    carryGroups = false,
   ) {
     const unreadable = (what: string) => () =>
       refused(`This thread's ${what} could not be read for the handoff. Try again.`);
@@ -1373,12 +1453,40 @@ const make = Effect.gen(function* () {
               id,
               revision,
               source,
+              choice,
+              userChoice,
+              userPinned,
             }) {
-              const key = { groupId, linkId: id, revision };
-              // Only a same-thread artifact already has authorized content in these records.
-              if (source.kind !== "artifact" || source.thread.threadId !== thread.id) return key;
               const here = yield* environment.getEnvironmentId;
-              if (source.thread.environmentId !== here) return key;
+              const sameThread =
+                source.kind === "artifact" &&
+                source.thread.environmentId === here &&
+                source.thread.threadId === thread.id;
+              const reference =
+                source.kind === "project"
+                  ? { kind: source.kind, path: source.path }
+                  : source.kind === "external-reference"
+                    ? {
+                        kind: source.kind,
+                        id: source.id,
+                        ...(source.label !== undefined && { label: source.label }),
+                      }
+                    : sameThread
+                      ? { kind: source.kind, id: source.id }
+                      : { kind: "unavailable" as const };
+              const key = {
+                groupId,
+                linkId: id,
+                revision,
+                metadata: {
+                  source: reference,
+                  choice,
+                  ...(userChoice !== undefined && { userChoice }),
+                  ...(userPinned !== undefined && { userPinned }),
+                },
+              };
+              // Only a same-thread artifact already has authorized content in these records.
+              if (!sameThread) return key;
               const artifact = workspace.artifacts.find((entry) => entry.id === source.id);
               const latest = artifact?.versions.at(-1);
               if (latest?.format !== "markdown") return key;
@@ -1389,7 +1497,16 @@ const make = Effect.gen(function* () {
               return { ...key, contentVersion: Hex.encode(hash) };
             }),
           );
+    const groups = carryGroups
+      ? yield* sourceGroups(yield* environment.getEnvironmentId, thread.id)
+      : [];
+    if (groups.length > THREAD_HANDOFF_DOCUMENTS_MAX) {
+      return yield* refused(
+        "This thread has too many associated goals and initiatives to transfer.",
+      );
+    }
     const records = withoutMessageRefs({
+      ...(groups.length > 0 && { groups }),
       ...(documents !== undefined && { documents }),
       questions: workspace.questions,
       checklist: {
@@ -1429,8 +1546,9 @@ const make = Effect.gen(function* () {
   const packRecords = Effect.fn("ThreadHandoff.packRecords")(function* (
     thread: OrchestrationV2AppThread,
     documentLinks?: Effect.Success<ReturnType<typeof sourceDocuments>>,
+    carryGroups = false,
   ) {
-    const { json, sha256, documents } = yield* recordsJson(thread, documentLinks);
+    const { json, sha256, documents } = yield* recordsJson(thread, documentLinks, carryGroups);
     const packed = yield* blobs.pack(Stream.succeed(json)).pipe(Effect.mapError(unavailable));
     return { packed, sha256, documents };
   });
@@ -1977,6 +2095,7 @@ const make = Effect.gen(function* () {
           const inline = resolved.capabilities.threadHandoffWorkspace !== true;
           let { snapshotSequence, projection } = yield* snapshotOf(input.threadId);
           const documentLinks = yield* sourceDocuments(here, input.threadId);
+          const carryGroups = !inline && resolved.capabilities.threadHandoffDocuments === true;
           const omitDocuments = input.workspace === "skip";
           const documentCount = documentLinks.length;
           const carriedDocumentLinks =
@@ -2001,7 +2120,18 @@ const make = Effect.gen(function* () {
             active &&
             !isChildThread(projection.thread) &&
             threadWorkInFlight(projection);
-          if (stoppable && !omitDocuments && documentCount > 0) {
+          if (
+            stoppable &&
+            !omitDocuments &&
+            documentCount > 0 &&
+            (carriedDocumentLinks === undefined ||
+              carriedDocumentLinks.some(
+                ({ source }) =>
+                  source.kind !== "artifact" ||
+                  source.thread.threadId !== input.threadId ||
+                  source.thread.environmentId !== here,
+              ))
+          ) {
             return yield* conversationOnly(
               "The attached documents cannot be verified on the destination. This thread is still running.",
             );
@@ -2136,7 +2266,7 @@ const make = Effect.gen(function* () {
           // The messages and records travel as blobs, so their size never rides in a tool call.
           const packedRecords = inline
             ? null
-            : yield* packRecords(thread, carriedDocumentLinks).pipe(
+            : yield* packRecords(thread, carriedDocumentLinks, carryGroups).pipe(
                 Effect.mapError((error) => (stopped ? afterStop(error) : error)),
               );
           const packedConversation =
@@ -2244,7 +2374,7 @@ const make = Effect.gen(function* () {
           const changedSince =
             packedRecords === null
               ? false
-              : yield* recordsJson(thread, carriedDocumentLinks).pipe(
+              : yield* recordsJson(thread, carriedDocumentLinks, carryGroups).pipe(
                   Effect.map(({ sha256 }) => sha256 !== packedRecords.sha256),
                   Effect.orElseSucceed(() => true),
                 );
@@ -2313,7 +2443,7 @@ const make = Effect.gen(function* () {
             skippedScratchNotice,
           ].filter((part) => part !== null);
           let receipt = landed.records;
-          if (receipt !== undefined && !documentsCovered) {
+          if (receipt !== undefined && receipt.sha256 !== packedRecords?.sha256) {
             const { documents: _unverifiedDocuments, ...ordinaryReceipt } = receipt;
             receipt = ordinaryReceipt;
           }
@@ -2439,6 +2569,27 @@ const make = Effect.gen(function* () {
         ),
       ),
     );
+    const groups = new Map(records.groups?.map((group) => [group.id, group]));
+    if (records.groups !== undefined && groups.size !== records.groups.length) {
+      return yield* refused("The transferred work contains duplicate goals or initiatives.");
+    }
+    const associated = new Set<GroupId>();
+    for (const group of groups.values()) {
+      if (!group.member) continue;
+      const seen = new Set<GroupId>();
+      for (let current: typeof group | undefined = group; current !== undefined;) {
+        if (seen.has(current.id))
+          return yield* refused("The transferred work has a circular parent link.");
+        if (current.kind === "group")
+          return yield* refused("The handoff can only carry goals and initiatives.");
+        seen.add(current.id);
+        associated.add(current.id);
+        current = current.parentId === null ? undefined : groups.get(current.parentId);
+      }
+    }
+    if (associated.size !== groups.size) {
+      return yield* refused("The handoff includes work unrelated to the transferred thread.");
+    }
     const problem = ThreadWorkspace.carriedRecordsProblem(carriedWorkspace(records));
     if (problem !== null) {
       return yield* refused(
@@ -2446,6 +2597,166 @@ const make = Effect.gen(function* () {
       );
     }
     return { records, sha256 } satisfies IncomingRecords;
+  });
+
+  const importGroupRecords = Effect.fn("ThreadHandoff.importGroupRecords")(function* (
+    threadId: ThreadId,
+    projectId: ProjectId,
+    incoming: IncomingRecords,
+  ) {
+    const carried = incoming.records;
+    const groups = carried.groups ?? [];
+    const thread = { environmentId: yield* environment.getEnvironmentId, threadId };
+    const homeProject = { environmentId: thread.environmentId, projectId };
+    const actor = { kind: "system" } as const;
+    const now = DateTime.formatIso(yield* DateTime.now);
+    const groupIds = new Map<GroupId, GroupId>();
+    for (const group of groups) groupIds.set(group.id, GroupId.make(yield* random.uuidV4()));
+    const fallback = GroupId.make(yield* random.uuidV4());
+    const importedDocuments = new Map<GroupId, NonNullable<Group["documentLinks"]>[number][]>();
+    const documents = yield* Effect.forEach(
+      carried.documents ?? [],
+      Effect.fn("ThreadHandoff.rebindDocument")(function* (entry) {
+        const metadata = entry.metadata;
+        if (metadata?.source.kind !== "artifact" || entry.contentVersion === undefined) {
+          return { ...entry, outcome: "missing" as const };
+        }
+        const artifactId = metadata.source.id;
+        const revision = carried.artifacts.find(({ id }) => id === artifactId)?.versions.at(-1);
+        if (revision?.format !== "markdown") return { ...entry, outcome: "missing" as const };
+        const bytes = new TextEncoder().encode(`${revision.version}:${revision.content}`);
+        const hash = yield* digest.digest(Digest.sha256, bytes);
+        if (Hex.encode(hash) !== entry.contentVersion) {
+          return { ...entry, outcome: "missing" as const };
+        }
+        const groupId = groupIds.get(entry.groupId) ?? fallback;
+        const links = importedDocuments.get(groupId) ?? [];
+        if (
+          links.length >= MAX_GROUP_DOCUMENT_LINKS ||
+          links.some(({ id }) => id === entry.linkId)
+        ) {
+          return { ...entry, outcome: "missing" as const };
+        }
+        links.push({
+          ...metadata,
+          id: entry.linkId,
+          revision: entry.revision,
+          source: { kind: "artifact", thread, id: artifactId },
+        });
+        importedDocuments.set(groupId, links);
+        return { ...entry, outcome: "installed" as const };
+      }),
+    );
+    const groupRecords: Group[] = [];
+    const memberships: GroupMembership[] = [];
+    const add = Effect.fn("ThreadHandoff.addImportedGroup")(function* (
+      group: Group,
+      member: boolean,
+    ) {
+      const links = importedDocuments.get(group.id);
+      groupRecords.push({
+        ...group,
+        ...(links !== undefined && {
+          documentLinks: links,
+          documentLinkRevision: Math.max(...links.map(({ revision }) => revision)),
+        }),
+      });
+      if (member)
+        memberships.push({
+          id: GroupMembershipId.make(yield* random.uuidV4()),
+          groupId: group.id,
+          thread,
+          relation: "member",
+          order: 0,
+          addedBy: actor,
+          createdAt: now,
+          updatedAt: now,
+        });
+    });
+    const common = {
+      homeProject,
+      leadThread: null,
+      briefRef: null,
+      trackerLinks: [],
+      createdAt: now,
+      updatedAt: now,
+    };
+    const needsFallback =
+      importedDocuments.has(fallback) ||
+      groups.some(
+        ({ kind, parentId }) => kind === "goal" && (parentId === null || !groupIds.has(parentId)),
+      );
+    if (needsFallback)
+      yield* add(
+        {
+          ...common,
+          id: fallback,
+          name: "Transferred thread",
+          parentId: null,
+          kind: "initiative",
+          order: 0,
+          notes: "",
+          notesEditedAt: null,
+          status: "active",
+          statusChangedAt: now,
+        },
+        importedDocuments.has(fallback),
+      );
+    for (const group of groups) {
+      const parent = group.parentId === null ? undefined : groupIds.get(group.parentId);
+      yield* add(
+        {
+          ...common,
+          id: groupIds.get(group.id)!,
+          name: group.name,
+          parentId: group.kind === "goal" ? (parent ?? fallback) : null,
+          kind: group.kind,
+          order: groupRecords.length,
+          notes: group.notes,
+          notesEditedAt: group.notes === "" ? null : now,
+          status: group.status,
+          statusChangedAt: group.status === null ? null : now,
+          ...(group.statusReason !== undefined && { statusReason: group.statusReason }),
+          ...(group.kind === "goal" &&
+            group.decisions.length > 0 && {
+              decisions: group.decisions.map((decision) => ({ ...decision, recordedBy: actor })),
+            }),
+        },
+        group.member,
+      );
+    }
+    if (groupRecords.length > 0) {
+      const commandId = CommandId.make(`thread-handoff:${threadId}:groups`);
+      yield* sink.commitGroupChange(
+        Effect.gen(function* () {
+          const [saved] = yield* sql<{ sequence: number; request_digest: string }>`
+            SELECT sequence, request_digest FROM orchestration_group_events
+            WHERE command_id = ${commandId}
+          `;
+          if (saved !== undefined) {
+            if (saved.request_digest !== incoming.sha256) return yield* unavailable();
+            return { sequence: saved.sequence, committed: false };
+          }
+          const before = yield* readGroupProjection(sql);
+          const sequence = yield* recordGroupChange(sql, {
+            type: "groups.imported",
+            command: { id: commandId, requestDigest: incoming.sha256 },
+            before,
+            after: {
+              groups: [...before.groups, ...groupRecords],
+              memberships: [...before.memberships, ...memberships],
+            },
+            now,
+            actor,
+          });
+          return { sequence, committed: true };
+        }),
+      );
+    }
+    return {
+      ...(carried.groups !== undefined && { groups: groups.length }),
+      ...(carried.documents !== undefined && { documents }),
+    };
   });
 
   /**
@@ -2456,6 +2767,7 @@ const make = Effect.gen(function* () {
    */
   const importRecords = Effect.fn("ThreadHandoff.importRecords")(function* (
     threadId: ThreadId,
+    projectId: ProjectId,
     incoming: IncomingRecords,
   ) {
     const failed = () =>
@@ -2515,6 +2827,7 @@ const make = Effect.gen(function* () {
     }
     const receipt: ThreadHandoffRecordsReceipt = {
       ...recordsReceiptOf(carried, incoming.sha256),
+      ...(yield* importGroupRecords(threadId, projectId, incoming).pipe(Effect.mapError(failed))),
       pullRequests: carried.pullRequests.length - dropped,
       ...(dropped > 0 && { droppedPullRequests: dropped }),
     };
@@ -3420,7 +3733,8 @@ const make = Effect.gen(function* () {
     let recordsReceipt: ThreadHandoffRecordsReceipt | null = null;
     /** Imports the carried records once the thread exists; their own record makes it once. */
     const withRecords = Effect.fn("ThreadHandoff.withRecords")(function* () {
-      if (input.records !== null) recordsReceipt = yield* importRecords(threadId, input.records);
+      if (input.records !== null)
+        recordsReceipt = yield* importRecords(threadId, conversation.projectId, input.records);
     });
     const receiptOf = (next: HandoffImportRecords.HandoffImportRecord) => ({
       ...(next.receipt !== undefined && { workspace: next.receipt }),
@@ -3836,9 +4150,19 @@ const make = Effect.gen(function* () {
           const common = { conversation, threadId, source, origin, interactionMode };
           if (workspace === undefined || target === null) {
             if (created !== null) yield* createThread({ ...common, ...created, branch: null });
-            const imported = carried === null ? null : yield* importRecords(threadId, carried);
+            const imported =
+              carried === null
+                ? null
+                : yield* importRecords(threadId, conversation.projectId, carried);
             if (carried !== null && imported === null) {
               yield* Effect.logWarning("thread-handoff.records-not-acknowledged", { threadId });
+            }
+            const missingDocuments = missingDocumentsLine(imported ?? undefined);
+            if (missingDocuments !== null) {
+              yield* writeNotice(threadId, conversation.history.messageCount + 1, {
+                message: missingDocuments,
+                level: "warning",
+              });
             }
             return {
               targetThreadId: threadId,

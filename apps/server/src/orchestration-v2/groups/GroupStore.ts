@@ -76,6 +76,7 @@ const encodeMembership = Schema.encodeEffect(Schema.fromJsonString(GroupMembersh
 export const readGroupProjection = Effect.fn("GroupStore.readProjection")(function* (
   sql: SqlClient.SqlClient,
   thread?: ScopedThreadRef,
+  includeAncestors = false,
 ) {
   const memberFilter =
     thread === undefined
@@ -84,9 +85,20 @@ export const readGroupProjection = Effect.fn("GroupStore.readProjection")(functi
   const groupFilter =
     thread === undefined
       ? sql`1`
-      : sql`group_id IN (
-        SELECT group_id FROM orchestration_group_membership_projection WHERE ${memberFilter}
-      )`;
+      : includeAncestors
+        ? sql`group_id IN (
+          WITH RECURSIVE ancestors(group_id) AS (
+            SELECT group_id FROM orchestration_group_membership_projection WHERE ${memberFilter}
+            UNION
+            SELECT json_extract(groups.payload_json, '$.parentId')
+            FROM ancestors JOIN orchestration_group_projection AS groups USING (group_id)
+            WHERE json_extract(groups.payload_json, '$.parentId') IS NOT NULL
+          )
+          SELECT group_id FROM ancestors
+        )`
+        : sql`group_id IN (
+          SELECT group_id FROM orchestration_group_membership_projection WHERE ${memberFilter}
+        )`;
   const [snapshot] = yield* sql`
     SELECT
       COALESCE((SELECT MAX(sequence) FROM orchestration_group_events), 0) AS sequence,

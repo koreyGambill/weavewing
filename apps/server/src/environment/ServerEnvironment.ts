@@ -334,6 +334,7 @@ export const make = Effect.gen(function* () {
       peerLinks: true,
       threadHandoff: true,
       threadHandoffWorkspace: true,
+      threadHandoffDocuments: true,
       threadHandoffNativeSessions: NATIVE_SESSION_DRIVERS.map((driver) =>
         ProviderDriverKind.make(driver),
       ),

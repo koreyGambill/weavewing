@@ -591,7 +591,9 @@ function LeadNote(props: { readonly goal: Group }) {
                 {decision.decidedBy === "user" ? "User choice" : "Agent choice"} ·{" "}
                 {decision.recordedBy.kind === "user"
                   ? "Recorded by a user"
-                  : "Recorded by an agent"}
+                  : decision.recordedBy.kind === "thread"
+                    ? "Recorded by an agent"
+                    : "Transferred record"}
                 {decision.source?.questionRef && ` · ${decision.source.questionRef}`}
               </Text>
             </View>

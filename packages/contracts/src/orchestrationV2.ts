@@ -60,7 +60,16 @@ import {
   TrimmedNonEmptyString,
   TurnItemId,
 } from "./baseSchemas.ts";
-import { GroupDocumentLinkId, GroupId, GroupThreadSource } from "./groups.ts";
+import {
+  GoalDecision,
+  Group,
+  GroupDocumentLink,
+  GroupDocumentLinkId,
+  GroupDocumentSource,
+  GroupId,
+  GroupThreadSource,
+  MAX_GOAL_DECISIONS,
+} from "./groups.ts";
 import { AuthMcpClientAccess } from "./auth.ts";
 import { ChatAttachment } from "./chatAttachment.ts";
 import { StoredThreadTags, ThreadTag } from "./threadTags.ts";
@@ -5115,6 +5124,33 @@ const handoffDocumentKey = {
 };
 const handoffDocumentVersion = Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/));
 
+const handoffDocumentMetadata = Schema.Struct({
+  choice: GroupDocumentLink.fields.choice,
+  userChoice: GroupDocumentLink.fields.userChoice,
+  userPinned: GroupDocumentLink.fields.userPinned,
+  source: Schema.Union([
+    GroupDocumentSource.members[0].members[0].mapFields(({ kind, path }) => ({ kind, path })),
+    GroupDocumentSource.members[1].mapFields(({ kind, id, label }) => ({ kind, id, label })),
+    GroupDocumentSource.members[0].members[1].mapFields(({ kind, id }) => ({ kind, id })),
+    Schema.Struct({ kind: Schema.Literal("unavailable") }),
+  ]),
+});
+const handoffGroup = Group.mapFields(
+  ({ id, name, parentId, kind, notes, status, statusReason }) => ({
+    id,
+    name,
+    parentId,
+    kind,
+    notes,
+    status,
+    statusReason,
+    member: Schema.Boolean,
+    decisions: Schema.Array(
+      GoalDecision.mapFields(({ recordedBy: _, source: _source, ...fields }) => fields),
+    ).check(Schema.isMaxLength(MAX_GOAL_DECISIONS)),
+  }),
+);
+
 /**
  * A thread's own records, which travel as a handoff blob holding this JSON: its question cards,
  * open and answered, with their Q-numbers; its checklist; every version of its artifacts; its
@@ -5122,10 +5158,12 @@ const handoffDocumentVersion = Schema.String.check(Schema.isPattern(/^[a-f0-9]{6
  * since the destination's messages have other ids.
  */
 export const ThreadHandoffRecords = Schema.Struct({
+  groups: Schema.optionalKey(Schema.Array(handoffGroup).check(Schema.isMaxLength(64))),
   documents: Schema.optionalKey(
     Schema.Array(
       Schema.Struct({
         ...handoffDocumentKey,
+        metadata: Schema.optionalKey(handoffDocumentMetadata),
         contentVersion: Schema.optionalKey(handoffDocumentVersion),
       }),
     ).check(Schema.isMaxLength(THREAD_HANDOFF_DOCUMENTS_MAX)),
@@ -5159,10 +5197,12 @@ export type ThreadHandoffRecords = typeof ThreadHandoffRecords.Type;
  * link and content version.
  */
 export const ThreadHandoffRecordsReceipt = Schema.Struct({
+  groups: Schema.optionalKey(NonNegativeInt),
   documents: Schema.optionalKey(
     Schema.Array(
       Schema.Struct({
         ...handoffDocumentKey,
+        metadata: Schema.optionalKey(handoffDocumentMetadata),
         contentVersion: Schema.optionalKey(handoffDocumentVersion),
         outcome: Schema.Literals(["installed", "omitted", "missing"]),
       }),

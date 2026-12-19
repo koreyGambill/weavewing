@@ -93,6 +93,13 @@ export const GroupMembershipActor = Schema.Union([
 ]);
 export type GroupMembershipActor = typeof GroupMembershipActor.Type;
 
+/** A group history event records the initiating user or agent, including automatic thread changes. */
+export const GroupHistoryActor = Schema.Union([
+  ...GroupMembershipActor.members,
+  Schema.Struct({ kind: Schema.Literal("system") }),
+]);
+export type GroupHistoryActor = typeof GroupHistoryActor.Type;
+
 export const GoalDecisionId = Schema.String.check(Schema.isUUID()).pipe(
   Schema.brand("GoalDecisionId"),
 );
@@ -121,7 +128,7 @@ export const GoalDecision = Schema.Struct({
   ...GoalDecisionInput.fields,
   id: GoalDecisionId,
   version: PositiveInt,
-  recordedBy: GroupMembershipActor,
+  recordedBy: GroupHistoryActor,
   recordedAt: IsoDateTime,
   withdrawn: Schema.Boolean,
 });
@@ -225,7 +232,7 @@ export const GroupMembership = Schema.Struct({
   thread: ScopedThreadRef,
   relation: GroupMembershipRelation,
   order: NonNegativeInt,
-  addedBy: GroupMembershipActor,
+  addedBy: GroupHistoryActor,
   createdAt: IsoDateTime,
   updatedAt: IsoDateTime,
 });
@@ -449,13 +456,6 @@ export const GroupCommandResult = Schema.Struct({
   restoredQuestions: Schema.optionalKey(Schema.String),
 });
 export type GroupCommandResult = typeof GroupCommandResult.Type;
-
-/** A group history event records the initiating user or agent, including automatic thread changes. */
-export const GroupHistoryActor = Schema.Union([
-  ...GroupMembershipActor.members,
-  Schema.Struct({ kind: Schema.Literal("system") }),
-]);
-export type GroupHistoryActor = typeof GroupHistoryActor.Type;
 
 export const GroupHistoryChange = Schema.Union([
   Schema.Struct({

@@ -76,6 +76,7 @@ import {
 import { importedProviderThread } from "../project/AgentSessionImporter.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ExternalRegistry from "../threadWorkspace/externalDocumentRegistry.ts";
+import { readGroupProjection } from "../orchestration-v2/groups/GroupStore.ts";
 import * as QuestionTargets from "../orchestration-v2/groups/QuestionTargets.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProviderSessionManager from "../orchestration-v2/ProviderSessionManager.ts";
@@ -3889,194 +3890,273 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
         assert.include(notice, "972");
       }).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest)),
   );
-  it.effect.each(["workspace", "conversation", "running", "changed", "negotiated"] as const)(
-    "protects attached documents during %s handoff",
-    (mode) =>
-      Effect.gen(function* () {
-        const machines = yield* makeMachines;
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const received: Uint8Array[][] = [];
-        const destination =
-          mode === "negotiated"
-            ? descriptorOf("box", "Box", {
-                threadHandoffWorkspace: true,
-                threadHandoffDocuments: true,
-              })
-            : workspaceCapable;
-        const { peer, box } = yield* serveBox(machines, destination, [], { received });
-        const dispatched: Array<OrchestrationV2ServerCommand> = [];
-        const source = yield* laptopHandoff(machines, peer, "full-access", dispatched, {
-          running: mode === "running",
-        });
-        yield* seedRecords(source);
-        const projectPath = "attached-project.md";
-        const externalPath = path.join(machines.laptopHome, "private-original.md");
-        yield* write(path.join(machines.laptopRepo, projectPath), "# Project revision\n");
-        yield* write(externalPath, "# External revision\n");
-        const thread = { environmentId: laptop.environmentId, threadId: sourceThreadId };
-        const project = { environmentId: laptop.environmentId, projectId };
-        const id = (n: number) => "00000000-0000-4000-8000-" + String(n).padStart(12, "0");
-        const external = {
-          kind: "external-reference",
-          ...project,
-          id: id(9),
-          label: "Original.md",
-        } as const;
-        const links = [
-          {
-            id: id(1),
-            source: { kind: "project", ...project, path: projectPath },
-            revision: 2,
-            choice: "reference",
-          },
-          {
-            id: id(2),
-            source: { kind: "artifact", thread, id: "plan" },
-            revision: 3,
-            choice: "full",
-            userPinned: true,
-          },
-          { id: id(3), source: external, revision: 4, choice: "summary", userChoice: "summary" },
-        ];
-        const sql = source.sql;
-        for (const [i, status] of [null, "paused", null].entries()) {
-          const groupId = id(20 + i);
-          const group = {
-            id: groupId,
-            name: ["Active", "Paused", "Unrelated"][i],
-            kind: "goal",
-            parentId: null,
-            homeProject: project,
-            order: i,
-            notes: "",
-            notesEditedAt: null,
-            status,
-            statusChangedAt: status === null ? null : now,
-            leadThread: null,
-            briefRef: null,
-            trackerLinks: [],
-            createdAt: now,
-            updatedAt: now,
-            documentLinks:
-              i === 0
-                ? links
+  it.effect.each([
+    "workspace",
+    "conversation",
+    "running",
+    "changed",
+    "negotiated",
+    "artifact-only",
+  ] as const)("protects attached documents during %s handoff", (mode) =>
+    Effect.gen(function* () {
+      const machines = yield* makeMachines;
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const received: Uint8Array[][] = [];
+      const destination =
+        mode === "negotiated" || mode === "artifact-only"
+          ? descriptorOf("box", "Box", {
+              threadHandoffWorkspace: true,
+              threadHandoffDocuments: true,
+            })
+          : workspaceCapable;
+      const { peer, box } = yield* serveBox(machines, destination, [], { received });
+      const dispatched: Array<OrchestrationV2ServerCommand> = [];
+      const source = yield* laptopHandoff(machines, peer, "full-access", dispatched, {
+        running: mode === "running",
+        ...(mode === "negotiated" && { loseReceipts: 1 }),
+      });
+      yield* seedRecords(source);
+      const projectPath = "attached-project.md";
+      const externalPath = path.join(machines.laptopHome, "private-original.md");
+      yield* write(path.join(machines.laptopRepo, projectPath), "# Project revision\n");
+      yield* write(externalPath, "# External revision\n");
+      const thread = { environmentId: laptop.environmentId, threadId: sourceThreadId };
+      const project = { environmentId: laptop.environmentId, projectId };
+      const id = (n: number) => "00000000-0000-4000-8000-" + String(n).padStart(12, "0");
+      const external = {
+        kind: "external-reference",
+        ...project,
+        id: id(9),
+        label: "Original.md",
+      } as const;
+      const links = [
+        {
+          id: id(1),
+          source: { kind: "project", ...project, path: projectPath },
+          revision: 2,
+          choice: "reference",
+        },
+        {
+          id: id(2),
+          source: { kind: "artifact", thread, id: "plan" },
+          revision: 3,
+          choice: "full",
+          userPinned: true,
+        },
+        { id: id(3), source: external, revision: 4, choice: "summary", userChoice: "summary" },
+      ];
+      const sql = source.sql;
+      for (const [i, status] of [null, "paused", null, "active"].entries()) {
+        const groupId = id(20 + i);
+        const group = {
+          id: groupId,
+          name: ["Active", "Paused", "Unrelated", "Parent initiative"][i],
+          kind: i === 3 ? "initiative" : "goal",
+          parentId: i < 2 ? id(23) : null,
+          homeProject: project,
+          order: i,
+          notes: "",
+          notesEditedAt: null,
+          status,
+          statusChangedAt: status === null ? null : now,
+          leadThread: null,
+          briefRef: null,
+          trackerLinks: [],
+          createdAt: now,
+          updatedAt: now,
+          ...(i === 0 && {
+            decisions: [
+              {
+                id: id(50),
+                version: 1,
+                kind: "design",
+                choice: "Keep the plan",
+                rationale: "Preserve context.",
+                decidedBy: "user",
+                recordedBy: { kind: "user" },
+                recordedAt: now,
+                withdrawn: false,
+              },
+            ],
+          }),
+          documentLinks:
+            i === 3
+              ? []
+              : i === 0
+                ? mode === "artifact-only"
+                  ? [links[1]]
+                  : links
                 : [
                     {
                       ...links[0],
                       id: id(30 + i),
-                      source: { ...links[0]!.source, path: i === 1 ? "paused.md" : "unrelated.md" },
+                      source: {
+                        ...links[0]!.source,
+                        path: i === 1 ? "paused.md" : "unrelated.md",
+                      },
                     },
                   ],
-          };
-          const memberThread = i === 2 ? { ...thread, threadId: "unrelated" } : thread;
-          const member = {
-            id: id(40 + i),
-            groupId,
-            thread: memberThread,
-            relation: "member",
-            order: 0,
-            addedBy: { kind: "user" },
-            createdAt: now,
-            updatedAt: now,
-          };
-          yield* sql`INSERT INTO orchestration_group_projection (group_id,payload_json)
+        };
+        const memberThread = i === 2 ? { ...thread, threadId: "unrelated" } : thread;
+        const member = {
+          id: id(40 + i),
+          groupId,
+          thread: memberThread,
+          relation: "member",
+          order: 0,
+          addedBy: { kind: "user" },
+          createdAt: now,
+          updatedAt: now,
+        };
+        yield* sql`INSERT INTO orchestration_group_projection (group_id,payload_json)
         VALUES (${groupId},${JSON.stringify(group)})`;
-          yield* sql`INSERT INTO orchestration_group_membership_projection
+        if (i === 3) continue;
+        yield* sql`INSERT INTO orchestration_group_membership_projection
         (membership_id,group_id,thread_id,thread_environment_id,payload_json)
         VALUES (${member.id},${groupId},${memberThread.threadId},${memberThread.environmentId},${JSON.stringify(member)})`;
-        }
-        const registry = yield* Layer.build(
-          ExternalRegistry.layer.pipe(
-            Layer.provide(Layer.succeed(ServerConfig.ServerConfig, source.config)),
-          ),
+      }
+      const registry = yield* Layer.build(
+        ExternalRegistry.layer.pipe(
+          Layer.provide(Layer.succeed(ServerConfig.ServerConfig, source.config)),
+        ),
+      );
+      const sourceRegistry = Context.get(registry, ExternalRegistry.ExternalDocumentRegistry);
+      const externalArgs = [
+        external,
+        GroupId.make(id(20)),
+        GroupDocumentLinkId.make(id(3)),
+      ] as const;
+      const stat = NodeFS.statSync(machines.laptopHome, { bigint: true });
+      yield* sourceRegistry.save({
+        source: external,
+        groupId: externalArgs[1],
+        linkId: externalArgs[2],
+        locator: {
+          path: externalPath,
+          directoryDevice: String(stat.dev),
+          directoryInode: String(stat.ino),
+        },
+      });
+      assert.strictEqual(
+        (yield* sourceRegistry.resolve(...externalArgs))?.locator.path,
+        externalPath,
+      );
+      if (mode === "running") {
+        const result = yield* source.move({ stopFirst: true }).pipe(Effect.result);
+        assert.strictEqual(result._tag, "Failure");
+        assert.isEmpty(dispatched);
+        return;
+      }
+      if (mode === "changed") {
+        source.whileReceiving.effect =
+          sql`DELETE FROM orchestration_group_membership_projection`.pipe(
+            Effect.asVoid,
+            Effect.orDie,
+          );
+      }
+      if (mode === "negotiated") {
+        const lost = yield* source.move().pipe(Effect.flip);
+        assert.include(lost.message, "stopped answering");
+      }
+      const moved = yield* source.move(mode === "conversation" ? { workspace: "skip" } : {});
+      const continuation = moved.continuation!;
+      assert.strictEqual(continuation.records?.artifacts, 1);
+      if (mode === "negotiated") {
+        assert.deepEqual(
+          continuation.records?.documents?.map(({ outcome }) => outcome),
+          ["missing", "installed", "missing"],
         );
-        const sourceRegistry = Context.get(registry, ExternalRegistry.ExternalDocumentRegistry);
-        const externalArgs = [
-          external,
-          GroupId.make(id(20)),
-          GroupDocumentLinkId.make(id(3)),
-        ] as const;
-        const stat = NodeFS.statSync(machines.laptopHome, { bigint: true });
-        yield* sourceRegistry.save({
-          source: external,
-          groupId: externalArgs[1],
-          linkId: externalArgs[2],
-          locator: {
-            path: externalPath,
-            directoryDevice: String(stat.dev),
-            directoryInode: String(stat.ino),
-          },
-        });
-        assert.strictEqual(
-          (yield* sourceRegistry.resolve(...externalArgs))?.locator.path,
-          externalPath,
+      } else if (mode === "artifact-only") {
+        assert.deepEqual(
+          continuation.records?.documents?.map(({ outcome }) => outcome),
+          ["installed"],
         );
-        if (mode === "running") {
-          const result = yield* source.move({ stopFirst: true }).pipe(Effect.result);
-          assert.strictEqual(result._tag, "Failure");
-          assert.isEmpty(dispatched);
-          return;
-        }
-        if (mode === "changed") {
-          source.whileReceiving.effect =
-            sql`DELETE FROM orchestration_group_membership_projection`.pipe(
-              Effect.asVoid,
-              Effect.orDie,
-            );
-        }
-        const moved = yield* source.move(mode === "conversation" ? { workspace: "skip" } : {});
-        const continuation = moved.continuation!;
-        assert.strictEqual(continuation.records?.artifacts, 1);
+      } else {
         assert.isUndefined(continuation.records?.documents);
-        assert.strictEqual(continuation.sourceArchived, mode === "conversation");
-        assert.deepStrictEqual(
-          dispatched.map(({ type }) => type),
-          mode === "conversation" ? ["thread.archive"] : [],
-        );
+      }
+      const archived = mode === "conversation" || mode === "artifact-only";
+      assert.strictEqual(continuation.sourceArchived, archived);
+      assert.deepStrictEqual(
+        dispatched.map(({ type }) => type),
+        archived ? ["thread.archive"] : [],
+      );
+      if (mode !== "artifact-only") {
         assert.include(
           continuation.notice,
           mode === "changed" ? "attachments changed" : "3 attached documents",
         );
-        assert.notInclude(continuation.notice, externalPath);
-        assert.notInclude(continuation.notice, external.label);
-        assert.notInclude(continuation.notice, projectPath);
-        assert.isFalse(yield* fs.exists(path.join(machines.boxHome, "private-original.md")));
-        const targetRegistry = yield* Layer.build(
-          ExternalRegistry.layer.pipe(
-            Layer.provide(
-              Layer.succeed(ServerConfig.ServerConfig, Context.get(box, ServerConfig.ServerConfig)),
-            ),
+      }
+      assert.notInclude(continuation.notice ?? "", externalPath);
+      assert.notInclude(continuation.notice ?? "", external.label);
+      assert.notInclude(continuation.notice ?? "", projectPath);
+      assert.isFalse(yield* fs.exists(path.join(machines.boxHome, "private-original.md")));
+      const targetRegistry = yield* Layer.build(
+        ExternalRegistry.layer.pipe(
+          Layer.provide(
+            Layer.succeed(ServerConfig.ServerConfig, Context.get(box, ServerConfig.ServerConfig)),
           ),
-        );
-        assert.isUndefined(
-          yield* Context.get(targetRegistry, ExternalRegistry.ExternalDocumentRegistry).resolve(
-            ...externalArgs,
-          ),
-        );
-        if (mode === "negotiated") {
-          const records = received
-            .map((chunks) => NodeZlib.zstdDecompressSync(Buffer.concat(chunks)).toString())
-            .find(
-              (json) =>
-                json.startsWith("{") &&
-                json.includes('"documents"') &&
-                json.includes('"artifacts"'),
-            );
-          assert.isDefined(records);
-          for (const value of [
-            externalPath,
-            external.label,
-            projectPath,
-            "# External revision",
-            id(31),
-            id(32),
-          ]) {
-            assert.notInclude(records!, value);
-          }
-          assert.include(records!, '"contentVersion"');
+        ),
+      );
+      assert.isUndefined(
+        yield* Context.get(targetRegistry, ExternalRegistry.ExternalDocumentRegistry).resolve(
+          ...externalArgs,
+        ),
+      );
+      if (mode === "negotiated") {
+        const records = received
+          .map((chunks) => NodeZlib.zstdDecompressSync(Buffer.concat(chunks)).toString())
+          .find(
+            (json) =>
+              json.startsWith("{") && json.includes('"documents"') && json.includes('"artifacts"'),
+          );
+        assert.isDefined(records);
+        for (const value of [externalPath, "# External revision", id(31), id(32)]) {
+          assert.notInclude(records!, value);
         }
-      }).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest)),
+        assert.include(records!, '"contentVersion"');
+        assert.include(records!, external.label);
+        assert.include(records!, projectPath);
+        assert.strictEqual(continuation.records?.groups, 3);
+        const targetSql = Context.get(box, SqlClient.SqlClient);
+        const { groups } = yield* readGroupProjection(targetSql);
+        const active = groups.find(({ name }) => name === "Active");
+        assert.isDefined(active);
+        assert.lengthOf(groups, 3);
+        const parent = groups.find(({ name }) => name === "Parent initiative");
+        assert.isDefined(parent);
+        assert.strictEqual(active?.parentId, parent?.id);
+        assert.deepInclude(active?.decisions?.[0], {
+          choice: "Keep the plan",
+          recordedBy: { kind: "system" },
+        });
+        assert.include(
+          yield* noticeOn(box, moved.targetThreadId),
+          "1 of 3 attached documents recovered",
+        );
+        assert.notStrictEqual(active?.id, id(20));
+        assert.deepEqual(active?.documentLinks, [
+          {
+            id: GroupDocumentLinkId.make(id(2)),
+            revision: 3,
+            choice: "full",
+            userPinned: true,
+            source: {
+              kind: "artifact",
+              id: "plan",
+              thread: {
+                environmentId: destination.environmentId,
+                threadId: moved.targetThreadId,
+              },
+            },
+          },
+        ]);
+        assert.notInclude(
+          groups.map(({ name }) => name),
+          "Unrelated",
+        );
+      }
+    }).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest)),
   );
   it("requires a matching installed receipt for every scoped document version", () => {
     const groupId = GroupId.make("00000000-0000-4000-8000-000000000101");
