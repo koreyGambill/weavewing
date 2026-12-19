@@ -190,6 +190,8 @@ export const GroupDocumentLink = Schema.Struct({
   userChoice: Schema.optionalKey(GroupDocumentChoice),
 });
 
+export type GroupDocumentLink = typeof GroupDocumentLink.Type;
+
 export const GroupConfirmation = Schema.Struct({ at: IsoDateTime, by: GroupMembershipActor });
 export type GroupConfirmation = typeof GroupConfirmation.Type;
 

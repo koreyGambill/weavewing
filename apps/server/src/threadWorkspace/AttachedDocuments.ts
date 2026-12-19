@@ -121,7 +121,7 @@ const make = Effect.gen(function* () {
     fs.readFileString(summaryPath(key)).pipe(
       Effect.catchIf(
         (error) => error.reason._tag === "NotFound",
-        () => Effect.succeed(undefined),
+        () => Effect.undefined,
       ),
       Effect.flatMap((contents) =>
         contents === undefined ? Effect.undefined : decodeSummary(contents),
@@ -318,7 +318,6 @@ const make = Effect.gen(function* () {
       return [];
     return yield* Effect.forEach(group.documentLinks ?? [], (link) =>
       Effect.gen(function* () {
-        if ((link.userChoice ?? link.choice) === "detach") return link;
         const document = yield* resolve(link.source, input, "summary", false);
         if (document === undefined || document === "oversized") return link;
         const key = summaryKey(
@@ -372,8 +371,7 @@ const make = Effect.gen(function* () {
             thread.environmentId === input.thread.environmentId &&
             thread.threadId === input.thread.threadId,
         ) ||
-        link?.revision !== input.expectedRevision ||
-        (link.userChoice ?? link.choice) === "detach"
+        link?.revision !== input.expectedRevision
       )
         return undefined;
       return link;
