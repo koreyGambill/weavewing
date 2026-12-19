@@ -48,7 +48,7 @@ export interface WaitingStripSummary {
 export type LocalControlKind = "questions" | "answers" | "tasks" | "marks";
 
 /** What the area above the composer can show: a button's kind, or Goals from the row below. */
-export type LocalAreaKind = LocalControlKind | "goals";
+export type LocalAreaKind = LocalControlKind | "goals" | "scheduled";
 
 export interface LocalControlTab {
   readonly kind: LocalControlKind;

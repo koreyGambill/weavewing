@@ -22,6 +22,7 @@ import * as WorkspaceEntries from "../workspace/WorkspaceEntries.ts";
 import * as WorkspaceFiles from "../workspace/WorkspaceFileSystem.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import * as Documents from "./AttachedDocuments.ts";
+import * as ExternalRegistry from "./externalDocumentRegistry.ts";
 import * as Workspaces from "./ThreadWorkspace.ts";
 
 const timestamp = "2026-12-18T00:00:00.000Z";
@@ -72,7 +73,7 @@ const files = WorkspaceFiles.layer.pipe(
   ),
 );
 const layer = Documents.layer.pipe(
-  Layer.provideMerge(Layer.mergeAll(files, Workspaces.layerTest)),
+  Layer.provideMerge(Layer.mergeAll(files, Workspaces.layerTest, ExternalRegistry.layer)),
   Layer.provideMerge(
     Config.ServerConfig.layerTest("/project", { prefix: "attached-documents-state-" }),
   ),
@@ -521,4 +522,132 @@ it.effect("keeps current summary receipts scoped to the supplying goal link", ()
     expect(stale.content).toContain("missing summary");
     expect(stale.content).not.toContain(replacement);
   }).pipe(Effect.scoped, Effect.provide(layer)),
+);
+
+it.effect("recovers a private external move snapshot only for its imported thread and link", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const registry = yield* ExternalRegistry.ExternalDocumentRegistry;
+    const documents = yield* Documents.AttachedDocuments;
+    const directory = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
+    const target = path.join(directory, "original.md");
+    const stat = yield* fs.stat(directory);
+    const member = projection.memberships[0]!;
+    const projectId = ProjectId.make("work");
+    const linkId = GroupDocumentLinkId.make("00000000-0000-4000-8000-000000000010");
+    const original = {
+      kind: "external-reference" as const,
+      environmentId: member.thread.environmentId,
+      projectId,
+      id: "00000000-0000-4000-8000-000000000011",
+    };
+    yield* fs.writeFileString(target, "# Original revision");
+    yield* registry.save({
+      source: original,
+      groupId,
+      linkId,
+      locator: {
+        path: target,
+        directoryDevice: String(stat.dev),
+        directoryInode: String(Option.getOrThrow(stat.ino)),
+      },
+    });
+    const access = "authorized-workspace" as const;
+    const request = { access, source: original, groupId, linkId };
+    expect(
+      yield* registry.exportSnapshot({ ...request, access: "conversation-only" }),
+    ).toBeUndefined();
+    expect(yield* registry.exportSnapshot({ ...request, access: "denied" })).toBeUndefined();
+    const snapshot = yield* registry.exportSnapshot(request);
+    expect(snapshot).toBeDefined();
+    if (snapshot === undefined) return;
+    expect(JSON.stringify(snapshot)).not.toContain(target);
+
+    const originalScope = {
+      thread: member.thread,
+      source: original,
+      groupId,
+      linkId,
+      attachmentRevision: 1,
+    };
+    expect(yield* registry.importSnapshot({ access, scope: originalScope, snapshot })).toBe(
+      "original",
+    );
+    yield* fs.writeFileString(target, "# New revision");
+    expect(
+      yield* registry.exportSnapshot({ ...request, expectedRevision: snapshot.revision }),
+    ).toBeUndefined();
+    expect(yield* registry.importSnapshot({ access, scope: originalScope, snapshot })).toBe(
+      "conflict",
+    );
+    const newSnapshot = yield* registry.exportSnapshot(request);
+    yield* fs.writeFileString(target, "x".repeat(32 * 1024 + 1));
+    expect(yield* registry.exportSnapshot(request)).toBeUndefined();
+    yield* fs.remove(target);
+    expect(yield* registry.exportSnapshot(request)).toBeUndefined();
+
+    const source = { ...original, id: "00000000-0000-4000-8000-000000000012" };
+    const scope = { ...originalScope, source };
+    expect(yield* registry.importSnapshot({ access: "denied", scope, snapshot })).toBe(
+      "unavailable",
+    );
+    expect(
+      yield* registry.importSnapshot({
+        access,
+        scope,
+        snapshot: { ...snapshot, text: "tampered" },
+      }),
+    ).toBe("unavailable");
+    expect(yield* registry.importSnapshot({ access, scope, snapshot })).toBe("copy");
+    expect(yield* registry.importSnapshot({ access, scope, snapshot })).toBe("copy");
+    expect(yield* registry.importSnapshot({ access, scope, snapshot: newSnapshot })).toBe(
+      "conflict",
+    );
+    expect(yield* registry.resolve(source, groupId, linkId)).toBeUndefined();
+
+    const link = {
+      id: linkId,
+      source,
+      revision: 1,
+      choice: "full" as const,
+      groupId,
+    };
+    const group = { ...projection.groups[0]!, documentLinks: [link] };
+    const input = {
+      projection: { ...projection, groups: [group] },
+      thread: member.thread,
+      links: [link],
+      project: { id: projectId, root: "/project" },
+      retained: [],
+      bodyBudgetBytes: 4096,
+      sandboxPolicy: { type: "dangerFullAccess" },
+    };
+    const recovered = yield* documents.recover(input);
+    expect(recovered.content).toContain("# Original revision");
+    expect(recovered.content).toContain(snapshot.originalId);
+    expect(recovered.content).not.toContain(target);
+    expect(recovered.receipts[0]?.revision).toBe(snapshot.revision);
+
+    const otherThread = { ...member.thread, threadId: ThreadId.make("other") };
+    for (const denied of [
+      { ...input, sandboxPolicy: undefined },
+      {
+        ...input,
+        thread: otherThread,
+        projection: { ...input.projection, memberships: [{ ...member, thread: otherThread }] },
+      },
+      { ...input, projection: { ...input.projection, groups: [{ ...group, documentLinks: [] }] } },
+      {
+        ...input,
+        links: [{ ...link, revision: 2 }],
+        projection: {
+          ...input.projection,
+          groups: [{ ...group, documentLinks: [{ ...link, revision: 2 }] }],
+        },
+      },
+    ]) {
+      expect((yield* documents.recover(denied)).content).not.toContain("# Original revision");
+    }
+  }).pipe(Effect.provide(layer)),
 );

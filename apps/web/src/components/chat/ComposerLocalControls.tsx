@@ -7,7 +7,14 @@ import {
   type MessageFollowUp,
   type ScopedThreadRef,
 } from "@weave/contracts";
-import { FlagIcon, HistoryIcon, HourglassIcon, RefreshCwIcon, TargetIcon } from "lucide-react";
+import {
+  CalendarClockIcon,
+  FlagIcon,
+  HistoryIcon,
+  HourglassIcon,
+  RefreshCwIcon,
+  TargetIcon,
+} from "lucide-react";
 import { useEffect, useId, useState, type ReactNode } from "react";
 
 import { useWorkspaceMutationRefresh } from "../../hooks/useWorkspaceMutationRefresh";
@@ -58,6 +65,12 @@ import {
   type QuickLookKind,
 } from "./composerLocalAreaState";
 
+import {
+  ScheduledMessagesControl,
+  useThreadScheduledMessages,
+  type ScheduledMessageEdit,
+} from "./ScheduledMessagesControl";
+
 const TAB_ICON = {
   questions: <WAITING_KIND_ICON.question />,
   updates: <RefreshCwIcon />,
@@ -65,6 +78,7 @@ const TAB_ICON = {
   answers: <WaitingAnswerIcon />,
   tasks: <WAITING_KIND_ICON.task />,
   marks: <FlagIcon />,
+  scheduled: <CalendarClockIcon />,
 };
 
 /** The kinds this row renders itself; the row below the composer renders the others here. */
@@ -74,6 +88,7 @@ const LOCAL_KINDS: ReadonlyArray<QuickLookKind> = [
   "answers",
   "tasks",
   "marks",
+  "scheduled",
   "goals",
   "collaboration",
 ];
@@ -84,6 +99,7 @@ interface LocalControlsProps {
   readonly commentsEnabled?: boolean;
   readonly navigation?: ReactNode;
   readonly stash?: ComposerStashBadgeProps;
+  readonly scheduledEdit?: ScheduledMessageEdit;
   /** While the composer holds the agent's question, its Questions button steps aside. */
   readonly stepAside?: boolean;
 }
@@ -99,8 +115,11 @@ function LocalControls({
   commentsEnabled = false,
   navigation,
   stash,
+  scheduledEdit,
   stepAside = false,
 }: LocalControlsProps) {
+  const scheduledMessages = useThreadScheduledMessages(threadRef);
+  const scheduledCount = scheduledMessages.length;
   const goals = useThreadGoals(threadRef);
   const focusedGoal = goals?.kind === "lead" ? goals.focusedGoal : undefined;
   const marks = useActiveMarks(threadRef);
@@ -143,6 +162,16 @@ function LocalControls({
           },
         ]),
     ...waitingTabs.filter((tab) => tab.kind !== "questions"),
+    ...(scheduledCount === 0
+      ? []
+      : [
+          {
+            kind: "scheduled" as const,
+            label: "Scheduled",
+            count: scheduledCount,
+            spoken: `${scheduledCount} scheduled ${scheduledCount === 1 ? "message" : "messages"}`,
+          },
+        ]),
   ];
   const available = (kind: QuickLookKind) =>
     kind === "collaboration" || tabs.some((tab) => tab.kind === kind);
@@ -188,6 +217,8 @@ function LocalControls({
             goals={goals}
             updates={updates}
             marks={marks}
+            scheduledMessages={scheduledMessages}
+            scheduledEdit={scheduledEdit}
           />
         )}
       </div>
@@ -246,6 +277,8 @@ function LocalArea({
   goals,
   updates,
   marks,
+  scheduledMessages,
+  scheduledEdit,
 }: {
   readonly id: string;
   readonly threadRef: ScopedThreadRef;
@@ -255,6 +288,8 @@ function LocalArea({
   readonly goals: ThreadGoals | null;
   readonly updates: ReadonlyArray<CommentView>;
   readonly marks: ReadonlyArray<MessageFollowUp>;
+  readonly scheduledMessages: ReturnType<typeof useThreadScheduledMessages>;
+  readonly scheduledEdit: ScheduledMessageEdit | undefined;
 }) {
   switch (kind) {
     case "questions":
@@ -323,6 +358,22 @@ function LocalArea({
           onOpenInPanel={() => openMarks(threadRef)}
         >
           <ComposerMarksList threadRef={threadRef} marks={marks} />
+        </ComposerLocalArea>
+      );
+    case "scheduled":
+      return (
+        <ComposerLocalArea
+          threadRef={threadRef}
+          id={id}
+          label="Scheduled"
+          regionLabel="Scheduled messages in this thread"
+          icon={TAB_ICON.scheduled}
+        >
+          <ScheduledMessagesControl
+            threadRef={threadRef}
+            messages={scheduledMessages}
+            edit={scheduledEdit}
+          />
         </ComposerLocalArea>
       );
     case "goals":

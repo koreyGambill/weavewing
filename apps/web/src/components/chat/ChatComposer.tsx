@@ -4169,6 +4169,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                 open={sendLaterOpen}
                 onOpenChange={setSendLaterOpen}
                 anchor={composerFormRef}
+                timestampFormat={settings.timestampFormat}
                 onPick={onSendLater}
               />
             )}

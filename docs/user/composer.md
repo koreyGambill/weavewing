@@ -290,8 +290,9 @@ composer when it is empty, and is discarded otherwise.
 ## Send later
 
 On web and desktop, Shift-click the send button, press `Alt+Shift+Enter`, or choose **Send later**
-in the command palette to pick a time: in 30 minutes, in an hour, tomorrow at 9:00, or a date and
-time you choose. The composer clears, and the message waits above it with its send time.
+in the command palette. Type a delay such as `45m` or `1h30m`, or a time such as `3:30pm` or
+`tomorrow 3pm`. Check the preview and press Enter. You can also choose a preset or use **Pick date
+and time**. The composer clears. Open **Scheduled** above the composer to see the message and its send time.
 
 The server sends it at that time, even with every window closed. If the agent is working then, the
 message queues like any other. **Send now** sends it right away, the pencil puts it back in the

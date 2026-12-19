@@ -1,4 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
+import { untilLabel } from "@weave/client-runtime/relative-time";
+import { parseScopedThreadKey, scopedThreadKey } from "@weave/client-runtime/environment";
 import { minuteTickMs } from "@weave/client-runtime/clock";
 import {
   resolveThreadScheduledMessages,
@@ -10,49 +12,68 @@ import {
 } from "@weave/client-runtime/state/runtime";
 import type {
   EnvironmentId,
-  OrchestrationMessageContext,
+  ScheduledTaskMessage,
   ScheduledTaskId,
-  ThreadId,
+  ScopedThreadRef,
 } from "@weave/contracts";
-import type { TimestampFormat } from "@weave/contracts/settings";
-import { ArrowUpIcon, CalendarClockIcon, PaperclipIcon, PencilIcon, XIcon } from "lucide-react";
+import * as Equal from "effect/Equal";
+import { Atom } from "effect/reactivity";
+import { ArrowUpIcon, PaperclipIcon, PencilIcon, XIcon } from "lucide-react";
 import { useState } from "react";
 
+import { useEnvironmentSettings } from "~/hooks/useSettings";
 import { useNowMinute } from "~/hooks/useNowMinute";
-import { formatUpcomingTimestamp } from "~/timestampFormat";
+import { formatChatTimestampTooltip } from "~/timestampFormat";
+import { useEnvironmentQuery } from "../../state/query";
 import { scheduledTaskSummariesByEnvironmentAtom } from "../../state/scheduledTasks";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { Button } from "../ui/button";
+import { Button, InlineButton } from "../ui/button";
+import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 
-const NO_MESSAGES: ReadonlyArray<ThreadScheduledMessage> = [];
+import { ComposerBanner } from "./ComposerBanner";
 
-/**
- * The messages the user scheduled in this thread, above its composer like queued ones: each
- * with its send time, and Edit, Send now and Cancel.
- */
-export function ScheduledMessagesControl(props: {
-  readonly environmentId: EnvironmentId;
-  readonly threadId: ThreadId;
-  readonly timestampFormat: TimestampFormat;
-  /** Why Edit cannot put a message back in the composer now, such as a draft already there. */
-  readonly editBlockedReason: string | null;
-  readonly onEdit: (message: {
-    readonly text: string;
-    readonly context: OrchestrationMessageContext | undefined;
-  }) => void;
-}) {
-  const messages = useAtomValue(scheduledTaskSummariesByEnvironmentAtom, (byEnvironment) => {
-    const resolved = resolveThreadScheduledMessages(
-      props.threadId,
-      byEnvironment.get(props.environmentId) ?? null,
+const threadScheduledMessagesAtom = Atom.family((threadKey: string) =>
+  Atom.make((get) => {
+    const ref = parseScopedThreadKey(threadKey);
+    if (ref === null) return [];
+    return resolveThreadScheduledMessages(
+      ref.threadId,
+      get(scheduledTaskSummariesByEnvironmentAtom).get(ref.environmentId) ?? null,
     );
-    return resolved.length === 0 ? NO_MESSAGES : resolved;
-  });
+  }).pipe(Atom.withEquality(Equal.equals)),
+);
+
+/** Reads the thread's scheduled messages without updating on other threads' task changes. */
+export function useThreadScheduledMessages(threadRef: ScopedThreadRef) {
+  return useAtomValue(threadScheduledMessagesAtom(scopedThreadKey(threadRef)));
+}
+
+export interface ScheduledMessageEdit {
+  readonly blockedReason: string | null;
+  readonly restore: (threadRef: ScopedThreadRef, message: ScheduledTaskMessage) => void;
+}
+
+/** Shows a thread's scheduled messages and the actions available on this connection. */
+export function ScheduledMessagesControl({
+  threadRef,
+  messages,
+  edit,
+}: {
+  readonly threadRef: ScopedThreadRef;
+  readonly messages: ReadonlyArray<ThreadScheduledMessage>;
+  readonly edit?: ScheduledMessageEdit | undefined;
+}) {
+  const { environmentId } = threadRef;
+  const { timestampFormat } = useEnvironmentSettings(environmentId);
   const nowMs = minuteTickMs(useNowMinute());
-  const [busyId, setBusyId] = useState<ScheduledTaskId | null>(null);
+  const [busy, setBusy] = useState(false);
+  const canRemove = useAtomValue(
+    serverEnvironment.deleteScheduledTask.permissionAtom(environmentId),
+  );
+  const canSend = useAtomValue(serverEnvironment.runScheduledTaskNow.permissionAtom(environmentId));
   const remove = useAtomCommand(serverEnvironment.deleteScheduledTask, {
     label: "scheduled message",
     reportFailure: false,
@@ -61,16 +82,14 @@ export function ScheduledMessagesControl(props: {
     label: "scheduled message",
     reportFailure: false,
   });
-  if (messages.length === 0) return null;
 
   const act = async (
-    id: ScheduledTaskId,
     failureTitle: string,
     command: () => ReturnType<typeof remove> | ReturnType<typeof runNow>,
   ) => {
-    setBusyId(id);
+    setBusy(true);
     const result = await command();
-    setBusyId(null);
+    setBusy(false);
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
       const error = squashAtomCommandFailure(result);
       toastManager.add(
@@ -84,58 +103,62 @@ export function ScheduledMessagesControl(props: {
     }
     return result._tag === "Success" ? result.value : null;
   };
-  const edit = async (id: ScheduledTaskId) => {
-    const deleted = await act(id, "Could not edit the message", () =>
-      remove({ environmentId: props.environmentId, input: { id } }),
+  const editMessage = async (id: ScheduledTaskId) => {
+    const deleted = await act("Could not edit the message", () =>
+      remove({ environmentId, input: { id } }),
     );
     if (deleted !== null && "message" in deleted && deleted.message !== undefined) {
-      props.onEdit({ text: deleted.message.text, context: deleted.message.context });
+      edit?.restore(threadRef, deleted.message);
     }
   };
 
   return (
-    <section
-      aria-label={`${messages.length} scheduled message${messages.length === 1 ? "" : "s"}`}
-      className="mx-auto flex w-full max-w-(--chat-content-max-width) flex-col items-end gap-3 pb-4"
-    >
+    <ul aria-label="Scheduled messages" className="divide-y divide-border px-2">
       {messages.map((message) => {
-        const sendsAt = formatUpcomingTimestamp(message.at, props.timestampFormat, nowMs);
-        const busy = busyId !== null;
-        const editBlocked =
-          message.attachmentCount > 0
+        const fileLabel =
+          message.attachmentCount === 1 ? "1 file" : `${message.attachmentCount} files`;
+        const editBlocked = !canRemove
+          ? "This connection cannot edit scheduled messages."
+          : message.attachmentCount > 0
             ? "Messages with files can be sent now or cancelled."
-            : props.editBlockedReason;
+            : (edit?.blockedReason ?? null);
+        const relativeTime = untilLabel(Date.parse(message.at), nowMs).toLowerCase();
         return (
-          <div key={message.id} className="flex w-full flex-col items-end gap-1">
-            <div className="flex min-w-0 max-w-[80%] flex-col gap-1 rounded-2xl border border-dashed border-muted-foreground/40 px-3 py-2 text-sm text-muted-foreground">
-              {message.preview ? (
-                <p className="line-clamp-3 whitespace-pre-wrap wrap-anywhere">{message.preview}</p>
-              ) : null}
-              {message.attachmentCount > 0 ? (
-                <span className="flex items-center gap-1 text-xs">
-                  <PaperclipIcon aria-hidden className="size-3" />
-                  {message.attachmentCount === 1 ? "1 file" : `${message.attachmentCount} files`}
+          <li
+            key={message.id}
+            className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-1 py-2"
+          >
+            <div className="flex min-w-0 flex-1 basis-48 flex-col items-start gap-1 text-sm">
+              <div className="flex w-full items-center gap-2">
+                <ScheduledMessagePreview environmentId={environmentId} message={message} />
+                {message.attachmentCount > 0 ? (
+                  <span className="flex shrink-0 items-center gap-1 text-xs text-muted-foreground">
+                    <PaperclipIcon aria-hidden className="size-3" />
+                    {fileLabel}
+                  </span>
+                ) : null}
+              </div>
+              <div className="flex flex-wrap items-baseline gap-x-2 text-xs">
+                <span
+                  className={message.failed === null ? "text-muted-foreground" : "text-destructive"}
+                >
+                  {message.failed === null
+                    ? `Sends ${relativeTime}`
+                    : `Not sent: ${message.failed}`}
                 </span>
-              ) : null}
+                <time className="text-muted-foreground" dateTime={message.at}>
+                  {formatChatTimestampTooltip(message.at, timestampFormat)}
+                </time>
+              </div>
             </div>
-            <div className="flex items-center gap-0.5 pe-1 text-xs text-muted-foreground">
-              <span
-                className={
-                  message.failed === null
-                    ? "flex items-center gap-1 px-1"
-                    : "flex items-center gap-1 px-1 text-destructive-foreground"
-                }
-              >
-                <CalendarClockIcon aria-hidden className="size-3" />
-                {message.failed === null ? `Sends ${sendsAt}` : `Not sent: ${message.failed}`}
-              </span>
+            <div className="flex shrink-0 items-center gap-1">
               <Button
                 size="xs"
                 variant="ghost-muted"
-                disabled={busy}
+                disabled={busy || !canSend}
                 onClick={() =>
-                  void act(message.id, "Could not send the message", () =>
-                    runNow({ environmentId: props.environmentId, input: { id: message.id } }),
+                  void act("Could not send the message", () =>
+                    runNow({ environmentId, input: { id: message.id } }),
                   )
                 }
               >
@@ -148,8 +171,8 @@ export function ScheduledMessagesControl(props: {
                     size="icon-xs"
                     variant="ghost-muted"
                     aria-label="Edit scheduled message"
-                    disabled={busy || editBlocked !== null}
-                    onClick={() => void edit(message.id)}
+                    disabled={busy || editBlocked !== null || edit === undefined}
+                    onClick={() => void editMessage(message.id)}
                   >
                     <PencilIcon />
                   </Button>
@@ -157,29 +180,83 @@ export function ScheduledMessagesControl(props: {
                 <TooltipPopup>{editBlocked ?? "Edit in the composer"}</TooltipPopup>
               </Tooltip>
               <Tooltip>
-                <TooltipTrigger
-                  render={
-                    <Button
-                      size="icon-xs"
-                      variant="ghost-muted"
-                      aria-label="Cancel scheduled message"
-                      disabled={busy}
-                      onClick={() =>
-                        void act(message.id, "Could not cancel the message", () =>
-                          remove({ environmentId: props.environmentId, input: { id: message.id } }),
-                        )
-                      }
-                    />
-                  }
-                >
-                  <XIcon />
+                <TooltipTrigger render={<span className="flex shrink-0" />}>
+                  <Button
+                    size="icon-xs"
+                    variant="ghost-muted"
+                    aria-label="Cancel scheduled message"
+                    disabled={busy || !canRemove}
+                    onClick={() =>
+                      void act("Could not cancel the message", () =>
+                        remove({ environmentId, input: { id: message.id } }),
+                      )
+                    }
+                  >
+                    <XIcon />
+                  </Button>
                 </TooltipTrigger>
-                <TooltipPopup>Cancel</TooltipPopup>
+                <TooltipPopup>
+                  {canRemove ? "Cancel" : "This connection cannot cancel scheduled messages."}
+                </TooltipPopup>
               </Tooltip>
             </div>
-          </div>
+          </li>
         );
       })}
-    </section>
+    </ul>
+  );
+}
+
+function ScheduledMessagePreview({
+  environmentId,
+  message,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly message: ThreadScheduledMessage;
+}) {
+  if (!message.preview) return null;
+  return (
+    <Popover>
+      <PopoverTrigger render={<InlineButton className="min-w-0 shrink" />}>
+        <span className="sr-only">Show scheduled message: </span>
+        <span className="truncate">{message.preview}</span>
+      </PopoverTrigger>
+      <PopoverPopup
+        aria-label="Scheduled message details"
+        tooltipStyle
+        side="top"
+        className="max-w-[min(30rem,calc(100vw-2rem))]"
+      >
+        <ScheduledMessageDetails environmentId={environmentId} message={message} />
+      </PopoverPopup>
+    </Popover>
+  );
+}
+
+function ScheduledMessageDetails({
+  environmentId,
+  message,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly message: ThreadScheduledMessage;
+}) {
+  const query = useEnvironmentQuery(
+    serverEnvironment.scheduledTasksLive({ environmentId, input: {} }),
+  );
+  const fullText = query.data?.tasks.find((task) => task.id === message.id)?.message?.text;
+  return (
+    <ComposerBanner.Scroll>
+      <div className="whitespace-pre-wrap wrap-anywhere">{fullText ?? message.preview}</div>
+      {message.attachmentCount > 0 ? (
+        <div className="text-muted-foreground">
+          {message.attachmentCount === 1 ? "1 file" : `${message.attachmentCount} files`}
+        </div>
+      ) : null}
+      {fullText === undefined && message.preview.endsWith("…") ? (
+        <div role="status" className="text-muted-foreground">
+          {query.isPending ? "Loading full message…" : "Full message unavailable."}
+        </div>
+      ) : null}
+    </ComposerBanner.Scroll>
   );
 }

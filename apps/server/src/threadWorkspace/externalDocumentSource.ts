@@ -1,4 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off - Recovery checks file identity across no-follow opens.
+import { createHash } from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
@@ -129,6 +130,8 @@ export async function readCheckedExternalMarkdown(target: string, limit: number)
       after.nlink !== 1n ||
       after.dev !== opened.dev ||
       after.ino !== opened.ino ||
+      after.mtimeNs !== opened.mtimeNs ||
+      after.ctimeNs !== opened.ctimeNs ||
       (await NodeFSP.realpath(target)) !== target
     )
       return undefined;
@@ -147,7 +150,38 @@ async function readBounded(file: NodeFSP.FileHandle, limit: number) {
     length += bytesRead;
   }
   if (length > limit) return "oversized" as const;
-  return { byteLength: length, contents: new TextDecoder().decode(data.subarray(0, length)) };
+  const bytes = data.subarray(0, length);
+  const contents = new TextDecoder().decode(bytes);
+  return { byteLength: length, contents, exact: Buffer.from(contents).equals(bytes) };
+}
+
+export const EXTERNAL_SNAPSHOT_BYTES = 32 * 1024;
+
+export const externalDocumentRevision = (byteLength: number, text: string) =>
+  "sha256:" +
+  createHash("sha256")
+    .update(JSON.stringify([byteLength, text]))
+    .digest("hex");
+
+export async function readExternalDocument(
+  locator: ExternalDocumentSource["locator"],
+  platform: NodeJS.Platform,
+  limit: number,
+) {
+  if (!externalMarkdownPath(locator.path)) return undefined;
+  if (platform === "linux") return readExternalMarkdown(locator, limit);
+  if (platform !== "darwin") return undefined;
+
+  const matchesDirectory = async () => {
+    const directory = await NodeFSP.stat(NodePath.dirname(locator.path), { bigint: true });
+    return (
+      String(directory.dev) === locator.directoryDevice &&
+      String(directory.ino) === locator.directoryInode
+    );
+  };
+  if (!(await matchesDirectory())) return undefined;
+  const file = await readCheckedExternalMarkdown(locator.path, limit);
+  return (await matchesDirectory()) ? file : undefined;
 }
 
 export async function readExternalMarkdown(
@@ -187,10 +221,18 @@ export async function readExternalMarkdown(
         !localFileSystems.has((await NodeFSP.statfs(descriptor(file))).type)
       )
         return undefined;
-      const stat = await file.stat();
-      if (!stat.isFile() || stat.nlink !== 1) return undefined;
+      const stat = await file.stat({ bigint: true });
+      if (!stat.isFile() || stat.nlink !== 1n) return undefined;
       if (stat.size > limit) return "oversized" as const;
-      return await readBounded(file, limit);
+      const result = await readBounded(file, limit);
+      const after = await file.stat({ bigint: true });
+      if (
+        after.mtimeNs !== stat.mtimeNs ||
+        after.ctimeNs !== stat.ctimeNs ||
+        (await NodeFSP.readlink(descriptor(file))) !== locator.path
+      )
+        return undefined;
+      return result;
     } finally {
       await file.close();
     }
