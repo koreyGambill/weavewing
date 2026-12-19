@@ -377,10 +377,12 @@ function importIdentity(input: AdmittedConversation, source: OrchestrationV2Link
 /**
  * Records as they travel: message ids name messages only on the machine that wrote them, and
  * link states are read fresh where the records are shown. A design or visual question travels as
- * a plain question, because its mock pages stay on this machine, and every question travels
- * untagged, because the initiatives and goals it names are this environment's.
+ * a plain question, because its mock pages stay on this machine.
  */
-function withoutMessageRefs(records: ThreadHandoffRecords): ThreadHandoffRecords {
+function withoutMessageRefs(
+  records: ThreadHandoffRecords,
+  questionTargets?: ReadonlyMap<GroupId, GroupId>,
+): ThreadHandoffRecords {
   return {
     ...records,
     questions: records.questions.map(
@@ -390,9 +392,13 @@ function withoutMessageRefs(records: ThreadHandoffRecords): ThreadHandoffRecords
         settledFromMessageId: _settled,
         design: _design,
         visual: _visual,
-        targetGroupId: _target,
+        targetGroupId,
         ...question
-      }) => question,
+      }) => {
+        const target =
+          targetGroupId === undefined ? undefined : questionTargets?.get(targetGroupId);
+        return target === undefined ? question : { ...question, targetGroupId: target };
+      },
     ),
     checklist: {
       ...records.checklist,
@@ -1673,7 +1679,7 @@ const make = Effect.gen(function* () {
         "This thread has too many associated goals and initiatives to transfer.",
       );
     }
-    const records = withoutMessageRefs({
+    const carried: ThreadHandoffRecords = {
       ...(groups.length > 0 && { groups }),
       ...(documents !== undefined && { documents }),
       questions: workspace.questions,
@@ -1697,7 +1703,8 @@ const make = Effect.gen(function* () {
           ...(link.repositoryWebUrl !== undefined && { repositoryWebUrl: link.repositoryWebUrl }),
           source: link.source,
         })),
-    });
+    };
+    const records = withoutMessageRefs(carried, new Map(groups.map(({ id }) => [id, id])));
     const json = new TextEncoder().encode(
       yield* encodeRecords(records).pipe(Effect.mapError(unavailable)),
     );
@@ -2862,11 +2869,9 @@ const make = Effect.gen(function* () {
       yield* digest.digest(Digest.sha256, bytes).pipe(Effect.mapError(unavailable)),
     );
     const json = new TextDecoder().decode(bytes);
-    const records = withoutMessageRefs(
-      yield* decodeRecords(json).pipe(
-        Effect.mapError(() =>
-          refused("The thread's records did not arrive intact, so nothing was imported."),
-        ),
+    const records = yield* decodeRecords(json).pipe(
+      Effect.mapError(() =>
+        refused("The thread's records did not arrive intact, so nothing was imported."),
       ),
     );
     const documents = records.documents ?? [];
@@ -2917,7 +2922,9 @@ const make = Effect.gen(function* () {
     if (associated.size !== groups.size) {
       return yield* refused("The handoff includes work unrelated to the transferred thread.");
     }
-    const problem = ThreadWorkspace.carriedRecordsProblem(carriedWorkspace(records));
+    const problem = ThreadWorkspace.carriedRecordsProblem(
+      carriedWorkspace(withoutMessageRefs(records)),
+    );
     if (problem !== null) {
       return yield* refused(
         `The thread's records are not well formed, so nothing was imported: ${peerText(problem)}`,
@@ -2926,27 +2933,11 @@ const make = Effect.gen(function* () {
     return { records, sha256 } satisfies IncomingRecords;
   });
 
-  const importGroupRecords = Effect.fn("ThreadHandoff.importGroupRecords")(function* (
+  const deriveGroupIds = Effect.fn("ThreadHandoff.deriveGroupIds")(function* (
     threadId: ThreadId,
-    projectId: ProjectId,
     incoming: IncomingRecords,
-    checkout?: string,
-    externalSender?: EnvironmentId,
   ) {
-    const carried = incoming.records;
-    const groups = carried.groups ?? [];
-    const thread = { environmentId: yield* environment.getEnvironmentId, threadId };
-    const homeProject = { environmentId: thread.environmentId, projectId };
-    const actor = { kind: "system" } as const;
-    const now = DateTime.formatIso(yield* DateTime.now);
     const commandId = CommandId.make(`thread-handoff:${threadId}:groups`);
-    const [previous] = yield* sql<{ request_digest: string }>`
-      SELECT request_digest FROM orchestration_group_events WHERE command_id = ${commandId}
-    `;
-    if (previous !== undefined && previous.request_digest !== incoming.sha256)
-      return yield* unavailable();
-    const projection =
-      previous === undefined ? undefined : yield* readGroupProjection(sql, thread, true);
     const importedGroupId = Effect.fn("ThreadHandoff.importedGroupId")(function* (
       sourceId: string,
     ) {
@@ -2961,8 +2952,33 @@ const make = Effect.gen(function* () {
       );
     });
     const groupIds = new Map<GroupId, GroupId>();
-    for (const group of groups) groupIds.set(group.id, yield* importedGroupId(group.id));
+    for (const group of incoming.records.groups ?? [])
+      groupIds.set(group.id, yield* importedGroupId(group.id));
     const fallback = yield* importedGroupId("fallback");
+    return { commandId, groupIds, fallback };
+  });
+
+  const importGroupRecords = Effect.fn("ThreadHandoff.importGroupRecords")(function* (
+    threadId: ThreadId,
+    projectId: ProjectId,
+    incoming: IncomingRecords,
+    { commandId, groupIds, fallback }: Effect.Success<ReturnType<typeof deriveGroupIds>>,
+    checkout?: string,
+    externalSender?: EnvironmentId,
+  ) {
+    const carried = incoming.records;
+    const groups = carried.groups ?? [];
+    const thread = { environmentId: yield* environment.getEnvironmentId, threadId };
+    const homeProject = { environmentId: thread.environmentId, projectId };
+    const actor = { kind: "system" } as const;
+    const now = DateTime.formatIso(yield* DateTime.now);
+    const [previous] = yield* sql<{ request_digest: string }>`
+      SELECT request_digest FROM orchestration_group_events WHERE command_id = ${commandId}
+    `;
+    if (previous !== undefined && previous.request_digest !== incoming.sha256)
+      return yield* unavailable();
+    const projection =
+      previous === undefined ? undefined : yield* readGroupProjection(sql, thread, true);
     const supportsSummaries =
       checkout !== undefined &&
       carried.documents?.some(({ summary }) => summary !== undefined) &&
@@ -3284,23 +3300,32 @@ const make = Effect.gen(function* () {
         message: "The thread's records could not be saved on the destination. Try again.",
       });
     const accepted = yield* records.readRecords(threadId).pipe(Effect.mapError(failed));
-    if (accepted !== null) {
-      if (accepted.sha256 !== incoming.sha256 || incoming.records.documents === undefined)
-        return accepted;
-      return {
-        ...accepted,
-        ...(yield* importGroupRecords(threadId, projectId, incoming, checkout, externalSender).pipe(
-          Effect.mapError(failed),
-        )),
-      };
-    }
-    const carried = incoming.records;
+    if (
+      accepted !== null &&
+      (accepted.sha256 !== incoming.sha256 || incoming.records.documents === undefined)
+    )
+      return accepted;
+    const ids = yield* deriveGroupIds(threadId, incoming).pipe(Effect.mapError(failed));
+    const saveGroups = yield* Effect.cached(
+      importGroupRecords(threadId, projectId, incoming, ids, checkout, externalSender).pipe(
+        Effect.mapError(failed),
+      ),
+    );
+    if (accepted !== null) return { ...accepted, ...(yield* saveGroups) };
+    const carried = withoutMessageRefs(incoming.records, ids.groupIds);
     const notOurs = (store: string) =>
       Effect.logWarning("thread-handoff.records-not-saved", { threadId, store }).pipe(
         Effect.as(null),
       );
     const adopted = yield* workspaces
-      .adopt({ threadId, records: carriedWorkspace(carried) })
+      .adopt({
+        threadId,
+        records: carriedWorkspace(carried),
+        // A scoped card can become visible as soon as the workspace is written.
+        ...(carried.questions.some(({ targetGroupId }) => targetGroupId !== undefined) && {
+          beforeWrite: Effect.asVoid(saveGroups),
+        }),
+      })
       .pipe(Effect.mapError(failed));
     if (adopted === "different") return yield* notOurs("workspace");
     if (carried.notes.trim() !== "") {
@@ -3344,9 +3369,7 @@ const make = Effect.gen(function* () {
     }
     const receipt: ThreadHandoffRecordsReceipt = {
       ...recordsReceiptOf(carried, incoming.sha256),
-      ...(yield* importGroupRecords(threadId, projectId, incoming, checkout, externalSender).pipe(
-        Effect.mapError(failed),
-      )),
+      ...(yield* saveGroups),
       pullRequests: carried.pullRequests.length - dropped,
       ...(dropped > 0 && { droppedPullRequests: dropped }),
     };

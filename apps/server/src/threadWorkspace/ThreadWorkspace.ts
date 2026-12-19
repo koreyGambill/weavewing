@@ -190,10 +190,11 @@ export class ThreadWorkspace extends Context.Service<
      * `same` means the workspace already holds exactly these records, as an earlier delivery left
      * them; `different` means it holds anything else, which is left as it is.
      */
-    readonly adopt: (input: {
+    readonly adopt: <E = never>(input: {
       readonly threadId: ThreadId;
       readonly records: CarriedRecords;
-    }) => Effect.Effect<"adopted" | "same" | "different", ThreadWorkspaceError>;
+      readonly beforeWrite?: Effect.Effect<void, E>;
+    }) => Effect.Effect<"adopted" | "same" | "different", ThreadWorkspaceError | E>;
     readonly trackMessage: (
       input: ThreadTrackMessageInput,
     ) => Effect.Effect<TrackedAsk, ThreadWorkspaceError>;
@@ -1616,7 +1617,15 @@ const make = Effect.gen(function* () {
     readBrief: Effect.fn("ThreadWorkspace.readBrief")(function* (threadId) {
       return (yield* load(threadId)).brief ?? null;
     }, lock.withPermit),
-    adopt: Effect.fn("ThreadWorkspace.adopt")(function* ({ threadId, records }) {
+    adopt: Effect.fn("ThreadWorkspace.adopt")(function* <E>({
+      threadId,
+      records,
+      beforeWrite,
+    }: {
+      readonly threadId: ThreadId;
+      readonly records: CarriedRecords;
+      readonly beforeWrite?: Effect.Effect<void, E>;
+    }) {
       const problem = carriedRecordsProblem(records);
       if (problem !== null) return yield* invalid(problem);
       yield* requireThread(threadId);
@@ -1654,6 +1663,7 @@ const make = Effect.gen(function* () {
       ) {
         return "different";
       }
+      if (beforeWrite !== undefined) yield* beforeWrite;
       yield* write({
         ...current,
         ...carried,

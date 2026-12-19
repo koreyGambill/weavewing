@@ -8,6 +8,7 @@ import * as NodeCryptoLayer from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
+  CommandId,
   GroupId,
   GoalDecisionId,
   GroupDocumentLinkId,
@@ -108,6 +109,7 @@ import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as ThreadNotes from "../threadNotes/ThreadNotes.ts";
 import * as ThreadMarks from "../threadWorkspace/ThreadMarks.ts";
+import { briefContextMap, sourceGroupContext } from "../threadWorkspace/briefContextMap.ts";
 import * as ThreadWorkspace from "../threadWorkspace/ThreadWorkspace.ts";
 import * as WorkspaceFileSystem from "../workspace/WorkspaceFileSystem.ts";
 import * as WorkspaceEntries from "../workspace/WorkspaceEntries.ts";
@@ -4366,10 +4368,29 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
           source.sourceSandbox.policy = restricted(machines.laptopRepo);
         });
       }
+      if (mode === "negotiated") {
+        yield* source.workspace.questionAsk({
+          threadId: sourceThreadId,
+          questions: [
+            { prompt: "Active transfer question", targetGroupId: GroupId.make(id(20)) },
+            { prompt: "Paused transfer question", targetGroupId: GroupId.make(id(21)) },
+            { prompt: "Unrelated transfer question", targetGroupId: GroupId.make(id(22)) },
+            { prompt: "Initiative transfer question", targetGroupId: GroupId.make(id(23)) },
+          ],
+        });
+      }
       if (mode === "negotiated" || mode === "external-retry" || mode === "external-restricted") {
         const lost = yield* source.move().pipe(Effect.flip);
         assert.include(lost.message, "stopped answering");
         assert.isEmpty(dispatched);
+        if (mode === "negotiated") {
+          const projection = yield* readGroupProjection(Context.get(box, SqlClient.SqlClient));
+          const threadId = projection.memberships[0]!.thread.threadId;
+          yield* Context.get(box, ThreadWorkspace.ThreadWorkspace).questionDraft({
+            threadId,
+            answers: { Q3: { chosenOptionIds: [], notes: "Destination draft" } },
+          });
+        }
       }
       if (mode === "summary-retry-edited") {
         const lost = yield* source.move().pipe(Effect.flip);
@@ -4727,6 +4748,32 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
           yield* noticeOn(box, moved.targetThreadId),
           "2 of 3 attached documents recovered",
         );
+        const targetThread = {
+          environmentId: destination.environmentId,
+          threadId: moved.targetThreadId,
+        };
+        const targetSqlBeforeRestart = Context.get(box, SqlClient.SqlClient);
+        const projection = yield* readGroupProjection(targetSqlBeforeRestart);
+        const workspace = yield* Context.get(box, ThreadWorkspace.ThreadWorkspace).get({
+          threadId: moved.targetThreadId,
+        });
+        const questionsInContext = (groups: typeof projection) =>
+          JSON.stringify(
+            briefContextMap(workspace, {
+              includeQuestions: true,
+              groups: sourceGroupContext(groups, targetThread),
+            }).openQuestions,
+          );
+        assert.notInclude(questionsInContext(projection), "Paused transfer question");
+        assert.include(questionsInContext(projection), "Active transfer question");
+        const paused = projection.groups.find(({ name }) => name === "Paused")!;
+        const activeGoal = projection.groups.find(({ name }) => name === "Active")!;
+        const initiative = projection.groups.find(({ name }) => name === "Parent initiative")!;
+        assert.deepEqual(
+          workspace.questions.slice(2).map(({ targetGroupId }) => targetGroupId),
+          [activeGoal.id, paused.id, undefined, initiative.id],
+        );
+        assert.strictEqual(workspace.questions[2]?.answer?.notes, "Destination draft");
         yield* Scope.close(destinationScope, Exit.void);
         const reopened = yield* Layer.build(layerThreads([], databasePath));
         const targetSql = Context.get(reopened, SqlClient.SqlClient);
@@ -4754,7 +4801,7 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
 
         const services = yield* Layer.build(
           OrchestratorMcpService.layer.pipe(
-            Layer.provide(
+            Layer.provideMerge(
               Groups.layer.pipe(
                 Layer.provide(
                   Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
@@ -4784,6 +4831,14 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
               ),
             ),
           ),
+        );
+        yield* Context.get(services, Groups.GroupService).dispatch({
+          commandId: CommandId.make("resume-transferred-goal"),
+          commands: [{ type: "group.set-status", groupId: paused.id, status: "active" }],
+        });
+        assert.include(
+          questionsInContext(yield* readGroupProjection(targetSql)),
+          "Paused transfer question",
         );
         const service = Context.get(services, OrchestratorMcpService.OrchestratorMcpService);
         const caller = {
