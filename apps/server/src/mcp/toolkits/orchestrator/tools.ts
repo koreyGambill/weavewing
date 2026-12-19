@@ -303,7 +303,7 @@ const ThreadListTool = Tool.make("weave_thread_list", {
 
 const GroupListTool = Tool.make("weave_group_list", {
   description:
-    "List groups, initiatives, and goals with names and IDs. Pass groupId alone for document link metadata on an initiative or goal you belong to. Readable originals include sourceRevision, summaryRevision and summaryStatus. Pass goalId alone for a goal's latest decisions and versions, leadThreadId for open goals and linked threads, or history.initiativeId for paged changes including earlier decision versions. Set history.evidenceFor to {goalId, completionSequence} for reports and corrections for that completion.",
+    "List groups, initiatives, and goals with names and IDs. Pass groupId alone for document link metadata on an initiative or goal you belong to. Readable originals include sourceRevision, summaryRevision and summaryStatus. Pass goalId alone for a goal's current notes, decisions and versions, leadThreadId for open goals and linked threads, or history.initiativeId for paged changes including earlier decision versions. Set history.evidenceFor to {goalId, completionSequence} for reports and corrections for that completion.",
   parameters: OrchestratorMcpGroupListInput,
   success: OrchestratorMcpGroupListResult,
   failure: OrchestratorMcpFailure,

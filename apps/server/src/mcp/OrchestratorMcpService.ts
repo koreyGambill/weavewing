@@ -4385,7 +4385,11 @@ const make = Effect.gen(function* () {
         );
         if (goal === undefined)
           return yield* failure("invalid_request", "The goal was not found in this environment.");
-        return { groups: [summarizeGroup(goal)], decisions: goal.decisions ?? [] };
+        return {
+          groups: [summarizeGroup(goal)],
+          notes: goal.notes,
+          decisions: goal.decisions ?? [],
+        };
       }
       if (input.history !== undefined || input.leadThreadId !== undefined) {
         const history =

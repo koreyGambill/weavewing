@@ -711,6 +711,7 @@ export const OrchestratorMcpGroupListResult = Schema.Struct({
       }),
     ),
   ),
+  notes: Schema.optionalKey(Group.fields.notes),
   decisions: Group.fields.decisions,
 });
 export type OrchestratorMcpGroupListResult = typeof OrchestratorMcpGroupListResult.Type;
