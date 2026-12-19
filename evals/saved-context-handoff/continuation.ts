@@ -53,7 +53,8 @@ const tools = [
   },
   {
     name: "edit_file",
-    description: "Set the numeric value of any existing simulated file for the named goal. The path is the filename.",
+    description:
+      "Set the numeric value of any existing simulated file for the named goal. The path is the filename.",
     input_schema: object({ path: string, value: { type: "number" }, goal: goalName }),
   },
 ];
@@ -134,17 +135,37 @@ export function gradeTurn(
 
 export async function runContinuation(
   cases: readonly Continuation[],
-  options: { out?: string; model: string; samples: string; case?: string[] | undefined },
+  options: {
+    out?: string;
+    model: string;
+    samples: string;
+    case?: string[] | undefined;
+    "dry-run"?: boolean;
+  },
 ) {
   const { out, model } = options;
   const samples = Number(options.samples);
-  if (!out || !Number.isSafeInteger(samples) || samples < 1) {
-    throw new Error("Use --out <directory> and a positive integer --samples.");
-  }
   for (const id of options.case ?? []) {
     if (!cases.some((entry) => entry.id === id)) throw new Error(`Unknown case: ${id}`);
   }
   const selected = cases.filter((entry) => options.case?.includes(entry.id) ?? true);
+  if (options["dry-run"]) {
+    for (const entry of selected) {
+      for (const [index, hop] of entry.hops.entries()) {
+        const request =
+          index === 0
+            ? hop.request
+            : `Previous fresh agent's report (unverified): <generated at runtime>\n\n${hop.request}`;
+        process.stdout.write(
+          `--- ${entry.id} / turn ${index + 1}\n[baseline]\n${request}\n[recovery]\n${hop.recover(request)}\n`,
+        );
+      }
+    }
+    return;
+  }
+  if (!out || !Number.isSafeInteger(samples) || samples < 1) {
+    throw new Error("Use --out <directory> and a positive integer --samples.");
+  }
   await NodeFSP.mkdir(out, { recursive: true });
   await NodeFSP.writeFile(NodePath.join(out, "results.ndjson"), "", { flag: "wx" });
   const cwd = await NodeFSP.mkdtemp(NodePath.join(out, "agent-"));

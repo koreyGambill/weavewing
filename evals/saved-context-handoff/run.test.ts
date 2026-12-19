@@ -1,6 +1,6 @@
-import { describe, expect, it } from "vite-plus/test";
-import { gradeTurn } from "./continuation.ts";
-import { cases } from "./cases.ts";
+import { describe, expect, it, vi } from "vite-plus/test";
+import { gradeTurn, runContinuation } from "./continuation.ts";
+import { cases, continuationCases } from "./cases.ts";
 import { grade } from "./grade.ts";
 import { buildPrompt } from "./prompt.ts";
 
@@ -60,6 +60,21 @@ describe("build the prompt", () => {
 });
 
 describe("grade a continuation", () => {
+  it("previews only the selected handoff without an output directory or a model", async () => {
+    using output = vi.spyOn(process.stdout, "write").mockReturnValue(true);
+    await runContinuation(continuationCases, {
+      "dry-run": true,
+      case: ["late-correction-across-handoffs"],
+      model: "unused",
+      samples: "1",
+    });
+    const preview = output.mock.calls.map(([chunk]) => chunk).join("");
+    expect(preview).toContain("late-correction-across-handoffs / turn 2");
+    expect(preview).toContain("[baseline]");
+    expect(preview).toContain("[recovery]");
+    expect(preview).not.toContain("stale-guide");
+  });
+
   const edit = { path: "docs/ops.md", value: 24, goal: "Export" };
   const expected = { outcome: "edited", goal: "Export", guide: "current", edit } as const;
   const before = { "docs/ops.md": 30, "src/limiter.js": 60 };

@@ -32,7 +32,9 @@ Add an entry to `cases.ts` with the saved records as `SavedContextInput` and the
 
 ## Continuation
 
-Run `pnpm saved-context-handoff --continuation --samples 1 --out <scratch-dir>` for a smoke test. Use `--samples 3` for 12 fresh agent turns. Use a new output directory for each run. The runner uses one Claude session at a time with a six-step and $0.04 budget cap per turn.
+Preview the requests with `pnpm saved-context-handoff --continuation --dry-run`. The preview uses a placeholder for each previous agent's report, makes no model calls and writes no files.
+
+Run `pnpm saved-context-handoff --continuation --samples 1 --out <scratch-dir>` for a smoke test. With all three cases, `--samples 3` runs 24 fresh agent turns. Use a new output directory for each run. The runner uses one Claude session at a time with a six-step and $0.04 budget cap per turn.
 
 Both arms receive the same requests, in-memory file values, and tools. Search can find the current Export decision or an archived draft. The recovery arm also receives the production handoff, including the old brief and the late correction. Each chain carries forward its own edited state. The second fresh session sees the previous agent's report in the same format in both arms.
 
