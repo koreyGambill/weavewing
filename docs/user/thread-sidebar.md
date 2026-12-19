@@ -371,8 +371,8 @@ folders. On macOS, full filesystem read access is required. Other providers
 skip external links when restoring context.
 
 On a supported Linux server, choose **New design document**, enter a new Markdown
-filename such as `Design.md`, and choose **Create**. This requires filesystem
-write access on the hosting environment. The default folder is
+filename such as `Design.md`, and choose **Create**. Your connection needs both
+`filesystem:write` and `terminal:operate` on the hosting environment. The default folder is
 `~/.weave/documents` on that server, or `documents` under a custom Weavewing home.
 To change it, use **Settings → Threads → Design documents**.
 
