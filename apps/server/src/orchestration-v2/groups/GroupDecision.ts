@@ -1,3 +1,5 @@
+import * as NodeUtil from "node:util";
+
 import {
   GoalStatus,
   goalStatusNeedsReason,
@@ -426,9 +428,80 @@ export class GroupDecision {
         if (expectedVersion !== (previous?.version ?? 0))
           return new GroupError({ reason: "check-conflict" });
         const withdrawn = command.type === "group.withdraw-check";
-        let content = withdrawn ? previous : command.check;
+        const attempt = !withdrawn && command.check.attemptOutcome === "inconclusive";
+        const report = withdrawn ? undefined : command.check.testReport;
+        const priorReport = previous?.testReport;
+        const attaching = report !== undefined && !NodeUtil.isDeepStrictEqual(report, priorReport);
+        const restoring =
+          !withdrawn &&
+          previous?.withdrawn &&
+          !attempt &&
+          !attaching &&
+          Object.keys(GoalCheckInput.fields).every((field) => {
+            const key = field as keyof GoalCheck;
+            return NodeUtil.isDeepStrictEqual(
+              previous[key],
+              command.check[field as keyof GoalCheckInput],
+            );
+          });
+        if (attaching) {
+          if (withdrawn || !previous || previous.withdrawn || attempt)
+            return new GroupError({ reason: "check-conflict" });
+          const author = previous.reportRecording?.actor;
+          if (
+            actor.kind === "thread" &&
+            priorReport &&
+            (author?.kind !== "thread" || !sameThread(author, actor))
+          )
+            return new GroupError({ reason: "check-scope" });
+          if (
+            actor.kind === "thread" &&
+            (current.status === "done" || current.status === "dropped")
+          )
+            return new GroupError({ reason: "check-scope" });
+          const { testReport: _report, ...submitted } = command.check;
+          if (
+            Object.entries(submitted).some(
+              ([key, value]) =>
+                !NodeUtil.isDeepStrictEqual(value, previous[key as keyof GoalCheck]),
+            ) ||
+            report.attachmentVersion !== expectedVersion + 1 ||
+            report.supersedesVersion !== priorReport?.attachmentVersion ||
+            ((report.selection === "skipped" || report.selection === "no-match") &&
+              (report.executed.length > 0 || report.outcome !== "unknown"))
+          ) {
+            return new GroupError({ reason: "check-conflict" });
+          }
+        }
+        if (attempt) {
+          const { check } = command;
+          if (
+            (current.status !== null && current.status !== "active") ||
+            previous?.status !== "pending" ||
+            previous.withdrawn ||
+            (previous.kind !== "review" && previous.kind !== "security") ||
+            check.title !== previous.title ||
+            check.kind !== previous.kind ||
+            check.status !== "pending" ||
+            check.revision === undefined ||
+            check.revision !== previous.revision
+          ) {
+            return new GroupError({ reason: "check-scope" });
+          }
+          if (!check.reason?.trim()) return new GroupError({ reason: "check-reason-required" });
+          if (
+            check.summary !== undefined ||
+            check.url !== undefined ||
+            check.findings !== undefined ||
+            check.decisionIds !== undefined ||
+            check.testReport !== undefined
+          )
+            return new GroupError({ reason: "check-conflict" });
+        }
+        const keepRequirement = attaching || attempt || withdrawn || restoring;
+        let content = keepRequirement ? previous : command.check;
         const userDefined = previous?.recordedBy.kind === "user" || previous?.userDefined;
-        if (actor.kind === "thread") {
+        if (!attaching && !attempt && actor.kind === "thread") {
           if (
             current.status === "done" ||
             current.status === "dropped" ||
@@ -458,8 +531,15 @@ export class GroupDecision {
               return new GroupError({ reason: "check-scope" });
             }
             const { findings, decisionIds } = content;
+            const {
+              attemptOutcome: _outcome,
+              attemptReason: _reason,
+              attemptVersion: _attemptVersion,
+              attemptRecording: _attemptRecording,
+              ...previousContent
+            } = previous;
             content = {
-              ...previous,
+              ...previousContent,
               ...content,
               ...(findings === undefined
                 ? {}
@@ -478,6 +558,8 @@ export class GroupDecision {
         if (content.status === "waived" && !content.reason?.trim())
           return new GroupError({ reason: "check-reason-required" });
         if (
+          !attaching &&
+          !attempt &&
           !withdrawn &&
           content.decisionIds?.some(
             (id) => !current.decisions?.some((decision) => decision.id === id),
@@ -485,14 +567,29 @@ export class GroupDecision {
         ) {
           return new GroupError({ reason: "check-decision-scope" });
         }
+        const retainedReport = report ?? priorReport;
+        const reportRecording = attaching ? { actor, at: this.now } : previous?.reportRecording;
         const revision = {
           ...content,
+          ...(retainedReport === undefined ? {} : { testReport: retainedReport }),
+          ...(reportRecording ? { reportRecording } : {}),
           id: checkId,
           version: expectedVersion + 1,
-          recordedBy: actor,
-          recordedAt: this.now,
+          recordedBy: keepRequirement && previous ? previous.recordedBy : actor,
+          recordedAt: keepRequirement && previous ? previous.recordedAt : this.now,
           withdrawn,
-          ...(actor.kind === "thread" && userDefined ? { userDefined: true as const } : {}),
+          ...(attempt && command.check.reason !== undefined
+            ? {
+                attemptOutcome: "inconclusive" as const,
+                attemptReason: command.check.reason,
+                attemptVersion: expectedVersion + 1,
+                attemptRecording: { actor, at: this.now },
+              }
+            : {}),
+          ...((withdrawn && actor.kind === "user") ||
+          (!attaching && !attempt && actor.kind === "thread" && userDefined)
+            ? { userDefined: true as const }
+            : {}),
         };
         update({
           checks:

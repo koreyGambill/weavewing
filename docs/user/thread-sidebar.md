@@ -347,12 +347,28 @@ Choose **Add check** for a single item, or start an empty checklist with code
 or security checks. Work in any order. For example, add a second landing for
 another repository and leave verification open until someone tests both
 changes together. A check records a report. Passing a check or landing a
-change leaves the goal open.
+change leaves the goal open. On an empty list, **Customize starters** lets
+you reorder, rename, add or remove steps and turn either starter off.
+Preferences apply to this project and environment in this app or browser.
+Changing the defaults leaves existing goals alone.
 
 Select a review and choose **Edit details** to record its outcome, findings,
 revision, evidence link and related decisions. Waiving a check requires a
 reason. The initiative lead or a member of the goal can report a pass or
 failure on a pending step you added. Agents cannot waive your checks.
+
+If a reviewer could not reach a verdict, select the pending code or security
+review and choose **Record inconclusive attempt**. Add the revision in
+**Edit details** first if it is missing. Explain what prevented a verdict.
+The check stays pending. A later verdict replaces the current attempt
+summary and keeps the earlier attempt in history.
+
+Use **Attach test report** to record what ran, which revision it tested and
+how the assertions relate to the requirement. A test that formats dates can
+pass without checking whether an export hides restricted columns. Mark that
+result **Unrelated** and leave verification open. Workmap labels these
+reports as reported evidence and flags a different tested commit as stale.
+**Replace test report** keeps the previous report in history.
 
 **History and token usage** shows how a check changed. When an agent recorded
 a version, **Recording turn** opens the exchange where it recorded the result.

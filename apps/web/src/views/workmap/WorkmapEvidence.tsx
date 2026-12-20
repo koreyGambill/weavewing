@@ -11,6 +11,8 @@ import { Button } from "../../components/ui/button";
 import { useThreadShells } from "../../state/entities";
 import { useEnvironmentQuery } from "../../state/query";
 import { RecordingUsage } from "./RecordingUsage";
+import { TestReportDetails } from "./WorkmapTestReport";
+import { testReportForVersion } from "./WorkmapTestReport.logic";
 
 type Props = { environmentId: EnvironmentId; initiativeId: GroupId; goal: Group; check: GoalCheck };
 
@@ -78,8 +80,20 @@ function CheckHistory({ environmentId, initiativeId, goal, check }: Props) {
         </p>
       )}
       <ol className="divide-y divide-border">
-        {records.map(({ entry, check: version }) => {
+        {records.map(({ entry, check: version }, index) => {
           const { actor, recordingTurn } = entry;
+          const testReport = testReportForVersion(version.version, version.testReport);
+          const previous = records[index + 1]?.check;
+          // Older attempts lack a version stamp. Never credit a restore or guess across pages.
+          const recordedHere =
+            version.attemptVersion === undefined
+              ? previous?.version === version.version - 1 && !previous.withdrawn
+              : version.attemptVersion === version.version;
+          const inconclusive =
+            !testReport &&
+            !version.withdrawn &&
+            version.attemptOutcome === "inconclusive" &&
+            recordedHere;
           const source =
             actor.kind === "thread"
               ? threads.find(
@@ -92,15 +106,28 @@ function CheckHistory({ environmentId, initiativeId, goal, check }: Props) {
             <li key={entry.sequence} className="space-y-1 py-2 wrap-anywhere">
               <p className="font-medium">
                 Version {version.version} · {version.title} ·{" "}
-                {version.withdrawn ? "Withdrawn" : version.status}
+                {version.withdrawn
+                  ? "Withdrawn"
+                  : inconclusive
+                    ? "Pending · Inconclusive"
+                    : version.status}
               </p>
               <p className="text-muted-foreground">
+                {testReport
+                  ? "Test report attached by "
+                  : inconclusive
+                    ? "Attempt recorded by "
+                    : null}
                 {actor.kind === "thread" && source ? (
                   <ThreadLink thread={actor} title={source.title} />
                 ) : actor.kind === "thread" ? (
                   "Agent thread unavailable"
                 ) : actor.kind === "user" ? (
-                  "A user"
+                  testReport || inconclusive ? (
+                    "a user"
+                  ) : (
+                    "A user"
+                  )
                 ) : (
                   "System"
                 )}
@@ -112,6 +139,9 @@ function CheckHistory({ environmentId, initiativeId, goal, check }: Props) {
                   )}
                 </time>
               </p>
+              {inconclusive && (
+                <p className="whitespace-pre-wrap">Attempt reason · {version.attemptReason}</p>
+              )}
               {version.summary && <p className="whitespace-pre-wrap">{version.summary}</p>}
               {version.reason && (
                 <p className="whitespace-pre-wrap">
@@ -119,6 +149,9 @@ function CheckHistory({ environmentId, initiativeId, goal, check }: Props) {
                 </p>
               )}
               {version.revision && <p>Revision {version.revision}</p>}
+              {testReport && (
+                <TestReportDetails report={testReport} currentRevision={check.revision} />
+              )}
               {version.url && (
                 <a
                   className="underline"

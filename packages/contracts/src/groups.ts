@@ -12,6 +12,9 @@ import {
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
 import { ScopedProjectRef, ScopedThreadRef } from "./environment.ts";
+import { GoalCheckTestReport } from "./goalCheckTestReport.ts";
+
+export { GoalCheckTestReport } from "./goalCheckTestReport.ts";
 
 /** A globally unique group identifier. Generate a UUID before creating or importing a group. */
 export const GroupId = Schema.String.check(Schema.isUUID()).pipe(Schema.brand("GroupId"));
@@ -223,6 +226,7 @@ export const GoalCheckInput = Schema.Struct({
   title: TrimmedNonEmptyString.check(Schema.isMaxLength(160)),
   kind: GoalCheckKind,
   status: GoalCheckStatus,
+  testReport: Schema.optionalKey(GoalCheckTestReport),
   summary: Schema.optionalKey(CheckDetail),
   reason: Schema.optionalKey(CheckDetail),
   revision: Schema.optionalKey(TrimmedNonEmptyString.check(Schema.isMaxLength(256))),
@@ -233,8 +237,22 @@ export const GoalCheckInput = Schema.Struct({
   ),
 });
 export type GoalCheckInput = typeof GoalCheckInput.Type;
+const GoalCheckAttemptOutcome = Schema.Literal("inconclusive").annotate({
+  description:
+    "Optional outcome of the attempt. Use with status pending, matching revision, and reason.",
+});
+export const GoalCheckRecordInput = Schema.Struct({
+  ...GoalCheckInput.fields,
+  attemptOutcome: Schema.optionalKey(GoalCheckAttemptOutcome),
+});
+const CheckRecording = Schema.Struct({ actor: GroupHistoryActor, at: IsoDateTime });
 export const GoalCheck = Schema.Struct({
   ...GoalCheckInput.fields,
+  attemptOutcome: Schema.optionalKey(GoalCheckAttemptOutcome),
+  attemptReason: Schema.optionalKey(CheckDetail),
+  attemptVersion: Schema.optionalKey(PositiveInt),
+  attemptRecording: Schema.optionalKey(CheckRecording),
+  reportRecording: Schema.optionalKey(CheckRecording),
   id: GoalCheckId,
   version: PositiveInt,
   recordedBy: GroupHistoryActor,
@@ -366,7 +384,7 @@ export const GroupCommand = Schema.Union([
     ...GroupTarget,
     checkId: GoalCheckId,
     expectedVersion: NonNegativeInt,
-    check: GoalCheckInput,
+    check: GoalCheckRecordInput,
   }),
   Schema.Struct({
     type: Schema.Literal("group.withdraw-check"),

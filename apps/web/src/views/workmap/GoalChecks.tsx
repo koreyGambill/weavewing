@@ -7,6 +7,7 @@ import {
   type EnvironmentId,
   type GoalCheck,
   type GoalCheckInput,
+  type GoalCheckRecordInput,
   type Group,
   type GroupId,
 } from "@weave/contracts";
@@ -29,7 +30,9 @@ import { Textarea } from "../../components/ui/textarea";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../../components/ui/tooltip";
 import { formatRelativeTimeLabel } from "../../timestampFormat";
 import { randomUUID } from "../../lib/utils";
+import { GoalCheckStarters } from "./GoalCheckStarters";
 import { WorkmapEvidence } from "./WorkmapEvidence";
+import { TestReportDetails, TestReportEditor } from "./WorkmapTestReport";
 
 const kinds = {
   implementation: "Implementation",
@@ -50,15 +53,6 @@ const outcomes = {
   skipped: { label: "Skipped", icon: MinusIcon, color: "text-muted-foreground" },
 };
 const isEvidenceUrl = Schema.is(TrackerLinkUrl);
-const codeSteps: readonly GoalCheckKind[] = [
-  "implementation",
-  "test",
-  "review",
-  "docs",
-  "landing",
-  "verification",
-];
-
 type Draft = { record?: GoalCheck; id: GoalCheckId };
 
 function Outcome({ status }: { status: GoalCheckStatus }) {
@@ -68,6 +62,34 @@ function Outcome({ status }: { status: GoalCheckStatus }) {
       <Icon aria-hidden className="size-3.5 shrink-0" />
       {label}
     </span>
+  );
+}
+
+function Recorder({
+  label,
+  actor,
+  at,
+}: {
+  label: string;
+  actor: GoalCheck["recordedBy"];
+  at: string;
+}) {
+  return (
+    <p className="text-xs text-muted-foreground">
+      {label}{" "}
+      {actor.kind === "thread" ? (
+        <ThreadLink thread={actor} title="Agent thread" />
+      ) : actor.kind === "user" ? (
+        "a user"
+      ) : (
+        "the system"
+      )}{" "}
+      ·{" "}
+      <Tooltip>
+        <TooltipTrigger render={<time dateTime={at}>{formatRelativeTimeLabel(at)}</time>} />
+        <TooltipPopup>{new Date(at).toLocaleString()}</TooltipPopup>
+      </Tooltip>
+    </p>
   );
 }
 
@@ -84,27 +106,43 @@ export function GoalChecks({
   const mutation = useGoalMutation(environmentId);
   const panelId = useId();
   const [selected, setSelected] = useState<GoalCheckId | null>(null);
+  const [reportDraft, setReportDraft] = useState<GoalCheck | null>(null);
+  const [attemptDraft, setAttemptDraft] = useState<GoalCheck | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
   const checks = (goal.checks ?? []).filter((check) => !check.withdrawn);
   const withdrawn = (goal.checks ?? []).filter((check) => check.withdrawn);
-  const check = checks.find((item) => item.id === selected);
+  const currentCheck = checks.find((item) => item.id === selected);
+  const check = currentCheck ?? attemptDraft ?? reportDraft;
+  const staleReport =
+    reportDraft !== null && (!mutation.allowed || currentCheck?.version !== reportDraft.version);
+  const eligibleForAttempt =
+    (goal.status === null || goal.status === "active") &&
+    check?.status === "pending" &&
+    (check.kind === "review" || check.kind === "security");
+  const staleAttempt =
+    attemptDraft !== null &&
+    (!mutation.allowed || !eligibleForAttempt || currentCheck?.version !== attemptDraft.version);
   const decisions = goal.decisions ?? [];
   const busy = mutation.pending;
   const remaining = MAX_GOAL_CHECKS - (goal.checks?.length ?? 0);
   const canAdd = mutation.allowed && remaining > 0;
   const [historyOpen, setHistoryOpen] = useState(false);
   const [withdrawnHistory, setWithdrawnHistory] = useState<GoalCheckId | null>(null);
+  const editing =
+    (mutation.allowed && draft !== null) || attemptDraft !== null || reportDraft !== null;
   const currentDraft = goal.checks?.find((item) => item.id === draft?.id);
   const stale = draft !== null && (currentDraft?.version ?? 0) !== (draft.record?.version ?? 0);
 
   function select(id: GoalCheckId | null) {
     setHistoryOpen(false);
+    setReportDraft(null);
+    setAttemptDraft(null);
     mutation.clearError();
     setDraft(null);
     setSelected(id);
   }
 
-  function record(id: GoalCheckId, version: number, input: GoalCheckInput) {
+  function record(id: GoalCheckId, version: number, input: typeof GoalCheckRecordInput.Type) {
     return mutation.change({
       type: "group.record-check",
       groupId: goal.id,
@@ -114,17 +152,14 @@ export function GoalChecks({
     });
   }
 
-  async function addTemplate(security: boolean) {
-    const steps: readonly GoalCheckKind[] = security
-      ? ["implementation", "test", "review", "security", "docs", "landing", "verification"]
-      : codeSteps;
+  async function addTemplate(steps: readonly Pick<GoalCheckInput, "title" | "kind">[]) {
     await mutation.change(
-      ...steps.map((kind) => ({
+      ...steps.map((step) => ({
         type: "group.record-check" as const,
         groupId: goal.id,
         checkId: GoalCheckId.make(randomUUID()),
         expectedVersion: 0,
-        check: { title: kinds[kind], kind, status: "pending" as const },
+        check: { ...step, status: "pending" as const },
       })),
     );
   }
@@ -144,7 +179,7 @@ export function GoalChecks({
                   aria-label={item.title + " " + step.label}
                   aria-expanded={active}
                   aria-controls={active ? panelId : undefined}
-                  disabled={busy}
+                  disabled={busy || editing}
                   onClick={() => select(selected === item.id ? null : item.id)}
                 >
                   <span
@@ -174,7 +209,7 @@ export function GoalChecks({
           <Button
             size="sm"
             variant="ghost"
-            disabled={busy}
+            disabled={busy || editing}
             onClick={() => {
               select(null);
               setDraft({ id: GoalCheckId.make(randomUUID()) });
@@ -184,25 +219,14 @@ export function GoalChecks({
             Add check
           </Button>
         )}
-        {checks.length === 0 && !draft && mutation.allowed && remaining >= codeSteps.length && (
-          <>
-            <Button
-              size="sm"
-              variant="ghost"
-              disabled={busy}
-              onClick={() => void addTemplate(false)}
-            >
-              Start with code checks
-            </Button>
-            <Button
-              size="sm"
-              variant="ghost"
-              disabled={busy || remaining < codeSteps.length + 1}
-              onClick={() => void addTemplate(true)}
-            >
-              Start with security checks
-            </Button>
-          </>
+        {checks.length === 0 && !editing && mutation.allowed && (
+          <GoalCheckStarters
+            environmentId={goal.homeProject?.environmentId ?? environmentId}
+            projectId={goal.homeProject?.projectId}
+            remaining={remaining}
+            busy={busy}
+            onApply={addTemplate}
+          />
         )}
       </div>
       {withdrawn.length > 0 && (
@@ -229,7 +253,7 @@ export function GoalChecks({
                     size="xs"
                     variant="outline"
                     aria-label={`Restore ${item.title}`}
-                    disabled={busy || draft !== null}
+                    disabled={busy || editing}
                     onClick={async () => {
                       if (await record(item.id, item.version, checkInput(item))) select(item.id);
                     }}
@@ -283,6 +307,15 @@ export function GoalChecks({
               <Outcome status={check.status} />
               <span className="text-xs text-muted-foreground">{kinds[check.kind]}</span>
             </div>
+            {check.attemptOutcome === "inconclusive" && (
+              <div>
+                <p className="font-medium">Last attempt · Inconclusive</p>
+                <p className="whitespace-pre-wrap">{check.attemptReason}</p>
+                {check.attemptRecording && (
+                  <Recorder label="Attempt recorded by" {...check.attemptRecording} />
+                )}
+              </div>
+            )}
             {check.summary && <p className="whitespace-pre-wrap">{check.summary}</p>}
             {check.reason && (
               <p className="whitespace-pre-wrap">
@@ -354,27 +387,53 @@ export function GoalChecks({
                 </ul>
               </div>
             )}
-            <p className="text-xs text-muted-foreground">
-              Recorded by{" "}
-              {check.recordedBy.kind === "thread" ? (
-                <ThreadLink thread={check.recordedBy} title="Agent thread" />
-              ) : check.recordedBy.kind === "user" ? (
-                "a user"
+            <Recorder
+              label={
+                check.attemptOutcome || check.testReport ? "Requirement recorded by" : "Recorded by"
+              }
+              actor={check.recordedBy}
+              at={check.recordedAt}
+            />
+            {check.testReport && (
+              <div className="space-y-1">
+                <TestReportDetails report={check.testReport} currentRevision={check.revision} />
+                {check.reportRecording && (
+                  <Recorder label="Report attached by" {...check.reportRecording} />
+                )}
+              </div>
+            )}
+            {(mutation.allowed || reportDraft) &&
+              attemptDraft === null &&
+              (reportDraft === null ? (
+                <Button
+                  size="xs"
+                  variant="outline"
+                  disabled={busy}
+                  onClick={() => {
+                    mutation.clearError();
+                    setReportDraft(check);
+                  }}
+                >
+                  {check.testReport ? "Replace test report" : "Attach test report"}
+                </Button>
               ) : (
-                "the system"
-              )}{" "}
-              ·{" "}
-              <Tooltip>
-                <TooltipTrigger
-                  render={
-                    <time dateTime={check.recordedAt}>
-                      {formatRelativeTimeLabel(check.recordedAt)}
-                    </time>
-                  }
+                <TestReportEditor
+                  check={reportDraft}
+                  stale={staleReport}
+                  busy={busy}
+                  onCancel={() => setReportDraft(null)}
+                  onSave={async (testReport) => {
+                    if (
+                      !staleReport &&
+                      (await record(reportDraft.id, reportDraft.version, {
+                        ...checkInput(reportDraft),
+                        testReport,
+                      }))
+                    )
+                      setReportDraft(null);
+                  }}
                 />
-                <TooltipPopup>{new Date(check.recordedAt).toLocaleString()}</TooltipPopup>
-              </Tooltip>
-            </p>
+              ))}
             <Button
               size="xs"
               variant="outline"
@@ -391,8 +450,95 @@ export function GoalChecks({
                 check={check}
               />
             )}
-            {mutation.allowed && (
+            {attemptDraft && (
+              <form
+                className="space-y-2"
+                onSubmit={async (event) => {
+                  event.preventDefault();
+                  const { id, version, title, kind, revision } = attemptDraft;
+                  if (busy || staleAttempt || !revision) return;
+                  const reason = String(
+                    new FormData(event.currentTarget).get("reason") ?? "",
+                  ).trim();
+                  if (!reason) return;
+                  if (
+                    await record(id, version, {
+                      title,
+                      kind,
+                      status: "pending",
+                      revision,
+                      attemptOutcome: "inconclusive",
+                      reason,
+                    })
+                  )
+                    setAttemptDraft(null);
+                }}
+              >
+                {staleAttempt && (
+                  <p role="alert">
+                    This check changed. Reopen the attempt form to use the latest version.
+                  </p>
+                )}
+                <label className="grid gap-1">
+                  Attempt reason
+                  <Textarea
+                    name="reason"
+                    required
+                    maxLength={1000}
+                    rows={2}
+                    disabled={busy}
+                    readOnly={staleAttempt}
+                    onChange={(event) => {
+                      const input = event.currentTarget;
+                      input.setCustomValidity(
+                        input.value.trim() ? "" : "Enter a reason for the attempt.",
+                      );
+                    }}
+                  />
+                </label>
+                <div className="flex flex-wrap gap-1.5">
+                  <Button type="submit" size="sm" disabled={busy || staleAttempt}>
+                    Save attempt
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    disabled={busy}
+                    onClick={() => {
+                      mutation.clearError();
+                      setAttemptDraft(null);
+                    }}
+                  >
+                    Cancel
+                  </Button>
+                </div>
+              </form>
+            )}
+            {mutation.allowed &&
+              reportDraft === null &&
+              attemptDraft === null &&
+              eligibleForAttempt &&
+              !check.revision && (
+                <p className="text-xs text-muted-foreground">
+                  Add a revision in Edit details to record an inconclusive attempt.
+                </p>
+              )}
+            {mutation.allowed && reportDraft === null && attemptDraft === null && (
               <div className="flex flex-wrap gap-1.5">
+                {eligibleForAttempt && check.revision && (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={busy}
+                    onClick={() => {
+                      mutation.clearError();
+                      setAttemptDraft(check);
+                    }}
+                  >
+                    Record inconclusive attempt
+                  </Button>
+                )}
                 {check.kind !== "review" &&
                   check.kind !== "security" &&
                   (check.status === "pending" || check.status === "passed") && (
@@ -468,6 +614,7 @@ function checkInput(check: GoalCheck): GoalCheckInput {
     ...(url === undefined ? {} : { url }),
     ...(findings === undefined ? {} : { findings }),
     ...(decisionIds === undefined ? {} : { decisionIds }),
+    ...(check.testReport === undefined ? {} : { testReport: check.testReport }),
   };
 }
 
@@ -534,6 +681,7 @@ function CheckEditor({
           ...(url ? { url } : {}),
           ...(findings.length ? { findings } : {}),
           ...(decisionIds.length ? { decisionIds } : {}),
+          ...(record?.testReport === undefined ? {} : { testReport: record.testReport }),
         });
       }}
     >

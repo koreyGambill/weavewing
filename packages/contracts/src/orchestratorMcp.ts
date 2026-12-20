@@ -1,6 +1,6 @@
 import {
   GoalCheckId,
-  GoalCheckInput,
+  GoalCheckRecordInput,
   GoalDecisionId,
   GoalDecisionInput,
   GoalEvidenceReport,
@@ -800,7 +800,7 @@ export const OrchestratorMcpThreadGroupUpdateInput = Schema.Union([
     action: Schema.Literal("record_check"),
     checkId: GoalCheckId,
     expectedVersion: NonNegativeInt,
-    check: GoalCheckInput,
+    check: GoalCheckRecordInput,
   }),
   Schema.Struct({
     ...GroupUpdateFields,

@@ -1003,16 +1003,62 @@ describe("orchestrator MCP toolkit", () => {
           }
           expect((yield* invoke("weave_thread_group_update", report)).isError).not.toBe(true);
           expect((yield* invoke("weave_thread_group_update", report)).isError).toBe(true);
+          const exact = yield* invoke("weave_group_list", { goalId });
+          expect(exact.structuredContent).toMatchObject({
+            checks: [{ id: checkId, version: 1, status: "failed" }],
+          });
+          const testReport = {
+            attachmentVersion: 2,
+            selection: "selected",
+            outcome: "failed",
+            executed: ["query preserves unowned rows"],
+            criterion: "Retain unowned rows",
+            relevance: "relevant",
+            rationale: "The query dropped the fixture row.",
+          };
+          const attachReport = {
+            ...report,
+            expectedVersion: 1,
+            check: { ...report.check, testReport },
+          };
+          for (const invalid of [
+            { ...attachReport, checkId: decisionId, expectedVersion: 0 },
+            { ...attachReport, check: { ...attachReport.check, status: "passed" } },
+            {
+              ...attachReport,
+              check: {
+                ...attachReport.check,
+                testReport: { ...testReport, selection: "no-match" },
+              },
+            },
+          ]) {
+            expect((yield* invoke("weave_thread_group_update", invalid)).isError).toBe(true);
+          }
+          expect((yield* invoke("weave_thread_group_update", attachReport)).isError).not.toBe(true);
+          expect((yield* invoke("weave_thread_group_update", attachReport)).isError).toBe(true);
+          expect(
+            (yield* invoke("weave_thread_group_update", {
+              ...attachReport,
+              expectedVersion: 2,
+              check: {
+                ...attachReport.check,
+                testReport: { ...testReport, rationale: "Rewritten rationale" },
+              },
+            })).isError,
+          ).toBe(true);
+          expect((yield* invoke("weave_group_list", { goalId })).structuredContent).toMatchObject({
+            groups: [{ id: goalId, status: null }],
+            checks: [{ id: checkId, version: 2, status: "failed", testReport }],
+          });
           const withdraw = {
             action: "withdraw_check",
             groupId: goalId,
             checkId,
-            expectedVersion: 1,
+            expectedVersion: 2,
           };
           expect((yield* invoke("weave_thread_group_update", withdraw)).isError).not.toBe(true);
           expect((yield* invoke("weave_group_list", { goalId })).structuredContent).toMatchObject({
-            groups: [{ id: goalId, status: null }],
-            checks: [{ id: checkId, version: 2, withdrawn: true, status: "failed" }],
+            checks: [{ id: checkId, version: 3, withdrawn: true, status: "failed", testReport }],
           });
           expect(
             (yield* invoke("weave_group_list", { leadThreadId: parentThreadId })).structuredContent,
@@ -1023,25 +1069,17 @@ describe("orchestrator MCP toolkit", () => {
           expect(checkHistory.structuredContent).toMatchObject({
             history: {
               entries: [
+                { changes: [{ after: { checks: [{ version: 3, withdrawn: true, testReport }] } }] },
                 {
+                  actor: { kind: "thread", threadId: parentThreadId },
                   recordingTurn: { runId: expect.any(String), userMessageId: expect.any(String) },
                   changes: [
                     {
-                      before: {
-                        checks: [
-                          {
-                            id: checkId,
-                            version: 1,
-                            withdrawn: false,
-                            findings: report.check.findings,
-                          },
-                        ],
-                      },
-                      after: { checks: [{ version: 2, withdrawn: true }] },
+                      before: { checks: [{ id: checkId, version: 1 }] },
+                      after: { checks: [{ id: checkId, version: 2, testReport }] },
                     },
                   ],
                 },
-                { changes: [{ after: { checks: [{ id: checkId, version: 1 }] } }] },
               ],
             },
           });
@@ -1078,7 +1116,7 @@ describe("orchestrator MCP toolkit", () => {
                 type: "group.record-check",
                 groupId: goalId,
                 checkId: GoalCheckId.make(checkId),
-                expectedVersion: 2,
+                expectedVersion: 3,
                 check: {
                   title: "Query review",
                   kind: "review",
@@ -1089,11 +1127,19 @@ describe("orchestrator MCP toolkit", () => {
             ],
           });
           expect(
-            (yield* invoke("weave_thread_group_update", { ...withdraw, expectedVersion: 3 }))
+            (yield* invoke("weave_thread_group_update", { ...withdraw, expectedVersion: 4 }))
               .isError,
           ).toBe(true);
           expect((yield* invoke("weave_group_list", { goalId })).structuredContent).toMatchObject({
-            checks: [{ id: checkId, version: 3, status: "waived", recordedBy: { kind: "user" } }],
+            checks: [
+              {
+                id: checkId,
+                version: 4,
+                status: "waived",
+                recordedBy: { kind: "user" },
+                testReport,
+              },
+            ],
           });
           expect(
             (yield* invoke("weave_group_list", { goalId: subgoalId })).structuredContent,
@@ -1139,7 +1185,7 @@ describe("orchestrator MCP toolkit", () => {
             },
           };
           for (const denied of [
-            { ...report, expectedVersion: 3 },
+            { ...report, expectedVersion: 4 },
             { ...result, expectedVersion: 1 },
             { ...result, groupId: subgoalId },
             { ...result, check: { ...result.check, title: "Different title" } },
@@ -1236,6 +1282,99 @@ describe("orchestrator MCP toolkit", () => {
             ],
           });
           yield* groups.dispatch(helperReport, helper);
+          const advertised = server.tools.find(
+            ({ tool }) => tool.name === "weave_thread_group_update",
+          );
+          expect(JSON.stringify(advertised?.tool.inputSchema)).toContain('"attemptOutcome"');
+          const pendingReview = {
+            ...report,
+            checkId: "4ed555e1-f476-420f-aa12-a667cedeb5f2",
+            check: {
+              title: "Follow-up review",
+              kind: "review",
+              status: "pending",
+              revision: "abc",
+            },
+          };
+          yield* groups.dispatch({
+            commandId: CommandId.make("user-assigns-follow-up-review"),
+            commands: [
+              {
+                type: "group.record-check",
+                groupId: GroupId.make(goalId),
+                checkId: GoalCheckId.make(pendingReview.checkId),
+                expectedVersion: 0,
+                check: {
+                  title: "Follow-up review",
+                  kind: "review",
+                  status: "pending",
+                  revision: "abc",
+                  reason: "Review the full query.",
+                },
+              },
+            ],
+          });
+          const attempt = {
+            ...pendingReview,
+            expectedVersion: 1,
+            check: {
+              ...pendingReview.check,
+              attemptOutcome: "inconclusive",
+              reason: "The reference fixture was unavailable.",
+            },
+          };
+          for (const check of [
+            { ...pendingReview.check, attemptOutcome: "inconclusive" },
+            { ...attempt.check, revision: "stale" },
+            { ...attempt.check, status: "failed" },
+            { ...attempt.check, summary: "Do not silently discard this." },
+          ]) {
+            expect(
+              (yield* invoke("weave_thread_group_update", { ...attempt, check })).isError,
+            ).toBe(true);
+          }
+          expect((yield* invoke("weave_thread_group_update", attempt)).isError).not.toBe(true);
+          expect((yield* invoke("weave_thread_group_update", attempt)).isError).toBe(true);
+          const attempted = yield* invoke("weave_group_list", { goalId });
+          expect(attempted.structuredContent).toMatchObject({
+            checks: expect.arrayContaining([
+              expect.objectContaining({
+                id: pendingReview.checkId,
+                status: "pending",
+                version: 2,
+                attemptOutcome: "inconclusive",
+                attemptReason: attempt.check.reason,
+                reason: "Review the full query.",
+                recordedBy: { kind: "user" },
+              }),
+            ]),
+          });
+          expect(
+            (yield* invoke("weave_thread_group_update", {
+              ...pendingReview,
+              expectedVersion: 2,
+              check: { ...pendingReview.check, status: "passed" },
+            })).isError,
+          ).not.toBe(true);
+          const verdict = yield* invoke("weave_group_list", { goalId });
+          expect(verdict.structuredContent).toMatchObject({
+            checks: expect.arrayContaining([
+              expect.objectContaining({
+                id: pendingReview.checkId,
+                status: "passed",
+                version: 3,
+                reason: "Review the full query.",
+              }),
+            ]),
+          });
+          expect(verdict.structuredContent).not.toMatchObject({
+            checks: expect.arrayContaining([
+              expect.objectContaining({
+                id: pendingReview.checkId,
+                attemptOutcome: "inconclusive",
+              }),
+            ]),
+          });
           const independentReview = {
             ...report,
             checkId: "4ed555e1-f476-420f-aa12-a667cedeb5f1",
