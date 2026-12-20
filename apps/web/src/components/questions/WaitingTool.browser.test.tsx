@@ -160,6 +160,7 @@ vi.mock(import("../../state/threadQuestions"), async (original) => {
       if (enabled && ref) workspaceReads(ref.threadId);
       return {
         workspace: (enabled && ref && workspaces.get(ref.threadId)) as ThreadWorkspace,
+        loading: false,
         sentNotes: [],
         refresh: workspaceReads,
         error: null,
