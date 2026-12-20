@@ -1,0 +1,62 @@
+import { EnvironmentId } from "@weave/contracts";
+import { expect, it, vi } from "vite-plus/test";
+import { page, userEvent } from "vite-plus/test/browser";
+import "~/index.css";
+import { render } from "../../../test/render";
+import { randomUUID } from "../../lib/utils";
+import { GoalCheckStarters } from "./GoalCheckStarters";
+
+it("keeps starter preferences scoped and applies only the saved ordered steps", async () => {
+  const onApply = vi.fn();
+  const environmentId = EnvironmentId.make(randomUUID());
+  const controls = (projectId: string, environment = environmentId) => (
+    <GoalCheckStarters
+      environmentId={environment}
+      projectId={projectId}
+      remaining={48}
+      busy={false}
+      onApply={onApply}
+    />
+  );
+  await using screen = await render(controls("project-a"));
+  screen.getByRole("button", { name: "Customize starters" }).element().focus();
+  await userEvent.keyboard("{Enter}");
+  const dialog = page.getByRole("dialog", { name: "Checklist starters" });
+  await dialog.getByRole("textbox", { name: "Step 1 name" }).fill("Build it");
+  await dialog.getByRole("button", { name: "Move step 1 down" }).click();
+  await dialog.getByRole("button", { name: "Remove step 1" }).click();
+  await dialog.getByRole("button", { name: "Add step" }).click();
+  await dialog.getByRole("textbox", { name: "Step 6 name" }).fill("Final check");
+  await dialog.getByRole("combobox", { name: "Step 6 kind" }).click();
+  await page.getByRole("option", { name: "Testing" }).click();
+  await dialog.getByRole("button", { name: "Save starters" }).click();
+  expect(onApply).not.toHaveBeenCalled();
+  await screen.getByRole("button", { name: "Start with code checks" }).click();
+  expect(onApply).toHaveBeenCalledWith([
+    { title: "Build it", kind: "implementation" },
+    { title: "Code review", kind: "review" },
+    { title: "Documentation", kind: "docs" },
+    { title: "Landing", kind: "landing" },
+    { title: "Verification", kind: "verification" },
+    { title: "Final check", kind: "test" },
+  ]);
+
+  await screen.getByRole("button", { name: "Customize starters" }).click();
+  await dialog.getByRole("checkbox", { name: "Enable code starter" }).click();
+  await dialog.getByRole("button", { name: "Save starters" }).click();
+  const starter = screen.getByRole("button", { name: "Start with code checks" });
+  await expect.element(starter).not.toBeInTheDocument();
+  await screen.rerender(controls("project-b"));
+  await expect.element(starter).toBeEnabled();
+  await screen.rerender(controls("project-a", EnvironmentId.make(randomUUID())));
+  await expect.element(starter).toBeEnabled();
+  await screen.rerender(controls("project-a"));
+  await expect.element(starter).not.toBeInTheDocument();
+  await screen.getByRole("button", { name: "Customize starters" }).click();
+  await dialog.getByRole("button", { name: "Restore defaults" }).click();
+  await dialog.getByRole("button", { name: "Save starters" }).click();
+  await starter.click();
+  expect(onApply).toHaveBeenLastCalledWith(
+    expect.arrayContaining([{ title: "Implementation", kind: "implementation" }]),
+  );
+});
