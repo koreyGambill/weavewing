@@ -95,5 +95,14 @@ test(
       'document.querySelector("[aria-label^=Check][aria-label$=history]")?.scrollIntoView({block:"center"})',
     );
     await app.screenshot("attempt-history");
+    await activate("Withdraw check");
+    await screen.getByText("Withdrawn checks (1)").focus();
+    await browser.keyboard.press("Enter");
+    await activate("Restore Verify export rules");
+    await expect(screen.getByText("Last attempt · Inconclusive")).toBeVisible();
+    await expect(screen.getByText(/Report attached by a user/)).toBeVisible();
+    await expect(screen.getByText(/Attempt recorded by a user/)).toBeVisible();
+    await expect(screen.getByRole("button", "Verify export rules Pending")).toBeVisible();
+    await app.screenshot("restored-evidence");
   },
 );

@@ -2842,6 +2842,20 @@ it.effect(
       const inconclusive = yield* run("review-inconclusive", [attempt], lead, turn.runId);
       const retry = yield* run("review-inconclusive", [attempt], lead, turn.runId);
       assert.equal(retry.sequence, inconclusive.sequence);
+      {
+        yield* run("parent-attempt", [{ ...attempt, groupId: fourth }]);
+        yield* run("withdraw-parent-review", [
+          { type: "group.withdraw-check", groupId: fourth, checkId, expectedVersion: 2 },
+        ]);
+        yield* run("restore-parent-review", [{ ...review, groupId: fourth, expectedVersion: 3 }]);
+        const restored = (yield* groups.list()).groups.find((item) => item.id === fourth)
+          ?.checks?.[0];
+        assert.equal(restored?.attemptReason, "Missing fixture");
+        assert.equal(restored?.attemptVersion, 2);
+        assert.deepEqual(restored?.attemptRecording?.actor, { kind: "user" });
+        assert.deepEqual(restored?.recordedBy, lead);
+        assert.equal(restored?.withdrawn, false);
+      }
       const testReport = {
         attachmentVersion: 3,
         selection: "selected" as const,
@@ -2858,6 +2872,33 @@ it.effect(
         lead,
         laterTurn.runId,
       );
+      yield* run("user-report", [
+        {
+          ...review,
+          groupId: fourth,
+          expectedVersion: 4,
+          check: { ...review.check, testReport: { ...testReport, attachmentVersion: 5 } },
+        },
+      ]);
+      const replaceUserReport = yield* Effect.flip(
+        run(
+          "replace-user-report",
+          [
+            {
+              ...review,
+              groupId: fourth,
+              expectedVersion: 5,
+              check: {
+                ...review.check,
+                testReport: { ...testReport, attachmentVersion: 6, supersedesVersion: 5 },
+              },
+            },
+          ],
+          lead,
+          laterTurn.runId,
+        ),
+      );
+      assert.equal(replaceUserReport.reason, "check-scope");
       const passed = yield* run(
         "review-passed",
         [
@@ -2914,6 +2955,8 @@ it.effect(
       assert.equal(earlier.entries[0]?.check?.reason, "Review the public interface.");
       assert.deepEqual(earlier.entries[0]?.check?.testReport, testReport);
       assert.deepEqual(latest.entries[0]?.check?.testReport, testReport);
+      assert.deepEqual(latest.entries[0]?.check?.reportRecording?.actor, lead);
+      assert.isUndefined(latest.entries[0]?.check?.attemptRecording);
       assert.isUndefined(latest.entries[0]?.check?.attemptReason);
       assert.deepEqual((yield* groups.history({ initiativeId: third, checkFor })).entries, []);
     }).pipe(Effect.provide(layer)),

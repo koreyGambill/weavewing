@@ -245,10 +245,14 @@ export const GoalCheckRecordInput = Schema.Struct({
   ...GoalCheckInput.fields,
   attemptOutcome: Schema.optionalKey(GoalCheckAttemptOutcome),
 });
+const CheckRecording = Schema.Struct({ actor: GroupHistoryActor, at: IsoDateTime });
 export const GoalCheck = Schema.Struct({
   ...GoalCheckInput.fields,
   attemptOutcome: Schema.optionalKey(GoalCheckAttemptOutcome),
   attemptReason: Schema.optionalKey(CheckDetail),
+  attemptVersion: Schema.optionalKey(PositiveInt),
+  attemptRecording: Schema.optionalKey(CheckRecording),
+  reportRecording: Schema.optionalKey(CheckRecording),
   id: GoalCheckId,
   version: PositiveInt,
   recordedBy: GroupHistoryActor,

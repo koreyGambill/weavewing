@@ -1327,6 +1327,7 @@ describe("orchestrator MCP toolkit", () => {
             { ...pendingReview.check, attemptOutcome: "inconclusive" },
             { ...attempt.check, revision: "stale" },
             { ...attempt.check, status: "failed" },
+            { ...attempt.check, summary: "Do not silently discard this." },
           ]) {
             expect(
               (yield* invoke("weave_thread_group_update", { ...attempt, check })).isError,

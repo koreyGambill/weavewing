@@ -432,9 +432,28 @@ export class GroupDecision {
         const report = withdrawn ? undefined : command.check.testReport;
         const priorReport = previous?.testReport;
         const attaching = report !== undefined && !NodeUtil.isDeepStrictEqual(report, priorReport);
+        const restoring =
+          !withdrawn &&
+          previous?.withdrawn &&
+          !attempt &&
+          !attaching &&
+          Object.keys(GoalCheckInput.fields).every((field) => {
+            const key = field as keyof GoalCheck;
+            return NodeUtil.isDeepStrictEqual(
+              previous[key],
+              command.check[field as keyof GoalCheckInput],
+            );
+          });
         if (attaching) {
           if (withdrawn || !previous || previous.withdrawn || attempt)
             return new GroupError({ reason: "check-conflict" });
+          const author = previous.reportRecording?.actor;
+          if (
+            actor.kind === "thread" &&
+            priorReport &&
+            (author?.kind !== "thread" || !sameThread(author, actor))
+          )
+            return new GroupError({ reason: "check-scope" });
           if (
             actor.kind === "thread" &&
             (current.status === "done" || current.status === "dropped")
@@ -470,8 +489,17 @@ export class GroupDecision {
             return new GroupError({ reason: "check-scope" });
           }
           if (!check.reason?.trim()) return new GroupError({ reason: "check-reason-required" });
+          if (
+            check.summary !== undefined ||
+            check.url !== undefined ||
+            check.findings !== undefined ||
+            check.decisionIds !== undefined ||
+            check.testReport !== undefined
+          )
+            return new GroupError({ reason: "check-conflict" });
         }
-        let content = attaching || attempt || withdrawn ? previous : command.check;
+        const keepRequirement = attaching || attempt || withdrawn || restoring;
+        let content = keepRequirement ? previous : command.check;
         const userDefined = previous?.recordedBy.kind === "user" || previous?.userDefined;
         if (!attaching && !attempt && actor.kind === "thread") {
           if (
@@ -506,6 +534,8 @@ export class GroupDecision {
             const {
               attemptOutcome: _outcome,
               attemptReason: _reason,
+              attemptVersion: _attemptVersion,
+              attemptRecording: _attemptRecording,
               ...previousContent
             } = previous;
             content = {
@@ -538,18 +568,26 @@ export class GroupDecision {
           return new GroupError({ reason: "check-decision-scope" });
         }
         const retainedReport = report ?? priorReport;
+        const reportRecording = attaching ? { actor, at: this.now } : previous?.reportRecording;
         const revision = {
           ...content,
           ...(retainedReport === undefined ? {} : { testReport: retainedReport }),
+          ...(reportRecording ? { reportRecording } : {}),
           id: checkId,
           version: expectedVersion + 1,
-          recordedBy: (attaching || attempt) && previous ? previous.recordedBy : actor,
-          recordedAt: (attaching || attempt) && previous ? previous.recordedAt : this.now,
+          recordedBy: keepRequirement && previous ? previous.recordedBy : actor,
+          recordedAt: keepRequirement && previous ? previous.recordedAt : this.now,
           withdrawn,
           ...(attempt && command.check.reason !== undefined
-            ? { attemptOutcome: "inconclusive" as const, attemptReason: command.check.reason }
+            ? {
+                attemptOutcome: "inconclusive" as const,
+                attemptReason: command.check.reason,
+                attemptVersion: expectedVersion + 1,
+                attemptRecording: { actor, at: this.now },
+              }
             : {}),
-          ...(!attaching && !attempt && actor.kind === "thread" && userDefined
+          ...((withdrawn && actor.kind === "user") ||
+          (!attaching && !attempt && actor.kind === "thread" && userDefined)
             ? { userDefined: true as const }
             : {}),
         };

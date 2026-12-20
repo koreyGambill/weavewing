@@ -361,6 +361,7 @@ it("attaches and replaces reported test evidence while preserving the check outc
   await using screen = await render(view(check));
   await screen.getByRole("button", { name: "Verify the install Pending" }).click();
   await screen.getByRole("button", { name: "Attach test report" }).click();
+  await expect.element(screen.getByRole("button", { name: "Add check" })).toBeDisabled();
   await screen.getByRole("combobox", { name: "Selection" }).click();
   await page.getByRole("option", { name: "Selected", exact: true }).click();
   await screen
@@ -427,6 +428,7 @@ it("records an inconclusive review against the current revision and keeps it pen
   await screen.getByRole("button", { name: "Save attempt" }).click();
   expect(rpc.dispatch).not.toHaveBeenCalled();
   await screen.getByRole("textbox", { name: "Attempt reason" }).fill("Fixture unavailable");
+  await expect.element(screen.getByRole("button", { name: "Add check" })).toBeDisabled();
   await screen.getByRole("button", { name: "Save attempt" }).click();
   expect(rpc.dispatch).toHaveBeenCalledTimes(1);
   expect(rpc.dispatch.mock.calls[0]?.[0].input.commands).toEqual([

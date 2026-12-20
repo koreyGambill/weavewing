@@ -84,7 +84,10 @@ function CheckHistory({ environmentId, initiativeId, goal, check }: Props) {
           const { actor, recordingTurn } = entry;
           const testReport = testReportForVersion(version.version, version.testReport);
           const inconclusive =
-            !testReport && !version.withdrawn && version.attemptOutcome === "inconclusive";
+            !testReport &&
+            !version.withdrawn &&
+            version.attemptOutcome === "inconclusive" &&
+            (version.attemptVersion ?? version.version) === version.version;
           const source =
             actor.kind === "thread"
               ? threads.find(

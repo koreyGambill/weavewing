@@ -65,6 +65,34 @@ function Outcome({ status }: { status: GoalCheckStatus }) {
   );
 }
 
+function Recorder({
+  label,
+  actor,
+  at,
+}: {
+  label: string;
+  actor: GoalCheck["recordedBy"];
+  at: string;
+}) {
+  return (
+    <p className="text-xs text-muted-foreground">
+      {label}{" "}
+      {actor.kind === "thread" ? (
+        <ThreadLink thread={actor} title="Agent thread" />
+      ) : actor.kind === "user" ? (
+        "a user"
+      ) : (
+        "the system"
+      )}{" "}
+      ·{" "}
+      <Tooltip>
+        <TooltipTrigger render={<time dateTime={at}>{formatRelativeTimeLabel(at)}</time>} />
+        <TooltipPopup>{new Date(at).toLocaleString()}</TooltipPopup>
+      </Tooltip>
+    </p>
+  );
+}
+
 /** Shows the goal’s recorded checks and edits them through the goal command boundary. */
 export function GoalChecks({
   environmentId,
@@ -99,6 +127,7 @@ export function GoalChecks({
   const canAdd = mutation.allowed && remaining > 0;
   const [historyOpen, setHistoryOpen] = useState(false);
   const [withdrawnHistory, setWithdrawnHistory] = useState<GoalCheckId | null>(null);
+  const editing = draft !== null || attemptDraft !== null || reportDraftVersion !== null;
   const currentDraft = goal.checks?.find((item) => item.id === draft?.id);
   const stale = draft !== null && (currentDraft?.version ?? 0) !== (draft.record?.version ?? 0);
 
@@ -148,7 +177,7 @@ export function GoalChecks({
                   aria-label={item.title + " " + step.label}
                   aria-expanded={active}
                   aria-controls={active ? panelId : undefined}
-                  disabled={busy}
+                  disabled={busy || editing}
                   onClick={() => select(selected === item.id ? null : item.id)}
                 >
                   <span
@@ -178,7 +207,7 @@ export function GoalChecks({
           <Button
             size="sm"
             variant="ghost"
-            disabled={busy}
+            disabled={busy || editing}
             onClick={() => {
               select(null);
               setDraft({ id: GoalCheckId.make(randomUUID()) });
@@ -222,7 +251,7 @@ export function GoalChecks({
                     size="xs"
                     variant="outline"
                     aria-label={`Restore ${item.title}`}
-                    disabled={busy || draft !== null}
+                    disabled={busy || editing}
                     onClick={async () => {
                       if (await record(item.id, item.version, checkInput(item))) select(item.id);
                     }}
@@ -280,6 +309,9 @@ export function GoalChecks({
               <div>
                 <p className="font-medium">Last attempt · Inconclusive</p>
                 <p className="whitespace-pre-wrap">{check.attemptReason}</p>
+                {check.attemptRecording && (
+                  <Recorder label="Attempt recorded by" {...check.attemptRecording} />
+                )}
               </div>
             )}
             {check.summary && <p className="whitespace-pre-wrap">{check.summary}</p>}
@@ -353,29 +385,20 @@ export function GoalChecks({
                 </ul>
               </div>
             )}
-            <p className="text-xs text-muted-foreground">
-              {check.attemptOutcome === "inconclusive" ? "Requirement recorded by" : "Recorded by"}{" "}
-              {check.recordedBy.kind === "thread" ? (
-                <ThreadLink thread={check.recordedBy} title="Agent thread" />
-              ) : check.recordedBy.kind === "user" ? (
-                "a user"
-              ) : (
-                "the system"
-              )}{" "}
-              ·{" "}
-              <Tooltip>
-                <TooltipTrigger
-                  render={
-                    <time dateTime={check.recordedAt}>
-                      {formatRelativeTimeLabel(check.recordedAt)}
-                    </time>
-                  }
-                />
-                <TooltipPopup>{new Date(check.recordedAt).toLocaleString()}</TooltipPopup>
-              </Tooltip>
-            </p>
+            <Recorder
+              label={
+                check.attemptOutcome || check.testReport ? "Requirement recorded by" : "Recorded by"
+              }
+              actor={check.recordedBy}
+              at={check.recordedAt}
+            />
             {check.testReport && (
-              <TestReportDetails report={check.testReport} currentRevision={check.revision} />
+              <div className="space-y-1">
+                <TestReportDetails report={check.testReport} currentRevision={check.revision} />
+                {check.reportRecording && (
+                  <Recorder label="Report attached by" {...check.reportRecording} />
+                )}
+              </div>
             )}
             {mutation.allowed &&
               attemptDraft === null &&
