@@ -561,16 +561,27 @@ export const GroupHistoryEntry = Schema.Struct({
    */
   recordingTurn: Schema.optionalKey(GroupHistoryRecordingTurn),
   changes: Schema.Array(GroupHistoryChange),
+  check: Schema.optionalKey(GoalCheck),
   evidence: Schema.optionalKey(GoalEvidence),
   correctedBySequence: Schema.optionalKey(Schema.NullOr(PositiveInt)),
 });
 
+const GoalCheckHistoryRef = Schema.Struct({ goalId: GroupId, checkId: GoalCheckId });
+
 export const GroupHistoryInput = Schema.Struct({
+  checkFor: Schema.optionalKey(GoalCheckHistoryRef),
   evidenceFor: Schema.optionalKey(GoalCompletionRef),
   initiativeId: GroupId,
   beforeSequence: Schema.optionalKey(NonNegativeInt),
   limit: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 100 }))),
-});
+}).check(
+  Schema.makeFilter(
+    ({ checkFor, evidenceFor }) => checkFor === undefined || evidenceFor === undefined,
+    {
+      expected: "at most one history filter",
+    },
+  ),
+);
 export type GroupHistoryInput = typeof GroupHistoryInput.Type;
 
 /** Newest first. Pass nextBeforeSequence as beforeSequence to continue. */

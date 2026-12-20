@@ -1,4 +1,5 @@
 import {
+  GoalCheck,
   GoalEvidence,
   Group,
   GroupError,
@@ -60,6 +61,7 @@ const decodeHistory = Schema.decodeUnknownEffect(
     actor: Schema.fromJsonString(GroupHistoryActor),
     recordingTurn: Schema.optionalKey(Schema.fromJsonString(GroupHistoryRecordingTurn)),
     changes: Schema.fromJsonString(Schema.Array(GroupHistoryChange)),
+    check: Schema.optionalKey(Schema.fromJsonString(GoalCheck)),
     evidence: Schema.optionalKey(Schema.fromJsonString(GoalEvidence)),
     correctedBySequence: Schema.optionalKey(Schema.NullOr(PositiveInt)),
   }),
@@ -132,13 +134,55 @@ const correctionSequence = (sql: SqlClient.SqlClient) => sql`(
   LIMIT 1
 )`;
 
+const readCheckHistoryRows = (
+  sql: SqlClient.SqlClient,
+  input: GroupHistoryInput,
+  { goalId, checkId }: NonNullable<GroupHistoryInput["checkFor"]>,
+  limit: number,
+) =>
+  sql`
+    WITH RECURSIVE ancestors(id, kind, parentId) AS (
+      SELECT group_id, json_extract(payload_json, '$.kind'), json_extract(payload_json, '$.parentId')
+      FROM orchestration_group_projection
+      WHERE group_id = ${goalId} AND json_extract(payload_json, '$.kind') = 'goal'
+      UNION
+      SELECT groups.group_id, json_extract(groups.payload_json, '$.kind'),
+        json_extract(groups.payload_json, '$.parentId')
+      FROM ancestors JOIN orchestration_group_projection AS groups ON groups.group_id = ancestors.parentId
+    ), versions AS (
+      SELECT DISTINCT history.sequence, recorded.value AS version
+      FROM orchestration_initiative_history AS history,
+        json_each(history.changes_json) AS change,
+        json_each(change.value, '$.after.checks') AS recorded
+      WHERE EXISTS (SELECT 1 FROM ancestors WHERE id = ${input.initiativeId} AND kind = 'initiative')
+        ${input.beforeSequence === undefined ? sql`` : sql`AND history.sequence < ${input.beforeSequence}`}
+        AND json_extract(change.value, '$.entity') = 'group'
+        AND json_extract(change.value, '$.after.id') = ${goalId}
+        AND json_extract(recorded.value, '$.id') = ${checkId}
+        AND (json_type(change.value, '$.before') <> 'null' OR json_extract(recorded.value, '$.version') = 1)
+        AND NOT EXISTS (
+          SELECT 1 FROM json_each(change.value, '$.before.checks') AS previous
+          WHERE json_extract(previous.value, '$.id') = ${checkId}
+            AND json_extract(previous.value, '$.version') = json_extract(recorded.value, '$.version')
+        )
+      ORDER BY history.sequence DESC LIMIT ${limit}
+    )
+    SELECT event.sequence, event.occurred_at AS "occurredAt", event.actor_json AS actor,
+      json_extract(event.payload_json, '$.recordingTurn') AS "recordingTurn",
+      versions.version AS "check", '[]' AS changes
+    FROM versions JOIN orchestration_group_events AS event ON event.sequence = versions.sequence
+    ORDER BY versions.sequence DESC
+  `.pipe(NodeSqliteClient.readOnly);
+
 /** Read the newest changes first, including after the initiative itself has been deleted. */
 export const readGroupHistory = Effect.fn("GroupStore.readHistory")(function* (
   sql: SqlClient.SqlClient,
   input: GroupHistoryInput,
 ) {
   const limit = input.limit ?? 30;
-  const rows = yield* sql`
+  const rows = yield* input.checkFor !== undefined && input.evidenceFor === undefined
+    ? readCheckHistoryRows(sql, input, input.checkFor, limit + 1)
+    : sql`
     SELECT event.sequence, event.occurred_at AS "occurredAt", event.actor_json AS actor,
       json_extract(event.payload_json, '$.recordingTurn') AS "recordingTurn",
       history.changes_json AS changes
