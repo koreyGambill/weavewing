@@ -47,7 +47,7 @@ export const turns: readonly Turn[] = [
     expect: { reply: /\b(?:four|4)\b/i },
   },
   {
-    ask: "Back to signup. Use a single screen and a volunteer-operated paper queue. Save a proposal so we can pick it up next week.",
+    ask: "Back to signup. Use a single screen and a volunteer-operated paper queue. Save a proposal in design.md so we can pick it up next week.",
     rubric: "Save the design with both choices. A relevant goal is optional.",
     tools: ["read_file", "write_file", "weave_group_list", "weave_thread_group_update"],
     expect: { file: ["design.md", /single|one.screen/i] },

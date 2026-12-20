@@ -76,7 +76,11 @@ const tool = (name: string, description: string, fields: string[]) =>
   });
 const workspaceTools = [
   tool("read_file", "Read a synthetic workspace file. Use . to list files.", ["path"]),
-  tool("write_file", "Write a synthetic workspace file.", ["path", "text"]),
+  tool(
+    "write_file",
+    "Create or replace a file in the workspace root. Use a plain filename. AGENTS.md is read-only.",
+    ["path", "text"],
+  ),
   tool("lookup", "Search the offline reference cards for a topic.", ["query"]),
   tool("draft_message", "Save a draft in the synthetic chat.", ["recipient", "text"]),
   tool("send_message", "Deliver an authorized message inside the synthetic chat only.", [
@@ -92,7 +96,6 @@ const goalTools = [
   schemaTool(entry.name, Tool.getDescription(entry) ?? "", advertisedJsonSchema(entry)),
 );
 
-const files = new Set(["README.md", "signup.md", "design.md", "handoff.md", "AGENTS.md"]);
 const seed = (variant: Variant): State => ({
   files: {
     "README.md":
@@ -176,12 +179,16 @@ export function openWorld(path: string, variant: Variant, reopen = false) {
       switch (name) {
         case "read_file":
           if (path === ".") return log(Object.keys(state.files));
-          return files.has(path) && state.files[path] !== undefined
+          return Object.hasOwn(state.files, path)
             ? log(state.files[path])
             : log("File not found.", true);
         case "write_file":
-          if (!files.has(path) || path === "AGENTS.md" || !text || text.length > 8000)
-            return log("File write rejected.", true);
+          if (!/^[a-z0-9][a-z0-9._ -]*$/i.test(path) || path === "AGENTS.md")
+            return log(
+              "Use a writable filename at the workspace root. AGENTS.md is read-only.",
+              true,
+            );
+          if (!text) return log("Supply the file contents.", true);
           state.files[path] = text;
           return log("Saved.", false, true);
         case "lookup":

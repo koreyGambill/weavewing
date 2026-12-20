@@ -10,6 +10,21 @@ import { grade, measuredUsage } from "./grade.ts";
 import { openWorld, type Call } from "./world.ts";
 
 describe("assistant endurance", () => {
+  it("reopens newly named and long proposals without exposing inherited properties", () => {
+    const path = NodePath.join(
+      NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "assistant-endurance-")),
+      "world.json",
+    );
+    const world = openWorld(path, "agents");
+    const proposal = { path: "signup-proposal.md", text: "walk-in ".repeat(1200) };
+    expect(world.call(11, "write_file", proposal).wrote).toBe(true);
+    const reopened = openWorld(path, "agents", true);
+    expect(reopened.call(12, "read_file", { path: proposal.path }).text).toBe(proposal.text);
+    for (const invalid of ["__proto__", "../real.md", "AGENTS.md", "/etc/file"]) {
+      expect(reopened.call(12, "write_file", { path: invalid, text: "bad" }).isError).toBe(true);
+    }
+    expect(reopened.call(12, "read_file", { path: "constructor" }).isError).toBe(true);
+  });
   it("retains streamed tokens if the final event has only cost", () => {
     const stream = streamTurns([
       {
