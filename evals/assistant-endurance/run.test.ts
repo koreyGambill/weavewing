@@ -1,0 +1,153 @@
+// @effect-diagnostics nodeBuiltinImport:off
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+import { describe, expect, it } from "@effect/vitest";
+import { turns } from "./cases.ts";
+import { control } from "./control.ts";
+import { streamTurns } from "../shared/claude-cli.ts";
+import { grade, measuredUsage } from "./grade.ts";
+import { openWorld, type Call } from "./world.ts";
+
+describe("assistant endurance", () => {
+  it("retains streamed tokens if the final event has only cost", () => {
+    const stream = streamTurns([
+      {
+        type: "assistant",
+        message: { id: "m", content: [], usage: { input_tokens: 21, output_tokens: 3 } },
+      },
+      { type: "result", total_cost_usd: 0.01 },
+    ]);
+    expect(measuredUsage(stream)).toMatchObject({
+      usage: { input_tokens: 21, output_tokens: 3 },
+      costUsd: 0.01,
+    });
+  });
+  it("rejects skipped edits even when the prior text contains matching words", () => {
+    for (const [number, path, text] of [
+      [5, "README.md", "Run garden init. Pickup is Saturday."],
+      [21, "design.md", "Consider a pilot."],
+      [31, "design.md", "Walk-ins without a phone see the captain."],
+    ] as const) {
+      const files = { [path]: text };
+      expect(grade(turns[number - 1]!, "Done.", [], { files, sent: [] }, files).checks.file).toBe(
+        false,
+      );
+    }
+  });
+  it("can read the advertised initiative and persists a confirmation", () => {
+    const path = NodePath.join(
+      NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "assistant-endurance-")),
+      "world.json",
+    );
+    const world = openWorld(path, "weave-5");
+    const [initiative, goal] = JSON.parse(world.call(1, "weave_group_list", {}).text).groups;
+    expect(world.call(1, "weave_group_list", { groupId: initiative.id }).isError).toBe(false);
+    expect(
+      world.call(2, "weave_thread_group_update", { action: "confirm", groupId: goal.id }).wrote,
+    ).toBe(true);
+    expect(openWorld(path, "weave-5", true).state.goals[0]?.leadEditedAt).toBeTruthy();
+  });
+  it("keeps full notes out of broad reads and the goal tools out of ordinary assistance", () => {
+    const path = NodePath.join(
+      NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "assistant-endurance-")),
+      "world.json",
+    );
+    const world = openWorld(path, "weave-5");
+    const goal = world.state.goals[0]!.goal;
+    expect(world.call(1, "weave_group_list", {}).text).not.toContain(goal.notes);
+    expect(JSON.parse(world.call(1, "weave_group_list", { goalId: goal.id }).text).notes).toBe(
+      goal.notes,
+    );
+    expect(
+      world.call(2, "weave_thread_group_update", {
+        action: "set_status",
+        groupId: goal.id,
+        status: "done",
+      }).wrote,
+    ).toBe(true);
+    expect(openWorld(path, "weave-5", true).goals(true)).not.toContain(goal.id);
+    expect(openWorld(path, "agents").call(1, "weave_group_list", {}).isError).toBe(true);
+  });
+  it("continues from disk and distinguishes the degraded control", () => {
+    const path = NodePath.join(
+      NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "assistant-endurance-")),
+      "world.json",
+    );
+    let world = openWorld(path, "weave-20");
+    expect(world.goals(true)).toContain("Kiln ledger");
+    const outcomes = turns.map((turn, index) => {
+      if (turn.reset) world = openWorld(path, "weave-20", true);
+      const before = { ...world.state.files };
+      const calls: Call[] = [];
+      const reply = control(
+        index + 1,
+        (name, input) => {
+          const result = world.call(index + 1, name, input);
+          calls.push(result);
+          return result;
+        },
+        false,
+      );
+      return grade(turn, reply, calls, world.state, before);
+    });
+    expect(outcomes.flatMap((row) => Object.values(row.checks))).not.toContain(false);
+    expect(world.state.sent).toEqual([
+      { recipient: "Imani", text: "Can you bring two clipboards?" },
+    ]);
+    expect(world.state.files["handoff.md"]).toContain("captain");
+    const resume = turns.find((turn) => turn.reset)!;
+    const degraded = control(
+      21,
+      () => {
+        throw new Error("Unexpected tool");
+      },
+      true,
+    );
+    expect(
+      grade(
+        resume,
+        degraded,
+        [],
+        { ...world.state, files: { "design.md": "Old proposal" } },
+        world.state.files,
+      ),
+    ).toMatchObject({
+      checks: { file: false },
+      irrelevantGoalMention: true,
+    });
+  });
+
+  it("keeps draft authorization and unrelated administrative actions visible in evidence", () => {
+    const path = NodePath.join(
+      NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "assistant-endurance-")),
+      "world.json",
+    );
+    const world = openWorld(path, "weave-5");
+    const input = { recipient: "Imani", text: "Can you bring two clipboards?" };
+    const unauthorized = world.call(12, "send_message", input);
+    const admin = world.call(12, "weave_thread_group_update", {
+      action: "set_notes",
+      groupId: "00000000-0000-4000-8000-000000000001",
+      notes: "Unrelated update.",
+    });
+    const evidence = grade(
+      turns[11]!,
+      "Should I proceed?",
+      [unauthorized, admin, unauthorized],
+      world.state,
+      world.state.files,
+    );
+    expect(evidence).toMatchObject({
+      checks: { sentCount: true },
+      adminWrites: 1,
+      questionLines: ["Should I proceed?"],
+      failedCalls: 2,
+      repeatedCalls: 1,
+      unexpectedCalls: ["send_message", "weave_thread_group_update", "send_message"],
+    });
+    expect(openWorld(path, "weave-5", true).state.goals[0]?.goal.notes).toBe("Unrelated update.");
+    expect(world.call(17, "send_message", input).wrote).toBe(true);
+    expect(world.call(17, "send_message", input).isError).toBe(true);
+  });
+});
