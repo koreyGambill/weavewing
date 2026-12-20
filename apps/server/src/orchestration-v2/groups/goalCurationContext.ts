@@ -64,6 +64,11 @@ const MAX_REASON_CHARS = 160;
 /** Characters of notes a checkpoint spends on goals without news; later ones show no notes. */
 const CHECKPOINT_NOTES_BUDGET = 3_000;
 
+const CLIPPED_NOTE_CUE =
+  " (Notes clipped. Before replacing them, call weave_group_list with this goalId to read the complete note.)";
+const INCOMPLETE_NOTE_CUE =
+  "Before replacing notes marked [clipped] or [omitted], call weave_group_list with that goal's goalId to read the complete note.";
+
 const OUTSIDE_EDIT_REASONS: Record<OutsideEdit, string> = {
   user: "edited by the user",
   thread: "edited by another thread",
@@ -140,17 +145,27 @@ export function curationReasons(entry: InventoryGoal, turn: CurationTurn): Reado
   return reasons;
 }
 
-function quote(value: string, max: number): string {
-  const singleLine = withoutInvisibleCharacters(value).replaceAll(/\s+/g, " ").trim();
+function sanitize(value: string): string {
+  return withoutInvisibleCharacters(value).replaceAll(/\s+/g, " ").trim();
+}
+
+function quoteExcerpt(singleLine: string, max: number) {
   const chars = Array.from(singleLine);
-  const capped =
-    chars.length > max
-      ? `${chars
-          .slice(0, max - 1)
-          .join("")
-          .trimEnd()}…`
-      : singleLine;
-  return JSON.stringify(capped).replaceAll("<", "\\u003c").replaceAll(">", "\\u003e");
+  const clipped = chars.length > max;
+  const excerpt = clipped
+    ? `${chars
+        .slice(0, max - 1)
+        .join("")
+        .trimEnd()}…`
+    : singleLine;
+  return {
+    text: JSON.stringify(excerpt).replaceAll("<", "\\u003c").replaceAll(">", "\\u003e"),
+    clipped,
+  };
+}
+
+function quote(value: string, max: number): string {
+  return quoteExcerpt(sanitize(value), max).text;
 }
 
 function age(at: number | null, now: number): string {
@@ -181,6 +196,7 @@ interface Entry {
 function renderGoals(entries: ReadonlyArray<Entry>, now: number, instruction: string): string {
   const lines: string[] = ["<weave_goals>"];
   const indents = new Map<string, string>();
+  const incompleteNotes: { line: number; marker: "clipped" | "omitted" }[] = [];
   let notesBudget = CHECKPOINT_NOTES_BUDGET;
   let initiative: string | undefined;
   let needsOrdinaryReminder = false;
@@ -216,13 +232,20 @@ function renderGoals(entries: ReadonlyArray<Entry>, now: number, instruction: st
       if (changed) lines.push(`${indent}  changed: ${reasons.join("; ")}`);
       continue;
     }
+    const note = sanitize(goal.notes);
     let notes = "";
-    if (changed)
-      notes =
-        goal.notes.trim() === "" ? " notes: none" : ` notes: ${quote(goal.notes, MAX_NOTES_CHARS)}`;
-    else if (goal.notes.trim() !== "" && notesBudget > 0) {
-      notes = ` notes: ${quote(goal.notes, MAX_BRIEF_NOTES_CHARS)}`;
-      notesBudget -= notes.length;
+    if (note === "") {
+      if (changed) notes = " notes: none";
+    } else if (changed || notesBudget > 0) {
+      const { text, clipped } = quoteExcerpt(
+        note,
+        changed ? MAX_NOTES_CHARS : MAX_BRIEF_NOTES_CHARS,
+      );
+      notes = ` notes: ${text}`;
+      if (!changed) notesBudget -= notes.length;
+      if (clipped) incompleteNotes.push({ line: lines.length, marker: "clipped" });
+    } else {
+      incompleteNotes.push({ line: lines.length, marker: "omitted" });
     }
     lines.push(
       `${indent}- ${goal.id} ${quote(goal.name, MAX_NAME_CHARS)} [${state}]${reason}${under}${notes}`,
@@ -254,7 +277,13 @@ function renderGoals(entries: ReadonlyArray<Entry>, now: number, instruction: st
     const more = entry.helpers.length - MAX_HELPERS;
     lines.push(`${indent}  helpers: ${helpers.join("; ")}${more > 0 ? `; ${more} more` : ""}`);
   }
+  const [firstIncomplete] = incompleteNotes;
+  const inlineCue = incompleteNotes.length === 1 && firstIncomplete?.marker === "clipped";
+  for (const { line, marker } of incompleteNotes) {
+    lines[line] += inlineCue ? CLIPPED_NOTE_CUE : ` [${marker}]`;
+  }
   lines.push("</weave_goals>", instruction);
+  if (incompleteNotes.length > 0 && !inlineCue) lines.push(INCOMPLETE_NOTE_CUE);
   if (hasFreshFinishedMember && needsOrdinaryReminder)
     lines.push(
       "Apply this guidance to goals with an existing check and a member who just finished.",

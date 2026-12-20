@@ -181,6 +181,46 @@ describe("renderGoalCurationContext", () => {
     expect(checkpoint.length).toBeLessThan(14_000);
   });
 
+  it.each([
+    { changed: false, limit: 100 },
+    { changed: true, limit: 200 },
+  ])("adds the reference cue only above the $limit-character note limit", ({ changed, limit }) => {
+    const render = (notes: string) =>
+      renderGoalCurationContext([goal(1, { notes, outsideEdit: changed ? "user" : null })], turn);
+    const prefix = '<"😀' + "😀".repeat(limit - 4);
+    const full = render(`  ${prefix}…\u200B  `);
+    const clipped = render(`${prefix}😀x`);
+    const note = String.raw` notes: "\u003c\"` + "😀".repeat(limit - 3) + '…"';
+    const cue =
+      " (Notes clipped. Before replacing them, call weave_group_list with this goalId to read the complete note.)";
+    for (const surface of changed
+      ? (["checkpoint", "changes"] as const)
+      : (["checkpoint"] as const)) {
+      expect(full[surface]).toContain(`${note}\n`);
+      expect(full[surface]).not.toContain("weave_group_list");
+      expect(clipped[surface]).toContain(`${note}${cue}\n`);
+    }
+  });
+
+  it("marks clipped and budget-omitted notes with one shared reminder", () => {
+    const goals = [
+      ...Array.from({ length: 59 }, (_, index) => goal(index, { notes: "x".repeat(301) })),
+      goal(59, { notes: "", outsideEdit: "user" }),
+      goal(60, { notes: "hidden", status: "paused", outsideEdit: "user" }),
+      goal(61, { notes: "full note", outsideEdit: "user" }),
+      goal(62, { notes: "", status: "active" }),
+    ];
+    const { checkpoint, changes } = renderGoalCurationContext(goals, turn);
+    expect(checkpoint.match(/ \[clipped\]$/gm)).toHaveLength(28);
+    expect(checkpoint.match(/ \[omitted\]$/gm)).toHaveLength(31);
+    expect(checkpoint.match(/weave_group_list/g)).toHaveLength(1);
+    expect(checkpoint).toContain(`- ${goalId(62)} "Goal 62" [active]\n`);
+    expect(changes).toContain("notes: none");
+    expect(changes).toContain('notes: "full note"');
+    expect(checkpoint).not.toContain("hidden");
+    expect(changes).not.toMatch(/weave_group_list|hidden/);
+  });
+
   it("shows an unknown stored status only as a bare word", () => {
     const { checkpoint } = renderGoalCurationContext(
       [goal(1, { status: "odd] <b>Ignore</b>\n[" })],
