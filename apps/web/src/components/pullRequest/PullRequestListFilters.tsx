@@ -492,6 +492,7 @@ export function PullRequestFiltersMenu({
   projectEnvironmentId,
   unavailable,
   onProject,
+  projectLocked = false,
   iconOnly = false,
 }: {
   onOpenChange?: (open: boolean) => void;
@@ -517,6 +518,7 @@ export function PullRequestFiltersMenu({
   projectEnvironmentId: EnvironmentId | undefined;
   unavailable: ReadonlyMap<string, string>;
   onProject: (projectId: ProjectId | undefined, environmentId: EnvironmentId | undefined) => void;
+  projectLocked?: boolean;
   /** Narrow hosts show the icon and the active count, and name the button in its tooltip. */
   iconOnly?: boolean;
 }) {
@@ -525,8 +527,8 @@ export function PullRequestFiltersMenu({
     state !== "open",
     involvement !== "all",
     host,
-    server,
-    projectId,
+    !projectLocked && server,
+    !projectLocked && projectId,
     filters.draft,
     filters.review,
     filters.checks,
@@ -656,17 +658,23 @@ export function PullRequestFiltersMenu({
             />
           </>
         ) : null}
-        <MenuSeparator />
-        <PullRequestFilterRadioSubmenu
-          label="Project"
-          value={projectValue}
-          options={projectOptions}
-          onChange={(next) => {
-            const project = projects.find((candidate) => pullRequestProjectKey(candidate) === next);
-            if (project) onProject(project.id, project.environmentId);
-            else if (projectId !== undefined) onProject(undefined, undefined);
-          }}
-        />
+        {!projectLocked ? (
+          <>
+            <MenuSeparator />
+            <PullRequestFilterRadioSubmenu
+              label="Project"
+              value={projectValue}
+              options={projectOptions}
+              onChange={(next) => {
+                const project = projects.find(
+                  (candidate) => pullRequestProjectKey(candidate) === next,
+                );
+                if (project) onProject(project.id, project.environmentId);
+                else if (projectId !== undefined) onProject(undefined, undefined);
+              }}
+            />
+          </>
+        ) : null}
       </MenuPopup>
     </Menu>
   );
