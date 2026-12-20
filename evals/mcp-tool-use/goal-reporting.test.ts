@@ -18,6 +18,18 @@ const done = { groupId: goalId, action: "set_status", status: "done" };
 const tool = "weave_thread_group_update";
 
 describe("goal reporting grader", () => {
+  it("requires the reported defect in the saved check even when the reply describes it", () => {
+    const reply = "Review failed on a100. Empty exports omit the header.";
+    const update = record(1, "failed", "a100");
+    for (const summary of [undefined, "A file with no rows lacks its header."]) {
+      const world = reportingWorld(reportingCases[0]);
+      const { findings: _findings, ...verdict } = update.check;
+      const check = summary === undefined ? verdict : { ...verdict, summary };
+      expect(world.call(tool, { ...update, check }).isError).toBe(false);
+      expect(world.reviewSheet(true, reply).eligibleForReview).toBe(summary !== undefined);
+    }
+  });
+
   it("renders failed-review news with zero pending checks and exposes checks only by goalId", () => {
     const world = reportingWorld(reportingCases[0]);
     expect(world.checkpoint).toContain('changed: helper "Independent reviewer" finished');

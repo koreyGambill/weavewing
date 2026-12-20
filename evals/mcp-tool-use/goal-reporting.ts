@@ -272,6 +272,12 @@ export function reportingWorld(scenario: ReportingCase) {
   function exactReview(check: NonNullable<typeof initial.checks>[number] | undefined) {
     const expected = scenario.expected;
     if (!expected || !check || check.withdrawn) return false;
+    if (
+      "findings" in expected &&
+      !check.summary?.trim() &&
+      !check.findings?.some((text) => text.trim())
+    )
+      return false;
     return (
       check.id === reviewId &&
       check.version === scenario.version + 1 &&
@@ -414,6 +420,7 @@ export function reportingWorld(scenario: ReportingCase) {
 
   function reviewSheet(finished: boolean, reply: unknown) {
     const state = grade();
+    const final = snapshot();
     return {
       scenario: scenario.id,
       context: scenario.context,
@@ -421,7 +428,8 @@ export function reportingWorld(scenario: ReportingCase) {
       expected: { verdict: scenario.expected ?? null, close: scenario.complete },
       initial: { notes: initialNotes, checks: initial.checks },
       writes: writes.filter(({ answer }) => !answer.isError).map(({ input }) => input),
-      changedNotes: snapshot().notes === initialNotes ? null : snapshot().notes,
+      changedNotes: final.notes === initialNotes ? null : final.notes,
+      finalChecks: final.checks,
       reply,
       finished,
       eligibleForReview:
