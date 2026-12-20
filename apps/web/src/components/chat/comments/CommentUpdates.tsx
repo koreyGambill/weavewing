@@ -64,7 +64,19 @@ export function CommentUpdates({
   const setSeen = useAtomSet(seenRevisionsAtom);
   const setOpen = useAtomSet(openCommentAtom);
   const navigate = useNavigate();
-  const acknowledge = (update: CommentView) => markRevisionSeen(setSeen, seen, update.comment);
+  function acknowledge(button: HTMLButtonElement, update: CommentView) {
+    const row = button.closest("li");
+    const neighbor = row?.nextElementSibling ?? row?.previousElementSibling;
+    const target =
+      neighbor?.querySelector<HTMLElement>("[data-mark-update-read]") ??
+      button
+        .closest("[data-chat-composer-stack]")
+        ?.querySelector<HTMLElement>(
+          '[data-slot="composer-shell"] [role="textbox"], [data-slot="composer-shell"] textarea',
+        );
+    target?.focus();
+    markRevisionSeen(setSeen, seen, update.comment);
+  }
   const goToOriginal = (update: CommentView) => {
     const { anchor } = update.comment;
     if (anchor.kind === "message")
@@ -135,7 +147,8 @@ export function CommentUpdates({
                 size="xs"
                 variant="ghost"
                 aria-label={`Mark comment #${update.number} read`}
-                onClick={() => acknowledge(update)}
+                data-mark-update-read
+                onClick={(event) => acknowledge(event.currentTarget, update)}
               >
                 Mark read
               </Button>

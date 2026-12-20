@@ -1462,6 +1462,9 @@ it("shows each revised answer in Updates and clears only the one marked read", a
       <AppAtomRegistryProvider>
         <div data-chat-composer-stack>
           <ComposerLocalControls threadRef={threadRef} waiting={null} commentsEnabled />
+          <div data-slot="composer-shell">
+            <textarea aria-label="Test draft" defaultValue="Keep me" />
+          </div>
         </div>
       </AppAtomRegistryProvider>,
     );
@@ -1506,6 +1509,14 @@ it("shows each revised answer in Updates and clears only the one marked read", a
     await expect.element(item(2)).not.toBeInTheDocument();
     await expect.element(item(1).getByText("The server caps retries at three.")).toBeVisible();
     await expect.element(item(3)).toBeVisible();
+    await expect.element(panel.getByRole("button", { name: "Mark comment #1 read" })).toHaveFocus();
+    const last = panel.getByRole("button", { name: "Mark comment #3 read" });
+    last.element().focus();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(panel.getByRole("button", { name: "Mark comment #1 read" })).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(page.getByRole("textbox", { name: "Test draft" })).toHaveFocus();
+    await expect.element(updates).not.toBeInTheDocument();
   } finally {
     commentFixture.views = null;
     unsubscribe();
