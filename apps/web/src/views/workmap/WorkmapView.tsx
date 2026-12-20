@@ -2,7 +2,8 @@ import type { GoalCheckStatus, GroupId } from "@weave/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { Tabs } from "@base-ui/react/tabs";
 import { ThreadOpenLink } from "~/components/ThreadOpenLink";
-import { minuteTickMs } from "@weave/client-runtime/clock";
+import { formatDuration } from "@weave/shared/orchestrationTiming";
+import { minuteTickMs, secondTick } from "@weave/client-runtime/clock";
 import {
   scopedProjectKey,
   scopedThreadKey,
@@ -21,7 +22,7 @@ import {
   PlusIcon,
   TriangleAlertIcon,
 } from "lucide-react";
-import { useId, useState, type CSSProperties, type ReactNode } from "react";
+import { useId, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
 
 import { SideToolStrip, SideToolTabs } from "../../components/SideToolFrame";
 import { Badge } from "../../components/ui/badge";
@@ -68,6 +69,8 @@ import {
   buildInitiativeRows,
   buildWorkmap,
   isFinishedGoal,
+  hasLiveRunTiming,
+  latestRunTimeline,
   NO_INITIATIVE_LANE_KEY,
   WORKMAP_STALL_LIMIT_MS,
   type WorkmapModel,
@@ -76,6 +79,7 @@ import {
   type WorkmapWait,
 } from "./workmap.logic";
 import { workmapTarget, type WorkmapTarget } from "./openInWorkmap";
+import { LatestRunUsage } from "./LatestRunUsage";
 import { GoalChecks } from "./GoalChecks";
 import { layoutWorkmapCanvas, WORKMAP_CANVAS } from "./workmapCanvas.logic";
 
@@ -643,19 +647,39 @@ function activityKey(thread: InitiativeRowModel["unassigned"][number]) {
   return scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
 }
 
+type ActivityRowsProps = ActivityProps & {
+  threads: InitiativeRowModel["unassigned"];
+  leadKey?: string | null;
+  timeline?: ReturnType<typeof latestRunTimeline>;
+};
+
+const subscribeToStaticTime = () => () => {};
+const staticTime = () => 0;
+
+function GoalLatestRuns(props: ActivityRowsProps) {
+  const live = props.threads.some((thread) => hasLiveRunTiming(thread.latestRun));
+  const now = useSyncExternalStore(
+    live ? secondTick.subscribe : subscribeToStaticTime,
+    live ? secondTick.getSnapshot : staticTime,
+  );
+  return <ActivityRows {...props} timeline={latestRunTimeline(props.threads, now)} />;
+}
+
 function ActivityRows({
   threads,
   leadKey,
   activity,
   now,
   selectedThreadKey,
-}: ActivityProps & { threads: InitiativeRowModel["unassigned"]; leadKey?: string | null }) {
+  timeline,
+}: ActivityRowsProps) {
   return (
-    <ul className="grid gap-1.5 @lg/side-tool:grid-cols-2">
+    <ul className={cn("grid gap-1.5", timeline === undefined && "@lg/side-tool:grid-cols-2")}>
       {threads.map((thread) => {
         const key = activityKey(thread);
         const entry = activity.get(key);
         const state = entry?.state;
+        const interval = timeline?.get(key);
         return (
           <li key={key} className="min-w-0">
             <ThreadOpenLink
@@ -691,7 +715,36 @@ function ActivityRows({
                 ) : null}
                 {entry ? <ThreadChips thread={entry} now={now} /> : null}
               </span>
+              {timeline?.size ? (
+                <span className="mt-1.5 block text-muted-foreground">
+                  {interval ? (
+                    <>
+                      <span className="relative mb-1 block h-1.5 rounded-full bg-muted" aria-hidden>
+                        <span
+                          data-run-interval
+                          className={cn(
+                            "absolute h-full rounded-full",
+                            interval.active ? "bg-primary" : "bg-muted-foreground",
+                          )}
+                          style={{ left: `${interval.offset}%`, width: `${interval.width}%` }}
+                        />
+                      </span>
+                      {interval.durationMs === 0 ? "0ms" : formatDuration(interval.durationMs)}
+                      {interval.active ? " elapsed" : null}
+                    </>
+                  ) : (
+                    "Duration unknown"
+                  )}
+                </span>
+              ) : null}
             </ThreadOpenLink>
+            {timeline && thread.latestRun ? (
+              <LatestRunUsage
+                key={thread.latestRun.runId}
+                thread={scopeThreadRef(thread.environmentId, thread.id)}
+                runId={thread.latestRun.runId}
+              />
+            ) : null}
           </li>
         );
       })}
@@ -711,6 +764,7 @@ function GoalRow({
 }) {
   const { goal, threads, leadKey, requests } = item;
   const [expanded, setExpanded] = useState<boolean>();
+  const [activityOpen, setActivityOpen] = useState(true);
   const open =
     expanded ??
     (threads.some((thread) => activityKey(thread) === activityProps.selectedThreadKey) ||
@@ -788,12 +842,17 @@ function GoalRow({
           ))}
           <GoalChecks environmentId={environmentId} initiativeId={initiativeId} goal={goal} />
           {threads.length ? (
-            <details open>
+            <details
+              open={activityOpen}
+              onToggle={(event) => setActivityOpen(event.currentTarget.open)}
+            >
               <summary className="mb-1.5 cursor-pointer rounded-sm text-muted-foreground focus-visible:outline-2 focus-visible:outline-ring">
-                Agent activity · {threads.length} {threads.length === 1 ? "thread" : "threads"}
+                Latest runs · {threads.length} {threads.length === 1 ? "thread" : "threads"}
                 {workingCount > 1 ? ` · ${workingCount} working` : null}
               </summary>
-              <ActivityRows threads={threads} leadKey={leadKey} {...activityProps} />
+              {activityOpen ? (
+                <GoalLatestRuns threads={threads} leadKey={leadKey} {...activityProps} />
+              ) : null}
             </details>
           ) : null}
         </div>
