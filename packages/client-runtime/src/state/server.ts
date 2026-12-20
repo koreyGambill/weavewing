@@ -846,14 +846,20 @@ export function resolveServerConfigValue(
   projection: ServerConfigProjection | null,
   initialConfig: ServerConfig | null,
 ): ServerConfig | null {
+  if (initialConfig === null) {
+    const config = projection?.config;
+    if (!config?.sourceCommit) return config ?? null;
+    const { sourceCommit: _lastBuild, ...rest } = config;
+    return rest;
+  }
   if (
     projection?.source === "live" &&
-    (initialConfig === null ||
-      projection.config.environment.serverVersion === initialConfig.environment.serverVersion)
+    projection.config.environment.serverVersion === initialConfig.environment.serverVersion &&
+    projection.config.sourceCommit === initialConfig.sourceCommit
   ) {
     return projection.config;
   }
-  return initialConfig ?? projection?.config ?? null;
+  return initialConfig;
 }
 
 /**

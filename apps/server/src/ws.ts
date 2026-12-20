@@ -1961,6 +1961,7 @@ export const layerWsRpc = (
           ? (yield* HostProcess.HomeDirectory).trim()
           : "";
         const lastEventLoopStall = yield* eventLoopMonitor.latestNoticeableStall;
+        const sourceCommit = yield* ServerConfig.SourceCommit;
         const tailcatStatus = tailcatForSession(
           yield* tailcat.status,
           currentSession.scopes.includes(AuthAccessWriteScope),
@@ -2041,6 +2042,7 @@ export const layerWsRpc = (
           ...(homeDirectory.length > 0 ? { homeDirectory } : {}),
           newProjectsRoot: managedFolders.namedProjectsRoot,
           ...(lastEventLoopStall === undefined ? {} : { lastEventLoopStall }),
+          ...(sourceCommit === undefined ? {} : { sourceCommit }),
           serverTime: DateTime.formatIso(yield* DateTime.now),
         };
       });
