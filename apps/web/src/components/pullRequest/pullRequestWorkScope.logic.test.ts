@@ -5,12 +5,13 @@ import {
   selectActiveRightPanelSurface,
   useRightPanelStore,
 } from "../../rightPanelStore";
-import { useToolSidebarStore } from "../../toolSidebarStore";
+import { provideSideAreaContext, useToolSidebarStore } from "../../toolSidebarStore";
 import { openPullRequestInWork } from "./openPullRequestInWork";
 import {
   pullRequestWorkChains,
   pullRequestWorkListScope,
   pullRequestWorkPanelRef,
+  pullRequestWorkOwner,
 } from "./pullRequestWorkScope.logic";
 
 describe("Work pull request list reads", () => {
@@ -20,6 +21,27 @@ describe("Work pull request list reads", () => {
   const otherEnvironmentId = EnvironmentId.make("other-environment");
   const queries = [{ environmentId }, { environmentId: otherEnvironmentId }];
 
+  it("uses the selection when unlocked and recovers the owner of a closed Work tab", () => {
+    const undo = provideSideAreaContext(() => ({ route: thread, selected: thread }));
+    using _dispatch = vi
+      .spyOn(useToolSidebarStore.getState(), "dispatch")
+      .mockImplementation(() => {});
+    const previous = useToolSidebarStore.getState();
+    useToolSidebarStore.setState({ locked: null, open: true });
+    try {
+      openPullRequestInWork({ environmentId, projectId, repository: "owner/repo", number: 71 });
+      const board = pullRequestWorkPanelRef(PULL_REQUESTS_PANEL_REF, thread);
+      expect(
+        selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, board),
+      ).toMatchObject({ number: 71 });
+      expect(pullRequestWorkOwner(board)).toEqual(thread);
+      expect(pullRequestWorkOwner(PULL_REQUESTS_PANEL_REF)).toBeNull();
+      expect(pullRequestWorkOwner(thread)).toBeNull();
+    } finally {
+      undo();
+      useToolSidebarStore.setState(previous);
+    }
+  });
   it("opens explicit details in the current Work scope and keeps them there across thread switches", () => {
     const other = { ...thread, threadId: ThreadId.make("other") };
     const selected = (subject: typeof thread | null) =>

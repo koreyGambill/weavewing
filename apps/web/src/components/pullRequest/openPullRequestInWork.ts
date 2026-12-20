@@ -1,5 +1,5 @@
 import { PULL_REQUESTS_PANEL_REF, useRightPanelStore } from "../../rightPanelStore";
-import { useToolSidebarStore } from "../../toolSidebarStore";
+import { readSideAreaContext, useToolSidebarStore } from "../../toolSidebarStore";
 
 import { pullRequestWorkPanelRef } from "./pullRequestWorkScope.logic";
 
@@ -13,8 +13,9 @@ type PullRequestTarget = Parameters<
 export function openPullRequestInWork(target?: PullRequestTarget) {
   const { locked, dispatch } = useToolSidebarStore.getState();
   if (target) {
-    const ref = pullRequestWorkPanelRef(PULL_REQUESTS_PANEL_REF, locked);
-    const environmentId = target.environmentId ?? locked?.environmentId;
+    const thread = locked ?? readSideAreaContext().selected;
+    const ref = pullRequestWorkPanelRef(PULL_REQUESTS_PANEL_REF, thread);
+    const environmentId = target.environmentId ?? thread?.environmentId;
     useRightPanelStore.getState().openPullRequest(ref, {
       ...target,
       ...(environmentId === undefined ? {} : { environmentId }),

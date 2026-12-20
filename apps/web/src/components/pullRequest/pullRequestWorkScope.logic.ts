@@ -1,5 +1,6 @@
 import {
   EnvironmentId,
+  ThreadId,
   type ProjectId,
   type ScopedThreadRef,
   type ThreadPullRequestLink,
@@ -8,6 +9,33 @@ import {
   resolveThreadCurrentPullRequestLink,
   resolveThreadPullRequestChains,
 } from "@weave/client-runtime/thread-pull-requests";
+
+import * as Schema from "effect/Schema";
+import { PULL_REQUESTS_PANEL_REF } from "../../rightPanelStore";
+
+const decodeBoard = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Tuple([EnvironmentId, EnvironmentId, ThreadId])),
+);
+
+/** A closed Work detail belongs to the real thread, while its tab stays on the synthetic board. */
+export function pullRequestWorkOwner(ref: ScopedThreadRef): ScopedThreadRef | null {
+  if (
+    ref.threadId !== PULL_REQUESTS_PANEL_REF.threadId ||
+    !ref.environmentId.startsWith("work-pr-")
+  )
+    return null;
+  let key: string;
+  try {
+    key = decodeURIComponent(ref.environmentId.slice("work-pr-".length));
+  } catch {
+    return null;
+  }
+  const parsed = decodeBoard(key);
+  if (parsed._tag === "None" || parsed.value[0] !== PULL_REQUESTS_PANEL_REF.environmentId)
+    return null;
+  const [, environmentId, threadId] = parsed.value;
+  return { environmentId, threadId };
+}
 
 export function pullRequestWorkPanelRef(
   board: ScopedThreadRef,

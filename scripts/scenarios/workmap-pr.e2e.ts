@@ -8,12 +8,23 @@ import { rpcClient } from "./scenarioRpc.ts";
 import { runPromise, test, WEB } from "./weave.ts";
 
 const link = Effect.fn("scenario.workmapLink")(
-  function* (origin: string, id: string, remove: boolean) {
+  function* (
+    origin: string,
+    id: string,
+    remove: boolean,
+    change = {
+      number: 37,
+      title: "Respect hidden columns",
+      headBranch: "exports",
+      baseBranch: "main",
+      automatic: false,
+    },
+  ) {
     const client = yield* rpcClient(WEAVE_HOME, origin);
     const key = {
       host: "example.invalid",
       repository: "example/reports",
-      number: 37,
+      number: change.number,
       threadId: ThreadId.make(id),
     };
     const uuid = Effect.flatMap(SecureRandom.SecureRandom, (r) => r.uuidV4());
@@ -30,8 +41,8 @@ const link = Effect.fn("scenario.workmapLink")(
       ...key,
       type: "thread.pull-request.link",
       commandId,
-      url: "https://example.invalid/example/reports/pull/37",
-      source: "manual",
+      url: `https://example.invalid/example/reports/pull/${change.number}`,
+      source: change.automatic ? "stack" : "manual",
     });
     yield* client["orchestration.dispatchCommand"]({
       ...key,
@@ -39,9 +50,9 @@ const link = Effect.fn("scenario.workmapLink")(
       commandId: CommandId.make(yield* uuid),
       snapshot: {
         state: "open",
-        title: "Respect hidden columns",
-        headBranch: "exports",
-        baseBranch: "main",
+        title: change.title,
+        headBranch: change.headBranch,
+        baseBranch: change.baseBranch,
         isDraft: false,
         updatedAt: null,
         syncedAt: "2026-01-01T00:00:00.000Z",
@@ -116,5 +127,34 @@ test(
     await expect(screen.getByRole("button", /Review export filters/)).toBeVisible();
     await expect(screen.getByText("Start checklist")).not.toBeVisible();
     await app.screenshot("removed");
+    for (const change of [
+      {
+        number: 41,
+        title: "Unrelated change",
+        headBranch: "unrelated",
+        baseBranch: "main",
+        automatic: false,
+      },
+      {
+        number: 42,
+        title: "Export foundations",
+        headBranch: "foundation",
+        baseBranch: "main",
+        automatic: true,
+      },
+      {
+        number: 43,
+        title: "Filter the export",
+        headBranch: "filter",
+        baseBranch: "foundation",
+        automatic: false,
+      },
+    ])
+      await runPromise(link(origin, thread.threadId, false, change));
+    await screen.getByRole("tab", /Pull requests|PRs/).tap();
+    await expect(screen.getByText("Filter the export")).toBeVisible();
+    await expect(screen.getByText("Export foundations")).toBeVisible();
+    await expect(screen.getByText("Unrelated change")).not.toBeVisible();
+    await app.screenshot("stack");
   },
 );
