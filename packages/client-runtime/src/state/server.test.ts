@@ -1308,6 +1308,24 @@ describe("server state projection", () => {
     ).toBe(live);
   });
 
+  it("only reports a revision from the current transport session after reconnect", () => {
+    const old = { ...CONFIG, sourceCommit: "a".repeat(40) };
+    const next = { ...CONFIG, sourceCommit: "b".repeat(40) };
+    const previous = {
+      config: old,
+      latestEvent: snapshotEvent(old),
+      source: "live" as const,
+      environmentThemesCurrent: false,
+    };
+    expect(resolveServerConfigValue(previous, null)?.sourceCommit).toBeUndefined();
+    expect(
+      resolveServerConfigValue({ ...previous, source: "cache" }, null)?.sourceCommit,
+    ).toBeUndefined();
+    expect(resolveServerConfigValue(previous, CONFIG)?.sourceCommit).toBeUndefined();
+    expect(resolveServerConfigValue(previous, next)?.sourceCommit).toBe(next.sourceCommit);
+    expect(resolveServerConfigValue(previous, old)).toBe(old);
+  });
+
   it("merges fetched workspace snapshots only from servers that omit them", () => {
     const claude = ProviderInstanceId.make("claudeAgent");
     const codex = ProviderInstanceId.make("codex");
