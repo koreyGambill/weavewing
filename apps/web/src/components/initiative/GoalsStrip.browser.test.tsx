@@ -4,9 +4,12 @@ import {
   AuthOrchestrationReadScope,
   AuthStandardClientScopes,
   EnvironmentId,
+  GoalDecisionId,
   GroupId,
   GroupError,
   GroupMembershipId,
+  MessageId,
+  RunId,
   ThreadId,
   WS_METHODS,
   type AuthEnvironmentScope,
@@ -129,6 +132,11 @@ const setup = Effect.fnUntraced(function* (
     otherNotes?: string;
     /** Gives the lead an open flag tagged with the initiative itself. */
     initiativeFlag?: boolean | "capped";
+    /**
+     * Makes the latest history entry a decision on First goal that the lead recorded in its
+     * first turn, citing Q3 and the helper's first message as its source.
+     */
+    decisionSource?: boolean;
   } = {},
 ) {
   const previous = getClientSettings();
@@ -599,6 +607,50 @@ const setup = Effect.fnUntraced(function* (
             entry.evidence?.completionSequence === evidenceFor.completionSequence &&
             entry.evidence.goalId === evidenceFor.goalId,
         ),
+        nextBeforeSequence: null,
+      });
+    }
+    if (options.decisionSource) {
+      const recordedBy = {
+        kind: "thread" as const,
+        environmentId: ENVIRONMENT_ID,
+        threadId: lead.id,
+      };
+      const decided = {
+        ...initial.groups[1]!,
+        decisions: [
+          {
+            id: GoalDecisionId.make("0d6f1a52-3c4b-4e8f-9a7d-5b2c1e0f9a83"),
+            version: 1,
+            kind: "product" as const,
+            choice: "Keep the sidebar compact",
+            rationale: "It leaves room for the chat.",
+            decidedBy: "user" as const,
+            source: {
+              environmentId: ENVIRONMENT_ID,
+              threadId: helper.id,
+              messageId: MessageId.make("helper-user-0"),
+              questionRef: "Q3",
+            },
+            recordedBy,
+            recordedAt: timestamp,
+            withdrawn: false,
+          },
+        ],
+      };
+      return Effect.succeed<GroupHistoryPage>({
+        entries: [
+          {
+            sequence: 2,
+            occurredAt: timestamp,
+            actor: recordedBy,
+            recordingTurn: {
+              runId: RunId.make("lead-run-0"),
+              userMessageId: MessageId.make("lead-user-0"),
+            },
+            changes: [{ entity: "group", before: initial.groups[1]!, after: decided }],
+          },
+        ],
         nextBeforeSequence: null,
       });
     }
@@ -1374,6 +1426,48 @@ it.effect("shows a goal’s recorded changes on its full card without opening an
       await expect.element(history).not.toBeInTheDocument();
     });
   }),
+);
+
+it.effect(
+  "opens a decision's cited source beside the chat apart from the turn that recorded it",
+  () =>
+    Effect.gen(function* () {
+      using fixture = yield* setup({ decisionSource: true });
+      yield* Effect.promise(async () => {
+        const threadUrl = `/${ENVIRONMENT_ID}/${fixture.lead.id}`;
+        await using app = await openApp(threadUrl);
+        const thread = { environmentId: ENVIRONMENT_ID, threadId: fixture.lead.id };
+        act(() => useComposerDraftStore.getState().setPrompt(thread, "Draft in progress"));
+        const timeline = document.querySelector("[data-timeline-root]");
+        expect(timeline).not.toBeNull();
+        await goalsButton().click();
+        await goalLine("First goal").click();
+        const strip = page.getByRole("region", { name: "Initiative goals" });
+        await strip.getByRole("button", { name: "Goal history", exact: true }).click();
+        const history = strip.getByRole("region", { name: "Goal history" });
+        const entry = history.getByRole("listitem").first();
+        await expect.element(entry.getByRole("link", { name: "Recording turn" })).toBeVisible();
+        await entry.getByText("Change details", { exact: true }).click();
+        const source = entry.getByText(/^Decision source/).element().parentElement!;
+        expect(source.textContent).toBe("Decision source · Q3 · Source message · Helper thread");
+        expect(source.querySelectorAll("a")).toHaveLength(3);
+
+        entry.getByRole("link", { name: "Source message" }).element().focus();
+        await userEvent.keyboard("{Enter}");
+        await expect.element(page.getByText("helper: question 0")).toBeVisible();
+        expect(app.appRouter.state.location.pathname).toBe(threadUrl);
+        expect(app.appRouter.state.location.hash).toMatch(/^message=/);
+        expect(document.querySelector("[data-timeline-root]")).toBe(timeline);
+
+        await entry.getByRole("link", { name: "Recording turn" }).click();
+        expect(app.appRouter.state.location.pathname).toBe(threadUrl);
+        expect(document.querySelector("[data-timeline-root]")).toBe(timeline);
+        expect(useComposerDraftStore.getState().getComposerDraft(thread)?.prompt).toBe(
+          "Draft in progress",
+        );
+        expect(fixture.commands).toEqual([]);
+      });
+    }),
 );
 
 it.effect("keeps a matching lead note visible once when the completion is expanded", () =>

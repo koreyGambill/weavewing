@@ -47,7 +47,14 @@ function requestQuestionReveal(
 /** Serves a request left pending for `threadKey`; true once a listener handled it. */
 export function servePendingQuestionReveal(threadKey: string, listener: RevealListener): boolean {
   const request = pending.get(threadKey);
-  if (request === undefined || !listener(request.target, request.notFound)) return false;
+  if (request === undefined) return false;
+  if (!listener(request.target, request.notFound)) {
+    if (/^Q[1-9][0-9]*$/.test(request.target)) {
+      pending.delete(threadKey);
+      request.notFound();
+    }
+    return false;
+  }
   pending.delete(threadKey);
   return true;
 }

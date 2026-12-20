@@ -1,3 +1,4 @@
+import { scopedThreadKey } from "@weave/client-runtime/environment";
 import {
   GoalDecisionId,
   MAX_GOAL_DECISIONS,
@@ -8,8 +9,14 @@ import {
   type ScopedThreadRef,
 } from "@weave/contracts";
 import type { EnvironmentThreadShell } from "@weave/client-runtime/state/models";
+import { useRouter } from "@tanstack/react-router";
 import { useState } from "react";
 import { randomUUID } from "../../lib/utils";
+import { resolveThreadRouteRef } from "../../threadRoutes";
+import { flagSourceOpening } from "../flags/flagSource.logic";
+import { openWaitingTile } from "../questions/openThreadQuestions";
+import { revealQuestionInChat } from "../questions/questionReveal";
+import { isPlainClick, ThreadOpenLink, useOpenThread } from "../ThreadOpenLink";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
@@ -18,6 +25,7 @@ import { useSideToolPreferences } from "../SideToolFrame";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { ThreadLink } from "./GoalAssignments";
 import { recordGoalDecision } from "./GoalDecisions.logic";
+import { MessageRevealLink } from "./RecordingTurnLink";
 import { useGoalMutation } from "./state";
 
 const kinds = { product: "Product", design: "Design", engineering: "Engineering" };
@@ -30,12 +38,98 @@ const fields = [
 
 type ThreadNames = readonly Pick<EnvironmentThreadShell, "environmentId" | "id" | "title">[];
 
-function DecisionThread({ thread, threads }: { thread: ScopedThreadRef; threads: ThreadNames }) {
-  const title = threads.find(
+function threadTitle(thread: ScopedThreadRef, threads: ThreadNames) {
+  return threads.find(
     (candidate) =>
       candidate.environmentId === thread.environmentId && candidate.id === thread.threadId,
   )?.title;
+}
+
+function DecisionThread({ thread, threads }: { thread: ScopedThreadRef; threads: ThreadNames }) {
+  const title = threadTitle(thread, threads);
   return title === undefined ? "Thread unavailable" : <ThreadLink thread={thread} title={title} />;
+}
+
+/**
+ * Scrolls the source thread's chat to the question's card: here when that thread is the one on
+ * screen, otherwise after opening it beside the current chat or on its route. The href is the
+ * thread, so a modified click still reaches it.
+ */
+function QuestionSourceLink({
+  thread,
+  questionRef,
+}: {
+  thread: ScopedThreadRef;
+  questionRef: string;
+}) {
+  const router = useRouter();
+  const openThread = useOpenThread();
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <ThreadOpenLink
+            className="hover:underline"
+            thread={thread}
+            onClick={(event) => {
+              if (!isPlainClick(event)) return;
+              event.preventDefault();
+              const host = resolveThreadRouteRef(router.state.matches.at(-1)?.params ?? {});
+              const key = scopedThreadKey(thread);
+              if (flagSourceOpening(host, thread) === "in-place") {
+                revealQuestionInChat(key, questionRef, () => openWaitingTile(thread));
+                return;
+              }
+              openThread(thread);
+              revealQuestionInChat(key, questionRef);
+            }}
+          >
+            {questionRef}
+          </ThreadOpenLink>
+        }
+      />
+      <TooltipPopup>Shows the question the recorder cited as this decision's source.</TooltipPopup>
+    </Tooltip>
+  );
+}
+
+function DecisionSource({
+  source,
+  threads,
+}: {
+  source: NonNullable<GoalDecision["source"]>;
+  threads: ThreadNames;
+}) {
+  const { questionRef, messageId } = source;
+  const thread = { environmentId: source.environmentId, threadId: source.threadId };
+  const title = threadTitle(thread, threads);
+  if (title === undefined)
+    return [questionRef, messageId && "Source message", "Thread unavailable"]
+      .filter(Boolean)
+      .join(" · ");
+  return (
+    <>
+      {questionRef && (
+        <>
+          <QuestionSourceLink thread={thread} questionRef={questionRef} />{" "}
+          <span aria-hidden>·</span>{" "}
+        </>
+      )}
+      {messageId && (
+        <>
+          <MessageRevealLink
+            thread={thread}
+            messageId={messageId}
+            tooltip="Opens the message the recorder cited as this decision's source."
+          >
+            Source message
+          </MessageRevealLink>{" "}
+          <span aria-hidden>·</span>{" "}
+        </>
+      )}
+      <ThreadLink thread={thread} title={title} />
+    </>
+  );
 }
 
 export function GoalDecisionRecord({
@@ -100,11 +194,9 @@ export function GoalDecisionRecord({
         </div>
         {record.source && (
           <div className="text-muted-foreground">
-            <dt className="inline">Source · </dt>
+            <dt className="inline">Decision source · </dt>
             <dd className="inline">
-              <DecisionThread thread={record.source} threads={threads} />
-              {record.source.questionRef && ` · ${record.source.questionRef}`}
-              {record.source.messageId && ` · Message ${record.source.messageId}`}
+              <DecisionSource source={record.source} threads={threads} />
             </dd>
           </div>
         )}
