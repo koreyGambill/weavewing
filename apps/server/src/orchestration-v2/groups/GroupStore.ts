@@ -14,6 +14,7 @@ import {
   IsoDateTime,
   NonNegativeInt,
   PositiveInt,
+  RunId,
   type CommandId,
   type EnvironmentId,
   type GoalCompletionRef,
@@ -56,6 +57,7 @@ const decodeHistory = Schema.decodeUnknownEffect(
     sequence: NonNegativeInt,
     occurredAt: IsoDateTime,
     actor: Schema.fromJsonString(GroupHistoryActor),
+    recordingTurn: Schema.optionalKey(RunId),
     changes: Schema.fromJsonString(Schema.Array(GroupHistoryChange)),
     evidence: Schema.optionalKey(Schema.fromJsonString(GoalEvidence)),
     correctedBySequence: Schema.optionalKey(Schema.NullOr(PositiveInt)),
@@ -66,7 +68,11 @@ const decodeOpenGoals = Schema.decodeUnknownEffect(Schema.fromJsonString(GroupOp
 const encodeIds = Schema.encodeEffect(Schema.fromJsonString(Schema.Array(Schema.String)));
 const encodeChange = Schema.encodeEffect(
   Schema.fromJsonString(
-    Schema.Struct({ ...GroupChange.fields, evidence: Schema.optionalKey(GoalEvidence) }),
+    Schema.Struct({
+      ...GroupChange.fields,
+      recordingTurn: Schema.optionalKey(RunId),
+      evidence: Schema.optionalKey(GoalEvidence),
+    }),
   ),
 );
 const encodeGroup = Schema.encodeEffect(Schema.fromJsonString(Group));
@@ -132,7 +138,8 @@ export const readGroupHistory = Effect.fn("GroupStore.readHistory")(function* (
   const limit = input.limit ?? 30;
   const rows = yield* sql`
     SELECT event.sequence, event.occurred_at AS "occurredAt", event.actor_json AS actor,
-      history.changes_json AS changes
+      history.changes_json AS changes,
+      json_extract(event.payload_json, '$.recordingTurn') AS "recordingTurn"
       ${input.evidenceFor === undefined ? sql`` : sql`, json_extract(event.payload_json, '$.evidence') AS evidence, ${correctionSequence(sql)} AS correctedBySequence`}
     FROM orchestration_initiative_history AS history
     JOIN orchestration_group_events AS event ON event.sequence = history.sequence
@@ -145,7 +152,9 @@ export const readGroupHistory = Effect.fn("GroupStore.readHistory")(function* (
       }
     ORDER BY history.sequence DESC LIMIT ${limit + 1}
   `.pipe(NodeSqliteClient.readOnly);
-  const entries = yield* Effect.forEach(rows.slice(0, limit), (row) => decodeHistory(row));
+  const entries = yield* Effect.forEach(rows.slice(0, limit), ({ recordingTurn, ...row }) =>
+    decodeHistory(recordingTurn === null ? row : { ...row, recordingTurn }),
+  );
   return {
     ...(input.evidenceFor === undefined ? {} : { evidenceFor: input.evidenceFor }),
     entries,
@@ -367,7 +376,7 @@ export const readGoalInventory = Effect.fn("GroupStore.readGoalInventory")(funct
           WHERE parent.group_id = json_extract(goal.payload_json, '$.parentId')
         )
       ) END,
-      'goal', json(goal.payload_json),
+      'goal', json_remove(goal.payload_json, '$.checks'),
       'status', json_extract(goal.payload_json, '$.status'),
       'lastEdit', (
         SELECT json_object('actor', json(event.actor_json), 'at', event.occurred_at)
@@ -630,6 +639,7 @@ export const recordGroupChange = Effect.fn("GroupStore.recordChange")(function* 
     readonly after: Pick<GroupProjection, "groups" | "memberships">;
     readonly now: string;
     readonly actor: GroupHistoryActor;
+    readonly recordingTurn?: RunId;
     readonly evidence?: { readonly initiativeId: GroupId; readonly entry: GoalEvidence };
   },
 ) {
@@ -654,9 +664,11 @@ export const recordGroupChange = Effect.fn("GroupStore.recordChange")(function* 
       (event_id, event_type, command_id, request_digest, occurred_at, actor_json, payload_json)
     VALUES (${SecureRandom.uuidV4Unsafe()}, ${input.type}, ${input.command?.id ?? null},
       ${input.command?.requestDigest ?? null}, ${input.now}, ${yield* encodeActor(input.actor)},
-      ${yield* encodeChange(
-        input.evidence === undefined ? change : { ...change, evidence: input.evidence.entry },
-      )})
+      ${yield* encodeChange({
+        ...change,
+        ...(input.evidence === undefined ? {} : { evidence: input.evidence.entry }),
+        ...(input.recordingTurn === undefined ? {} : { recordingTurn: input.recordingTurn }),
+      })})
     RETURNING sequence
   `;
   const history =

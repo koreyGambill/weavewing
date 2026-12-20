@@ -1,4 +1,6 @@
 import {
+  GoalCheckId,
+  GoalCheckInput,
   GoalDecisionId,
   GoalDecisionInput,
   GoalEvidenceReport,
@@ -706,13 +708,16 @@ export const OrchestratorMcpGroupListResult = Schema.Struct({
   openGoals: Schema.optionalKey(
     Schema.Array(
       Schema.Struct({
-        goal: GroupWithoutDocumentLinks.mapFields(({ decisions: _decisions, ...fields }) => fields),
+        goal: GroupWithoutDocumentLinks.mapFields(
+          ({ decisions: _decisions, checks: _checks, ...fields }) => fields,
+        ),
         memberships: Schema.Array(GroupMembership),
       }),
     ),
   ),
   notes: Schema.optionalKey(Group.fields.notes),
   decisions: Group.fields.decisions,
+  checks: Group.fields.checks,
 });
 export type OrchestratorMcpGroupListResult = typeof OrchestratorMcpGroupListResult.Type;
 
@@ -790,6 +795,19 @@ export const OrchestratorMcpThreadGroupUpdateInput = Schema.Union([
     report: GoalEvidenceReport,
   }),
   Schema.Struct({ ...GroupUpdateFields, action: Schema.Literal("set_notes"), notes: GoalNotes }),
+  Schema.Struct({
+    ...GroupUpdateFields,
+    action: Schema.Literal("record_check"),
+    checkId: GoalCheckId,
+    expectedVersion: NonNegativeInt,
+    check: GoalCheckInput,
+  }),
+  Schema.Struct({
+    ...GroupUpdateFields,
+    action: Schema.Literal("withdraw_check"),
+    checkId: GoalCheckId,
+    expectedVersion: PositiveInt,
+  }),
   Schema.Struct({
     ...GroupUpdateFields,
     action: Schema.Literal("record_decision"),

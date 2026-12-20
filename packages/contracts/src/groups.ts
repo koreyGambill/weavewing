@@ -7,6 +7,7 @@ import {
   NonNegativeInt,
   PositiveInt,
   ProjectId,
+  RunId,
   ThreadId,
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
@@ -241,7 +242,7 @@ export const GoalCheck = Schema.Struct({
   withdrawn: Schema.Boolean,
 });
 export type GoalCheck = typeof GoalCheck.Type;
-const MAX_GOAL_CHECKS = 48;
+export const MAX_GOAL_CHECKS = 48;
 
 /** Group metadata. A null parent places the group at the root of its home project. */
 export const Group = Schema.Struct({
@@ -541,6 +542,7 @@ export const GroupHistoryEntry = Schema.Struct({
   sequence: NonNegativeInt,
   occurredAt: IsoDateTime,
   actor: GroupHistoryActor,
+  recordingTurn: Schema.optionalKey(RunId),
   changes: Schema.Array(GroupHistoryChange),
   evidence: Schema.optionalKey(GoalEvidence),
   correctedBySequence: Schema.optionalKey(Schema.NullOr(PositiveInt)),
@@ -596,6 +598,11 @@ export class GroupError extends Schema.TaggedError<GroupError>()("GroupError", {
     "document-link-user-controlled",
     "decision-conflict",
     "decision-limit",
+    "check-conflict",
+    "check-limit",
+    "check-scope",
+    "check-reason-required",
+    "check-decision-scope",
     "membership-not-found",
     "lead-must-be-member",
     "lead-must-be-top-level",
@@ -639,6 +646,16 @@ export class GroupError extends Schema.TaggedError<GroupError>()("GroupError", {
         return "Only the user can change this document’s loading preference or pin.";
       case "decision-conflict":
         return "The decision has changed. Check the latest version before saving.";
+      case "check-conflict":
+        return "The check has changed. Read its latest version before saving.";
+      case "check-limit":
+        return `A goal can hold at most ${MAX_GOAL_CHECKS} checks.`;
+      case "check-scope":
+        return "The goal or check is outside this caller’s edit scope.";
+      case "check-reason-required":
+        return "Provide a reason to waive a check.";
+      case "check-decision-scope":
+        return "Check decisions must belong to this goal.";
       case "decision-limit":
         return `A goal can hold at most ${MAX_GOAL_DECISIONS} decisions.`;
       case "tracker-link-limit":

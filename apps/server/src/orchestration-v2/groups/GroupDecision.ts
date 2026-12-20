@@ -3,6 +3,8 @@ import {
   goalStatusNeedsReason,
   GroupError,
   MAX_GOAL_DECISIONS,
+  MAX_GOAL_CHECKS,
+  type GoalCheck,
   MAX_GROUP_DOCUMENT_LINKS,
   MAX_GROUP_TRACKER_LINKS,
   type EnvironmentId,
@@ -51,6 +53,7 @@ export class GroupDecision {
   private readonly memberships: Map<MembershipId, GroupMembership>;
 
   private readonly decisionChanges = new Map<GroupId, Map<GoalDecisionId, GoalDecision>>();
+  private readonly checkChanges = new Map<GroupId, Set<GoalCheck>>();
   private readonly now: string;
 
   constructor(projection: GroupProjection, now: string) {
@@ -70,6 +73,12 @@ export class GroupDecision {
 
   /** History stores the final snapshot, so every revision in the batch must survive to commit. */
   validateDecisionChanges(): GroupError | undefined {
+    for (const [groupId, changes] of this.checkChanges) {
+      const goal = this.groups.get(groupId);
+      for (const revision of changes) {
+        if (!goal?.checks?.includes(revision)) return new GroupError({ reason: "check-conflict" });
+      }
+    }
     for (const [groupId, changes] of this.decisionChanges) {
       const decisions = this.groups.get(groupId)?.decisions;
       for (const revision of changes.values()) {
@@ -109,7 +118,7 @@ export class GroupDecision {
 
   /** Applies the patch and retains goal-only fields when the resulting kind and status allow them. */
   private put(current: Group, patch: Partial<Group>) {
-    const { statusReason, decisions, documentLinks, ...next } = {
+    const { statusReason, decisions, checks, documentLinks, ...next } = {
       ...current,
       ...patch,
       updatedAt: this.now,
@@ -117,6 +126,7 @@ export class GroupDecision {
     const metadata = {
       ...next,
       ...(next.kind === "goal" && decisions !== undefined ? { decisions } : {}),
+      ...(next.kind === "goal" && checks !== undefined ? { checks } : {}),
       ...(next.kind !== "group" && documentLinks !== undefined ? { documentLinks } : {}),
     };
     this.groups.set(
@@ -389,6 +399,66 @@ export class GroupDecision {
         });
         break;
       }
+      case "group.record-check":
+      case "group.withdraw-check": {
+        if (current.kind !== "goal") return new GroupError({ reason: "goal-required" });
+        const { actor, environmentId } = context;
+        const checks = current.checks ?? [];
+        const { checkId, expectedVersion } = command;
+        const previous = checks.find(({ id }) => id === checkId);
+        if (current.homeProject.environmentId !== environmentId)
+          return new GroupError({ reason: "check-scope" });
+        if (actor.kind === "thread") {
+          let ancestor: Group | undefined = current;
+          while (ancestor?.kind === "goal")
+            ancestor = ancestor.parentId === null ? undefined : this.groups.get(ancestor.parentId);
+          if (
+            actor.environmentId !== environmentId ||
+            !context.threads.has(actor.threadId) ||
+            (memberFor(current.id, actor)?.relation !== "member" &&
+              !sameThread(ancestor?.leadThread ?? null, actor)) ||
+            previous?.recordedBy.kind === "user"
+          ) {
+            return new GroupError({ reason: "check-scope" });
+          }
+        }
+        if (expectedVersion !== (previous?.version ?? 0))
+          return new GroupError({ reason: "check-conflict" });
+        const withdrawn = command.type === "group.withdraw-check";
+        const content = withdrawn ? previous : command.check;
+        if (content === undefined || (withdrawn && previous?.withdrawn))
+          return new GroupError({ reason: "check-conflict" });
+        if (previous === undefined && checks.length >= MAX_GOAL_CHECKS)
+          return new GroupError({ reason: "check-limit" });
+        if (content.status === "waived" && !content.reason?.trim())
+          return new GroupError({ reason: "check-reason-required" });
+        if (
+          !withdrawn &&
+          content.decisionIds?.some(
+            (id) => !current.decisions?.some((decision) => decision.id === id),
+          )
+        ) {
+          return new GroupError({ reason: "check-decision-scope" });
+        }
+        const revision = {
+          ...content,
+          id: checkId,
+          version: expectedVersion + 1,
+          recordedBy: actor,
+          recordedAt: this.now,
+          withdrawn,
+        };
+        update({
+          checks:
+            previous === undefined
+              ? [...checks, revision]
+              : checks.map((check) => (check === previous ? revision : check)),
+        });
+        const changes = this.checkChanges.get(current.id) ?? new Set<GoalCheck>();
+        changes.add(revision);
+        this.checkChanges.set(current.id, changes);
+        break;
+      }
       case "group.record-decision":
       case "group.withdraw-decision": {
         if (current.kind !== "goal") return new GroupError({ reason: "goal-required" });
@@ -565,6 +635,7 @@ export class GroupDecision {
           const {
             statusReason: _reason,
             decisions: _decisions,
+            checks: _checks,
             documentLinks: _links,
             ...plain
           } = child;

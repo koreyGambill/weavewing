@@ -7,7 +7,15 @@ import * as WorkspaceFileSystem from "../workspace/WorkspaceFileSystem.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import * as WorkspaceEntries from "../workspace/WorkspaceEntries.ts";
 import * as KnownWorkspaces from "../workspace/KnownWorkspaces.ts";
-import { EventId, GroupDocumentLinkId, GroupHistoryPage, GroupId } from "@weave/contracts";
+import {
+  EventId,
+  Group,
+  GroupDocumentLinkId,
+  GroupHistoryChange,
+  GroupHistoryEntry,
+  GroupHistoryPage,
+  GroupId,
+} from "@weave/contracts";
 import * as DateTime from "effect/DateTime";
 import { ServerEnvironmentIdentity } from "../environment/ServerEnvironment.ts";
 import { TicketTracker } from "../ticketTracker/TicketTracker.ts";
@@ -23,6 +31,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import {
   CommandId,
+  GoalCheckId,
   EnvironmentId,
   isProviderNativeSubagentThread,
   MessageId,
@@ -970,6 +979,122 @@ describe("orchestrator MCP toolkit", () => {
             ],
           });
           expect(list.structuredContent).not.toHaveProperty("openGoals.0.goal.decisions");
+          const checkId = "912c02dc-2a3a-4606-881f-be5dd34a5561";
+          const report = {
+            action: "record_check",
+            groupId: goalId,
+            checkId,
+            expectedVersion: 0,
+            check: {
+              title: "Query review",
+              kind: "review",
+              status: "failed",
+              findings: ["The query drops rows with missing owners."],
+              decisionIds: [decisionId],
+            },
+          };
+          for (const check of [
+            { ...report.check, status: "waived" },
+            { ...report.check, decisionIds: [checkId] },
+          ]) {
+            expect((yield* invoke("weave_thread_group_update", { ...report, check })).isError).toBe(
+              true,
+            );
+          }
+          expect((yield* invoke("weave_thread_group_update", report)).isError).not.toBe(true);
+          expect((yield* invoke("weave_thread_group_update", report)).isError).toBe(true);
+          const withdraw = {
+            action: "withdraw_check",
+            groupId: goalId,
+            checkId,
+            expectedVersion: 1,
+          };
+          expect((yield* invoke("weave_thread_group_update", withdraw)).isError).not.toBe(true);
+          expect((yield* invoke("weave_group_list", { goalId })).structuredContent).toMatchObject({
+            groups: [{ id: goalId, status: null }],
+            checks: [{ id: checkId, version: 2, withdrawn: true, status: "failed" }],
+          });
+          expect(
+            (yield* invoke("weave_group_list", { leadThreadId: parentThreadId })).structuredContent,
+          ).not.toHaveProperty("openGoals.0.goal.checks");
+          const checkHistory = yield* invoke("weave_group_list", {
+            history: { initiativeId: groupId, limit: 2 },
+          });
+          expect(checkHistory.structuredContent).toMatchObject({
+            history: {
+              entries: [
+                {
+                  recordingTurn: expect.any(String),
+                  changes: [
+                    {
+                      before: {
+                        checks: [
+                          {
+                            id: checkId,
+                            version: 1,
+                            withdrawn: false,
+                            findings: report.check.findings,
+                          },
+                        ],
+                      },
+                      after: { checks: [{ version: 2, withdrawn: true }] },
+                    },
+                  ],
+                },
+                { changes: [{ after: { checks: [{ id: checkId, version: 1 }] } }] },
+              ],
+            },
+          });
+          const olderGroup = Group.mapFields(({ checks: _checks, ...fields }) => fields);
+          const olderChange = Schema.Union([
+            Schema.Struct({
+              entity: Schema.Literal("group"),
+              before: Schema.NullOr(olderGroup),
+              after: Schema.NullOr(olderGroup),
+            }),
+            GroupHistoryChange.members[1],
+          ]);
+          const olderPage = GroupHistoryPage.mapFields((fields) => ({
+            ...fields,
+            entries: Schema.Array(
+              GroupHistoryEntry.mapFields(({ recordingTurn: _turn, ...entry }) => ({
+                ...entry,
+                changes: Schema.Array(olderChange),
+              })),
+            ),
+          }));
+          const oldHistory = yield* Schema.decodeUnknownEffect(olderPage)(
+            (checkHistory.structuredContent as { history: unknown }).history,
+          );
+          expect(oldHistory.entries[0]).toMatchObject({
+            changes: [{ entity: "group", after: { id: goalId, notes: "Measure query latency." } }],
+          });
+          expect(oldHistory.entries[0]).not.toHaveProperty("recordingTurn");
+          expect(oldHistory.entries[0]).not.toHaveProperty("changes.0.after.checks");
+          yield* groups.dispatch({
+            commandId: CommandId.make("user-waives-query-review"),
+            commands: [
+              {
+                type: "group.record-check",
+                groupId: goalId,
+                checkId: GoalCheckId.make(checkId),
+                expectedVersion: 2,
+                check: {
+                  title: "Query review",
+                  kind: "review",
+                  status: "waived",
+                  reason: "Remove this query before release.",
+                },
+              },
+            ],
+          });
+          expect(
+            (yield* invoke("weave_thread_group_update", { ...withdraw, expectedVersion: 3 }))
+              .isError,
+          ).toBe(true);
+          expect((yield* invoke("weave_group_list", { goalId })).structuredContent).toMatchObject({
+            checks: [{ id: checkId, version: 3, status: "waived", recordedBy: { kind: "user" } }],
+          });
           expect(
             (yield* invoke("weave_group_list", { goalId: subgoalId })).structuredContent,
           ).toMatchObject({ notes: "" });
