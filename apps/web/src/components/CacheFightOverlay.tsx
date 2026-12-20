@@ -18,6 +18,7 @@ import {
   subscribeCacheFight,
 } from "../cacheFight";
 import { updateClientSettings, useClientSettings } from "../hooks/useSettings";
+import { observeResize } from "../lib/observeResize";
 import { cacheFightPlacement } from "./CacheFightOverlay.logic";
 import { Button } from "./ui/button";
 
@@ -126,7 +127,7 @@ export function CacheFightOverlay() {
   const confirming = enabled && fight?.confirming === true;
   const sequence = fight?.sequence;
   const thread = fight?.thread;
-  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- Places the fight beside the chat content, measured before it paints and again when the window resizes.
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- Places the fight beside the chat content, measured before it paints and again when the window or the round resizes, such as when the confirmation opens.
   useLayoutEffect(() => {
     const box = anchor.current;
     const fighters = round.current;
@@ -145,7 +146,11 @@ export function CacheFightOverlay() {
     };
     place();
     window.addEventListener("resize", place);
-    return () => window.removeEventListener("resize", place);
+    const stopObserving = observeResize(fighters, place);
+    return () => {
+      window.removeEventListener("resize", place);
+      stopObserving();
+    };
   }, [enabled, sequence, thread]);
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- Keeps focus and Escape handling in sync with the inline confirmation.
   useEffect(() => {
