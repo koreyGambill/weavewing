@@ -166,6 +166,7 @@ export function useThreadQuestionsWorkspace(threadRef: ScopedThreadRef | null, e
     returned !== null && returned.revision > (query.data?.revision ?? -1) ? returned : query.data;
   return {
     workspace: active ? workspace : null,
+    loading: active && workspace === null && query.error === null,
     // Only the fetch reads them from the thread's messages; a command's reply carries none.
     sentNotes: (active ? query.data?.sentNotes : undefined) ?? NO_SENT_NOTES,
     refresh: query.refresh,

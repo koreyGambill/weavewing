@@ -14,18 +14,6 @@ export function ServerRevision({
 }: {
   readonly environment: Pick<EnvironmentPresentation, "connection" | "serverConfig">;
 }) {
-  const { copyToClipboard } = useCopyToClipboard<void>({
-    target: "server revision",
-    onError: (error) => {
-      toastManager.add(
-        stackedThreadToast({
-          type: "error",
-          title: "Could not copy server revision",
-          description: error.message,
-        }),
-      );
-    },
-  });
   // A cached config outlives its connection, so only a live one names the running build.
   const sourceCommit =
     environment.connection.phase === "connected"
@@ -38,25 +26,49 @@ export function ServerRevision({
       <span aria-hidden className="shrink-0">
         ·
       </span>
-      <code className="shrink-0 text-2xs">
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <InlineButton
-                tone="muted"
-                aria-label={`Copy server revision ${sourceCommit}`}
-                onClick={() => copyToClipboard(sourceCommit, undefined)}
-              >
-                {sourceCommit.slice(0, 12)}
-              </InlineButton>
-            }
-          />
-          <TooltipPopup side="top">
-            <span className="block">Server built from {sourceCommit}</span>
-            <span className="block text-muted-foreground">Click to copy</span>
-          </TooltipPopup>
-        </Tooltip>
-      </code>
+      <ServerRevisionButton commit={sourceCommit} />
     </>
+  );
+}
+
+export function ServerRevisionButton({
+  commit,
+  name = "server",
+}: {
+  commit: string;
+  name?: string;
+}) {
+  const { copyToClipboard } = useCopyToClipboard<void>({
+    target: "server revision",
+    onError: (error) => {
+      toastManager.add(
+        stackedThreadToast({
+          type: "error",
+          title: "Could not copy server revision",
+          description: error.message,
+        }),
+      );
+    },
+  });
+  return (
+    <code className="shrink-0 text-2xs">
+      <Tooltip>
+        <TooltipTrigger
+          render={
+            <InlineButton
+              tone="muted"
+              aria-label={`Copy ${name} revision ${commit}`}
+              onClick={() => copyToClipboard(commit, undefined)}
+            >
+              {commit.slice(0, 12)}
+            </InlineButton>
+          }
+        />
+        <TooltipPopup side="top">
+          <span className="block">Server built from {commit}</span>
+          <span className="block text-muted-foreground">Click to copy</span>
+        </TooltipPopup>
+      </Tooltip>
+    </code>
   );
 }

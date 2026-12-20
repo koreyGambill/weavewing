@@ -21,6 +21,7 @@ import { Textarea } from "../ui/textarea";
 import { ThreadLink } from "./GoalAssignments";
 import { recordingTurnTarget } from "./goalHistory.logic";
 import { RecordingTurnLink } from "./RecordingTurnLink";
+import { RunningBuilds } from "./RunningBuilds";
 import { groupHistory, useGoalMutation } from "./state";
 
 const kinds = {
@@ -156,6 +157,13 @@ export function GoalEvidence({
       <section id={id} aria-label="Evidence" hidden={!open} className="space-y-1">
         {open && (
           <>
+            <RunningBuilds
+              reports={entries.flatMap(({ sequence, occurredAt, report, correctedBySequence }) =>
+                report.revision
+                  ? [{ sequence, occurredAt, revision: report.revision, correctedBySequence }]
+                  : [],
+              )}
+            />
             {!canRead ? (
               <p>Evidence requires history read access.</p>
             ) : query.error ? (

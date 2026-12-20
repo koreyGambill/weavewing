@@ -38,8 +38,10 @@ it("keeps starter preferences scoped and applies only the saved ordered steps", 
   await activate(dialog.getByRole("button", { name: "Add step" }));
   await dialog.getByRole("textbox", { name: "Step 6 name" }).fill("Final check");
   await activate(dialog.getByRole("combobox", { name: "Step 6 kind" }));
-  await expect.element(page.getByRole("option", { name: "Testing" })).toBeVisible();
-  await page.getByRole("option", { name: "Testing" }).click();
+  await activate(page.getByRole("option", { name: "Testing", exact: true }));
+  await expect
+    .element(dialog.getByRole("combobox", { name: "Step 6 kind" }))
+    .toHaveTextContent("Testing");
   await activate(dialog.getByRole("button", { name: "Save starters" }));
   expect(onApply).not.toHaveBeenCalled();
   await activate(screen.getByRole("button", { name: "Start with code checks" }));

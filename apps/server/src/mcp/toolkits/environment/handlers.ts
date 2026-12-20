@@ -11,6 +11,7 @@ import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as ServerConfig from "../../../config.ts";
 import * as Project from "../../../project/ProjectService.ts";
 import * as SecretRequests from "../../../secrets/SecretRequests.ts";
 import { ThreadWorkspace } from "../../../threadWorkspace/ThreadWorkspace.ts";
@@ -394,10 +395,12 @@ export const layer = McpToolAccess.toLayer(
             projectId === undefined
               ? current.mcpServers
               : (current.projectSettingsOverrides[projectId]?.mcpServers ?? {});
+          const sourceCommit = yield* ServerConfig.SourceCommit;
           return {
             environmentId: descriptor.environmentId,
             label: descriptor.label,
             serverVersion: descriptor.serverVersion,
+            ...(sourceCommit === undefined ? {} : { sourceCommit }),
             platform: descriptor.platform,
             preferences: preferences(current),
             machine: yield* host.read,

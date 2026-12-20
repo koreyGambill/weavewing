@@ -26,6 +26,13 @@ vi.mock(import("../../state/use-atom-command"), async (original) => ({
   useAtomCommand: () => rpc.dispatch,
 }));
 
+async function activate(control: ReturnType<typeof page.getByRole>) {
+  await expect.element(control).toBeVisible();
+  await expect.element(control).toBeEnabled();
+  control.element().focus({ preventScroll: true });
+  await userEvent.keyboard("{Enter}");
+}
+
 const environmentId = EnvironmentId.make("local");
 const initiativeId = GroupId.make("9d39480c-7749-4f82-8f58-1f19552ead43");
 const timestamp = "2026-01-01T00:00:00.000Z";
@@ -359,11 +366,11 @@ it("attaches and replaces reported test evidence while preserving the check outc
     />
   );
   await using screen = await render(view(check));
-  await screen.getByRole("button", { name: "Verify the install Pending" }).click();
-  await screen.getByRole("button", { name: "Attach test report" }).click();
+  await activate(screen.getByRole("button", { name: "Verify the install Pending" }));
+  await activate(screen.getByRole("button", { name: "Attach test report" }));
   await expect.element(screen.getByRole("button", { name: "Add check" })).toBeDisabled();
-  await screen.getByRole("combobox", { name: "Selection" }).click();
-  await page.getByRole("option", { name: "Selected", exact: true }).click();
+  await activate(screen.getByRole("combobox", { name: "Selection" }));
+  await activate(page.getByRole("option", { name: "Selected", exact: true }));
   await screen
     .getByRole("textbox", { name: /Executed test names/ })
     .fill("Restores document access");
@@ -371,7 +378,7 @@ it("attaches and replaces reported test evidence while preserving the check outc
   await screen
     .getByRole("textbox", { name: /Why the tests relate/ })
     .fill("The test opens a document after installation.");
-  await screen.getByRole("button", { name: "Save test report" }).click();
+  await activate(screen.getByRole("button", { name: "Save test report" }));
   await expect.element(screen.getByRole("button", { name: "Attach test report" })).toBeVisible();
 
   const first = rpc.dispatch.mock.calls[0]?.[0].input.commands[0];
@@ -398,9 +405,9 @@ it("attaches and replaces reported test evidence while preserving the check outc
   await expect.element(screen.getByText(/Stale for check revision/)).toBeVisible();
   await expect.element(screen.getByText("Restores document access")).toBeVisible();
 
-  await screen.getByRole("button", { name: "Replace test report" }).click();
+  await activate(screen.getByRole("button", { name: "Replace test report" }));
   await screen.getByRole("textbox", { name: /Tested commit/ }).fill(check.revision);
-  await screen.getByRole("button", { name: "Save replacement report" }).click();
+  await activate(screen.getByRole("button", { name: "Save replacement report" }));
   await expect.element(screen.getByRole("button", { name: "Replace test report" })).toBeVisible();
   const replacement = rpc.dispatch.mock.calls[1]?.[0].input.commands[0];
   expect(replacement).toMatchObject({
@@ -423,13 +430,13 @@ it("records an inconclusive review against the current revision and keeps it pen
     />
   );
   await using screen = await render(view(pending));
-  await screen.getByRole("button", { name: "Review access changes Pending" }).click();
-  await screen.getByRole("button", { name: "Record inconclusive attempt" }).click();
-  await screen.getByRole("button", { name: "Save attempt" }).click();
+  await activate(screen.getByRole("button", { name: "Review access changes Pending" }));
+  await activate(screen.getByRole("button", { name: "Record inconclusive attempt" }));
+  await activate(screen.getByRole("button", { name: "Save attempt" }));
   expect(rpc.dispatch).not.toHaveBeenCalled();
   await screen.getByRole("textbox", { name: "Attempt reason" }).fill("Fixture unavailable");
   await expect.element(screen.getByRole("button", { name: "Add check" })).toBeDisabled();
-  await screen.getByRole("button", { name: "Save attempt" }).click();
+  await activate(screen.getByRole("button", { name: "Save attempt" }));
   expect(rpc.dispatch).toHaveBeenCalledTimes(1);
   expect(rpc.dispatch.mock.calls[0]?.[0].input.commands).toEqual([
     {
@@ -458,10 +465,10 @@ it("records an inconclusive review against the current revision and keeps it pen
   await expect.element(screen.getByText("Last attempt · Inconclusive")).toBeVisible();
   await expect.element(screen.getByText("Fixture unavailable")).toBeVisible();
   await expect.element(screen.getByText(/Requirement recorded by a user/)).toBeVisible();
-  await screen.getByRole("button", { name: "Edit details" }).click();
-  await screen.getByRole("combobox", { name: "Outcome" }).click();
-  await page.getByRole("option", { name: "Passed", exact: true }).click();
-  await screen.getByRole("button", { name: "Save check" }).click();
+  await activate(screen.getByRole("button", { name: "Edit details" }));
+  await activate(screen.getByRole("combobox", { name: "Outcome" }));
+  await activate(page.getByRole("option", { name: "Passed", exact: true }));
+  await activate(screen.getByRole("button", { name: "Save check" }));
   expect(rpc.dispatch.mock.calls[1]?.[0].input.commands[0]).toMatchObject({
     expectedVersion: 3,
     check: { status: "passed", summary: pending.summary, revision: pending.revision },
@@ -483,13 +490,13 @@ it("requires a revision and prevents saving a stale attempt draft", async () => 
     />
   );
   await using screen = await render(view(missingRevision));
-  await screen.getByRole("button", { name: "Review access changes Pending" }).click();
+  await activate(screen.getByRole("button", { name: "Review access changes Pending" }));
   await expect.element(screen.getByText(/Add a revision in Edit details/)).toBeVisible();
-  await screen.getByRole("button", { name: "Edit details" }).click();
+  await activate(screen.getByRole("button", { name: "Edit details" }));
   await screen.getByRole("textbox", { name: "Revision", exact: true }).fill("b91c02");
-  await screen.getByRole("button", { name: "Save check" }).click();
+  await activate(screen.getByRole("button", { name: "Save check" }));
   await screen.rerender(view({ ...pending, version: 3 }));
-  await screen.getByRole("button", { name: "Record inconclusive attempt" }).click();
+  await activate(screen.getByRole("button", { name: "Record inconclusive attempt" }));
   await screen.getByRole("textbox", { name: "Attempt reason" }).fill("Fixture unavailable");
   await screen.rerender(view({ ...pending, revision: "c91c03", version: 4 }));
   await expect
@@ -500,7 +507,7 @@ it("requires a revision and prevents saving a stale attempt draft", async () => 
   await expect
     .element(screen.getByRole("textbox", { name: "Attempt reason" }))
     .toHaveValue("Fixture unavailable");
-  await screen.getByRole("button", { name: "Cancel" }).click();
+  await activate(screen.getByRole("button", { name: "Cancel" }));
   await expect.element(screen.getByRole("button", { name: "Add check" })).toBeEnabled();
   expect(rpc.dispatch).toHaveBeenCalledTimes(1);
 });
@@ -515,14 +522,14 @@ it("keeps a report draft available to copy or discard after another client withd
     />
   );
   await using screen = await render(view(false));
-  await screen.getByRole("button", { name: "Verify the install Pending" }).click();
-  await screen.getByRole("button", { name: "Attach test report" }).click();
+  await activate(screen.getByRole("button", { name: "Verify the install Pending" }));
+  await activate(screen.getByRole("button", { name: "Attach test report" }));
   const names = screen.getByRole("textbox", { name: /Executed test names/ });
   await names.fill("Reopens the project");
   await screen.rerender(view(true));
   await expect.element(names).toHaveValue("Reopens the project");
   await expect.element(screen.getByRole("button", { name: "Save test report" })).toBeDisabled();
-  await screen.getByRole("button", { name: "Cancel" }).click();
+  await activate(screen.getByRole("button", { name: "Cancel" }));
   await expect.element(screen.getByRole("button", { name: "Add check" })).toBeEnabled();
   expect(rpc.dispatch).not.toHaveBeenCalled();
 });

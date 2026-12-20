@@ -31,6 +31,7 @@ vi.mock(import("../../state/threadQuestions"), async (original) => ({
   ...(await original()),
   useThreadQuestionsWorkspace: () => ({
     workspace: null,
+    loading: false,
     sentNotes: [],
     refresh: () => {},
     error: null,

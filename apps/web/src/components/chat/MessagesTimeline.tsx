@@ -440,8 +440,8 @@ export function MessagesTimeline(props: MessagesTimelineProps) {
 const NO_TURN_TIMES: ReadonlyArray<number | null> = [];
 
 function useTimelineQuestions(threadRef: ScopedThreadRef | null, enabled: boolean) {
-  const { workspace } = useThreadQuestionsWorkspace(threadRef, enabled);
-  return { workspace, corrections: questionCorrectionChains(workspace?.questions ?? []) };
+  const { workspace, loading } = useThreadQuestionsWorkspace(threadRef, enabled);
+  return { workspace, loading, corrections: questionCorrectionChains(workspace?.questions ?? []) };
 }
 
 const ConversationTimeline = memo(function ConversationTimeline({
@@ -945,7 +945,11 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const pendingApprovalRequestIds = new Set(
     pendingApprovals.filter(isVisiblePendingApproval).map((approval) => approval.requestId),
   );
-  const { workspace: questionsWorkspace, corrections } = useTimelineQuestions(
+  const {
+    workspace: questionsWorkspace,
+    loading: questionsLoading,
+    corrections,
+  } = useTimelineQuestions(
     citationThreadRef,
     timelineEntries.some(
       (entry) =>
@@ -1106,7 +1110,9 @@ const ConversationTimeline = memo(function ConversationTimeline({
     const index = request.locate(rows);
     return index >= 0 ? revealRow(index, request) : searchHistory(request);
   };
-  useQuestionReveal(routeThreadKey, rows.length, (target, notFound) => {
+  const revealReady =
+    !questionsLoading && !historyControls?.loading && (rows.length > 0 || !hideEmptyPlaceholder);
+  useQuestionReveal(routeThreadKey, revealReady ? rows.length : null, (target, notFound) => {
     const answer = parseAnswerReveal(target);
     const taskRef = taskRevealRef(target);
     const questionId = corrections.get(target)?.prior[0]?.id ?? target;

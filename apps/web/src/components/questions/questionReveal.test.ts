@@ -56,6 +56,18 @@ describe("revealTaskInChat", () => {
 });
 
 describe("revealQuestionInChat", () => {
+  it("reports a queued missing question once when the opened timeline is ready", () => {
+    using add = vi.spyOn(toastManager, "add");
+    const key = "env-1:q-missing-in-tile";
+    revealQuestionInChat(key, "Q92");
+    expect(add).not.toHaveBeenCalled();
+    expect(servePendingQuestionReveal(key, () => false)).toBe(false);
+    expect(add).toHaveBeenCalledOnce();
+    const late = vi.fn(() => true);
+    expect(servePendingQuestionReveal(key, late)).toBe(false);
+    expect(late).not.toHaveBeenCalled();
+  });
+
   it("reports the question missing only when the open chat can neither show nor search for it", () => {
     const add = vi.spyOn(toastManager, "add");
     const searching = subscribeQuestionReveal("env-1:q-search", () => true);
