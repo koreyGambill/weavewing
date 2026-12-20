@@ -1,4 +1,4 @@
-import type { GoalCheckStatus, GroupId } from "@weave/contracts";
+import { MAX_GOAL_CHECKS, type GoalCheckStatus, type GroupId } from "@weave/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { Tabs } from "@base-ui/react/tabs";
 import { ThreadOpenLink } from "~/components/ThreadOpenLink";
@@ -59,7 +59,7 @@ import { goalReason } from "@weave/client-runtime/goals";
 import { groupProjectionsAtom } from "../../state/groups";
 import { useOpenGoalRequest } from "../../components/initiative/GoalRequestList";
 import { goalRequestIndex } from "@weave/client-runtime/goal-requests";
-import { useGoalRequestScope } from "../../components/initiative/state";
+import { useCanEditGoals, useGoalRequestScope } from "../../components/initiative/state";
 import { environmentSummaries } from "../../state/presentation";
 import { environmentProjects } from "../../state/projects";
 import { environmentThreadShells } from "../../state/threads";
@@ -80,6 +80,7 @@ import {
 } from "./workmap.logic";
 import { workmapTarget, type WorkmapTarget } from "./openInWorkmap";
 import { LatestRunUsage } from "./LatestRunUsage";
+import { GoalCheckStarterCue } from "./GoalCheckStarters";
 import { GoalChecks } from "./GoalChecks";
 import { layoutWorkmapCanvas, WORKMAP_CANVAS } from "./workmapCanvas.logic";
 
@@ -776,7 +777,8 @@ function GoalRow({
   environmentId: InitiativeRowModel["environmentId"];
   initiativeId: GroupId;
 }) {
-  const { goal, threads, leadKey, requests } = item;
+  const { goal, threads, leadKey, requests, offerCheckStarters } = item;
+  const canEditGoals = useCanEditGoals(environmentId);
   const [expanded, setExpanded] = useState<boolean>();
   const [activityOpen, setActivityOpen] = useState(true);
   const open =
@@ -813,6 +815,13 @@ function GoalRow({
         <span data-goal-title className="min-w-0 flex-1 basis-32 font-medium break-words">
           {goal.name}
         </span>
+        {!open && offerCheckStarters && canEditGoals ? (
+          <GoalCheckStarterCue
+            environmentId={goal.homeProject.environmentId}
+            projectId={goal.homeProject.projectId}
+            remaining={MAX_GOAL_CHECKS - (goal.checks?.length ?? 0)}
+          />
+        ) : null}
         {!open && checks.length ? (
           <span className="flex max-w-32 flex-wrap gap-1" aria-label="Recorded checks" role="group">
             {checks.map((check) => (

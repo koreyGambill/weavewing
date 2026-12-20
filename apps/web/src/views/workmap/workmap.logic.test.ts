@@ -8,11 +8,13 @@ import {
   type Group,
   type GroupMembership,
   type GroupProjection,
+  type ThreadPullRequestLink,
 } from "@weave/contracts";
 import { recordServerClock } from "@weave/client-runtime/clock";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  buildInitiativeRows,
   buildWorkmap,
   latestRunTimeline,
   NO_INITIATIVE_LANE_KEY,
@@ -518,4 +520,59 @@ it("aligns remote run timestamps with the client clock", () => {
     { offset: 0, width: 100, durationMs: 2000, active: true },
     { offset: 0, width: 100, durationMs: 2000, active: true },
   ]);
+});
+
+it("offers check starters only for an unambiguous exact member with an open persisted link", () => {
+  const initiative = group(1);
+  const goal = group(2, { kind: "goal", parentId: initiative.id });
+  const other = group(3, { kind: "goal", parentId: initiative.id });
+  const link: ThreadPullRequestLink = {
+    host: "github.com",
+    repository: "owner/repo",
+    number: 1,
+    url: "https://github.com/owner/repo/pull/1",
+    source: "manual",
+    linkedAt: time,
+    stack: null,
+    snapshot: {
+      state: "open",
+      title: "Change",
+      headBranch: "change",
+      baseBranch: "main",
+      isDraft: false,
+      updatedAt: time,
+      syncedAt: time,
+    },
+  };
+  const linked = { ...thread("work"), pullRequests: [link] };
+  const assignment = member(goal, "work");
+  const requestIndex = { byGroup: new Map(), truncated: new Set<string>() };
+  function cue(
+    threads: WorkmapThreadInput[],
+    memberships: GroupMembership[] = [assignment],
+    overrides: Partial<Group> = {},
+    initiativeOverrides: Partial<Group> = {},
+  ) {
+    return buildInitiativeRows({
+      threads,
+      groups: projection(
+        [{ ...initiative, ...initiativeOverrides }, { ...goal, ...overrides }, other],
+        memberships,
+      ),
+      scope: null,
+      requests: requestIndex,
+    }).rows[0]?.goals[0]?.offerCheckStarters;
+  }
+
+  expect(cue([linked])).toBe(true);
+  expect(cue([{ ...linked, pullRequests: [] }])).toBe(false);
+  expect(cue([thread("work")])).toBe(false);
+  expect(cue([{ ...linked, pullRequests: [{ ...link, source: "stack-dismissed" }] }])).toBe(false);
+  expect(cue([{ ...linked, pullRequests: [link, { ...link, number: 2 }] }])).toBe(false);
+  expect(cue([{ ...linked, environmentId: remote }, thread("work")])).toBe(false);
+  expect(cue([linked], [{ ...assignment, relation: "watches" }])).toBe(false);
+  expect(cue([linked], [])).toBe(false);
+  expect(cue([linked], [assignment, member(other, "work")])).toBe(false);
+  expect(cue([linked], [assignment], { status: "paused" })).toBe(false);
+  expect(cue([linked], [assignment], {}, { status: "done" })).toBe(false);
 });

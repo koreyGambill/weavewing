@@ -11,6 +11,7 @@ import type {
 
 import { resolveSidebarThreadStatus } from "../../components/Sidebar.logic";
 import { groupRequests, type GoalRequestIndex } from "@weave/client-runtime/goal-requests";
+import { visibleThreadPullRequests } from "@weave/shared/threadPullRequests";
 import { initiativeGoalTree } from "@weave/client-runtime/goals";
 
 /** A wait older than this marks its thread stalled. */
@@ -38,7 +39,9 @@ export type WorkmapThreadInput = Pick<
   | "deletedAt"
   | "settledOverride"
 > &
-  Partial<Pick<EnvironmentThreadShell, "modelSelection" | "delegateRole" | "latestRun">>;
+  Partial<
+    Pick<EnvironmentThreadShell, "modelSelection" | "delegateRole" | "latestRun" | "pullRequests">
+  >;
 
 /** One project, or every project when null. */
 export interface WorkmapScope {
@@ -454,6 +457,42 @@ export function buildInitiativeRows({
     children.push(key);
     childrenByParent.set(parent, children);
   }
+  const exactMembers = new Map<string, Set<string>>();
+  const goalsByMember = new Map<string, Set<string>>();
+  for (const [environmentId, projection] of groups) {
+    const goalIds = new Set(
+      projection.groups.filter(({ kind }) => kind === "goal").map(({ id }) => id),
+    );
+    for (const membership of projection.memberships) {
+      if (membership.relation !== "member" || !goalIds.has(membership.groupId)) continue;
+      const goalKey = groupKey(environmentId, membership.groupId);
+      const memberKey = scopedThreadKey(membership.thread);
+      const members = exactMembers.get(goalKey) ?? new Set<string>();
+      members.add(memberKey);
+      exactMembers.set(goalKey, members);
+      const assignments = goalsByMember.get(memberKey) ?? new Set<string>();
+      assignments.add(goalKey);
+      goalsByMember.set(memberKey, assignments);
+    }
+  }
+  function hasUnambiguousOpenLink(environmentId: EnvironmentId, goal: Group): boolean {
+    const candidates = [...(exactMembers.get(groupKey(environmentId, goal.id)) ?? [])].flatMap(
+      (key) => {
+        const thread = threadsByKey.get(key);
+        if (!thread || thread.settledOverride === "settled") return [];
+        return visibleThreadPullRequests(thread.pullRequests ?? [])
+          .filter(({ snapshot }) => snapshot === null || snapshot.state === "open")
+          .map(({ snapshot }) => ({ key, thread, snapshot }));
+      },
+    );
+    const [candidate] = candidates;
+    return (
+      candidates.length === 1 &&
+      candidate?.snapshot?.state === "open" &&
+      goalsByMember.get(candidate.key)?.size === 1 &&
+      matchesScope(candidate.thread, scope)
+    );
+  }
   const groupedThreadKeys = new Set<string>();
   const rows = [...groups].flatMap(([environmentId, projection]) => {
     const byKey = new Map(
@@ -521,6 +560,11 @@ export function buildInitiativeRows({
             goal,
             depth,
             leadKey,
+            offerCheckStarters:
+              (initiative.status === null || initiative.status === "active") &&
+              (goal.status === null || goal.status === "active") &&
+              !goal.checks?.some((check) => !check.withdrawn) &&
+              hasUnambiguousOpenLink(environmentId, goal),
             // A finished goal or initiative asks nothing more, whatever its questions say.
             requests:
               isFinishedGoal(initiative.status) || isFinishedGoal(goal.status)
