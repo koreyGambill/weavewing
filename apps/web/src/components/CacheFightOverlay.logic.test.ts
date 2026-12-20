@@ -3,54 +3,77 @@ import { describe, expect, it } from "vite-plus/test";
 import { cacheFightPlacement } from "./CacheFightOverlay.logic";
 
 const column = { left: 100, top: 50, right: 1300, bottom: 850 };
-const fightWidth = 352;
+const viewport = { left: 0, top: 0, right: 1400, bottom: 900 };
+const place = (
+  content: { left: number; right: number },
+  width: number,
+  options: { obstacles?: { left: number; top: number; right: number; bottom: number }[] } = {},
+) =>
+  cacheFightPlacement({
+    column,
+    content: { ...content, top: 60, bottom: 840 },
+    fight: { width, height: 400 },
+    viewport,
+    ...options,
+  });
 
 describe("cacheFightPlacement", () => {
-  it("uses the only margin wide enough for the fight and its gutters", () => {
-    expect(
-      cacheFightPlacement(column, { left: 200, top: 60, right: 900, bottom: 840 }, fightWidth),
-    ).toEqual({ side: "right", left: 900, top: 50, width: 400, height: 800 });
+  it("centers the fight in the only margin wide enough for it and its gutters", () => {
+    expect(place({ left: 200, right: 900 }, 352)).toEqual({ side: "right", x: 1100, y: 450 });
   });
 
   it("uses the wider margin when both fit", () => {
-    expect(
-      cacheFightPlacement(column, { left: 600, top: 60, right: 900, bottom: 840 }, 300),
-    ).toEqual({ side: "left", left: 100, top: 50, width: 500, height: 800 });
+    expect(place({ left: 600, right: 900 }, 300)).toEqual({ side: "left", x: 350, y: 450 });
   });
 
   it("uses the right margin when both are equally wide", () => {
-    expect(
-      cacheFightPlacement(column, { left: 500, top: 60, right: 900, bottom: 840 }, 300),
-    ).toEqual({ side: "right", left: 900, top: 50, width: 400, height: 800 });
+    expect(place({ left: 500, right: 900 }, 300)).toEqual({ side: "right", x: 1100, y: 450 });
   });
 
   it("falls back to the window's center when the fight would not clear both gutters", () => {
-    const content = { left: 400, top: 60, right: 1000, bottom: 840 };
-    expect(cacheFightPlacement(column, content, 268)).toMatchObject({ side: "right", width: 300 });
-    expect(cacheFightPlacement(column, content, 269)).toBeNull();
+    const content = { left: 400, right: 1000 };
+    expect(place(content, 268)).toMatchObject({ side: "right", x: 1150 });
+    expect(place(content, 269)).toBeNull();
   });
 
   it("keeps the fight off a docked tool card and moves to the other margin when it no longer fits", () => {
-    const content = { left: 400, top: 60, right: 800, bottom: 840 };
+    const content = { left: 400, right: 800 };
     const card = (left: number, top = 0, bottom = 900) => ({ left, top, right: 1300, bottom });
-    expect(cacheFightPlacement(column, content, 260, [card(1250)])).toEqual({
+    expect(place(content, 260, { obstacles: [card(1250)] })).toEqual({
       side: "right",
-      left: 800,
-      top: 50,
-      width: 450,
-      height: 800,
+      x: 1025,
+      y: 450,
     });
-    expect(cacheFightPlacement(column, content, 260, [card(1000)])).toEqual({
+    expect(place(content, 260, { obstacles: [card(1000)] })).toEqual({
       side: "left",
-      left: 100,
-      top: 50,
-      width: 300,
-      height: 800,
+      x: 250,
+      y: 450,
     });
-    expect(cacheFightPlacement(column, content, 300, [card(1000)])).toBeNull();
-    expect(cacheFightPlacement(column, content, 260, [card(1000, 850, 950)])).toMatchObject({
+    expect(place(content, 300, { obstacles: [card(1000)] })).toBeNull();
+    expect(place(content, 260, { obstacles: [card(1000, 850, 950)] })).toMatchObject({
       side: "right",
-      width: 500,
+      x: 1050,
     });
+  });
+
+  it("falls back to the window's center when the fight would leave the viewport", () => {
+    const bottomTile = { left: 100, top: 710, right: 1300, bottom: 890 };
+    const tile = (height: number) =>
+      cacheFightPlacement({
+        column: bottomTile,
+        content: { left: 500, top: 720, right: 900, bottom: 880 },
+        fight: { width: 352, height },
+        viewport,
+      });
+    expect(tile(200)).toEqual({ side: "right", x: 1100, y: 800 });
+    expect(tile(201)).toBeNull();
+    expect(
+      cacheFightPlacement({
+        column: { ...column, right: 1500 },
+        content: { left: 500, top: 60, right: 1000, bottom: 840 },
+        fight: { width: 352, height: 400 },
+        viewport,
+      }),
+    ).toBeNull();
   });
 });

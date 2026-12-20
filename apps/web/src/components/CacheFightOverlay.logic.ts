@@ -3,15 +3,23 @@ type Box = Pick<DOMRectReadOnly, "left" | "top" | "right" | "bottom">;
 const CACHE_FIGHT_GUTTER_PX = 16;
 
 /**
- * Picks the wider chat margin that can hold the fight, the right on a tie, or `null` to center it.
- * An obstacle overlapping the column, such as a docked tool card, ends the margin it falls in.
+ * Picks the center of the wider chat margin that can hold the fight, the right on a tie, or
+ * `null` to center it in the window. An obstacle overlapping the column, such as a docked tool
+ * card, ends the margin it falls in, and a fight that would leave the viewport stays centered.
  */
-export function cacheFightPlacement(
-  column: Box,
-  content: Box,
-  fightWidth: number,
-  obstacles: readonly Box[] = [],
-) {
+export function cacheFightPlacement({
+  column,
+  content,
+  fight,
+  viewport,
+  obstacles = [],
+}: {
+  readonly column: Box;
+  readonly content: Box;
+  readonly fight: { readonly width: number; readonly height: number };
+  readonly viewport: Box;
+  readonly obstacles?: readonly Box[];
+}) {
   let leftStart = column.left;
   let rightEnd = column.right;
   for (const obstacle of obstacles) {
@@ -23,13 +31,16 @@ export function cacheFightPlacement(
   }
   const left = content.left - leftStart;
   const right = rightEnd - content.right;
-  if (Math.max(left, right) < fightWidth + CACHE_FIGHT_GUTTER_PX * 2) return null;
+  if (Math.max(left, right) < fight.width + CACHE_FIGHT_GUTTER_PX * 2) return null;
   const side = right >= left ? "right" : "left";
-  return {
-    side,
-    left: side === "right" ? content.right : leftStart,
-    top: column.top,
-    width: side === "right" ? right : left,
-    height: column.bottom - column.top,
-  } as const;
+  const x = side === "right" ? content.right + right / 2 : leftStart + left / 2;
+  const y = (column.top + column.bottom) / 2;
+  if (
+    x - fight.width / 2 < viewport.left ||
+    x + fight.width / 2 > viewport.right ||
+    y - fight.height / 2 < viewport.top ||
+    y + fight.height / 2 > viewport.bottom
+  )
+    return null;
+  return { side, x, y } as const;
 }
