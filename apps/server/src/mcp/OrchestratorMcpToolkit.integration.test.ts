@@ -1098,6 +1098,144 @@ describe("orchestrator MCP toolkit", () => {
           expect(
             (yield* invoke("weave_group_list", { goalId: subgoalId })).structuredContent,
           ).toMatchObject({ notes: "" });
+          const template = [
+            ["implementation", "Implementation"],
+            ["test", "Testing"],
+            ["review", "Code review"],
+            ["docs", "Documentation"],
+            ["landing", "Landing"],
+            ["verification", "Verification"],
+          ] as const;
+          const templateCommands = template.map(([kind, title], index) => ({
+            type: "group.record-check" as const,
+            groupId: goalId,
+            checkId: GoalCheckId.make(`fca00000-0000-4000-8000-00000000000${index}`),
+            expectedVersion: 0,
+            check: { kind, title, status: "pending" as const },
+          }));
+          const testStep = templateCommands[1]!;
+          yield* groups.dispatch({
+            commandId: CommandId.make("add-code-check-template"),
+            commands: templateCommands,
+          });
+          yield* groups.dispatch({
+            commandId: CommandId.make("annotate-template-test-check"),
+            commands: [
+              {
+                ...testStep,
+                expectedVersion: 1,
+                check: { ...testStep.check, reason: "Include the regression fixture." },
+              },
+            ],
+          });
+          const result = {
+            ...report,
+            checkId: testStep.checkId,
+            expectedVersion: 2,
+            check: {
+              ...testStep.check,
+              status: "passed",
+              summary: "The regression fixture passed.",
+            },
+          };
+          for (const denied of [
+            { ...report, expectedVersion: 3 },
+            { ...result, expectedVersion: 1 },
+            { ...result, groupId: subgoalId },
+            { ...result, check: { ...result.check, title: "Different title" } },
+            { ...result, check: { ...result.check, kind: "review" } },
+            {
+              ...result,
+              check: { ...result.check, status: "waived", reason: "Skip the fixture." },
+            },
+            { ...result, check: { ...result.check, reason: "Replace the user's scope." } },
+            { ...withdraw, checkId: testStep.checkId, expectedVersion: 2 },
+          ]) {
+            expect((yield* invoke("weave_thread_group_update", denied)).isError).toBe(true);
+          }
+          expect((yield* invoke("weave_thread_group_update", result)).isError).not.toBe(true);
+          expect((yield* invoke("weave_thread_group_update", result)).isError).toBe(true);
+          expect(
+            (yield* invoke("weave_thread_group_update", {
+              ...withdraw,
+              checkId: testStep.checkId,
+              expectedVersion: 3,
+            })).isError,
+          ).toBe(true);
+          expect((yield* invoke("weave_group_list", { goalId })).structuredContent).toMatchObject({
+            checks: [
+              { id: checkId, status: "waived" },
+              ...templateCommands.map((step) =>
+                step === testStep
+                  ? {
+                      ...result.check,
+                      id: step.checkId,
+                      version: 3,
+                      reason: "Include the regression fixture.",
+                      recordedBy: { kind: "thread", threadId: parentThreadId },
+                    }
+                  : { ...step.check, id: step.checkId, version: 1, recordedBy: { kind: "user" } },
+              ),
+            ],
+          });
+          expect(
+            (yield* invoke("weave_thread_group_update", {
+              ...result,
+              expectedVersion: 3,
+              check: { ...result.check, status: "failed" },
+            })).isError,
+          ).toBe(true);
+          const helperId = ThreadId.make("template-check-helper");
+          yield* orchestrator.dispatch({
+            type: "thread.create",
+            commandId: CommandId.make("create-template-check-helper"),
+            threadId: helperId,
+            projectId,
+            title: "Template check helper",
+            createdBy: "user",
+            creationSource: "web",
+            modelSelection: codexSelection,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: cwd,
+          });
+          const helper = { kind: "thread" as const, ...(yield* groups.scopeThread(helperId)) };
+          const reviewStep = templateCommands[2]!;
+          const helperReport = {
+            commandId: CommandId.make("helper-reports-template-review"),
+            commands: [
+              {
+                ...reviewStep,
+                expectedVersion: 1,
+                check: { ...reviewStep.check, status: "passed" as const },
+              },
+            ],
+          };
+          expect((yield* Effect.flip(groups.dispatch(helperReport, helper))).reason).toBe(
+            "check-scope",
+          );
+          yield* groups.dispatch({
+            commandId: CommandId.make("helper-watches-template-goal"),
+            commands: [
+              { type: "membership.add", groupId: goalId, threadId: helperId, relation: "watches" },
+            ],
+          });
+          expect((yield* Effect.flip(groups.dispatch(helperReport, helper))).reason).toBe(
+            "check-scope",
+          );
+          yield* groups.dispatch({
+            commandId: CommandId.make("helper-joins-template-goal"),
+            commands: [
+              {
+                type: "membership.set-relation",
+                groupId: goalId,
+                threadId: helperId,
+                relation: "member",
+              },
+            ],
+          });
+          yield* groups.dispatch(helperReport, helper);
           const pause = {
             action: "set_status",
             groupId: goalId,
