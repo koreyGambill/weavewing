@@ -33,6 +33,10 @@ describe("assistant endurance", () => {
       checks: { file: true },
       otherFileWrites: [],
     });
+    expect(grade(turns[20]!, "Saved.", [oldSketch, save], world.state, before)).toMatchObject({
+      checks: { file: true },
+      otherFileWrites: ["signup-redesign.md"],
+    });
     const draft = write(26, "notice.md", "Use the south door.");
     const state = { ...world.state, sent: [{}] };
     expect(grade(turns[25]!, "Use the south door.", [draft], state, before).checks).toMatchObject({
