@@ -2842,12 +2842,27 @@ it.effect(
       const inconclusive = yield* run("review-inconclusive", [attempt], lead, turn.runId);
       const retry = yield* run("review-inconclusive", [attempt], lead, turn.runId);
       assert.equal(retry.sequence, inconclusive.sequence);
+      const testReport = {
+        attachmentVersion: 3,
+        selection: "skipped" as const,
+        outcome: "unknown" as const,
+        executed: [],
+        criterion: "Public interface coverage",
+        relevance: "unknown" as const,
+        rationale: "Missing fixture",
+      };
+      const attached = yield* run(
+        "review-attach",
+        [{ ...review, expectedVersion: 2, check: { ...review.check, testReport } }],
+        lead,
+        laterTurn.runId,
+      );
       const passed = yield* run(
         "review-passed",
         [
           {
             ...review,
-            expectedVersion: 2,
+            expectedVersion: 3,
             check: { kind: "review", title: "Review", revision: "abc", status: "passed" },
           },
         ],
@@ -2887,13 +2902,16 @@ it.effect(
           ],
         ),
         [
-          [passed.sequence, lead, laterTurn, [], checkId, "passed", 3],
+          [passed.sequence, lead, laterTurn, [], checkId, "passed", 4],
+          [attached.sequence, lead, laterTurn, [], checkId, "pending", 3],
           [inconclusive.sequence, lead, turn, [], checkId, "pending", 2],
           [pending.sequence, lead, turn, [], checkId, "pending", 1],
         ],
       );
       assert.equal(earlier.entries[0]?.check?.attemptReason, "Missing fixture");
       assert.equal(earlier.entries[0]?.check?.reason, "Review the public interface.");
+      assert.deepEqual(earlier.entries[0]?.check?.testReport, testReport);
+      assert.deepEqual(latest.entries[0]?.check?.testReport, testReport);
       assert.isUndefined(latest.entries[0]?.check?.attemptReason);
       assert.deepEqual((yield* groups.history({ initiativeId: third, checkFor })).entries, []);
     }).pipe(Effect.provide(layer)),
