@@ -33,6 +33,8 @@ export function changedCheckVersions(change: GroupHistoryChange) {
   if (change.entity !== "group" || !change.after) return [];
   const prior = new Map(change.before?.checks?.map((check) => [check.id, check]));
   return (change.after.checks ?? []).flatMap((after) => {
+    // A later version on a newly imported goal is a snapshot, not a local review.
+    if (!change.before && after.version !== 1) return [];
     const before = prior.get(after.id) ?? null;
     return before?.version === after.version ? [] : [{ before, after }];
   });

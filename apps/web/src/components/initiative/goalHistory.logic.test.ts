@@ -75,6 +75,9 @@ describe("activity summaries", () => {
       }),
     ).toEqual([]);
     expect(changedCheckVersions({ entity: "group", before: null, after })).toEqual([]);
+    expect(changedCheckVersions({ entity: "group", before: null, after: before })).toEqual([
+      { before: null, after: check },
+    ]);
   });
 
   it("names the reason a goal was paused or blocked", () => {
