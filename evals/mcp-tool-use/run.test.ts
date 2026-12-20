@@ -2174,6 +2174,21 @@ it("grades each saved answer against its exact passage in the completed reply", 
   const run = { calls, finalText, text: finalText, stopReason: "end_turn" };
   const expect = { answerPlacement: ["A3", "A4"] };
   assert.deepEqual(failed(expect, run), []);
+  assert.deepEqual(failed(expect, { ...run, finalText: `Context. ${breaker} ${retry}` }), []);
+  assert.deepEqual(failed(expect, { ...run, finalText: `${breaker}\n\n- ${retry}` }), [
+    "answerPlacement A4",
+  ]);
+  assert.deepEqual(
+    failed(expect, {
+      ...run,
+      calls: [
+        calls[0],
+        { ...calls[1], input: { id: "A4", answer: "It then waits for the timer." } },
+      ],
+    }),
+    ["answerPlacement A3", "answerPlacement A4"],
+  );
+  assert.deepEqual(failed(expect, { ...run, calls: [...calls, calls[1]] }), ["answerPlacement A4"]);
   for (const instead of [
     "The next attempt begins after fifteen seconds.",
     `${retry} ${retry}`,
