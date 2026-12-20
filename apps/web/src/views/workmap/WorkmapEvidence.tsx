@@ -82,6 +82,7 @@ function CheckHistory({ environmentId, initiativeId, goal, check }: Props) {
       <ol className="divide-y divide-border">
         {records.map(({ entry, check: version }) => {
           const { actor, recordingTurn } = entry;
+          const inconclusive = !version.withdrawn && version.attemptOutcome === "inconclusive";
           const testReport = testReportForVersion(version.version, version.testReport);
           const source =
             actor.kind === "thread"
@@ -95,9 +96,14 @@ function CheckHistory({ environmentId, initiativeId, goal, check }: Props) {
             <li key={entry.sequence} className="space-y-1 py-2 wrap-anywhere">
               <p className="font-medium">
                 Version {version.version} · {version.title} ·{" "}
-                {version.withdrawn ? "Withdrawn" : version.status}
+                {version.withdrawn
+                  ? "Withdrawn"
+                  : inconclusive
+                    ? "Pending · Inconclusive"
+                    : version.status}
               </p>
               <p className="text-muted-foreground">
+                {inconclusive && "Attempt recorded by "}
                 {actor.kind === "thread" && source ? (
                   <ThreadLink thread={actor} title={source.title} />
                 ) : actor.kind === "thread" ? (
@@ -115,6 +121,9 @@ function CheckHistory({ environmentId, initiativeId, goal, check }: Props) {
                   )}
                 </time>
               </p>
+              {inconclusive && (
+                <p className="whitespace-pre-wrap">Attempt reason · {version.attemptReason}</p>
+              )}
               {version.summary && <p className="whitespace-pre-wrap">{version.summary}</p>}
               {version.reason && (
                 <p className="whitespace-pre-wrap">
