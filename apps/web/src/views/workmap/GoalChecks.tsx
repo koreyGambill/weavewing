@@ -1,0 +1,576 @@
+import {
+  GoalCheckId,
+  GoalCheckKind,
+  GoalCheckStatus,
+  TrackerLinkUrl,
+  type EnvironmentId,
+  type GoalCheck,
+  type GoalCheckInput,
+  type Group,
+} from "@weave/contracts";
+import { Schema } from "effect";
+import { CheckIcon, CircleIcon, ClockIcon, MinusIcon, PlusIcon, XIcon } from "lucide-react";
+import { useId, useState } from "react";
+import { ThreadLink } from "../../components/initiative/GoalAssignments";
+import { useGoalMutation } from "../../components/initiative/state";
+import { Button } from "../../components/ui/button";
+import { Checkbox } from "../../components/ui/checkbox";
+import { Input } from "../../components/ui/input";
+import {
+  Select,
+  SelectItem,
+  SelectPopup,
+  SelectTrigger,
+  SelectValue,
+} from "../../components/ui/select";
+import { Textarea } from "../../components/ui/textarea";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../../components/ui/tooltip";
+import { formatRelativeTimeLabel } from "../../timestampFormat";
+import { randomUUID } from "../../lib/utils";
+
+const kinds = {
+  implementation: "Implementation",
+  test: "Testing",
+  review: "Code review",
+  security: "Security review",
+  docs: "Documentation",
+  landing: "Landing",
+  verification: "Verification",
+  other: "Custom",
+};
+const outcomes = {
+  pending: { label: "Pending", icon: CircleIcon, color: "text-muted-foreground" },
+  running: { label: "In progress", icon: ClockIcon, color: "text-primary" },
+  passed: { label: "Passed", icon: CheckIcon, color: "text-success" },
+  failed: { label: "Failed", icon: XIcon, color: "text-destructive" },
+  waived: { label: "Waived", icon: MinusIcon, color: "text-warning" },
+  skipped: { label: "Skipped", icon: MinusIcon, color: "text-muted-foreground" },
+};
+const isEvidenceUrl = Schema.is(TrackerLinkUrl);
+const codeSteps: readonly GoalCheckKind[] = [
+  "implementation",
+  "test",
+  "review",
+  "docs",
+  "landing",
+  "verification",
+];
+
+type Draft = { record?: GoalCheck; id: GoalCheckId };
+
+function Outcome({ status }: { status: GoalCheckStatus }) {
+  const { icon: Icon, label, color } = outcomes[status];
+  return (
+    <span className={`inline-flex items-center gap-1.5 ${color}`}>
+      <Icon aria-hidden className="size-3.5 shrink-0" />
+      {label}
+    </span>
+  );
+}
+
+/** Shows the goal’s recorded checks and edits them through the goal command boundary. */
+export function GoalChecks({ environmentId, goal }: { environmentId: EnvironmentId; goal: Group }) {
+  const mutation = useGoalMutation(environmentId);
+  const panelId = useId();
+  const [selected, setSelected] = useState<GoalCheckId | null>(null);
+  const [draft, setDraft] = useState<Draft | null>(null);
+  const checks = (goal.checks ?? []).filter((check) => !check.withdrawn);
+  const check = checks.find((item) => item.id === selected);
+  const decisions = goal.decisions ?? [];
+  const busy = mutation.pending;
+  const canAdd = mutation.allowed && (goal.checks?.length ?? 0) < 48;
+  const currentDraft = goal.checks?.find((item) => item.id === draft?.id);
+  const stale = draft !== null && (currentDraft?.version ?? 0) !== (draft.record?.version ?? 0);
+
+  function select(id: GoalCheckId | null) {
+    mutation.clearError();
+    setDraft(null);
+    setSelected(id);
+  }
+
+  function record(id: GoalCheckId, version: number, input: GoalCheckInput) {
+    return mutation.change({
+      type: "group.record-check",
+      groupId: goal.id,
+      checkId: id,
+      expectedVersion: version,
+      check: input,
+    });
+  }
+
+  async function addTemplate(security: boolean) {
+    const steps: readonly GoalCheckKind[] = security
+      ? ["implementation", "test", "review", "security", "docs", "landing", "verification"]
+      : codeSteps;
+    await mutation.change(
+      ...steps.map((kind) => ({
+        type: "group.record-check" as const,
+        groupId: goal.id,
+        checkId: GoalCheckId.make(randomUUID()),
+        expectedVersion: 0,
+        check: { title: kinds[kind], kind, status: "pending" as const },
+      })),
+    );
+  }
+
+  return (
+    <section aria-label="Goal checks" aria-busy={busy} className="min-w-0 space-y-2">
+      <div className="flex flex-wrap items-center gap-1.5">
+        {checks.length === 0 && <p className="me-2 text-xs text-muted-foreground">No checks yet</p>}
+        {checks.map((item) => (
+          <div key={item.id} className="min-w-0 max-w-full">
+            <Button
+              size="sm"
+              className="max-w-full"
+              variant={selected === item.id ? "secondary" : "outline"}
+              aria-label={`${item.title} ${outcomes[item.status].label}`}
+              aria-expanded={selected === item.id && !draft}
+              aria-controls={selected === item.id && !draft ? panelId : undefined}
+              disabled={busy}
+              onClick={() => select(selected === item.id ? null : item.id)}
+            >
+              <span className="min-w-0 max-w-44 truncate">{item.title}</span>
+              <span className="border-s ps-2 text-xs">
+                <Outcome status={item.status} />
+              </span>
+            </Button>
+          </div>
+        ))}
+        {canAdd && (
+          <Button
+            size="sm"
+            variant="ghost"
+            disabled={busy}
+            onClick={() => {
+              select(null);
+              setDraft({ id: GoalCheckId.make(randomUUID()) });
+            }}
+          >
+            <PlusIcon aria-hidden />
+            Add check
+          </Button>
+        )}
+        {checks.length === 0 && !draft && mutation.allowed && (goal.checks?.length ?? 0) <= 41 && (
+          <>
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={busy}
+              onClick={() => void addTemplate(false)}
+            >
+              Start with code checks
+            </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={busy}
+              onClick={() => void addTemplate(true)}
+            >
+              Start with security checks
+            </Button>
+          </>
+        )}
+      </div>
+      {mutation.error && (
+        <p role="alert" className="text-sm text-destructive">
+          {mutation.error}
+        </p>
+      )}
+      {draft && mutation.allowed ? (
+        <CheckEditor
+          key={draft.id}
+          record={draft.record}
+          decisions={decisions}
+          busy={busy}
+          stale={stale}
+          cancel={() => {
+            mutation.clearError();
+            setDraft(null);
+          }}
+          save={async (input) => {
+            if (await record(draft.id, draft.record?.version ?? 0, input)) select(draft.id);
+          }}
+        />
+      ) : (
+        check && (
+          <div
+            id={panelId}
+            className="min-w-0 space-y-3 rounded-lg border bg-card p-3 text-sm wrap-anywhere"
+          >
+            <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+              <h4 className="font-medium">{check.title}</h4>
+              <Outcome status={check.status} />
+              <span className="text-xs text-muted-foreground">{kinds[check.kind]}</span>
+            </div>
+            {check.summary && <p className="whitespace-pre-wrap">{check.summary}</p>}
+            {check.reason && (
+              <p className="whitespace-pre-wrap">
+                <strong>{check.status === "waived" ? "Waiver reason" : "Reason"}</strong> ·{" "}
+                {check.reason}
+              </p>
+            )}
+            {!!check.findings?.length && (
+              <div>
+                <h5 className="font-medium">Reported findings</h5>
+                <ul className="list-disc space-y-1 ps-5">
+                  {check.findings.map((finding, index, findings) => (
+                    <li
+                      key={JSON.stringify([
+                        finding,
+                        findings.slice(0, index).filter((prior) => prior === finding).length,
+                      ])}
+                    >
+                      {finding}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+            {(check.revision || check.url) && (
+              <div className="flex flex-wrap gap-x-4 gap-y-1">
+                {check.revision && (
+                  <span>
+                    Revision <code className="text-xs">{check.revision}</code>
+                  </span>
+                )}
+                {check.url && (
+                  <a
+                    className="text-primary underline"
+                    href={check.url}
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    Open evidence
+                  </a>
+                )}
+              </div>
+            )}
+            {!!check.decisionIds?.length && (
+              <div>
+                <h5 className="font-medium">Linked decisions</h5>
+                <ul className="space-y-1">
+                  {check.decisionIds.map((id) => {
+                    const decision = decisions.find((item) => item.id === id);
+                    return (
+                      <li key={id}>
+                        {decision ? (
+                          <>
+                            <span className="capitalize text-muted-foreground">
+                              {decision.kind}
+                            </span>{" "}
+                            · {decision.choice}
+                            {decision.withdrawn && " (withdrawn)"}
+                            <p className="whitespace-pre-wrap text-muted-foreground">
+                              {decision.rationale}
+                            </p>
+                          </>
+                        ) : (
+                          "Decision unavailable"
+                        )}
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
+            )}
+            <p className="text-xs text-muted-foreground">
+              Recorded by{" "}
+              {check.recordedBy.kind === "thread" ? (
+                <ThreadLink thread={check.recordedBy} title="Agent thread" />
+              ) : check.recordedBy.kind === "user" ? (
+                "a user"
+              ) : (
+                "the system"
+              )}{" "}
+              ·{" "}
+              <Tooltip>
+                <TooltipTrigger
+                  render={
+                    <time dateTime={check.recordedAt}>
+                      {formatRelativeTimeLabel(check.recordedAt)}
+                    </time>
+                  }
+                />
+                <TooltipPopup>{new Date(check.recordedAt).toLocaleString()}</TooltipPopup>
+              </Tooltip>
+            </p>
+            {mutation.allowed && (
+              <div className="flex flex-wrap gap-1.5">
+                {check.kind !== "review" &&
+                  check.kind !== "security" &&
+                  (check.status === "pending" || check.status === "passed") && (
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      disabled={busy}
+                      onClick={() => {
+                        const input = checkInput(check);
+                        void record(check.id, check.version, {
+                          ...input,
+                          status: check.status === "passed" ? "pending" : "passed",
+                        });
+                      }}
+                    >
+                      {check.status === "passed" ? "Reopen check" : "Mark passed"}
+                    </Button>
+                  )}
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={busy}
+                  onClick={() => {
+                    mutation.clearError();
+                    setDraft({ id: check.id, record: check });
+                  }}
+                >
+                  Edit details
+                </Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={busy}
+                  onClick={async () => {
+                    if (
+                      await mutation.change({
+                        type: "group.withdraw-check",
+                        groupId: goal.id,
+                        checkId: check.id,
+                        expectedVersion: check.version,
+                      })
+                    )
+                      select(null);
+                  }}
+                >
+                  Withdraw check
+                </Button>
+              </div>
+            )}
+          </div>
+        )
+      )}
+    </section>
+  );
+}
+
+const textFields = [
+  ["summary", "Summary", 1000],
+  ["reason", "Reason", 1000],
+  ["revision", "Revision", 256],
+  ["url", "Evidence URL", 512],
+] as const;
+
+function checkInput(check: GoalCheck): GoalCheckInput {
+  const { title, kind, status, summary, reason, revision, url, findings, decisionIds } = check;
+  return {
+    title,
+    kind,
+    status,
+    ...(summary === undefined ? {} : { summary }),
+    ...(reason === undefined ? {} : { reason }),
+    ...(revision === undefined ? {} : { revision }),
+    ...(url === undefined ? {} : { url }),
+    ...(findings === undefined ? {} : { findings }),
+    ...(decisionIds === undefined ? {} : { decisionIds }),
+  };
+}
+
+function CheckEditor({
+  record,
+  decisions,
+  busy,
+  stale,
+  cancel,
+  save,
+}: {
+  record?: GoalCheck | undefined;
+  decisions: NonNullable<Group["decisions"]>;
+  busy: boolean;
+  stale: boolean;
+  cancel: () => void;
+  save: (input: GoalCheckInput) => Promise<void>;
+}) {
+  const [showDetails, setShowDetails] = useState(record !== undefined);
+  const [kind, setKind] = useState<GoalCheckKind>(record?.kind ?? "other");
+  const [status, setStatus] = useState<GoalCheckStatus>(record?.status ?? "pending");
+  const [decisionIds, setDecisionIds] = useState(record?.decisionIds ?? []);
+  const [validation, setValidation] = useState<string | null>(null);
+
+  return (
+    <form
+      className="max-w-2xl space-y-3 rounded-lg border bg-card p-3 text-sm"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (busy || stale) return;
+        const data = new FormData(event.currentTarget);
+        const read = (name: string) => String(data.get(name) ?? "").trim();
+        const title = read("title");
+        const reason = read("reason");
+        const url = read("url");
+        const findings = read("findings")
+          .split("\n")
+          .map((line) => line.trim())
+          .filter(Boolean);
+        if (!title || (status === "waived" && !reason) || (url && !isEvidenceUrl(url))) {
+          setValidation(
+            !title
+              ? "Enter a check name."
+              : status === "waived" && !reason
+                ? "Enter a reason for the waiver."
+                : "Use an HTTP or HTTPS evidence URL.",
+          );
+          return;
+        }
+        if (findings.length > 12 || findings.some((finding) => finding.length > 1000)) {
+          setValidation("Enter up to 12 findings, with up to 1,000 characters each.");
+          return;
+        }
+        setValidation(null);
+        const summary = read("summary");
+        const revision = read("revision");
+        void save({
+          title,
+          kind,
+          status,
+          ...(summary ? { summary } : {}),
+          ...(reason ? { reason } : {}),
+          ...(revision ? { revision } : {}),
+          ...(url ? { url } : {}),
+          ...(findings.length ? { findings } : {}),
+          ...(decisionIds.length ? { decisionIds } : {}),
+        });
+      }}
+    >
+      <fieldset disabled={busy || stale} className="grid gap-3 sm:grid-cols-2">
+        <label className="grid gap-1 sm:col-span-2">
+          Check name
+          <Input name="title" defaultValue={record?.title} maxLength={160} required />
+        </label>
+        <label className="grid gap-1">
+          Kind
+          <Select
+            value={kind}
+            onValueChange={(value) => {
+              if (value) setKind(value);
+            }}
+          >
+            <SelectTrigger aria-label="Kind">
+              <SelectValue>{kinds[kind]}</SelectValue>
+            </SelectTrigger>
+            <SelectPopup>
+              {GoalCheckKind.literals.map((value) => (
+                <SelectItem key={value} value={value}>
+                  {kinds[value]}
+                </SelectItem>
+              ))}
+            </SelectPopup>
+          </Select>
+        </label>
+        <label className="grid gap-1">
+          Outcome
+          <Select
+            value={status}
+            onValueChange={(value) => {
+              if (value) {
+                setStatus(value);
+                if (value !== "pending") setShowDetails(true);
+              }
+            }}
+          >
+            <SelectTrigger aria-label="Outcome">
+              <SelectValue>{outcomes[status].label}</SelectValue>
+            </SelectTrigger>
+            <SelectPopup>
+              {GoalCheckStatus.literals.map((value) => (
+                <SelectItem key={value} value={value}>
+                  {outcomes[value].label}
+                </SelectItem>
+              ))}
+            </SelectPopup>
+          </Select>
+        </label>
+        {!showDetails && (
+          <div className="sm:col-span-2">
+            <Button type="button" size="sm" variant="ghost" onClick={() => setShowDetails(true)}>
+              Add details
+            </Button>
+          </div>
+        )}
+        {showDetails && (
+          <>
+            {textFields.map(([name, label, maxLength]) => (
+              <label
+                key={name}
+                className={
+                  name === "summary" || name === "reason"
+                    ? "grid gap-1 sm:col-span-2"
+                    : "grid gap-1"
+                }
+              >
+                {name === "reason" && status === "waived" ? "Waiver reason (required)" : label}
+                {name === "summary" || name === "reason" ? (
+                  <Textarea
+                    name={name}
+                    defaultValue={record?.[name]}
+                    maxLength={maxLength}
+                    rows={2}
+                  />
+                ) : (
+                  <Input name={name} defaultValue={record?.[name]} maxLength={maxLength} />
+                )}
+              </label>
+            ))}
+            <label className="grid gap-1 sm:col-span-2">
+              Findings (one per line)
+              <Textarea name="findings" defaultValue={record?.findings?.join("\n")} rows={2} />
+            </label>
+            {decisions.some(
+              (decision) => !decision.withdrawn || decisionIds.includes(decision.id),
+            ) && (
+              <fieldset className="space-y-1 sm:col-span-2">
+                <legend>Link decisions</legend>
+                {decisions
+                  .filter((decision) => !decision.withdrawn || decisionIds.includes(decision.id))
+                  .map((decision) => (
+                    <label key={decision.id} className="flex items-start gap-2">
+                      <Checkbox
+                        checked={decisionIds.includes(decision.id)}
+                        onCheckedChange={(checked) =>
+                          setDecisionIds((ids) =>
+                            checked
+                              ? [...ids, decision.id]
+                              : ids.filter((id) => id !== decision.id),
+                          )
+                        }
+                      />
+                      <span>
+                        {decision.choice}{" "}
+                        <span className="capitalize text-muted-foreground">
+                          · {decision.kind}
+                          {decision.withdrawn && " (withdrawn)"}
+                        </span>
+                      </span>
+                    </label>
+                  ))}
+              </fieldset>
+            )}
+          </>
+        )}
+      </fieldset>
+      {(validation || stale) && (
+        <p role="alert" className="text-destructive">
+          {stale
+            ? "This check changed while you were editing. Cancel and reopen it to use the latest version."
+            : validation}
+        </p>
+      )}
+      <div className="flex flex-wrap gap-2">
+        <Button type="submit" size="sm" disabled={busy || stale}>
+          {busy ? "Saving…" : "Save check"}
+        </Button>
+        <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={cancel}>
+          Cancel
+        </Button>
+      </div>
+    </form>
+  );
+}
