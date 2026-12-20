@@ -4,6 +4,12 @@ The app you use and the server running your agents can be on different machines.
 When a server is behind your web or desktop app, the update button at the bottom
 of the sidebar and **Settings → Environments** offer to update it.
 
+On web and desktop, open **Settings → Environments** to check which build
+a connected server is running. If the build includes a source revision,
+the row shows its first 12 characters. Hover to see the full commit or
+click to copy it. This identifies the server build. The app on your device
+may have a different revision.
+
 ## Update everything at once
 
 The update button at the bottom of the sidebar updates every connected machine
