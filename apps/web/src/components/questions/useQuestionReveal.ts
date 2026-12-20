@@ -8,7 +8,7 @@ import { servePendingQuestionReveal, subscribeQuestionReveal } from "./questionR
  */
 export function useQuestionReveal(
   threadKey: string,
-  rowCount: number,
+  rowCount: number | null,
   reveal: (target: string, notFound: () => void) => boolean,
 ) {
   const onReveal = useEffectEvent(reveal);
@@ -19,7 +19,7 @@ export function useQuestionReveal(
   );
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- serves a reveal requested while this timeline was not mounted or its rows not loaded
   useEffect(() => {
-    if (rowCount > 0)
+    if (rowCount !== null)
       servePendingQuestionReveal(threadKey, (target, notFound) => onReveal(target, notFound));
   }, [threadKey, rowCount]);
 }

@@ -1,5 +1,8 @@
+import { useAtomValue } from "@effect/atom-react";
 import { useId, useState } from "react";
 
+import { environmentAtomList, environmentIdsKey } from "../../state/environmentAtomList";
+import { environmentSession } from "../../state/session";
 import { useEnvironments } from "../../state/environments";
 import { useSideToolPreferences } from "../SideToolFrame";
 import { Button } from "../ui/button";
@@ -52,9 +55,22 @@ export function RunningBuilds({ reports }: { reports: readonly StatedRevision[] 
   );
 }
 
+const sessionConfigs = environmentAtomList(
+  "running-builds",
+  environmentSession.initialConfigValueAtom,
+);
+
 function LiveRunningBuilds({ reports }: { reports: readonly StatedRevision[] }) {
   const { environments } = useEnvironments();
-  return <RunningBuildList builds={runningBuilds(environments)} reports={reports} />;
+  const ids = environments
+    .filter((env) => env.entry.enabled && env.connection.phase === "connected")
+    .map((env) => env.environmentId);
+  const configs = useAtomValue(sessionConfigs(environmentIdsKey(ids)));
+  const current = new Map(ids.map((id, index) => [id, configs[index]]));
+  const builds = runningBuilds(
+    environments.map((env) => ({ ...env, serverConfig: current.get(env.environmentId) ?? null })),
+  );
+  return <RunningBuildList builds={builds} reports={reports} />;
 }
 
 function RunningBuildList({

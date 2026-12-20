@@ -9,6 +9,22 @@ import { RunningBuilds } from "./RunningBuilds";
 
 const servers = vi.hoisted(() => ({ useEnvironments: vi.fn() }));
 vi.mock("../../state/environments", () => servers);
+vi.mock("../../state/session", async () => {
+  const { Atom } = await import("effect/reactivity");
+  return {
+    environmentSession: {
+      initialConfigValueAtom: (id: string) =>
+        Atom.make(
+          id === "pending"
+            ? null
+            : {
+                environment: { serverVersion: "1.4.0" },
+                sourceCommit: id === "home" ? commit : other,
+              },
+        ),
+    },
+  };
+});
 
 const commit = "0123456789abcdef0123456789abcdef01234567";
 const other = "fedcba9876543210fedcba9876543210fedcba98";
@@ -36,7 +52,8 @@ function setup() {
   servers.useEnvironments.mockReset().mockReturnValue({
     environments: [
       server("cached", "Laptop", "reconnecting", commit),
-      server("home", "Laptop", "connected", commit),
+      server("home", "Laptop", "connected", other),
+      server("pending", "Restarting", "connected", commit),
       server("work", "Laptop", "connected", other),
     ],
   });
@@ -79,7 +96,10 @@ it("reads live builds only while open and compares a chosen report without guess
       list.getByRole("button", { name: `Copy Laptop (https://work.example) revision ${other}` }),
     )
     .toBeVisible();
-  await expect.element(list.getByText("Build unknown")).toBeVisible();
+  await expect.element(list.getByText("Build unknown").first()).toBeVisible();
+  const restarting = list.getByRole("listitem").filter({ hasText: "Restarting" });
+  await expect.element(restarting.getByText("Build unknown")).toBeVisible();
+  expect(restarting.element().textContent).not.toContain("1.4.0");
   expect(list.getByRole("button", { name: /cached\.example/ }).elements()).toHaveLength(0);
 
   await compare(12);
@@ -97,7 +117,7 @@ it("reads live builds only while open and compares a chosen report without guess
 
   await compare(13);
   await expect.element(list.getByText(/which cannot be compared/)).toBeVisible();
-  await expect.element(list.getByText(/entry #13$/)).not.toBeInTheDocument();
+  await expect.element(list.getByRole("list").getByText(/entry #13$/)).not.toBeInTheDocument();
 
   using write = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
   await home.click();
