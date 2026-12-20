@@ -1,12 +1,17 @@
 import { createMemoryHistory } from "@tanstack/react-router";
-import type { CommentView } from "@weave/client-runtime/comments";
+import { commentExchanges, type CommentView } from "@weave/client-runtime/comments";
 import { executeAtomQuery } from "@weave/client-runtime/state/runtime";
-import { scopeThreadRef } from "@weave/client-runtime/environment";
+import { scopeThreadRef, scopedThreadKey } from "@weave/client-runtime/environment";
 import {
   type AuthEnvironmentScope,
   AuthOrchestrationOperateScope,
   AuthStandardClientScopes,
+  type Comment,
+  type CommentEntry,
   CommentId,
+  type DiffCommentTarget,
+  ProjectId,
+  ThreadId,
   THREAD_FLAG_ROWS_LIMIT,
   type DecisionList,
   type MessageFollowUp,
@@ -38,10 +43,14 @@ import { page, userEvent } from "vite-plus/test/browser";
 import { AppRoot } from "~/AppRoot";
 import "~/components/ChatView";
 import "~/index.css";
-import { messageRevealFromLocation } from "~/lib/assistantCitationNavigation";
+import {
+  assistantCitationFromLocation,
+  messageRevealFromLocation,
+} from "~/lib/assistantCitationNavigation";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { getRouter } from "~/router";
-import { appAtomRegistry } from "~/rpc/atomRegistry";
+import { AppAtomRegistryProvider, appAtomRegistry } from "~/rpc/atomRegistry";
+import { openCommentAtom } from "~/state/comments";
 import { serverEnvironment } from "~/state/server";
 import { environmentSession } from "~/state/session";
 import { usePromptStashStore } from "~/promptStashStore";
@@ -1332,55 +1341,237 @@ it("reveals an older server prompt outside the loaded timeline window", async ()
   );
 });
 
-it("keeps comment revisions unseen until each update is dismissed or viewed", async () => {
-  const revision = (number: number, revisedAt: string): CommentView => ({
+type EntryDraft = Omit<CommentEntry, "commentId" | "threadId" | "updatedAt">;
+const revisedView = (
+  number: number,
+  revisedAt: string,
+  anchor: Comment["anchor"],
+  entries: ReadonlyArray<EntryDraft>,
+): CommentView => {
+  const id = CommentId.make(`C${500 + number}`);
+  return {
     number,
-    exchanges: [],
+    exchanges: commentExchanges(
+      entries.map((entry) => ({
+        ...entry,
+        commentId: id,
+        threadId: current.id,
+        updatedAt: entry.createdAt,
+      })),
+    ),
     comment: {
-      id: CommentId.make(`C${500 + number}`),
+      id,
       threadId: current.id,
-      anchor: {
-        kind: "diff",
-        target: { type: "workspace", scope: "branch" },
-        path: "src/app.ts",
-        side: "new",
-        start: 1,
-        end: 1,
-        lines: "const branch = 'main';",
-        before: "",
-        after: "",
-      },
+      anchor,
       state: "open",
-      check: { state: "off", forkThreadId: null, updatedAt: revisedAt },
+      check: { state: "revised", forkThreadId: null, updatedAt: revisedAt },
       note: null,
       revisedAt,
-      createdAt: revisedAt,
+      createdAt: "2026-12-18T09:00:00.000Z",
       updatedAt: revisedAt,
     },
-  });
+  };
+};
+const diffAnchor = (target: DiffCommentTarget, path: string): Comment["anchor"] => ({
+  kind: "diff",
+  target,
+  path,
+  side: "new",
+  start: 3,
+  end: 5,
+  lines: "const retries = 3;",
+  before: "",
+  after: "",
+});
+const asked = (ordinal: number, kind: "question" | "reply", text: string): EntryDraft => ({
+  ordinal,
+  kind,
+  author: { kind: "user" },
+  depth: "short",
+  status: "complete",
+  text,
+  createdAt: "2026-12-18T09:00:00.000Z",
+});
+/** A quick answer, or the check's revision written at `revisedAt`. */
+const answered = (
+  ordinal: number,
+  answers: number,
+  text: string,
+  revisedAt?: string,
+  supersedes?: number,
+): EntryDraft => ({
+  ordinal,
+  kind: "answer",
+  answers,
+  ...(supersedes === undefined ? {} : { supersedes }),
+  author:
+    revisedAt === undefined
+      ? { kind: "quick", model: "fast" }
+      : { kind: "check", threadId: ThreadId.make("check-fork") },
+  depth: "short",
+  status: "complete",
+  text,
+  createdAt: revisedAt ?? "2026-12-18T09:00:00.000Z",
+});
+
+it("shows each revised answer in Updates and clears only the one marked read", async () => {
+  const pullRequest = {
+    type: "pullRequest",
+    projectId: ProjectId.make("project-a"),
+    repository: "example/widgets",
+    number: 12,
+    headSha: "abc123",
+  } as const;
   using _environment = installFakeEnvironment([current, busy]);
   commentFixture.views = [
-    revision(1, "2026-12-18T10:00:00.000Z"),
-    revision(2, "2026-12-18T11:00:00.000Z"),
+    // The question was revised; a later reply has its own quick answer.
+    revisedView(
+      1,
+      "2026-12-18T10:00:00.000Z",
+      diffAnchor({ type: "workspace", scope: "branch" }, "src/retry.ts"),
+      [
+        asked(0, "question", "Why three retries?"),
+        answered(1, 0, "Because the old client did."),
+        answered(2, 0, "The server caps retries at three.", "2026-12-18T10:00:00.000Z", 1),
+        asked(3, "reply", "Can it be configured?"),
+        answered(4, 3, "Not without a restart."),
+      ],
+    ),
+    // Both exchanges were revised; the newest revision rewrote the reply's answer.
+    revisedView(2, "2026-12-18T12:00:00.000Z", diffAnchor(pullRequest, "lib/queue.ts"), [
+      asked(0, "question", "Is this queue ordered?"),
+      answered(1, 0, "Yes.", "2026-12-18T11:00:00.000Z"),
+      asked(2, "reply", "Even across workers?"),
+      answered(3, 2, "Yes, across workers too."),
+      answered(4, 2, "Only within one worker; workers race.", "2026-12-18T12:00:00.000Z", 3),
+    ]),
+    // The revision arrived before its answer entry.
+    revisedView(
+      3,
+      "2026-12-18T09:30:00.000Z",
+      diffAnchor({ type: "workspace", scope: "branch" }, "src/cache.ts"),
+      [asked(0, "question", "Does this cache expire?")],
+    ),
   ];
+  const openDiff = vi.spyOn(useRightPanelStore.getState(), "open");
+  const openPullRequest = vi.spyOn(useRightPanelStore.getState(), "openPullRequest");
+  // Holds the open card while no diff view reads it.
+  const unsubscribe = appAtomRegistry.subscribe(openCommentAtom, () => {});
   try {
     await using _app = await render(
+      <AppAtomRegistryProvider>
+        <div data-chat-composer-stack>
+          <ComposerLocalControls threadRef={threadRef} waiting={null} commentsEnabled />
+          <div data-slot="composer-shell">
+            <textarea aria-label="Test draft" defaultValue="Keep me" />
+          </div>
+        </div>
+      </AppAtomRegistryProvider>,
+    );
+    const updates = page.getByRole("button", { name: /^Updates:/ });
+    const panel = area("Updates in this thread");
+    const item = (number: number) =>
+      panel.getByRole("listitem").filter({ hasText: `Comment #${number}` });
+    await updates.click();
+    await expect.element(item(1).getByText("The server caps retries at three.")).toBeVisible();
+    await expect.element(item(1).getByText("Why three retries?")).toBeVisible();
+    await expect.element(item(1).getByText("Not without a restart.")).not.toBeInTheDocument();
+    await expect.element(item(2).getByText("Only within one worker; workers race.")).toBeVisible();
+    await expect.element(item(2).getByText("Even across workers?")).toBeVisible();
+    await expect.element(item(2).getByText("lib/queue.ts")).toBeVisible();
+    await expect.element(item(2).getByText("Yes.", { exact: true })).not.toBeInTheDocument();
+    await expect.element(item(3).getByText(/revised answer hasn’t arrived/)).toBeVisible();
+
+    await userEvent.keyboard("{Escape}");
+    await expect.element(updates).toHaveAccessibleName("Updates: 3 updates");
+    await updates.click();
+    await panel.getByRole("button", { name: "Go to the original of comment #1" }).click();
+    expect(openDiff).toHaveBeenCalledWith(threadRef, "diff");
+    await panel.getByRole("button", { name: "Go to the original of comment #2" }).click();
+    expect(openPullRequest).toHaveBeenCalledWith(threadRef, {
+      projectId: pullRequest.projectId,
+      repository: pullRequest.repository,
+      number: pullRequest.number,
+      detailTab: "code",
+    });
+    expect(appAtomRegistry.get(openCommentAtom)).toEqual({
+      threadKey: scopedThreadKey(threadRef),
+      commentId: CommentId.make("C502"),
+      surface: "pull-request-code",
+    });
+    await expect.element(updates).toHaveAccessibleName("Updates: 3 updates");
+    await expect.element(item(2).getByText("Only within one worker; workers race.")).toBeVisible();
+
+    const markRead = panel.getByRole("button", { name: "Mark comment #2 read" });
+    markRead.element().focus();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(updates).toHaveAccessibleName("Updates: 2 updates");
+    await expect.element(item(2)).not.toBeInTheDocument();
+    await expect.element(item(1).getByText("The server caps retries at three.")).toBeVisible();
+    await expect.element(item(3)).toBeVisible();
+    await expect.element(panel.getByRole("button", { name: "Mark comment #1 read" })).toHaveFocus();
+    const last = panel.getByRole("button", { name: "Mark comment #3 read" });
+    last.element().focus();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(panel.getByRole("button", { name: "Mark comment #1 read" })).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(page.getByRole("textbox", { name: "Test draft" })).toHaveFocus();
+    await expect.element(updates).not.toBeInTheDocument();
+  } finally {
+    commentFixture.views = null;
+    unsubscribe();
+    openDiff.mockRestore();
+    openPullRequest.mockRestore();
+  }
+});
+
+it("keeps the draft and the revision when jumping to a commented message", async () => {
+  const messageId = MessageId.make("older-assistant-message");
+  using _environment = installFakeEnvironment([current, busy]);
+  commentFixture.views = [
+    revisedView(
+      4,
+      "2026-12-18T10:00:00.000Z",
+      {
+        kind: "message",
+        messageId,
+        text: "the build uses a cache",
+        start: 0,
+        end: 22,
+        prefix: "",
+        suffix: "",
+      },
+      [
+        asked(0, "question", "Which cache?"),
+        answered(1, 0, "A remote one."),
+        answered(2, 0, "The local disk cache.", "2026-12-18T10:00:00.000Z", 1),
+      ],
+    ),
+  ];
+  try {
+    await using app = await render(
       <div data-chat-composer-stack>
         <ComposerLocalControls threadRef={threadRef} waiting={null} commentsEnabled />
       </div>,
     );
+    act(() => useComposerDraftStore.getState().setPrompt(threadRef, "Keep this draft"));
     const updates = page.getByRole("button", { name: /^Updates:/ });
     const panel = area("Updates in this thread");
     await updates.click();
-    await expect.element(panel.getByText("Updated comment #2")).toBeVisible();
-    await userEvent.keyboard("{Escape}");
-    await expect.element(updates).toHaveAccessibleName("Updates: 2 updates");
-    await updates.click();
-    await panel.getByRole("button", { name: "Dismiss updated comment #2" }).click();
+    await expect.element(panel.getByText("“the build uses a cache”")).toBeVisible();
+    await panel.getByRole("button", { name: "Go to the original of comment #4" }).click();
+    await vi.waitFor(() =>
+      expect(assistantCitationFromLocation(app.router!.state.location.href)).toMatchObject({
+        threadId: current.id,
+        messageId,
+        text: "the build uses a cache",
+      }),
+    );
+    await expect.element(panel.getByText("The local disk cache.")).toBeVisible();
     await expect.element(updates).toHaveAccessibleName("Updates: 1 update");
-    await expect.element(panel.getByText("Updated comment #2")).not.toBeInTheDocument();
-    await panel.getByRole("button", { name: "View updated comment #1" }).click();
-    await expect.element(updates).not.toBeInTheDocument();
+    expect(useComposerDraftStore.getState().getComposerDraft(threadRef)?.prompt).toBe(
+      "Keep this draft",
+    );
   } finally {
     commentFixture.views = null;
   }

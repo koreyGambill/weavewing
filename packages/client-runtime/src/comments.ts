@@ -150,6 +150,24 @@ export function pendingCommentRebuild(comments: ThreadComments | undefined): Com
   return newest === undefined || newest.status === "ready" ? null : newest;
 }
 
+/**
+ * The exchange whose answer the comment's latest revision wrote, or null while that answer's
+ * entry has not arrived. The check writes the answer and `revisedAt` with the same timestamp, so
+ * an earlier revision or a later reply's answer never matches.
+ */
+export function revisedCommentExchange(
+  view: CommentView,
+): (CommentExchange & { readonly answer: CommentEntry }) | null {
+  const { revisedAt } = view.comment;
+  if (revisedAt === null) return null;
+  return (
+    view.exchanges.findLast(
+      (exchange): exchange is CommentExchange & { readonly answer: CommentEntry } =>
+        exchange.answer?.author.kind === "check" && exchange.answer.createdAt === revisedAt,
+    ) ?? null
+  );
+}
+
 /** A revision the person has not opened yet; `seen` holds `commentKey` values. */
 export function isUnseenRevision(comment: Comment, seen: ReadonlySet<string>): boolean {
   return comment.revisedAt !== null && !seen.has(commentRevisionKey(comment));

@@ -1,7 +1,13 @@
 import { CommentId, MessageId, ThreadId, type Comment, type CommentEntry } from "@weave/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { commentCheckStatus, commentExchanges, groupCommentMarkers } from "./comments.ts";
+import {
+  commentCheckStatus,
+  commentExchanges,
+  groupCommentMarkers,
+  revisedCommentExchange,
+  type CommentView,
+} from "./comments.ts";
 
 const at = "2026-12-16T00:00:00.000Z";
 const entry = (
@@ -46,6 +52,42 @@ describe("commentExchanges", () => {
       ["question 0", "answer 4", "answer 1"],
       ["reply 2", "answer 3", null],
     ]);
+  });
+});
+
+describe("revisedCommentExchange", () => {
+  const check = { kind: "check", threadId: ThreadId.make("fork") } as const;
+  const firstRevision = "2026-12-16T01:00:00.000Z";
+  const secondRevision = "2026-12-16T02:00:00.000Z";
+  const view = (revisedAt: string | null, entries: ReadonlyArray<CommentEntry>): CommentView => ({
+    comment: { revisedAt } as Comment,
+    number: 1,
+    exchanges: commentExchanges(entries),
+  });
+  const entries = [
+    entry(0, "question"),
+    entry(1, "answer", { answers: 0 }),
+    entry(2, "answer", { answers: 0, supersedes: 1, author: check, createdAt: firstRevision }),
+    entry(3, "reply"),
+    entry(4, "answer", { answers: 3 }),
+    entry(5, "answer", { answers: 3, supersedes: 4, author: check, createdAt: secondRevision }),
+    entry(6, "reply"),
+    entry(7, "answer", { answers: 6, author: check, createdAt: "2026-12-16T03:00:00.000Z" }),
+  ];
+
+  it("finds the exchange the latest revision rewrote, not an earlier revision or a later reply", () => {
+    const revised = revisedCommentExchange(view(secondRevision, entries));
+    expect([revised?.asked.text, revised?.answer?.text, revised?.earlier?.text]).toEqual([
+      "reply 3",
+      "answer 5",
+      "answer 4",
+    ]);
+    expect(revisedCommentExchange(view(firstRevision, entries))?.answer?.text).toBe("answer 2");
+  });
+
+  it("finds nothing when the revised answer has not arrived or nothing was revised", () => {
+    expect(revisedCommentExchange(view(secondRevision, entries.slice(0, 5)))).toBeNull();
+    expect(revisedCommentExchange(view(null, entries))).toBeNull();
   });
 });
 
