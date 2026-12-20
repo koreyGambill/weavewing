@@ -4743,7 +4743,10 @@ const main = Effect.gen(function* () {
   yield* Effect.log(`Wrote ${rows.length} samples to ${out}.\n\n${summary}`);
 });
 
-if (import.meta.main) {
+if (import.meta.main && process.argv[2] === "--goal-reporting") {
+  const { runGoalReporting } = await import("./run-goal-reporting.ts");
+  await runGoalReporting(process.argv.slice(3));
+} else if (import.meta.main) {
   main.pipe(
     Effect.provide(
       Layer.mergeAll(NodeServices.layer, PlatformNodeCrypto.layer, FetchHttpClient.layer),

@@ -668,3 +668,29 @@ Each sample read the depended-on parked thread in the index case and no other, a
 2. From `evals/`, run `pnpm mcp-tool-use:trim-capture <claude|codex> <capture.json> mcp-tool-use/templates/<claude|codex>.json.gz`. It keeps only what `run.ts` reads, and removes user instructions, the user's own skills and agents, account ids, and home paths.
 3. Read the output for user data before you commit it: `zcat <file> | less`.
 4. Run the full eval on the old and new templates, and compare.
+
+## Goal reporting
+
+Run `node mcp-tool-use/run.ts --goal-reporting <absolute-new-output-directory>` from
+`evals/` with an authenticated Claude CLI. The default model is Claude Haiku 4.5.
+The run uses 24 fresh agent turns, three per case and arm, with arm order balanced
+across the run. It checks the cumulative reported cost before each sample and
+sets a $0.035 CLI budget per sample. A sample that hits its tool-loop limit
+keeps its state and scores, with the missing final reply flagged. Other CLI
+failures stop the run. Pass `--resume` with the same output directory and model
+to continue after a recorded sample without paying to repeat it.
+
+Both arms use the current production tool descriptions and advertised schemas.
+The comparison removes just the production goal reminder line from the control.
+Native tools are disabled, and the two goal tools connect only to an in-memory
+fixture, reset for each sample. The corrected-revision fixture starts from the
+failed review already recorded so a missed write in one case cannot invalidate
+the comparison in another.
+
+`results.ndjson` contains the actual calls, accepted and refused writes, final
+synthetic state, individual scores, final replies, and reported cost. The
+grader counts wrong attempts even if the fixture refused them. It scores
+persisted actionable updates separately from safe no-write turns. Read final
+replies alongside the scores when evaluating communication. The fixture
+models the relevant write paths and deliberately accepts premature completion
+so it can measure the consequence. It does not test the live goal service.
