@@ -266,6 +266,13 @@ it("opens Workmap beside a narrow chat", async () => {
   expect(
     flow.getByRole("link", { name: "Artifact reviewer", exact: true }).elements(),
   ).toHaveLength(0);
+  const delegation = flow.getByRole("button", { name: "Delegates to Artifact helper" });
+  delegation.element().focus();
+  await expect.element(delegation).toBeVisible();
+  await userEvent.keyboard("{Enter}");
+  expect(document.activeElement).toBe(
+    flow.getByRole("link", { name: "Artifact helper", exact: true }).element().closest("li"),
+  );
   const helperGoal = panel.getByRole("region", { name: "Restore windows" });
   await activate(helperGoal.getByRole("button", { name: /^Restore windows/ }));
   await expect.element(helperGoal.getByRole("link", { name: /^Artifact helper/ })).toBeVisible();
