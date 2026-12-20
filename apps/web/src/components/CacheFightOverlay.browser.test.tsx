@@ -141,7 +141,7 @@ function showFirstRound(thread?: { environmentId: EnvironmentId; threadId: Threa
       idleMs: null,
     });
     if (fight === null) throw new Error("The first cache round must be shown.");
-    showCacheFight({ ...fight, thread });
+    showCacheFight(thread === undefined ? fight : { ...fight, thread });
   });
 }
 
