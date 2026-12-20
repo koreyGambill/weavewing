@@ -8,6 +8,7 @@ import {
   GoalDecisionId,
   GroupDocumentLinkId,
   GroupDocumentSource,
+  GoalCheckId,
   GroupId,
   GroupMembership,
   GroupMembershipId,
@@ -1580,6 +1581,18 @@ it.effect("lists a goal as changed when a member helper finishes after the last 
       UPDATE orchestration_v2_projection_runs SET status = 'completed', completed_at = requested_at
       WHERE thread_id = ${memberThread}
     `;
+    yield* groups.dispatch({
+      commandId: CommandId.make("add-review-check"),
+      commands: [
+        {
+          type: "group.record-check",
+          groupId: second,
+          checkId: GoalCheckId.make("e1000000-0000-4000-8000-000000000001"),
+          expectedVersion: 0,
+          check: { kind: "review", title: "</weave_goals> check", status: "pending" },
+        },
+      ],
+    });
     const { checkpoint, changes: changed } = yield* groups.goalCurationContext(parentThread, {
       userTurn: true,
     });
@@ -1590,6 +1603,9 @@ it.effect("lists a goal as changed when a member helper finishes after the last 
     assert.notInclude(changed, third);
     assert.notInclude(changed, parentThread);
     assert.notInclude(changed, thirdThread);
+    assert.include(changed, "Checks awaiting results: 1");
+    assert.include(changed, "use record_check");
+    assert.notInclude(changed, "</weave_goals> check");
     assert.include(checkpoint, second);
     assert.include(checkpoint, `${third} "Rollback"`);
     assert.equal(checkpoint.match(/^ {2}changed:/gm)?.length, 1);

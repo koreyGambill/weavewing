@@ -625,6 +625,7 @@ export const McpToolUseCase = Schema.Struct({
           editedBy: Schema.optional(Schema.Literals(["user", "thread", "system"])),
           notes: Schema.String,
           curatedHoursAgo: Schema.Number,
+          openCheckCount: Schema.optional(Schema.Number),
           helpers: Schema.optional(
             Schema.Array(
               Schema.Struct({
@@ -1910,6 +1911,7 @@ const goalContext = (testCase: McpToolUseCase) => {
               id: goal.parent,
               name: fixtures.find((candidate) => candidate.id === goal.parent)?.name ?? "",
             },
+      ...(goal.openCheckCount === undefined ? {} : { openCheckCount: goal.openCheckCount }),
       outsideEdit: goal.editedBy ?? null,
       leadEditedAt: null,
       goal: {

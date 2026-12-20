@@ -522,6 +522,7 @@ export const GroupCommandResult = Schema.Struct({
   sequence: NonNegativeInt,
   summaryRevision: Schema.optionalKey(PositiveInt),
   restoredQuestions: Schema.optionalKey(Schema.String),
+  checkReporting: Schema.optionalKey(Schema.String),
 });
 export type GroupCommandResult = typeof GroupCommandResult.Type;
 
