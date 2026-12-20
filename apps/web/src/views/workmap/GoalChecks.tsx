@@ -29,6 +29,7 @@ import { Textarea } from "../../components/ui/textarea";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../../components/ui/tooltip";
 import { formatRelativeTimeLabel } from "../../timestampFormat";
 import { randomUUID } from "../../lib/utils";
+import { GoalCheckStarters } from "./GoalCheckStarters";
 import { WorkmapEvidence } from "./WorkmapEvidence";
 import { TestReportDetails, TestReportEditor } from "./WorkmapTestReport";
 
@@ -51,15 +52,6 @@ const outcomes = {
   skipped: { label: "Skipped", icon: MinusIcon, color: "text-muted-foreground" },
 };
 const isEvidenceUrl = Schema.is(TrackerLinkUrl);
-const codeSteps: readonly GoalCheckKind[] = [
-  "implementation",
-  "test",
-  "review",
-  "docs",
-  "landing",
-  "verification",
-];
-
 type Draft = { record?: GoalCheck; id: GoalCheckId };
 
 function Outcome({ status }: { status: GoalCheckStatus }) {
@@ -117,17 +109,14 @@ export function GoalChecks({
     });
   }
 
-  async function addTemplate(security: boolean) {
-    const steps: readonly GoalCheckKind[] = security
-      ? ["implementation", "test", "review", "security", "docs", "landing", "verification"]
-      : codeSteps;
+  async function addTemplate(steps: readonly Pick<GoalCheckInput, "title" | "kind">[]) {
     await mutation.change(
-      ...steps.map((kind) => ({
+      ...steps.map((step) => ({
         type: "group.record-check" as const,
         groupId: goal.id,
         checkId: GoalCheckId.make(randomUUID()),
         expectedVersion: 0,
-        check: { title: kinds[kind], kind, status: "pending" as const },
+        check: { ...step, status: "pending" as const },
       })),
     );
   }
@@ -187,25 +176,14 @@ export function GoalChecks({
             Add check
           </Button>
         )}
-        {checks.length === 0 && !draft && mutation.allowed && remaining >= codeSteps.length && (
-          <>
-            <Button
-              size="sm"
-              variant="ghost"
-              disabled={busy}
-              onClick={() => void addTemplate(false)}
-            >
-              Start with code checks
-            </Button>
-            <Button
-              size="sm"
-              variant="ghost"
-              disabled={busy || remaining < codeSteps.length + 1}
-              onClick={() => void addTemplate(true)}
-            >
-              Start with security checks
-            </Button>
-          </>
+        {checks.length === 0 && !draft && mutation.allowed && (
+          <GoalCheckStarters
+            environmentId={goal.homeProject?.environmentId ?? environmentId}
+            projectId={goal.homeProject?.projectId}
+            remaining={remaining}
+            busy={busy}
+            onApply={addTemplate}
+          />
         )}
       </div>
       {withdrawn.length > 0 && (
