@@ -27,6 +27,7 @@ import {
 } from "~/components/chat/composerMentionDrag";
 import { writeTextToClipboard } from "~/hooks/useCopyToClipboard";
 import { findProjectForChangeRequest } from "@weave/client-runtime/change-request-links";
+import { pullRequestWorkChains } from "./pullRequestWorkScope.logic";
 import { useOpenPrLink } from "~/lib/openPullRequestLink";
 import { cn } from "~/lib/utils";
 import { useShortcutModifierState } from "~/shortcutModifierState";
@@ -396,12 +397,13 @@ function EnabledThreadPullRequestsPanel({ threadRef, workPanelRef }: ThreadPullR
   // Derive lines before later hooks to preserve compiler caching and avoid LegendList renders.
   const openPrLink = useOpenPrLink(threadRef, workPanelRef);
   const visibleLinks = visibleThreadPullRequests(thread?.pullRequests ?? []);
-  const links =
+  const chains =
     workPanelRef === undefined
-      ? visibleLinks
-      : visibleLinks.filter((link) => link.source !== "stack");
+      ? resolveThreadPullRequestChains(visibleLinks)
+      : pullRequestWorkChains(visibleLinks);
+  const links = workPanelRef === undefined ? visibleLinks : chains.flatMap((chain) => chain.layers);
   const legacyLink = workPanelRef === undefined ? null : thread?.linkedPullRequest;
-  const lines = pullRequestListLines(resolveThreadPullRequestChains(links));
+  const lines = pullRequestListLines(chains);
   const openCount = links.filter(
     (link) => link.snapshot === null || link.snapshot.state === "open",
   ).length;
