@@ -87,7 +87,12 @@ import { workmapTarget, type WorkmapTarget } from "./openInWorkmap";
 import { LatestRunUsage } from "./LatestRunUsage";
 import { GoalCheckStarterCue } from "./GoalCheckStarters";
 import { GoalChecks } from "./GoalChecks";
-import { buildThreadFlow, layoutWorkmapCanvas, WORKMAP_CANVAS } from "./workmapCanvas.logic";
+import {
+  buildThreadFlow,
+  layoutThreadFlowEdges,
+  layoutWorkmapCanvas,
+  WORKMAP_CANVAS,
+} from "./workmapCanvas.logic";
 
 const WorkmapMode = Schema.Literals(["canvas", "list"]);
 type WorkmapMode = typeof WorkmapMode.Type;
@@ -1046,12 +1051,14 @@ function ThreadFlow({
   const byKey = new Map(
     threads.map((thread, index) => [thread.key, { thread, id: `${flowId}-${index}` }]),
   );
-  const children = new Map<string, WorkmapThread[]>();
-  for (const thread of threads) {
-    if (thread.parentKey === null) continue;
-    const siblings = children.get(thread.parentKey) ?? [];
-    siblings.push(thread);
-    children.set(thread.parentKey, siblings);
+  const edges = layoutThreadFlowEdges(threads);
+  const trackCount = edges.reduce((count, edge) => Math.max(count, edge.track + 1), 0);
+  const gutter = Math.min(72, 14 + trackCount * 8);
+  const outgoing = new Map<number, (typeof edges)[number][]>();
+  for (const edge of edges) {
+    const sourceEdges = outgoing.get(edge.from) ?? [];
+    sourceEdges.push(edge);
+    outgoing.set(edge.from, sourceEdges);
   }
   const goals = rows.flatMap((row) =>
     row.goals.flatMap((item) => {
@@ -1079,61 +1086,84 @@ function ThreadFlow({
   return (
     <div role="group" aria-label="Thread flow" className="min-h-0 flex-1 overflow-auto p-3">
       <div className="grid gap-3">
-        <div role="group" aria-label="Flow threads" className="grid gap-3">
-          {levels.map((level, index) => (
-            <ul
-              key={level[0]?.key}
-              className={cn("grid gap-2", index > 0 && "border-l-2 pl-3 @lg/side-tool:grid-cols-2")}
-            >
-              {level.map((thread) => {
-                const parent = thread.parentKey === null ? undefined : byKey.get(thread.parentKey);
-                const age = waitAge(thread, now);
-                return (
-                  <li
-                    key={thread.key}
-                    id={byKey.get(thread.key)?.id}
-                    tabIndex={-1}
-                    className={cn(
-                      "min-w-0 rounded-md border bg-card p-2.5 focus-visible:outline-2 focus-visible:outline-ring",
-                      index === 0 && "border-primary",
-                      thread.stalled && "border-destructive",
-                    )}
+        {edges.length > 0 ? (
+          <div
+            className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground"
+            aria-hidden="true"
+          >
+            <span>
+              Delegates <span className="text-foreground">━▸</span>
+            </span>
+            <span>
+              Waits on <span className="text-warning-foreground">╌▸</span>
+            </span>
+            <span>
+              Stalled wait <span className="text-destructive">╌▸</span>
+            </span>
+          </div>
+        ) : null}
+        <div role="group" aria-label="Flow threads">
+          <ul
+            className="grid gap-y-3"
+            style={{
+              gridTemplateColumns: edges.length ? `${gutter}px minmax(0, 1fr)` : "minmax(0, 1fr)",
+            }}
+          >
+            {threads.map((thread, index) => {
+              const age = waitAge(thread, now);
+              return (
+                <li
+                  key={thread.key}
+                  id={byKey.get(thread.key)?.id}
+                  tabIndex={-1}
+                  style={{ gridRow: index + 1, gridColumn: edges.length ? 2 : 1 }}
+                  className={cn(
+                    "min-w-0 rounded-md border bg-card p-2.5 focus-visible:outline-2 focus-visible:outline-ring",
+                    index === 0 && "border-primary",
+                    thread.stalled && "border-destructive",
+                  )}
+                >
+                  <ThreadLink
+                    thread={thread}
+                    now={now}
+                    className="block rounded-sm font-semibold wrap-anywhere hover:underline focus-visible:outline-2 focus-visible:outline-ring"
                   >
-                    <ThreadLink
-                      thread={thread}
-                      now={now}
-                      className="block rounded-sm font-semibold wrap-anywhere hover:underline focus-visible:outline-2 focus-visible:outline-ring"
+                    {thread.title}
+                  </ThreadLink>
+                  <div className="mt-1 flex flex-wrap items-center gap-1.5 text-muted-foreground">
+                    <StateDot state={thread.state} stalled={thread.stalled} />
+                    {thread.stalled ? "Stalled" : STATE_LABELS[thread.state]}
+                    {age !== null ? ` · ${age}` : null}
+                    {thread.openQuestions > 0
+                      ? ` · ${thread.openQuestions} open ${thread.openQuestions === 1 ? "question" : "questions"}`
+                      : null}
+                  </div>
+                  {index === 0 && goals.length > 0 ? (
+                    <button
+                      type="button"
+                      className="mt-1.5 text-left font-medium hover:underline focus-visible:underline"
+                      onClick={() => document.getElementById(`${flowId}-checks`)?.focus()}
                     >
-                      {thread.title}
-                    </ThreadLink>
-                    <div className="mt-1 flex flex-wrap items-center gap-1.5 text-muted-foreground">
-                      <StateDot state={thread.state} stalled={thread.stalled} />
-                      {thread.stalled ? "Stalled" : STATE_LABELS[thread.state]}
-                      {age !== null ? ` · ${age}` : null}
-                      {thread.openQuestions > 0
-                        ? ` · ${thread.openQuestions} open ${thread.openQuestions === 1 ? "question" : "questions"}`
-                        : null}
-                    </div>
-                    {index === 0 && goals.length > 0 ? (
-                      <button
-                        type="button"
-                        className="mt-1.5 text-left font-medium hover:underline focus-visible:underline"
-                        onClick={() => document.getElementById(`${flowId}-checks`)?.focus()}
-                      >
-                        Inspect goal checks
-                      </button>
-                    ) : null}
-                    {parent ? (
-                      <div className="mt-1.5 text-muted-foreground">
-                        Assigned by {jumpTo(parent.thread.key, parent.thread.title)}
+                      Inspect goal checks
+                    </button>
+                  ) : null}
+                  {(outgoing.get(index) ?? []).map((edge) => {
+                    const target = threads[edge.to];
+                    if (!target) return null;
+                    const action = edge.kind === "delegation" ? "Delegates to" : "Waits on";
+                    const state = edge.kind === "stalled" ? " (stalled)" : "";
+                    return (
+                      <div key={edge.key} className="sr-only focus-within:not-sr-only">
+                        {jumpTo(
+                          target.key,
+                          `${action} ${target.title}${state}${edge.failing ? " (failed)" : ""}`,
+                        )}
                       </div>
-                    ) : null}
-                    {(children.get(thread.key) ?? []).map((child) => (
-                      <div key={child.key} className="mt-1.5 text-muted-foreground">
-                        Assigned to {jumpTo(child.key, child.title)}
-                      </div>
-                    ))}
-                    {thread.waits.map((wait) => (
+                    );
+                  })}
+                  {thread.waits
+                    .filter((wait) => wait.targetKey === null || !byKey.has(wait.targetKey))
+                    .map((wait) => (
                       <div
                         key={wait.key}
                         className={cn(
@@ -1141,25 +1171,68 @@ function ThreadFlow({
                           thread.stalled ? "text-destructive" : "text-warning-foreground",
                         )}
                       >
-                        Waits on {jumpTo(wait.key, waitTargetLabel(wait)) ?? waitTargetLabel(wait)}
+                        Waits on {waitTargetLabel(wait)}
                         {wait.failing ? " (failed)" : null}
                       </div>
                     ))}
-                    {age !== null && thread.waits.length === 0 ? (
-                      <div className="mt-1.5 text-muted-foreground">Waits on a thread</div>
-                    ) : null}
-                    {thread.workItems
-                      .filter(({ key }) => key === "provider-goal")
-                      .map((item) => (
-                        <div key={item.key} className="mt-1.5 wrap-anywhere text-muted-foreground">
-                          {item.done ? "Completed goal" : "Goal"} · {item.title}
-                        </div>
-                      ))}
-                  </li>
-                );
-              })}
-            </ul>
-          ))}
+                  {age !== null && thread.waits.length === 0 ? (
+                    <div className="mt-1.5 text-muted-foreground">Waits on a thread</div>
+                  ) : null}
+                  {thread.workItems
+                    .filter(({ key }) => key === "provider-goal")
+                    .map((item) => (
+                      <div key={item.key} className="mt-1.5 wrap-anywhere text-muted-foreground">
+                        {item.done ? "Completed goal" : "Goal"} · {item.title}
+                      </div>
+                    ))}
+                </li>
+              );
+            })}
+            {edges.map((edge) => {
+              const down = edge.from <= edge.to;
+              const loop = edge.first === edge.last;
+              const dashed = edge.kind !== "delegation";
+              const low = dashed ? 35 : 19;
+              const high = dashed ? 46 : 30;
+              return (
+                <li
+                  key={edge.key}
+                  aria-hidden="true"
+                  className={cn(
+                    "pointer-events-none relative z-10",
+                    edge.kind === "delegation" && "text-muted-foreground",
+                    edge.kind === "wait" && "text-warning-foreground",
+                    edge.kind === "stalled" && "text-destructive",
+                  )}
+                  style={{
+                    gridColumn: 1,
+                    gridRow: `${edge.first + 1} / ${edge.last + (loop ? 2 : 1)}`,
+                  }}
+                >
+                  <span
+                    className={cn(
+                      "absolute -right-px border-y-2 border-l-2",
+                      dashed && "border-dashed",
+                    )}
+                    style={{
+                      borderColor: "currentColor",
+                      left: `calc(100% - ${10 + (edge.track * (gutter - 14)) / trackCount}px)`,
+                      top: low,
+                      ...(loop ? { height: high - low } : { bottom: -(high + 12) }),
+                    }}
+                  >
+                    <span
+                      className={cn(
+                        "absolute -right-px size-[7px] rotate-45 border-t-2 border-r-2",
+                        down ? "-bottom-[4.5px]" : "-top-[4.5px]",
+                      )}
+                      style={{ borderColor: "currentColor" }}
+                    />
+                  </span>
+                </li>
+              );
+            })}
+          </ul>
         </div>
         {goals.length > 0 ? (
           <section
