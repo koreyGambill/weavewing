@@ -1,3 +1,4 @@
+import { toServerClock } from "@weave/client-runtime/clock";
 import { scopedThreadKey, scopeThreadRef } from "@weave/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@weave/client-runtime/state/models";
 import type {
@@ -556,4 +557,50 @@ export function buildInitiativeRows({
     rows: rows.sort((left, right) => compareGroups(left.initiative, right.initiative)),
     groupedThreadKeys,
   };
+}
+
+type LatestRun = NonNullable<WorkmapThreadInput["latestRun"]>;
+
+export function hasLiveRunTiming(
+  run: Pick<LatestRun, "startedAt" | "completedAt" | "status"> | null | undefined,
+): boolean {
+  return (
+    run?.startedAt != null &&
+    run.completedAt == null &&
+    (run.status === "running" || run.status === "waiting")
+  );
+}
+
+export function latestRunTimeline(
+  threads: ReadonlyArray<
+    Pick<WorkmapThreadInput, "id" | "environmentId"> & {
+      latestRun?: Pick<LatestRun, "startedAt" | "completedAt" | "status"> | null;
+    }
+  >,
+  now: number,
+) {
+  const intervals = threads.flatMap((thread) => {
+    const run = thread.latestRun;
+    if (run?.startedAt == null) return [];
+    const offset = toServerClock(thread.environmentId, 0);
+    const start = Date.parse(run.startedAt) - offset;
+    const active = hasLiveRunTiming(run);
+    const end = active ? Math.max(start, now) : Date.parse(run.completedAt ?? "") - offset;
+    return Number.isFinite(start) && Number.isFinite(end) && end >= start
+      ? [{ key: threadKeyOf(thread), start, end, active }]
+      : [];
+  });
+  const origin = Math.min(...intervals.map(({ start }) => start));
+  const span = Math.max(...intervals.map(({ end }) => end)) - origin;
+  return new Map(
+    intervals.map(({ key, start, end, active }) => [
+      key,
+      {
+        offset: span > 0 ? ((start - origin) / span) * 100 : 0,
+        width: span > 0 ? ((end - start) / span) * 100 : 0,
+        durationMs: end - start,
+        active,
+      },
+    ]),
+  );
 }

@@ -9,6 +9,7 @@ import {
 } from "@weave/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@weave/contracts/settings";
 import type * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -45,15 +46,28 @@ vi.mock(
   },
 );
 
-it("maps shared initiative leads and goal memberships, with finished goals and project filtering", async () => {
-  await page.viewport(1280, 900);
+function workflowFixture() {
+  localStorage.removeItem("weave:workmap:scope:v1");
   const lead = { ...threadWithHistory("shared", 8), title: "Release coordinator" };
   const buildArtifacts = GroupId.make("00000000-0000-4000-8000-000000000010");
   const helper = {
     ...threadWithHistory("helper", 1),
     title: "Artifact helper",
     subagentOf: lead.id,
+    shell: {
+      latestRunStartedAt: DateTime.makeUnsafe("2026-01-01T00:00:00.000Z"),
+      latestRunCompletedAt: DateTime.makeUnsafe("2026-01-01T00:00:03.000Z"),
+    },
   };
+  const reviewer = {
+    ...threadWithHistory("reviewer", 1),
+    title: "Artifact reviewer",
+    shell: {
+      latestRunStartedAt: DateTime.makeUnsafe("2026-01-01T00:00:02.000Z"),
+      latestRunCompletedAt: DateTime.makeUnsafe("2026-01-01T00:00:04.000Z"),
+    },
+  };
+  const unknown = { ...threadWithHistory("unknown", 0), title: "Artifact observer" };
   // A tag puts a question on its goal even from a thread the goal does not link; the untagged
   // question stays in Waiting alone.
   const remote = {
@@ -165,6 +179,17 @@ it("maps shared initiative leads and goal memberships, with finished goals and p
     sequence: 1,
     groups: [...initiatives, ...goals, done],
     memberships: [
+      ...[reviewer, unknown].map((member, index) => ({
+        id: GroupMembershipId.make(`00000000-0000-4000-8000-00000000010${index + 2}`),
+        groupId: buildArtifacts,
+        thread: { environmentId: ENVIRONMENT_ID, threadId: member.id },
+        relation: "member" as const,
+        order: index + 1,
+        addedBy: { kind: "user" as const },
+        createdAt: at,
+        updatedAt: at,
+      })),
+
       {
         id: GroupMembershipId.make("00000000-0000-4000-8000-000000000101"),
         groupId: goals[3]!.id,
@@ -187,7 +212,7 @@ it("maps shared initiative leads and goal memberships, with finished goals and p
       },
     ],
   };
-  using _environment = installFakeEnvironment([lead, helper, remote], {
+  const environment = installFakeEnvironment([lead, helper, remote, reviewer, unknown], {
     groups: { snapshot, dispatch: () => snapshot, importGroups: () => snapshot },
     extraProjects: [{ id: remote.projectId, title: "Docs project" }],
   });
@@ -195,6 +220,13 @@ it("maps shared initiative leads and goal memberships, with finished goals and p
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: at,
   });
+  return { environment, lead, helper, remote, initiatives, names, done };
+}
+
+it("preserves the chat draft and scroll when opening and closing Workmap", async () => {
+  await page.viewport(1280, 900);
+  const { environment, lead } = workflowFixture();
+  using _environment = environment;
   const router = getRouter(
     createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${lead.id}`] }),
   );
@@ -206,16 +238,19 @@ it("maps shared initiative leads and goal memberships, with finished goals and p
   const strip = screen.getByRole("region", { name: "Initiative goals" });
   const openWork = strip.getByRole("button", { name: "Open in panel" });
   const panel = screen.getByRole("complementary", { name: "Side panel" });
-  const canvas = panel.getByRole("group", { name: "Workmap canvas" });
   const getTimeline = () =>
     screen.container.querySelector<HTMLElement>(".messages-timeline-scroll")!;
   const timeline = getTimeline();
   const editor = screen.getByTestId("composer-editor");
   await editor.fill("Draft for the release");
-  // At rest before Goals opens, since the quick look above the draft adds height while open.
+  // Start from the bottom after filling the draft changes the composer height.
+  await act(() => {
+    timeline.scrollTop = timeline.scrollHeight;
+  });
   const scrollTop = await restingAtEnd(timeline);
   expect(scrollTop).toBeGreaterThan(0);
-  await goalsButton.click();
+  goalsButton.element().focus({ preventScroll: true });
+  await userEvent.keyboard("{Enter}");
   await expect.element(openWork).toBeVisible();
   await openWork.click();
   await expect
@@ -230,6 +265,29 @@ it("maps shared initiative leads and goal memberships, with finished goals and p
   expect(getTimeline()).toBe(timeline);
   expect(timeline.scrollTop).toBe(scrollTop);
   await expect.element(editor).toHaveTextContent("Draft for the release");
+  await panel.getByRole("button", { name: "Close side panel" }).click();
+  await expect.element(editor).toHaveTextContent("Draft for the release");
+  expect(getTimeline()).toBe(timeline);
+  expect(timeline.scrollTop).toBe(scrollTop);
+});
+
+it("maps goal members and their latest runs, and filters initiatives by project", async () => {
+  await page.viewport(1280, 900);
+  const { environment, lead, initiatives, names, done } = workflowFixture();
+  using _environment = environment;
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${lead.id}`] }),
+  );
+  await router.load();
+  await using screen = await render(<AppRoot router={router} />, { router: false });
+  await act(() =>
+    useToolSidebarStore
+      .getState()
+      .dispatch({ type: "show", view: "work-map", section: "work-map:workmap" }),
+  );
+  const panel = screen.getByRole("complementary", { name: "Side panel" });
+  const canvas = panel.getByRole("group", { name: "Workmap canvas" });
+  await expect.element(canvas.getByRole("region", { name: "Release workflow" })).toBeVisible();
   expect(
     [...canvas.element().querySelectorAll("h3")].map(
       (node) => node.querySelector("span")?.textContent,
@@ -242,6 +300,28 @@ it("maps shared initiative leads and goal memberships, with finished goals and p
   const goal = (name: string) => release.getByRole("region", { name });
   const override = goal("Build artifacts");
   await expect.element(override.getByRole("link", { name: "Artifact helper" })).toBeVisible();
+  await expect.element(override.getByText(/^Latest runs/)).toBeVisible();
+  await expect
+    .element(
+      override.getByRole("link", { name: "Artifact helper" }).getByText("3s", { exact: true }),
+    )
+    .toBeVisible();
+  const bar = (name: string) =>
+    override
+      .getByRole("link", { name })
+      .element()
+      .querySelector<HTMLElement>("[data-run-interval]");
+  expect(bar("Artifact helper")?.style.width).toBe("75%");
+  expect(bar("Artifact reviewer")?.style.left).toBe("50%");
+  expect(bar("Artifact reviewer")?.style.width).toBe("50%");
+  expect(bar("Artifact observer")).toBeNull();
+  await expect
+    .element(
+      override
+        .getByRole("link", { name: "Artifact observer" })
+        .getByText("Duration unknown", { exact: true }),
+    )
+    .toBeVisible();
   expect(override.getByRole("link", { name: "Release coordinator" }).elements()).toHaveLength(0);
   expect(release.getByRole("link", { name: /^Release coordinator/ }).elements()).toHaveLength(1);
   const ship = goal("Ship test channel");
@@ -263,9 +343,11 @@ it("maps shared initiative leads and goal memberships, with finished goals and p
     .toBeVisible();
   const finished = release.getByText(done.name, { exact: true });
   expect(finished.elements()).toHaveLength(0);
-  await userEvent.click(release.getByRole("button", { name: "1 finished goal", exact: true }));
+  const finishedToggle = release.getByRole("button", { name: "1 finished goal", exact: true });
+  finishedToggle.element().focus();
+  await userEvent.keyboard("{Enter}");
   await expect.element(finished).toBeVisible();
-  await userEvent.click(release.getByRole("button", { name: "1 finished goal", exact: true }));
+  await userEvent.keyboard("{Enter}");
   expect(finished.elements()).toHaveLength(0);
 
   await act(() => useToolSidebarStore.setState({ width: 640 }));
@@ -292,26 +374,27 @@ it("maps shared initiative leads and goal memberships, with finished goals and p
   );
   await expect.element(release).toBeVisible();
   expect(panel.element()).toBe(panelNode);
+});
 
-  await panel.getByRole("button", { name: "Close side panel" }).click();
-  await expect.element(editor).toHaveTextContent("Draft for the release");
-  expect(getTimeline()).toBe(timeline);
-  expect(timeline.scrollTop).toBe(scrollTop);
-
-  await act(() =>
-    router.navigate({
-      to: "/$environmentId/$threadId",
-      params: { environmentId: ENVIRONMENT_ID, threadId: helper.id },
-    }),
+it("opens Workmap beside a narrow chat and follows legacy Workmap and question links", async () => {
+  await page.viewport(1280, 900);
+  const { environment, helper, remote, initiatives } = workflowFixture();
+  using _environment = environment;
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${helper.id}`] }),
   );
+  await router.load();
+  await using screen = await render(<AppRoot router={router} />, { router: false });
+  const goalsButton = screen.getByRole("button", { name: /^Goals: / });
+  const openWork = screen
+    .getByRole("region", { name: "Initiative goals" })
+    .getByRole("button", { name: "Open in panel" });
+  const panel = screen.getByRole("complementary", { name: "Side panel" });
   await goalsButton.click();
   await expect.element(screen.getByRole("link", { name: "Restore windows" })).toBeVisible();
   await page.viewport(690, 600);
   await openWork.click();
   await panel.getByRole("tab", { name: /Workmap/ }).click();
-  // Choosing the tab by hand keeps the earlier Docs project filter, so clear it.
-  await userEvent.click(screen.getByRole("button", { name: "Project: Docs project" }));
-  await userEvent.click(page.getByRole("menuitemradio", { name: "All projects" }));
   const helperGoal = panel.getByRole("region", { name: "Restore windows" });
   await helperGoal.getByRole("button", { name: /^Restore windows/ }).click();
   await expect.element(helperGoal.getByRole("link", { name: /^Artifact helper/ })).toBeVisible();

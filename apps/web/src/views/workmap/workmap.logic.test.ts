@@ -9,10 +9,12 @@ import {
   type GroupMembership,
   type GroupProjection,
 } from "@weave/contracts";
+import { recordServerClock } from "@weave/client-runtime/clock";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
   buildWorkmap,
+  latestRunTimeline,
   NO_INITIATIVE_LANE_KEY,
   WORKMAP_STALL_LIMIT_MS,
   type WorkmapModel,
@@ -455,4 +457,65 @@ describe("buildWorkmap waits", () => {
     expect(row(model, "idle-old")).toMatchObject({ stalled: false, waitingSince: null, waits: [] });
     expect(model.stalledCount).toBe(2);
   });
+});
+
+it("aligns latest runs on one time scale and keeps incomplete or invalid intervals unknown", () => {
+  const stamp = (seconds: number) => new Date(now + seconds * 1000).toISOString();
+  const row = (
+    id: string,
+    startedAt: string | null,
+    completedAt: string | null,
+    status: "running" | "waiting" | "completed" = "completed",
+  ) => ({
+    id: ThreadId.make(id),
+    environmentId: home,
+    latestRun: { startedAt, completedAt, status },
+  });
+  const threads = [
+    row("completed", stamp(0), stamp(2)),
+    row("waiting", stamp(1), null, "waiting"),
+    row("missing-end", stamp(0), null),
+    row("missing-start", null, stamp(4)),
+    row("reversed", stamp(3), stamp(2)),
+    row("invalid", "invalid", stamp(2)),
+  ];
+  expect([...latestRunTimeline(threads, now + 4000)]).toEqual([
+    ["home:completed", { offset: 0, width: 50, durationMs: 2000, active: false }],
+    ["home:waiting", { offset: 25, width: 75, durationMs: 3000, active: true }],
+  ]);
+  expect(latestRunTimeline(threads, now + 5000).get("home:waiting")).toEqual({
+    offset: 20,
+    width: 80,
+    durationMs: 4000,
+    active: true,
+  });
+  expect([...latestRunTimeline([row("new", stamp(1), null, "running")], now)]).toEqual([
+    ["home:new", { offset: 0, width: 0, durationMs: 0, active: true }],
+  ]);
+});
+
+it("aligns remote run timestamps with the client clock", () => {
+  const environmentId = EnvironmentId.make("timeline-remote");
+  recordServerClock(environmentId, {
+    serverTimeMs: now + 5000,
+    requestedAtMs: now,
+    receivedAtMs: now,
+  });
+  const run = (seconds: number) => ({
+    startedAt: new Date(now + seconds * 1000).toISOString(),
+    completedAt: null,
+    status: "running" as const,
+  });
+  expect([
+    ...latestRunTimeline(
+      [
+        { id: ThreadId.make("local"), environmentId: home, latestRun: run(0) },
+        { id: ThreadId.make("remote"), environmentId, latestRun: run(5) },
+      ],
+      now + 2000,
+    ).values(),
+  ]).toEqual([
+    { offset: 0, width: 100, durationMs: 2000, active: true },
+    { offset: 0, width: 100, durationMs: 2000, active: true },
+  ]);
 });
