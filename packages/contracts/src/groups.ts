@@ -7,6 +7,7 @@ import {
   NonNegativeInt,
   PositiveInt,
   ProjectId,
+  RunId,
   ThreadId,
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
@@ -475,10 +476,26 @@ export const GroupHistoryChange = Schema.Union([
 ]);
 export type GroupHistoryChange = typeof GroupHistoryChange.Type;
 
+/**
+ * The run of the actor thread whose turn recorded a change, and the user message that started
+ * that run. The server reads both from the authenticated caller's active run; callers never
+ * supply them. This is where the change was written down, not the source of a user's decision.
+ */
+export const GroupHistoryRecordingTurn = Schema.Struct({
+  runId: RunId,
+  userMessageId: MessageId,
+});
+export type GroupHistoryRecordingTurn = typeof GroupHistoryRecordingTurn.Type;
+
 export const GroupHistoryEntry = Schema.Struct({
   sequence: NonNegativeInt,
   occurredAt: IsoDateTime,
   actor: GroupHistoryActor,
+  /**
+   * Only for a thread actor. Absent for users, system changes, older records and agent calls
+   * made without an active run.
+   */
+  recordingTurn: Schema.optionalKey(GroupHistoryRecordingTurn),
   changes: Schema.Array(GroupHistoryChange),
   evidence: Schema.optionalKey(GoalEvidence),
   correctedBySequence: Schema.optionalKey(Schema.NullOr(PositiveInt)),

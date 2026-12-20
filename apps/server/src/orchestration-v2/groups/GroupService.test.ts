@@ -2475,3 +2475,155 @@ it.effect(
       assert.lengthOf((yield* read)?.decisions ?? [], MAX_GOAL_DECISIONS);
     }).pipe(Effect.provide(layer)),
 );
+
+const seedTurn = Effect.fn("groupTest.seedTurn")(function* (threadId: ThreadId, ordinal: number) {
+  const sql = yield* SqlClient.SqlClient;
+  const at = DateTime.formatIso(yield* DateTime.now);
+  const runId = RunId.make(`${threadId}:turn:${ordinal}`);
+  const userMessageId = MessageId.make(`${threadId}:message:${ordinal}`);
+  yield* sql`
+    INSERT INTO orchestration_v2_projection_runs
+      (run_id, thread_id, ordinal, provider, provider_thread_id, status, requested_at, completed_at, payload_json)
+    VALUES (${runId}, ${threadId}, ${ordinal}, 'codex', NULL, 'running', ${at}, NULL,
+      ${JSON.stringify({ userMessageId })})
+  `;
+  return { runId, userMessageId };
+});
+
+it.effect(
+  "records the thread actor's own turn on goal history, evidence and corrections, and keeps retries",
+  () =>
+    Effect.gen(function* () {
+      yield* createProject(projectId);
+      yield* createThread(parentThread);
+      yield* createThread(memberThread);
+      const groups = yield* Groups.GroupService;
+      const lead = { kind: "thread", environmentId, threadId: parentThread } as const;
+      const turn = yield* seedTurn(parentThread, 1);
+      const laterTurn = yield* seedTurn(parentThread, 2);
+      const otherThreadTurn = yield* seedTurn(memberThread, 1);
+      const run = (
+        id: string,
+        commands: GroupCommand[],
+        by?: GroupMembershipActor,
+        runId?: RunId,
+      ) => groups.dispatch({ commandId: CommandId.make(id), commands }, by, undefined, runId);
+      const entryAt = (sequence: number) =>
+        groups
+          .history({ initiativeId: first, beforeSequence: sequence + 1, limit: 1 })
+          .pipe(Effect.map(({ entries }) => entries[0]!));
+
+      const setup = yield* run(
+        "turn-setup",
+        [
+          {
+            type: "group.create",
+            groupId: first,
+            kind: "initiative",
+            homeProjectId: projectId,
+            name: "Initiative",
+          },
+          { type: "group.create", groupId: goalId, parentId: first, kind: "goal", name: "Goal" },
+        ],
+        { kind: "user" },
+        turn.runId,
+      );
+      assert.notProperty(yield* entryAt(setup.sequence), "recordingTurn");
+
+      const done = yield* run(
+        "turn-done",
+        [{ type: "group.set-status", groupId: goalId, status: "done" }],
+        lead,
+        turn.runId,
+      );
+      const doneEntry = yield* entryAt(done.sequence);
+      assert.deepEqual(doneEntry.actor, lead);
+      assert.deepEqual(doneEntry.recordingTurn, turn);
+      const retried = yield* run(
+        "turn-done",
+        [{ type: "group.set-status", groupId: goalId, status: "done" }],
+        lead,
+        laterTurn.runId,
+      );
+      assert.deepEqual(retried, done);
+      assert.deepEqual((yield* entryAt(done.sequence)).recordingTurn, turn);
+      const unattributed = yield* run(
+        "turn-done",
+        [{ type: "group.set-status", groupId: goalId, status: "done" }],
+        lead,
+      );
+      assert.deepEqual(unattributed, done);
+
+      const decision = yield* run(
+        "turn-decision",
+        [
+          {
+            type: "group.record-decision",
+            groupId: goalId,
+            decisionId: GoalDecisionId.make("00000000-0000-4000-8000-000000000009"),
+            expectedVersion: 0,
+            decision: {
+              kind: "product",
+              choice: "Ship it",
+              rationale: "The user chose it",
+              decidedBy: "user",
+              source: {
+                environmentId,
+                threadId: parentThread,
+                messageId: MessageId.make("user-decision-message"),
+              },
+            },
+          },
+        ],
+        lead,
+        laterTurn.runId,
+      );
+      const decisionEntry = yield* entryAt(decision.sequence);
+      assert.deepEqual(decisionEntry.recordingTurn, laterTurn);
+      const recorded = decisionEntry.changes.find((change) => change.entity === "group")?.after
+        ?.decisions?.[0];
+      assert.equal(recorded?.source?.messageId, "user-decision-message");
+
+      for (const [id, runId] of [
+        ["turn-other-thread", otherThreadTurn.runId],
+        ["turn-unknown-run", RunId.make("missing-run")],
+        ["turn-no-run", undefined],
+      ] as const) {
+        const result = yield* run(
+          id,
+          [{ type: "group.rename", groupId: goalId, name: id }],
+          lead,
+          runId,
+        );
+        const entry = yield* entryAt(result.sequence);
+        assert.deepEqual(entry.actor, lead);
+        assert.notProperty(entry, "recordingTurn");
+      }
+
+      const evidenceFor = { goalId, completionSequence: done.sequence };
+      const evidence = {
+        type: "group.add-evidence" as const,
+        groupId: goalId,
+        initiativeId: first,
+        completionSequence: done.sequence,
+        report: { kind: "test" as const, summary: "Focused checks passed" },
+      };
+      const report = yield* run("turn-evidence", [evidence], lead, turn.runId);
+      assert.deepEqual(yield* run("turn-evidence", [evidence], lead, laterTurn.runId), report);
+      const correction = yield* run(
+        "turn-correction",
+        [{ ...evidence, report: { ...evidence.report, correctsSequence: report.sequence } }],
+        lead,
+        laterTurn.runId,
+      );
+      const reports = yield* groups.history({ initiativeId: first, evidenceFor });
+      assert.deepEqual(
+        reports.entries.map((entry) => [entry.sequence, entry.recordingTurn]),
+        [
+          [correction.sequence, laterTurn],
+          [report.sequence, turn],
+        ],
+      );
+      assert.equal(reports.entries[1]?.correctedBySequence, correction.sequence);
+    }).pipe(Effect.provide(layer)),
+);
