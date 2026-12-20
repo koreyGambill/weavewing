@@ -4,6 +4,7 @@ import {
   GroupError,
   GroupHistoryActor,
   GroupHistoryChange,
+  GroupHistoryRecordingTurn,
   GroupOpenGoals,
   GroupId,
   GroupMembership,
@@ -14,13 +15,13 @@ import {
   IsoDateTime,
   NonNegativeInt,
   PositiveInt,
-  RunId,
   type CommandId,
   type EnvironmentId,
   type GoalCompletionRef,
   type GroupHistoryInput,
   type GroupThreadSource,
   type OrchestrationV2DomainEvent,
+  type RunId,
   type ScopedThreadRef,
 } from "@weave/contracts";
 import * as NodeSqliteClient from "@weave/shared/nodeSqliteClient";
@@ -57,12 +58,13 @@ const decodeHistory = Schema.decodeUnknownEffect(
     sequence: NonNegativeInt,
     occurredAt: IsoDateTime,
     actor: Schema.fromJsonString(GroupHistoryActor),
-    recordingTurn: Schema.optionalKey(RunId),
+    recordingTurn: Schema.optionalKey(Schema.fromJsonString(GroupHistoryRecordingTurn)),
     changes: Schema.fromJsonString(Schema.Array(GroupHistoryChange)),
     evidence: Schema.optionalKey(Schema.fromJsonString(GoalEvidence)),
     correctedBySequence: Schema.optionalKey(Schema.NullOr(PositiveInt)),
   }),
 );
+const isRecordingTurn = Schema.is(GroupHistoryRecordingTurn);
 const decodeOpenGoals = Schema.decodeUnknownEffect(Schema.fromJsonString(GroupOpenGoals));
 
 const encodeIds = Schema.encodeEffect(Schema.fromJsonString(Schema.Array(Schema.String)));
@@ -70,8 +72,8 @@ const encodeChange = Schema.encodeEffect(
   Schema.fromJsonString(
     Schema.Struct({
       ...GroupChange.fields,
-      recordingTurn: Schema.optionalKey(RunId),
       evidence: Schema.optionalKey(GoalEvidence),
+      recordingTurn: Schema.optionalKey(GroupHistoryRecordingTurn),
     }),
   ),
 );
@@ -138,8 +140,8 @@ export const readGroupHistory = Effect.fn("GroupStore.readHistory")(function* (
   const limit = input.limit ?? 30;
   const rows = yield* sql`
     SELECT event.sequence, event.occurred_at AS "occurredAt", event.actor_json AS actor,
-      history.changes_json AS changes,
-      json_extract(event.payload_json, '$.recordingTurn') AS "recordingTurn"
+      json_extract(event.payload_json, '$.recordingTurn') AS "recordingTurn",
+      history.changes_json AS changes
       ${input.evidenceFor === undefined ? sql`` : sql`, json_extract(event.payload_json, '$.evidence') AS evidence, ${correctionSequence(sql)} AS correctedBySequence`}
     FROM orchestration_initiative_history AS history
     JOIN orchestration_group_events AS event ON event.sequence = history.sequence
@@ -160,6 +162,26 @@ export const readGroupHistory = Effect.fn("GroupStore.readHistory")(function* (
     entries,
     nextBeforeSequence: rows.length > limit ? (entries.at(-1)?.sequence ?? null) : null,
   };
+});
+
+/**
+ * The turn of a local thread's own run, by primary key. Undefined when the run is unknown here or
+ * belongs to another thread, so the history falls back to the thread.
+ */
+export const readRecordingTurn = Effect.fn("GroupStore.readRecordingTurn")(function* (
+  sql: SqlClient.SqlClient,
+  thread: ScopedThreadRef,
+  runId: RunId,
+  environmentId: EnvironmentId,
+) {
+  if (thread.environmentId !== environmentId) return undefined;
+  const [run] = yield* sql<{ readonly userMessageId: unknown }>`
+    SELECT json_extract(payload_json, '$.userMessageId') AS "userMessageId"
+    FROM orchestration_v2_projection_runs
+    WHERE run_id = ${runId} AND thread_id = ${thread.threadId}
+  `;
+  const turn = { runId, userMessageId: run?.userMessageId };
+  return isRecordingTurn(turn) ? turn : undefined;
 });
 
 /** Validate against the completion snapshot and serialize corrections with the append. */
@@ -246,7 +268,7 @@ export const readOpenGoals = Effect.fn("GroupStore.readOpenGoals")(function* (
       WHERE child.kind = 'goal'
     )
     SELECT json_group_array(json_object(
-      'goal', json(goal.payload_json),
+      'goal', json_remove(goal.payload_json, '$.checks'),
       'memberships', json((
         SELECT json_group_array(json(membership.payload_json)
           ORDER BY json_extract(membership.payload_json, '$.order'), membership.membership_id)
@@ -639,8 +661,8 @@ export const recordGroupChange = Effect.fn("GroupStore.recordChange")(function* 
     readonly after: Pick<GroupProjection, "groups" | "memberships">;
     readonly now: string;
     readonly actor: GroupHistoryActor;
-    readonly recordingTurn?: RunId;
     readonly evidence?: { readonly initiativeId: GroupId; readonly entry: GoalEvidence };
+    readonly recordingTurn?: GroupHistoryRecordingTurn;
   },
 ) {
   const change =

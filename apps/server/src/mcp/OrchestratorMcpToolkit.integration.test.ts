@@ -1024,7 +1024,7 @@ describe("orchestrator MCP toolkit", () => {
             history: {
               entries: [
                 {
-                  recordingTurn: expect.any(String),
+                  recordingTurn: { runId: expect.any(String), userMessageId: expect.any(String) },
                   changes: [
                     {
                       before: {
@@ -1162,12 +1162,32 @@ describe("orchestrator MCP toolkit", () => {
             status: "dropped",
           });
           expect(droppedSubgoal.isError).not.toBe(true);
-          const done = yield* invoke("weave_thread_group_update", {
+          const parentRun = ThreadManagementService.latestActiveRun(
+            yield* (yield* ThreadManagementService.ThreadManagementService).getProjectThreadRecords(
+              { projectId, threadId: parentThreadId },
+              ["runs"],
+            ),
+          );
+          if (parentRun === undefined) throw new Error("Missing the caller's active run");
+          const recordingTurn = { runId: parentRun.id, userMessageId: parentRun.userMessageId };
+          const finish = {
             action: "set_status",
             groupId: goalId,
             status: "done",
-          });
+            clientRequestId: "finish-goal-in-turn",
+          };
+          const forged = yield* Effect.flip(
+            invoke("weave_thread_group_update", {
+              ...finish,
+              recordingTurn: { runId: "forged-run", userMessageId: "forged-message" },
+              runId: "forged-run",
+            }),
+          );
+          expect(forged.message).toContain('Unknown arguments "recordingTurn", "runId"');
+          const done = yield* invoke("weave_thread_group_update", finish);
           expect(done.isError).not.toBe(true);
+          const retriedDone = yield* invoke("weave_thread_group_update", finish);
+          expect(retriedDone.structuredContent).toEqual(done.structuredContent);
           const history = yield* invoke("weave_group_list", {
             history: { initiativeId: groupId, limit: 1 },
           });
@@ -1176,6 +1196,23 @@ describe("orchestrator MCP toolkit", () => {
               entries: [{ changes: [{ entity: "group", after: { id: goalId, status: "done" } }] }],
             },
           });
+          expect(decodeHistoryResult(history.structuredContent).history.entries[0]).toMatchObject({
+            actor: { kind: "thread", threadId: parentThreadId },
+            recordingTurn,
+          });
+          const userEdit = yield* invoke("weave_group_list", {
+            history: {
+              initiativeId: groupId,
+              beforeSequence: decodeHistoryResult(history.structuredContent).history.entries[0]!
+                .sequence,
+              limit: 3,
+            },
+          });
+          const userEntry = decodeHistoryResult(userEdit.structuredContent).history.entries.find(
+            (entry) => entry.actor.kind === "user",
+          );
+          expect(userEntry).toBeDefined();
+          expect(userEntry).not.toHaveProperty("recordingTurn");
           const completionPage = decodeHistoryResult(history.structuredContent).history;
           const completionSequence = completionPage.entries[0]?.sequence;
           if (completionSequence === undefined) throw new Error("Missing completion entry");
@@ -1195,6 +1232,7 @@ describe("orchestrator MCP toolkit", () => {
           expect(firstPage.entries).toMatchObject([
             {
               actor: { kind: "thread", threadId: parentThreadId },
+              recordingTurn,
               evidence: { ...evidenceFor, report: addEvidence.report },
             },
           ]);
@@ -1216,7 +1254,7 @@ describe("orchestrator MCP toolkit", () => {
           });
           expect(latest.structuredContent).toMatchObject({
             history: {
-              entries: [{ evidence: { report: correction } }],
+              entries: [{ recordingTurn, evidence: { report: correction } }],
               nextBeforeSequence: expect.any(Number),
             },
           });

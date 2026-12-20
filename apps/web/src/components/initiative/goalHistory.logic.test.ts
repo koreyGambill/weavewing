@@ -4,13 +4,16 @@ import {
   GoalDecisionId,
   type GoalDecision,
   GroupTrackerLinkId,
+  MessageId,
   ProjectId,
+  RunId,
+  ThreadId,
   type Group,
   type GroupHistoryPage,
 } from "@weave/contracts";
 import { describe, expect, it } from "vite-plus/test";
 import { findGoalCompletion } from "./goalCompletion.logic";
-import { describeGoalActivity } from "./goalHistory.logic";
+import { describeGoalActivity, recordingTurnTarget } from "./goalHistory.logic";
 
 const at = "2026-01-01T00:00:00.000Z";
 const goal: Group = {
@@ -51,6 +54,35 @@ describe("activity summaries", () => {
   it("describes a resume without repeating the cleared reason", () => {
     const paused = { ...goal, status: "paused" as const, statusReason: "Release freeze" };
     expect(lines(paused, goal)).toEqual(["Migrate data · Marked active"]);
+  });
+});
+
+const env = EnvironmentId.make("env");
+const lead = ThreadId.make("lead-thread");
+const turn = { runId: RunId.make("run-1"), userMessageId: MessageId.make("message-1") };
+
+describe("recordingTurnTarget", () => {
+  const threads = [{ environmentId: env, id: lead, title: "Lead" }];
+  const actor = { kind: "thread" as const, environmentId: env, threadId: lead };
+
+  it("opens the message that started the actor thread's recording run", () => {
+    expect(recordingTurnTarget({ actor, recordingTurn: turn }, threads)).toEqual({
+      thread: { environmentId: env, threadId: lead },
+      messageId: turn.userMessageId,
+    });
+  });
+
+  it("offers no turn without a recorded run, a thread actor, or a known thread", () => {
+    expect(recordingTurnTarget({ actor }, threads)).toBeNull();
+    expect(
+      recordingTurnTarget({ actor: { kind: "user" }, recordingTurn: turn }, threads),
+    ).toBeNull();
+    expect(
+      recordingTurnTarget({ actor: { kind: "system" }, recordingTurn: turn }, threads),
+    ).toBeNull();
+    expect(recordingTurnTarget({ actor, recordingTurn: turn }, [])).toBeNull();
+    const elsewhere = { ...actor, environmentId: EnvironmentId.make("other-env") };
+    expect(recordingTurnTarget({ actor: elsewhere, recordingTurn: turn }, threads)).toBeNull();
   });
 });
 
@@ -137,7 +169,11 @@ describe("findGoalCompletion", () => {
       ...done,
       homeProject: { ...goal.homeProject, environmentId: EnvironmentId.make("other-env") },
     };
-    const completion = change(2, goal, done);
+    const completion = {
+      ...change(2, goal, done),
+      actor: { kind: "thread" as const, environmentId: env, threadId: lead },
+      recordingTurn: turn,
+    };
     expect(
       findGoalCompletion(
         [
@@ -160,6 +196,7 @@ describe("findGoalCompletion", () => {
       },
       sequence: completion.sequence,
       actor: completion.actor,
+      recordingTurn: turn,
       occurredAt: at,
       notes: "Original note",
       tickets: [ticket],

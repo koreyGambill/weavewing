@@ -1,10 +1,14 @@
 import type {
+  EnvironmentId,
   GoalDecision,
   GroupHistoryChange,
+  GroupHistoryPage,
   GroupTrackerLink,
   ScopedThreadRef,
+  ThreadId,
 } from "@weave/contracts";
 
+type Entry = GroupHistoryPage["entries"][number];
 type ActivityValue = GoalDecision | string | ScopedThreadRef | readonly GroupTrackerLink[] | null;
 type ActivityDetail = { label: string; before: ActivityValue; after: ActivityValue };
 
@@ -132,4 +136,28 @@ export function describeGoalActivity(
   }
   if (updates.length) summaries.push(`${group.name} · ${updates.join(" · ")}`);
   return { summaries, details };
+}
+
+/**
+ * The user message that started the actor thread's run in which an entry was recorded, when the
+ * entry names that run and its thread is one the reader can open. That turn is where the change
+ * was written down, not necessarily where a decision was made or an answer finished.
+ */
+export function recordingTurnTarget(
+  entry: {
+    readonly actor: Entry["actor"];
+    readonly recordingTurn?: Entry["recordingTurn"] | undefined;
+  },
+  threads: ReadonlyArray<{ readonly environmentId: EnvironmentId; readonly id: ThreadId }>,
+) {
+  const { actor, recordingTurn } = entry;
+  if (actor.kind !== "thread" || recordingTurn === undefined) return null;
+  const known = threads.some(
+    (thread) => thread.environmentId === actor.environmentId && thread.id === actor.threadId,
+  );
+  if (!known) return null;
+  return {
+    thread: { environmentId: actor.environmentId, threadId: actor.threadId },
+    messageId: recordingTurn.userMessageId,
+  };
 }

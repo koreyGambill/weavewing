@@ -1928,6 +1928,16 @@ const make = Effect.gen(function* () {
     return { ...caller, target } as const;
   });
 
+  /** The caller's own active run on its session's provider; none falls back to the thread. */
+  const callerRecordingRunId = (
+    scope: McpInvocationScope,
+    parent: Pick<OrchestrationV2ThreadProjection, "thread" | "runs"> | undefined,
+  ) => {
+    if (parent === undefined || parent.thread.id !== scope.thread?.threadId) return undefined;
+    const run = ThreadManagementService.latestActiveRun(parent);
+    return run?.providerInstanceId === scope.thread.providerInstanceId ? run.id : undefined;
+  };
+
   /** Cross-thread writes require a live caller run; stale session credentials cannot authorize them. */
   const assertLiveCallerForOtherThread = (
     scope: McpInvocationScope,
@@ -4426,7 +4436,7 @@ const make = Effect.gen(function* () {
         const service = yield* requireGroups;
         const commands: GroupCommand[] = [];
         const groupId = input.groupId;
-        let recordingTurn: RunId | undefined;
+        let caller: Pick<OrchestrationV2ThreadProjection, "thread" | "runs"> | undefined;
         if (
           input.action === "create_goal" ||
           input.action === "create_initiative" ||
@@ -4453,6 +4463,7 @@ const make = Effect.gen(function* () {
           if (parent === undefined)
             return yield* failure("target_required", "Run this action from a Weavewing thread.");
           yield* assertLiveCaller(scope, parent);
+          caller = parent;
           switch (input.action) {
             case "clear_lead":
               commands.push({ type: "group.set-lead", groupId, threadId: null });
@@ -4529,9 +4540,6 @@ const make = Effect.gen(function* () {
               break;
             case "record_check":
             case "withdraw_check": {
-              const run = ThreadManagementService.latestActiveRun(parent);
-              if (run?.providerInstanceId === scope.thread?.providerInstanceId)
-                recordingTurn = run?.id;
               const { checkId, expectedVersion } = input;
               commands.push(
                 input.action === "record_check"
@@ -4757,6 +4765,7 @@ const make = Effect.gen(function* () {
             );
           }
           const { parent, target, limits } = yield* loadScopedThread(scope, threadId, ["runs"]);
+          caller = parent;
           yield* assertNotLinked(
             { scope, caller: parent?.thread },
             "change this environment's groups",
@@ -4825,7 +4834,7 @@ const make = Effect.gen(function* () {
           (group) => group.id === groupId && group.kind === "goal" && group.status === "paused",
         );
         const result = yield* service
-          .dispatch({ commandId, commands }, actor, undefined, recordingTurn)
+          .dispatch({ commandId, commands }, actor, undefined, callerRecordingRunId(scope, caller))
           .pipe(
             Effect.mapError((cause) =>
               failure(

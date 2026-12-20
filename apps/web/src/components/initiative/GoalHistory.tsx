@@ -8,7 +8,8 @@ import { useSideToolPreferences } from "../SideToolFrame";
 import { TrackerLink } from "./TrackerLink";
 import { GoalDecisionRecord } from "./GoalDecisions";
 import { ThreadLink } from "./GoalAssignments";
-import { describeGoalActivity } from "./goalHistory.logic";
+import { describeGoalActivity, recordingTurnTarget } from "./goalHistory.logic";
+import { RecordingTurnLink } from "./RecordingTurnLink";
 import { groupHistory, useGroupProjection } from "./state";
 
 export function GoalHistory({
@@ -102,13 +103,22 @@ export function GoalHistory({
                 : renderThread(entry.actor);
           const activity = entry.changes.map((change) => describeGoalActivity(change, names));
           const descriptions = activity.flatMap(({ summaries }) => summaries);
+          const turn = recordingTurnTarget(entry, threads);
           return (
             <li key={entry.sequence} className="py-2">
               <p className="break-words">
                 {descriptions.length ? descriptions.join(" · ") : "Group details changed"}
               </p>
               <div className="flex flex-wrap items-baseline justify-between gap-x-4 text-muted-foreground">
-                <span>{actor}</span>
+                <span className="flex flex-wrap items-baseline gap-x-1">
+                  {actor}
+                  {turn && (
+                    <>
+                      <span aria-hidden>·</span>
+                      <RecordingTurnLink {...turn} />
+                    </>
+                  )}
+                </span>
                 <Tooltip>
                   <TooltipTrigger
                     render={

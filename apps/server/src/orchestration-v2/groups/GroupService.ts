@@ -1,5 +1,4 @@
 import {
-  type RunId,
   GroupDispatchInput,
   GroupError,
   GroupImportInput,
@@ -15,6 +14,7 @@ import {
   type GroupProjection,
   type GroupTicketStates,
   type ProjectId,
+  type RunId,
   type ScopedThreadRef,
   type ThreadId,
 } from "@weave/contracts";
@@ -44,6 +44,7 @@ import {
   readGoalInventory,
   readGroupProjection,
   readOpenGoals,
+  readRecordingTurn,
   recordGroupChange,
   requireOpenGoal,
   validateGoalEvidence,
@@ -53,11 +54,16 @@ import { renderGoalCurationContext, type GoalCurationContext } from "./goalCurat
 export class GroupService extends Context.Service<
   GroupService,
   {
+    /**
+     * `recordingRunId` names the thread actor's own active run, resolved by the server and never
+     * taken from a client. It stays out of the retry digest, so a retry from a later run of the
+     * same session still matches its first attempt.
+     */
     readonly dispatch: (
       input: GroupDispatchInput,
       actor?: GroupMembershipActor,
       registeredExternalId?: string,
-      recordingTurn?: RunId,
+      recordingRunId?: RunId,
     ) => Effect.Effect<GroupCommandResult, GroupError>;
     readonly importGroups: (
       input: GroupImportInput,
@@ -204,7 +210,7 @@ const make = Effect.gen(function* () {
   const commitGroupChange: typeof sink.commitGroupChange = (change) =>
     mutations.withPermit(sink.commitGroupChange(change));
   const commit = Effect.fn("GroupService.commit")(
-    function* (input: typeof GroupRequest.Type, recordingTurn?: RunId) {
+    function* (input: typeof GroupRequest.Type, recordingRunId?: RunId) {
       const requestBytes = new TextEncoder().encode(yield* encodeRequest(input));
       const requestDigest = Hex.encode(yield* digest.digest(Digest.sha256, requestBytes));
       const commandId = input.request.commandId;
@@ -224,6 +230,13 @@ const make = Effect.gen(function* () {
           }
 
           const before = yield* list();
+          const recordingTurn =
+            input.type === "dispatch" &&
+            input.actor.kind === "thread" &&
+            recordingRunId !== undefined
+              ? yield* readRecordingTurn(sql, input.actor, recordingRunId, environmentId)
+              : undefined;
+          const recording = recordingTurn === undefined ? {} : { recordingTurn };
           if (input.type === "dispatch") {
             const command = input.request.commands.find(
               (item) => item.type === "group.add-evidence",
@@ -249,6 +262,7 @@ const make = Effect.gen(function* () {
                   now: DateTime.formatIso(yield* DateTime.now),
                   actor: input.actor,
                   evidence: { initiativeId, entry },
+                  ...recording,
                 }),
               };
             }
@@ -372,7 +386,7 @@ const make = Effect.gen(function* () {
               after,
               now,
               actor: input.type === "dispatch" ? input.actor : userActor,
-              ...(recordingTurn !== undefined ? { recordingTurn } : {}),
+              ...recording,
             }),
           };
         }),
@@ -444,7 +458,7 @@ const make = Effect.gen(function* () {
       request: GroupDispatchInput,
       actor: GroupMembershipActor = userActor,
       registeredExternalId?: string,
-      recordingTurn?: RunId,
+      recordingRunId?: RunId,
     ) {
       if (
         request.commands.some(
@@ -455,7 +469,7 @@ const make = Effect.gen(function* () {
         )
       )
         return yield* new GroupError({ reason: "document-link-scope" });
-      return yield* commit({ type: "dispatch", request, actor }, recordingTurn);
+      return yield* commit({ type: "dispatch", request, actor }, recordingRunId);
     }),
     importGroups: Effect.fn("GroupService.importGroups")((request: GroupImportInput) =>
       commit({ type: "import", request }),

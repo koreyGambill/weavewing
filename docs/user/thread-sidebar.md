@@ -387,6 +387,12 @@ Expand a goal and choose **Goal history** to see who changed it and when.
 Open **Change details** to compare notes, assignments or ticket links. Choose
 a thread name to inspect the conversation beside your chat.
 
+For changes recorded by an agent, **Recording turn** opens the message
+that started that turn. The decision or result may come later in the
+conversation. This link also appears on completion reports and evidence
+entries when the server recorded the turn and you can access the thread.
+For older entries, use the thread name when available.
+
 Open **Decisions** to record a choice and the reason for it. You can also
 note an alternative and when to reconsider. The person or agent credited
 with a choice can differ from the one who recorded it. Choosing **Edit**,

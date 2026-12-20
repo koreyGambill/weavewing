@@ -13,6 +13,8 @@ import { GoalEvidence } from "./GoalEvidence";
 import { GoalDecisionRecord } from "./GoalDecisions";
 import { ThreadLink } from "./GoalAssignments";
 import { findGoalCompletion } from "./goalCompletion.logic";
+import { recordingTurnTarget } from "./goalHistory.logic";
+import { RecordingTurnLink } from "./RecordingTurnLink";
 import { groupHistory } from "./state";
 
 type Props = {
@@ -152,6 +154,7 @@ function CompletionHistory({ environmentId, initiativeId, goal, threads }: Props
 
 function RecordedCompletion({
   actor,
+  recordingTurn,
   goal,
   environmentId,
   occurredAt,
@@ -196,6 +199,7 @@ function RecordedCompletion({
           (thread) => thread.environmentId === actor.environmentId && thread.id === actor.threadId,
         )?.title
       : undefined;
+  const turn = recordingTurnTarget({ actor, recordingTurn }, threads);
   return (
     <>
       {earlier && <p className="font-medium">Earlier report · {timestamp}</p>}
@@ -223,6 +227,12 @@ function RecordedCompletion({
           <p className="flex flex-wrap items-baseline gap-x-1">
             <span>Source thread</span>
             <ThreadLink thread={actor} title={title} />
+            {turn && (
+              <>
+                <span aria-hidden>·</span>
+                <RecordingTurnLink {...turn} />
+              </>
+            )}
           </p>
         ))}
       <details className="space-y-1">
