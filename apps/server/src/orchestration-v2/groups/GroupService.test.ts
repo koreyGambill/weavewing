@@ -2812,10 +2812,16 @@ it.effect(
         groupId: goalId,
         checkId,
         expectedVersion: 0,
-        check: { kind: "review" as const, title: "Review", status: "failed" as const },
+        check: {
+          kind: "review" as const,
+          title: "Review",
+          status: "pending" as const,
+          revision: "abc",
+          reason: "Review the public interface.",
+        },
       };
-      const failed = yield* run(
-        "review-failed",
+      const pending = yield* run(
+        "review-pending",
         [
           review,
           { ...review, groupId: fourth },
@@ -2824,9 +2830,27 @@ it.effect(
         lead,
         turn.runId,
       );
+      const attempt = {
+        ...review,
+        expectedVersion: 1,
+        check: {
+          ...review.check,
+          attemptOutcome: "inconclusive" as const,
+          reason: "Missing fixture",
+        },
+      };
+      const inconclusive = yield* run("review-inconclusive", [attempt], lead, turn.runId);
+      const retry = yield* run("review-inconclusive", [attempt], lead, turn.runId);
+      assert.equal(retry.sequence, inconclusive.sequence);
       const passed = yield* run(
         "review-passed",
-        [{ ...review, expectedVersion: 1, check: { ...review.check, status: "passed" } }],
+        [
+          {
+            ...review,
+            expectedVersion: 2,
+            check: { kind: "review", title: "Review", revision: "abc", status: "passed" },
+          },
+        ],
         lead,
         laterTurn.runId,
       );
@@ -2863,10 +2887,14 @@ it.effect(
           ],
         ),
         [
-          [passed.sequence, lead, laterTurn, [], checkId, "passed", 2],
-          [failed.sequence, lead, turn, [], checkId, "failed", 1],
+          [passed.sequence, lead, laterTurn, [], checkId, "passed", 3],
+          [inconclusive.sequence, lead, turn, [], checkId, "pending", 2],
+          [pending.sequence, lead, turn, [], checkId, "pending", 1],
         ],
       );
+      assert.equal(earlier.entries[0]?.check?.attemptReason, "Missing fixture");
+      assert.equal(earlier.entries[0]?.check?.reason, "Review the public interface.");
+      assert.isUndefined(latest.entries[0]?.check?.attemptReason);
       assert.deepEqual((yield* groups.history({ initiativeId: third, checkFor })).entries, []);
     }).pipe(Effect.provide(layer)),
 );

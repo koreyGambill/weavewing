@@ -237,8 +237,18 @@ export const GoalCheckInput = Schema.Struct({
   ),
 });
 export type GoalCheckInput = typeof GoalCheckInput.Type;
+const GoalCheckAttemptOutcome = Schema.Literal("inconclusive").annotate({
+  description:
+    "Optional outcome of the attempt. Use with status pending, matching revision, and reason.",
+});
+export const GoalCheckRecordInput = Schema.Struct({
+  ...GoalCheckInput.fields,
+  attemptOutcome: Schema.optionalKey(GoalCheckAttemptOutcome),
+});
 export const GoalCheck = Schema.Struct({
   ...GoalCheckInput.fields,
+  attemptOutcome: Schema.optionalKey(GoalCheckAttemptOutcome),
+  attemptReason: Schema.optionalKey(CheckDetail),
   id: GoalCheckId,
   version: PositiveInt,
   recordedBy: GroupHistoryActor,
@@ -370,7 +380,7 @@ export const GroupCommand = Schema.Union([
     ...GroupTarget,
     checkId: GoalCheckId,
     expectedVersion: NonNegativeInt,
-    check: GoalCheckInput,
+    check: GoalCheckRecordInput,
   }),
   Schema.Struct({
     type: Schema.Literal("group.withdraw-check"),

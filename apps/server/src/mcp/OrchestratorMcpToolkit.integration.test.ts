@@ -1236,6 +1236,98 @@ describe("orchestrator MCP toolkit", () => {
             ],
           });
           yield* groups.dispatch(helperReport, helper);
+          const advertised = server.tools.find(
+            ({ tool }) => tool.name === "weave_thread_group_update",
+          );
+          expect(JSON.stringify(advertised?.tool.inputSchema)).toContain('"attemptOutcome"');
+          const pendingReview = {
+            ...report,
+            checkId: "4ed555e1-f476-420f-aa12-a667cedeb5f2",
+            check: {
+              title: "Follow-up review",
+              kind: "review",
+              status: "pending",
+              revision: "abc",
+            },
+          };
+          yield* groups.dispatch({
+            commandId: CommandId.make("user-assigns-follow-up-review"),
+            commands: [
+              {
+                type: "group.record-check",
+                groupId: GroupId.make(goalId),
+                checkId: GoalCheckId.make(pendingReview.checkId),
+                expectedVersion: 0,
+                check: {
+                  title: "Follow-up review",
+                  kind: "review",
+                  status: "pending",
+                  revision: "abc",
+                  reason: "Review the full query.",
+                },
+              },
+            ],
+          });
+          const attempt = {
+            ...pendingReview,
+            expectedVersion: 1,
+            check: {
+              ...pendingReview.check,
+              attemptOutcome: "inconclusive",
+              reason: "The reference fixture was unavailable.",
+            },
+          };
+          for (const check of [
+            { ...pendingReview.check, attemptOutcome: "inconclusive" },
+            { ...attempt.check, revision: "stale" },
+            { ...attempt.check, status: "failed" },
+          ]) {
+            expect(
+              (yield* invoke("weave_thread_group_update", { ...attempt, check })).isError,
+            ).toBe(true);
+          }
+          expect((yield* invoke("weave_thread_group_update", attempt)).isError).not.toBe(true);
+          expect((yield* invoke("weave_thread_group_update", attempt)).isError).toBe(true);
+          const attempted = yield* invoke("weave_group_list", { goalId });
+          expect(attempted.structuredContent).toMatchObject({
+            checks: expect.arrayContaining([
+              expect.objectContaining({
+                id: pendingReview.checkId,
+                status: "pending",
+                version: 2,
+                attemptOutcome: "inconclusive",
+                attemptReason: attempt.check.reason,
+                reason: "Review the full query.",
+                recordedBy: { kind: "user" },
+              }),
+            ]),
+          });
+          expect(
+            (yield* invoke("weave_thread_group_update", {
+              ...pendingReview,
+              expectedVersion: 2,
+              check: { ...pendingReview.check, status: "passed" },
+            })).isError,
+          ).not.toBe(true);
+          const verdict = yield* invoke("weave_group_list", { goalId });
+          expect(verdict.structuredContent).toMatchObject({
+            checks: expect.arrayContaining([
+              expect.objectContaining({
+                id: pendingReview.checkId,
+                status: "passed",
+                version: 3,
+                reason: "Review the full query.",
+              }),
+            ]),
+          });
+          expect(verdict.structuredContent).not.toMatchObject({
+            checks: expect.arrayContaining([
+              expect.objectContaining({
+                id: pendingReview.checkId,
+                attemptOutcome: "inconclusive",
+              }),
+            ]),
+          });
           const independentReview = {
             ...report,
             checkId: "4ed555e1-f476-420f-aa12-a667cedeb5f1",

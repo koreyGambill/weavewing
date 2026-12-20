@@ -290,7 +290,7 @@ function renderGoals(entries: ReadonlyArray<Entry>, now: number, instruction: st
     );
   if (hasFreshFinishedMember)
     lines.push(
-      "Read weave_group_list by goalId and compare the helper report to the existing check. No verdict means leave the check untouched, even if the reviewer stopped. Never mark that as failed or skipped. Ignore obsolete and duplicate results. For a fresh verdict use record_check on that check now, even if only the revision changed. Pass groupId, checkId, expectedVersion and nested check: { title, kind, status, revision, summary }. Include findings. Confirm required writes succeeded before closing. Preserve scope when replacing notes.",
+      "Read weave_group_list by goalId and compare the helper report to the existing check. No helper report means leave the check untouched. If a reviewer reports a matching-revision attempt without a verdict, you may record it on an existing pending review or security check with attemptOutcome inconclusive, status pending, revision, and reason. Ignore obsolete and duplicate results. For a fresh verdict use record_check on that check now, even if only the revision changed. Pass groupId, checkId, expectedVersion and nested check: { title, kind, status, revision, summary }. Include findings. Confirm required writes succeeded before closing. Preserve scope when replacing notes.",
     );
   if (hasFreshFinishedMember && needsOrdinaryReminder)
     lines.push("Use the following guidance for other goals awaiting check results.");
