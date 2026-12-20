@@ -230,16 +230,20 @@ their original order, keeps a short answer with the question it answers, and is 
 so the agent treats only your new message as a request. It leaves out tool activity, attachments,
 reasoning, internal and agent-sent messages, fresh-session scheduled runs, replies that were
 interrupted or never finished, chat the agent still holds after the compaction, chat from before a
-fresh session (`/clear`) or a rewind point, and chat inherited from the thread a fork started from. Replay gives your two most recent
-eligible messages first claim on space, including any question a reply depends on. If the two
-messages cannot both fit, replay tries the newer one first. Each message and its required context
-must fit together. **Chat replay priority** fills the remaining space with the newest stretch of
-chat or gives your older messages priority over agent replies. A replay shrinks to fit the room
-the context window has left after compaction while leaving room for the agent's work. Replay uses
-saved messages and requires no extra turn or model call. Scheduled runs, messages from other agents, a turn that already carries a provider handoff,
-and threads delegated by another agent never carry one. If the prompt's turn never reaches the
-provider, the next prompt carries the replay instead; once one reaches it, no later prompt replays
-the same compaction, including a restart that sends the same prompt again.
+fresh session (`/clear`) or a rewind point, and chat inherited from the thread a fork started from.
+
+Replay starts with your two most recent eligible messages, newest first. **Chat replay priority**
+then favors either the newest stretch of chat or your older messages over agent replies.
+If one of your messages and its required context cannot fit, replay leaves out that message and
+all earlier chat. This prevents replay from including an old request when its correction is too long.
+If none of your messages fit, replay sends no history.
+
+Replay shrinks to fit the space left after compaction and reserves room for the agent’s work.
+It uses saved messages and requires no extra turn or model call. Scheduled runs, messages from
+other agents, turns that already carry a provider handoff and threads delegated by another agent
+never carry a replay. If a prompt never reaches the provider, the next eligible prompt carries
+the replay instead. Once delivered, the same compaction is never replayed again, even after a
+restart that resends the prompt.
 
 To hand news from a script to an agent, choose **A post arrives in a channel** and pick the
 channel under **When a post arrives in**. The task runs only when a post arrives there, so a
