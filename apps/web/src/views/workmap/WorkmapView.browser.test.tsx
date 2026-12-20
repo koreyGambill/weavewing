@@ -276,6 +276,11 @@ it("opens Workmap beside a narrow chat", async () => {
   const helperGoal = panel.getByRole("region", { name: "Restore windows" });
   await activate(helperGoal.getByRole("button", { name: /^Restore windows/ }));
   await expect.element(helperGoal.getByRole("link", { name: /^Artifact helper/ })).toBeVisible();
+  await activate(panel.getByRole("button", { name: "Workmap view: Flow" }));
+  await activate(page.getByRole("menuitemradio", { name: "List" }));
+  await expect.element(helperGoal.getByRole("button", { name: /^Restore windows/ })).toBeVisible();
+  await activate(panel.getByRole("button", { name: "Workmap view: List" }));
+  await activate(page.getByRole("menuitemradio", { name: "Flow" }));
   expect(router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${helper.id}`);
   await activate(panel.getByRole("button", { name: "Close side panel" }));
   await expect.element(answer).toBeVisible();

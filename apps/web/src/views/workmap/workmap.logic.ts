@@ -452,9 +452,11 @@ export function buildInitiativeRows({
   requests,
   showSettled = true,
   focusKey,
+  flowKeys,
 }: Pick<Parameters<typeof buildWorkmap>[0], "threads" | "groups" | "scope" | "focusKey"> & {
   /** Questions explicitly tagged with each goal, as the goals strip reads them. */
   readonly requests: GoalRequestIndex;
+  readonly flowKeys?: ReadonlySet<string>;
   readonly showSettled?: boolean;
 }) {
   const threadsByKey = new Map(
@@ -506,6 +508,7 @@ export function buildInitiativeRows({
       candidates.length === 1 &&
       candidate?.snapshot?.state === "open" &&
       goalsByMember.get(candidate.key)?.size === 1 &&
+      (!flowKeys || flowKeys.has(candidate.key)) &&
       matchesScope(candidate.thread, scope)
     );
   }
@@ -607,6 +610,7 @@ export function buildInitiativeRows({
               assigned.add(key);
               const thread = inScope.get(key);
               return thread &&
+                (!flowKeys || flowKeys.has(key)) &&
                 (showSettled || key === focusKey || thread.settledOverride !== "settled")
                 ? [thread]
                 : [];

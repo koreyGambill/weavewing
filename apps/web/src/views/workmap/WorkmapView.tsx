@@ -246,8 +246,16 @@ function WorkmapContent({
     : fullModel;
   const requests = goalRequestIndex(threads, requestScope);
   const canvas =
-    mode === "canvas"
-      ? buildInitiativeRows({ threads, groups, scope, requests, showSettled, focusKey })
+    mode === "canvas" || focusKey
+      ? buildInitiativeRows({
+          threads,
+          groups,
+          scope,
+          requests,
+          showSettled,
+          focusKey,
+          ...(focusKey && { flowKeys }),
+        })
       : null;
   const activity = new Map(
     model.lanes.flatMap((lane) => lane.threads.map((thread) => [thread.key, thread] as const)),
@@ -369,8 +377,14 @@ function WorkmapContent({
       />
       {focusKey && !levels.length ? <MissingThreadNotice targetKey={focusKey} /> : null}
       {selectedThreadMissing ? <MissingThreadNotice targetKey={selectedThreadKey} /> : null}
-      {focusKey && mode === "canvas" ? (
-        <ThreadFlow levels={levels} rows={canvas?.rows ?? []} activity={activity} now={now} />
+      {focusKey && levels.length > 0 ? (
+        <ThreadFlow
+          list={mode === "list" ? model : null}
+          levels={levels}
+          rows={canvas?.rows ?? []}
+          activity={activity}
+          now={now}
+        />
       ) : (
           focusKey || !canvas
             ? model.lanes.length === 0
@@ -599,7 +613,15 @@ function ThreadLink({
   );
 }
 
-function WorkmapList({ model, now }: { model: WorkmapModel; now: number }) {
+function WorkmapList({
+  model,
+  now,
+  children,
+}: {
+  model: WorkmapModel;
+  now: number;
+  children?: ReactNode;
+}) {
   return (
     <div className="min-h-0 flex-1 overflow-auto">
       {model.lanes.map((lane) => (
@@ -667,6 +689,7 @@ function WorkmapList({ model, now }: { model: WorkmapModel; now: number }) {
           </ul>
         </section>
       ))}
+      {children}
     </div>
   );
 }
@@ -1036,11 +1059,13 @@ function InitiativeRow({
 }
 
 function ThreadFlow({
+  list,
   levels,
   rows,
   activity,
   now,
 }: {
+  list: WorkmapModel | null;
   levels: ReadonlyArray<ReadonlyArray<WorkmapThread>>;
   rows: ReadonlyArray<InitiativeRowModel>;
   activity: ActivityProps["activity"];
@@ -1051,15 +1076,6 @@ function ThreadFlow({
   const byKey = new Map(
     threads.map((thread, index) => [thread.key, { thread, id: `${flowId}-${index}` }]),
   );
-  const edges = layoutThreadFlowEdges(threads);
-  const trackCount = edges.reduce((count, edge) => Math.max(count, edge.track + 1), 0);
-  const gutter = Math.min(72, 14 + trackCount * 8);
-  const outgoing = new Map<number, (typeof edges)[number][]>();
-  for (const edge of edges) {
-    const sourceEdges = outgoing.get(edge.from) ?? [];
-    sourceEdges.push(edge);
-    outgoing.set(edge.from, sourceEdges);
-  }
   const goals = rows.flatMap((row) =>
     row.goals.flatMap((item) => {
       const related =
@@ -1069,6 +1085,43 @@ function ThreadFlow({
     }),
   );
 
+  const checks =
+    goals.length > 0 ? (
+      <section
+        id={`${flowId}-checks`}
+        tabIndex={-1}
+        aria-label="Goal checks"
+        className="grid gap-1.5 focus-visible:outline-2 focus-visible:outline-ring"
+      >
+        <h3 className="font-medium">Goal checks</h3>
+        {goals.map(({ row, item }) => (
+          <GoalRow
+            key={`${row.key}/${item.goal.id}`}
+            item={item}
+            environmentId={row.environmentId}
+            initiativeId={row.initiative.id}
+            activity={activity}
+            now={now}
+            selectedThreadKey={undefined}
+          />
+        ))}
+      </section>
+    ) : null;
+  if (list)
+    return (
+      <WorkmapList model={list} now={now}>
+        {checks && <div className="p-3">{checks}</div>}
+      </WorkmapList>
+    );
+  const edges = layoutThreadFlowEdges(threads);
+  const trackCount = edges.reduce((count, edge) => Math.max(count, edge.track + 1), 0);
+  const gutter = Math.min(72, 14 + trackCount * 8);
+  const outgoing = new Map<number, (typeof edges)[number][]>();
+  for (const edge of edges) {
+    const sourceEdges = outgoing.get(edge.from) ?? [];
+    sourceEdges.push(edge);
+    outgoing.set(edge.from, sourceEdges);
+  }
   const jumpTo = (key: string, label: string) => {
     const target = byKey.get(key);
     if (!target) return null;
@@ -1234,27 +1287,7 @@ function ThreadFlow({
             })}
           </ul>
         </div>
-        {goals.length > 0 ? (
-          <section
-            id={`${flowId}-checks`}
-            tabIndex={-1}
-            aria-label="Goal checks"
-            className="grid gap-1.5 focus-visible:outline-2 focus-visible:outline-ring"
-          >
-            <h3 className="font-medium">Goal checks</h3>
-            {goals.map(({ row, item }) => (
-              <GoalRow
-                key={`${row.key}/${item.goal.id}`}
-                item={item}
-                environmentId={row.environmentId}
-                initiativeId={row.initiative.id}
-                activity={activity}
-                now={now}
-                selectedThreadKey={undefined}
-              />
-            ))}
-          </section>
-        ) : null}
+        {checks}
       </div>
     </div>
   );
