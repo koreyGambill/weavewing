@@ -74,6 +74,7 @@ test(
       title: "Handle hidden columns",
       messages: ["Check the export rules."],
     });
+    const peer = await weave.thread({ project, title: "Separate audit", messages: [] });
     const origin = app.baseUrl ?? "";
     await runPromise(link(origin, thread.threadId, false));
     const open = async (seed: boolean) => {
@@ -95,7 +96,8 @@ test(
  {type:'membership.add',groupId:initiative,threadId},
  {type:'group.set-lead',groupId:initiative,threadId},
  {type:'group.create',groupId:goal,kind:'goal',parentId:initiative,name:'Review export filters'},
- {type:'membership.add',groupId:goal,threadId}
+ {type:'membership.add',groupId:goal,threadId},
+ {type:'membership.add',groupId:goal,threadId:${JSON.stringify(peer.threadId)}}
  ]}});
  if(result._tag==='Failure')throw new Error(String(result.cause));
  }
@@ -123,10 +125,21 @@ test(
     await runPromise(link(origin, thread.threadId, true));
     await expect(screen.getByText("No linked pull requests")).toBeVisible();
     await app.screenshot("unlinked");
+    await runPromise(link(origin, peer.threadId, false));
     await open(false);
     await expect(screen.getByRole("button", /Review export filters/)).toBeVisible();
     await expect(screen.getByText("Start checklist")).not.toBeVisible();
     await app.screenshot("removed");
+    await screen.getByRole("button", "Workmap view: Flow").tap();
+    await screen.getByRole("menuitemradio", "List").tap();
+    await screen.getByRole("button", /Review export filters/).tap();
+    await expect(screen.getByRole("button", "Add check")).toBeVisible();
+    await expect(
+      browser.locator('[aria-label="Review export filters"] a:text-is("Separate audit")'),
+    ).toHaveCount(0);
+    await app.screenshot("thread-list");
+    await screen.getByRole("button", "Workmap view: List").tap();
+    await screen.getByRole("menuitemradio", "Flow").tap();
     for (const change of [
       {
         number: 41,

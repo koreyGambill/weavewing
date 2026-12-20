@@ -579,6 +579,15 @@ it("offers check starters only for an unambiguous exact member with an open pers
     }).rows[0]?.goals[0]?.offerCheckStarters;
   }
 
+  const shared = buildInitiativeRows({
+    threads: [linked, thread("focus")],
+    groups: projection([initiative, goal], [assignment, member(goal, "focus")]),
+    scope: null,
+    requests: requestIndex,
+    flowKeys: new Set(["home:focus"]),
+  }).rows[0]?.goals[0];
+  expect(shared?.threads.map((t) => t.id)).toEqual(["focus"]);
+  expect(shared?.offerCheckStarters).toBe(false);
   expect(cue([linked])).toBe(true);
   expect(cue([{ ...linked, pullRequests: [] }])).toBe(false);
   expect(cue([thread("work")])).toBe(false);
