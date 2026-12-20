@@ -2,7 +2,12 @@ import { EnvironmentId, GroupId, ThreadId } from "@weave/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import type { WorkmapModel, WorkmapThread } from "./workmap.logic";
-import { layoutWorkmapCanvas, WORKMAP_CANVAS } from "./workmapCanvas.logic";
+import {
+  buildThreadFlow,
+  layoutThreadFlowEdges,
+  layoutWorkmapCanvas,
+  WORKMAP_CANVAS,
+} from "./workmapCanvas.logic";
 
 const home = EnvironmentId.make("home");
 
@@ -154,4 +159,66 @@ describe("layoutWorkmapCanvas", () => {
     expect(after.threads.slice(0, 2)).toEqual(before.threads);
     expect(after.lanes[0]).toEqual(before.lanes[0]);
   });
+});
+
+it("layers an exact thread's real links once, including fan-out and a wait cycle", () => {
+  const sharedGoal = items(1);
+  const threads = [
+    row("parent"),
+    row("focus", {
+      workItems: sharedGoal,
+      parentKey: "home:parent",
+      waits: [
+        {
+          key: "home:blocker",
+          targetKey: "home:blocker",
+          title: "blocker",
+          delegated: false,
+          failing: false,
+        },
+      ],
+    }),
+    row("helper", { parentKey: "home:focus" }),
+    row("peer", { workItems: sharedGoal }),
+    row("blocker", {
+      waits: [
+        {
+          key: "home:focus",
+          targetKey: "home:focus",
+          title: "focus",
+          delegated: false,
+          failing: false,
+        },
+      ],
+    }),
+  ];
+  expect(
+    buildThreadFlow(threads, "home:focus").map((level) => level.map(({ key }) => key)),
+  ).toEqual([["home:focus"], ["home:parent", "home:blocker", "home:helper"]]);
+});
+
+it("routes explicit fan-out and fan-in through distinct tracks, including backward and self waits", () => {
+  const wait = (targetKey: string) => ({
+    key: targetKey,
+    targetKey,
+    title: null,
+    delegated: false,
+    failing: false,
+  });
+  const edges = layoutThreadFlowEdges([
+    row("lead", { waits: [wait("home:helper"), wait("home:missing")] }),
+    row("helper", { parentKey: "home:lead", waits: [wait("home:lead")], stalled: true }),
+    row("second", { parentKey: "home:lead", waits: [wait("home:helper"), wait("home:second")] }),
+    row("unrelated"),
+  ]);
+
+  expect(edges.map(({ from, to, kind }) => [from, to, kind])).toEqual([
+    [0, 1, "wait"],
+    [0, 1, "delegation"],
+    [1, 0, "stalled"],
+    [0, 2, "delegation"],
+    [2, 1, "wait"],
+    [2, 2, "wait"],
+  ]);
+  expect(new Set(edges.slice(0, 5).map(({ track }) => track)).size).toBe(5);
 });

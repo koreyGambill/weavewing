@@ -48,6 +48,7 @@ vi.mock(
 
 function workflowFixture() {
   localStorage.removeItem("weave:workmap:scope:v1");
+  localStorage.removeItem("weave:workmap:panel-scope:v1");
   const lead = { ...threadWithHistory("shared", 8), title: "Release coordinator" };
   const buildArtifacts = GroupId.make("00000000-0000-4000-8000-000000000010");
   const helper = {
@@ -257,6 +258,21 @@ it("opens Workmap beside a narrow chat", async () => {
       .dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerType: "mouse" }));
   });
   await activate(workmap);
+  const flow = panel.getByRole("group", { name: "Flow threads" });
+  await expect
+    .element(flow.getByRole("link", { name: "Artifact helper", exact: true }))
+    .toBeVisible();
+  expect(flow.element().querySelector("li a")?.textContent).toBe("Artifact helper");
+  expect(
+    flow.getByRole("link", { name: "Artifact reviewer", exact: true }).elements(),
+  ).toHaveLength(0);
+  const delegation = flow.getByRole("button", { name: "Delegates to Artifact helper" });
+  delegation.element().focus();
+  await expect.element(delegation).toBeVisible();
+  await userEvent.keyboard("{Enter}");
+  expect(document.activeElement).toBe(
+    flow.getByRole("link", { name: "Artifact helper", exact: true }).element().closest("li"),
+  );
   const helperGoal = panel.getByRole("region", { name: "Restore windows" });
   await activate(helperGoal.getByRole("button", { name: /^Restore windows/ }));
   await expect.element(helperGoal.getByRole("link", { name: /^Artifact helper/ })).toBeVisible();
@@ -311,7 +327,7 @@ it("preserves the chat draft and scroll when opening and closing Workmap", async
     if (!(tab instanceof HTMLElement)) throw new Error("Expected an HTML Workmap tab");
     tab.click();
   });
-  await expect.element(panel.getByRole("region", { name: "Release workflow" })).toBeVisible();
+  await expect.element(panel.getByRole("group", { name: "Thread flow" })).toBeVisible();
   await expect.element(strip).not.toBeInTheDocument();
   expect(router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${lead.id}`);
   expect(getTimeline()).toBe(timeline);
@@ -339,6 +355,9 @@ it("maps goal members and their latest runs, and filters initiatives by project"
       .dispatch({ type: "show", view: "work-map", section: "work-map:workmap" }),
   );
   const panel = screen.getByRole("complementary", { name: "Side panel" });
+  await activate(panel.getByRole("button", { name: "Project: This thread" }));
+  await activate(page.getByRole("menuitemradio", { name: "All projects", exact: true }));
+  await userEvent.keyboard("{Escape}");
   const canvas = panel.getByRole("group", { name: "Workmap canvas" });
   await expect.element(canvas.getByRole("region", { name: "Release workflow" })).toBeVisible();
   expect(
@@ -410,8 +429,7 @@ it("maps goal members and their latest runs, and filters initiatives by project"
     workmapStrip.element().getBoundingClientRect().right -
       settledAction.element().getBoundingClientRect().right,
   ).toBeLessThan(12);
-  screen.getByRole("button", { name: "Project: All projects" }).element().focus();
-  await userEvent.keyboard("{Enter}");
+  await workmapStrip.getByRole("button", { name: "Project: All projects" }).click();
   const docs = page.getByRole("menuitemradio", { name: "Docs project" });
   await expect.element(docs).toBeVisible();
   docs.element().focus();

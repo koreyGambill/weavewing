@@ -4,6 +4,7 @@ import type { EnvironmentThreadShell } from "@weave/client-runtime/state/models"
 import type {
   EnvironmentId,
   Group,
+  GroupId,
   GroupProjection,
   ProjectId,
   ScopedThreadRef,
@@ -11,6 +12,7 @@ import type {
 
 import { resolveSidebarThreadStatus } from "../../components/Sidebar.logic";
 import { groupRequests, type GoalRequestIndex } from "@weave/client-runtime/goal-requests";
+import { visibleThreadPullRequests } from "@weave/shared/threadPullRequests";
 import { initiativeGoalTree } from "@weave/client-runtime/goals";
 
 /** A wait older than this marks its thread stalled. */
@@ -38,7 +40,9 @@ export type WorkmapThreadInput = Pick<
   | "deletedAt"
   | "settledOverride"
 > &
-  Partial<Pick<EnvironmentThreadShell, "modelSelection" | "delegateRole" | "latestRun">>;
+  Partial<
+    Pick<EnvironmentThreadShell, "modelSelection" | "delegateRole" | "latestRun" | "pullRequests">
+  >;
 
 /** One project, or every project when null. */
 export interface WorkmapScope {
@@ -228,6 +232,7 @@ export function buildWorkmap(input: {
   readonly scope: WorkmapScope | null;
   readonly showSettled: boolean;
   readonly now: number;
+  readonly focusKey?: string | undefined;
 }): WorkmapModel {
   const entries = new Map<string, ThreadEntry>();
   for (const thread of input.threads) {
@@ -285,7 +290,7 @@ export function buildWorkmap(input: {
     const thread = entry.input;
     const openQuestions = openQuestionCount(thread);
     const state = resolveState(thread, openQuestions);
-    if (state === "settled" && !input.showSettled) {
+    if (state === "settled" && !input.showSettled && entry.key !== input.focusKey) {
       hiddenSettledCount += 1;
       continue;
     }
@@ -321,6 +326,7 @@ export function buildWorkmap(input: {
   }
 
   const shownParentOf = (entry: ThreadEntry): ResolvedThread | null => {
+    if (input.focusKey !== undefined) return resolved.get(entry.parentKey ?? "") ?? null;
     const seen = new Set<string>([entry.key]);
     for (let parent = parentOf(entry); parent && !seen.has(parent.key); parent = parentOf(parent)) {
       const shown = resolved.get(parent.key);
@@ -340,6 +346,7 @@ export function buildWorkmap(input: {
     compareThreads(left.entry.input, right.entry.input);
 
   let stalledCount = 0;
+  const visited = new Set<string>();
   const lanes = new Map<string, { initiative: Group | null; threads: WorkmapThread[] }>();
   const visit = (
     thread: ResolvedThread,
@@ -347,6 +354,8 @@ export function buildWorkmap(input: {
     parentKey: string | null,
     lane: WorkmapThread[],
   ) => {
+    if (visited.has(thread.entry.key)) return;
+    visited.add(thread.entry.key);
     const shell = thread.entry.input;
     const waits: WorkmapWait[] =
       thread.shown.waitingSince === null
@@ -398,7 +407,7 @@ export function buildWorkmap(input: {
     }
     return byCreation(left, right);
   });
-  for (const root of roots) {
+  const addLaneThread = (root: ResolvedThread) => {
     const laneKey = root.placement
       ? groupKey(root.placement.initiative.homeProject.environmentId, root.placement.initiative.id)
       : NO_INITIATIVE_LANE_KEY;
@@ -407,7 +416,16 @@ export function buildWorkmap(input: {
       threads: [],
     };
     lanes.set(laneKey, lane);
-    visit(root, 0, null, lane.threads);
+    visit(
+      root,
+      0,
+      input.focusKey === undefined ? null : (shownParentOf(root.entry)?.entry.key ?? null),
+      lane.threads,
+    );
+  };
+  for (const root of roots) addLaneThread(root);
+  for (const thread of resolved.values()) {
+    if (!visited.has(thread.entry.key)) addLaneThread(thread);
   }
 
   return {
@@ -433,7 +451,8 @@ export function buildInitiativeRows({
   scope,
   requests,
   showSettled = true,
-}: Pick<Parameters<typeof buildWorkmap>[0], "threads" | "groups" | "scope"> & {
+  focusKey,
+}: Pick<Parameters<typeof buildWorkmap>[0], "threads" | "groups" | "scope" | "focusKey"> & {
   /** Questions explicitly tagged with each goal, as the goals strip reads them. */
   readonly requests: GoalRequestIndex;
   readonly showSettled?: boolean;
@@ -454,6 +473,42 @@ export function buildInitiativeRows({
     children.push(key);
     childrenByParent.set(parent, children);
   }
+  const exactMembers = new Map<string, Set<string>>();
+  const goalsByMember = new Map<string, Set<string>>();
+  for (const [environmentId, projection] of groups) {
+    const goalIds = new Set(
+      projection.groups.filter(({ kind }) => kind === "goal").map(({ id }) => id),
+    );
+    for (const membership of projection.memberships) {
+      if (membership.relation !== "member" || !goalIds.has(membership.groupId)) continue;
+      const goalKey = groupKey(environmentId, membership.groupId);
+      const memberKey = scopedThreadKey(membership.thread);
+      const members = exactMembers.get(goalKey) ?? new Set<string>();
+      members.add(memberKey);
+      exactMembers.set(goalKey, members);
+      const assignments = goalsByMember.get(memberKey) ?? new Set<string>();
+      assignments.add(goalKey);
+      goalsByMember.set(memberKey, assignments);
+    }
+  }
+  function hasUnambiguousOpenLink(environmentId: EnvironmentId, goal: Group): boolean {
+    const candidates = [...(exactMembers.get(groupKey(environmentId, goal.id)) ?? [])].flatMap(
+      (key) => {
+        const thread = threadsByKey.get(key);
+        if (!thread || thread.settledOverride === "settled") return [];
+        return visibleThreadPullRequests(thread.pullRequests ?? [])
+          .filter(({ snapshot }) => snapshot === null || snapshot.state === "open")
+          .map(({ snapshot }) => ({ key, thread, snapshot }));
+      },
+    );
+    const [candidate] = candidates;
+    return (
+      candidates.length === 1 &&
+      candidate?.snapshot?.state === "open" &&
+      goalsByMember.get(candidate.key)?.size === 1 &&
+      matchesScope(candidate.thread, scope)
+    );
+  }
   const groupedThreadKeys = new Set<string>();
   const rows = [...groups].flatMap(([environmentId, projection]) => {
     const byKey = new Map(
@@ -471,6 +526,20 @@ export function buildInitiativeRows({
         memberKeys.get(membership.groupId)?.add(scopedThreadKey(membership.thread));
       }
     }
+    const isActiveBranch = (goal: Group) => {
+      const seen = new Set<GroupId>();
+      let current: Group | undefined = goal;
+      while (current && !seen.has(current.id)) {
+        if (current.status !== null && current.status !== "active") return false;
+        if (current.kind === "initiative") return true;
+        seen.add(current.id);
+        current =
+          current.parentId === null
+            ? undefined
+            : byKey.get(groupKey(environmentId, current.parentId));
+      }
+      return false;
+    };
     const descendants = new Map<Group["id"], Group[]>();
     for (const group of projection.groups) {
       const initiative = initiativeOf(group, byKey);
@@ -514,13 +583,21 @@ export function buildInitiativeRows({
             goal.leadThread ?? (isFinishedGoal(goal.status) ? null : initiative.leadThread);
           const leadKey = lead ? scopedThreadKey(lead) : null;
           const keys = new Set<string>();
-          for (const key of memberKeys.get(goal.id) ?? []) keys.add(key);
+          const directThreadKeys = memberKeys.get(goal.id) ?? new Set<string>();
+          for (const key of directThreadKeys) keys.add(key);
           if (initiativeLeadKey) keys.delete(initiativeLeadKey);
           includeHelpers(keys);
+          const allowCheckStarters = isActiveBranch(goal);
           return {
             goal,
             depth,
             leadKey,
+            directThreadKeys,
+            allowCheckStarters,
+            offerCheckStarters:
+              allowCheckStarters &&
+              !goal.checks?.some((check) => !check.withdrawn) &&
+              hasUnambiguousOpenLink(environmentId, goal),
             // A finished goal or initiative asks nothing more, whatever its questions say.
             requests:
               isFinishedGoal(initiative.status) || isFinishedGoal(goal.status)
@@ -529,7 +606,8 @@ export function buildInitiativeRows({
             threads: [...keys].flatMap((key) => {
               assigned.add(key);
               const thread = inScope.get(key);
-              return thread && (showSettled || thread.settledOverride !== "settled")
+              return thread &&
+                (showSettled || key === focusKey || thread.settledOverride !== "settled")
                 ? [thread]
                 : [];
             }),
@@ -545,7 +623,7 @@ export function buildInitiativeRows({
             unassigned: [...inScope].flatMap(([key, thread]) =>
               assigned.has(key) ||
               key === initiativeLeadKey ||
-              (!showSettled && thread.settledOverride === "settled")
+              (!showSettled && key !== focusKey && thread.settledOverride === "settled")
                 ? []
                 : [thread],
             ),

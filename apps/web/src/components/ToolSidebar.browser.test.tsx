@@ -81,6 +81,7 @@ import { act, fakeTimers, render } from "../../test/render";
 import { useComposerDraftStore } from "../composerDraftStore";
 import { showContextOverrides } from "../../test/contextOverrides";
 import { isMacPlatform } from "@weave/shared/keybindings";
+import { pullRequestWorkPanelRef } from "./pullRequest/pullRequestWorkScope.logic";
 import { scopeThreadRef } from "@weave/client-runtime/environment";
 import { executeAtomQuery } from "@weave/client-runtime/state/runtime";
 import {
@@ -966,7 +967,7 @@ it("opens legacy Work, Pull requests and initiative links in the side panel", as
   expect(
     selectSelectedRightPanelSurface(
       useRightPanelStore.getState().byThreadKey,
-      PULL_REQUESTS_PANEL_REF,
+      pullRequestWorkPanelRef(PULL_REQUESTS_PANEL_REF, scopeThreadRef(ENVIRONMENT_ID, thread.id)),
     ),
   ).toMatchObject({ kind: "pull-request", repository: "acme/web", number: 7 });
 

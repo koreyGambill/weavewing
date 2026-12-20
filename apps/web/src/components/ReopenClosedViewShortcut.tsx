@@ -25,6 +25,11 @@ import {
   useRightPanelStore,
 } from "../rightPanelStore";
 import { appAtomRegistry } from "../rpc/atomRegistry";
+import { readSideAreaContext, useToolSidebarStore } from "../toolSidebarStore";
+import {
+  pullRequestWorkOwner,
+  pullRequestWorkPanelRef,
+} from "./pullRequest/pullRequestWorkScope.logic";
 import { openPullRequestInWork } from "./pullRequest/openPullRequestInWork";
 import { readProject, readThreadShell } from "../state/entities";
 import { previewEnvironment } from "../state/preview";
@@ -86,8 +91,8 @@ export function ReopenClosedViewShortcut() {
     const drafts = useComposerDraftStore.getState();
     const panelsByThread = useRightPanelStore.getState().byThreadKey;
     const { drop, restore } = planNextReopen(useClosedViewStore.getState().entries, (entry) => {
-      const ref = entry.threadRef;
-      const panel = selectThreadRightPanelState(panelsByThread, ref);
+      const ref = pullRequestWorkOwner(entry.threadRef) ?? entry.threadRef;
+      const panel = selectThreadRightPanelState(panelsByThread, entry.threadRef);
       if (isGlobalPullRequests(ref)) {
         return {
           environmentKnown: true,
@@ -114,17 +119,29 @@ export function ReopenClosedViewShortcut() {
     for (const entry of drop) useClosedViewStore.getState().remove(entry.id);
     if (!restore) return;
 
-    const ref = restore.threadRef;
+    const workOwner = pullRequestWorkOwner(restore.threadRef);
+    const ref = workOwner ?? restore.threadRef;
     const globalPullRequests = isGlobalPullRequests(ref);
     const thread = globalPullRequests ? null : readThreadShell(ref);
     const owner = thread ?? drafts.getDraftThreadByRef(ref);
     const project = owner ? readProject(scopeProjectRef(ref.environmentId, owner.projectId)) : null;
-    if (!(await reopenClosedView(restore, { openPreview, workspaceAvailable: project !== null }))) {
+    const selected = readSideAreaContext().selected;
+    const destination = globalPullRequests
+      ? { ...restore, threadRef: pullRequestWorkPanelRef(PULL_REQUESTS_PANEL_REF, selected) }
+      : restore;
+    if (
+      !(await reopenClosedView(destination, { openPreview, workspaceAvailable: project !== null }))
+    ) {
       useClosedViewStore.getState().defer(restore.id);
       return;
     }
     useClosedViewStore.getState().remove(restore.id);
-    if (globalPullRequests) {
+    if (globalPullRequests || workOwner) {
+      const followsSelection =
+        workOwner && selected && scopedThreadKey(workOwner) === scopedThreadKey(selected);
+      useToolSidebarStore
+        .getState()
+        .dispatch({ type: "lock", thread: followsSelection ? null : workOwner });
       openPullRequestInWork();
     } else {
       const draftId = thread === null ? drafts.getDraftIdByRef(ref) : null;

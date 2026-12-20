@@ -27,6 +27,7 @@ import {
 } from "~/components/chat/composerMentionDrag";
 import { writeTextToClipboard } from "~/hooks/useCopyToClipboard";
 import { findProjectForChangeRequest } from "@weave/client-runtime/change-request-links";
+import { pullRequestWorkChains } from "./pullRequestWorkScope.logic";
 import { useOpenPrLink } from "~/lib/openPullRequestLink";
 import { cn } from "~/lib/utils";
 import { useShortcutModifierState } from "~/shortcutModifierState";
@@ -89,6 +90,7 @@ function ChecksGlyph({
 function LinkRowImpl({
   line,
   threadRef,
+  workPanelRef,
   projectId,
   speedMode,
   onUnlink,
@@ -97,13 +99,14 @@ function LinkRowImpl({
 }: {
   line: PullRequestListLine;
   threadRef: ScopedThreadRef;
+  workPanelRef: ScopedThreadRef | undefined;
   projectId: ProjectId | null;
   speedMode: boolean;
   onUnlink: (link: ThreadPullRequestLink) => void;
   onSetWatching: ((link: ThreadPullRequestLink, watching: boolean) => void) | null;
   canStartWatch: boolean;
 }) {
-  const openPrLink = useOpenPrLink(threadRef);
+  const openPrLink = useOpenPrLink(threadRef, workPanelRef);
   const [menuOpen, setMenuOpen] = useState(false);
   const [menuPosition, setMenuPosition] = useState<{ x: number; y: number } | null>(null);
   const menuAnchor = menuPosition
@@ -364,7 +367,13 @@ function latestSyncedAt(links: ReadonlyArray<ThreadPullRequestLink>): string | n
 const lineKey = (line: PullRequestListLine) =>
   `${line.link.host}/${line.link.repository}#${line.link.number}`;
 
-export function ThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThreadRef }) {
+interface ThreadPullRequestsPanelProps {
+  threadRef: ScopedThreadRef;
+  workPanelRef?: ScopedThreadRef;
+}
+
+export function ThreadPullRequestsPanel(props: ThreadPullRequestsPanelProps) {
+  const { threadRef } = props;
   const configs = useServerConfigs();
   if (configs.get(threadRef.environmentId) === undefined) {
     return (
@@ -374,10 +383,10 @@ export function ThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
       />
     );
   }
-  return <EnabledThreadPullRequestsPanel threadRef={threadRef} />;
+  return <EnabledThreadPullRequestsPanel {...props} />;
 }
 
-function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThreadRef }) {
+function EnabledThreadPullRequestsPanel({ threadRef, workPanelRef }: ThreadPullRequestsPanelProps) {
   const thread = useThreadShell(threadRef);
   const projects = useProjects();
   const environmentProjects = projects
@@ -386,8 +395,15 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
       left.id === thread?.projectId ? -1 : right.id === thread?.projectId ? 1 : 0,
     );
   // Derive lines before later hooks to preserve compiler caching and avoid LegendList renders.
-  const links = visibleThreadPullRequests(thread?.pullRequests ?? []);
-  const lines = pullRequestListLines(resolveThreadPullRequestChains(links));
+  const openPrLink = useOpenPrLink(threadRef, workPanelRef);
+  const visibleLinks = visibleThreadPullRequests(thread?.pullRequests ?? []);
+  const chains =
+    workPanelRef === undefined
+      ? resolveThreadPullRequestChains(visibleLinks)
+      : pullRequestWorkChains(visibleLinks);
+  const links = workPanelRef === undefined ? visibleLinks : chains.flatMap((chain) => chain.layers);
+  const legacyLink = workPanelRef === undefined ? null : thread?.linkedPullRequest;
+  const lines = pullRequestListLines(chains);
   const openCount = links.filter(
     (link) => link.snapshot === null || link.snapshot.state === "open",
   ).length;
@@ -429,6 +445,25 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
   // Legend rows update only for data/extraData changes; include all external inputs.
   const rowInputs = { speedMode, environmentProjects, capabilities, supportsWatch, thread };
 
+  if (linkCount === 0 && legacyLink) {
+    return (
+      <div className="p-2">
+        <Button
+          variant="outline"
+          size="sm"
+          render={
+            <a
+              href={legacyLink.url}
+              onClick={(event) => openPrLink(event, legacyLink.url, threadRef)}
+            />
+          }
+        >
+          {legacyLink.repository} #{legacyLink.number}
+        </Button>
+      </div>
+    );
+  }
+
   if (linkCount === 0) {
     return (
       <div className="flex h-full flex-col items-center justify-center gap-2 p-6 text-center">
@@ -459,6 +494,7 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
             <LinkRow
               line={line}
               threadRef={threadRef}
+              workPanelRef={workPanelRef}
               projectId={
                 capabilities !== undefined
                   ? (findProjectForChangeRequest(environmentProjects, line.link)?.id ??

@@ -75,7 +75,15 @@ vi.mock(import("./ui/toast"), async (original) => {
 });
 
 import { useClosedViewStore } from "../closedViewStore";
-import { selectThreadRightPanelState, useRightPanelStore } from "../rightPanelStore";
+import { provideSideAreaContext, useToolSidebarStore } from "../toolSidebarStore";
+import { pullRequestWorkPanelRef } from "./pullRequest/pullRequestWorkScope.logic";
+import {
+  PULL_REQUESTS_PANEL_REF,
+  pullRequestSurface,
+  selectActiveRightPanelSurface,
+  selectThreadRightPanelState,
+  useRightPanelStore,
+} from "../rightPanelStore";
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
 import { ReopenClosedViewShortcut } from "./ReopenClosedViewShortcut";
 
@@ -148,6 +156,49 @@ function press(target: Element = document.body) {
 }
 
 describe("root reopen shortcut", () => {
+  it.each(["global", "thread"])(
+    "restores a closed %s Work PR onto the visible board",
+    async (scope) => {
+      setup();
+      const selected = scope === "global" ? ref : null;
+      const undo = provideSideAreaContext(() => ({ route: selected, selected }));
+      const previous = useToolSidebarStore.getState();
+      try {
+        useToolSidebarStore.setState({ locked: null });
+        const board = pullRequestWorkPanelRef(PULL_REQUESTS_PANEL_REF, ref);
+        const surface = pullRequestSurface({
+          environmentId: ref.environmentId,
+          projectId: "project-1",
+          repository: "example/reports",
+          number: 41,
+        });
+        useClosedViewStore.getState().remember({
+          kind: "panel-tab",
+          threadRef: scope === "global" ? PULL_REQUESTS_PANEL_REF : board,
+          surface,
+        });
+        await using _view = await renderShortcut();
+        await act(() => {
+          press();
+        });
+        expect(
+          selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, board),
+        ).toEqual(surface);
+        expect(useToolSidebarStore.getState()).toMatchObject({
+          open: true,
+          view: "work-map",
+          workTab: "work-map:pull-requests",
+          locked: scope === "global" ? null : ref,
+        });
+        expect(useClosedViewStore.getState().entries).toEqual([]);
+        expect(state.navigate).not.toHaveBeenCalled();
+      } finally {
+        useToolSidebarStore.setState(previous);
+        undo();
+      }
+    },
+  );
+
   it("serializes deliberate presses while a browser restore waits for RPC", async () => {
     setup();
     useClosedViewStore

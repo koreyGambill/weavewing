@@ -101,9 +101,29 @@ type Props = {
 
 export function GoalCheckStarters({ environmentId, projectId, ...props }: Props) {
   if (!projectId) return <StarterButtons {...props} preferences={defaults} />;
-  const storageKey =
-    "weave:workmap-checklist-starters:v1:" + JSON.stringify([environmentId, projectId]);
+  const storageKey = starterStorageKey(environmentId, projectId);
   return <ProjectStarters key={storageKey} storageKey={storageKey} {...props} />;
+}
+
+function starterStorageKey(environmentId: EnvironmentId, projectId: Props["projectId"]) {
+  return "weave:workmap-checklist-starters:v1:" + JSON.stringify([environmentId, projectId]);
+}
+
+export function GoalCheckStarterCue({
+  environmentId,
+  projectId,
+  remaining,
+}: Pick<Props, "environmentId" | "projectId" | "remaining">) {
+  const [preferences] = useLocalStorage(
+    starterStorageKey(environmentId, projectId),
+    defaults,
+    Preferences,
+  );
+  const available = starterIds.some((id) => {
+    const { enabled, steps } = projectId ? preferences[id] : defaults[id];
+    return enabled && steps.length > 0 && steps.length <= remaining;
+  });
+  return available ? <span className="text-muted-foreground">Start checklist</span> : null;
 }
 
 type Actions = Pick<Props, "remaining" | "busy" | "onApply">;
