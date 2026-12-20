@@ -4,7 +4,7 @@ import * as Effect from "effect/Effect";
 import { ThreadWorkspace } from "../../../threadWorkspace/ThreadWorkspace.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
-import { AnswerToolkit } from "./tools.ts";
+import { AnswerToolkit, TRACKED_ANSWER_SAVED_NEXT } from "./tools.ts";
 
 export const layer = McpToolAccess.toLayer(AnswerToolkit, {
   answer_give: McpToolAccess.actsAsCaller(({ id, answer, more }) =>
@@ -28,7 +28,12 @@ export const layer = McpToolAccess.toLayer(AnswerToolkit, {
               }),
           ),
         );
-      return { id, answer: result.n, state: "answered" as const };
+      return {
+        id,
+        answer: result.n,
+        state: "answered" as const,
+        next: TRACKED_ANSWER_SAVED_NEXT,
+      };
     }),
   ),
 });
