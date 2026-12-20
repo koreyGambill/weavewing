@@ -295,6 +295,25 @@ describe("selectChatReplay", () => {
   describe.each(["chronological", "user_first"] as const)("%s priority", (priority) => {
     const question = `${"Context. ".repeat(4_000)}Should I also delete docs/v2?`;
 
+    it("keeps only newer eligible chat when a withdrawal falls outside the token budget", () => {
+      const restatement = assistant(1, 1, "I can remove the shortcut.");
+      const beforeWithdrawal = [user(1, 0, "Remove the shortcut."), restatement];
+      const withdrawal = user(2, 0, `Keep the shortcut. ${"It is still in use. ".repeat(200)}`);
+      const afterWithdrawal = [user(3, 0, "Keep the toolbar too."), assistant(3, 1, "Understood.")];
+      const budget = select([withdrawal, afterWithdrawal[0]!], 5_000, priority).costTokens - 1;
+
+      assert.deepStrictEqual(
+        texts(select([...beforeWithdrawal, withdrawal, ...afterWithdrawal], budget, priority)),
+        ["user: Keep the toolbar too.", "assistant: Understood."],
+      );
+      assert.deepStrictEqual(
+        texts(
+          select([...beforeWithdrawal, withdrawal, assistant(2, 1, "Understood.")], 200, priority),
+        ),
+        [],
+      );
+    });
+
     it("keeps both recent user messages at their exact combined token cost", () => {
       const quote = "Amber is ready.";
       const comment = "  Keep Amber on hold.\nUse the draft copy.  ";

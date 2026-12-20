@@ -51,6 +51,7 @@ const runSequence = (
   name = `${chatReplayTokens ?? "off"}`,
   options: {
     readonly maxPromptChars?: number;
+    readonly replies?: Readonly<Record<number, string>>;
     readonly nativeRetry?: "tight" | "fresh-usage";
   } = {},
 ) =>
@@ -66,7 +67,7 @@ const runSequence = (
         driver: CLAUDE_DRIVER,
         capabilities: ClaudeProviderCapabilitiesV2,
         modelSelection: CLAUDE_MODEL_SELECTION,
-        responseByRunOrdinal: REPLIES,
+        responseByRunOrdinal: options.replies ?? REPLIES,
         capturedTurns,
         nativeThreadGeneration,
         refuseStarts,
@@ -258,6 +259,24 @@ it.effect("keeps the newer correction when older ASCII chat exceeds the prompt l
     assert.notInclude(turns[2]!, older);
     assert.isAtMost(turns[2]!.length, 2_575);
     assert.isTrue(turns[2]!.endsWith(prompt));
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect("sends Continue alone when a later withdrawal exceeds the inline budget", () =>
+  Effect.gen(function* () {
+    const turns = yield* runSequence(
+      5_000,
+      [
+        { kind: "send", text: "Remove the toolbar shortcut." },
+        { kind: "send", text: `Keep the shortcut. ${"It is still in use. ".repeat(200)}` },
+        { kind: "compact" },
+        { kind: "send", text: "Continue" },
+      ],
+      "oversized-withdrawal",
+      { maxPromptChars: 2_575, replies: { 1: "I can remove the shortcut." } },
+    );
+    assert.lengthOf(turns, 3);
+    assert.equal(turns[2], "Continue");
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 

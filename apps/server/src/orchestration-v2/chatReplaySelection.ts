@@ -201,7 +201,7 @@ export function selectChatReplay(input: ChatReplayInput): ChatReplaySelection {
   const costOf = (indices: Iterable<number>) => historyCost(messagesOf(indices), input.context);
   let charsLeft = input.inlineLimit?.remainingChars ?? Infinity;
 
-  const tryKeep = (unit: ReadonlyArray<number>) => {
+  const keepIfItFits = (unit: ReadonlyArray<number>) => {
     if (input.budgetTokens <= 0) return false;
     const chars = input.inlineLimit?.messageChars(messagesOf(unit)) ?? 0;
     if (
@@ -220,6 +220,16 @@ export function selectChatReplay(input: ChatReplayInput): ChatReplaySelection {
   const newestFirst = units.toReversed();
   const userSide = (unit: ReadonlyArray<number>) =>
     unit.some((index) => candidates[index]!.message.role === "user");
+  let oldestEligibleIndex = 0;
+  const tryKeep = (unit: ReadonlyArray<number>) => {
+    const first = unit[0]!;
+    if (first < oldestEligibleIndex) return false;
+    if (keepIfItFits(unit)) return true;
+    // Older chat could carry instructions superseded by the missing user text.
+    if (userSide(unit)) oldestEligibleIndex = unit.at(-1)! + 1;
+    return false;
+  };
+
   const recentUsers = candidates
     .flatMap((candidate, index) => (candidate.message.role === "user" ? [index] : []))
     .slice(-2);
@@ -236,6 +246,7 @@ export function selectChatReplay(input: ChatReplayInput): ChatReplaySelection {
     for (const unit of remaining) if (!userSide(unit)) tryKeep(unit);
   }
 
+  if (![...kept].some((index) => candidates[index]!.message.role === "user")) kept.clear();
   const messages = messagesOf(kept);
   return {
     messages,
