@@ -76,6 +76,7 @@ const encodeChange = Schema.encodeEffect(
       ...GroupChange.fields,
       evidence: Schema.optionalKey(GoalEvidence),
       recordingTurn: Schema.optionalKey(GroupHistoryRecordingTurn),
+      checkReporting: Schema.optionalKey(Schema.String),
     }),
   ),
 );
@@ -726,6 +727,7 @@ export const recordGroupChange = Effect.fn("GroupStore.recordChange")(function* 
     readonly actor: GroupHistoryActor;
     readonly evidence?: { readonly initiativeId: GroupId; readonly entry: GoalEvidence };
     readonly recordingTurn?: GroupHistoryRecordingTurn;
+    readonly checkReporting?: string;
   },
 ) {
   const change =
@@ -753,6 +755,7 @@ export const recordGroupChange = Effect.fn("GroupStore.recordChange")(function* 
         ...change,
         ...(input.evidence === undefined ? {} : { evidence: input.evidence.entry }),
         ...(input.recordingTurn === undefined ? {} : { recordingTurn: input.recordingTurn }),
+        ...(input.checkReporting === undefined ? {} : { checkReporting: input.checkReporting }),
       })})
     RETURNING sequence
   `;

@@ -1359,10 +1359,11 @@ describe("orchestrator MCP toolkit", () => {
               relation: "member",
             })).isError,
           ).not.toBe(true);
+          expect((yield* invoke("weave_thread_group_update", pause)).isError).not.toBe(true);
           const done = yield* invoke("weave_thread_group_update", finish);
           expect(done.isError).not.toBe(true);
           const retriedDone = yield* invoke("weave_thread_group_update", finish);
-          expect(done.structuredContent).toMatchObject({
+          expect.soft(done.structuredContent).toMatchObject({
             checkReporting: expect.stringContaining(
               `Goal ${goalId} was marked done with 4 unresolved checks`,
             ),
@@ -1374,9 +1375,15 @@ describe("orchestrator MCP toolkit", () => {
               check: replaceReview.check,
             })).isError,
           ).toBe(true);
-          expect(retriedDone.structuredContent).toEqual({
+          expect.soft(retriedDone.structuredContent).toMatchObject({
             sequence: Reflect.get(done.structuredContent!, "sequence"),
+            checkReporting: expect.stringContaining(
+              `Goal ${goalId} was marked done with 4 unresolved checks`,
+            ),
           });
+          expect((yield* groups.list()).sequence).toBe(
+            Reflect.get(done.structuredContent!, "sequence"),
+          );
           const history = yield* invoke("weave_group_list", {
             history: { initiativeId: groupId, limit: 1 },
           });
@@ -1394,7 +1401,7 @@ describe("orchestrator MCP toolkit", () => {
               initiativeId: groupId,
               beforeSequence: decodeHistoryResult(history.structuredContent).history.entries[0]!
                 .sequence,
-              limit: 3,
+              limit: 4,
             },
           });
           const userEntry = decodeHistoryResult(userEdit.structuredContent).history.entries.find(

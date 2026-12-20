@@ -62,14 +62,21 @@ function completionCheckReporting(
   if (goal?.kind !== "goal" || goal.status !== "done") return undefined;
   const prior = new Map(before.groups.map((group) => [group.id, group]));
   const previous = prior.get(goalId);
-  if (previous === undefined || questionTargetIsInactive(previous, prior)) return undefined;
+  if (previous === undefined || previous.status === "done") return undefined;
   let initiative: Group | undefined = previous;
   while (initiative?.kind === "goal")
     initiative = initiative.parentId === null ? undefined : prior.get(initiative.parentId);
+  const isInitiativeLead =
+    initiative?.leadThread?.threadId === actor.threadId &&
+    initiative.leadThread.environmentId === actor.environmentId;
+  const target =
+    previous.status === "paused" && isInitiativeLead
+      ? { ...previous, status: "active" as const }
+      : previous;
+  if (questionTargetIsInactive(target, prior)) return undefined;
   const mayReport =
     goal.homeProject.environmentId === actor.environmentId &&
-    ((initiative?.leadThread?.threadId === actor.threadId &&
-      initiative.leadThread.environmentId === actor.environmentId) ||
+    (isInitiativeLead ||
       before.memberships.some(
         (membership) =>
           membership.groupId === goalId &&
@@ -255,12 +262,20 @@ const make = Effect.gen(function* () {
           const [receipt] = yield* sql<{
             readonly sequence: number;
             readonly request_digest: string;
+            readonly check_reporting: string | null;
           }>`
-          SELECT sequence, request_digest FROM orchestration_group_events WHERE command_id = ${commandId}
+          SELECT sequence, request_digest, json_extract(payload_json, '$.checkReporting') AS check_reporting
+          FROM orchestration_group_events WHERE command_id = ${commandId}
         `;
           if (receipt !== undefined) {
             return receipt.request_digest === requestDigest
-              ? { sequence: receipt.sequence, committed: false }
+              ? {
+                  sequence: receipt.sequence,
+                  committed: false,
+                  ...(receipt.check_reporting === null
+                    ? {}
+                    : { checkReporting: receipt.check_reporting }),
+                }
               : yield* new GroupError({ reason: "command-id-conflict" });
           }
 
@@ -435,6 +450,7 @@ const make = Effect.gen(function* () {
               now,
               actor: input.type === "dispatch" ? input.actor : userActor,
               ...recording,
+              ...(checkReporting === undefined ? {} : { checkReporting }),
             }),
           };
         }),
