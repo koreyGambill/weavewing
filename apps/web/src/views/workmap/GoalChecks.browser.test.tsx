@@ -282,6 +282,8 @@ it("reopens a passed check and withdraws the next recorded version", async () =>
   const restore = screen.getByRole("button", { name: "Restore Verify the install" });
   screen.getByText("Withdrawn checks (1)").element().focus();
   await userEvent.keyboard("{Enter}");
+  const inspect = screen.getByRole("button", { name: "History of Verify the install" });
+  await expect.element(inspect).toHaveAttribute("aria-expanded", "false");
   await expect.element(restore).toBeVisible();
   restore.element().focus();
   await userEvent.keyboard("{Enter}");

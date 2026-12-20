@@ -358,7 +358,7 @@ failure on a pending step you added. Agents cannot waive your checks.
 a version, **Recording turn** opens the exchange where it recorded the result.
 Token counts cover that run, which might be only part of the review.
 **Withdraw check** removes a step from the active list. Expand **Withdrawn
-checks** to restore it.
+checks** to inspect its history or restore it.
 
 Open **Work → Initiative** or **Goals** above the composer. **By initiative**
 shows goal counts and current activity before you expand a row. **Recent goals**

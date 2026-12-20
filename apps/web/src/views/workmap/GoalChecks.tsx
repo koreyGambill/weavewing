@@ -93,6 +93,7 @@ export function GoalChecks({
   const remaining = MAX_GOAL_CHECKS - (goal.checks?.length ?? 0);
   const canAdd = mutation.allowed && remaining > 0;
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [withdrawnHistory, setWithdrawnHistory] = useState<GoalCheckId | null>(null);
   const currentDraft = goal.checks?.find((item) => item.id === draft?.id);
   const stale = draft !== null && (currentDraft?.version ?? 0) !== (draft.record?.version ?? 0);
 
@@ -214,6 +215,15 @@ export function GoalChecks({
               <li key={item.id} className="flex flex-wrap items-center gap-2 py-1">
                 <span className="min-w-0 flex-1 wrap-anywhere">{item.title}</span>
                 <Outcome status={item.status} />
+                <Button
+                  size="xs"
+                  variant="ghost"
+                  aria-label={`History of ${item.title}`}
+                  aria-expanded={withdrawnHistory === item.id}
+                  onClick={() => setWithdrawnHistory(withdrawnHistory === item.id ? null : item.id)}
+                >
+                  History
+                </Button>
                 {mutation.allowed && (
                   <Button
                     size="xs"
@@ -226,6 +236,16 @@ export function GoalChecks({
                   >
                     Restore
                   </Button>
+                )}
+                {withdrawnHistory === item.id && (
+                  <div className="min-w-0 basis-full">
+                    <WorkmapEvidence
+                      environmentId={environmentId}
+                      initiativeId={initiativeId}
+                      goal={goal}
+                      check={item}
+                    />
+                  </div>
                 )}
               </li>
             ))}
