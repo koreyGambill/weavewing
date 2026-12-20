@@ -28,13 +28,15 @@ test(
       const result = await groupEnvironment.dispatch.run(appAtomRegistry, {environmentId,input:{commandId:crypto.randomUUID(),commands}});
       if (result._tag === 'Failure') throw new Error(String(result.cause));
     };
+    const securityId = crypto.randomUUID();
+    window.withdrawSecurityCheck = () => dispatch([{type:'group.withdraw-check',groupId:goal,checkId:securityId,expectedVersion:5}]);
     await dispatch([
       {type:'group.create',groupId:initiative,homeProjectId:projectId,kind:'initiative',name:'Make exports reliable'},
       {type:'membership.add',groupId:initiative,threadId},
       {type:'group.set-lead',groupId:initiative,threadId},
       {type:'group.create',groupId:goal,kind:'goal',parentId:initiative,name:'Protect hidden columns'},
       {type:'group.create',groupId:other,kind:'goal',parentId:initiative,name:'Verify the Mac installer'},
-      {type:'group.record-check',groupId:goal,checkId:crypto.randomUUID(),expectedVersion:0,check:{title:'Verify export rules',kind:'security',status:'pending',revision:'b91c02a'}},
+      {type:'group.record-check',groupId:goal,checkId:securityId,expectedVersion:0,check:{title:'Verify export rules',kind:'security',status:'pending',revision:'b91c02a'}},
       ...['implementation','test'].map((kind,i)=>({type:'group.record-check',groupId:goal,checkId:crypto.randomUUID(),expectedVersion:0,check:{title:i?'Test':'Implement',kind,status:'passed'}})),
       {type:'group.record-check',groupId:goal,checkId,expectedVersion:0,check:{title:'Access review',kind:'review',status:'failed',summary:'One export path still exposes hidden columns.',findings:['CSV ignores the visibility filter.']}},
       ...['docs','landing','verification'].map((kind,i)=>({type:'group.record-check',groupId:goal,checkId:crypto.randomUUID(),expectedVersion:0,check:{title:['Document','Land','Verify'][i],kind,status:'pending'}}))
@@ -104,5 +106,17 @@ test(
     await expect(screen.getByText(/Attempt recorded by a user/)).toBeVisible();
     await expect(screen.getByRole("button", "Verify export rules Pending")).toBeVisible();
     await app.screenshot("restored-evidence");
+    await activate("Record inconclusive attempt");
+    const reason = screen.getByRole("textbox", "Attempt reason");
+    await reason.fill("Keep my unsaved findings");
+    await browser.evaluate("window.withdrawSecurityCheck()");
+    await expect(screen.getByRole("alert")).toBeVisible();
+    await expect
+      .poll(() => browser.evaluate('document.querySelector("textarea[name=reason]")?.value'))
+      .toBe("Keep my unsaved findings");
+    await expect(screen.getByRole("button", "Save attempt")).not.toBeEnabled();
+    await app.screenshot("withdrawn-draft");
+    await activate("Cancel");
+    await expect(screen.getByRole("button", "Add check").first()).toBeEnabled();
   },
 );

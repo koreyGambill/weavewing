@@ -80,14 +80,20 @@ function CheckHistory({ environmentId, initiativeId, goal, check }: Props) {
         </p>
       )}
       <ol className="divide-y divide-border">
-        {records.map(({ entry, check: version }) => {
+        {records.map(({ entry, check: version }, index) => {
           const { actor, recordingTurn } = entry;
           const testReport = testReportForVersion(version.version, version.testReport);
+          const previous = records[index + 1]?.check;
+          // Older attempts lack a version stamp. Never credit a restore or guess across pages.
+          const recordedHere =
+            version.attemptVersion === undefined
+              ? previous?.version === version.version - 1 && !previous.withdrawn
+              : version.attemptVersion === version.version;
           const inconclusive =
             !testReport &&
             !version.withdrawn &&
             version.attemptOutcome === "inconclusive" &&
-            (version.attemptVersion ?? version.version) === version.version;
+            recordedHere;
           const source =
             actor.kind === "thread"
               ? threads.find(
