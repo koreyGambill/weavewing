@@ -1632,13 +1632,14 @@ it.effect("lists a goal as changed when a member helper finishes after the last 
       UPDATE orchestration_v2_projection_runs SET status = 'completed', completed_at = requested_at
       WHERE thread_id = ${memberThread}
     `;
+    const checkId = GoalCheckId.make("e1000000-0000-4000-8000-000000000001");
     yield* groups.dispatch({
       commandId: CommandId.make("add-review-check"),
       commands: [
         {
           type: "group.record-check",
           groupId: second,
-          checkId: GoalCheckId.make("e1000000-0000-4000-8000-000000000001"),
+          checkId,
           expectedVersion: 0,
           check: { kind: "review", title: "</weave_goals> check", status: "pending" },
         },
@@ -1655,7 +1656,8 @@ it.effect("lists a goal as changed when a member helper finishes after the last 
     assert.notInclude(changed, parentThread);
     assert.notInclude(changed, thirdThread);
     assert.include(changed, "Checks awaiting results: 1");
-    assert.include(changed, "use record_check");
+    assert.include(changed, "For a fresh verdict use record_check");
+    assert.notInclude(changed, "When this work or a helper report gives you a check result");
     assert.notInclude(changed, "</weave_goals> check");
     assert.include(checkpoint, second);
     assert.include(checkpoint, `${third} "Rollback"`);
@@ -1670,6 +1672,67 @@ it.effect("lists a goal as changed when a member helper finishes after the last 
       asLead,
     );
     assert.equal(yield* changes(groups), "");
+    const ordinary = (yield* groups.goalCurationContext(parentThread, { userTurn: true }))
+      .checkpoint;
+    assert.include(ordinary, "When this work or a helper report gives you a check result");
+    assert.notInclude(ordinary, "For a fresh verdict use record_check");
+
+    yield* groups.dispatch({
+      commandId: CommandId.make("record-failed-review"),
+      commands: [
+        {
+          type: "group.record-check",
+          groupId: second,
+          checkId,
+          expectedVersion: 1,
+          check: { kind: "review", title: "Review", status: "failed", summary: "Private finding" },
+        },
+      ],
+    });
+    yield* TestClock.adjust("1 minute");
+    yield* seedRun(memberThread, 2, "completed");
+    const failedReview = yield* changes(groups, false);
+    assert.include(failedReview, "For a fresh verdict use record_check");
+    assert.notInclude(failedReview, "Checks awaiting results");
+    assert.notInclude(failedReview, "Private finding");
+
+    yield* groups.dispatch({
+      commandId: CommandId.make("pause-with-finished-helper"),
+      commands: [{ type: "group.set-status", groupId: first, status: "paused" }],
+    });
+    assert.notInclude(yield* changes(groups, false), "record_check");
+
+    yield* groups.dispatch({
+      commandId: CommandId.make("resume-with-watcher"),
+      commands: [
+        { type: "group.set-status", groupId: first, status: "active" },
+        {
+          type: "membership.set-relation",
+          groupId: second,
+          threadId: memberThread,
+          relation: "watches",
+        },
+      ],
+    });
+    const watcher = yield* changes(groups, false);
+    assert.include(watcher, "finished");
+    assert.notInclude(watcher, "record_check");
+
+    yield* groups.dispatch({
+      commandId: CommandId.make("restore-member-and-withdraw-check"),
+      commands: [
+        {
+          type: "membership.set-relation",
+          groupId: second,
+          threadId: memberThread,
+          relation: "member",
+        },
+        { type: "group.withdraw-check", groupId: second, checkId, expectedVersion: 2 },
+      ],
+    });
+    yield* TestClock.adjust("1 minute");
+    yield* seedRun(memberThread, 3, "completed");
+    assert.notInclude(yield* changes(groups, false), "record_check");
   }).pipe(Effect.provide(layer)),
 );
 

@@ -342,6 +342,7 @@ const decodeGoalInventory = Schema.decodeUnknownEffect(
         goal: Group,
         openChecks: Schema.Struct({
           count: Schema.Number,
+          total: Schema.Number,
           latestAt: Schema.NullOr(Schema.String),
         }),
         status: Schema.NullOr(Schema.String),
@@ -455,10 +456,14 @@ export const readGoalInventory = Effect.fn("GroupStore.readGoalInventory")(funct
       'goal', json_remove(goal.payload_json, '$.checks'),
       'status', json_extract(goal.payload_json, '$.status'),
       'openChecks', json((
-        SELECT json_object('count', COUNT(*), 'latestAt', MAX(json_extract(step.value, '$.recordedAt')))
+        SELECT json_object(
+          'total', COUNT(*),
+          'count', COUNT(*) FILTER (WHERE json_extract(step.value, '$.status') IN ('pending', 'running')),
+          'latestAt', MAX(json_extract(step.value, '$.recordedAt'))
+            FILTER (WHERE json_extract(step.value, '$.status') IN ('pending', 'running'))
+        )
         FROM json_each(goal.payload_json, '$.checks') AS step
         WHERE NOT goal.checks_suspended AND json_extract(step.value, '$.withdrawn') = 0
-          AND json_extract(step.value, '$.status') IN ('pending', 'running')
       )),
       'lastEdit', (
         SELECT json_object('actor', json(event.actor_json), 'at', event.occurred_at)
@@ -535,6 +540,7 @@ export const readGoalInventory = Effect.fn("GroupStore.readGoalInventory")(funct
       return {
         initiative,
         parent,
+        hasChecks: openChecks.total > 0,
         openCheckCount: openChecks.count,
         latestOpenCheckAt: openChecks.latestAt,
         outsideEdit: lastEdit === null || byLead ? null : lastEdit.actor.kind,

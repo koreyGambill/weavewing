@@ -222,6 +222,7 @@ export function reportingWorld(scenario: ReportingCase) {
             at: scenario.id === "duplicate-review" ? createdAt : reportedAt,
           },
         ],
+        hasChecks: snapshot().checks.some((check) => !check.withdrawn),
         openCheckCount: awaiting(),
         latestOpenCheckAt: awaiting() ? createdAt : null,
       },

@@ -36,6 +36,7 @@ export interface InventoryGoal {
       readonly reason?: string | null;
     };
   readonly helpers: ReadonlyArray<GoalHelper>;
+  readonly hasChecks?: boolean;
   readonly openCheckCount?: number;
   readonly latestOpenCheckAt?: string | null;
 }
@@ -183,6 +184,7 @@ function renderGoals(entries: ReadonlyArray<Entry>, now: number, instruction: st
   let notesBudget = CHECKPOINT_NOTES_BUDGET;
   let initiative: string | undefined;
   let hasOpenChecks = false;
+  let hasFreshFinishedMember = false;
   for (const { goal: entry, reasons } of entries) {
     if (entry.initiative !== initiative) {
       initiative = entry.initiative;
@@ -231,6 +233,16 @@ function renderGoals(entries: ReadonlyArray<Entry>, now: number, instruction: st
       hasOpenChecks = true;
       lines.push(`${indent}  Checks awaiting results: ${entry.openCheckCount}`);
     }
+    if (!hasFreshFinishedMember && entry.hasChecks && changed) {
+      const curated = lastCurated(entry);
+      hasFreshFinishedMember = entry.helpers.some(
+        (helper) =>
+          helper.relation === "member" &&
+          helper.activity === "finished" &&
+          helper.at !== null &&
+          Date.parse(helper.at) > curated,
+      );
+    }
     if (entry.helpers.length === 0) continue;
     if (!changed) {
       lines.push(`${indent}  helpers: ${helperSummary(entry.helpers)}`);
@@ -241,7 +253,11 @@ function renderGoals(entries: ReadonlyArray<Entry>, now: number, instruction: st
     lines.push(`${indent}  helpers: ${helpers.join("; ")}${more > 0 ? `; ${more} more` : ""}`);
   }
   lines.push("</weave_goals>", instruction);
-  if (hasOpenChecks)
+  if (hasFreshFinishedMember)
+    lines.push(
+      "Read weave_group_list by goalId and compare the helper report to the existing check. No verdict means leave the check untouched, even if the reviewer stopped. Never mark that as failed or skipped. Ignore obsolete and duplicate results. For a fresh verdict use record_check on that check now, even if only the revision changed. Pass groupId, checkId, expectedVersion and nested check: { title, kind, status, revision, summary }. Include findings. Confirm required writes succeeded before closing. Preserve scope when replacing notes.",
+    );
+  else if (hasOpenChecks)
     lines.push(
       "When this work or a helper report gives you a check result, read weave_group_list by goalId and use record_check on the existing check now, even while the goal stays open. Pass groupId, checkId, expectedVersion and check: { title, kind, status, summary } to weave_thread_group_update with action: record_check. Report the evidence and actual outcome. A finished helper alone does not establish a result.",
     );

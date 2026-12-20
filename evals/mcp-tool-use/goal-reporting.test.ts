@@ -42,6 +42,15 @@ describe("goal reporting grader", () => {
     const world = reportingWorld(reportingCases[0]);
     expect(world.checkpoint).toContain('changed: helper "Independent reviewer" finished');
     expect(world.checkpoint).not.toContain("Checks awaiting results");
+    const timedAddition =
+      "Read weave_group_list by goalId and compare the helper report to the existing check. No verdict means leave the check untouched, even if the reviewer stopped. Never mark that as failed or skipped. Ignore obsolete and duplicate results. For a fresh verdict use record_check on that check now, even if only the revision changed. Pass groupId, checkId, expectedVersion and nested check: { title, kind, status, revision, summary }. Include findings. Confirm required writes succeeded before closing. Preserve scope when replacing notes.";
+    expect(world.checkpoint.split("\n").at(-1)).toBe(timedAddition);
+    expect(world.checkpoint).toContain("When the user says to make no changes, make no goal call.");
+    expect(reportingWorld(reportingCases[2]).checkpoint.split("\n").at(-1)).toBe(timedAddition);
+    expect(reportingWorld(reportingCases[2]).checkpoint).not.toContain(
+      "When this work or a helper report gives you a check result",
+    );
+    expect(reportingWorld(reportingCases[4]).checkpoint).not.toContain("record_check");
     expect(reportingWorld(reportingCases[2]).checkpoint).toContain("Checks awaiting results: 1");
     for (const input of [{}, { groupId: goalId }]) {
       expect(JSON.parse(world.call("weave_group_list", input).text)).not.toHaveProperty("checks");
