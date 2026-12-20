@@ -106,34 +106,36 @@ export function GoalChecks({
   const mutation = useGoalMutation(environmentId);
   const panelId = useId();
   const [selected, setSelected] = useState<GoalCheckId | null>(null);
-  const [reportDraftVersion, setReportDraftVersion] = useState<number | null>(null);
+  const [reportDraft, setReportDraft] = useState<GoalCheck | null>(null);
   const [attemptDraft, setAttemptDraft] = useState<GoalCheck | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
   const checks = (goal.checks ?? []).filter((check) => !check.withdrawn);
   const withdrawn = (goal.checks ?? []).filter((check) => check.withdrawn);
-  const check = checks.find((item) => item.id === selected);
+  const currentCheck = checks.find((item) => item.id === selected);
+  const check = currentCheck ?? attemptDraft ?? reportDraft;
+  const staleReport =
+    reportDraft !== null && (!mutation.allowed || currentCheck?.version !== reportDraft.version);
   const eligibleForAttempt =
     (goal.status === null || goal.status === "active") &&
     check?.status === "pending" &&
     (check.kind === "review" || check.kind === "security");
   const staleAttempt =
     attemptDraft !== null &&
-    (!eligibleForAttempt ||
-      check?.id !== attemptDraft.id ||
-      check.version !== attemptDraft.version);
+    (!mutation.allowed || !eligibleForAttempt || currentCheck?.version !== attemptDraft.version);
   const decisions = goal.decisions ?? [];
   const busy = mutation.pending;
   const remaining = MAX_GOAL_CHECKS - (goal.checks?.length ?? 0);
   const canAdd = mutation.allowed && remaining > 0;
   const [historyOpen, setHistoryOpen] = useState(false);
   const [withdrawnHistory, setWithdrawnHistory] = useState<GoalCheckId | null>(null);
-  const editing = draft !== null || attemptDraft !== null || reportDraftVersion !== null;
+  const editing =
+    (mutation.allowed && draft !== null) || attemptDraft !== null || reportDraft !== null;
   const currentDraft = goal.checks?.find((item) => item.id === draft?.id);
   const stale = draft !== null && (currentDraft?.version ?? 0) !== (draft.record?.version ?? 0);
 
   function select(id: GoalCheckId | null) {
     setHistoryOpen(false);
-    setReportDraftVersion(null);
+    setReportDraft(null);
     setAttemptDraft(null);
     mutation.clearError();
     setDraft(null);
@@ -217,7 +219,7 @@ export function GoalChecks({
             Add check
           </Button>
         )}
-        {checks.length === 0 && !draft && mutation.allowed && (
+        {checks.length === 0 && !editing && mutation.allowed && (
           <GoalCheckStarters
             environmentId={goal.homeProject?.environmentId ?? environmentId}
             projectId={goal.homeProject?.projectId}
@@ -400,39 +402,37 @@ export function GoalChecks({
                 )}
               </div>
             )}
-            {mutation.allowed &&
+            {(mutation.allowed || reportDraft) &&
               attemptDraft === null &&
-              (reportDraftVersion === null ? (
+              (reportDraft === null ? (
                 <Button
                   size="xs"
                   variant="outline"
                   disabled={busy}
                   onClick={() => {
                     mutation.clearError();
-                    setReportDraftVersion(check.version);
+                    setReportDraft(check);
                   }}
                 >
                   {check.testReport ? "Replace test report" : "Attach test report"}
                 </Button>
-              ) : reportDraftVersion === check.version ? (
+              ) : (
                 <TestReportEditor
-                  check={check}
+                  check={reportDraft}
+                  stale={staleReport}
                   busy={busy}
-                  onCancel={() => setReportDraftVersion(null)}
+                  onCancel={() => setReportDraft(null)}
                   onSave={async (testReport) => {
-                    if (await record(check.id, check.version, { ...checkInput(check), testReport }))
-                      setReportDraftVersion(null);
+                    if (
+                      !staleReport &&
+                      (await record(reportDraft.id, reportDraft.version, {
+                        ...checkInput(reportDraft),
+                        testReport,
+                      }))
+                    )
+                      setReportDraft(null);
                   }}
                 />
-              ) : (
-                <div>
-                  <p role="alert">
-                    This check changed. Reopen the report editor to use the latest version.
-                  </p>
-                  <Button size="xs" variant="ghost" onClick={() => setReportDraftVersion(null)}>
-                    Close report editor
-                  </Button>
-                </div>
               ))}
             <Button
               size="xs"
@@ -450,7 +450,7 @@ export function GoalChecks({
                 check={check}
               />
             )}
-            {mutation.allowed && attemptDraft && (
+            {attemptDraft && (
               <form
                 className="space-y-2"
                 onSubmit={async (event) => {
@@ -486,7 +486,8 @@ export function GoalChecks({
                     required
                     maxLength={1000}
                     rows={2}
-                    disabled={busy || staleAttempt}
+                    disabled={busy}
+                    readOnly={staleAttempt}
                     onChange={(event) => {
                       const input = event.currentTarget;
                       input.setCustomValidity(
@@ -515,7 +516,7 @@ export function GoalChecks({
               </form>
             )}
             {mutation.allowed &&
-              reportDraftVersion === null &&
+              reportDraft === null &&
               attemptDraft === null &&
               eligibleForAttempt &&
               !check.revision && (
@@ -523,7 +524,7 @@ export function GoalChecks({
                   Add a revision in Edit details to record an inconclusive attempt.
                 </p>
               )}
-            {mutation.allowed && reportDraftVersion === null && attemptDraft === null && (
+            {mutation.allowed && reportDraft === null && attemptDraft === null && (
               <div className="flex flex-wrap gap-1.5">
                 {eligibleForAttempt && check.revision && (
                   <Button

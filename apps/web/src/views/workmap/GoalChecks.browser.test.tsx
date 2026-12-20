@@ -496,5 +496,33 @@ it("requires a revision and prevents saving a stale attempt draft", async () => 
     .element(screen.getByRole("alert"))
     .toHaveTextContent("This check changed. Reopen the attempt form to use the latest version.");
   await expect.element(screen.getByRole("button", { name: "Save attempt" })).toBeDisabled();
+  await screen.rerender(view({ ...pending, withdrawn: true, version: 5 }));
+  await expect
+    .element(screen.getByRole("textbox", { name: "Attempt reason" }))
+    .toHaveValue("Fixture unavailable");
+  await screen.getByRole("button", { name: "Cancel" }).click();
+  await expect.element(screen.getByRole("button", { name: "Add check" })).toBeEnabled();
   expect(rpc.dispatch).toHaveBeenCalledTimes(1);
+});
+
+it("keeps a report draft available to copy or discard after another client withdraws the check", async () => {
+  setup();
+  const view = (withdrawn: boolean) => (
+    <GoalChecks
+      initiativeId={initiativeId}
+      environmentId={environmentId}
+      goal={{ ...goal, checks: [{ ...verification!, withdrawn, version: withdrawn ? 2 : 1 }] }}
+    />
+  );
+  await using screen = await render(view(false));
+  await screen.getByRole("button", { name: "Verify the install Pending" }).click();
+  await screen.getByRole("button", { name: "Attach test report" }).click();
+  const names = screen.getByRole("textbox", { name: /Executed test names/ });
+  await names.fill("Reopens the project");
+  await screen.rerender(view(true));
+  await expect.element(names).toHaveValue("Reopens the project");
+  await expect.element(screen.getByRole("button", { name: "Save test report" })).toBeDisabled();
+  await screen.getByRole("button", { name: "Cancel" }).click();
+  await expect.element(screen.getByRole("button", { name: "Add check" })).toBeEnabled();
+  expect(rpc.dispatch).not.toHaveBeenCalled();
 });

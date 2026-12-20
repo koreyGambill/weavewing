@@ -78,11 +78,13 @@ export function TestReportDetails({
 export function TestReportEditor({
   check,
   busy,
+  stale,
   onSave,
   onCancel,
 }: {
   check: GoalCheck;
   busy: boolean;
+  stale: boolean;
   onSave: (report: GoalCheckTestReport) => Promise<void>;
   onCancel: () => void;
 }) {
@@ -94,7 +96,7 @@ export function TestReportEditor({
       className="space-y-2"
       onSubmit={(event) => {
         event.preventDefault();
-        if (busy) return;
+        if (busy || stale) return;
         const data = new FormData(event.currentTarget);
         const read = (name: string) => String(data.get(name) ?? "").trim();
         const testedRevision = read("testedRevision");
@@ -131,6 +133,9 @@ export function TestReportEditor({
         void onSave(report);
       }}
     >
+      {stale && (
+        <p role="alert">This check changed. Copy anything you need before canceling this draft.</p>
+      )}
       <fieldset disabled={busy} className="grid gap-2 @lg/side-tool:grid-cols-2">
         {(
           [
@@ -141,7 +146,7 @@ export function TestReportEditor({
         ).map(([name, label]) => (
           <label key={name} className="grid gap-1">
             {label}
-            <Select name={name} defaultValue={prior?.[name] ?? "unknown"} disabled={busy}>
+            <Select name={name} defaultValue={prior?.[name] ?? "unknown"} disabled={busy || stale}>
               <SelectTrigger aria-label={label}>
                 <SelectValue>
                   {(value: string) =>
@@ -161,11 +166,17 @@ export function TestReportEditor({
         ))}
         <label className="grid gap-1">
           Tested commit (if known)
-          <Input name="testedRevision" defaultValue={prior?.testedRevision} maxLength={64} />
+          <Input
+            readOnly={stale}
+            name="testedRevision"
+            defaultValue={prior?.testedRevision}
+            maxLength={64}
+          />
         </label>
         <label className="grid gap-1 @lg/side-tool:col-span-2">
           Executed test names (one per line)
           <Textarea
+            readOnly={stale}
             name="executed"
             defaultValue={prior?.executed.join("\n")}
             rows={2}
@@ -175,6 +186,7 @@ export function TestReportEditor({
         <label className="grid gap-1 @lg/side-tool:col-span-2">
           Criterion exercised
           <Input
+            readOnly={stale}
             name="criterion"
             defaultValue={prior?.criterion ?? check.title}
             required
@@ -184,6 +196,7 @@ export function TestReportEditor({
         <label className="grid gap-1 @lg/side-tool:col-span-2">
           Why the tests relate to the criterion
           <Textarea
+            readOnly={stale}
             name="rationale"
             defaultValue={prior?.rationale}
             required
@@ -201,7 +214,7 @@ export function TestReportEditor({
         </p>
       )}
       <div className="flex gap-2">
-        <Button type="submit" size="sm" disabled={busy}>
+        <Button type="submit" size="sm" disabled={busy || stale}>
           {prior ? "Save replacement report" : "Save test report"}
         </Button>
         <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={onCancel}>

@@ -4,7 +4,7 @@ import { page, userEvent } from "vite-plus/test/browser";
 import "~/index.css";
 import { render } from "../../../test/render";
 import { randomUUID } from "../../lib/utils";
-import { GoalCheckStarters } from "./GoalCheckStarters";
+import { GoalCheckStarterCue, GoalCheckStarters } from "./GoalCheckStarters";
 
 async function activate(control: ReturnType<typeof page.getByRole>) {
   await expect.element(control).toBeVisible();
@@ -16,13 +16,17 @@ it("keeps starter preferences scoped and applies only the saved ordered steps", 
   const onApply = vi.fn();
   const environmentId = EnvironmentId.make(randomUUID());
   const controls = (projectId: string, environment = environmentId) => (
-    <GoalCheckStarters
-      environmentId={environment}
-      projectId={projectId}
-      remaining={48}
-      busy={false}
-      onApply={onApply}
-    />
+    <>
+      <GoalCheckStarterCue environmentId={environment} projectId={projectId} remaining={48} />
+      <GoalCheckStarterCue environmentId={environment} projectId={projectId} remaining={0} />
+      <GoalCheckStarters
+        environmentId={environment}
+        projectId={projectId}
+        remaining={48}
+        busy={false}
+        onApply={onApply}
+      />
+    </>
   );
   await using screen = await render(controls("project-a"));
   screen.getByRole("button", { name: "Customize starters" }).element().focus();
@@ -52,17 +56,27 @@ it("keeps starter preferences scoped and applies only the saved ordered steps", 
   dialog.getByRole("checkbox", { name: "Enable code starter" }).element().focus();
   await userEvent.keyboard(" ");
   await activate(dialog.getByRole("button", { name: "Save starters" }));
+  await activate(screen.getByRole("button", { name: "Customize starters" }));
+  await activate(dialog.getByRole("button", { name: "Security checks", exact: true }));
+  dialog.getByRole("checkbox", { name: "Enable security starter" }).element().focus();
+  await userEvent.keyboard(" ");
+  await activate(dialog.getByRole("button", { name: "Save starters" }));
+  const cue = screen.getByText("Start checklist", { exact: true });
+  await expect.element(cue).not.toBeInTheDocument();
   const starter = screen.getByRole("button", { name: "Start with code checks" });
   await expect.element(starter).not.toBeInTheDocument();
   await screen.rerender(controls("project-b"));
+  await expect.element(cue).toBeVisible();
   await expect.element(starter).toBeEnabled();
   await screen.rerender(controls("project-a", EnvironmentId.make(randomUUID())));
+  await expect.element(cue).toBeVisible();
   await expect.element(starter).toBeEnabled();
   await screen.rerender(controls("project-a"));
   await expect.element(starter).not.toBeInTheDocument();
   await activate(screen.getByRole("button", { name: "Customize starters" }));
   await activate(dialog.getByRole("button", { name: "Restore defaults" }));
   await activate(dialog.getByRole("button", { name: "Save starters" }));
+  await expect.element(cue).toBeVisible();
   await activate(starter);
   expect(onApply).toHaveBeenLastCalledWith(
     expect.arrayContaining([{ title: "Implementation", kind: "implementation" }]),
