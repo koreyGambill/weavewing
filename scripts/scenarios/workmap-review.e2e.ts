@@ -12,7 +12,7 @@ test(
       messages: ["Check the export rules."],
     });
     await weave.open(thread);
-    await expect(screen.getByText("first fixture turn complete", { exact: false })).toBeVisible({
+    await expect(screen.getByRole("heading", "Coordinate exports")).toBeVisible({
       timeout: 60000,
     });
     // Seed through the same authenticated command the initiative editor uses.
@@ -34,16 +34,29 @@ test(
       {type:'group.set-lead',groupId:initiative,threadId},
       {type:'group.create',groupId:goal,kind:'goal',parentId:initiative,name:'Protect hidden columns'},
       {type:'group.create',groupId:other,kind:'goal',parentId:initiative,name:'Verify the Mac installer'},
-      {type:'group.record-check',groupId:goal,checkId,expectedVersion:0,check:{title:'Access review',kind:'review',status:'failed',summary:'One export path still exposes hidden columns.',findings:['CSV ignores the visibility filter.']}}
+      ...['implementation','test'].map((kind,i)=>({type:'group.record-check',groupId:goal,checkId:crypto.randomUUID(),expectedVersion:0,check:{title:i?'Test':'Implement',kind,status:'passed'}})),
+      {type:'group.record-check',groupId:goal,checkId,expectedVersion:0,check:{title:'Access review',kind:'review',status:'failed',summary:'One export path still exposes hidden columns.',findings:['CSV ignores the visibility filter.']}},
+      ...['docs','landing','verification'].map((kind,i)=>({type:'group.record-check',groupId:goal,checkId:crypto.randomUUID(),expectedVersion:0,check:{title:['Document','Land','Verify'][i],kind,status:'pending'}}))
     ]);
     await dispatch([{type:'group.record-check',groupId:goal,checkId,expectedVersion:1,check:{title:'Access review',kind:'review',status:'passed',summary:'Both export paths now respect visibility.',revision:'b91c02'}}]);
     openThreadInWorkmap({threadId,environmentId});
   })()`);
-    await screen.getByRole("button", /Protect hidden columns/).tap();
-    await screen.getByRole("button", "Access review Passed").tap();
+    const activate = async (name: string | RegExp) => {
+      const button = screen.getByRole("button", name);
+      await expect(button).toBeEnabled();
+      await button.focus();
+      await browser.keyboard.press("Enter");
+    };
+    await activate(/Protect hidden columns/);
+    await activate("Access review Passed");
     await expect(screen.getByText("Both export paths now respect visibility.")).toBeVisible();
     await app.screenshot("review");
-    await screen.getByRole("button", "History and token usage").tap();
+    await activate("Maximize side panel");
+    await activate(/Verify the Mac installer/);
+    await activate("Start with security checks");
+    await expect(screen.getByRole("button", "Security review Pending")).toBeVisible();
+    await app.screenshot("expanded");
+    await activate("History and token usage");
     await expect(screen.getByText("CSV ignores the visibility filter.")).toBeVisible();
     await app.screenshot("history");
   },

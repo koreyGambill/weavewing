@@ -129,27 +129,45 @@ export function GoalChecks({
 
   return (
     <section aria-label="Goal checks" aria-busy={busy} className="min-w-0 space-y-2">
+      {checks.length > 0 && (
+        <ol aria-label="Recorded checks" className="flex flex-wrap gap-y-1">
+          {checks.map((item) => {
+            const step = outcomes[item.status];
+            const active = selected === item.id && !draft;
+            return (
+              <li key={item.id} className="group/step relative min-w-0 max-w-40 grow basis-24">
+                <button
+                  type="button"
+                  className="flex w-full min-w-0 flex-col items-center gap-1 rounded-md px-1 py-1.5 text-center text-xs hover:bg-muted/60 focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-60"
+                  aria-label={item.title + " " + step.label}
+                  aria-expanded={active}
+                  aria-controls={active ? panelId : undefined}
+                  disabled={busy}
+                  onClick={() => select(selected === item.id ? null : item.id)}
+                >
+                  <span
+                    aria-hidden
+                    className="absolute inset-x-0 top-5 h-px bg-border group-first/step:left-1/2 group-last/step:right-1/2"
+                  />
+                  <span
+                    className={
+                      "relative z-10 flex size-7 items-center justify-center rounded-full border bg-card " +
+                      step.color +
+                      (active ? " ring-2 ring-ring ring-offset-1" : "")
+                    }
+                  >
+                    <step.icon aria-hidden className="size-4" />
+                  </span>
+                  <span className="max-w-full truncate font-medium">{item.title}</span>
+                  <span className="text-2xs text-muted-foreground">{step.label}</span>
+                </button>
+              </li>
+            );
+          })}
+        </ol>
+      )}
       <div className="flex flex-wrap items-center gap-1.5">
         {checks.length === 0 && <p className="me-2 text-xs text-muted-foreground">No checks yet</p>}
-        {checks.map((item) => (
-          <div key={item.id} className="min-w-0 max-w-full">
-            <Button
-              size="sm"
-              className="max-w-full"
-              variant={selected === item.id ? "secondary" : "outline"}
-              aria-label={`${item.title} ${outcomes[item.status].label}`}
-              aria-expanded={selected === item.id && !draft}
-              aria-controls={selected === item.id && !draft ? panelId : undefined}
-              disabled={busy}
-              onClick={() => select(selected === item.id ? null : item.id)}
-            >
-              <span className="min-w-0 max-w-44 truncate">{item.title}</span>
-              <span className="border-s ps-2 text-xs">
-                <Outcome status={item.status} />
-              </span>
-            </Button>
-          </div>
-        ))}
         {canAdd && (
           <Button
             size="sm"
@@ -470,8 +488,8 @@ function CheckEditor({
         });
       }}
     >
-      <fieldset disabled={busy || stale} className="grid gap-3 sm:grid-cols-2">
-        <label className="grid gap-1 sm:col-span-2">
+      <fieldset disabled={busy || stale} className="grid gap-3 @lg/side-tool:grid-cols-2">
+        <label className="grid gap-1 @lg/side-tool:col-span-2">
           Check name
           <Input name="title" defaultValue={record?.title} maxLength={160} required />
         </label>
@@ -519,7 +537,7 @@ function CheckEditor({
           </Select>
         </label>
         {!showDetails && (
-          <div className="sm:col-span-2">
+          <div className="@lg/side-tool:col-span-2">
             <Button type="button" size="sm" variant="ghost" onClick={() => setShowDetails(true)}>
               Add details
             </Button>
@@ -532,7 +550,7 @@ function CheckEditor({
                 key={name}
                 className={
                   name === "summary" || name === "reason"
-                    ? "grid gap-1 sm:col-span-2"
+                    ? "grid gap-1 @lg/side-tool:col-span-2"
                     : "grid gap-1"
                 }
               >
@@ -549,14 +567,14 @@ function CheckEditor({
                 )}
               </label>
             ))}
-            <label className="grid gap-1 sm:col-span-2">
+            <label className="grid gap-1 @lg/side-tool:col-span-2">
               Findings (one per line)
               <Textarea name="findings" defaultValue={record?.findings?.join("\n")} rows={2} />
             </label>
             {decisions.some(
               (decision) => !decision.withdrawn || decisionIds.includes(decision.id),
             ) && (
-              <fieldset className="space-y-1 sm:col-span-2">
+              <fieldset className="space-y-1 @lg/side-tool:col-span-2">
                 <legend>Link decisions</legend>
                 {decisions
                   .filter((decision) => !decision.withdrawn || decisionIds.includes(decision.id))

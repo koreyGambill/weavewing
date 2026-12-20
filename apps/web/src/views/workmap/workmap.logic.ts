@@ -37,7 +37,7 @@ export type WorkmapThreadInput = Pick<
   | "deletedAt"
   | "settledOverride"
 > &
-  Partial<Pick<EnvironmentThreadShell, "modelSelection">>;
+  Partial<Pick<EnvironmentThreadShell, "modelSelection" | "delegateRole" | "latestRun">>;
 
 /** One project, or every project when null. */
 export interface WorkmapScope {

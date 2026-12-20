@@ -671,8 +671,14 @@ function ActivityRows({
               <span className="block font-medium break-words">{thread.title}</span>
               <span className="flex flex-wrap items-center gap-x-2 gap-y-1 text-muted-foreground">
                 {leadKey === key ? <span>lead</span> : null}
-                {thread.delegatedFrom ? <span>Delegated</span> : null}
-                {thread.lineage.relationshipToParent === "subagent" ? <span>Subagent</span> : null}
+                {thread.delegateRole ? (
+                  <span className="capitalize">{thread.delegateRole}</span>
+                ) : thread.delegatedFrom ? (
+                  <span>Delegated</span>
+                ) : null}
+                {!thread.delegateRole && thread.lineage.relationshipToParent === "subagent" ? (
+                  <span>Subagent</span>
+                ) : null}
                 {thread.runtime?.providerName ? <span>{thread.runtime.providerName}</span> : null}
                 {thread.modelSelection?.model ? (
                   <span className="break-all">{thread.modelSelection.model}</span>
@@ -746,11 +752,14 @@ function GoalRow({
                 key={check.id}
                 role="img"
                 aria-label={`${check.title}: ${check.status}`}
-                className={cn("size-1.5 rounded-full", CHECK_COLORS[check.status])}
+                className={cn("h-1.5 w-3 rounded-sm", CHECK_COLORS[check.status])}
               />
             ))}
           </span>
         ) : null}
+        {!open && checks.some((entry) => entry.status === "failed") && (
+          <span className="text-destructive">Check failed</span>
+        )}
         {goal.status ? (
           <span className="capitalize text-muted-foreground">
             {goal.status.replaceAll("_", " ")}
@@ -807,7 +816,12 @@ function InitiativeRow({
   const finishedCount = row.goals.filter(({ goal }) => isFinishedGoal(goal.status)).length;
   const attentionCount = row.goals.filter(
     ({ goal, requests }) =>
-      goal.status === "needs_you" || goal.status === "blocked" || requests.length > 0,
+      goal.status === "needs_you" ||
+      goal.status === "blocked" ||
+      requests.length > 0 ||
+      (!isFinishedGoal(goal.status) &&
+        goal.status !== "paused" &&
+        goal.checks?.some((item) => !item.withdrawn && item.status === "failed")),
   ).length;
   const panelId = useId();
   const lead = row.lead;
