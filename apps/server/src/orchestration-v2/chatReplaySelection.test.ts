@@ -306,9 +306,22 @@ describe("selectChatReplay", () => {
         texts(select([...beforeWithdrawal, withdrawal, ...afterWithdrawal], budget, priority)),
         ["user: Keep the toolbar too.", "assistant: Understood."],
       );
+      const recent = [user(3, 0, "Keep the toolbar too."), user(4, 0, "Update the menu.")];
+      const olderWouldFit = select([...beforeWithdrawal, ...recent], 5_000, priority);
+      assert.include(texts(olderWouldFit), "user: Remove the shortcut.");
+      const smallBudget = olderWouldFit.costTokens;
+      assert.isAbove(select([withdrawal], 5_000, priority).costTokens, smallBudget);
+      assert.deepStrictEqual(
+        texts(select([...beforeWithdrawal, withdrawal, ...recent], smallBudget, priority)),
+        ["user: Keep the toolbar too.", "user: Update the menu."],
+      );
       assert.deepStrictEqual(
         texts(
-          select([...beforeWithdrawal, withdrawal, assistant(2, 1, "Understood.")], 200, priority),
+          select(
+            [...beforeWithdrawal, withdrawal, assistant(2, 1, "Understood.")],
+            smallBudget,
+            priority,
+          ),
         ),
         [],
       );

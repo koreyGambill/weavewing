@@ -21,7 +21,7 @@ import { sentMessageContext, threadQuestionReferenceMode } from "@weave/shared/s
 export type ChatReplayOmission =
   /** Alone it costs more than the whole budget. */
   | "too_long"
-  /** It fit no longer once newer or higher-priority chat was kept. */
+  /** The budget excluded it directly or withheld it because a user message could not be kept. */
   | "budget";
 
 export interface ChatReplayInput {
