@@ -17,6 +17,7 @@ import { Menu, MenuPopup, MenuTrigger } from "../../ui/menu";
 import { EnvironmentAccentPicker } from "../EnvironmentAccentPicker";
 import { EnvironmentIconMenu } from "../EnvironmentIconPicker";
 import { EnvironmentRow } from "../EnvironmentRow";
+import { ServerRevision } from "../ServerRevision";
 import { accessSummary, ServerAccessDetail } from "./ServerAccessDetail";
 import type { ReachModel } from "./reachModel.logic";
 import type { ReachServer } from "./useReachModel";
@@ -101,6 +102,7 @@ export function LocalServerRow({
               ? (serverConfig?.environment.serverVersion ?? "")
               : connectionStatusText(environment.connection)}
           </span>
+          <ServerRevision environment={environment} />
         </span>
       }
       below={

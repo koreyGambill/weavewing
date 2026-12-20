@@ -30,9 +30,11 @@ export const telemetryChannel: ReleaseChannel =
 // The packer stamps the full commit it built from, or null when the source could not prove one.
 // Unbundled runs (dev, tests) have no stamp. This is build identity, not proof of what is installed.
 declare const __WEAVE_SOURCE_COMMIT__: string | null | undefined;
-/** @public */
-export const sourceCommit: string | undefined =
-  typeof __WEAVE_SOURCE_COMMIT__ === "string" ? __WEAVE_SOURCE_COMMIT__ : undefined;
+/** The full commit this server bundle was built from; tests provide their own. */
+export const SourceCommit = Context.Reference<string | undefined>("weave/config/SourceCommit", {
+  defaultValue: () =>
+    typeof __WEAVE_SOURCE_COMMIT__ === "string" ? __WEAVE_SOURCE_COMMIT__ : undefined,
+});
 
 export const DEFAULT_PORT = 3773;
 

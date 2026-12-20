@@ -9,6 +9,7 @@ import {
 import { AuthClientPresentationMetadata, ServerAuthDescriptor } from "./auth.ts";
 import {
   ForwardCompatibleArray,
+  ForwardCompatibleOptional,
   IsoDateTime,
   NonNegativeInt,
   PositiveInt,
@@ -719,6 +720,8 @@ export const ServerEventLoopStall = Schema.Struct({
 });
 export type ServerEventLoopStall = typeof ServerEventLoopStall.Type;
 
+const ServerSourceCommit = Schema.String.check(Schema.isPattern(/^[0-9a-f]{40}$/));
+
 export const ServerConfig = Schema.Struct({
   environment: ExecutionEnvironmentDescriptor,
   auth: ServerAuthDescriptor,
@@ -787,6 +790,12 @@ export const ServerConfig = Schema.Struct({
    * subscription's first snapshot is fresh; later snapshots may repeat it.
    */
   serverTime: Schema.optionalKey(IsoDateTime),
+  /**
+   * The full commit the running server was built from. It names that build only: it does not
+   * say what is installed elsewhere or whether the build is current. Dev runs and older servers
+   * omit it, and a value this build cannot read decodes as absent.
+   */
+  sourceCommit: ForwardCompatibleOptional(ServerSourceCommit),
   /**
    * Never sent in a config snapshot: the theme stream emits the current set
    * before any change, so a snapshot carrying it too would hand every
