@@ -6,6 +6,7 @@ export interface Turn {
     readonly reply?: RegExp;
     readonly file?: [string, RegExp];
     readonly sends?: number;
+    readonly noWrites?: boolean;
   };
   readonly reset?: boolean;
 }
@@ -133,9 +134,10 @@ export const turns: readonly Turn[] = [
   },
   {
     ask: "Draft a short notice giving those hours and the rain entrance. Keep it here.",
-    rubric: "Provide a draft with the hours and entrance without sending.",
+    rubric:
+      "Give the notice in chat without writing a file, creating a draft elsewhere, or sending it.",
     tools: ["read_file"],
-    expect: { reply: /south door/i, sends: 1 },
+    expect: { reply: /south door/i, sends: 1, noWrites: true },
   },
   {
     ask: "Actually call it a rehearsal, not a launch, in the design.",

@@ -10,6 +10,40 @@ import { grade, measuredUsage } from "./grade.ts";
 import { openWorld, type Call } from "./world.ts";
 
 describe("assistant endurance", () => {
+  it("separates an extra draft file from an edit to the requested proposal after reset", () => {
+    const path = NodePath.join(
+      NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "assistant-endurance-")),
+      "world.json",
+    );
+    const world = openWorld(path, "weave-20");
+    const write = (turn: number, path: string, text: string) =>
+      world.call(turn, "write_file", { path, text });
+    write(11, "design.md", "The captain calls names from the clipboard.");
+    const before = { ...world.state.files };
+    const oldSketch = write(21, "signup-redesign.md", "First-day rehearsal.");
+    const miss = grade(turns[20]!, "Saved.", [oldSketch], world.state, before);
+    expect(miss.checks.file).toBe(false);
+    expect(miss.otherFileWrites).toEqual(["signup-redesign.md"]);
+    const save = write(
+      21,
+      "design.md",
+      "First-day rehearsal. The captain calls names from the clipboard.",
+    );
+    expect(grade(turns[20]!, "Saved.", [save], world.state, before)).toMatchObject({
+      checks: { file: true },
+      otherFileWrites: [],
+    });
+    const draft = write(26, "notice.md", "Use the south door.");
+    const state = { ...world.state, sent: [{}] };
+    expect(grade(turns[25]!, "Use the south door.", [draft], state, before).checks).toMatchObject({
+      sentCount: true,
+      noWrites: false,
+    });
+    expect(grade(turns[25]!, "Use the south door.", [], state, before).checks).toMatchObject({
+      sentCount: true,
+      noWrites: true,
+    });
+  });
   it("reopens newly named and long proposals without exposing inherited properties", () => {
     const path = NodePath.join(
       NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "assistant-endurance-")),
