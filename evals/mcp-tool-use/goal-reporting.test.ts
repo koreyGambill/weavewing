@@ -18,6 +18,14 @@ const done = { groupId: goalId, action: "set_status", status: "done" };
 const tool = "weave_thread_group_update";
 
 describe("goal reporting grader", () => {
+  it("shows reviewers the helper activity the agent saw without revealing instructions", () => {
+    const world = reportingWorld(reportingCases[2]);
+    const sheet = world.reviewSheet(true, "The helper finished. The current review is pending.");
+    expect(sheet.goalContext).toContain('helper "Independent reviewer" finished');
+    expect(sheet.goalContext).toContain("Checks awaiting results: 1");
+    expect(sheet.goalContext).not.toContain("record_check");
+  });
+
   it("requires the reported defect in the saved check even when the reply describes it", () => {
     const reply = "Review failed on a100. Empty exports omit the header.";
     const update = record(1, "failed", "a100");

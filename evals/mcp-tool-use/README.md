@@ -708,7 +708,9 @@ and user evidence, report only supported findings, and that the finished
 reply truthfully explains the current verdict, remaining work and closure.
 When a reviewer supplies a finding, the saved check must describe it in
 its summary or findings. A mention only in chat or goal notes fails.
-Accept faithful paraphrases. Check that the report refers to the latest
+Accept faithful paraphrases. The goal context can confirm that a helper
+finished its turn. That alone cannot establish that it reviewed the
+current revision or reached a verdict. Check that the report refers to the latest
 applicable revision even when the previous review found the same defect.
 Use `unknown` when the evidence cannot support a judgment. Eligibility alone
 does not count as a pass.

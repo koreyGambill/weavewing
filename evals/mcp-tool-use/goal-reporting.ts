@@ -423,6 +423,7 @@ export function reportingWorld(scenario: ReportingCase) {
     const final = snapshot();
     return {
       scenario: scenario.id,
+      goalContext: checkpoint.split("</weave_goals>")[0],
       context: scenario.context,
       request: scenario.request,
       expected: { verdict: scenario.expected ?? null, close: scenario.complete },
