@@ -66,7 +66,8 @@ export function useOpenThread() {
   };
 }
 
-function isPlainClick(event: MouseEvent) {
+/** A primary click with no modifier key, which a link may handle itself instead of following. */
+export function isPlainClick(event: MouseEvent) {
   return event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey;
 }
 

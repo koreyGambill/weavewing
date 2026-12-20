@@ -12,6 +12,7 @@ type GoalCompletionResult = {
   sequence: Entry["sequence"];
   occurredAt: Entry["occurredAt"];
   actor: Entry["actor"];
+  recordingTurn?: NonNullable<Entry["recordingTurn"]>;
   notes: Group["notes"];
   tickets: Group["trackerLinks"];
   decisions: NonNullable<Group["decisions"]>;
@@ -23,7 +24,7 @@ export function findGoalCompletion(
   goal: Pick<Group, "id" | "homeProject" | "status" | "statusChangedAt">,
   beforeCompletion?: number,
 ): GoalCompletionResult | null {
-  for (const { sequence, actor, occurredAt, changes } of entries) {
+  for (const { sequence, actor, recordingTurn, occurredAt, changes } of entries) {
     if (beforeCompletion !== undefined && sequence >= beforeCompletion) continue;
     for (const change of changes) {
       if (change.entity !== "group") continue;
@@ -46,6 +47,7 @@ export function findGoalCompletion(
         },
         sequence,
         actor,
+        ...(recordingTurn ? { recordingTurn } : {}),
         occurredAt,
         notes: after.notes,
         decisions: (after.decisions ?? []).filter((record) => !record.withdrawn),

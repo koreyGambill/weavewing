@@ -19,6 +19,8 @@ import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../
 import { Tooltip, TooltipTrigger, TooltipPopup } from "../ui/tooltip";
 import { Textarea } from "../ui/textarea";
 import { ThreadLink } from "./GoalAssignments";
+import { recordingTurnTarget } from "./goalHistory.logic";
+import { RecordingTurnLink } from "./RecordingTurnLink";
 import { groupHistory, useGoalMutation } from "./state";
 
 const kinds = {
@@ -293,7 +295,9 @@ export function GoalEvidence({
             )}
             {entries.length > 0 && (
               <ol className="divide-y divide-border">
-                {entries.map(({ sequence, occurredAt, actor, report, correctedBySequence }) => {
+                {entries.map((entry) => {
+                  const { sequence, occurredAt, actor, report, correctedBySequence } = entry;
+                  const turn = recordingTurnTarget(entry, threads);
                   const source =
                     actor.kind === "thread"
                       ? threads.find(
@@ -316,6 +320,12 @@ export function GoalEvidence({
                                 ? "a user"
                                 : "the system"}
                           </span>
+                        )}
+                        {turn && (
+                          <>
+                            <span aria-hidden>·</span>
+                            <RecordingTurnLink {...turn} />
+                          </>
                         )}
                         <span aria-hidden>·</span>
                         <Tooltip>
