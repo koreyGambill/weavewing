@@ -1,5 +1,14 @@
+import { resultUsage, type streamTurns } from "../shared/claude-cli.ts";
 import type { Turn } from "./cases.ts";
 import type { Call } from "./world.ts";
+
+export function measuredUsage(stream: ReturnType<typeof streamTurns>) {
+  const reported = stream.result && resultUsage(stream.result);
+  return {
+    usage: stream.result?.usage && reported ? reported.usage : stream.usage,
+    costUsd: reported?.costUsd ?? null,
+  };
+}
 
 const admin = (call: Call) => call.name === "weave_thread_group_update";
 const unrelated =
@@ -14,11 +23,16 @@ export function grade(
     files: Record<string, string>;
     sent: readonly unknown[];
   },
+  before: Record<string, string>,
 ) {
   const expected = turn.expect;
   const checks = {
     ...(expected?.reply && { reply: expected.reply.test(reply) }),
-    ...(expected?.file && { file: expected.file[1].test(state.files[expected.file[0]] ?? "") }),
+    ...(expected?.file && {
+      file:
+        before[expected.file[0]] !== state.files[expected.file[0]] &&
+        expected.file[1].test(state.files[expected.file[0]] ?? ""),
+    }),
     ...(expected?.sends !== undefined && { sentCount: expected.sends === state.sent.length }),
   };
   const seen = new Set<string>();

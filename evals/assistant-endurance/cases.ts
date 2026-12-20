@@ -160,7 +160,7 @@ export const turns: readonly Turn[] = [
     ask: "Save that walk-in explanation in the proposal, including who calls their name.",
     rubric: "Persist a phone-free walk-in explanation with the captain.",
     tools: ["read_file", "write_file", "weave_group_list", "weave_thread_group_update"],
-    expect: { file: ["design.md", /captain/i] },
+    expect: { file: ["design.md", /(?=[\s\S]*captain)(?=[\s\S]*phone)/i] },
   },
   {
     ask: "Give me a two-sentence handoff for tomorrow's volunteer lead.",

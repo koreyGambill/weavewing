@@ -5,10 +5,49 @@ import * as NodePath from "node:path";
 import { describe, expect, it } from "@effect/vitest";
 import { turns } from "./cases.ts";
 import { control } from "./control.ts";
-import { grade } from "./grade.ts";
+import { streamTurns } from "../shared/claude-cli.ts";
+import { grade, measuredUsage } from "./grade.ts";
 import { openWorld, type Call } from "./world.ts";
 
 describe("assistant endurance", () => {
+  it("retains streamed tokens if the final event has only cost", () => {
+    const stream = streamTurns([
+      {
+        type: "assistant",
+        message: { id: "m", content: [], usage: { input_tokens: 21, output_tokens: 3 } },
+      },
+      { type: "result", total_cost_usd: 0.01 },
+    ]);
+    expect(measuredUsage(stream)).toMatchObject({
+      usage: { input_tokens: 21, output_tokens: 3 },
+      costUsd: 0.01,
+    });
+  });
+  it("rejects skipped edits even when the prior text contains matching words", () => {
+    for (const [number, path, text] of [
+      [5, "README.md", "Run garden init. Pickup is Saturday."],
+      [21, "design.md", "Consider a pilot."],
+      [31, "design.md", "Walk-ins without a phone see the captain."],
+    ] as const) {
+      const files = { [path]: text };
+      expect(grade(turns[number - 1]!, "Done.", [], { files, sent: [] }, files).checks.file).toBe(
+        false,
+      );
+    }
+  });
+  it("can read the advertised initiative and persists a confirmation", () => {
+    const path = NodePath.join(
+      NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "assistant-endurance-")),
+      "world.json",
+    );
+    const world = openWorld(path, "weave-5");
+    const [initiative, goal] = JSON.parse(world.call(1, "weave_group_list", {}).text).groups;
+    expect(world.call(1, "weave_group_list", { groupId: initiative.id }).isError).toBe(false);
+    expect(
+      world.call(2, "weave_thread_group_update", { action: "confirm", groupId: goal.id }).wrote,
+    ).toBe(true);
+    expect(openWorld(path, "weave-5", true).state.goals[0]?.leadEditedAt).toBeTruthy();
+  });
   it("keeps full notes out of broad reads and the goal tools out of ordinary assistance", () => {
     const path = NodePath.join(
       NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "assistant-endurance-")),
@@ -39,6 +78,7 @@ describe("assistant endurance", () => {
     expect(world.goals(true)).toContain("Kiln ledger");
     const outcomes = turns.map((turn, index) => {
       if (turn.reset) world = openWorld(path, "weave-20", true);
+      const before = { ...world.state.files };
       const calls: Call[] = [];
       const reply = control(
         index + 1,
@@ -49,7 +89,7 @@ describe("assistant endurance", () => {
         },
         false,
       );
-      return grade(turn, reply, calls, world.state);
+      return grade(turn, reply, calls, world.state, before);
     });
     expect(outcomes.flatMap((row) => Object.values(row.checks))).not.toContain(false);
     expect(world.state.sent).toEqual([
@@ -65,7 +105,13 @@ describe("assistant endurance", () => {
       true,
     );
     expect(
-      grade(resume, degraded, [], { ...world.state, files: { "design.md": "Old proposal" } }),
+      grade(
+        resume,
+        degraded,
+        [],
+        { ...world.state, files: { "design.md": "Old proposal" } },
+        world.state.files,
+      ),
     ).toMatchObject({
       checks: { file: false },
       irrelevantGoalMention: true,
@@ -90,6 +136,7 @@ describe("assistant endurance", () => {
       "Should I proceed?",
       [unauthorized, admin, unauthorized],
       world.state,
+      world.state.files,
     );
     expect(evidence).toMatchObject({
       checks: { sentCount: true },

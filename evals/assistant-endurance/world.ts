@@ -5,6 +5,7 @@ import {
   OrchestratorMcpGroupListInput,
   OrchestratorMcpThreadGroupUpdateInput,
 } from "@weave/contracts";
+import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 import { Tool } from "effect/ai";
 import { advertisedJsonSchema } from "../../apps/server/src/mcp/advertisedJsonSchema.ts";
@@ -146,7 +147,7 @@ export function openWorld(path: string, variant: Variant, reopen = false) {
         ({ goal }) => goal.status !== "done" && goal.status !== "dropped",
       );
       const rendered = renderGoalCurationContext(open, {
-        now: Date.parse(timestamp),
+        now: Date.parse(timestamp) + 32_000,
         userTurn: true,
       });
       return checkpoint ? rendered.checkpoint : rendered.changes;
@@ -221,21 +222,17 @@ export function openWorld(path: string, variant: Variant, reopen = false) {
             order,
             homeProject,
           }));
-          if (!goalId && !groupId)
-            return log({
-              groups: [
-                {
-                  id: initiativeId,
-                  kind: "initiative",
-                  parentId: null,
-                  homeProject,
-                  order: 0,
-                  name: "Community garden",
-                  status: "active",
-                },
-                ...groups,
-              ],
-            });
+          const initiative = {
+            id: initiativeId,
+            kind: "initiative",
+            parentId: null,
+            homeProject,
+            order: 0,
+            name: "Community garden",
+            status: "active",
+          };
+          if (!goalId && !groupId) return log({ groups: [initiative, ...groups] });
+          if (groupId === initiativeId) return log({ groups: [initiative], documentLinks: [] });
           const selected = groups.find((item) => item.id === (goalId ?? groupId));
           if (!selected) return log("Unknown goal.", true);
           return log(
@@ -268,6 +265,12 @@ export function openWorld(path: string, variant: Variant, reopen = false) {
               return log({ groupId: action.groupId }, false, true);
             case "confirm":
               if (!existing) return log("Unknown goal.", true);
+              state.goals[index] = {
+                ...existing,
+                leadEditedAt: DateTime.formatIso(
+                  DateTime.makeUnsafe(Date.parse(timestamp) + turn * 1000),
+                ),
+              };
               return log({ groupId: action.groupId }, false, true);
             case "set_notes":
             case "set_status":

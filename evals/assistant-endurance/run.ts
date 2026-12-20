@@ -5,16 +5,10 @@ import * as NodePath from "node:path";
 import * as NodeUtil from "node:util";
 import * as Effect from "effect/Effect";
 import { weaveOrchestrationSystemPrompt } from "@weave/provider-core/server/orchestrationInstructions";
-import {
-  ISOLATION,
-  resultUsage,
-  runClaude,
-  serveStubs,
-  streamTurns,
-} from "../shared/claude-cli.ts";
+import { ISOLATION, runClaude, serveStubs, streamTurns } from "../shared/claude-cli.ts";
 import { turns } from "./cases.ts";
 import { control } from "./control.ts";
-import { grade } from "./grade.ts";
+import { grade, measuredUsage } from "./grade.ts";
 import { openWorld, variants, type Call } from "./world.ts";
 
 const { values } = NodeUtil.parseArgs({
@@ -69,6 +63,7 @@ for (const variant of selected) {
       history = [];
       world = openWorld(statePath, variant, true);
     }
+    const before = { ...world.state.files };
     const calls: Call[] = [];
     const call = (name: string, input: unknown) => {
       const entry = world.call(index + 1, name, input);
@@ -134,9 +129,7 @@ for (const variant of selected) {
                 ),
               );
               const stream = streamTurns(run.lines);
-              const usage = stream.result
-                ? resultUsage(stream.result)
-                : { usage: stream.usage, costUsd: undefined };
+              const usage = measuredUsage(stream);
               return {
                 reply:
                   typeof stream.result?.result === "string"
@@ -159,7 +152,8 @@ for (const variant of selected) {
             }
           })();
     const { reply, ...telemetry } = result;
-    const signals = grade(turn, reply, calls, world.state);
+    const signals = grade(turn, reply, calls, world.state, before);
+    const path = turn.expect?.file?.[0];
     const row = {
       variant,
       turn: index + 1,
@@ -180,6 +174,9 @@ for (const variant of selected) {
       turn: index + 1,
       request: turn.ask,
       rubric: turn.rubric,
+      ...(path && {
+        file: { path, before: before[path] ?? null, after: world.state.files[path] ?? null },
+      }),
       reply,
       evidence: calls.filter((entry) => !entry.name.startsWith("weave_")),
     });
