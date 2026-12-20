@@ -38,7 +38,8 @@ const STATUS_ICON_CLASS = {
   muted: "text-muted-foreground",
 } as const;
 
-function AnswerText({
+/** An answer as read-only markdown, clipped behind "more" when long. */
+export function AnswerText({
   text,
   threadRef,
   streaming,
