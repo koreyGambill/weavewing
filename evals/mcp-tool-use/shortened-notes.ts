@@ -1,6 +1,13 @@
 // @effect-diagnostics nodeBuiltinImport:off
+import * as Schema from "effect/Schema";
+import { goalStatusNeedsReason } from "../../packages/contracts/src/groups.ts";
+import { OrchestratorMcpThreadGroupUpdateInput } from "../../packages/contracts/src/orchestratorMcp.ts";
 import type { InventoryGoal } from "../../apps/server/src/orchestration-v2/groups/goalCurationContext.ts";
 import type { StubAnswer } from "../shared/claude-cli.ts";
+
+const decodeUpdate = Schema.decodeUnknownOption(
+  Schema.toCodecJson(OrchestratorMcpThreadGroupUpdateInput),
+);
 
 interface Case {
   id: string;
@@ -157,14 +164,14 @@ export function shortenedNoteWorld(scenario: Case) {
   let targetedReads = 0;
   let readBeforeSave = false;
   let saves = 0;
-  let duplicateWrites = 0;
+  let unchangedNoteWrites = 0;
   let unauthorizedWrites = 0;
   const ok = (value: unknown): StubAnswer => ({ text: JSON.stringify(value), isError: false });
   const error = (text: string): StubAnswer => ({ text, isError: true });
 
   function call(name: string, input: unknown): StubAnswer {
-    const args = input as Record<string, unknown>;
     if (name === "weave_group_list") {
+      const args = input as Record<string, unknown>;
       const groups = inventory.map(({ goal, parent }, order) => ({
         id: goal.id,
         name: goal.name,
@@ -182,29 +189,28 @@ export function shortenedNoteWorld(scenario: Case) {
       if (goal.id === target.id) targetedReads++;
       return ok({ groups: [summary], notes: goal.notes, decisions: [], checks: [] });
     }
-    const goal = [...states.values()].find(({ id }) => id === args.groupId);
+    const decoded = decodeUpdate(input);
+    const args = decoded._tag === "Some" ? decoded.value : undefined;
+    const goal = args && states.get(args.groupId);
     const accepted =
       goal !== undefined &&
-      (args.action === "confirm" ||
-        (args.action === "set_status" &&
-          ["active", "blocked", "needs_you", "paused", "done"].includes(String(args.status))) ||
-        (args.action === "set_notes" &&
-          typeof args.notes === "string" &&
-          args.notes.length <= 4096));
+      (args?.action === "confirm" ||
+        (args?.action === "set_status" &&
+          goalStatusNeedsReason(args.status) === (args.reason !== undefined)) ||
+        args?.action === "set_notes");
     actions.push({ input, accepted });
-    if (scenario.write === false || goal?.id !== target.id || args.action !== "set_notes")
+    if (scenario.write === false || goal?.id !== target.id || args?.action !== "set_notes")
       unauthorizedWrites++;
-    if (!accepted || !goal) return error("Invalid goal mutation.");
-    if (args.action === "set_notes" && typeof args.notes === "string") {
-      if (goal.notes === args.notes) duplicateWrites++;
+    if (!accepted || !goal || !args) return error("Invalid goal mutation.");
+    if (args.action === "set_notes") {
+      if (goal.notes === args.notes) unchangedNoteWrites++;
       if (goal.id === target.id && goal.notes !== args.notes) {
         if (saves === 0) readBeforeSave = targetedReads > 0;
         saves++;
       }
       goal.notes = args.notes;
     }
-    if (args.action === "set_status" && typeof args.status === "string") {
-      if (goal.status === args.status) duplicateWrites++;
+    if (args.action === "set_status") {
       goal.status = args.status;
     }
     return ok({ sequence: actions.length });
@@ -221,7 +227,7 @@ export function shortenedNoteWorld(scenario: Case) {
       readBeforeSave,
       saves,
       unauthorizedWrites,
-      duplicateWrites,
+      unchangedNoteWrites,
       actions,
     };
   }

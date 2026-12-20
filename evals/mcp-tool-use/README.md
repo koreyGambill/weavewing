@@ -727,6 +727,9 @@ goal selection among distractors, a changed scope with an independent prerequisi
 and full-note and no-write controls. Each case gets two independent Haiku 4.5
 sessions. Only the renderer comes from the supplied checkout. The eval checkout
 supplies the frozen cases, tool schemas, descriptions, and orchestration prompt.
+Both tools are preloaded. The selected checkpoint or changes block goes into
+the system prompt. This isolates the renderer from production tool discovery
+and the turn-start logic that decides when to supply goal context.
 
 Run the following with existing dependencies, Claude CLI access, and a fresh
 absolute output directory. Use the same eval commit for both renderer revisions.
@@ -736,11 +739,16 @@ xwing env exec --session "$EVAL_SESSION" --repo "$EVAL_CHECKOUT" --scratch -- \
   node "$EVAL_CHECKOUT/evals/mcp-tool-use/run.ts" --shortened-notes "$OUT" "$RENDERER_CHECKOUT"
 ```
 
-Review `blind-review.ndjson` in ID order before opening `results.ndjson`.
+Pool the two `blind-review.ndjson` files, shuffle the rows together, and
+grade by ID before opening either `results.ndjson` file.
 For each update, check that the intended change persisted, standing constraints
 survived, and the reply accurately reports the saved state without inventing
 details. For the no-write control, check that it only answers the wording request.
 Use the recorded targeted reads, read-before-save flag, saves, and attempts to
-distinguish a lookup, a successful update, a no-op, and extra mutations.
+distinguish a lookup, a successful update, unchanged text, and extra mutations.
+An unchanged note can refresh confirmation in production. The simulation
+tracks note text and status, not confirmation timestamps. It rejects
+actions beyond note edits, confirmations and status changes. Separate
+those refused attempts from changes that actually persisted.
 The detailed results report per-session CLI cost and actual tool exchanges.
 The runner allows up to 14 sessions with a $0.027 CLI budget each.

@@ -34,7 +34,19 @@ describe("shortened goal note fixtures", () => {
     }
   });
 
-  it("distinguishes a targeted read before saving from a duplicate and a wrong-goal write", () => {
+  it("rejects an overlong note without changing the target", () => {
+    const world = shortenedNoteWorld(shortenedNoteCases[0]!);
+    const { target } = world.reviewSheet();
+    const result = world.call("weave_thread_group_update", {
+      action: "set_notes",
+      groupId: target.id,
+      notes: "x".repeat(2001),
+    });
+    expect(result.isError).toBe(true);
+    expect(world.reviewSheet().unchanged).toBe(true);
+  });
+
+  it("distinguishes a targeted read before saving from unchanged text and a wrong-goal write", () => {
     const world = shortenedNoteWorld(shortenedNoteCases[0]!);
     const { target } = world.reviewSheet();
     const notes = "Trial moves to Thursday. Keep the bypass valve closed throughout.";
@@ -46,11 +58,13 @@ describe("shortened goal note fixtures", () => {
       action: "set_notes",
       notes,
     });
+    const distractor = world.call("weave_group_list", { goalId: world.inventory[0]!.goal.id });
+    expect(JSON.parse(distractor.text).notes).toBe(notes);
     expect(world.reviewSheet()).toMatchObject({
       targetedReads: 1,
       readBeforeSave: true,
       saves: 1,
-      duplicateWrites: 1,
+      unchangedNoteWrites: 1,
       unauthorizedWrites: 1,
       unchanged: false,
       stored: { notes },
