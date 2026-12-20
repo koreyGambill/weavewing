@@ -426,9 +426,27 @@ export class GroupDecision {
         if (expectedVersion !== (previous?.version ?? 0))
           return new GroupError({ reason: "check-conflict" });
         const withdrawn = command.type === "group.withdraw-check";
-        let content = withdrawn ? previous : command.check;
+        const attempt = !withdrawn && command.check.attemptOutcome === "inconclusive";
+        if (attempt) {
+          const { check } = command;
+          if (
+            (current.status !== null && current.status !== "active") ||
+            previous?.status !== "pending" ||
+            previous.withdrawn ||
+            (previous.kind !== "review" && previous.kind !== "security") ||
+            check.title !== previous.title ||
+            check.kind !== previous.kind ||
+            check.status !== "pending" ||
+            check.revision === undefined ||
+            check.revision !== previous.revision
+          ) {
+            return new GroupError({ reason: "check-scope" });
+          }
+          if (!check.reason?.trim()) return new GroupError({ reason: "check-reason-required" });
+        }
+        let content = attempt || withdrawn ? previous : command.check;
         const userDefined = previous?.recordedBy.kind === "user" || previous?.userDefined;
-        if (actor.kind === "thread") {
+        if (!attempt && actor.kind === "thread") {
           if (
             current.status === "done" ||
             current.status === "dropped" ||
@@ -458,8 +476,13 @@ export class GroupDecision {
               return new GroupError({ reason: "check-scope" });
             }
             const { findings, decisionIds } = content;
+            const {
+              attemptOutcome: _outcome,
+              attemptReason: _reason,
+              ...previousContent
+            } = previous;
             content = {
-              ...previous,
+              ...previousContent,
               ...content,
               ...(findings === undefined
                 ? {}
@@ -478,6 +501,7 @@ export class GroupDecision {
         if (content.status === "waived" && !content.reason?.trim())
           return new GroupError({ reason: "check-reason-required" });
         if (
+          !attempt &&
           !withdrawn &&
           content.decisionIds?.some(
             (id) => !current.decisions?.some((decision) => decision.id === id),
@@ -489,10 +513,15 @@ export class GroupDecision {
           ...content,
           id: checkId,
           version: expectedVersion + 1,
-          recordedBy: actor,
-          recordedAt: this.now,
+          recordedBy: attempt && previous ? previous.recordedBy : actor,
+          recordedAt: attempt && previous ? previous.recordedAt : this.now,
           withdrawn,
-          ...(actor.kind === "thread" && userDefined ? { userDefined: true as const } : {}),
+          ...(attempt && command.check.reason !== undefined
+            ? { attemptOutcome: "inconclusive" as const, attemptReason: command.check.reason }
+            : {}),
+          ...(!attempt && actor.kind === "thread" && userDefined
+            ? { userDefined: true as const }
+            : {}),
         };
         update({
           checks:

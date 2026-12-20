@@ -6504,7 +6504,7 @@ it.each(["goal-check-report-after-review", "goal-check-helper-finished-without-v
         .at(-1)
         ?.content.map((part) => part.text)
         .join("\n") ?? "";
-    assert.include(prompt, "No verdict means leave the check untouched");
+    assert.include(prompt, "No helper report means leave the check untouched");
     assert.notInclude(prompt, "When this work or a helper report gives you a check result");
     const goals = scenario.setup.goals!.map((goal) => ({
       ...goal,
