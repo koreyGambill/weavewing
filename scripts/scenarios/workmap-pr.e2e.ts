@@ -74,7 +74,7 @@ test(
  const {appAtomRegistry}=await import('/src/rpc/atomRegistry.ts');
  const {groupEnvironment}=await import('/src/state/groups.ts');
  const {environmentThreadShells}=await import('/src/state/threads.ts');
- const {openThreadInWorkmap}=await import('/src/views/workmap/openInWorkmap.ts');
+ const {useToolSidebarStore}=await import('/src/toolSidebarStore.ts');
  const threadId=${JSON.stringify(thread.threadId)};
  const {environmentId,projectId}=appAtomRegistry.get(environmentThreadShells.visibleThreadShellsAtom).find(t=>t.id===threadId);
  if(${seed}){
@@ -88,10 +88,13 @@ test(
  ]}});
  if(result._tag==='Failure')throw new Error(String(result.cause));
  }
- openThreadInWorkmap({environmentId,threadId});
+ useToolSidebarStore.getState().dispatch({type:'show',view:'work-map',section:'work-map:workmap'});
  })()`);
     };
     await open(true);
+    await expect(screen.getByRole("group", "Thread flow")).toBeVisible();
+    await expect(screen.getByRole("button", "Inspect goal checks")).toBeVisible();
+    await app.screenshot("thread-flow");
     await expect(screen.getByText("Start checklist")).toBeVisible();
     await open(false);
     await expect(screen.getByText("Start checklist")).toBeVisible();

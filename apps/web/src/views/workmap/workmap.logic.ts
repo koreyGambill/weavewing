@@ -583,7 +583,8 @@ export function buildInitiativeRows({
             goal.leadThread ?? (isFinishedGoal(goal.status) ? null : initiative.leadThread);
           const leadKey = lead ? scopedThreadKey(lead) : null;
           const keys = new Set<string>();
-          for (const key of memberKeys.get(goal.id) ?? []) keys.add(key);
+          const directThreadKeys = memberKeys.get(goal.id) ?? new Set<string>();
+          for (const key of directThreadKeys) keys.add(key);
           if (initiativeLeadKey) keys.delete(initiativeLeadKey);
           includeHelpers(keys);
           const allowCheckStarters = isActiveBranch(goal);
@@ -591,6 +592,7 @@ export function buildInitiativeRows({
             goal,
             depth,
             leadKey,
+            directThreadKeys,
             allowCheckStarters,
             offerCheckStarters:
               allowCheckStarters &&

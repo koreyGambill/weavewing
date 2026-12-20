@@ -1055,9 +1055,8 @@ function ThreadFlow({
   }
   const goals = rows.flatMap((row) =>
     row.goals.flatMap((item) => {
-      const lead = item.goal.leadThread;
       const related =
-        (lead && byKey.has(scopedThreadKey(lead))) ||
+        [...item.directThreadKeys].some((key) => byKey.has(key)) ||
         item.threads.some((thread) => byKey.has(activityKey(thread)));
       return related ? [{ row, item }] : [];
     }),
