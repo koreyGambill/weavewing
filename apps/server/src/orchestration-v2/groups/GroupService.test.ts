@@ -198,6 +198,11 @@ it.effect("streams committed group edits, rejects cycles and promotes children o
     const accepted = yield* service.dispatch(create);
     assert.equal((yield* Queue.take(snapshots)).sequence, accepted.sequence);
     assert.deepEqual(yield* service.dispatch(create), accepted);
+    const actor = { kind: "thread" as const, ...(yield* service.scopeThread(parentThread)) };
+    assert.equal(
+      (yield* Effect.flip(service.dispatch(create, actor))).reason,
+      "command-id-conflict",
+    );
     assert.equal(
       (yield* Effect.flip(service.dispatch({ ...create, commands: [createGroup(third)] }))).reason,
       "command-id-conflict",
