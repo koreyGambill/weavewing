@@ -158,8 +158,10 @@ export function GoalEvidence({
         {open && (
           <>
             <RunningBuilds
-              reports={entries.flatMap(({ sequence, occurredAt, report }) =>
-                report.revision ? [{ sequence, occurredAt, revision: report.revision }] : [],
+              reports={entries.flatMap(({ sequence, occurredAt, report, correctedBySequence }) =>
+                report.revision
+                  ? [{ sequence, occurredAt, revision: report.revision, correctedBySequence }]
+                  : [],
               )}
             />
             {!canRead ? (

@@ -93,44 +93,20 @@ function QuestionSourceLink({
   );
 }
 
-function citedBy(recordedBy: GoalDecision["recordedBy"], threads: ThreadNames) {
-  if (recordedBy.kind === "user") return "a user";
-  if (recordedBy.kind === "system") return "a transferred record";
-  return threadTitle(recordedBy, threads) ?? "an agent thread";
-}
-
-/**
- * The message or question the recorder cited for a choice, with who cited it. The reference is
- * the recorder's report: nothing checks that the choice was made there, and an unavailable
- * thread gets no link.
- */
 function DecisionSource({
-  record,
   source,
   threads,
 }: {
-  record: GoalDecision;
   source: NonNullable<GoalDecision["source"]>;
   threads: ThreadNames;
 }) {
   const { questionRef, messageId } = source;
   const thread = { environmentId: source.environmentId, threadId: source.threadId };
   const title = threadTitle(thread, threads);
-  const cited = (
-    <>
-      {" "}
-      <span aria-hidden>·</span> Cited by {citedBy(record.recordedBy, threads)}
-    </>
-  );
   if (title === undefined)
-    return (
-      <>
-        {[questionRef, messageId && "Source message", "Thread unavailable"]
-          .filter(Boolean)
-          .join(" · ")}
-        {cited}
-      </>
-    );
+    return [questionRef, messageId && "Source message", "Thread unavailable"]
+      .filter(Boolean)
+      .join(" · ");
   return (
     <>
       {questionRef && (
@@ -152,7 +128,6 @@ function DecisionSource({
         </>
       )}
       <ThreadLink thread={thread} title={title} />
-      {cited}
     </>
   );
 }
@@ -221,7 +196,7 @@ export function GoalDecisionRecord({
           <div className="text-muted-foreground">
             <dt className="inline">Decision source · </dt>
             <dd className="inline">
-              <DecisionSource record={record} source={record.source} threads={threads} />
+              <DecisionSource source={record.source} threads={threads} />
             </dd>
           </div>
         )}

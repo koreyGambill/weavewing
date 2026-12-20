@@ -43,7 +43,12 @@ function setup() {
 }
 
 const reports = [
-  { sequence: 12, occurredAt: "2026-12-01T00:00:00.000Z", revision: commit },
+  {
+    sequence: 12,
+    correctedBySequence: 14,
+    occurredAt: "2026-12-01T00:00:00.000Z",
+    revision: commit,
+  },
   { sequence: 13, occurredAt: "2026-12-02T00:00:00.000Z", revision: "build-27" },
   { sequence: 14, occurredAt: "2026-12-03T00:00:00.000Z", revision: commit.slice(0, 9) },
 ];
@@ -78,12 +83,11 @@ it("reads live builds only while open and compares a chosen report without guess
   expect(list.getByRole("button", { name: /cached\.example/ }).elements()).toHaveLength(0);
 
   await compare(12);
+  await expect.element(list.getByText("Entry #14 corrected this report.")).toBeVisible();
   await expect.element(list.getByText("Same commit as entry #12")).toBeVisible();
   await expect.element(list.getByText("Different commit from entry #12")).toBeVisible();
   await expect
-    .element(
-      list.getByText("A different commit does not show whether a build includes the change."),
-    )
+    .element(list.getByText("A different commit may still include the change."))
     .toBeVisible();
 
   await compare(14);
@@ -92,9 +96,7 @@ it("reads live builds only while open and compares a chosen report without guess
   await expect.element(list.getByText(/^Same commit/)).not.toBeInTheDocument();
 
   await compare(13);
-  await expect
-    .element(list.getByText(/which is not a commit, so no build is compared/))
-    .toBeVisible();
+  await expect.element(list.getByText(/which cannot be compared/)).toBeVisible();
   await expect.element(list.getByText(/entry #13$/)).not.toBeInTheDocument();
 
   using write = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);

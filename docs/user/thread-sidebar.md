@@ -409,7 +409,9 @@ For changes recorded by an agent, **Recording turn** opens the message
 that started that turn. The decision or result may come later in the
 conversation. This link also appears on completion reports and evidence
 entries when the server recorded the turn and you can access the thread.
-For older entries, use the thread name when available.
+**Decision source** opens the question or message the recorder cited for
+a choice. It can be in a different conversation from the recording turn.
+Use the thread name when a direct link is unavailable.
 
 Open **Decisions** to record a choice and the reason for it. You can also
 note an alternative and when to reconsider. The person or agent credited
@@ -432,6 +434,13 @@ and enter a summary. Under **Details (optional)** you can specify the kind of
 work, result, revision, destination and a source link. For example, record
 a release and an installation separately so readers can tell which build
 reached which machine.
+
+Open **Running builds** to see what each connected server reports now.
+Choose a reported revision to compare it with the running builds. A full
+40-character commit can match exactly. A shorter hash (at least seven
+characters) can only match a prefix. A different commit might still include
+the change. Offline servers show no cached build. This live comparison
+doesn’t change the evidence or confirm which app is installed on your device.
 
 Each entry shows who reported it and when. **Correct entry** adds a dated
 correction and keeps the original. Reopening a goal and finishing it again

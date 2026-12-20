@@ -49,9 +49,8 @@ it("links the cited question and message apart from the source thread and names 
     />,
   );
   const row = screen.getByText(/Decision source/).element().parentElement!;
-  expect(row.textContent).toBe(
-    "Decision source · Q3 · Source message · Source thread · Cited by Recorder thread",
-  );
+  expect(row.textContent).toBe("Decision source · Q3 · Source message · Source thread");
+  await expect.element(screen.getByRole("link", { name: "Recorder thread" })).toBeVisible();
   const { hash } = messageRevealNavigation(
     environmentId,
     sourceThread,
@@ -117,8 +116,6 @@ it("names a cited source in a thread the reader cannot open without linking it",
     />,
   );
   const row = screen.getByText(/Decision source/).element().parentElement!;
-  expect(row.textContent).toBe(
-    "Decision source · Q3 · Source message · Thread unavailable · Cited by Recorder thread",
-  );
+  expect(row.textContent).toBe("Decision source · Q3 · Source message · Thread unavailable");
   expect(row.querySelector("a")).toBeNull();
 });

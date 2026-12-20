@@ -1449,9 +1449,7 @@ it.effect(
         await expect.element(entry.getByRole("link", { name: "Recording turn" })).toBeVisible();
         await entry.getByText("Change details", { exact: true }).click();
         const source = entry.getByText(/^Decision source/).element().parentElement!;
-        expect(source.textContent).toBe(
-          "Decision source · Q3 · Source message · Helper thread · Cited by Lead thread",
-        );
+        expect(source.textContent).toBe("Decision source · Q3 · Source message · Helper thread");
         expect(source.querySelectorAll("a")).toHaveLength(3);
 
         entry.getByRole("link", { name: "Source message" }).element().focus();

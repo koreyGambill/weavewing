@@ -1,12 +1,11 @@
 import { useId, useState } from "react";
 
-import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { useEnvironments } from "../../state/environments";
 import { useSideToolPreferences } from "../SideToolFrame";
-import { Button, InlineButton } from "../ui/button";
+import { Button } from "../ui/button";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
-import { stackedThreadToast, toastManager } from "../ui/toast";
-import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { ServerRevisionButton } from "../settings/ServerRevision";
+
 import {
   compareRevision,
   runningBuilds,
@@ -19,6 +18,7 @@ type StatedRevision = {
   readonly sequence: number;
   readonly occurredAt: string;
   readonly revision: string;
+  readonly correctedBySequence?: number | null | undefined;
 };
 
 const matchText: Record<RevisionMatch, (sequence: number) => string> = {
@@ -66,13 +66,13 @@ function RunningBuildList({
 }) {
   const utc = useSideToolPreferences((state) => state.utc);
   const [selected, setSelected] = useState("none");
-  const report = reports.find((entry) => String(entry.sequence) === selected);
+  const report = reports.find((entry) => `event-${entry.sequence}` === selected);
   const stated = report ? statedCommit(report.revision) : null;
   const items = {
     none: "No comparison",
     ...Object.fromEntries(
       reports.map(({ sequence, occurredAt, revision }) => [
-        String(sequence),
+        `event-${sequence}`,
         `Entry #${sequence} · ${revision.length > 16 ? `${revision.slice(0, 12)}…` : revision} · ${new Date(
           occurredAt,
         ).toLocaleString(undefined, utc ? { timeZone: "UTC", timeZoneName: "short" } : undefined)}`,
@@ -89,7 +89,7 @@ function RunningBuildList({
 
   return (
     <>
-      <p>Live from connected servers, not part of any report.</p>
+      <p>Current server builds. This comparison is not saved.</p>
       {reports.length > 0 && (
         <Select
           items={items}
@@ -108,18 +108,21 @@ function RunningBuildList({
           </SelectPopup>
         </Select>
       )}
+      {report?.correctedBySequence != null && (
+        <p>Entry #{report.correctedBySequence} corrected this report.</p>
+      )}
       {report && (
         <p className="wrap-anywhere">
           Entry #{report.sequence} states <code className="text-foreground">{report.revision}</code>
           {stated === null
-            ? ", which is not a commit, so no build is compared."
+            ? ", which cannot be compared. Use 7 to 40 hexadecimal characters."
             : stated.length < 40
               ? ", a commit prefix."
               : "."}
         </p>
       )}
       {[...matches.values()].includes("different") && (
-        <p>A different commit does not show whether a build includes the change.</p>
+        <p>A different commit may still include the change.</p>
       )}
       {builds.length === 0 ? (
         <p>No known servers.</p>
@@ -143,7 +146,7 @@ function RunningBuildList({
                     <span>{build.live.version}</span>
                     <span aria-hidden>·</span>
                     {build.live.commit ? (
-                      <CommitButton name={name} commit={build.live.commit} />
+                      <ServerRevisionButton name={name} commit={build.live.commit} />
                     ) : (
                       <span>No revision reported</span>
                     )}
@@ -167,41 +170,5 @@ function RunningBuildList({
         </ul>
       )}
     </>
-  );
-}
-
-function CommitButton({ name, commit }: { name: string; commit: string }) {
-  const { copyToClipboard } = useCopyToClipboard<void>({
-    target: "server revision",
-    onError: (error) => {
-      toastManager.add(
-        stackedThreadToast({
-          type: "error",
-          title: "Could not copy server revision",
-          description: error.message,
-        }),
-      );
-    },
-  });
-  return (
-    <code className="text-2xs">
-      <Tooltip>
-        <TooltipTrigger
-          render={
-            <InlineButton
-              tone="muted"
-              aria-label={`Copy ${name} revision ${commit}`}
-              onClick={() => copyToClipboard(commit, undefined)}
-            >
-              {commit.slice(0, 12)}
-            </InlineButton>
-          }
-        />
-        <TooltipPopup side="top">
-          <span className="block">Running {commit}</span>
-          <span className="block text-muted-foreground">Click to copy</span>
-        </TooltipPopup>
-      </Tooltip>
-    </code>
   );
 }
