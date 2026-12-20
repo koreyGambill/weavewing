@@ -1663,11 +1663,40 @@ it.effect("lists a goal as changed when a member helper finishes after the last 
     assert.include(checkpoint, `${third} "Rollback"`);
     assert.equal(checkpoint.match(/^ {2}changed:/gm)?.length, 1);
 
+    yield* groups.dispatch(
+      {
+        commandId: CommandId.make("add-lead-test"),
+        commands: [
+          {
+            type: "group.record-check",
+            groupId: third,
+            checkId: GoalCheckId.make("e1000000-0000-4000-8000-000000000002"),
+            expectedVersion: 0,
+            check: { kind: "test", title: "Lead test", status: "pending" },
+          },
+        ],
+      },
+      asLead,
+    );
+    const mixed = yield* groups.goalCurationContext(parentThread, { userTurn: true });
+    assert.include(mixed.checkpoint, "For a fresh verdict use record_check");
+    assert.include(mixed.checkpoint, "When this work or a helper report gives you a check result");
+    assert.include(mixed.changes, third);
+    assert.include(mixed.changes, "For a fresh verdict use record_check");
+    assert.include(mixed.changes, "When this work or a helper report gives you a check result");
+    assert.notInclude(
+      yield* changes(groups, false),
+      "When this work or a helper report gives you a check result",
+    );
+
     yield* TestClock.adjust("1 minute");
     yield* groups.dispatch(
       {
         commandId: CommandId.make("confirm-payments"),
-        commands: [{ type: "group.confirm", groupId: second }],
+        commands: [
+          { type: "group.confirm", groupId: second },
+          { type: "group.confirm", groupId: third },
+        ],
       },
       asLead,
     );
