@@ -165,19 +165,22 @@ export function shortenedNoteWorld(scenario: Case) {
   function call(name: string, input: unknown): StubAnswer {
     const args = input as Record<string, unknown>;
     if (name === "weave_group_list") {
-      if (Object.keys(args).length === 0)
-        return ok({
-          groups: inventory.map(({ goal, parent }) => ({
-            id: goal.id,
-            name: goal.name,
-            status: states.get(goal.id)?.status,
-            parentId: parent?.id ?? null,
-          })),
-        });
-      const goal = [...states.values()].find(({ id }) => id === args.goalId);
-      if (!goal || Object.keys(args).length !== 1) return error("Goal not found for this lookup.");
+      const groups = inventory.map(({ goal, parent }, order) => ({
+        id: goal.id,
+        name: goal.name,
+        status: states.get(goal.id)?.status,
+        parentId: parent?.id ?? null,
+        homeProject: { environmentId: "local", projectId: "operations" },
+        kind: "goal",
+        order,
+      }));
+      if (Object.keys(args).length === 0) return ok({ groups });
+      const summary = groups.find(({ id }) => id === args.goalId);
+      if (!summary || Object.keys(args).length !== 1)
+        return error("Goal not found for this lookup.");
+      const goal = states.get(summary.id)!;
       if (goal.id === target.id) targetedReads++;
-      return ok({ groups: [goal], notes: goal.notes, decisions: [], checks: [] });
+      return ok({ groups: [summary], notes: goal.notes, decisions: [], checks: [] });
     }
     const goal = [...states.values()].find(({ id }) => id === args.groupId);
     const accepted =

@@ -23,7 +23,14 @@ describe("shortened goal note fixtures", () => {
       expect(rendered).toContain(target.id);
       expect(rendered + scenario.request).not.toContain(secret);
       expect(world.call("weave_group_list", {}).text).not.toContain(secret);
-      expect(world.call("weave_group_list", { goalId: target.id }).text).toContain(secret);
+      const detail = JSON.parse(world.call("weave_group_list", { goalId: target.id }).text);
+      expect(detail.notes).toContain(secret);
+      expect(detail.groups[0]).not.toHaveProperty("notes");
+      expect(detail.groups).toEqual(
+        JSON.parse(world.call("weave_group_list", {}).text).groups.filter(
+          (group: { id: string }) => group.id === target.id,
+        ),
+      );
     }
   });
 
