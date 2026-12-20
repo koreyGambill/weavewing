@@ -1,4 +1,12 @@
-import { type CSSProperties, useEffect, useRef, useSyncExternalStore } from "react";
+import type { ScopedThreadRef } from "@weave/contracts";
+import { scopedThreadKey } from "@weave/client-runtime/environment";
+import {
+  type CSSProperties,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useSyncExternalStore,
+} from "react";
 import { createPortal } from "react-dom";
 
 import {
@@ -10,7 +18,48 @@ import {
   subscribeCacheFight,
 } from "../cacheFight";
 import { updateClientSettings, useClientSettings } from "../hooks/useSettings";
+import { cacheFightPlacement } from "./CacheFightOverlay.logic";
 import { Button } from "./ui/button";
+
+function isShown(element: Element) {
+  if (
+    element.closest(
+      '[hidden], [inert], [aria-hidden="true"], [data-chat-column-maximized-away="true"]',
+    )
+  )
+    return false;
+  const { width, height } = element.getBoundingClientRect();
+  return width > 0 && height > 0;
+}
+
+function chatColumnFor(thread: ScopedThreadRef | undefined) {
+  const panes =
+    thread === undefined
+      ? []
+      : Array.from(
+          document.querySelectorAll(
+            `[data-chat-composer-thread="${CSS.escape(scopedThreadKey(thread))}"]`,
+          ),
+          (composer) => composer.closest("[data-chat-column]"),
+        );
+  const routes = Array.from(document.querySelectorAll('[data-chat-column="route"]'));
+  return [...panes, ...routes].find((column) => column !== null && isShown(column)) ?? null;
+}
+
+function measurePlacement(thread: ScopedThreadRef | undefined, fightWidth: number) {
+  const column = chatColumnFor(thread);
+  if (column === null) return null;
+  // The composer stack carries the column's readable max width.
+  const content = Array.from(column.querySelectorAll("[data-chat-composer-stack]")).find(
+    (stack) => stack.closest("[data-chat-column]") === column && isShown(stack),
+  );
+  if (content === undefined) return null;
+  return cacheFightPlacement(
+    column.getBoundingClientRect(),
+    content.getBoundingClientRect(),
+    fightWidth,
+  );
+}
 
 function Fighter({
   figure,
@@ -51,7 +100,31 @@ export function CacheFightOverlay() {
   const fight = useSyncExternalStore(subscribeCacheFight, readCacheFight);
   const enabled = useClientSettings((settings) => settings.cacheFightEnabled);
   const keepButton = useRef<HTMLButtonElement>(null);
+  const overlay = useRef<HTMLDivElement>(null);
+  const round = useRef<HTMLDivElement>(null);
   const confirming = enabled && fight?.confirming === true;
+  const sequence = fight?.sequence;
+  const thread = fight?.thread;
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- Places the fight beside the chat content, measured before it paints and again when the window resizes.
+  useLayoutEffect(() => {
+    const box = overlay.current;
+    const fighters = round.current;
+    if (!enabled || sequence === undefined || box === null || fighters === null) return;
+    const place = () => {
+      const placement = measurePlacement(thread, fighters.offsetWidth);
+      box.dataset.placement = placement?.side ?? "center";
+      if (placement === null) {
+        for (const property of ["inset", "width", "height"]) box.style.removeProperty(property);
+        return;
+      }
+      box.style.inset = `${placement.top}px auto auto ${placement.left}px`;
+      box.style.width = `${placement.width}px`;
+      box.style.height = `${placement.height}px`;
+    };
+    place();
+    window.addEventListener("resize", place);
+    return () => window.removeEventListener("resize", place);
+  }, [enabled, sequence, thread]);
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- Keeps focus and Escape handling in sync with the inline confirmation.
   useEffect(() => {
     if (!confirming) return;
@@ -81,9 +154,10 @@ export function CacheFightOverlay() {
     "--cache-fight-winner-x": fight.userWon ? "118px" : "182px",
   };
   return createPortal(
-    <div className="cache-fight-overlay">
+    <div ref={overlay} className="cache-fight-overlay">
       <div
         key={fight.sequence}
+        ref={round}
         className="cache-fight-round grid w-[min(22rem,calc(100vw_-_2rem))] justify-items-center gap-1 text-foreground"
         style={style}
         data-confirming={confirming}

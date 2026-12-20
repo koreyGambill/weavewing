@@ -3846,7 +3846,7 @@ export default function ChatView(props: ChatViewProps) {
         "flex min-h-0 min-w-0 flex-1 flex-col",
         inlineSideChat ? "overflow-x-clip" : "overflow-x-hidden",
       )}
-      data-chat-column
+      data-chat-column={tiledWorkspace ? "route" : "pane"}
       onMouseUp={preventMiddleClickPasteOutsideEditable}
     >
       {tiledWorkspace ? null : conversationHeader}

@@ -118,3 +118,54 @@ it("lets clicks through, closes one fight, and pauses dismissal while confirming
   expect(page.getByText("Claude takes the cache").query()).toBeNull();
   await vi.waitFor(() => expect(readBrowserClientSettings()?.cacheFightEnabled).toBe(false));
 });
+
+it("places the fight in the chat column's wider margin and centers it when the column narrows", async () => {
+  const previous = getClientSettings();
+  using _settings = { [Symbol.dispose]: () => __setClientSettingsForTests(previous) };
+  __setClientSettingsForTests({ ...previous, cacheFightEnabled: true });
+  // Headless Chromium applies the size but does not always fire `resize`, so the test sends it.
+  const resizeWindow = async (width: number, height: number) => {
+    await page.viewport(width, height);
+    await act(() => window.dispatchEvent(new Event("resize")));
+  };
+  const viewport = { width: window.innerWidth, height: window.innerHeight };
+  await using _viewport = {
+    [Symbol.asyncDispose]: () => page.viewport(viewport.width, viewport.height),
+  };
+  await page.viewport(1400, 900);
+  // The application-level portal needs no route or environment connection.
+  await using _screen = await render(
+    <>
+      <div data-chat-column="route" className="fixed inset-0">
+        <div data-chat-composer-stack className="mx-auto h-full w-full max-w-[400px]" />
+      </div>
+      <CacheFightOverlay />
+    </>,
+    { router: false },
+  );
+  using _fight = { [Symbol.dispose]: dismissCacheFight };
+  await act(() => {
+    const fight = cacheFightPresentation({
+      runId: RunId.make("placed"),
+      provider: "claudeAgent",
+      firstTurn: true,
+      cachedShare: 0.84,
+      idleMs: null,
+    });
+    if (fight === null) throw new Error("The first cache round must be shown.");
+    showCacheFight(fight);
+  });
+  await expect.element(page.getByText("You win the cache")).toBeInTheDocument();
+  const content = document.querySelector("[data-chat-composer-stack]")!.getBoundingClientRect();
+  const fightBox = () => document.querySelector(".cache-fight-round")!.getBoundingClientRect();
+
+  const placed = fightBox();
+  expect(placed.left).toBeGreaterThanOrEqual(content.right + 16);
+  expect(placed.left + placed.width / 2).toBeCloseTo((content.right + 1400) / 2, 0);
+  expect(placed.top + placed.height / 2).toBeCloseTo(450, 0);
+
+  await resizeWindow(900, 900);
+  const centered = fightBox();
+  expect(centered.left + centered.width / 2).toBeCloseTo(450, 0);
+  expect(centered.top + centered.height / 2).toBeCloseTo(450, 0);
+});
