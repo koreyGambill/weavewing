@@ -51,6 +51,7 @@ import { TicketTracker } from "../../ticketTracker/TicketTracker.ts";
 
 const encodeMembership = Schema.encodeEffect(Schema.fromJsonString(GroupMembership));
 const isDocumentSource = Schema.is(GroupDocumentSource);
+const isGroupHistoryInput = Schema.is(GroupHistoryInput);
 const environmentId = EnvironmentId.make("environment:replay");
 const projectId = ProjectId.make("group-project");
 const anotherProjectId = ProjectId.make("second-group-project");
@@ -2645,6 +2646,7 @@ it.effect(
 
       const checkId = GoalCheckId.make("e1000000-0000-4000-8000-000000000001");
       yield* run("nest-reviewed-goal", [
+        { type: "group.set-status", groupId: goalId, status: "active" },
         {
           type: "group.create",
           groupId: third,
@@ -2698,7 +2700,7 @@ it.effect(
         { type: "group.move", groupId: fourth, parentId: second, order: 0 },
       ]);
       const checkFor = { goalId, checkId };
-      assert.isFalse(Schema.is(GroupHistoryInput)({ initiativeId: second, checkFor, evidenceFor }));
+      assert.isFalse(isGroupHistoryInput({ initiativeId: second, checkFor, evidenceFor }));
       const latest = yield* groups.history({ initiativeId: second, checkFor, limit: 1 });
       assert.equal(latest.nextBeforeSequence, passed.sequence);
       const earlier = yield* groups.history({

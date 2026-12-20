@@ -265,7 +265,9 @@ it("preserves the chat draft and scroll when opening and closing Workmap", async
     workmap
       .element()
       .dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerType: "mouse" }));
-    workmap.element().click();
+    const tab = workmap.element();
+    if (!(tab instanceof HTMLElement)) throw new Error("Expected an HTML Workmap tab");
+    tab.click();
   });
   await expect.element(panel.getByRole("region", { name: "Release workflow" })).toBeVisible();
   await expect.element(strip).not.toBeInTheDocument();
