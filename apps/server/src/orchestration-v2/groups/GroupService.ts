@@ -1,4 +1,5 @@
 import {
+  type RunId,
   GroupDispatchInput,
   GroupError,
   GroupImportInput,
@@ -56,6 +57,7 @@ export class GroupService extends Context.Service<
       input: GroupDispatchInput,
       actor?: GroupMembershipActor,
       registeredExternalId?: string,
+      recordingTurn?: RunId,
     ) => Effect.Effect<GroupCommandResult, GroupError>;
     readonly importGroups: (
       input: GroupImportInput,
@@ -202,7 +204,7 @@ const make = Effect.gen(function* () {
   const commitGroupChange: typeof sink.commitGroupChange = (change) =>
     mutations.withPermit(sink.commitGroupChange(change));
   const commit = Effect.fn("GroupService.commit")(
-    function* (input: typeof GroupRequest.Type) {
+    function* (input: typeof GroupRequest.Type, recordingTurn?: RunId) {
       const requestBytes = new TextEncoder().encode(yield* encodeRequest(input));
       const requestDigest = Hex.encode(yield* digest.digest(Digest.sha256, requestBytes));
       const commandId = input.request.commandId;
@@ -370,6 +372,7 @@ const make = Effect.gen(function* () {
               after,
               now,
               actor: input.type === "dispatch" ? input.actor : userActor,
+              ...(recordingTurn !== undefined ? { recordingTurn } : {}),
             }),
           };
         }),
@@ -441,6 +444,7 @@ const make = Effect.gen(function* () {
       request: GroupDispatchInput,
       actor: GroupMembershipActor = userActor,
       registeredExternalId?: string,
+      recordingTurn?: RunId,
     ) {
       if (
         request.commands.some(
@@ -451,7 +455,7 @@ const make = Effect.gen(function* () {
         )
       )
         return yield* new GroupError({ reason: "document-link-scope" });
-      return yield* commit({ type: "dispatch", request, actor });
+      return yield* commit({ type: "dispatch", request, actor }, recordingTurn);
     }),
     importGroups: Effect.fn("GroupService.importGroups")((request: GroupImportInput) =>
       commit({ type: "import", request }),

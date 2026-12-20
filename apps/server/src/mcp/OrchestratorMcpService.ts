@@ -4389,6 +4389,7 @@ const make = Effect.gen(function* () {
           groups: [summarizeGroup(goal)],
           notes: goal.notes,
           decisions: goal.decisions ?? [],
+          checks: goal.checks ?? [],
         };
       }
       if (input.history !== undefined || input.leadThreadId !== undefined) {
@@ -4409,7 +4410,7 @@ const make = Effect.gen(function* () {
             ? {}
             : {
                 openGoals: openGoals.map(
-                  ({ goal: { decisions: _decisions, ...goal }, memberships }) => ({
+                  ({ goal: { decisions: _decisions, checks: _checks, ...goal }, memberships }) => ({
                     goal,
                     memberships,
                   }),
@@ -4425,6 +4426,7 @@ const make = Effect.gen(function* () {
         const service = yield* requireGroups;
         const commands: GroupCommand[] = [];
         const groupId = input.groupId;
+        let recordingTurn: RunId | undefined;
         if (
           input.action === "create_goal" ||
           input.action === "create_initiative" ||
@@ -4432,6 +4434,8 @@ const make = Effect.gen(function* () {
           input.action === "set_status" ||
           input.action === "set_notes" ||
           input.action === "add_evidence" ||
+          input.action === "record_check" ||
+          input.action === "withdraw_check" ||
           input.action === "record_decision" ||
           input.action === "withdraw_decision" ||
           input.action === "attach_document" ||
@@ -4523,6 +4527,25 @@ const make = Effect.gen(function* () {
                 report: input.report,
               });
               break;
+            case "record_check":
+            case "withdraw_check": {
+              const run = ThreadManagementService.latestActiveRun(parent);
+              if (run?.providerInstanceId === scope.thread?.providerInstanceId)
+                recordingTurn = run?.id;
+              const { checkId, expectedVersion } = input;
+              commands.push(
+                input.action === "record_check"
+                  ? {
+                      type: "group.record-check",
+                      groupId,
+                      checkId,
+                      expectedVersion,
+                      check: input.check,
+                    }
+                  : { type: "group.withdraw-check", groupId, checkId, expectedVersion },
+              );
+              break;
+            }
             case "record_decision": {
               const { decision, decisionId, expectedVersion } = input;
               const source = decision.source;
@@ -4802,7 +4825,7 @@ const make = Effect.gen(function* () {
           (group) => group.id === groupId && group.kind === "goal" && group.status === "paused",
         );
         const result = yield* service
-          .dispatch({ commandId, commands }, actor)
+          .dispatch({ commandId, commands }, actor, undefined, recordingTurn)
           .pipe(
             Effect.mapError((cause) =>
               failure(
