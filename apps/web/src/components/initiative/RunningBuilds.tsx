@@ -96,8 +96,10 @@ function RunningBuildList({
           value={report ? selected : "none"}
           onValueChange={(value) => value && setSelected(value)}
         >
-          <SelectTrigger size="xs" aria-label="Compare a reported revision">
-            <SelectValue />
+          <SelectTrigger size="xs" variant="ghost" aria-label="Compare a reported revision">
+            <SelectValue>
+              {report ? `Compare with entry #${report.sequence}` : "Compare revision"}
+            </SelectValue>
           </SelectTrigger>
           <SelectPopup>
             {Object.entries(items).map(([key, label]) => (
