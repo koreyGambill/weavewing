@@ -2,6 +2,8 @@ import {
   EnvironmentId,
   GroupId,
   GoalDecisionId,
+  GoalCheckId,
+  type GoalCheck,
   type GoalDecision,
   GroupTrackerLinkId,
   MessageId,
@@ -13,7 +15,11 @@ import {
 } from "@weave/contracts";
 import { describe, expect, it } from "vite-plus/test";
 import { findGoalCompletion } from "./goalCompletion.logic";
-import { describeGoalActivity, recordingTurnTarget } from "./goalHistory.logic";
+import {
+  changedCheckVersions,
+  describeGoalActivity,
+  recordingTurnTarget,
+} from "./goalHistory.logic";
 
 const at = "2026-01-01T00:00:00.000Z";
 const goal: Group = {
@@ -37,6 +43,40 @@ const lines = (before: Group, after: Group) =>
   describeGoalActivity({ entity: "group", before, after }, new Map()).summaries;
 
 describe("activity summaries", () => {
+  it("describes a check waiver with its prior status and reason", () => {
+    const check: GoalCheck = {
+      id: GoalCheckId.make("00000000-0000-4000-8000-000000000003"),
+      title: "Review",
+      kind: "review",
+      status: "failed",
+      withdrawn: false,
+      version: 1,
+      recordedBy: { kind: "user" },
+      recordedAt: at,
+    };
+    const before = { ...goal, checks: [check] };
+    const waived: GoalCheck = { ...check, version: 2, status: "waived", reason: "Accepted risk" };
+    const after = { ...goal, checks: [waived] };
+    expect(describeGoalActivity({ entity: "group", before, after }, new Map())).toEqual({
+      summaries: ["Migrate data · Check updated · Review (waived)"],
+      details: [
+        {
+          label: "Check · Review · Version 2",
+          before: "Version 1 · Review · failed",
+          after: "Version 2 · Review · waived\nReason: Accepted risk",
+        },
+      ],
+    });
+    expect(
+      changedCheckVersions({
+        entity: "group",
+        before,
+        after: { ...before, notes: "Unrelated edit", checks: [{ ...check }] },
+      }),
+    ).toEqual([]);
+    expect(changedCheckVersions({ entity: "group", before: null, after })).toEqual([]);
+  });
+
   it("names the reason a goal was paused or blocked", () => {
     const paused = { ...goal, status: "paused" as const, statusReason: "Release freeze" };
     expect(lines(goal, paused)).toEqual(["Migrate data · Marked paused: Release freeze"]);

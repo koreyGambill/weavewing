@@ -1,5 +1,6 @@
 import type {
   EnvironmentId,
+  GoalCheck,
   GoalDecision,
   GroupHistoryChange,
   GroupHistoryPage,
@@ -25,6 +26,28 @@ function sameTrackerLink(before: GroupTrackerLink, after: GroupTrackerLink) {
     before.title === after.title &&
     before.url === after.url
   );
+}
+
+/** Returns checks recorded or revised by this change, excluding copies in group snapshots. */
+export function changedCheckVersions(change: GroupHistoryChange) {
+  if (change.entity !== "group" || !change.before || !change.after) return [];
+  const prior = new Map(change.before.checks?.map((check) => [check.id, check]));
+  return (change.after.checks ?? []).flatMap((after) => {
+    const before = prior.get(after.id) ?? null;
+    return before?.version === after.version ? [] : [{ before, after }];
+  });
+}
+
+function describeCheck(check: GoalCheck) {
+  return [
+    `Version ${check.version} · ${check.title} · ${check.withdrawn ? "withdrawn" : check.status}`,
+    check.summary,
+    check.reason && `Reason: ${check.reason}`,
+    check.revision && `Revision: ${check.revision}`,
+    ...(check.findings ?? []),
+  ]
+    .filter(Boolean)
+    .join("\n");
 }
 
 export function describeGoalActivity(
@@ -125,6 +148,21 @@ export function describeGoalActivity(
   for (const decision of previousDecisions) {
     if (!nextDecisions.some((entry) => entry.id === decision.id))
       record("Decision removed", "Decision removed", decision, null);
+  }
+  for (const { before: prior, after: check } of changedCheckVersions(change)) {
+    const action = check.withdrawn
+      ? "Check withdrawn"
+      : !prior
+        ? "Check recorded"
+        : prior.withdrawn
+          ? "Check restored"
+          : "Check updated";
+    record(
+      `Check · ${check.title} · Version ${check.version}`,
+      `${action} · ${check.title} (${check.withdrawn ? "withdrawn" : check.status})`,
+      prior && describeCheck(prior),
+      describeCheck(check),
+    );
   }
   const previousLinks = before?.trackerLinks ?? [];
   const nextLinks = after?.trackerLinks ?? [];
