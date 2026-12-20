@@ -240,6 +240,7 @@ export const GoalCheck = Schema.Struct({
   recordedBy: GroupHistoryActor,
   recordedAt: IsoDateTime,
   withdrawn: Schema.Boolean,
+  userDefined: Schema.optionalKey(Schema.Literal(true)),
 });
 export type GoalCheck = typeof GoalCheck.Type;
 export const MAX_GOAL_CHECKS = 48;
