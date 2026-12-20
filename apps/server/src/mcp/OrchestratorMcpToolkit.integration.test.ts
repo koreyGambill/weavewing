@@ -1322,10 +1322,24 @@ describe("orchestrator MCP toolkit", () => {
             }),
           );
           expect(forged.message).toContain('Unknown arguments "recordingTurn", "runId"');
+          expect(
+            (yield* invoke("weave_thread_group_update", {
+              action: "set_relation",
+              groupId: goalId,
+              relation: "member",
+            })).isError,
+          ).not.toBe(true);
           const done = yield* invoke("weave_thread_group_update", finish);
           expect(done.isError).not.toBe(true);
           const retriedDone = yield* invoke("weave_thread_group_update", finish);
-          expect(retriedDone.structuredContent).toEqual(done.structuredContent);
+          expect(done.structuredContent).toMatchObject({
+            checkReporting: expect.stringContaining(
+              `Goal ${goalId} was marked done with 4 unresolved checks`,
+            ),
+          });
+          expect(retriedDone.structuredContent).toEqual({
+            sequence: Reflect.get(done.structuredContent!, "sequence"),
+          });
           const history = yield* invoke("weave_group_list", {
             history: { initiativeId: groupId, limit: 1 },
           });

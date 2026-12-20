@@ -36,6 +36,8 @@ export interface InventoryGoal {
       readonly reason?: string | null;
     };
   readonly helpers: ReadonlyArray<GoalHelper>;
+  readonly openCheckCount?: number;
+  readonly latestOpenCheckAt?: string | null;
 }
 
 export interface CurationTurn {
@@ -128,6 +130,12 @@ export function curationReasons(entry: InventoryGoal, turn: CurationTurn): Reado
   if (news.length > MAX_HELPERS) reasons.push(`${news.length - MAX_HELPERS} more helpers changed`);
   if (goal.status === "needs_you" && turn.userTurn)
     reasons.push("waits on the user, who just wrote");
+  if (
+    turn.userTurn &&
+    entry.latestOpenCheckAt != null &&
+    Date.parse(entry.latestOpenCheckAt) > curated
+  )
+    reasons.push("new check activity awaits a result");
   return reasons;
 }
 
@@ -174,6 +182,7 @@ function renderGoals(entries: ReadonlyArray<Entry>, now: number, instruction: st
   const indents = new Map<string, string>();
   let notesBudget = CHECKPOINT_NOTES_BUDGET;
   let initiative: string | undefined;
+  let hasOpenChecks = false;
   for (const { goal: entry, reasons } of entries) {
     if (entry.initiative !== initiative) {
       initiative = entry.initiative;
@@ -218,6 +227,10 @@ function renderGoals(entries: ReadonlyArray<Entry>, now: number, instruction: st
     );
     indents.set(goal.id, indent);
     if (changed) lines.push(`${indent}  changed: ${reasons.join("; ")}`);
+    if ((entry.openCheckCount ?? 0) > 0) {
+      hasOpenChecks = true;
+      lines.push(`${indent}  Checks awaiting results: ${entry.openCheckCount}`);
+    }
     if (entry.helpers.length === 0) continue;
     if (!changed) {
       lines.push(`${indent}  helpers: ${helperSummary(entry.helpers)}`);
@@ -228,6 +241,10 @@ function renderGoals(entries: ReadonlyArray<Entry>, now: number, instruction: st
     lines.push(`${indent}  helpers: ${helpers.join("; ")}${more > 0 ? `; ${more} more` : ""}`);
   }
   lines.push("</weave_goals>", instruction);
+  if (hasOpenChecks)
+    lines.push(
+      "When this work or a helper report gives you a check result, read weave_group_list by goalId and use record_check on the existing check now, even while the goal stays open. Report the evidence and actual outcome. A finished helper alone does not establish a result.",
+    );
   return lines.join("\n");
 }
 

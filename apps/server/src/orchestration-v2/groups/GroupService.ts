@@ -36,6 +36,7 @@ import {
   type ChannelEventInput,
 } from "../../notifications/NotificationService.ts";
 import { TicketTracker } from "../../ticketTracker/TicketTracker.ts";
+import { questionTargetIsInactive } from "../../waitingItems/waitingContext.ts";
 import { EventSinkV2 } from "../EventSink.ts";
 import { GroupDecision } from "./GroupDecision.ts";
 import {
@@ -50,6 +51,40 @@ import {
   validateGoalEvidence,
 } from "./GroupStore.ts";
 import { renderGoalCurationContext, type GoalCurationContext } from "./goalCurationContext.ts";
+
+function completionCheckReporting(
+  before: GroupProjection,
+  after: Pick<GroupProjection, "groups">,
+  goalId: GroupId,
+  actor: Extract<GroupMembershipActor, { kind: "thread" }>,
+) {
+  const goal = after.groups.find(({ id }) => id === goalId);
+  if (goal?.kind !== "goal" || goal.status !== "done") return undefined;
+  const prior = new Map(before.groups.map((group) => [group.id, group]));
+  const previous = prior.get(goalId);
+  if (previous === undefined || questionTargetIsInactive(previous, prior)) return undefined;
+  let initiative: Group | undefined = previous;
+  while (initiative?.kind === "goal")
+    initiative = initiative.parentId === null ? undefined : prior.get(initiative.parentId);
+  const mayReport =
+    goal.homeProject.environmentId === actor.environmentId &&
+    ((initiative?.leadThread?.threadId === actor.threadId &&
+      initiative.leadThread.environmentId === actor.environmentId) ||
+      before.memberships.some(
+        (membership) =>
+          membership.groupId === goalId &&
+          membership.relation === "member" &&
+          membership.thread.threadId === actor.threadId &&
+          membership.thread.environmentId === actor.environmentId,
+      ));
+  if (!mayReport) return undefined;
+  const remaining =
+    goal.checks?.filter(
+      (check) => !check.withdrawn && (check.status === "pending" || check.status === "running"),
+    ).length ?? 0;
+  if (remaining === 0) return undefined;
+  return `Goal ${goalId} was marked done with ${remaining} unresolved checks. Read weave_group_list by goalId and use record_check for any results you can substantiate. Leave checks without results unresolved and mention them in your reply.`;
+}
 
 export class GroupService extends Context.Service<
   GroupService,
@@ -358,6 +393,18 @@ const make = Effect.gen(function* () {
           const decisionFailure = decision.validateDecisionChanges();
           if (decisionFailure !== undefined) return yield* decisionFailure;
           const after = decision.snapshot();
+          const completedGoal =
+            input.type === "dispatch" && input.actor.kind === "thread"
+              ? commands.find(
+                  (command) => command.type === "group.set-status" && command.status === "done",
+                )
+              : undefined;
+          const checkReporting =
+            completedGoal?.type === "group.set-status" &&
+            input.type === "dispatch" &&
+            input.actor.kind === "thread"
+              ? completionCheckReporting(before, after, completedGoal.groupId, input.actor)
+              : undefined;
           const untitled = finishedEvents(before, after, environmentId, new Map());
           const leadIds = [
             ...new Set(
@@ -379,6 +426,7 @@ const make = Effect.gen(function* () {
           );
           return {
             committed: true,
+            ...(checkReporting === undefined ? {} : { checkReporting }),
             sequence: yield* recordGroupChange(sql, {
               type: input.type === "import" ? "groups.imported" : "groups.dispatched",
               command: { id: commandId, requestDigest },

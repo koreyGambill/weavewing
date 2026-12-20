@@ -295,6 +295,10 @@ const decodeGoalInventory = Schema.decodeUnknownEffect(
         initiative: Schema.String,
         parent: Schema.NullOr(Schema.Struct({ id: Schema.String, name: Schema.String })),
         goal: Group,
+        openChecks: Schema.Struct({
+          count: Schema.Number,
+          latestAt: Schema.NullOr(Schema.String),
+        }),
         status: Schema.NullOr(Schema.String),
         lastEdit: Schema.NullOr(
           Schema.fromJsonString(Schema.Struct({ actor: GroupHistoryActor, at: Schema.String })),
@@ -367,11 +371,13 @@ export const readGoalInventory = Effect.fn("GroupStore.readGoalInventory")(funct
   lead: ScopedThreadRef,
 ) {
   const [row] = yield* sql<{ readonly goals: string }>`
-    WITH RECURSIVE tree (group_id, payload_json, initiative_id, initiative_name, path) AS (
+    WITH RECURSIVE tree (group_id, payload_json, initiative_id, initiative_name, path, checks_suspended) AS (
       SELECT goal.group_id, goal.payload_json, initiative.group_id,
         json_extract(initiative.payload_json, '$.name'),
         printf('%010d %s/%010d %s', json_extract(initiative.payload_json, '$.order'),
-          initiative.group_id, json_extract(goal.payload_json, '$.order'), goal.group_id)
+          initiative.group_id, json_extract(goal.payload_json, '$.order'), goal.group_id),
+        COALESCE(json_extract(initiative.payload_json, '$.status'), 'active') = 'paused'
+          OR COALESCE(json_extract(goal.payload_json, '$.status'), 'active') = 'paused'
       FROM orchestration_group_projection AS initiative
       JOIN orchestration_group_projection AS goal ON goal.parent_id = initiative.group_id
       WHERE initiative.kind = 'initiative'
@@ -382,7 +388,10 @@ export const readGoalInventory = Effect.fn("GroupStore.readGoalInventory")(funct
         AND goal.kind = 'goal'
       UNION ALL
       SELECT child.group_id, child.payload_json, tree.initiative_id, tree.initiative_name,
-        tree.path || printf('/%010d %s', json_extract(child.payload_json, '$.order'), child.group_id)
+        tree.path || printf('/%010d %s', json_extract(child.payload_json, '$.order'), child.group_id),
+        tree.checks_suspended OR COALESCE(json_extract(child.payload_json, '$.status'), 'active')
+          IN ('paused', 'done', 'dropped')
+          OR COALESCE(json_extract(tree.payload_json, '$.status'), 'active') IN ('done', 'dropped')
       FROM tree
       JOIN orchestration_group_projection AS child ON child.parent_id = tree.group_id
       WHERE child.kind = 'goal'
@@ -400,6 +409,12 @@ export const readGoalInventory = Effect.fn("GroupStore.readGoalInventory")(funct
       ) END,
       'goal', json_remove(goal.payload_json, '$.checks'),
       'status', json_extract(goal.payload_json, '$.status'),
+      'openChecks', json((
+        SELECT json_object('count', COUNT(*), 'latestAt', MAX(json_extract(step.value, '$.recordedAt')))
+        FROM json_each(goal.payload_json, '$.checks') AS step
+        WHERE NOT goal.checks_suspended AND json_extract(step.value, '$.withdrawn') = 0
+          AND json_extract(step.value, '$.status') IN ('pending', 'running')
+      )),
       'lastEdit', (
         SELECT json_object('actor', json(event.actor_json), 'at', event.occurred_at)
         FROM (
@@ -469,30 +484,34 @@ export const readGoalInventory = Effect.fn("GroupStore.readGoalInventory")(funct
       )
   `.pipe(NodeSqliteClient.readOnly);
   const goals = yield* decodeGoalInventory(row!.goals);
-  return goals.map(({ initiative, parent, goal, status, lastEdit, helpers }): InventoryGoal => {
-    const byLead = lastEdit !== null && isLead(lastEdit.actor, lead);
-    return {
-      initiative,
-      parent,
-      outsideEdit: lastEdit === null || byLead ? null : lastEdit.actor.kind,
-      leadEditedAt: byLead ? lastEdit.at : null,
-      goal: { ...goal, status, reason: goal.statusReason ?? null },
-      helpers: helpers.map((helper) => {
-        const activity = helper.pendingSince === null ? helperActivity(helper.status) : "waiting";
-        return {
-          title: helper.title,
-          relation: helper.relation,
-          activity,
-          at:
-            activity === "waiting"
-              ? helper.pendingSince
-              : activity === "running"
-                ? helper.requestedAt
-                : helper.completedAt,
-        };
-      }),
-    };
-  });
+  return goals.map(
+    ({ initiative, parent, goal, status, lastEdit, helpers, openChecks }): InventoryGoal => {
+      const byLead = lastEdit !== null && isLead(lastEdit.actor, lead);
+      return {
+        initiative,
+        parent,
+        openCheckCount: openChecks.count,
+        latestOpenCheckAt: openChecks.latestAt,
+        outsideEdit: lastEdit === null || byLead ? null : lastEdit.actor.kind,
+        leadEditedAt: byLead ? lastEdit.at : null,
+        goal: { ...goal, status, reason: goal.statusReason ?? null },
+        helpers: helpers.map((helper) => {
+          const activity = helper.pendingSince === null ? helperActivity(helper.status) : "waiting";
+          return {
+            title: helper.title,
+            relation: helper.relation,
+            activity,
+            at:
+              activity === "waiting"
+                ? helper.pendingSince
+                : activity === "running"
+                  ? helper.requestedAt
+                  : helper.completedAt,
+          };
+        }),
+      };
+    },
+  );
 });
 
 /** Preflight and commit both require an open goal in the local projection. */

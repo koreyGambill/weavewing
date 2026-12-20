@@ -1459,7 +1459,7 @@ const layerBase: Layer.Layer<
       commitGroupChange: (transaction) =>
         commitThenPublishNow(transaction, (result) =>
           result.committed ? publishGroupChange : Effect.void,
-        ).pipe(Effect.map(({ sequence }) => ({ sequence }))),
+        ).pipe(Effect.map(({ committed: _committed, ...result }) => result)),
       subscribeGroupChanges: PubSub.subscribe(groupChanges),
       commitRejectedProjectCommand: (input) =>
         commitRejectedProjectCommandEffect(input).pipe(
