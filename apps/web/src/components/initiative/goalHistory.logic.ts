@@ -30,8 +30,8 @@ function sameTrackerLink(before: GroupTrackerLink, after: GroupTrackerLink) {
 
 /** Returns checks recorded or revised by this change, excluding copies in group snapshots. */
 export function changedCheckVersions(change: GroupHistoryChange) {
-  if (change.entity !== "group" || !change.before || !change.after) return [];
-  const prior = new Map(change.before.checks?.map((check) => [check.id, check]));
+  if (change.entity !== "group" || !change.after) return [];
+  const prior = new Map(change.before?.checks?.map((check) => [check.id, check]));
   return (change.after.checks ?? []).flatMap((after) => {
     const before = prior.get(after.id) ?? null;
     return before?.version === after.version ? [] : [{ before, after }];
