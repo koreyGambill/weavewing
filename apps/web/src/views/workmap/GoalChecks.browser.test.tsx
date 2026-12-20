@@ -29,7 +29,8 @@ vi.mock(import("../../state/use-atom-command"), async (original) => ({
 const environmentId = EnvironmentId.make("local");
 const initiativeId = GroupId.make("9d39480c-7749-4f82-8f58-1f19552ead43");
 const timestamp = "2026-01-01T00:00:00.000Z";
-const goal = Schema.decodeSync(Group)({
+const decodeGroup = Schema.decodeSync(Group);
+const goal = decodeGroup({
   id: "44c73848-f3c6-45fa-b906-43ccbc6cba32",
   name: "Preserve document access",
   parentId: null,
@@ -335,6 +336,69 @@ it("records the security starter as one batch of pending checks", async () => {
         expectedVersion: 0,
         check: { kind, status: "pending", title: expect.any(String) },
       })),
+    },
+  });
+});
+
+it("attaches and replaces reported test evidence while preserving the check outcome", async () => {
+  setup();
+  const check = { ...verification!, revision: "1234567890" };
+  const view = (current: typeof check) => (
+    <GoalChecks
+      initiativeId={initiativeId}
+      environmentId={environmentId}
+      goal={{ ...goal, checks: [current] }}
+    />
+  );
+  await using screen = await render(view(check));
+  await screen.getByRole("button", { name: "Verify the install Pending" }).click();
+  await screen.getByRole("button", { name: "Attach test report" }).click();
+  await screen.getByRole("combobox", { name: "Selection" }).click();
+  await page.getByRole("option", { name: "Selected", exact: true }).click();
+  await screen
+    .getByRole("textbox", { name: /Executed test names/ })
+    .fill("Restores document access");
+  await screen.getByRole("textbox", { name: /Tested commit/ }).fill("abcdef1234");
+  await screen
+    .getByRole("textbox", { name: /Why the tests relate/ })
+    .fill("The test opens a document after installation.");
+  await screen.getByRole("button", { name: "Save test report" }).click();
+  await expect.element(screen.getByRole("button", { name: "Attach test report" })).toBeVisible();
+
+  const first = rpc.dispatch.mock.calls[0]?.[0].input.commands[0];
+  expect(first).toMatchObject({
+    type: "group.record-check",
+    checkId: check.id,
+    expectedVersion: 1,
+    check: {
+      status: "pending",
+      testReport: {
+        attachmentVersion: 2,
+        selection: "selected",
+        executed: ["Restores document access"],
+        testedRevision: "abcdef1234",
+        criterion: check.title,
+      },
+    },
+  });
+  const saved = decodeGroup({
+    ...goal,
+    checks: [{ ...check, ...first.check, version: 2 }],
+  }).checks?.[0];
+  await screen.rerender(view({ ...saved!, revision: check.revision }));
+  await expect.element(screen.getByText("Stale for check revision")).toBeVisible();
+  await expect.element(screen.getByText("Restores document access")).toBeVisible();
+
+  await screen.getByRole("button", { name: "Replace test report" }).click();
+  await screen.getByRole("textbox", { name: /Tested commit/ }).fill(check.revision);
+  await screen.getByRole("button", { name: "Save replacement report" }).click();
+  await expect.element(screen.getByRole("button", { name: "Replace test report" })).toBeVisible();
+  const replacement = rpc.dispatch.mock.calls[1]?.[0].input.commands[0];
+  expect(replacement).toMatchObject({
+    expectedVersion: 2,
+    check: {
+      status: "pending",
+      testReport: { attachmentVersion: 3, supersedesVersion: 2, testedRevision: check.revision },
     },
   });
 });

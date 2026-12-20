@@ -30,6 +30,7 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "../../components/ui/toolt
 import { formatRelativeTimeLabel } from "../../timestampFormat";
 import { randomUUID } from "../../lib/utils";
 import { WorkmapEvidence } from "./WorkmapEvidence";
+import { TestReportDetails, TestReportEditor } from "./WorkmapTestReport";
 
 const kinds = {
   implementation: "Implementation",
@@ -84,6 +85,7 @@ export function GoalChecks({
   const mutation = useGoalMutation(environmentId);
   const panelId = useId();
   const [selected, setSelected] = useState<GoalCheckId | null>(null);
+  const [reportDraftVersion, setReportDraftVersion] = useState<number | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
   const checks = (goal.checks ?? []).filter((check) => !check.withdrawn);
   const withdrawn = (goal.checks ?? []).filter((check) => check.withdrawn);
@@ -99,6 +101,7 @@ export function GoalChecks({
 
   function select(id: GoalCheckId | null) {
     setHistoryOpen(false);
+    setReportDraftVersion(null);
     mutation.clearError();
     setDraft(null);
     setSelected(id);
@@ -375,6 +378,42 @@ export function GoalChecks({
                 <TooltipPopup>{new Date(check.recordedAt).toLocaleString()}</TooltipPopup>
               </Tooltip>
             </p>
+            {check.testReport && (
+              <TestReportDetails report={check.testReport} currentRevision={check.revision} />
+            )}
+            {mutation.allowed &&
+              (reportDraftVersion === null ? (
+                <Button
+                  size="xs"
+                  variant="outline"
+                  disabled={busy}
+                  onClick={() => {
+                    mutation.clearError();
+                    setReportDraftVersion(check.version);
+                  }}
+                >
+                  {check.testReport ? "Replace test report" : "Attach test report"}
+                </Button>
+              ) : reportDraftVersion === check.version ? (
+                <TestReportEditor
+                  check={check}
+                  busy={busy}
+                  onCancel={() => setReportDraftVersion(null)}
+                  onSave={async (testReport) => {
+                    if (await record(check.id, check.version, { ...checkInput(check), testReport }))
+                      setReportDraftVersion(null);
+                  }}
+                />
+              ) : (
+                <div>
+                  <p role="alert">
+                    This check changed. Reopen the report editor to use the latest version.
+                  </p>
+                  <Button size="xs" variant="ghost" onClick={() => setReportDraftVersion(null)}>
+                    Close report editor
+                  </Button>
+                </div>
+              ))}
             <Button
               size="xs"
               variant="outline"
@@ -391,7 +430,7 @@ export function GoalChecks({
                 check={check}
               />
             )}
-            {mutation.allowed && (
+            {mutation.allowed && reportDraftVersion === null && (
               <div className="flex flex-wrap gap-1.5">
                 {check.kind !== "review" &&
                   check.kind !== "security" &&
@@ -468,6 +507,7 @@ function checkInput(check: GoalCheck): GoalCheckInput {
     ...(url === undefined ? {} : { url }),
     ...(findings === undefined ? {} : { findings }),
     ...(decisionIds === undefined ? {} : { decisionIds }),
+    ...(check.testReport === undefined ? {} : { testReport: check.testReport }),
   };
 }
 
@@ -534,6 +574,7 @@ function CheckEditor({
           ...(url ? { url } : {}),
           ...(findings.length ? { findings } : {}),
           ...(decisionIds.length ? { decisionIds } : {}),
+          ...(record?.testReport === undefined ? {} : { testReport: record.testReport }),
         });
       }}
     >

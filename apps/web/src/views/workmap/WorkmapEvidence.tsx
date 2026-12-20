@@ -11,6 +11,8 @@ import { Button } from "../../components/ui/button";
 import { useThreadShells } from "../../state/entities";
 import { useEnvironmentQuery } from "../../state/query";
 import { RecordingUsage } from "./RecordingUsage";
+import { TestReportDetails } from "./WorkmapTestReport";
+import { testReportForVersion } from "./WorkmapTestReport.logic";
 
 type Props = { environmentId: EnvironmentId; initiativeId: GroupId; goal: Group; check: GoalCheck };
 
@@ -80,6 +82,7 @@ function CheckHistory({ environmentId, initiativeId, goal, check }: Props) {
       <ol className="divide-y divide-border">
         {records.map(({ entry, check: version }) => {
           const { actor, recordingTurn } = entry;
+          const testReport = testReportForVersion(version.version, version.testReport);
           const source =
             actor.kind === "thread"
               ? threads.find(
@@ -119,6 +122,9 @@ function CheckHistory({ environmentId, initiativeId, goal, check }: Props) {
                 </p>
               )}
               {version.revision && <p>Revision {version.revision}</p>}
+              {testReport && (
+                <TestReportDetails report={testReport} currentRevision={check.revision} />
+              )}
               {version.url && (
                 <a
                   className="underline"
