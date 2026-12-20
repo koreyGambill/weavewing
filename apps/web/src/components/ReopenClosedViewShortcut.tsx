@@ -25,6 +25,7 @@ import {
   useRightPanelStore,
 } from "../rightPanelStore";
 import { appAtomRegistry } from "../rpc/atomRegistry";
+import { useToolSidebarStore } from "../toolSidebarStore";
 import { openPullRequestInWork } from "./pullRequest/openPullRequestInWork";
 import { readProject, readThreadShell } from "../state/entities";
 import { previewEnvironment } from "../state/preview";
@@ -125,6 +126,7 @@ export function ReopenClosedViewShortcut() {
     }
     useClosedViewStore.getState().remove(restore.id);
     if (globalPullRequests) {
+      useToolSidebarStore.getState().dispatch({ type: "lock", thread: null });
       openPullRequestInWork();
     } else {
       const draftId = thread === null ? drafts.getDraftIdByRef(ref) : null;

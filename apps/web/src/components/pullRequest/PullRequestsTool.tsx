@@ -123,7 +123,7 @@ import {
 } from "./pullRequestProjectAssignment.logic";
 import { useThreadShell } from "~/state/entities";
 import { ThreadPullRequestsPanel } from "./ThreadPullRequestsPanel";
-import { pullRequestWorkListScope } from "./pullRequestWorkScope.logic";
+import { pullRequestWorkListScope, pullRequestWorkPanelRef } from "./pullRequestWorkScope.logic";
 import { APP_BASE_NAME } from "~/branding";
 
 function getShortcutContext() {
@@ -190,7 +190,7 @@ export function PullRequestsTool({
 }) {
   const id = useId();
   const [search, setSearch] = useState<PullRequestsSearch>(readPullRequestListPreferences);
-  const [panelRef] = useState(() =>
+  const [boardRef] = useState(() =>
     shared
       ? PULL_REQUESTS_PANEL_REF
       : {
@@ -198,6 +198,7 @@ export function PullRequestsTool({
           environmentId: EnvironmentId.make(`pull-requests-tool-${id.replaceAll(":", "")}`),
         },
   );
+  const panelRef = pullRequestWorkPanelRef(boardRef, thread);
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- a tile's board owns its temporary detail tabs
   useEffect(() => {
     if (shared) return;
@@ -288,10 +289,7 @@ function PullRequestsWorkspace({
     selectSelectedRightPanelSurface(state.byThreadKey, rightPanelRef),
   );
   const selectedPullRequestSurface =
-    selectedRightPanelSurface?.kind === "pull-request" &&
-    (thread === null || selectedRightPanelSurface.environmentId === thread.environmentId)
-      ? selectedRightPanelSurface
-      : null;
+    selectedRightPanelSurface?.kind === "pull-request" ? selectedRightPanelSurface : null;
   const activePullRequestSurface = rightPanelState.isOpen ? selectedPullRequestSurface : null;
   const openPanelPullRequestUrl = useOpenPanelPullRequestUrl(
     thread === null || activePullRequestSurface !== null ? rightPanelRef : null,
@@ -306,6 +304,7 @@ function PullRequestsWorkspace({
         : [];
   const panelEnvironmentId =
     (renderedPullRequestSurface?.environmentId as EnvironmentId | undefined) ??
+    thread?.environmentId ??
     selectedProject?.environmentId ??
     null;
   const panelSummary = useSharedPullRequestSummary(
@@ -1496,7 +1495,12 @@ function PullRequestsWorkspace({
             size="xs"
             variant={showProject ? "ghost" : "secondary"}
             aria-pressed={!showProject}
-            onClick={() => setShowProject(false)}
+            onClick={() => {
+              if (!showProject) return;
+              if (rightPanelRef !== null) useRightPanelStore.getState().close(rightPanelRef);
+              updateSearch(clearedSelection);
+              setShowProject(false);
+            }}
           >
             This thread
           </Button>
