@@ -19,8 +19,8 @@ import { Button } from "../../components/ui/button";
 import { useThreadShells } from "../../state/entities";
 import { useEnvironmentQuery } from "../../state/query";
 import { useEnvironmentScope } from "../../state/session";
-import { threadInsightsGet } from "../../state/threadInsights";
 import { recordingRunUsage } from "./WorkmapEvidence.logic";
+import { useWorkmapRunUsage } from "./useWorkmapRunUsage";
 
 type Props = { environmentId: EnvironmentId; initiativeId: GroupId; goal: Group; check: GoalCheck };
 
@@ -194,14 +194,7 @@ function CheckHistory({ environmentId, initiativeId, goal, check }: Props) {
 function RecordingUsage({ thread, runId }: { thread: ScopedThreadRef; runId: RunId }) {
   const [open, setOpen] = useState(false);
   const canRead = useEnvironmentScope(thread.environmentId, AuthOrchestrationReadScope);
-  const query = useEnvironmentQuery(
-    open && canRead
-      ? threadInsightsGet({
-          environmentId: thread.environmentId,
-          input: { threadId: thread.threadId, runId },
-        })
-      : null,
-  );
+  const query = useWorkmapRunUsage(thread, runId, open && canRead);
   if (!canRead)
     return (
       <p className="text-muted-foreground">Recording run usage requires thread read access.</p>

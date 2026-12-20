@@ -2,22 +2,14 @@ import { AuthOrchestrationReadScope, type RunId, type ScopedThreadRef } from "@w
 import { useState } from "react";
 
 import { Button } from "../../components/ui/button";
-import { useEnvironmentQuery } from "../../state/query";
 import { useEnvironmentScope } from "../../state/session";
-import { threadInsightsGet } from "../../state/threadInsights";
 import { recordingRunUsage } from "./WorkmapEvidence.logic";
+import { useWorkmapRunUsage } from "./useWorkmapRunUsage";
 
 export function LatestRunUsage({ thread, runId }: { thread: ScopedThreadRef; runId: RunId }) {
   const [open, setOpen] = useState(false);
   const canRead = useEnvironmentScope(thread.environmentId, AuthOrchestrationReadScope);
-  const query = useEnvironmentQuery(
-    open && canRead
-      ? threadInsightsGet({
-          environmentId: thread.environmentId,
-          input: { threadId: thread.threadId, runId },
-        })
-      : null,
-  );
+  const query = useWorkmapRunUsage(thread, runId, open && canRead);
   if (!canRead) return null;
   const usage = query.data && recordingRunUsage(query.data, thread.threadId, runId);
   return (
