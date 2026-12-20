@@ -681,56 +681,70 @@ function ActivityRows({
         const state = entry?.state;
         const interval = timeline?.get(key);
         return (
-          <li key={key} className="min-w-0">
+          <li
+            key={key}
+            className={cn(
+              "min-w-0",
+              timeline &&
+                "rounded-md border @2xl/side-tool:grid @2xl/side-tool:grid-cols-[minmax(0,1fr)_10rem] @2xl/side-tool:items-center",
+            )}
+          >
             <ThreadOpenLink
               ref={key === selectedThreadKey ? scrollSelectedIntoView : undefined}
               thread={scopeThreadRef(thread.environmentId, thread.id)}
               aria-label={thread.title}
               data-selected={key === selectedThreadKey ? "" : undefined}
               className={cn(
-                "block rounded-md border bg-muted/30 px-2 py-1.5 hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring",
+                "block rounded-md px-2 py-1.5 hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring",
+                timeline
+                  ? "@2xl/side-tool:grid @2xl/side-tool:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] @2xl/side-tool:items-center @2xl/side-tool:gap-3"
+                  : "border bg-muted/30",
                 key === selectedThreadKey && SELECTED_THREAD_CLASS,
               )}
             >
-              <span className="block font-medium break-words">{thread.title}</span>
-              <span className="flex flex-wrap items-center gap-x-2 gap-y-1 text-muted-foreground">
-                {leadKey === key ? <span>lead</span> : null}
-                {thread.delegateRole ? (
-                  <span className="capitalize">{thread.delegateRole}</span>
-                ) : thread.delegatedFrom ? (
-                  <span>Delegated</span>
-                ) : null}
-                {!thread.delegateRole && thread.lineage.relationshipToParent === "subagent" ? (
-                  <span>Subagent</span>
-                ) : null}
-                {thread.runtime?.providerName ? <span>{thread.runtime.providerName}</span> : null}
-                {thread.modelSelection?.model ? (
-                  <span className="break-all">{thread.modelSelection.model}</span>
-                ) : null}
-                {entry && state ? (
-                  <span className="flex items-center gap-1">
-                    <StateDot state={state} stalled={entry.stalled} />
-                    {STATE_LABELS[state]}
-                  </span>
-                ) : null}
-                {entry ? <ThreadChips thread={entry} now={now} /> : null}
+              <span className="block min-w-0">
+                <span className="block font-medium break-words">{thread.title}</span>
+                <span className="flex flex-wrap items-center gap-x-2 gap-y-1 text-muted-foreground">
+                  {leadKey === key ? <span>lead</span> : null}
+                  {thread.delegateRole ? (
+                    <span className="capitalize">{thread.delegateRole}</span>
+                  ) : thread.delegatedFrom ? (
+                    <span>Delegated</span>
+                  ) : null}
+                  {!thread.delegateRole && thread.lineage.relationshipToParent === "subagent" ? (
+                    <span>Subagent</span>
+                  ) : null}
+                  {thread.runtime?.providerName ? <span>{thread.runtime.providerName}</span> : null}
+                  {thread.modelSelection?.model ? (
+                    <span className="break-all">{thread.modelSelection.model}</span>
+                  ) : null}
+                  {entry && state ? (
+                    <span className="flex items-center gap-1">
+                      <StateDot state={state} stalled={entry.stalled} />
+                      {STATE_LABELS[state]}
+                    </span>
+                  ) : null}
+                  {entry ? <ThreadChips thread={entry} now={now} /> : null}
+                </span>
               </span>
               {timeline?.size ? (
-                <span className="mt-1.5 block text-muted-foreground">
+                <span className="mt-1.5 grid min-w-0 items-center gap-1.5 text-muted-foreground @2xl/side-tool:mt-0 @2xl/side-tool:grid-cols-[minmax(0,1fr)_6rem]">
                   {interval ? (
                     <>
-                      <span className="relative mb-1 block h-1.5 rounded-full bg-muted" aria-hidden>
+                      <span className="relative block h-2 rounded-sm bg-muted" aria-hidden>
                         <span
                           data-run-interval
                           className={cn(
-                            "absolute h-full rounded-full",
-                            interval.active ? "bg-primary" : "bg-muted-foreground",
+                            "absolute h-full rounded-sm",
+                            interval.active ? "bg-primary" : "bg-info/70",
                           )}
                           style={{ left: `${interval.offset}%`, width: `${interval.width}%` }}
                         />
                       </span>
-                      {interval.durationMs === 0 ? "0ms" : formatDuration(interval.durationMs)}
-                      {interval.active ? " elapsed" : null}
+                      <span className="tabular-nums @2xl/side-tool:text-right">
+                        {interval.durationMs === 0 ? "0ms" : formatDuration(interval.durationMs)}
+                        {interval.active ? " elapsed" : null}
+                      </span>
                     </>
                   ) : (
                     "Duration unknown"
