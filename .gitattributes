@@ -7,3 +7,5 @@
 packages/source-control-github/schema/** linguist-generated
 apps/server/schema/** linguist-generated
 **/*.graphql.ts linguist-generated
+# git archive writes the archived commit into this stamp; a checkout keeps the placeholder.
+scripts/lib/source-commit.txt export-subst
