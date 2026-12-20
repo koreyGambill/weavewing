@@ -853,8 +853,10 @@ Select text in a completed message and choose **Comment**, or press <kbd>Cmd</kb
 (<kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>M</kbd> on Windows and Linux), to ask about exactly that
 passage. A fast model answers in a few sentences within a second or two. A hidden side chat then
 checks the answer against the code with the thread's model and updates the comment when it
-learns more. Open **Updates** above the composer to view or dismiss each revision
-individually. Opening the list keeps the other revisions unread.
+learns more. Open **Updates** above the composer to read the question and the
+checked answer together. **Go to original** opens the message or diff. If
+the original is unavailable, the saved answer stays in **Updates**. Choose
+**Mark read** to clear just that revision.
 
 Commented text is underlined, with a marker beside the line; click either to open the comment.
 Reply to continue, **Go deeper** for a full answer, **Resolve** when you're done, or **Pop out**
