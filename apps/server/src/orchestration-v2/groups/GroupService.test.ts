@@ -2844,12 +2844,13 @@ it.effect(
       assert.equal(retry.sequence, inconclusive.sequence);
       const testReport = {
         attachmentVersion: 3,
-        selection: "skipped" as const,
-        outcome: "unknown" as const,
-        executed: [],
+        selection: "selected" as const,
+        outcome: "passed" as const,
+        executed: ["Formats the date"],
+        testedRevision: "deadbee",
         criterion: "Public interface coverage",
-        relevance: "unknown" as const,
-        rationale: "Missing fixture",
+        relevance: "unrelated" as const,
+        rationale: "The date test never checks the public interface.",
       };
       const attached = yield* run(
         "review-attach",
@@ -2909,6 +2910,7 @@ it.effect(
         ],
       );
       assert.equal(earlier.entries[0]?.check?.attemptReason, "Missing fixture");
+      assert.equal(earlier.entries[0]?.check?.revision, "abc");
       assert.equal(earlier.entries[0]?.check?.reason, "Review the public interface.");
       assert.deepEqual(earlier.entries[0]?.check?.testReport, testReport);
       assert.deepEqual(latest.entries[0]?.check?.testReport, testReport);

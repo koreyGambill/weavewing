@@ -34,6 +34,7 @@ test(
       {type:'group.set-lead',groupId:initiative,threadId},
       {type:'group.create',groupId:goal,kind:'goal',parentId:initiative,name:'Protect hidden columns'},
       {type:'group.create',groupId:other,kind:'goal',parentId:initiative,name:'Verify the Mac installer'},
+      {type:'group.record-check',groupId:goal,checkId:crypto.randomUUID(),expectedVersion:0,check:{title:'Verify export rules',kind:'security',status:'pending',revision:'b91c02a'}},
       ...['implementation','test'].map((kind,i)=>({type:'group.record-check',groupId:goal,checkId:crypto.randomUUID(),expectedVersion:0,check:{title:i?'Test':'Implement',kind,status:'passed'}})),
       {type:'group.record-check',groupId:goal,checkId,expectedVersion:0,check:{title:'Access review',kind:'review',status:'failed',summary:'One export path still exposes hidden columns.',findings:['CSV ignores the visibility filter.']}},
       ...['docs','landing','verification'].map((kind,i)=>({type:'group.record-check',groupId:goal,checkId:crypto.randomUUID(),expectedVersion:0,check:{title:['Document','Land','Verify'][i],kind,status:'pending'}}))
@@ -53,11 +54,46 @@ test(
     await app.screenshot("review");
     await activate("Maximize side panel");
     await activate(/Verify the Mac installer/);
+    await activate("Customize starters");
+    await screen.getByRole("textbox", "Step 1 name").fill("Build the signed app");
+    await app.screenshot("starters");
+    await activate("Save starters");
+    await expect(screen.getByRole("button", "Start with code checks")).toBeVisible();
     await activate("Start with security checks");
     await expect(screen.getByRole("button", "Security review Pending")).toBeVisible();
     await app.screenshot("expanded");
     await activate("History and token usage");
     await expect(screen.getByText("CSV ignores the visibility filter.")).toBeVisible();
     await app.screenshot("history");
+    await activate("Verify export rules Pending");
+    await activate("Record inconclusive attempt");
+    await screen.getByRole("textbox", "Attempt reason").fill("The export fixture is missing.");
+    await activate("Save attempt");
+    await expect(screen.getByText("Last attempt · Inconclusive")).toBeVisible();
+    await activate("Attach test report");
+    const choose = async (label: string, option: string) => {
+      await screen.getByRole("combobox", label).tap();
+      await screen.getByRole("option", option, { exact: true }).tap();
+    };
+    await choose("Selection", "Selected");
+    await choose("Reported result", "Passed");
+    await choose("Relevance", "Unrelated");
+    await screen.getByRole("textbox", /Tested commit/).fill("acd5123");
+    await screen.getByRole("textbox", /Executed test names/).fill("Formats the export date");
+    await screen
+      .getByRole("textbox", /Why the tests relate/)
+      .fill("The date test never checks hidden columns.");
+    await activate("Save test report");
+    await expect(screen.getByText(/Stale for check revision/)).toBeVisible();
+    await expect(screen.getByText("Last attempt · Inconclusive")).toBeVisible();
+    await expect(screen.getByRole("button", "Verify export rules Pending")).toBeVisible();
+    await app.screenshot("pending-evidence");
+    await activate("History and token usage");
+    await expect(screen.getByText(/Attempt reason · The export fixture is missing/)).toBeVisible();
+    await expect(screen.getByText(/Test report attached by a user/)).toBeVisible();
+    await browser.evaluate(
+      'document.querySelector("[aria-label^=Check][aria-label$=history]")?.scrollIntoView({block:"center"})',
+    );
+    await app.screenshot("attempt-history");
   },
 );

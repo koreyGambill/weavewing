@@ -82,8 +82,9 @@ function CheckHistory({ environmentId, initiativeId, goal, check }: Props) {
       <ol className="divide-y divide-border">
         {records.map(({ entry, check: version }) => {
           const { actor, recordingTurn } = entry;
-          const inconclusive = !version.withdrawn && version.attemptOutcome === "inconclusive";
           const testReport = testReportForVersion(version.version, version.testReport);
+          const inconclusive =
+            !testReport && !version.withdrawn && version.attemptOutcome === "inconclusive";
           const source =
             actor.kind === "thread"
               ? threads.find(
@@ -103,13 +104,21 @@ function CheckHistory({ environmentId, initiativeId, goal, check }: Props) {
                     : version.status}
               </p>
               <p className="text-muted-foreground">
-                {inconclusive && "Attempt recorded by "}
+                {testReport
+                  ? "Test report attached by "
+                  : inconclusive
+                    ? "Attempt recorded by "
+                    : null}
                 {actor.kind === "thread" && source ? (
                   <ThreadLink thread={actor} title={source.title} />
                 ) : actor.kind === "thread" ? (
                   "Agent thread unavailable"
                 ) : actor.kind === "user" ? (
-                  "A user"
+                  testReport || inconclusive ? (
+                    "a user"
+                  ) : (
+                    "A user"
+                  )
                 ) : (
                   "System"
                 )}

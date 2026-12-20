@@ -448,9 +448,6 @@ export class GroupDecision {
             ) ||
             report.attachmentVersion !== expectedVersion + 1 ||
             report.supersedesVersion !== priorReport?.attachmentVersion ||
-            (report.testedRevision !== undefined &&
-              previous.revision !== undefined &&
-              report.testedRevision !== previous.revision) ||
             ((report.selection === "skipped" || report.selection === "no-match") &&
               (report.executed.length > 0 || report.outcome !== "unknown"))
           ) {

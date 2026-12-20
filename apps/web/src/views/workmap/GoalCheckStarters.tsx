@@ -252,24 +252,26 @@ function StarterEditor({
                   onChange={(event) => edit(index, { title: event.target.value })}
                 />
               </div>
-              <Select
-                items={kindItems}
-                value={row.kind}
-                onValueChange={(kind) => {
-                  if (isKind(kind)) edit(index, { kind });
-                }}
-              >
-                <SelectTrigger size="sm" aria-label={`Step ${index + 1} kind`}>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectPopup>
-                  {kindItems.map(({ value, label }) => (
-                    <SelectItem key={value} value={value}>
-                      {label}
-                    </SelectItem>
-                  ))}
-                </SelectPopup>
-              </Select>
+              <div className="w-36">
+                <Select
+                  items={kindItems}
+                  value={row.kind}
+                  onValueChange={(kind) => {
+                    if (isKind(kind)) edit(index, { kind });
+                  }}
+                >
+                  <SelectTrigger size="sm" aria-label={`Step ${index + 1} kind`}>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectPopup>
+                    {kindItems.map(({ value, label }) => (
+                      <SelectItem key={value} value={value}>
+                        {label}
+                      </SelectItem>
+                    ))}
+                  </SelectPopup>
+                </Select>
+              </div>
               <Button
                 size="icon-xs"
                 variant="ghost"
