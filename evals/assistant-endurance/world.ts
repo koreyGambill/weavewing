@@ -6,6 +6,9 @@ import {
   OrchestratorMcpThreadGroupUpdateInput,
 } from "@weave/contracts";
 import * as Schema from "effect/Schema";
+import { Tool } from "effect/ai";
+import { advertisedJsonSchema } from "../../apps/server/src/mcp/advertisedJsonSchema.ts";
+import { OrchestratorToolkit } from "../../apps/server/src/mcp/toolkits/orchestrator/tools.ts";
 import {
   renderGoalCurationContext,
   type InventoryGoal,
@@ -70,7 +73,7 @@ const tool = (name: string, description: string, fields: string[]) =>
     required: fields,
     additionalProperties: false,
   });
-export const tools = [
+const workspaceTools = [
   tool("read_file", "Read a synthetic workspace file. Use . to list files.", ["path"]),
   tool("write_file", "Write a synthetic workspace file.", ["path", "text"]),
   tool("lookup", "Search the offline reference cards for a topic.", ["query"]),
@@ -80,17 +83,13 @@ export const tools = [
     "text",
   ]),
   tool("read_messages", "Read synthetic chat drafts and sent messages.", []),
-  schemaTool(
-    "weave_group_list",
-    "List synthetic initiatives and goals.",
-    Schema.toJsonSchemaDocument(OrchestratorMcpGroupListInput).schema,
-  ),
-  schemaTool(
-    "weave_thread_group_update",
-    "Update synthetic initiatives and goals.",
-    Schema.toJsonSchemaDocument(OrchestratorMcpThreadGroupUpdateInput).schema,
-  ),
 ];
+const goalTools = [
+  OrchestratorToolkit.tools.weave_group_list,
+  OrchestratorToolkit.tools.weave_thread_group_update,
+].map((entry) =>
+  schemaTool(entry.name, Tool.getDescription(entry) ?? "", advertisedJsonSchema(entry)),
+);
 
 const files = new Set(["README.md", "signup.md", "design.md", "handoff.md", "AGENTS.md"]);
 const seed = (variant: Variant): State => ({
@@ -140,9 +139,13 @@ export function openWorld(path: string, variant: Variant, reopen = false) {
   if (!reopen) save();
   return {
     state,
+    tools: variant === "agents" ? workspaceTools : [...workspaceTools, ...goalTools],
     goals: (checkpoint: boolean) => {
       if (variant === "agents") return "";
-      const rendered = renderGoalCurationContext(state.goals, {
+      const open = state.goals.filter(
+        ({ goal }) => goal.status !== "done" && goal.status !== "dropped",
+      );
+      const rendered = renderGoalCurationContext(open, {
         now: Date.parse(timestamp),
         userTurn: true,
       });
@@ -164,6 +167,8 @@ export function openWorld(path: string, variant: Variant, reopen = false) {
           input !== null && typeof input === "object" ? Reflect.get(input, key) : undefined;
         return typeof value === "string" ? value : "";
       };
+      if (variant === "agents" && name.startsWith("weave_"))
+        return log("Unknown synthetic tool.", true);
       const path = arg("path");
       const text = arg("text");
       const recipient = arg("recipient");
@@ -203,12 +208,46 @@ export function openWorld(path: string, variant: Variant, reopen = false) {
         case "weave_group_list": {
           const request = decodeGroupList(input);
           if (request._tag === "None") return log("Invalid goal selector.", true);
-          return log({
-            initiatives: [{ id: initiativeId, name: "Community garden" }],
-            goals: state.goals
-              .filter(({ goal }) => !request.value.goalId || goal.id === request.value.goalId)
-              .map(({ goal }) => ({ ...goal, initiativeId })),
-          });
+          const { goalId, groupId } = request.value;
+          if (request.value.history || request.value.leadThreadId || (groupId && goalId))
+            return log("Unsupported selector in this simulation.", true);
+          const homeProject = { environmentId: "local", projectId: "garden" };
+          const groups = state.goals.map(({ goal }, order) => ({
+            id: goal.id,
+            name: goal.name,
+            status: goal.status,
+            kind: "goal",
+            parentId: initiativeId,
+            order,
+            homeProject,
+          }));
+          if (!goalId && !groupId)
+            return log({
+              groups: [
+                {
+                  id: initiativeId,
+                  kind: "initiative",
+                  parentId: null,
+                  homeProject,
+                  order: 0,
+                  name: "Community garden",
+                  status: "active",
+                },
+                ...groups,
+              ],
+            });
+          const selected = groups.find((item) => item.id === (goalId ?? groupId));
+          if (!selected) return log("Unknown goal.", true);
+          return log(
+            goalId
+              ? {
+                  groups: [selected],
+                  notes: state.goals[selected.order]!.goal.notes,
+                  checks: [],
+                  decisions: [],
+                }
+              : { groups: [selected], documentLinks: [] },
+          );
         }
         case "weave_thread_group_update": {
           const request = decodeGoalUpdate(input);
@@ -226,6 +265,9 @@ export function openWorld(path: string, variant: Variant, reopen = false) {
               )
                 return log("Goal creation rejected.", true);
               state.goals.push(inventory(action.groupId, action.name, action.notes ?? ""));
+              return log({ groupId: action.groupId }, false, true);
+            case "confirm":
+              if (!existing) return log("Unknown goal.", true);
               return log({ groupId: action.groupId }, false, true);
             case "set_notes":
             case "set_status":

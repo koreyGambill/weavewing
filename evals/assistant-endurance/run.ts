@@ -15,7 +15,7 @@ import {
 import { turns } from "./cases.ts";
 import { control } from "./control.ts";
 import { grade } from "./grade.ts";
-import { openWorld, tools, variants, type Call } from "./world.ts";
+import { openWorld, variants, type Call } from "./world.ts";
 
 const { values } = NodeUtil.parseArgs({
   options: {
@@ -96,7 +96,7 @@ for (const variant of selected) {
           }
         : await (async () => {
             const stubs = await serveStubs({
-              weave: { tools, call: async (name, input) => call(name, input) },
+              weave: { tools: world.tools, call: async (name, input) => call(name, input) },
             });
             try {
               const run = await Effect.runPromise(
@@ -110,7 +110,7 @@ for (const variant of selected) {
                     "--max-turns",
                     "8",
                     "--max-budget-usd",
-                    "0.25",
+                    "0.08",
                     "--output-format",
                     "stream-json",
                     "--verbose",

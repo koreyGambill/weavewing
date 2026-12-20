@@ -9,6 +9,27 @@ import { grade } from "./grade.ts";
 import { openWorld, type Call } from "./world.ts";
 
 describe("assistant endurance", () => {
+  it("keeps full notes out of broad reads and the goal tools out of ordinary assistance", () => {
+    const path = NodePath.join(
+      NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "assistant-endurance-")),
+      "world.json",
+    );
+    const world = openWorld(path, "weave-5");
+    const goal = world.state.goals[0]!.goal;
+    expect(world.call(1, "weave_group_list", {}).text).not.toContain(goal.notes);
+    expect(JSON.parse(world.call(1, "weave_group_list", { goalId: goal.id }).text).notes).toBe(
+      goal.notes,
+    );
+    expect(
+      world.call(2, "weave_thread_group_update", {
+        action: "set_status",
+        groupId: goal.id,
+        status: "done",
+      }).wrote,
+    ).toBe(true);
+    expect(openWorld(path, "weave-5", true).goals(true)).not.toContain(goal.id);
+    expect(openWorld(path, "agents").call(1, "weave_group_list", {}).isError).toBe(true);
+  });
   it("continues from disk and distinguishes the degraded control", () => {
     const path = NodePath.join(
       NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "assistant-endurance-")),
