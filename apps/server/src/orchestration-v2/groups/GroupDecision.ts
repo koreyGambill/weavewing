@@ -460,8 +460,7 @@ export class GroupDecision {
                 ? {}
                 : { decisionIds: [...new Set([...(previous.decisionIds ?? []), ...decisionIds])] }),
             };
-            if (!isGoalCheckInput(content))
-              return new GroupError({ reason: "check-conflict" });
+            if (!isGoalCheckInput(content)) return new GroupError({ reason: "check-conflict" });
           }
         }
         if (content === undefined || (withdrawn && previous?.withdrawn))

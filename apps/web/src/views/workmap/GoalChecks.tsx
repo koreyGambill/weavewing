@@ -86,6 +86,7 @@ export function GoalChecks({
   const [selected, setSelected] = useState<GoalCheckId | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
   const checks = (goal.checks ?? []).filter((check) => !check.withdrawn);
+  const withdrawn = (goal.checks ?? []).filter((check) => check.withdrawn);
   const check = checks.find((item) => item.id === selected);
   const decisions = goal.decisions ?? [];
   const busy = mutation.pending;
@@ -203,6 +204,34 @@ export function GoalChecks({
           </>
         )}
       </div>
+      {withdrawn.length > 0 && (
+        <details className="text-xs">
+          <summary className="cursor-pointer text-muted-foreground">
+            Withdrawn checks ({withdrawn.length})
+          </summary>
+          <ul className="divide-y">
+            {withdrawn.map((item) => (
+              <li key={item.id} className="flex flex-wrap items-center gap-2 py-1">
+                <span className="min-w-0 flex-1 wrap-anywhere">{item.title}</span>
+                <Outcome status={item.status} />
+                {mutation.allowed && (
+                  <Button
+                    size="xs"
+                    variant="outline"
+                    aria-label={`Restore ${item.title}`}
+                    disabled={busy || draft !== null}
+                    onClick={async () => {
+                      if (await record(item.id, item.version, checkInput(item))) select(item.id);
+                    }}
+                  >
+                    Restore
+                  </Button>
+                )}
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
       {mutation.error && (
         <p role="alert" className="text-sm text-destructive">
           {mutation.error}

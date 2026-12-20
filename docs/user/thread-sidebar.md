@@ -339,8 +339,26 @@ shows only while initiatives are turned on, and **Bitwing** only where this conn
 read Bitwing and it is turned on under **Settings > Tools**. In a narrow panel the tabs use
 short names and wrap onto a second row.
 
-The **Workmap** tab groups threads by initiative and goal. Choose **Open in Workmap**
-from a thread to locate it on the canvas.
+In **Work → Workmap**, expand an initiative and a goal to see its checks and
+agent activity. Choose **Open in Workmap** from a thread to locate it on the
+canvas. Switch to **List** to follow threads and what they are waiting for.
+
+Choose **Add check** for a single item, or start an empty checklist with code
+or security checks. Work in any order. For example, add a second landing for
+another repository and leave verification open until someone tests both
+changes together. A check records a report. Passing a check or landing a
+change leaves the goal open.
+
+Select a review and choose **Edit details** to record its outcome, findings,
+revision, evidence link and related decisions. Waiving a check requires a
+reason. The initiative lead or a member of the goal can report a pass or
+failure on a pending step you added. Agents cannot waive your checks.
+
+**History and token usage** shows how a check changed. When an agent recorded
+a version, **Recording turn** opens the exchange where it recorded the result.
+Token counts cover that run, which might be only part of the review.
+**Withdraw check** removes a step from the active list. Expand **Withdrawn
+checks** to restore it.
 
 Open **Work → Initiative** or **Goals** above the composer. **By initiative**
 shows goal counts and current activity before you expand a row. **Recent goals**

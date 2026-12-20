@@ -271,6 +271,35 @@ it("reopens a passed check and withdraws the next recorded version", async () =>
       ],
     },
   });
+  const withdrawn = { ...passed, version: 4, withdrawn: true, status: "pending" as const };
+  await screen.rerender(
+    <GoalChecks
+      initiativeId={initiativeId}
+      environmentId={environmentId}
+      goal={{ ...goal, checks: [withdrawn] }}
+    />,
+  );
+  const restore = screen.getByRole("button", { name: "Restore Verify the install" });
+  screen.getByText("Withdrawn checks (1)").element().focus();
+  await userEvent.keyboard("{Enter}");
+  await expect.element(restore).toBeVisible();
+  restore.element().focus();
+  await userEvent.keyboard("{Enter}");
+  expect(rpc.dispatch).toHaveBeenNthCalledWith(3, {
+    environmentId,
+    input: {
+      commandId: expect.any(String),
+      commands: [
+        {
+          type: "group.record-check",
+          groupId: goal.id,
+          checkId: passed.id,
+          expectedVersion: 4,
+          check: { kind: "verification", status: "pending", title: "Verify the install" },
+        },
+      ],
+    },
+  });
 });
 
 it("records the security starter as one batch of pending checks", async () => {
