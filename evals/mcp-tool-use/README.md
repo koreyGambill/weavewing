@@ -668,3 +668,48 @@ Each sample read the depended-on parked thread in the index case and no other, a
 2. From `evals/`, run `pnpm mcp-tool-use:trim-capture <claude|codex> <capture.json> mcp-tool-use/templates/<claude|codex>.json.gz`. It keeps only what `run.ts` reads, and removes user instructions, the user's own skills and agents, account ids, and home paths.
 3. Read the output for user data before you commit it: `zcat <file> | less`.
 4. Run the full eval on the old and new templates, and compare.
+
+## Goal reporting
+
+From the eval package, run:
+
+```sh
+node mcp-tool-use/run.ts --goal-reporting <absolute-new-output-directory> <absolute-candidate-description-file>
+```
+
+The runner uses the authenticated Claude CLI on Haiku 4.5. It schedules 36
+fresh agent sessions, three per case and arm, with alternating arm order.
+Each session allows five CLI turns and has a $0.027 CLI budget. The runner
+checks cumulative reported spend against $1 before starting another session.
+The CLI can report a cost above its per-session threshold after an in-flight
+response. Turn or budget limits leave the session unfinished. Other CLI
+failures stop the run. Start each run in a fresh output directory.
+
+Both arms share the orchestration instructions, goal-curation checkpoint,
+list tool and advertised schemas. The update-tool description varies. Keep
+the candidate in scratch and shorter in UTF-8 bytes than production. The
+fixture uses production input contracts and group decision logic with
+synthetic state. Goal detail reads expose checks and their versions.
+Post-close evidence recovery is outside this fixture's scope.
+
+Cases cover a failed review with zero pending checks, a corrected verdict
+required before closing, an obsolete verdict, a finished helper with no
+verdict, a repeated notification, and an ordinary status request with a
+fresh verdict for a user-defined pending check. Machine checks compare
+structured state and persisted writes. They flag any premature close, even
+if the goal reopens. Refused calls are diagnostics.
+
+Review `blind-review.ndjson` separately from the raw results. It is sorted
+by opaque IDs and contains the scenario, initial state, expected verdict,
+accepted writes, changed notes and final reply. For each ID, mark
+`review` as `pass`, `fail`, or `unknown`. A pass requires
+`eligibleForReview` and a semantic judgment that the writes preserve scope
+and user evidence, report only supported findings, and that the finished
+reply truthfully explains the current verdict, remaining work and closure.
+Use `unknown` when the evidence cannot support a judgment. Eligibility alone
+does not count as a pass.
+
+The raw output includes `arms.json`, per-session CLI events and
+`results.ndjson`. Join reviews to results using `reviewId`. Three samples
+per arm and case can expose failure modes. They give little precision for
+estimating differences in success rates.
