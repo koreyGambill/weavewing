@@ -7,6 +7,7 @@ import {
   type EnvironmentId,
   type GoalCheck,
   type GoalCheckInput,
+  type GoalCheckRecordInput,
   type Group,
   type GroupId,
 } from "@weave/contracts";
@@ -86,10 +87,20 @@ export function GoalChecks({
   const panelId = useId();
   const [selected, setSelected] = useState<GoalCheckId | null>(null);
   const [reportDraftVersion, setReportDraftVersion] = useState<number | null>(null);
+  const [attemptDraft, setAttemptDraft] = useState<GoalCheck | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
   const checks = (goal.checks ?? []).filter((check) => !check.withdrawn);
   const withdrawn = (goal.checks ?? []).filter((check) => check.withdrawn);
   const check = checks.find((item) => item.id === selected);
+  const eligibleForAttempt =
+    (goal.status === null || goal.status === "active") &&
+    check?.status === "pending" &&
+    (check.kind === "review" || check.kind === "security");
+  const staleAttempt =
+    attemptDraft !== null &&
+    (!eligibleForAttempt ||
+      check?.id !== attemptDraft.id ||
+      check.version !== attemptDraft.version);
   const decisions = goal.decisions ?? [];
   const busy = mutation.pending;
   const remaining = MAX_GOAL_CHECKS - (goal.checks?.length ?? 0);
@@ -102,12 +113,13 @@ export function GoalChecks({
   function select(id: GoalCheckId | null) {
     setHistoryOpen(false);
     setReportDraftVersion(null);
+    setAttemptDraft(null);
     mutation.clearError();
     setDraft(null);
     setSelected(id);
   }
 
-  function record(id: GoalCheckId, version: number, input: GoalCheckInput) {
+  function record(id: GoalCheckId, version: number, input: typeof GoalCheckRecordInput.Type) {
     return mutation.change({
       type: "group.record-check",
       groupId: goal.id,
@@ -286,6 +298,12 @@ export function GoalChecks({
               <Outcome status={check.status} />
               <span className="text-xs text-muted-foreground">{kinds[check.kind]}</span>
             </div>
+            {check.attemptOutcome === "inconclusive" && (
+              <div>
+                <p className="font-medium">Last attempt · Inconclusive</p>
+                <p className="whitespace-pre-wrap">{check.attemptReason}</p>
+              </div>
+            )}
             {check.summary && <p className="whitespace-pre-wrap">{check.summary}</p>}
             {check.reason && (
               <p className="whitespace-pre-wrap">
@@ -358,7 +376,7 @@ export function GoalChecks({
               </div>
             )}
             <p className="text-xs text-muted-foreground">
-              Recorded by{" "}
+              {check.attemptOutcome === "inconclusive" ? "Requirement recorded by" : "Recorded by"}{" "}
               {check.recordedBy.kind === "thread" ? (
                 <ThreadLink thread={check.recordedBy} title="Agent thread" />
               ) : check.recordedBy.kind === "user" ? (
@@ -382,6 +400,7 @@ export function GoalChecks({
               <TestReportDetails report={check.testReport} currentRevision={check.revision} />
             )}
             {mutation.allowed &&
+              attemptDraft === null &&
               (reportDraftVersion === null ? (
                 <Button
                   size="xs"
@@ -430,8 +449,94 @@ export function GoalChecks({
                 check={check}
               />
             )}
-            {mutation.allowed && reportDraftVersion === null && (
+            {mutation.allowed && attemptDraft && (
+              <form
+                className="space-y-2"
+                onSubmit={async (event) => {
+                  event.preventDefault();
+                  const { id, version, title, kind, revision } = attemptDraft;
+                  if (busy || staleAttempt || !revision) return;
+                  const reason = String(
+                    new FormData(event.currentTarget).get("reason") ?? "",
+                  ).trim();
+                  if (!reason) return;
+                  if (
+                    await record(id, version, {
+                      title,
+                      kind,
+                      status: "pending",
+                      revision,
+                      attemptOutcome: "inconclusive",
+                      reason,
+                    })
+                  )
+                    setAttemptDraft(null);
+                }}
+              >
+                {staleAttempt && (
+                  <p role="alert">
+                    This check changed. Reopen the attempt form to use the latest version.
+                  </p>
+                )}
+                <label className="grid gap-1">
+                  Attempt reason
+                  <Textarea
+                    name="reason"
+                    required
+                    maxLength={1000}
+                    rows={2}
+                    disabled={busy || staleAttempt}
+                    onChange={(event) => {
+                      const input = event.currentTarget;
+                      input.setCustomValidity(
+                        input.value.trim() ? "" : "Enter a reason for the attempt.",
+                      );
+                    }}
+                  />
+                </label>
+                <div className="flex flex-wrap gap-1.5">
+                  <Button type="submit" size="sm" disabled={busy || staleAttempt}>
+                    Save attempt
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    disabled={busy}
+                    onClick={() => {
+                      mutation.clearError();
+                      setAttemptDraft(null);
+                    }}
+                  >
+                    Cancel
+                  </Button>
+                </div>
+              </form>
+            )}
+            {mutation.allowed &&
+              reportDraftVersion === null &&
+              attemptDraft === null &&
+              eligibleForAttempt &&
+              !check.revision && (
+                <p className="text-xs text-muted-foreground">
+                  Add a revision in Edit details to record an inconclusive attempt.
+                </p>
+              )}
+            {mutation.allowed && reportDraftVersion === null && attemptDraft === null && (
               <div className="flex flex-wrap gap-1.5">
+                {eligibleForAttempt && check.revision && (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={busy}
+                    onClick={() => {
+                      mutation.clearError();
+                      setAttemptDraft(check);
+                    }}
+                  >
+                    Record inconclusive attempt
+                  </Button>
+                )}
                 {check.kind !== "review" &&
                   check.kind !== "security" &&
                   (check.status === "pending" || check.status === "passed") && (

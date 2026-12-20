@@ -206,13 +206,21 @@ it("keeps the last recorded outcome visible when a quick check fails", async () 
 it("allows inspection with read-only permission", async () => {
   setup(false);
   await using screen = await render(
-    <GoalChecks initiativeId={initiativeId} environmentId={environmentId} goal={goal} />,
+    <GoalChecks
+      initiativeId={initiativeId}
+      environmentId={environmentId}
+      goal={{ ...goal, checks: [{ ...review!, status: "pending" }] }}
+    />,
   );
-  screen.getByRole("button", { name: "Review access changes Failed" }).element().focus();
+  screen.getByRole("button", { name: "Review access changes Pending" }).element().focus();
   await userEvent.keyboard("{Enter}");
   await expect.element(screen.getByText("Retry behavior needs another pass.")).toBeVisible();
   await expect
-    .element(screen.getByRole("button", { name: /Add check|Edit details|Withdraw check/ }))
+    .element(
+      screen.getByRole("button", {
+        name: /Add check|Edit details|Withdraw check|Record inconclusive attempt/,
+      }),
+    )
     .not.toBeInTheDocument();
   expect(rpc.dispatch).not.toHaveBeenCalled();
 });
@@ -401,4 +409,90 @@ it("attaches and replaces reported test evidence while preserving the check outc
       testReport: { attachmentVersion: 3, supersedesVersion: 2, testedRevision: check.revision },
     },
   });
+});
+
+it("records an inconclusive review against the current revision and keeps it pending", async () => {
+  setup();
+  const pending = { ...review!, status: "pending" as const };
+  const view = (check: NonNullable<Group["checks"]>[number]) => (
+    <GoalChecks
+      initiativeId={initiativeId}
+      environmentId={environmentId}
+      goal={{ ...goal, checks: [check] }}
+    />
+  );
+  await using screen = await render(view(pending));
+  await screen.getByRole("button", { name: "Review access changes Pending" }).click();
+  await screen.getByRole("button", { name: "Record inconclusive attempt" }).click();
+  await screen.getByRole("button", { name: "Save attempt" }).click();
+  expect(rpc.dispatch).not.toHaveBeenCalled();
+  await screen.getByRole("textbox", { name: "Attempt reason" }).fill("Fixture unavailable");
+  await screen.getByRole("button", { name: "Save attempt" }).click();
+  expect(rpc.dispatch).toHaveBeenCalledTimes(1);
+  expect(rpc.dispatch.mock.calls[0]?.[0].input.commands).toEqual([
+    {
+      type: "group.record-check",
+      groupId: goal.id,
+      checkId: pending.id,
+      expectedVersion: pending.version,
+      check: {
+        title: pending.title,
+        kind: "review",
+        status: "pending",
+        revision: pending.revision,
+        attemptOutcome: "inconclusive",
+        reason: "Fixture unavailable",
+      },
+    },
+  ]);
+  await screen.rerender(
+    view({
+      ...pending,
+      version: 3,
+      attemptOutcome: "inconclusive",
+      attemptReason: "Fixture unavailable",
+    }),
+  );
+  await expect.element(screen.getByText("Last attempt · Inconclusive")).toBeVisible();
+  await expect.element(screen.getByText("Fixture unavailable")).toBeVisible();
+  await expect.element(screen.getByText(/Requirement recorded by a user/)).toBeVisible();
+  await screen.getByRole("button", { name: "Edit details" }).click();
+  await screen.getByRole("combobox", { name: "Outcome" }).click();
+  await page.getByRole("option", { name: "Passed", exact: true }).click();
+  await screen.getByRole("button", { name: "Save check" }).click();
+  expect(rpc.dispatch.mock.calls[1]?.[0].input.commands[0]).toMatchObject({
+    expectedVersion: 3,
+    check: { status: "passed", summary: pending.summary, revision: pending.revision },
+  });
+  expect(rpc.dispatch.mock.calls[1]?.[0].input.commands[0].check).not.toHaveProperty(
+    "attemptOutcome",
+  );
+});
+
+it("requires a revision and prevents saving a stale attempt draft", async () => {
+  setup();
+  const pending = { ...review!, status: "pending" as const };
+  const { revision: _revision, ...missingRevision } = pending;
+  const view = (check: NonNullable<Group["checks"]>[number]) => (
+    <GoalChecks
+      initiativeId={initiativeId}
+      environmentId={environmentId}
+      goal={{ ...goal, checks: [check] }}
+    />
+  );
+  await using screen = await render(view(missingRevision));
+  await screen.getByRole("button", { name: "Review access changes Pending" }).click();
+  await expect.element(screen.getByText(/Add a revision in Edit details/)).toBeVisible();
+  await screen.getByRole("button", { name: "Edit details" }).click();
+  await screen.getByRole("textbox", { name: "Revision", exact: true }).fill("b91c02");
+  await screen.getByRole("button", { name: "Save check" }).click();
+  await screen.rerender(view({ ...pending, version: 3 }));
+  await screen.getByRole("button", { name: "Record inconclusive attempt" }).click();
+  await screen.getByRole("textbox", { name: "Attempt reason" }).fill("Fixture unavailable");
+  await screen.rerender(view({ ...pending, revision: "c91c03", version: 4 }));
+  await expect
+    .element(screen.getByRole("alert"))
+    .toHaveTextContent("This check changed. Reopen the attempt form to use the latest version.");
+  await expect.element(screen.getByRole("button", { name: "Save attempt" })).toBeDisabled();
+  expect(rpc.dispatch).toHaveBeenCalledTimes(1);
 });
