@@ -429,13 +429,21 @@ export class GroupDecision {
         let content = withdrawn ? previous : command.check;
         const userDefined = previous?.recordedBy.kind === "user" || previous?.userDefined;
         if (actor.kind === "thread") {
-          if (content?.status === "waived") return new GroupError({ reason: "check-scope" });
-          if (userDefined) {
+          if (
+            current.status === "done" ||
+            current.status === "dropped" ||
+            content?.status === "waived"
+          )
+            return new GroupError({ reason: "check-scope" });
+          // Another agent can fill an assigned step, but cannot replace the reviewer's verdict.
+          if (
+            userDefined ||
+            (previous &&
+              (previous.recordedBy.kind !== "thread" || !sameThread(previous.recordedBy, actor)))
+          ) {
             if (
               previous?.status !== "pending" ||
               previous.withdrawn ||
-              current.status === "done" ||
-              current.status === "dropped" ||
               withdrawn ||
               (content?.status !== "passed" && content?.status !== "failed") ||
               content.title !== previous.title ||

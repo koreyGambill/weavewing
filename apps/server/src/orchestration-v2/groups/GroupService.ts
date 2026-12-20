@@ -83,7 +83,7 @@ function completionCheckReporting(
       (check) => !check.withdrawn && (check.status === "pending" || check.status === "running"),
     ).length ?? 0;
   if (remaining === 0) return undefined;
-  return `Goal ${goalId} was marked done with ${remaining} unresolved checks. Read weave_group_list by goalId and use record_check for any results you can substantiate. Leave checks without results unresolved and mention them in your reply.`;
+  return `Goal ${goalId} was marked done with ${remaining} unresolved ${remaining === 1 ? "check" : "checks"}. Read weave_group_list by goalId and mention any gaps in your reply. Use add_evidence with this completion sequence for later results. Do not reopen the goal solely to report them.`;
 }
 
 export class GroupService extends Context.Service<

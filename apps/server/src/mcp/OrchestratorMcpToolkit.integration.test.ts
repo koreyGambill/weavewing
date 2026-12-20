@@ -1236,6 +1236,36 @@ describe("orchestrator MCP toolkit", () => {
             ],
           });
           yield* groups.dispatch(helperReport, helper);
+          const independentReview = {
+            ...report,
+            checkId: "4ed555e1-f476-420f-aa12-a667cedeb5f1",
+            check: { ...report.check, title: "Independent assessment" },
+          };
+          expect((yield* invoke("weave_thread_group_update", independentReview)).isError).not.toBe(
+            true,
+          );
+          const replaceReview = {
+            type: "group.record-check" as const,
+            groupId: GroupId.make(goalId),
+            checkId: GoalCheckId.make(independentReview.checkId),
+            expectedVersion: 1,
+            check: {
+              title: "Independent assessment",
+              kind: "review" as const,
+              status: "passed" as const,
+            },
+          };
+          expect(
+            (yield* Effect.flip(
+              groups.dispatch(
+                {
+                  commandId: CommandId.make("helper-replaces-lead-verdict"),
+                  commands: [replaceReview],
+                },
+                helper,
+              ),
+            )).reason,
+          ).toBe("check-scope");
           const pause = {
             action: "set_status",
             groupId: goalId,
@@ -1337,6 +1367,13 @@ describe("orchestrator MCP toolkit", () => {
               `Goal ${goalId} was marked done with 4 unresolved checks`,
             ),
           });
+          expect(
+            (yield* invoke("weave_thread_group_update", {
+              ...independentReview,
+              expectedVersion: 1,
+              check: replaceReview.check,
+            })).isError,
+          ).toBe(true);
           expect(retriedDone.structuredContent).toEqual({
             sequence: Reflect.get(done.structuredContent!, "sequence"),
           });
