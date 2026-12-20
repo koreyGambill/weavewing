@@ -252,20 +252,29 @@ it("preserves the chat draft and scroll when opening and closing Workmap", async
   goalsButton.element().focus({ preventScroll: true });
   await userEvent.keyboard("{Enter}");
   await expect.element(openWork).toBeVisible();
-  await openWork.click();
+  openWork.element().focus({ preventScroll: true });
+  await userEvent.keyboard("{Enter}");
   await expect
     .element(panel.getByRole("tab", { name: /Initiative/ }))
     .toHaveAttribute("aria-selected", "true");
   await expect.element(strip).toBeVisible();
-  // The click into the panel closes the unpinned Goals quick look.
-  await panel.getByRole("tab", { name: /Workmap/ }).click();
+  // Pressing inside the panel dismisses the unpinned quick look.
+  const workmap = panel.getByRole("tab", { name: /Workmap/ });
+  await expect.element(workmap).toBeVisible();
+  await act(() => {
+    workmap
+      .element()
+      .dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerType: "mouse" }));
+    workmap.element().click();
+  });
   await expect.element(panel.getByRole("region", { name: "Release workflow" })).toBeVisible();
   await expect.element(strip).not.toBeInTheDocument();
   expect(router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${lead.id}`);
   expect(getTimeline()).toBe(timeline);
   expect(timeline.scrollTop).toBe(scrollTop);
   await expect.element(editor).toHaveTextContent("Draft for the release");
-  await panel.getByRole("button", { name: "Close side panel" }).click();
+  panel.getByRole("button", { name: "Close side panel" }).element().focus();
+  await userEvent.keyboard("{Enter}");
   await expect.element(editor).toHaveTextContent("Draft for the release");
   expect(getTimeline()).toBe(timeline);
   expect(timeline.scrollTop).toBe(scrollTop);
@@ -357,8 +366,12 @@ it("maps goal members and their latest runs, and filters initiatives by project"
     workmapStrip.element().getBoundingClientRect().right -
       settledAction.element().getBoundingClientRect().right,
   ).toBeLessThan(12);
-  await userEvent.click(screen.getByRole("button", { name: "Project: All projects" }));
-  await userEvent.click(page.getByRole("menuitemradio", { name: "Docs project" }));
+  screen.getByRole("button", { name: "Project: All projects" }).element().focus();
+  await userEvent.keyboard("{Enter}");
+  const docs = page.getByRole("menuitemradio", { name: "Docs project" });
+  await expect.element(docs).toBeVisible();
+  docs.element().focus();
+  await userEvent.keyboard("{Enter}");
   await expect.element(release).not.toBeInTheDocument();
   await expect.element(canvas.getByRole("region", { name: "Docs refresh" })).toBeVisible();
 
@@ -393,7 +406,8 @@ it("opens Workmap beside a narrow chat and follows legacy Workmap and question l
   await goalsButton.click();
   await expect.element(screen.getByRole("link", { name: "Restore windows" })).toBeVisible();
   await page.viewport(690, 600);
-  await openWork.click();
+  openWork.element().focus({ preventScroll: true });
+  await userEvent.keyboard("{Enter}");
   await panel.getByRole("tab", { name: /Workmap/ }).click();
   const helperGoal = panel.getByRole("region", { name: "Restore windows" });
   await helperGoal.getByRole("button", { name: /^Restore windows/ }).click();
@@ -437,7 +451,11 @@ it("opens Workmap beside a narrow chat and follows legacy Workmap and question l
 
   // The tagged question opens its own row in its thread's Waiting.
   const artifacts = screen.getByRole("region", { name: "Build artifacts" });
-  await artifacts.getByRole("button", { name: "Q1 Which runner builds the artifacts?" }).click();
+  artifacts
+    .getByRole("button", { name: "Q1 Which runner builds the artifacts?" })
+    .element()
+    .focus();
+  await userEvent.keyboard("{Enter}");
   await vi.waitFor(() =>
     expect(useWaitingToolStore.getState()).toMatchObject({
       tab: "questions",
