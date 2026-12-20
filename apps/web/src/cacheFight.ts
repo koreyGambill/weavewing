@@ -2,6 +2,7 @@ import {
   ProviderDriverKind,
   PROVIDER_DISPLAY_NAMES,
   type OrchestrationV2CacheOutcome,
+  type ScopedThreadRef,
 } from "@weave/contracts";
 import { randomThreadGlyphPair } from "@weave/client-runtime/thread-glyphs";
 
@@ -55,7 +56,9 @@ export function cacheFightPresentation(outcome: OrchestrationV2CacheOutcome) {
 }
 
 type CacheFightPresentation = NonNullable<ReturnType<typeof cacheFightPresentation>>;
-type CacheFight = CacheFightPresentation & {
+/** A round to present, with the thread whose turn started it when one did. */
+type CacheFightRequest = CacheFightPresentation & { readonly thread?: ScopedThreadRef };
+type CacheFight = CacheFightRequest & {
   readonly sequence: number;
   readonly fighters: ReturnType<typeof randomThreadGlyphPair>;
   readonly fightMs: number;
@@ -68,7 +71,7 @@ let sequence = 0;
 let timer: ReturnType<typeof setTimeout> | undefined;
 let deadline = 0;
 let remainingMs = 0;
-const queued: CacheFightPresentation[] = [];
+const queued: CacheFightRequest[] = [];
 const listeners = new Set<() => void>();
 
 function emit() {
@@ -100,7 +103,7 @@ function scheduleDismissal(ms: number) {
 }
 
 /** Presents a round after any fight already on screen. */
-export function showCacheFight(presentation: CacheFightPresentation) {
+export function showCacheFight(presentation: CacheFightRequest) {
   if (current !== null) {
     queued.push(presentation);
     return;

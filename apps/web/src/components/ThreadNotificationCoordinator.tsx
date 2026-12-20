@@ -446,7 +446,7 @@ export function startThreadNotifications(
               .get(environmentThreadShells.hiddenThreadKeysAtom)
               .has(threadKey({ environmentId, threadId: state.thread.id }))
           ) {
-            showCacheFight(fight);
+            showCacheFight({ ...fight, thread: { environmentId, threadId: state.thread.id } });
           }
         }
       }
