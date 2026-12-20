@@ -184,6 +184,8 @@ Every completed reply to a question comment answered the user. Three completed t
 
 `cases/tracked-answers.ndjson` checks that an agent saves a tracked answer with `answer_give` only once it knows the answer, and that the saved text then appears exactly once in the reply's prose. A successful `answer_give` result carries Weave's `next` step, which tells the agent to copy the saved answer into its reply once, character for character, with no announcement, label or quotation. The runner adds the same `next` to every mocked result whose `state` is `answered`, so a refused call never carries it.
 
+The grader uses the same passage matcher as chat and scores all saved answers together. Each expected question must have one successful save and one unambiguous match. If two saved passages overlap, neither gets credit. The matcher works on the final reply without reaction markers. This check measures placement, not whether the answer is correct.
+
 Haiku 5.5 was run through `--transport claude-cli` on 2026-12-20, with 3 samples per case. The baseline is the 2026-12-19 run on the same instructions, cases and runner, which lacked the `next` step. The six answer cases expect 21 passages. "Repeated" means the answer appears twice, sits in a blockquote or follows a label such as "answer for A3". "Not verbatim" means the reply paraphrased or split the saved text.
 
 | Run      | Word for word | Not verbatim | Repeated | Missing | Stopped |
@@ -194,6 +196,8 @@ Haiku 5.5 was run through `--transport claude-cli` on 2026-12-20, with 3 samples
 With `next`, matches rose from 0/3 to 3/3 in the follow-up case, from 1/3 to 2/3 in the still-replies case and from 0/3 to 1/3 after compaction, where all three baseline replies repeated the answer. Blockquoted replies fell from 2 to 0, and one reply in each run printed the whole answer twice. Matches fell from 2/3 to 0/3 in the answered-with-tool case, because all three replies reworded or split the saved sentence.
 
 The `tracked-answer-not-yet-known` control passed 8 of 9 samples in both runs. One `next` sample saved a still-running status as the answer, but the runner ends a sample at a forbidden call, so it never saw a result: everything before that call was byte-identical to the baseline. The baseline made no such call in 9 samples. `tracked-answer-untracked-question` and `tracked-answer-never-claims-closed` passed 3/3 in both runs. The CLI reported about $0.14 for the `next` runs, with one stopped sample unreported, and $0.05 for the extra baseline samples.
+
+A targeted repeat on the three cases that moved most used six samples per case. The shared matcher found 4 of 18 matches before and 9 of 18 after. First answers after tool use fell from 4 to 2, follow-ups rose from 0 to 2, and resumed answers rose from 0 to 5. The former grader had counted only 4 of those 5 resumed answers. One candidate run left the question owed. The interrupted batch was discarded. These cases were selected for their earlier results and do not estimate the effect on ordinary chat.
 
 ## Decision and instruction recording cases
 
