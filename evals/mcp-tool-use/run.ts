@@ -126,7 +126,10 @@ import {
   QUESTION_TOOL_NAMES,
   QuestionToolkit,
 } from "../../apps/server/src/mcp/toolkits/questions/tools.ts";
-import { AnswerToolkit } from "../../apps/server/src/mcp/toolkits/answers/tools.ts";
+import {
+  AnswerToolkit,
+  TRACKED_ANSWER_SAVED_NEXT,
+} from "../../apps/server/src/mcp/toolkits/answers/tools.ts";
 import { CommentPostToolkit } from "../../apps/server/src/mcp/toolkits/comments/tools.ts";
 import { FlagToolkit } from "../../apps/server/src/mcp/toolkits/flags/tools.ts";
 import { GuideToolkit } from "../../apps/server/src/mcp/toolkits/guide/tools.ts";
@@ -2627,6 +2630,10 @@ const withProductFields = (name: string, value: unknown, child: boolean): unknow
     case "link_pull_request":
     case "link_pull_requests":
       return child ? { ...value, next: CHILD_PULL_REQUEST_REPORT_NEXT } : value;
+    case "answer_give":
+      return value.state === "answered" && value.next === undefined
+        ? { ...value, next: TRACKED_ANSWER_SAVED_NEXT }
+        : value;
     default:
       return value;
   }

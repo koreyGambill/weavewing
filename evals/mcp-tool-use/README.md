@@ -180,6 +180,21 @@ When we rescored nine earlier baseline samples, seven repeated the options and t
 
 Every completed reply to a question comment answered the user. Three completed turns failed because the agent never called `question_ask` to replace the card. Haiku rarely asked a nonblocking question and created no task cards in nine task samples. The simulator sometimes reported a missing checkout, which affected several cases. In the multiple-request case, one sample asked the intended cache question but used Bash for the edit, which the case did not accept. Repeated `design_ask` calls also stopped visual samples early. The CLI reported about $2.10 for these runs. Some stopped samples had no cost report.
 
+## Tracked-answer cases
+
+`cases/tracked-answers.ndjson` checks that an agent saves a tracked answer with `answer_give` only once it knows the answer, and that the saved text then appears exactly once in the reply's prose. A successful `answer_give` result carries Weave's `next` step, which tells the agent to copy the saved answer into its reply once, character for character, with no announcement, label or quotation. The runner adds the same `next` to every mocked result whose `state` is `answered`, so a refused call never carries it.
+
+Haiku 5.5 was run through `--transport claude-cli` on 2026-12-20, with 3 samples per case. The baseline is the 2026-12-19 run on the same instructions, cases and runner, which lacked the `next` step. The six answer cases expect 21 passages. "Repeated" means the answer appears twice, sits in a blockquote or follows a label such as "answer for A3". "Not verbatim" means the reply paraphrased or split the saved text.
+
+| Run      | Word for word | Not verbatim | Repeated | Missing | Stopped |
+| -------- | ------------- | ------------ | -------- | ------- | ------- |
+| Baseline | 10            | 5            | 4        | 2       | 0       |
+| `next`   | 13            | 7            | 1        | 0       | 0       |
+
+With `next`, matches rose from 0/3 to 3/3 in the follow-up case, from 1/3 to 2/3 in the still-replies case and from 0/3 to 1/3 after compaction, where all three baseline replies repeated the answer. Blockquoted replies fell from 2 to 0, and one reply in each run printed the whole answer twice. Matches fell from 2/3 to 0/3 in the answered-with-tool case, because all three replies reworded or split the saved sentence.
+
+The `tracked-answer-not-yet-known` control passed 8 of 9 samples in both runs. One `next` sample saved a still-running status as the answer, but the runner ends a sample at a forbidden call, so it never saw a result: everything before that call was byte-identical to the baseline. The baseline made no such call in 9 samples. `tracked-answer-untracked-question` and `tracked-answer-never-claims-closed` passed 3/3 in both runs. The CLI reported about $0.14 for the `next` runs, with one stopped sample unreported, and $0.05 for the extra baseline samples.
+
 ## Decision and instruction recording cases
 
 Weave records a card answer the user submitted, passed to `decision_record` as `questionId` alone, in force at once with the question, chosen labels and whole note. A chat answer or a rule in the agent's own words stays a proposal. `thread_record_add` puts an instruction in force only when its text is the user's whole plain message for the current turn. `decisions-card-choice-recorded-as-given` and `decisions-card-note-standing-rule` check the card path. `decisions-chat-answer-rule-proposed` guards the chat path, `thread-record-whole-message-rule-keeps-condition` guards a whole-message rule with its exception, and `thread-record-whole-message-one-off-control` checks that a whole-message one-off is not recorded.

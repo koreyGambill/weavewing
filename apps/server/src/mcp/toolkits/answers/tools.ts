@@ -11,6 +11,10 @@ import { ThreadWorkspace } from "../../../threadWorkspace/ThreadWorkspace.ts";
 import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 
+/** Only a successful save returns this, so a refused call never asks the agent to present its answer. */
+export const TRACKED_ANSWER_SAVED_NEXT =
+  "Copy the answer you saved into your reply's prose once, character for character, without announcing, labeling or quoting it. Put citations or other detail in separate sentences.";
+
 export const AnswerToolkit = Toolkit.make(
   Tool.make("answer_give", {
     description:
@@ -32,6 +36,7 @@ export const AnswerToolkit = Toolkit.make(
       id: TrackedAskId,
       answer: Schema.Int,
       state: Schema.Literal("answered"),
+      next: Schema.String,
     }),
     failure: OrchestratorMcpFailure,
     failureMode: "return",
