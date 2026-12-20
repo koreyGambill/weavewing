@@ -1,3 +1,4 @@
+import type { GoalCheckStatus } from "@weave/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { Tabs } from "@base-ui/react/tabs";
 import { ThreadOpenLink } from "~/components/ThreadOpenLink";
@@ -56,7 +57,7 @@ import {
 import { goalReason } from "@weave/client-runtime/goals";
 import { groupProjectionsAtom } from "../../state/groups";
 import { useOpenGoalRequest } from "../../components/initiative/GoalRequestList";
-import { goalRequestIndex, type GoalRequest } from "@weave/client-runtime/goal-requests";
+import { goalRequestIndex } from "@weave/client-runtime/goal-requests";
 import { useGoalRequestScope } from "../../components/initiative/state";
 import { environmentSummaries } from "../../state/presentation";
 import { environmentProjects } from "../../state/projects";
@@ -75,6 +76,7 @@ import {
   type WorkmapWait,
 } from "./workmap.logic";
 import { workmapTarget, type WorkmapTarget } from "./openInWorkmap";
+import { GoalChecks } from "./GoalChecks";
 import { layoutWorkmapCanvas, WORKMAP_CANVAS } from "./workmapCanvas.logic";
 
 const WorkmapMode = Schema.Literals(["canvas", "list"]);
@@ -202,7 +204,12 @@ function WorkmapContent({ target }: { target: WorkmapTarget | undefined }) {
   const model = buildWorkmap({ threads, groups, scope, showSettled, now });
   const requests = goalRequestIndex(threads, requestScope);
   const canvas =
-    mode === "canvas" ? buildInitiativeRows({ threads, groups, scope, requests }) : null;
+    mode === "canvas"
+      ? buildInitiativeRows({ threads, groups, scope, requests, showSettled })
+      : null;
+  const activity = new Map(
+    model.lanes.flatMap((lane) => lane.threads.map((thread) => [thread.key, thread] as const)),
+  );
   const looseThreads = canvas
     ? model.lanes.flatMap((lane) =>
         lane.threads.filter((thread) => !canvas.groupedThreadKeys.has(thread.key)),
@@ -211,8 +218,9 @@ function WorkmapContent({ target }: { target: WorkmapTarget | undefined }) {
   const selectedThreadMissing =
     selectedThreadKey !== undefined &&
     !(canvas?.rows ?? []).some((row) =>
-      [...row.goals.flatMap((goal) => goal.threads), ...row.unassigned].some(
+      [row.lead, ...row.goals.flatMap((goal) => goal.threads), ...row.unassigned].some(
         (thread) =>
+          thread &&
           scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)) === selectedThreadKey,
       ),
     ) &&
@@ -339,6 +347,9 @@ function WorkmapContent({ target }: { target: WorkmapTarget | undefined }) {
             <InitiativeRow
               key={row.key}
               row={row}
+              activity={activity}
+              now={now}
+              showSettled={showSettled}
               targeted={showTarget && row.key === initiative}
               selectedThreadKey={selectedThreadKey}
             />
@@ -612,108 +623,166 @@ function WorkmapList({ model, now }: { model: WorkmapModel; now: number }) {
 
 type InitiativeRowModel = ReturnType<typeof buildInitiativeRows>["rows"][number];
 
-const GOAL_DOTS: Partial<Record<string, string>> = {
-  active: "bg-info",
-  // Hollow: the goal is open but not moving.
-  paused: "border border-muted-foreground",
-  blocked: "border border-muted-foreground",
-  done: "bg-success",
-  dropped: "bg-muted-foreground/50",
+const CHECK_COLORS: Record<GoalCheckStatus, string> = {
+  pending: "bg-muted-foreground/40",
+  running: "bg-info",
+  passed: "bg-success",
+  failed: "bg-destructive",
+  waived: "bg-warning",
+  skipped: "border border-muted-foreground",
 };
 
-function GoalBox({
-  title,
-  status,
-  reason,
-  leadKey,
-  threads,
-  requests = [],
-  selectedThreadKey,
-}: {
-  title: string;
-  status?: string | null;
-  reason?: ReturnType<typeof goalReason>;
-  leadKey?: string | null;
-  threads: InitiativeRowModel["unassigned"];
-  /** Open questions explicitly tagged with this goal. */
-  requests?: readonly GoalRequest[];
+type GoalRowModel = InitiativeRowModel["goals"][number];
+type ActivityProps = {
+  activity: ReadonlyMap<string, WorkmapThread>;
+  now: number;
   selectedThreadKey: string | undefined;
-}) {
-  const openRequest = useOpenGoalRequest();
-  // A tagged question is what puts a goal on the user; a needs-you mark without one is shown hollow.
-  const dot =
-    requests.length > 0
-      ? {
-          label: `${requests.length} ${requests.length === 1 ? "question" : "questions"} on you`,
-          className: "bg-warning",
-        }
-      : status === "needs_you"
-        ? { label: "marked needs you, no question tagged", className: "border border-warning" }
-        : status
-          ? { label: status.replaceAll("_", " "), className: GOAL_DOTS[status] }
-          : undefined;
-  const [first] = requests;
+};
+
+function activityKey(thread: InitiativeRowModel["unassigned"][number]) {
+  return scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
+}
+
+function ActivityRows({
+  threads,
+  leadKey,
+  activity,
+  now,
+  selectedThreadKey,
+}: ActivityProps & { threads: InitiativeRowModel["unassigned"]; leadKey?: string | null }) {
   return (
-    <section aria-label={title} className="min-w-0 rounded-md border bg-card p-2.5">
-      <h4 className="flex items-start gap-2 font-medium break-words">
-        {dot?.className ? (
-          <span
-            role="img"
-            aria-label={dot.label}
-            className={cn("mt-1 size-2 shrink-0 rounded-full", dot.className)}
-          />
-        ) : null}
-        <span className="min-w-0">{title}</span>
-      </h4>
-      {reason ? (
-        <p className="mt-1 text-xs break-words text-muted-foreground">
-          {`${reason.label}: ${reason.reason}`}
-        </p>
-      ) : null}
-      {first ? (
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <button
-                type="button"
-                className="mt-1 block w-full cursor-pointer truncate rounded-sm text-left text-xs text-warning-foreground outline-none hover:underline focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-                onClick={() => openRequest(first)}
+    <ul className="grid gap-1.5 @lg/side-tool:grid-cols-2">
+      {threads.map((thread) => {
+        const key = activityKey(thread);
+        const entry = activity.get(key);
+        const state = entry?.state;
+        return (
+          <li key={key} className="min-w-0">
+            <ThreadOpenLink
+              ref={key === selectedThreadKey ? scrollSelectedIntoView : undefined}
+              thread={scopeThreadRef(thread.environmentId, thread.id)}
+              aria-label={thread.title}
+              data-selected={key === selectedThreadKey ? "" : undefined}
+              className={cn(
+                "block rounded-md border bg-muted/30 px-2 py-1.5 hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring",
+                key === selectedThreadKey && SELECTED_THREAD_CLASS,
+              )}
+            >
+              <span className="block font-medium break-words">{thread.title}</span>
+              <span className="flex flex-wrap items-center gap-x-2 gap-y-1 text-muted-foreground">
+                {leadKey === key ? <span>lead</span> : null}
+                {thread.delegatedFrom ? <span>Delegated</span> : null}
+                {thread.lineage.relationshipToParent === "subagent" ? <span>Subagent</span> : null}
+                {thread.runtime?.providerName ? <span>{thread.runtime.providerName}</span> : null}
+                {thread.modelSelection?.model ? (
+                  <span className="break-all">{thread.modelSelection.model}</span>
+                ) : null}
+                {entry && state ? (
+                  <span className="flex items-center gap-1">
+                    <StateDot state={state} stalled={entry.stalled} />
+                    {STATE_LABELS[state]}
+                  </span>
+                ) : null}
+                {entry ? <ThreadChips thread={entry} now={now} /> : null}
+              </span>
+            </ThreadOpenLink>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+function GoalRow({
+  item,
+  environmentId,
+  ...activityProps
+}: ActivityProps & { item: GoalRowModel; environmentId: InitiativeRowModel["environmentId"] }) {
+  const { goal, threads, leadKey, requests } = item;
+  const [expanded, setExpanded] = useState<boolean>();
+  const open =
+    expanded ??
+    (threads.some((thread) => activityKey(thread) === activityProps.selectedThreadKey) ||
+      requests.length > 0);
+  const workingCount = open
+    ? threads.filter(
+        (thread) =>
+          thread.runtime?.status === "running" &&
+          activityProps.activity.get(activityKey(thread))?.state === "working",
+      ).length
+    : 0;
+  const openRequest = useOpenGoalRequest();
+  const reason = goalReason(goal);
+  const checks = goal.checks?.filter((check) => !check.withdrawn) ?? [];
+  const panelId = useId();
+  return (
+    <section
+      aria-label={goal.name}
+      className={cn(
+        "min-w-0 rounded-md border bg-card",
+        item.depth > 0 && "ml-2 @lg/side-tool:ml-4",
+      )}
+    >
+      <button
+        type="button"
+        aria-expanded={open}
+        aria-controls={open ? panelId : undefined}
+        className="flex w-full min-w-0 flex-wrap items-center gap-x-2 gap-y-1 rounded-md px-2.5 py-2 text-left hover:bg-accent/50 focus-visible:outline-2 focus-visible:outline-ring"
+        onClick={() => setExpanded(!open)}
+      >
+        <ChevronDownIcon aria-hidden className={cn("size-3.5 shrink-0", !open && "-rotate-90")} />
+        <span data-goal-title className="min-w-0 flex-1 basis-32 font-medium break-words">
+          {goal.name}
+        </span>
+        {!open && checks.length ? (
+          <span className="flex max-w-32 flex-wrap gap-1" aria-label="Recorded checks" role="group">
+            {checks.map((check) => (
+              <span
+                key={check.id}
+                role="img"
+                aria-label={`${check.title}: ${check.status}`}
+                className={cn("size-1.5 rounded-full", CHECK_COLORS[check.status])}
               />
-            }
-          >
-            {`${first.ref} ${first.title}`}
-            {requests.length > 1 ? (
-              <span className="text-muted-foreground">{` · +${requests.length - 1} more`}</span>
-            ) : null}
-          </TooltipTrigger>
-          <TooltipPopup>{`${first.ref} ${first.title} · ${first.threadTitle}`}</TooltipPopup>
-        </Tooltip>
-      ) : null}
-      {threads.length > 0 ? (
-        <ul className="mt-2 flex flex-wrap gap-1.5">
-          {threads.map((thread) => {
-            const key = scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
-            const selected = key === selectedThreadKey;
-            return (
-              <li key={key} className="min-w-0 max-w-full">
-                <ThreadOpenLink
-                  ref={selected ? scrollSelectedIntoView : undefined}
-                  thread={scopeThreadRef(thread.environmentId, thread.id)}
-                  data-selected={selected ? "" : undefined}
-                  className={cn(
-                    "flex items-baseline gap-1 rounded-md border bg-muted/50 px-1.5 py-1 break-words hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring",
-                    selected && SELECTED_THREAD_CLASS,
-                  )}
-                >
-                  <span className="min-w-0">{thread.title}</span>
-                  {leadKey === key ? (
-                    <span className="shrink-0 text-2xs text-muted-foreground">lead</span>
-                  ) : null}
-                </ThreadOpenLink>
-              </li>
-            );
-          })}
-        </ul>
+            ))}
+          </span>
+        ) : null}
+        {goal.status ? (
+          <span className="capitalize text-muted-foreground">
+            {goal.status.replaceAll("_", " ")}
+          </span>
+        ) : null}
+        {requests.length ? (
+          <Badge variant="warning" size="sm">
+            {requests.length} {requests.length === 1 ? "question" : "questions"}
+          </Badge>
+        ) : null}
+      </button>
+      {open ? (
+        <div id={panelId} className="grid gap-2 border-t p-2.5">
+          {reason ? (
+            <p className="break-words text-muted-foreground">{`${reason.label}: ${reason.reason}`}</p>
+          ) : null}
+          {requests.map((request) => (
+            <button
+              key={request.ref}
+              type="button"
+              className="w-fit rounded-sm text-left break-words text-warning-foreground hover:underline focus-visible:outline-2 focus-visible:outline-ring"
+              onClick={() => openRequest(request)}
+            >
+              {request.ref} {request.title}
+            </button>
+          ))}
+          <GoalChecks environmentId={environmentId} goal={goal} />
+          {threads.length ? (
+            <details open>
+              <summary className="mb-1.5 cursor-pointer rounded-sm text-muted-foreground focus-visible:outline-2 focus-visible:outline-ring">
+                Agent activity · {threads.length} {threads.length === 1 ? "thread" : "threads"}
+                {workingCount > 1 ? ` · ${workingCount} working` : null}
+              </summary>
+              <ActivityRows threads={threads} leadKey={leadKey} {...activityProps} />
+            </details>
+          ) : null}
+        </div>
       ) : null}
     </section>
   );
@@ -722,67 +791,94 @@ function GoalBox({
 function InitiativeRow({
   row,
   targeted,
-  selectedThreadKey,
-}: {
-  row: InitiativeRowModel;
-  targeted: boolean;
-  selectedThreadKey: string | undefined;
-}) {
-  const [showFinished, setShowFinished] = useState(() => {
-    const holdsSelection = ({ threads }: { threads: InitiativeRowModel["unassigned"] }) =>
-      threads.some(
-        (thread) =>
-          scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)) === selectedThreadKey,
-      );
-    return (
-      row.goals.some((goal) => isFinishedGoal(goal.goal.status) && holdsSelection(goal)) &&
-      !row.goals.some((goal) => !isFinishedGoal(goal.goal.status) && holdsSelection(goal)) &&
-      !holdsSelection({ threads: row.unassigned })
-    );
-  });
+  showSettled,
+  ...activityProps
+}: ActivityProps & { row: InitiativeRowModel; targeted: boolean; showSettled: boolean }) {
+  const selectedGoal = row.goals.find(({ threads }) =>
+    threads.some((thread) => activityKey(thread) === activityProps.selectedThreadKey),
+  );
+  const [showFinished, setShowFinished] = useState(false);
+  const [open, setOpen] = useState(true);
   const finishedCount = row.goals.filter(({ goal }) => isFinishedGoal(goal.status)).length;
+  const attentionCount = row.goals.filter(
+    ({ goal, requests }) =>
+      goal.status === "needs_you" || goal.status === "blocked" || requests.length > 0,
+  ).length;
+  const panelId = useId();
+  const lead = row.lead;
   return (
     <section
       ref={
         targeted ? (node) => node?.scrollIntoView({ block: "start", inline: "nearest" }) : undefined
       }
       aria-label={row.initiative.name}
-      className="grid gap-2 border-b px-3 py-3 @xl/side-tool:grid-cols-[10rem_minmax(0,1fr)]"
+      className="border-b px-3 py-2"
     >
-      <div className="min-w-0">
-        <h3 className="font-semibold break-words">{row.initiative.name}</h3>
-        {finishedCount > 0 ? (
-          <div className="mt-1">
-            <Toggle
-              size="compact"
-              variant="outline"
-              pressed={showFinished}
-              onPressedChange={setShowFinished}
+      <h3>
+        <button
+          type="button"
+          aria-expanded={open}
+          aria-controls={open ? panelId : undefined}
+          onClick={() => setOpen(!open)}
+          className="flex w-full flex-wrap items-center gap-x-2 gap-y-1 rounded-sm py-1.5 text-left hover:bg-accent/50 focus-visible:outline-2 focus-visible:outline-ring"
+        >
+          <ChevronDownIcon aria-hidden className={cn("size-3.5 shrink-0", !open && "-rotate-90")} />
+          <span className="min-w-0 flex-1 basis-32 font-semibold break-words">
+            {row.initiative.name}
+          </span>
+          <span className="text-muted-foreground">
+            {row.goals.length} {row.goals.length === 1 ? "goal" : "goals"}
+          </span>
+          {attentionCount ? (
+            <Badge variant="warning" size="sm">
+              {attentionCount} {attentionCount === 1 ? "needs" : "need"} attention
+            </Badge>
+          ) : null}
+        </button>
+      </h3>
+      {open ? (
+        <div id={panelId} className="grid gap-1.5 pb-1">
+          {lead && (showSettled || lead.settledOverride !== "settled") ? (
+            <ActivityRows threads={[lead]} leadKey={activityKey(lead)} {...activityProps} />
+          ) : null}
+          {row.goals
+            .filter(
+              (item) => showFinished || item === selectedGoal || !isFinishedGoal(item.goal.status),
+            )
+            .map((item) => (
+              <GoalRow
+                key={item.goal.id}
+                item={item}
+                environmentId={row.environmentId}
+                {...activityProps}
+              />
+            ))}
+          {finishedCount > 0 ? (
+            <div>
+              <Toggle
+                size="compact"
+                variant="outline"
+                pressed={showFinished}
+                onPressedChange={setShowFinished}
+              >
+                {finishedCount} {finishedCount === 1 ? "finished goal" : "finished goals"}
+              </Toggle>
+            </div>
+          ) : null}
+          {row.unassigned.length ? (
+            <details
+              open={row.unassigned.some(
+                (thread) => activityKey(thread) === activityProps.selectedThreadKey,
+              )}
             >
-              {finishedCount} {finishedCount === 1 ? "finished goal" : "finished goals"}
-            </Toggle>
-          </div>
-        ) : null}
-      </div>
-      <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,11rem),1fr))] items-start gap-2 @xl/side-tool:grid-cols-[repeat(auto-fill,minmax(min(100%,15rem),1fr))]">
-        {row.goals
-          .filter(({ goal }) => showFinished || !isFinishedGoal(goal.status))
-          .map(({ goal, leadKey, threads, requests }) => (
-            <GoalBox
-              key={goal.id}
-              title={goal.name}
-              status={goal.status}
-              reason={goalReason(goal)}
-              leadKey={leadKey}
-              threads={threads}
-              requests={requests}
-              selectedThreadKey={selectedThreadKey}
-            />
-          ))}
-        {row.unassigned.length > 0 ? (
-          <GoalBox title="No goal" threads={row.unassigned} selectedThreadKey={selectedThreadKey} />
-        ) : null}
-      </div>
+              <summary className="mb-1.5 cursor-pointer rounded-sm py-1 text-muted-foreground focus-visible:outline-2 focus-visible:outline-ring">
+                No goal · {row.unassigned.length}
+              </summary>
+              <ActivityRows threads={row.unassigned} {...activityProps} />
+            </details>
+          ) : null}
+        </div>
+      ) : null}
     </section>
   );
 }

@@ -1,5 +1,12 @@
 import { createMemoryHistory } from "@tanstack/react-router";
-import { ProjectId, GroupId, GroupMembershipId, type Group, type ThreadId } from "@weave/contracts";
+import {
+  ProjectId,
+  GroupId,
+  GoalCheckId,
+  GroupMembershipId,
+  type Group,
+  type ThreadId,
+} from "@weave/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@weave/contracts/settings";
 import type * as Context from "effect/Context";
 import { expect, it, vi } from "vite-plus/test";
@@ -129,6 +136,22 @@ it("maps shared initiative leads and goal memberships, with finished goals and p
       status: index === 1 ? "needs_you" : index === 2 ? null : index === 5 ? "blocked" : "active",
       // A reason on a status that takes none must not be labelled as a pause.
       ...(index === 0 ? { statusReason: "Leftover note" } : {}),
+      ...(index === 1
+        ? {
+            checks: [
+              {
+                id: GoalCheckId.make("00000000-0000-4000-8000-000000000100"),
+                title: "Review changes",
+                kind: "review",
+                status: "waived",
+                version: 1,
+                withdrawn: false,
+                recordedBy: { kind: "user" },
+                recordedAt: at,
+              },
+            ],
+          }
+        : {}),
       ...(index === 5 ? { statusReason: "Waiting on crash logs" } : {}),
     }),
   );
@@ -207,31 +230,29 @@ it("maps shared initiative leads and goal memberships, with finished goals and p
   expect(getTimeline()).toBe(timeline);
   expect(timeline.scrollTop).toBe(scrollTop);
   await expect.element(editor).toHaveTextContent("Draft for the release");
-  expect([...canvas.element().querySelectorAll("h3")].map((node) => node.textContent)).toEqual(
-    initiatives.map(({ name }) => name),
-  );
-  expect([...canvas.element().querySelectorAll("h4")].map((node) => node.textContent)).toEqual(
-    names,
-  );
+  expect(
+    [...canvas.element().querySelectorAll("h3")].map(
+      (node) => node.querySelector("span")?.textContent,
+    ),
+  ).toEqual(initiatives.map(({ name }) => name));
+  expect(
+    [...canvas.element().querySelectorAll("[data-goal-title]")].map((node) => node.textContent),
+  ).toEqual(names);
   const release = canvas.getByRole("region", { name: "Release workflow" });
   const goal = (name: string) => release.getByRole("region", { name });
   const override = goal("Build artifacts");
-  await expect.element(override.getByRole("link", { name: "Artifact helper lead" })).toBeVisible();
+  await expect.element(override.getByRole("link", { name: "Artifact helper" })).toBeVisible();
   expect(override.getByRole("link", { name: "Release coordinator" }).elements()).toHaveLength(0);
-  expect(release.getByRole("link", { name: "Release coordinator lead" }).elements()).toHaveLength(
-    2,
-  );
-  // A needs-you mark with no tagged question is drawn hollow and says so.
-  const marked = goal("Ship test channel").getByRole("img", {
-    name: "marked needs you, no question tagged",
-  });
-  await expect.element(marked).toHaveClass("border-warning");
-  const tagged = goal("Build artifacts");
-  await expect
-    .element(tagged.getByRole("img", { name: "1 question on you" }))
-    .toHaveClass("bg-warning");
+  expect(release.getByRole("link", { name: /^Release coordinator/ }).elements()).toHaveLength(1);
+  const ship = goal("Ship test channel");
+  const shipToggle = ship.getByRole("button", { name: /^Ship test channel/ });
+  await expect.element(shipToggle).toHaveAttribute("aria-expanded", "false");
+  await expect.element(ship.getByRole("img", { name: "Review changes: waived" })).toBeVisible();
+  shipToggle.element().focus();
+  await userEvent.keyboard("{Enter}");
+  await expect.element(shipToggle).toHaveAttribute("aria-expanded", "true");
+  expect(ship.getByRole("img", { name: "Review changes: waived" }).elements()).toHaveLength(0);
   expect(release.getByText(/An untagged question/).elements()).toHaveLength(0);
-  expect(goal("Verify upgrade").getByRole("img").elements()).toHaveLength(0);
   expect(override.getByText(/Leftover note/).elements()).toHaveLength(0);
   const blocked = canvas.getByRole("region", { name: "Trace startup" });
   // A blocked goal keeps its recorded reason beside a question tagged to it, and the question
@@ -240,10 +261,6 @@ it("maps shared initiative leads and goal memberships, with finished goals and p
   await expect
     .element(blocked.getByRole("button", { name: "Q3 Which crash logs should I collect?" }))
     .toBeVisible();
-  await expect
-    .element(blocked.getByRole("img", { name: "1 question on you" }))
-    .toHaveClass("bg-warning");
-  expect(blocked.getByRole("img").elements()).toHaveLength(1);
   const finished = release.getByText(done.name, { exact: true });
   expect(finished.elements()).toHaveLength(0);
   await userEvent.click(release.getByRole("button", { name: "1 finished goal", exact: true }));
@@ -296,7 +313,8 @@ it("maps shared initiative leads and goal memberships, with finished goals and p
   await userEvent.click(screen.getByRole("button", { name: "Project: Docs project" }));
   await userEvent.click(page.getByRole("menuitemradio", { name: "All projects" }));
   const helperGoal = panel.getByRole("region", { name: "Restore windows" });
-  await expect.element(helperGoal.getByRole("link", { name: "Artifact helper" })).toBeVisible();
+  await helperGoal.getByRole("button", { name: /^Restore windows/ }).click();
+  await expect.element(helperGoal.getByRole("link", { name: /^Artifact helper/ })).toBeVisible();
   expect(router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${helper.id}`);
   await panel.getByRole("button", { name: "Close side panel" }).click();
   await expect.element(screen.getByText("Answer 0 for helper.", { exact: false })).toBeVisible();

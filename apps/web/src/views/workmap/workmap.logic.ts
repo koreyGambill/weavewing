@@ -36,7 +36,8 @@ export type WorkmapThreadInput = Pick<
   | "archivedAt"
   | "deletedAt"
   | "settledOverride"
->;
+> &
+  Partial<Pick<EnvironmentThreadShell, "modelSelection">>;
 
 /** One project, or every project when null. */
 export interface WorkmapScope {
@@ -430,9 +431,11 @@ export function buildInitiativeRows({
   groups,
   scope,
   requests,
+  showSettled = true,
 }: Pick<Parameters<typeof buildWorkmap>[0], "threads" | "groups" | "scope"> & {
   /** Questions explicitly tagged with each goal, as the goals strip reads them. */
   readonly requests: GoalRequestIndex;
+  readonly showSettled?: boolean;
 }) {
   const threadsByKey = new Map(
     threads
@@ -442,6 +445,14 @@ export function buildInitiativeRows({
       )
       .map((thread) => [threadKeyOf(thread), thread]),
   );
+  const childrenByParent = new Map<string, string[]>();
+  for (const [key, thread] of threadsByKey) {
+    const parent = parentKeyOf(thread);
+    if (!parent) continue;
+    const children = childrenByParent.get(parent) ?? [];
+    children.push(key);
+    childrenByParent.set(parent, children);
+  }
   const groupedThreadKeys = new Set<string>();
   const rows = [...groups].flatMap(([environmentId, projection]) => {
     const byKey = new Map(
@@ -472,6 +483,21 @@ export function buildInitiativeRows({
       .flatMap((initiative) => {
         const attached = descendants.get(initiative.id) ?? [];
         const keys = new Set(attached.flatMap((group) => [...(memberKeys.get(group.id) ?? [])]));
+        const initiativeLeadKey = initiative.leadThread
+          ? scopedThreadKey(initiative.leadThread)
+          : null;
+        const explicitKeys = new Set(keys);
+        const includeHelpers = (members: Set<string>) => {
+          const queue = [...members];
+          for (const key of queue) {
+            for (const child of childrenByParent.get(key) ?? []) {
+              if (members.has(child) || explicitKeys.has(child)) continue;
+              members.add(child);
+              queue.push(child);
+            }
+          }
+        };
+        includeHelpers(keys);
         const inScope = new Map<string, WorkmapThreadInput>();
         for (const key of keys) {
           groupedThreadKeys.add(key);
@@ -486,8 +512,10 @@ export function buildInitiativeRows({
           const lead =
             goal.leadThread ?? (isFinishedGoal(goal.status) ? null : initiative.leadThread);
           const leadKey = lead ? scopedThreadKey(lead) : null;
-          const keys = new Set(leadKey ? [leadKey] : []);
+          const keys = new Set<string>();
           for (const key of memberKeys.get(goal.id) ?? []) keys.add(key);
+          if (initiativeLeadKey) keys.delete(initiativeLeadKey);
+          includeHelpers(keys);
           return {
             goal,
             depth,
@@ -500,7 +528,9 @@ export function buildInitiativeRows({
             threads: [...keys].flatMap((key) => {
               assigned.add(key);
               const thread = inScope.get(key);
-              return thread ? [thread] : [];
+              return thread && (showSettled || thread.settledOverride !== "settled")
+                ? [thread]
+                : [];
             }),
           };
         });
@@ -508,9 +538,15 @@ export function buildInitiativeRows({
           {
             key: groupKey(environmentId, initiative.id),
             initiative,
+            environmentId,
+            lead: initiativeLeadKey ? inScope.get(initiativeLeadKey) : undefined,
             goals,
             unassigned: [...inScope].flatMap(([key, thread]) =>
-              assigned.has(key) ? [] : [thread],
+              assigned.has(key) ||
+              key === initiativeLeadKey ||
+              (!showSettled && thread.settledOverride === "settled")
+                ? []
+                : [thread],
             ),
           },
         ];
