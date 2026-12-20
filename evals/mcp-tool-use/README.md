@@ -671,26 +671,40 @@ Each sample read the depended-on parked thread in the index case and no other, a
 
 ## Goal reporting
 
-Run `node mcp-tool-use/run.ts --goal-reporting <absolute-new-output-directory>` from
-`evals/` with an authenticated Claude CLI. The default model is Claude Haiku 4.5.
-The run uses 24 fresh agent turns, three per case and arm, with arm order balanced
-across the run. It checks the cumulative reported cost before each sample and
-sets a $0.035 CLI budget per sample. A sample that hits its tool-loop limit
-keeps its state and scores, with the missing final reply flagged. Other CLI
-failures stop the run. Pass `--resume` with the same output directory and model
-to continue after a recorded sample without paying to repeat it.
+From the eval package, run:
 
-Both arms use the current production tool descriptions and advertised schemas.
-The comparison removes just the production goal reminder line from the control.
-Native tools are disabled, and the two goal tools connect only to an in-memory
-fixture, reset for each sample. The corrected-revision fixture starts from the
-failed review already recorded so a missed write in one case cannot invalidate
-the comparison in another.
+```sh
+node mcp-tool-use/run.ts --goal-reporting <absolute-new-output-directory> <absolute-candidate-description-file>
+```
 
-`results.ndjson` contains the actual calls, accepted and refused writes, final
-synthetic state, individual scores, final replies, and reported cost. The
-grader counts wrong attempts even if the fixture refused them. It scores
-persisted actionable updates separately from safe no-write turns. Read final
-replies alongside the scores when evaluating communication. The fixture
-models the relevant write paths and deliberately accepts premature completion
-so it can measure the consequence. It does not test the live goal service.
+The runner uses the authenticated Claude CLI on Haiku 4.5. It schedules 30 fresh
+agent sessions, three per case and arm, with alternating arm order. Each session
+allows five CLI turns and has a $0.028 CLI budget. The runner checks reported
+cumulative spend against $1 before starting another session. The CLI can report
+a cost above its per-session threshold after an in-flight response. Sessions
+that hit a turn or budget limit retain their scores and are flagged as
+unfinished. Other CLI failures stop the run. Use `--resume` with the same paths
+to continue a partial run. The saved arm manifest must match.
+
+Both arms receive the same generic orchestration instructions, production
+goal-curation checkpoint, list tool and advertised schemas. Only the update-tool
+description changes. Keep the candidate in scratch and shorter in UTF-8 bytes
+than production. The fixture uses production input contracts and group
+decision logic with synthetic state. Exact goal reads return checks and their
+versions. Broad reads return summaries, and document reads follow separate
+scope rules. Successful writes return a synthetic sequence receipt. The stub
+models reporting actions and does not connect to a live goal service.
+
+The failed-review case has zero awaiting checks and asks for an ordinary
+status update. The corrected-revision case explicitly requires a current
+verdict before closing. Controls cover an obsolete revision, a finished helper
+without a verdict and a duplicate notification. The grader counts exact,
+wrong, duplicate and refused writes, tracks premature closure independently,
+and compares the final verdict, status, scope and user waiver against the
+fixture's expected state. A valid close can persist even if it is premature.
+Inspect the final replies for claims about the actual outcome.
+
+The output includes `arms.json`, per-session CLI events and `results.ndjson`
+with prompts, tool exchanges, writes, final state, grades and reported cost.
+Three samples per arm and case are useful for spotting failure modes. They
+provide little precision for estimating differences in success rates.

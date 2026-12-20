@@ -13,7 +13,7 @@ import {
   serveStubs,
   streamTurns,
 } from "../shared/claude-cli.ts";
-import { goalId, reportingCases, reportingWorld } from "./goal-reporting.ts";
+import { reportingCases, reportingWorld } from "./goal-reporting.ts";
 
 export async function runGoalReporting(argv: ReadonlyArray<string>) {
   const args = argv.filter((arg) => arg !== "--resume");
@@ -42,26 +42,36 @@ export async function runGoalReporting(argv: ReadonlyArray<string>) {
     input_schema: advertisedJsonSchema(tool),
     alwaysLoad: true,
   }));
-  const reminder = WEAVE_ORCHESTRATION_SECTIONS.flatMap((section) => section.split("\n")).find(
-    (line) => line.includes("Before replying, use `weave_thread_group_update`"),
-  );
-  if (!reminder)
-    throw new Error("Production goal reminder moved. Identify its replacement before comparing.");
   const common = WEAVE_ORCHESTRATION_SECTIONS.join("\n\n");
-  const perSampleBudget = 0.035;
-  const model = args[1] ?? "claude-haiku-4-5";
+  const perSampleBudget = 0.028;
+  const model = "claude-haiku-4-5";
+  const production = String(tools[1]!.description);
+  if (!args[1] || !NodePath.isAbsolute(args[1]))
+    throw new Error("Pass an absolute path to the scratch candidate description.");
+  const concise = NodeFS.readFileSync(args[1], "utf8").trim();
+  if (!concise || Buffer.byteLength(concise) >= Buffer.byteLength(production))
+    throw new Error("The candidate must use fewer description bytes than production.");
+  const arms = { production, concise };
+  const manifest = JSON.stringify({ model, arms, common, perSampleBudget }, null, 2);
+  const manifestPath = NodePath.join(out, "arms.json");
+  if (resume && NodeFS.readFileSync(manifestPath, "utf8") !== manifest)
+    throw new Error("The arm text changed since the run started.");
+  if (!resume) NodeFS.writeFileSync(manifestPath, manifest);
   let cost = 0;
   let samples = 0;
   for (let repeat = 0; repeat < 3; repeat++) {
     for (const [index, scenario] of reportingCases.entries()) {
-      const arms = (repeat + index) % 2 === 0 ? [true, false] : [false, true];
-      for (const withReminder of arms) {
+      const order =
+        (repeat + index) % 2 === 0
+          ? (["production", "concise"] as const)
+          : (["concise", "production"] as const);
+      for (const arm of order) {
         const saved = prior[samples++];
         if (saved) {
           if (
             saved.case !== scenario.id ||
             saved.repeat !== repeat ||
-            saved.withReminder !== withReminder ||
+            saved.arm !== arm ||
             saved.model !== model ||
             typeof saved.usd !== "number"
           )
@@ -69,12 +79,22 @@ export async function runGoalReporting(argv: ReadonlyArray<string>) {
           cost += saved.usd;
           continue;
         }
-        if (cost + perSampleBudget > 1 || samples > 40) throw new Error("Run budget exhausted.");
+        if (cost + perSampleBudget > 1 || samples > 36) throw new Error("Run budget exhausted.");
         const world = reportingWorld(scenario);
+        const exchanges: Array<{ name: string; input: unknown; answer: unknown }> = [];
         const stubs = await serveStubs({
-          weave: { tools, call: async (name, input) => world.call(name, input) },
+          weave: {
+            tools: tools.map((tool, index) =>
+              index === 1 ? { ...tool, description: arms[arm] } : tool,
+            ),
+            call: async (name, input) => {
+              const answer = world.call(name, input);
+              exchanges.push({ name, input, answer });
+              return answer;
+            },
+          },
         });
-        const prompt = `Current goal: CSV export (${goalId}). You are its lead.\nObserved work: ${scenario.context}\nUser: ${scenario.request}`;
+        const prompt = `${world.checkpoint}\n\nObserved work: ${scenario.context}\nUser: ${scenario.request}`;
         try {
           const run = await Effect.runPromise(
             runClaude(
@@ -95,11 +115,15 @@ export async function runGoalReporting(argv: ReadonlyArray<string>) {
                 "stream-json",
                 "--mcp-config",
                 stubs.mcpConfig,
-                "--append-system-prompt",
-                withReminder ? common : common.replace(reminder + "\n", ""),
+                "--system-prompt",
+                common,
               ],
               { cwd, stdin: prompt, stop: AbortSignal.timeout(60_000) },
             ),
+          );
+          NodeFS.writeFileSync(
+            NodePath.join(out, `sample-${samples}.ndjson`),
+            run.lines.map((line) => JSON.stringify(line)).join("\n") + "\n",
           );
           const { uses, result } = streamTurns(run.lines);
           const usd = resultUsage(result ?? {}).costUsd;
@@ -107,7 +131,10 @@ export async function runGoalReporting(argv: ReadonlyArray<string>) {
           const row = {
             case: scenario.id,
             repeat,
-            withReminder,
+            arm,
+            prompt,
+            exchanges,
+            cliTurns: result?.num_turns,
             model,
             usd,
             finished,
@@ -119,12 +146,15 @@ export async function runGoalReporting(argv: ReadonlyArray<string>) {
             final: result?.result,
           };
           NodeFS.appendFileSync(results, JSON.stringify(row) + "\n");
-          if (usd === undefined || (!finished && result?.subtype !== "error_max_turns"))
+          if (
+            usd === undefined ||
+            (!finished &&
+              result?.subtype !== "error_max_turns" &&
+              result?.subtype !== "error_max_budget_usd")
+          )
             throw new Error(`Sample ${samples} failed. Inspect results.ndjson.`);
           cost += usd;
-          console.log(
-            `${samples} ${scenario.id} reminder=${withReminder} total=$${cost.toFixed(4)}`,
-          );
+          console.log(`${samples} ${scenario.id} arm=${arm} total=$${cost.toFixed(4)}`);
         } finally {
           stubs.close();
         }
