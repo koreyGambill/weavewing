@@ -1,32 +1,5 @@
-import type {
-  GoalCheck,
-  GroupId,
-  GroupHistoryPage,
-  RunId,
-  ThreadId,
-  ThreadInsights,
-} from "@weave/contracts";
-import { changedCheckVersions } from "../../components/initiative/goalHistory.logic";
+import type { RunId, ThreadId, ThreadInsights } from "@weave/contracts";
 import { reportedUsageTotals } from "../../components/insights/insightDisplay";
-
-/** Selects recorded versions of this check from an initiative history page. */
-export function checkHistory(
-  entries: GroupHistoryPage["entries"],
-  goalId: GroupId,
-  check: GoalCheck,
-) {
-  return entries.flatMap((entry) =>
-    entry.changes.flatMap((change) =>
-      change.entity === "group" && change.after?.id === goalId
-        ? changedCheckVersions(change).flatMap(({ after }) =>
-            after.id === check.id && after.version <= check.version
-              ? [{ entry, check: after }]
-              : [],
-          )
-        : [],
-    ),
-  );
-}
 
 /** Reads only usage and model evidence attributed to the requested recording run. */
 export function recordingRunUsage(data: ThreadInsights, threadId: ThreadId, runId: RunId) {

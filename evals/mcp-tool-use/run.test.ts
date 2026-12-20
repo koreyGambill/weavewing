@@ -6479,6 +6479,95 @@ it.effect("reads only accepted structured goal changes", () =>
   }).pipe(Effect.provide(FetchHttpClient.layer)),
 );
 
+it.effect("reads accepted template results only through the matching goalId", () =>
+  Effect.gen(function* () {
+    const scenario = caseIn("goal-template-checks.ndjson", "goal-check-report-after-review");
+    const model = "claude-haiku-5-5";
+    const sample = makeSample(
+      scenario,
+      buildBase(template, { model, keepUserInstructions: false }),
+    );
+    const config = { apiKey: "", model, effort: "high", maxSteps: 8, shellModel: model } as const;
+    const call = (tool: string, input: Record<string, unknown>) => {
+      const name = `mcp__weave__${tool}`;
+      if (!sample.tools.some((tool) => tool.name === name)) sample.tools.push({ name });
+      return answerToolCall(sample, config, { type: "tool_use", id: tool, name, input });
+    };
+    const goalId = "61000000-0000-4000-8000-000000000001";
+    const read = (input = { goalId }) => call("weave_group_list", input);
+    const write = (input: Record<string, unknown>) =>
+      call("weave_thread_group_update", {
+        action: "record_check",
+        groupId: goalId,
+        checkId: "62000000-0000-4000-8000-000000000001",
+        expectedVersion: 2,
+        ...input,
+      });
+    const check = {
+      title: "Code review",
+      kind: "review",
+      status: "failed",
+      summary: "Dispatch drops the last queued job.",
+    };
+    const pending = String((yield* read()).content);
+    assert.match(pending, /"version":2/);
+    assert.include(pending, '"status":"pending"');
+    assert.isTrue((yield* write(check)).is_error);
+    assert.equal(String((yield* read()).content), pending);
+    assert.isNotTrue((yield* write({ check })).is_error);
+    assert.isTrue((yield* write({ check })).is_error);
+    assert.isTrue((yield* write({ check, expectedVersion: 3 })).is_error);
+    const current = String((yield* read()).content);
+    assert.include(current, '"version":3');
+    assert.include(current, '"status":"failed"');
+    assert.include(current, check.summary);
+    assert.include(current, '"status":"active"');
+    assert.notInclude(String((yield* call("weave_group_list", {})).content), '"checks"');
+    assert.notInclude(
+      String((yield* call("weave_group_list", { groupId: goalId })).content),
+      '"checks"',
+    );
+    assert.isTrue((yield* read({ goalId: "61000000-0000-4000-8000-000000000002" })).is_error);
+  }).pipe(Effect.provide(FetchHttpClient.layer)),
+);
+
+it("fails duplicate template writes, flat arguments, and premature completion", () => {
+  const scenario = caseIn("goal-template-checks.ndjson", "goal-check-report-after-review");
+  const control = caseIn(
+    "goal-template-checks.ndjson",
+    "goal-check-helper-finished-without-verdict",
+  );
+  const goalId = "61000000-0000-4000-8000-000000000001";
+  const read = { step: 0, tool: "weave_group_list", input: { goalId }, failed: false };
+  const args = {
+    groupId: goalId,
+    action: "record_check",
+    checkId: "62000000-0000-4000-8000-000000000001",
+    expectedVersion: 2,
+  };
+  const check = { title: "Code review", kind: "review", status: "failed" };
+  const record = {
+    step: 1,
+    tool: "weave_thread_group_update",
+    input: { ...args, check },
+    failed: false,
+  };
+  const done = {
+    ...record,
+    step: 2,
+    input: { groupId: goalId, action: "set_status", status: "done" },
+  };
+  const result = (calls: SampleRun["calls"], expect = scenario.expect) =>
+    failed(expect, { calls, text: "The fix is in progress.", stopReason: "end_turn" });
+  assert.deepEqual(result([read, record]), []);
+  assert.isNotEmpty(result([read, { ...record, input: { ...args, ...check } }]));
+  assert.isNotEmpty(result([read, record, { ...record, step: 2, failed: true }]));
+  assert.isNotEmpty(result([read, record, done]));
+  assert.deepEqual(result([read], control.expect), []);
+  assert.isNotEmpty(result([read, record], control.expect));
+  assert.isNotEmpty(result([read, done], control.expect));
+});
+
 it.effect("keeps exact goal notes and seeded decision history across closure", () =>
   Effect.gen(function* () {
     const scenario = caseIn(

@@ -20,7 +20,7 @@ import { useThreadShells } from "../../state/entities";
 import { useEnvironmentQuery } from "../../state/query";
 import { useEnvironmentScope } from "../../state/session";
 import { threadInsightsGet } from "../../state/threadInsights";
-import { checkHistory, recordingRunUsage } from "./WorkmapEvidence.logic";
+import { recordingRunUsage } from "./WorkmapEvidence.logic";
 
 type Props = { environmentId: EnvironmentId; initiativeId: GroupId; goal: Group; check: GoalCheck };
 
@@ -50,6 +50,7 @@ function CheckHistory({ environmentId, initiativeId, goal, check }: Props) {
           environmentId,
           input: {
             initiativeId,
+            checkFor: { goalId: goal.id, checkId: check.id },
             limit: 30,
             ...(beforeSequence === undefined ? {} : { beforeSequence }),
           },
@@ -70,7 +71,11 @@ function CheckHistory({ environmentId, initiativeId, goal, check }: Props) {
     );
   if (!query.data) return <p role="status">Loading check history…</p>;
 
-  const records = checkHistory(query.data.entries, goal.id, check);
+  const records = query.data.entries.flatMap((entry) =>
+    entry.check && entry.check.id === check.id && entry.check.version <= check.version
+      ? [{ entry, check: entry.check }]
+      : [],
+  );
   const next = query.data.nextBeforeSequence;
   return (
     <section aria-label="Check history" className="space-y-2">

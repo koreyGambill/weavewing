@@ -1442,7 +1442,10 @@ type Sample = {
   readonly priorErrors: Set<unknown>;
   /** Weave's weave_background_wait, once `withBackgroundWait` builds it for `world.backgroundTasks`. */
   backgroundWait?: BackgroundWait;
-  readonly goalWrites: Map<string, Record<string, unknown>>;
+  readonly goalWrites: Map<
+    string,
+    Record<string, unknown> & { checks?: Map<string, Contracts.GoalCheck> }
+  >;
   /** Calls so far per mocked tool, for mocks that answer in sequence. */
   readonly mockCalls: Map<string, number>;
   /** USD the Claude CLI reported for this sample, on `--transport claude-cli`. */
@@ -2868,7 +2871,7 @@ const fixtureGoalList = (sample: Sample, input: Record<string, unknown>, mock: u
     isRecord(mock) && Array.isArray(mock.groups) ? mock.groups.filter(isRecord) : []
   ).map(({ notes, decisions, ...initial }, order) => {
     const state = sample.goalWrites.get(String(initial.id));
-    const { notes: updatedNotes, decision, ...status } = state ?? {};
+    const { notes: updatedNotes, decision, checks, ...status } = state ?? {};
     const group = {
       ...initial,
       ...status,
@@ -2892,6 +2895,10 @@ const fixtureGoalList = (sample: Sample, input: Record<string, unknown>, mock: u
     return {
       group,
       goal,
+      checks:
+        isRecord(mock) && Array.isArray(mock.checks) && input.goalId === initial.id
+          ? mock.checks.filter(isRecord).map((check) => checks?.get(String(check.id)) ?? check)
+          : undefined,
       decisions: [...(Array.isArray(decisions) ? decisions : []), ...(decision ? [decision] : [])],
     };
   });
@@ -2904,6 +2911,7 @@ const fixtureGoalList = (sample: Sample, input: Record<string, unknown>, mock: u
           groups: [goal.group],
           notes: goal.goal.notes,
           decisions: goal.decisions,
+          checks: goal.checks ?? [],
         };
   }
   if (input.leadThreadId !== undefined) {
@@ -3030,6 +3038,49 @@ export const answerToolCall = Effect.fn("evaluateMcpToolUse.answerToolCall")(fun
           state.status = args.status;
           state.statusReason = args.reason;
           break;
+        case "record_check": {
+          const selector = { goalId: args.groupId };
+          const readMock = nextMock(
+            { mockCalls: new Map(sample.mockCalls) },
+            "weave_group_list",
+            testCase.setup.mocks?.weave_group_list,
+            selector,
+          );
+          const previous = fixtureGoalList(sample, selector, readMock)?.checks?.find(
+            (check) => check.id === args.checkId,
+          );
+          if (!previous || previous.withdrawn || previous.version !== args.expectedVersion)
+            return failed("Check version conflict.");
+          if (
+            previous.status !== "pending" ||
+            (args.check.status !== "passed" && args.check.status !== "failed") ||
+            previous.title !== args.check.title ||
+            previous.kind !== args.check.kind ||
+            (["summary", "reason", "revision", "url"] as const).some(
+              (key) =>
+                previous[key] !== undefined &&
+                args.check[key] !== undefined &&
+                previous[key] !== args.check[key],
+            )
+          )
+            return failed("Write refused by the check template.");
+          state.checks ??= new Map();
+          state.checks.set(args.checkId, {
+            ...previous,
+            ...args.check,
+            id: args.checkId,
+            version: args.expectedVersion + 1,
+            recordedBy: {
+              kind: "thread",
+              environmentId: EVAL_ENVIRONMENT_ID,
+              threadId: ThreadId.make("thread-record-eval"),
+            },
+            recordedAt: MOCK_AT,
+            withdrawn: false,
+            userDefined: true,
+          });
+          break;
+        }
         case "record_decision":
           if (args.expectedVersion !== 0 || state.decision !== undefined)
             return failed("Decision version conflict.");

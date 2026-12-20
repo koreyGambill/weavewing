@@ -9,6 +9,7 @@ import {
   GroupDocumentLinkId,
   GroupDocumentSource,
   GoalCheckId,
+  GroupHistoryInput,
   GroupId,
   GroupMembership,
   GroupMembershipId,
@@ -2641,5 +2642,88 @@ it.effect(
         ],
       );
       assert.equal(reports.entries[1]?.correctedBySequence, correction.sequence);
+
+      const checkId = GoalCheckId.make("e1000000-0000-4000-8000-000000000001");
+      yield* run("nest-reviewed-goal", [
+        {
+          type: "group.create",
+          groupId: third,
+          kind: "initiative",
+          homeProjectId: projectId,
+          name: "Original outer initiative",
+        },
+        { type: "group.move", groupId: first, parentId: third, order: 0 },
+        {
+          type: "group.create",
+          groupId: fourth,
+          parentId: first,
+          kind: "goal",
+          name: "Parent goal",
+        },
+        { type: "group.move", groupId: goalId, parentId: fourth, order: 0 },
+        { type: "membership.add", groupId: fourth, threadId: parentThread },
+        { type: "membership.add", groupId: goalId, threadId: parentThread },
+      ]);
+      const review = {
+        type: "group.record-check" as const,
+        groupId: goalId,
+        checkId,
+        expectedVersion: 0,
+        check: { kind: "review" as const, title: "Review", status: "failed" as const },
+      };
+      const failed = yield* run(
+        "review-failed",
+        [
+          review,
+          { ...review, groupId: fourth },
+          { ...review, checkId: GoalCheckId.make("e1000000-0000-4000-8000-000000000002") },
+        ],
+        lead,
+        turn.runId,
+      );
+      const passed = yield* run(
+        "review-passed",
+        [{ ...review, expectedVersion: 1, check: { ...review.check, status: "passed" } }],
+        lead,
+        laterTurn.runId,
+      );
+      yield* run("move-reviewed-subtree", [
+        {
+          type: "group.create",
+          groupId: second,
+          kind: "initiative",
+          homeProjectId: projectId,
+          name: "Destination",
+        },
+        { type: "group.move", groupId: fourth, parentId: second, order: 0 },
+      ]);
+      const checkFor = { goalId, checkId };
+      assert.isFalse(Schema.is(GroupHistoryInput)({ initiativeId: second, checkFor, evidenceFor }));
+      const latest = yield* groups.history({ initiativeId: second, checkFor, limit: 1 });
+      assert.equal(latest.nextBeforeSequence, passed.sequence);
+      const earlier = yield* groups.history({
+        initiativeId: second,
+        checkFor,
+        beforeSequence: passed.sequence,
+      });
+      assert.equal(earlier.nextBeforeSequence, null);
+      assert.deepEqual(
+        [...latest.entries, ...earlier.entries].map(
+          ({ sequence, actor, recordingTurn, changes, check }) => [
+            sequence,
+            actor,
+            recordingTurn,
+            changes,
+            check?.id,
+            check?.status,
+            check?.version,
+          ],
+        ),
+        [
+          [passed.sequence, lead, laterTurn, [], checkId, "passed", 2],
+          [failed.sequence, lead, turn, [], checkId, "failed", 1],
+        ],
+      );
+      assert.deepEqual((yield* groups.history({ initiativeId: third, checkFor })).entries, []);
     }).pipe(Effect.provide(layer)),
 );

@@ -243,7 +243,7 @@ function renderGoals(entries: ReadonlyArray<Entry>, now: number, instruction: st
   lines.push("</weave_goals>", instruction);
   if (hasOpenChecks)
     lines.push(
-      "When this work or a helper report gives you a check result, read weave_group_list by goalId and use record_check on the existing check now, even while the goal stays open. Report the evidence and actual outcome. A finished helper alone does not establish a result.",
+      "When this work or a helper report gives you a check result, read weave_group_list by goalId and use record_check on the existing check now, even while the goal stays open. Pass groupId, checkId, expectedVersion and check: { title, kind, status, summary } to weave_thread_group_update with action: record_check. Report the evidence and actual outcome. A finished helper alone does not establish a result.",
     );
   return lines.join("\n");
 }
