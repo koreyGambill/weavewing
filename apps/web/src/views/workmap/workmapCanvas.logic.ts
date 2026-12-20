@@ -158,3 +158,33 @@ export function layoutWorkmapCanvas(model: WorkmapModel): WorkmapCanvasLayout {
     edges,
   };
 }
+
+export function buildThreadFlow(threads: ReadonlyArray<WorkmapThread>, focusKey: string) {
+  const byKey = new Map(threads.map((thread) => [thread.key, thread]));
+  const focus = byKey.get(focusKey);
+  if (!focus) return [];
+  const neighbors = new Map(threads.map((thread) => [thread.key, new Set<string>()]));
+  for (const thread of threads) {
+    const targets = [thread.parentKey, ...thread.waits.map((wait) => wait.targetKey)];
+    for (const target of targets) {
+      if (target === null || !byKey.has(target)) continue;
+      neighbors.get(thread.key)?.add(target);
+      neighbors.get(target)?.add(thread.key);
+    }
+  }
+  const levels: WorkmapThread[][] = [[focus]];
+  const seen = new Set([focusKey]);
+  for (const level of levels) {
+    const next = [];
+    for (const thread of level) {
+      for (const key of neighbors.get(thread.key) ?? []) {
+        const related = byKey.get(key);
+        if (!related || seen.has(key)) continue;
+        seen.add(key);
+        next.push(related);
+      }
+    }
+    if (next.length > 0) levels.push(next);
+  }
+  return levels;
+}

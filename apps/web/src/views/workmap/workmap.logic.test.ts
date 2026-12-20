@@ -335,6 +335,21 @@ describe("buildWorkmap scope and visibility", () => {
     expect(outline(shown)).toEqual([["No initiative", ["done", "  still-going"]]]);
     expect(row(shown, "done").state).toBe("settled");
     expect(shown.hiddenSettledCount).toBe(0);
+    const focused = build(threads, { focusKey: row(shown, "done").key });
+    expect(outline(focused)).toEqual(outline(shown));
+    const chain = build(
+      [
+        thread("root"),
+        subagentOf("root", "done", { settledOverride: "settled" }),
+        threads[1]!,
+        subagentOf("still-going", "leaf"),
+      ],
+      {
+        focusKey: row(shown, "still-going").key,
+      },
+    );
+    expect(row(chain, "still-going").parentKey).toBeNull();
+    expect(row(chain, "leaf").parentKey).toBe(row(chain, "still-going").key);
   });
 
   it("returns no lanes when nothing is in scope", () => {
@@ -575,4 +590,13 @@ it("offers check starters only for an unambiguous exact member with an open pers
   expect(cue([linked], [assignment, member(other, "work")])).toBe(false);
   expect(cue([linked], [assignment], { status: "paused" })).toBe(false);
   expect(cue([linked], [assignment], {}, { status: "done" })).toBe(false);
+  const paused = { ...other, status: "paused" as const };
+  const nested = { ...goal, parentId: paused.id };
+  const nestedRow = buildInitiativeRows({
+    threads: [linked],
+    groups: projection([initiative, paused, nested], [assignment]),
+    scope: null,
+    requests: requestIndex,
+  }).rows[0]?.goals.find((item) => item.goal.id === nested.id);
+  expect(nestedRow).toMatchObject({ allowCheckStarters: false, offerCheckStarters: false });
 });

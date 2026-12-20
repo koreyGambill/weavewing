@@ -1,4 +1,9 @@
-import { MAX_GOAL_CHECKS, type GoalCheckStatus, type GroupId } from "@weave/contracts";
+import {
+  MAX_GOAL_CHECKS,
+  type GoalCheckStatus,
+  type GroupId,
+  type ScopedThreadRef,
+} from "@weave/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { Tabs } from "@base-ui/react/tabs";
 import { ThreadOpenLink } from "~/components/ThreadOpenLink";
@@ -82,10 +87,11 @@ import { workmapTarget, type WorkmapTarget } from "./openInWorkmap";
 import { LatestRunUsage } from "./LatestRunUsage";
 import { GoalCheckStarterCue } from "./GoalCheckStarters";
 import { GoalChecks } from "./GoalChecks";
-import { layoutWorkmapCanvas, WORKMAP_CANVAS } from "./workmapCanvas.logic";
+import { buildThreadFlow, layoutWorkmapCanvas, WORKMAP_CANVAS } from "./workmapCanvas.logic";
 
 const WorkmapMode = Schema.Literals(["canvas", "list"]);
 type WorkmapMode = typeof WorkmapMode.Type;
+const THIS_THREAD = "this-thread";
 const ALL_PROJECTS = "all";
 
 const STATE_LABELS: Record<WorkmapThreadState, string> = {
@@ -130,7 +136,8 @@ function projectOptionLabel(
 }
 
 /** Initiatives as swimlanes of their threads, work items and waits, as a canvas or a list. */
-export function WorkmapView({ host }: { host: ViewHost }) {
+export function WorkmapView({ host, thread }: { host: ViewHost; thread: ScopedThreadRef | null }) {
+  const threadKey = host === "panel" && thread ? scopedThreadKey(thread) : undefined;
   const panelTarget = workmapTarget(
     useToolSidebarStore((state) =>
       host === "panel" && state.view === "work-map" ? state.revealSection : null,
@@ -141,13 +148,22 @@ export function WorkmapView({ host }: { host: ViewHost }) {
   );
   return (
     <WorkmapContent
-      key={panelTarget ? `${panelTarget.kind}:${panelTarget.key}:${focusRequest}` : ""}
+      key={
+        panelTarget ? `${panelTarget.kind}:${panelTarget.key}:${focusRequest}` : (threadKey ?? "")
+      }
       target={panelTarget}
+      threadKey={threadKey}
     />
   );
 }
 
-function WorkmapContent({ target }: { target: WorkmapTarget | undefined }) {
+function WorkmapContent({
+  target,
+  threadKey,
+}: {
+  target: WorkmapTarget | undefined;
+  threadKey: string | undefined;
+}) {
   const initiative = target?.kind === "initiative" ? target.key : undefined;
   const targetThreadKey = target?.kind === "thread" ? target.key : undefined;
   const threads = useAtomValue(environmentThreadShells.visibleThreadShellsAtom);
@@ -163,13 +179,14 @@ function WorkmapContent({ target }: { target: WorkmapTarget | undefined }) {
     WorkmapMode,
   );
   const [preferredScope, setPreferredScope] = useLocalStorage<string, string>(
-    "weave:workmap:scope:v1",
-    ALL_PROJECTS,
+    threadKey ? "weave:workmap:panel-scope:v1" : "weave:workmap:scope:v1",
+    threadKey ? THIS_THREAD : ALL_PROJECTS,
     Schema.String,
   );
   const [showTarget, setShowTarget] = useState(target !== undefined);
-  const mode = showTarget ? "canvas" : preferredMode;
   const scopeKey = showTarget ? ALL_PROJECTS : preferredScope;
+  const focusKey = scopeKey === THIS_THREAD ? threadKey : undefined;
+  const mode = showTarget ? "canvas" : preferredMode;
   const setMode = (value: WorkmapMode) => {
     setShowTarget(false);
     setPreferredMode(value);
@@ -206,11 +223,26 @@ function WorkmapContent({ target }: { target: WorkmapTarget | undefined }) {
   const scope = scopedProject
     ? { environmentId: scopedProject.environmentId, projectId: scopedProject.id }
     : (machine ?? null);
-  const model = buildWorkmap({ threads, groups, scope, showSettled, now });
+  const fullModel = buildWorkmap({ threads, groups, scope, showSettled, now, focusKey });
+  const allThreads = fullModel.lanes.flatMap((lane) => lane.threads);
+  const levels = focusKey ? buildThreadFlow(allThreads, focusKey) : [];
+  const flowKeys = new Set(levels.flat().map(({ key }) => key));
+  const model = focusKey
+    ? {
+        lanes: fullModel.lanes
+          .map((lane) => ({
+            ...lane,
+            threads: lane.threads.filter(({ key }) => flowKeys.has(key)),
+          }))
+          .filter((lane) => lane.threads.length > 0),
+        stalledCount: levels.flat().filter(({ stalled }) => stalled).length,
+        hiddenSettledCount: 0,
+      }
+    : fullModel;
   const requests = goalRequestIndex(threads, requestScope);
   const canvas =
     mode === "canvas"
-      ? buildInitiativeRows({ threads, groups, scope, requests, showSettled })
+      ? buildInitiativeRows({ threads, groups, scope, requests, showSettled, focusKey })
       : null;
   const activity = new Map(
     model.lanes.flatMap((lane) => lane.threads.map((thread) => [thread.key, thread] as const)),
@@ -230,9 +262,11 @@ function WorkmapContent({ target }: { target: WorkmapTarget | undefined }) {
       ),
     ) &&
     !looseThreads.some((thread) => thread.key === selectedThreadKey);
-  const scopeLabel = scopedProject
-    ? projectOptionLabel(scopedProject, listedProjects)
-    : (machine?.label ?? "All projects");
+  const scopeLabel = focusKey
+    ? "This thread"
+    : scopedProject
+      ? projectOptionLabel(scopedProject, listedProjects)
+      : (machine?.label ?? "All projects");
 
   const projectPicker = (
     <Menu>
@@ -245,9 +279,10 @@ function WorkmapContent({ target }: { target: WorkmapTarget | undefined }) {
       </MenuTrigger>
       <MenuPopup align="start">
         <MenuRadioGroup
-          value={scope ? scopeKey : ALL_PROJECTS}
+          value={scope || focusKey ? scopeKey : ALL_PROJECTS}
           onValueChange={(value) => setScopeKey(String(value))}
         >
+          {threadKey ? <MenuRadioItem value={THIS_THREAD}>This thread</MenuRadioItem> : null}
           <MenuRadioItem value={ALL_PROJECTS}>All projects</MenuRadioItem>
           {machines.length > 1 || machine
             ? machines.map(({ environmentId, label }) => (
@@ -295,7 +330,7 @@ function WorkmapContent({ target }: { target: WorkmapTarget | undefined }) {
           <SideToolTabs
             label="Workmap view"
             tabs={[
-              { value: "canvas", label: "Canvas" },
+              { value: "canvas", label: focusKey ? "Flow" : "Canvas" },
               { value: "list", label: "List" },
             ]}
             value={mode}
@@ -327,10 +362,15 @@ function WorkmapContent({ target }: { target: WorkmapTarget | undefined }) {
           <MenuItem onClick={() => setShowSettled(!showSettled)}>{settledLabel}</MenuItem>
         }
       />
+      {focusKey && !levels.length ? <MissingThreadNotice targetKey={focusKey} /> : null}
       {selectedThreadMissing ? <MissingThreadNotice targetKey={selectedThreadKey} /> : null}
-      {(
-        canvas ? canvas.rows.length === 0 && looseThreads.length === 0 : model.lanes.length === 0
-      ) ? (
+      {focusKey && mode === "canvas" ? (
+        <ThreadFlow levels={levels} rows={canvas?.rows ?? []} activity={activity} now={now} />
+      ) : (
+          focusKey || !canvas
+            ? model.lanes.length === 0
+            : canvas.rows.length === 0 && looseThreads.length === 0
+        ) ? (
         <WorkmapEmpty
           scopeLabel={scope ? scopeLabel : null}
           hiddenSettledCount={model.hiddenSettledCount}
@@ -344,7 +384,7 @@ function WorkmapContent({ target }: { target: WorkmapTarget | undefined }) {
               : null
           }
         />
-      ) : canvas === null ? (
+      ) : mode === "list" || canvas === null ? (
         <WorkmapList model={model} now={now} />
       ) : (
         <div role="group" aria-label="Workmap canvas" className="min-h-0 flex-1 overflow-auto">
@@ -863,7 +903,12 @@ function GoalRow({
               {request.ref} {request.title}
             </button>
           ))}
-          <GoalChecks environmentId={environmentId} initiativeId={initiativeId} goal={goal} />
+          <GoalChecks
+            environmentId={environmentId}
+            initiativeId={initiativeId}
+            goal={goal}
+            allowCheckStarters={item.allowCheckStarters}
+          />
           {threads.length ? (
             <details
               open={activityOpen}
@@ -982,6 +1027,164 @@ function InitiativeRow({
         </div>
       ) : null}
     </section>
+  );
+}
+
+function ThreadFlow({
+  levels,
+  rows,
+  activity,
+  now,
+}: {
+  levels: ReadonlyArray<ReadonlyArray<WorkmapThread>>;
+  rows: ReadonlyArray<InitiativeRowModel>;
+  activity: ActivityProps["activity"];
+  now: number;
+}) {
+  const flowId = useId();
+  const threads = levels.flat();
+  const byKey = new Map(
+    threads.map((thread, index) => [thread.key, { thread, id: `${flowId}-${index}` }]),
+  );
+  const children = new Map<string, WorkmapThread[]>();
+  for (const thread of threads) {
+    if (thread.parentKey === null) continue;
+    const siblings = children.get(thread.parentKey) ?? [];
+    siblings.push(thread);
+    children.set(thread.parentKey, siblings);
+  }
+  const goals = rows.flatMap((row) =>
+    row.goals.flatMap((item) => {
+      const lead = item.goal.leadThread;
+      const related =
+        (lead && byKey.has(scopedThreadKey(lead))) ||
+        item.threads.some((thread) => byKey.has(activityKey(thread)));
+      return related ? [{ row, item }] : [];
+    }),
+  );
+
+  const jumpTo = (key: string, label: string) => {
+    const target = byKey.get(key);
+    if (!target) return null;
+    return (
+      <button
+        type="button"
+        className="text-left font-medium wrap-anywhere hover:underline focus-visible:underline"
+        onClick={() => document.getElementById(target.id)?.focus()}
+      >
+        {label}
+      </button>
+    );
+  };
+
+  return (
+    <div role="group" aria-label="Thread flow" className="min-h-0 flex-1 overflow-auto p-3">
+      <div className="grid gap-3">
+        <div role="group" aria-label="Flow threads" className="grid gap-3">
+          {levels.map((level, index) => (
+            <ul
+              key={level[0]?.key}
+              className={cn("grid gap-2", index > 0 && "border-l-2 pl-3 @lg/side-tool:grid-cols-2")}
+            >
+              {level.map((thread) => {
+                const parent = thread.parentKey === null ? undefined : byKey.get(thread.parentKey);
+                const age = waitAge(thread, now);
+                return (
+                  <li
+                    key={thread.key}
+                    id={byKey.get(thread.key)?.id}
+                    tabIndex={-1}
+                    className={cn(
+                      "min-w-0 rounded-md border bg-card p-2.5 focus-visible:outline-2 focus-visible:outline-ring",
+                      index === 0 && "border-primary",
+                      thread.stalled && "border-destructive",
+                    )}
+                  >
+                    <ThreadLink
+                      thread={thread}
+                      now={now}
+                      className="block rounded-sm font-semibold wrap-anywhere hover:underline focus-visible:outline-2 focus-visible:outline-ring"
+                    >
+                      {thread.title}
+                    </ThreadLink>
+                    <div className="mt-1 flex flex-wrap items-center gap-1.5 text-muted-foreground">
+                      <StateDot state={thread.state} stalled={thread.stalled} />
+                      {thread.stalled ? "Stalled" : STATE_LABELS[thread.state]}
+                      {age !== null ? ` · ${age}` : null}
+                      {thread.openQuestions > 0
+                        ? ` · ${thread.openQuestions} open ${thread.openQuestions === 1 ? "question" : "questions"}`
+                        : null}
+                    </div>
+                    {index === 0 && goals.length > 0 ? (
+                      <button
+                        type="button"
+                        className="mt-1.5 text-left font-medium hover:underline focus-visible:underline"
+                        onClick={() => document.getElementById(`${flowId}-checks`)?.focus()}
+                      >
+                        Inspect goal checks
+                      </button>
+                    ) : null}
+                    {parent ? (
+                      <div className="mt-1.5 text-muted-foreground">
+                        Assigned by {jumpTo(parent.thread.key, parent.thread.title)}
+                      </div>
+                    ) : null}
+                    {(children.get(thread.key) ?? []).map((child) => (
+                      <div key={child.key} className="mt-1.5 text-muted-foreground">
+                        Assigned to {jumpTo(child.key, child.title)}
+                      </div>
+                    ))}
+                    {thread.waits.map((wait) => (
+                      <div
+                        key={wait.key}
+                        className={cn(
+                          "mt-1.5 wrap-anywhere",
+                          thread.stalled ? "text-destructive" : "text-warning-foreground",
+                        )}
+                      >
+                        Waits on {jumpTo(wait.key, waitTargetLabel(wait)) ?? waitTargetLabel(wait)}
+                        {wait.failing ? " (failed)" : null}
+                      </div>
+                    ))}
+                    {age !== null && thread.waits.length === 0 ? (
+                      <div className="mt-1.5 text-muted-foreground">Waits on a thread</div>
+                    ) : null}
+                    {thread.workItems
+                      .filter(({ key }) => key === "provider-goal")
+                      .map((item) => (
+                        <div key={item.key} className="mt-1.5 wrap-anywhere text-muted-foreground">
+                          {item.done ? "Completed goal" : "Goal"} · {item.title}
+                        </div>
+                      ))}
+                  </li>
+                );
+              })}
+            </ul>
+          ))}
+        </div>
+        {goals.length > 0 ? (
+          <section
+            id={`${flowId}-checks`}
+            tabIndex={-1}
+            aria-label="Goal checks"
+            className="grid gap-1.5 focus-visible:outline-2 focus-visible:outline-ring"
+          >
+            <h3 className="font-medium">Goal checks</h3>
+            {goals.map(({ row, item }) => (
+              <GoalRow
+                key={`${row.key}/${item.goal.id}`}
+                item={item}
+                environmentId={row.environmentId}
+                initiativeId={row.initiative.id}
+                activity={activity}
+                now={now}
+                selectedThreadKey={undefined}
+              />
+            ))}
+          </section>
+        ) : null}
+      </div>
+    </div>
   );
 }
 

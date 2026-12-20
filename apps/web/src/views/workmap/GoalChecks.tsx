@@ -98,10 +98,12 @@ export function GoalChecks({
   environmentId,
   initiativeId,
   goal,
+  allowCheckStarters = true,
 }: {
   environmentId: EnvironmentId;
   initiativeId: GroupId;
   goal: Group;
+  allowCheckStarters?: boolean;
 }) {
   const mutation = useGoalMutation(environmentId);
   const panelId = useId();
@@ -219,7 +221,7 @@ export function GoalChecks({
             Add check
           </Button>
         )}
-        {checks.length === 0 && !editing && mutation.allowed && (
+        {allowCheckStarters && checks.length === 0 && !editing && mutation.allowed && (
           <GoalCheckStarters
             environmentId={goal.homeProject?.environmentId ?? environmentId}
             projectId={goal.homeProject?.projectId}

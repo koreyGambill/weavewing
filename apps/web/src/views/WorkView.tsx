@@ -205,7 +205,7 @@ export function WorkView({
             {WORK_TAB_LABELS[tab].full} is not available on this connection.
           </p>
         ) : null}
-        {tab === "work-map:workmap" ? <WorkmapView host={host} /> : null}
+        {tab === "work-map:workmap" ? <WorkmapView host={host} thread={thread} /> : null}
         {tab === "work-map:initiative" ? (
           <Suspense fallback={<TabLoading />}>
             {host === "panel" ? (

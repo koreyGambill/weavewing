@@ -2,7 +2,7 @@ import { EnvironmentId, GroupId, ThreadId } from "@weave/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import type { WorkmapModel, WorkmapThread } from "./workmap.logic";
-import { layoutWorkmapCanvas, WORKMAP_CANVAS } from "./workmapCanvas.logic";
+import { buildThreadFlow, layoutWorkmapCanvas, WORKMAP_CANVAS } from "./workmapCanvas.logic";
 
 const home = EnvironmentId.make("home");
 
@@ -154,4 +154,40 @@ describe("layoutWorkmapCanvas", () => {
     expect(after.threads.slice(0, 2)).toEqual(before.threads);
     expect(after.lanes[0]).toEqual(before.lanes[0]);
   });
+});
+
+it("layers an exact thread's real links once, including fan-out and a wait cycle", () => {
+  const sharedGoal = items(1);
+  const threads = [
+    row("parent"),
+    row("focus", {
+      workItems: sharedGoal,
+      parentKey: "home:parent",
+      waits: [
+        {
+          key: "home:blocker",
+          targetKey: "home:blocker",
+          title: "blocker",
+          delegated: false,
+          failing: false,
+        },
+      ],
+    }),
+    row("helper", { parentKey: "home:focus" }),
+    row("peer", { workItems: sharedGoal }),
+    row("blocker", {
+      waits: [
+        {
+          key: "home:focus",
+          targetKey: "home:focus",
+          title: "focus",
+          delegated: false,
+          failing: false,
+        },
+      ],
+    }),
+  ];
+  expect(
+    buildThreadFlow(threads, "home:focus").map((level) => level.map(({ key }) => key)),
+  ).toEqual([["home:focus"], ["home:parent", "home:blocker", "home:helper"]]);
 });
