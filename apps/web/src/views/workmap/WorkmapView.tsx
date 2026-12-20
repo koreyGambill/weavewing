@@ -1,4 +1,4 @@
-import type { GoalCheckStatus } from "@weave/contracts";
+import type { GoalCheckStatus, GroupId } from "@weave/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { Tabs } from "@base-ui/react/tabs";
 import { ThreadOpenLink } from "~/components/ThreadOpenLink";
@@ -696,8 +696,13 @@ function ActivityRows({
 function GoalRow({
   item,
   environmentId,
+  initiativeId,
   ...activityProps
-}: ActivityProps & { item: GoalRowModel; environmentId: InitiativeRowModel["environmentId"] }) {
+}: ActivityProps & {
+  item: GoalRowModel;
+  environmentId: InitiativeRowModel["environmentId"];
+  initiativeId: GroupId;
+}) {
   const { goal, threads, leadKey, requests } = item;
   const [expanded, setExpanded] = useState<boolean>();
   const open =
@@ -772,7 +777,7 @@ function GoalRow({
               {request.ref} {request.title}
             </button>
           ))}
-          <GoalChecks environmentId={environmentId} goal={goal} />
+          <GoalChecks environmentId={environmentId} initiativeId={initiativeId} goal={goal} />
           {threads.length ? (
             <details open>
               <summary className="mb-1.5 cursor-pointer rounded-sm text-muted-foreground focus-visible:outline-2 focus-visible:outline-ring">
@@ -850,6 +855,7 @@ function InitiativeRow({
                 key={item.goal.id}
                 item={item}
                 environmentId={row.environmentId}
+                initiativeId={row.initiative.id}
                 {...activityProps}
               />
             ))}

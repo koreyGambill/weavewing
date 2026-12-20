@@ -1,7 +1,7 @@
-import { EnvironmentId, Group, GroupError } from "@weave/contracts";
+import { EnvironmentId, Group, GroupError, GroupId } from "@weave/contracts";
 import { Cause, Schema } from "effect";
 import { expect, it, vi } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 import "~/index.css";
 import { render } from "../../../test/render";
 import { GoalChecks } from "./GoalChecks";
@@ -27,6 +27,7 @@ vi.mock(import("../../state/use-atom-command"), async (original) => ({
 }));
 
 const environmentId = EnvironmentId.make("local");
+const initiativeId = GroupId.make("9d39480c-7749-4f82-8f58-1f19552ead43");
 const timestamp = "2026-01-01T00:00:00.000Z";
 const goal = Schema.decodeSync(Group)({
   id: "44c73848-f3c6-45fa-b906-43ccbc6cba32",
@@ -93,8 +94,11 @@ function setup(allowed = true) {
 
 it("shows a persisted review and records a linked waiver with its current version", async () => {
   setup();
-  await using screen = await render(<GoalChecks environmentId={environmentId} goal={goal} />);
-  await screen.getByRole("button", { name: "Review access changes Failed" }).click();
+  await using screen = await render(
+    <GoalChecks initiativeId={initiativeId} environmentId={environmentId} goal={goal} />,
+  );
+  screen.getByRole("button", { name: "Review access changes Failed" }).element().focus();
+  await userEvent.keyboard("{Enter}");
   await expect
     .element(screen.getByText("Retries lose document access.", { exact: true }))
     .toBeVisible();
@@ -103,11 +107,23 @@ it("shows a persisted review and records a linked waiver with its current versio
     .element(screen.getByRole("link", { name: "Open evidence" }))
     .toHaveAttribute("href", "https://example.com/review");
   await expect.element(screen.getByText(/Recorded by a user/)).toBeVisible();
+  await expect
+    .element(screen.getByRole("button", { name: "History and token usage" }))
+    .toHaveAttribute("aria-expanded", "false");
 
-  await screen.getByRole("button", { name: "Edit details" }).click();
-  await screen.getByRole("combobox", { name: "Outcome" }).click();
-  await page.getByRole("option", { name: "Waived" }).click();
-  await screen.getByRole("button", { name: "Save check" }).click();
+  screen.getByRole("button", { name: "Edit details" }).element().focus();
+  await userEvent.keyboard("{Enter}");
+  screen.getByRole("combobox", { name: "Outcome" }).element().focus();
+  await userEvent.keyboard("{Enter}");
+  const waived = page.getByRole("option", { name: "Waived" });
+  await expect.element(waived).toBeVisible();
+  waived.element().focus();
+  await userEvent.keyboard("{Enter}");
+  await expect
+    .element(screen.getByRole("combobox", { name: "Outcome" }))
+    .toHaveTextContent("Waived");
+  screen.getByRole("button", { name: "Save check" }).element().focus();
+  await userEvent.keyboard("{Enter}");
   await expect
     .element(screen.getByRole("alert"))
     .toHaveTextContent("Enter a reason for the waiver.");
@@ -116,8 +132,13 @@ it("shows a persisted review and records a linked waiver with its current versio
   await screen
     .getByRole("textbox", { name: "Waiver reason (required)" })
     .fill("Scope moved to the follow-up.");
-  await screen.getByRole("checkbox", { name: /Keep checks advisory/ }).click();
-  await screen.getByRole("button", { name: "Save check" }).click();
+  screen
+    .getByRole("checkbox", { name: /Keep checks advisory/ })
+    .element()
+    .focus();
+  await userEvent.keyboard(" ");
+  screen.getByRole("button", { name: "Save check" }).element().focus();
+  await userEvent.keyboard("{Enter}");
   expect(rpc.dispatch).toHaveBeenCalledExactlyOnceWith({
     environmentId,
     input: {
@@ -151,9 +172,13 @@ it("keeps the last recorded outcome visible when a quick check fails", async () 
     _tag: "Failure",
     cause: Cause.fail(new GroupError({ reason: "command-id-conflict" })),
   });
-  await using screen = await render(<GoalChecks environmentId={environmentId} goal={goal} />);
-  await screen.getByRole("button", { name: "Verify the install Pending" }).click();
-  await screen.getByRole("button", { name: "Mark passed" }).click();
+  await using screen = await render(
+    <GoalChecks initiativeId={initiativeId} environmentId={environmentId} goal={goal} />,
+  );
+  screen.getByRole("button", { name: "Verify the install Pending" }).element().focus();
+  await userEvent.keyboard("{Enter}");
+  screen.getByRole("button", { name: "Mark passed" }).element().focus();
+  await userEvent.keyboard("{Enter}");
   await expect
     .element(screen.getByRole("alert"))
     .toHaveTextContent(new GroupError({ reason: "command-id-conflict" }).message);
@@ -179,8 +204,11 @@ it("keeps the last recorded outcome visible when a quick check fails", async () 
 
 it("allows inspection with read-only permission", async () => {
   setup(false);
-  await using screen = await render(<GoalChecks environmentId={environmentId} goal={goal} />);
-  await screen.getByRole("button", { name: "Review access changes Failed" }).click();
+  await using screen = await render(
+    <GoalChecks initiativeId={initiativeId} environmentId={environmentId} goal={goal} />,
+  );
+  screen.getByRole("button", { name: "Review access changes Failed" }).element().focus();
+  await userEvent.keyboard("{Enter}");
   await expect.element(screen.getByText("Retry behavior needs another pass.")).toBeVisible();
   await expect
     .element(screen.getByRole("button", { name: /Add check|Edit details|Withdraw check/ }))
@@ -192,9 +220,13 @@ it("reopens a passed check and withdraws the next recorded version", async () =>
   setup();
   const passed = { ...verification!, status: "passed" as const, version: 2 };
   const projected = { ...goal, checks: [passed] };
-  await using screen = await render(<GoalChecks environmentId={environmentId} goal={projected} />);
-  await screen.getByRole("button", { name: "Verify the install Passed" }).click();
-  await screen.getByRole("button", { name: "Reopen check" }).click();
+  await using screen = await render(
+    <GoalChecks initiativeId={initiativeId} environmentId={environmentId} goal={projected} />,
+  );
+  screen.getByRole("button", { name: "Verify the install Passed" }).element().focus();
+  await userEvent.keyboard("{Enter}");
+  screen.getByRole("button", { name: "Reopen check" }).element().focus();
+  await userEvent.keyboard("{Enter}");
   expect(rpc.dispatch).toHaveBeenNthCalledWith(1, {
     environmentId,
     input: {
@@ -212,6 +244,7 @@ it("reopens a passed check and withdraws the next recorded version", async () =>
   });
   await screen.rerender(
     <GoalChecks
+      initiativeId={initiativeId}
       environmentId={environmentId}
       goal={{
         ...goal,
@@ -222,7 +255,8 @@ it("reopens a passed check and withdraws the next recorded version", async () =>
   await expect
     .element(screen.getByRole("button", { name: "Verify the install Pending" }))
     .toBeVisible();
-  await screen.getByRole("button", { name: "Withdraw check" }).click();
+  screen.getByRole("button", { name: "Withdraw check" }).element().focus();
+  await userEvent.keyboard("{Enter}");
   expect(rpc.dispatch).toHaveBeenNthCalledWith(2, {
     environmentId,
     input: {
@@ -242,10 +276,15 @@ it("reopens a passed check and withdraws the next recorded version", async () =>
 it("records the security starter as one batch of pending checks", async () => {
   setup();
   await using screen = await render(
-    <GoalChecks environmentId={environmentId} goal={{ ...goal, checks: [] }} />,
+    <GoalChecks
+      initiativeId={initiativeId}
+      environmentId={environmentId}
+      goal={{ ...goal, checks: [] }}
+    />,
   );
   await expect.element(screen.getByText("No checks yet")).toBeVisible();
-  await screen.getByRole("button", { name: "Start with security checks" }).click();
+  screen.getByRole("button", { name: "Start with security checks" }).element().focus();
+  await userEvent.keyboard("{Enter}");
   expect(rpc.dispatch).toHaveBeenCalledExactlyOnceWith({
     environmentId,
     input: {

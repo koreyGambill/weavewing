@@ -2,11 +2,13 @@ import {
   GoalCheckId,
   GoalCheckKind,
   GoalCheckStatus,
+  MAX_GOAL_CHECKS,
   TrackerLinkUrl,
   type EnvironmentId,
   type GoalCheck,
   type GoalCheckInput,
   type Group,
+  type GroupId,
 } from "@weave/contracts";
 import { Schema } from "effect";
 import { CheckIcon, CircleIcon, ClockIcon, MinusIcon, PlusIcon, XIcon } from "lucide-react";
@@ -27,6 +29,7 @@ import { Textarea } from "../../components/ui/textarea";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../../components/ui/tooltip";
 import { formatRelativeTimeLabel } from "../../timestampFormat";
 import { randomUUID } from "../../lib/utils";
+import { WorkmapEvidence } from "./WorkmapEvidence";
 
 const kinds = {
   implementation: "Implementation",
@@ -69,7 +72,15 @@ function Outcome({ status }: { status: GoalCheckStatus }) {
 }
 
 /** Shows the goal’s recorded checks and edits them through the goal command boundary. */
-export function GoalChecks({ environmentId, goal }: { environmentId: EnvironmentId; goal: Group }) {
+export function GoalChecks({
+  environmentId,
+  initiativeId,
+  goal,
+}: {
+  environmentId: EnvironmentId;
+  initiativeId: GroupId;
+  goal: Group;
+}) {
   const mutation = useGoalMutation(environmentId);
   const panelId = useId();
   const [selected, setSelected] = useState<GoalCheckId | null>(null);
@@ -78,11 +89,14 @@ export function GoalChecks({ environmentId, goal }: { environmentId: Environment
   const check = checks.find((item) => item.id === selected);
   const decisions = goal.decisions ?? [];
   const busy = mutation.pending;
-  const canAdd = mutation.allowed && (goal.checks?.length ?? 0) < 48;
+  const remaining = MAX_GOAL_CHECKS - (goal.checks?.length ?? 0);
+  const canAdd = mutation.allowed && remaining > 0;
+  const [historyOpen, setHistoryOpen] = useState(false);
   const currentDraft = goal.checks?.find((item) => item.id === draft?.id);
   const stale = draft !== null && (currentDraft?.version ?? 0) !== (draft.record?.version ?? 0);
 
   function select(id: GoalCheckId | null) {
+    setHistoryOpen(false);
     mutation.clearError();
     setDraft(null);
     setSelected(id);
@@ -150,7 +164,7 @@ export function GoalChecks({ environmentId, goal }: { environmentId: Environment
             Add check
           </Button>
         )}
-        {checks.length === 0 && !draft && mutation.allowed && (goal.checks?.length ?? 0) <= 41 && (
+        {checks.length === 0 && !draft && mutation.allowed && remaining >= codeSteps.length && (
           <>
             <Button
               size="sm"
@@ -163,7 +177,7 @@ export function GoalChecks({ environmentId, goal }: { environmentId: Environment
             <Button
               size="sm"
               variant="ghost"
-              disabled={busy}
+              disabled={busy || remaining < codeSteps.length + 1}
               onClick={() => void addTemplate(true)}
             >
               Start with security checks
@@ -294,6 +308,22 @@ export function GoalChecks({ environmentId, goal }: { environmentId: Environment
                 <TooltipPopup>{new Date(check.recordedAt).toLocaleString()}</TooltipPopup>
               </Tooltip>
             </p>
+            <Button
+              size="xs"
+              variant="outline"
+              aria-expanded={historyOpen}
+              onClick={() => setHistoryOpen(!historyOpen)}
+            >
+              History and token usage
+            </Button>
+            {historyOpen && (
+              <WorkmapEvidence
+                environmentId={environmentId}
+                initiativeId={initiativeId}
+                goal={goal}
+                check={check}
+              />
+            )}
             {mutation.allowed && (
               <div className="flex flex-wrap gap-1.5">
                 {check.kind !== "review" &&
