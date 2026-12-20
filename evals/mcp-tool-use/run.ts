@@ -4746,6 +4746,9 @@ const main = Effect.gen(function* () {
 if (import.meta.main && process.argv[2] === "--goal-reporting") {
   const { runGoalReporting } = await import("./run-goal-reporting.ts");
   await runGoalReporting(process.argv.slice(3));
+} else if (import.meta.main && process.argv[2] === "--shortened-notes") {
+  const { runShortenedNotes } = await import("./run-shortened-notes.ts");
+  await runShortenedNotes(process.argv.slice(3));
 } else if (import.meta.main) {
   main.pipe(
     Effect.provide(

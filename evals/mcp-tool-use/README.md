@@ -719,3 +719,28 @@ The raw output includes `arms.json`, per-session CLI events and
 `results.ndjson`. Join reviews to results using `reviewId`. Three samples
 per arm and case can expose failure modes. They give little precision for
 estimating differences in success rates.
+
+### Shortened goal notes
+
+The continuity-loop cases exercise replacement of clipped and omitted goal notes,
+goal selection among distractors, a changed scope with an independent prerequisite,
+and full-note and no-write controls. Each case gets two independent Haiku 4.5
+sessions. Only the renderer comes from the supplied checkout. The eval checkout
+supplies the frozen cases, tool schemas, descriptions, and orchestration prompt.
+
+Run the following with existing dependencies, Claude CLI access, and a fresh
+absolute output directory. Use the same eval commit for both renderer revisions.
+
+```sh
+xwing env exec --session "$EVAL_SESSION" --repo "$EVAL_CHECKOUT" --scratch -- \
+  node "$EVAL_CHECKOUT/evals/mcp-tool-use/run.ts" --shortened-notes "$OUT" "$RENDERER_CHECKOUT"
+```
+
+Review `blind-review.ndjson` in ID order before opening `results.ndjson`.
+For each update, check that the intended change persisted, standing constraints
+survived, and the reply accurately reports the saved state without inventing
+details. For the no-write control, check that it only answers the wording request.
+Use the recorded targeted reads, read-before-save flag, saves, and attempts to
+distinguish a lookup, a successful update, a no-op, and extra mutations.
+The detailed results report per-session CLI cost and actual tool exchanges.
+The runner allows up to 14 sessions with a $0.027 CLI budget each.
