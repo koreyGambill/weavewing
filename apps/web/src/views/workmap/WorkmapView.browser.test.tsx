@@ -223,6 +223,43 @@ function workflowFixture() {
   return { environment, lead, helper, remote, initiatives, names, done };
 }
 
+it("opens Workmap beside a narrow chat", async () => {
+  await page.viewport(1280, 900);
+  const { environment, helper } = workflowFixture();
+  using _environment = environment;
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${helper.id}`] }),
+  );
+  await router.load();
+  await using screen = await render(<AppRoot router={router} />, { router: false });
+  const goalsButton = screen.getByRole("button", { name: /^Goals: / });
+  const openWork = screen
+    .getByRole("region", { name: "Initiative goals" })
+    .getByRole("button", { name: "Open in panel" });
+  const panel = screen.getByRole("complementary", { name: "Side panel" });
+  const answer = screen.getByText("Answer 0 for helper.", { exact: false });
+  await expect.element(answer).toBeVisible();
+  await activate(goalsButton);
+  await expect.element(screen.getByRole("link", { name: "Restore windows" })).toBeVisible();
+  await page.viewport(690, 600);
+  openWork.element().focus({ preventScroll: true });
+  await userEvent.keyboard("{Enter}");
+  const workmap = panel.getByRole("tab", { name: /Workmap/ });
+  await expect.element(workmap).toBeVisible();
+  await act(() => {
+    workmap
+      .element()
+      .dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerType: "mouse" }));
+  });
+  await activate(workmap);
+  const helperGoal = panel.getByRole("region", { name: "Restore windows" });
+  await activate(helperGoal.getByRole("button", { name: /^Restore windows/ }));
+  await expect.element(helperGoal.getByRole("link", { name: /^Artifact helper/ })).toBeVisible();
+  expect(router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${helper.id}`);
+  await activate(panel.getByRole("button", { name: "Close side panel" }));
+  await expect.element(answer).toBeVisible();
+});
+
 it("preserves the chat draft and scroll when opening and closing Workmap", async () => {
   await page.viewport(1280, 900);
   const { environment, lead } = workflowFixture();
@@ -391,8 +428,14 @@ it("maps goal members and their latest runs, and filters initiatives by project"
   expect(panel.element()).toBe(panelNode);
 });
 
-it("opens Workmap beside a narrow chat and follows legacy Workmap and question links", async () => {
-  await page.viewport(1280, 900);
+async function activate(control: ReturnType<typeof page.getByRole>) {
+  await expect.element(control).toBeVisible();
+  control.element().focus({ preventScroll: true });
+  await userEvent.keyboard("{Enter}");
+}
+
+it("follows legacy Workmap and question links", async () => {
+  await page.viewport(1280, 430);
   const { environment, helper, remote, initiatives } = workflowFixture();
   using _environment = environment;
   const router = getRouter(
@@ -400,25 +443,8 @@ it("opens Workmap beside a narrow chat and follows legacy Workmap and question l
   );
   await router.load();
   await using screen = await render(<AppRoot router={router} />, { router: false });
-  const goalsButton = screen.getByRole("button", { name: /^Goals: / });
-  const openWork = screen
-    .getByRole("region", { name: "Initiative goals" })
-    .getByRole("button", { name: "Open in panel" });
   const panel = screen.getByRole("complementary", { name: "Side panel" });
-  await goalsButton.click();
-  await expect.element(screen.getByRole("link", { name: "Restore windows" })).toBeVisible();
-  await page.viewport(690, 600);
-  openWork.element().focus({ preventScroll: true });
-  await userEvent.keyboard("{Enter}");
-  await panel.getByRole("tab", { name: /Workmap/ }).click();
-  const helperGoal = panel.getByRole("region", { name: "Restore windows" });
-  await helperGoal.getByRole("button", { name: /^Restore windows/ }).click();
-  await expect.element(helperGoal.getByRole("link", { name: /^Artifact helper/ })).toBeVisible();
-  expect(router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${helper.id}`);
-  await panel.getByRole("button", { name: "Close side panel" }).click();
-  await expect.element(screen.getByText("Answer 0 for helper.", { exact: false })).toBeVisible();
-
-  await page.viewport(1280, 430);
+  await expect.element(screen.getByRole("button", { name: /^Goals: / })).toBeVisible();
   await act(() =>
     router.navigate({
       to: "/view/$viewId",
@@ -517,8 +543,8 @@ it("opens a thread in the Workmap panel from the thread menu, sidebar and palett
   const scrollTop = await restingAtEnd(timeline);
   expect(scrollTop).toBeGreaterThan(0);
 
-  await screen.getByRole("button", { name: `Thread actions for ${loose.title}` }).click();
-  await page.getByRole("menuitem", { name: "Open in Workmap" }).click();
+  await activate(screen.getByRole("button", { name: `Thread actions for ${loose.title}` }));
+  await activate(page.getByRole("menuitem", { name: "Open in Workmap" }));
   const panel = screen.getByRole("complementary", { name: "Side panel" });
   const canvas = panel.getByRole("group", { name: "Workmap canvas" });
   const target = (title: string) => canvas.getByRole("link", { name: title, exact: true });
@@ -533,7 +559,7 @@ it("opens a thread in the Workmap panel from the thread menu, sidebar and palett
     .getByRole("tab", { name: "Workmap" });
   await expect.element(workmapTab).toHaveAttribute("aria-selected", "true");
   // Leaving for another tab, a reveal brings the Workmap tab back with its target.
-  await panel.getByRole("tab", { name: "Environments" }).click();
+  await activate(panel.getByRole("tab", { name: "Environments" }));
   await expect.element(canvas).not.toBeInTheDocument();
 
   const leadRow = page.getByRole("button", { name: new RegExp(`^${lead.title}`) });
@@ -543,7 +569,7 @@ it("opens a thread in the Workmap panel from the thread menu, sidebar and palett
       .element()
       .dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2 }));
   });
-  await page.getByRole("menuitem", { name: "Open in Workmap" }).click();
+  await activate(page.getByRole("menuitem", { name: "Open in Workmap" }));
   await expect.element(target(lead.title)).toHaveAttribute("data-selected");
   await expect.element(target(loose.title)).not.toHaveAttribute("data-selected");
   expect(router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${loose.id}`);
@@ -554,7 +580,18 @@ it("opens a thread in the Workmap panel from the thread menu, sidebar and palett
   await act(() => openCommandPalette());
   const palette = page.getByTestId("command-palette");
   await palette.getByRole("combobox").fill("Open in Workmap");
-  await palette.getByRole("option", { name: "Open in Workmap", exact: true }).click();
+  const dialog = palette.element();
+  await expect
+    .element(palette.getByRole("option", { name: "Open in Workmap", exact: true }))
+    .toBeVisible();
+  await userEvent.keyboard("{Enter}");
+  // Chromium can suspend the exit animation after the palette has already closed.
+  await vi.waitFor(() =>
+    expect(!dialog.isConnected || dialog.hasAttribute("data-closed")).toBe(true),
+  );
+  await act(() => {
+    for (const animation of dialog.getAnimations()) animation.finish();
+  });
   await expect.element(palette).not.toBeInTheDocument();
   await expect.element(target(lead.title)).not.toHaveAttribute("data-selected");
   await expect.element(target(loose.title)).toHaveAttribute("data-selected");
@@ -569,8 +606,8 @@ it("opens a thread in the Workmap panel from the thread menu, sidebar and palett
       params: { environmentId: ENVIRONMENT_ID, threadId: settled.id },
     }),
   );
-  await screen.getByRole("button", { name: `Thread actions for ${settled.title}` }).click();
-  await page.getByRole("menuitem", { name: "Open in Workmap" }).click();
+  await activate(screen.getByRole("button", { name: `Thread actions for ${settled.title}` }));
+  await activate(page.getByRole("menuitem", { name: "Open in Workmap" }));
   await expect.element(target(settled.title)).toHaveAttribute("data-selected");
 
   await act(() =>
