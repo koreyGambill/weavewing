@@ -1570,6 +1570,50 @@ const seedCurationGoals = Effect.fn("groupTest.seedCurationGoals")(function* () 
 const changes = (groups: Groups.GroupService["Service"], userTurn = true) =>
   groups.goalCurationContext(parentThread, { userTurn }).pipe(Effect.map((goals) => goals.changes));
 
+it.effect("reports pending checks to an active member but respects paused work on completion", () =>
+  Effect.gen(function* () {
+    const groups = yield* seedCurationGoals();
+    const member = { ...asLead, threadId: memberThread };
+    const finish = (id: string, actor: GroupMembershipActor) =>
+      groups.dispatch(
+        {
+          commandId: CommandId.make(id),
+          commands: [{ type: "group.set-status", groupId: second, status: "done" }],
+        },
+        actor,
+      );
+    yield* groups.dispatch({
+      commandId: CommandId.make("pending-review"),
+      commands: [
+        {
+          type: "group.record-check",
+          groupId: second,
+          checkId: GoalCheckId.make("e1000000-0000-4000-8000-000000000001"),
+          expectedVersion: 0,
+          check: { kind: "review", title: "Review", status: "pending" },
+        },
+      ],
+    });
+    const active = yield* finish("finish-active", member);
+    assert.include(active.checkReporting ?? "", "1 unresolved check");
+    yield* groups.dispatch({
+      commandId: CommandId.make("pause-reopened-goal"),
+      commands: [
+        { type: "group.set-status", groupId: second, status: "paused", reason: "Release freeze" },
+      ],
+    });
+    assert.isUndefined((yield* finish("finish-paused", member)).checkReporting);
+    yield* groups.dispatch({
+      commandId: CommandId.make("pause-initiative"),
+      commands: [
+        { type: "group.set-status", groupId: second, status: "active" },
+        { type: "group.set-status", groupId: first, status: "paused" },
+      ],
+    });
+    assert.isUndefined((yield* finish("finish-under-pause", asLead)).checkReporting);
+  }).pipe(Effect.provide(layer)),
+);
+
 it.effect("lists a goal as changed when a member helper finishes after the last curation", () =>
   Effect.gen(function* () {
     const groups = yield* seedCurationGoals();

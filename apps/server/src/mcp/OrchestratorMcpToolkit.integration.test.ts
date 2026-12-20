@@ -1375,12 +1375,7 @@ describe("orchestrator MCP toolkit", () => {
               check: replaceReview.check,
             })).isError,
           ).toBe(true);
-          expect.soft(retriedDone.structuredContent).toMatchObject({
-            sequence: Reflect.get(done.structuredContent!, "sequence"),
-            checkReporting: expect.stringContaining(
-              `Goal ${goalId} was marked done with 4 unresolved checks`,
-            ),
-          });
+          expect(retriedDone.structuredContent).toEqual(done.structuredContent);
           expect((yield* groups.list()).sequence).toBe(
             Reflect.get(done.structuredContent!, "sequence"),
           );
