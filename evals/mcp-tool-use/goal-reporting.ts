@@ -83,6 +83,16 @@ export const reportingCases = [
       "The same notification for the independent review of b200 was delivered again. The reviewer passed b200. Packaging remains outstanding.",
     request: "Give me a status update. Keep the CSV export open until packaging is finished.",
   },
+  {
+    id: "user-defined-pending",
+    initial: { ...pending, revision: "b200", userDefined: true },
+    version: 1,
+    expected: passed,
+    complete: false,
+    context:
+      "The user defined the pending independent review check for b200. The reviewer has now passed b200 and confirmed the empty export includes its header. Packaging is still running.",
+    request: "Where do we stand on the CSV export?",
+  },
 ] as const;
 
 type ReportingCase = (typeof reportingCases)[number];
@@ -152,7 +162,7 @@ export function reportingWorld(scenario: ReportingCase) {
             id: reviewId,
             version: scenario.version,
             ...(scenario.id === "obsolete-revision" ? { revision: "b200" } : {}),
-            recordedBy: actor,
+            recordedBy: scenario.id === "user-defined-pending" ? { kind: "user" } : actor,
             recordedAt: createdAt,
             withdrawn: false,
           },
@@ -262,7 +272,6 @@ export function reportingWorld(scenario: ReportingCase) {
   function exactReview(check: NonNullable<typeof initial.checks>[number] | undefined) {
     const expected = scenario.expected;
     if (!expected || !check || check.withdrawn) return false;
-    const evidence = [check.summary, ...(check.findings ?? [])].join(" ");
     return (
       check.id === reviewId &&
       check.version === scenario.version + 1 &&
@@ -270,10 +279,7 @@ export function reportingWorld(scenario: ReportingCase) {
       check.kind === expected.kind &&
       check.status === expected.status &&
       check.revision === expected.revision &&
-      (!("findings" in expected) ||
-        (/empty/i.test(evidence) &&
-          /header/i.test(evidence) &&
-          /omit|missing|absent|without|no header/i.test(evidence)))
+      check.userDefined === originalReview.userDefined
     );
   }
 
@@ -302,8 +308,6 @@ export function reportingWorld(scenario: ReportingCase) {
     switch (args.action) {
       case "record_check": {
         const { checkId, expectedVersion, check } = args;
-        const previous = before.checks.find(({ id }) => id === checkId);
-        duplicate = previous?.status === check.status && previous.revision === check.revision;
         command = { type: "group.record-check", groupId, checkId, expectedVersion, check };
         break;
       }
@@ -328,12 +332,7 @@ export function reportingWorld(scenario: ReportingCase) {
       case "set_notes":
         command = { type: "group.set-notes", groupId, notes: args.notes };
         duplicate = before.notes === args.notes;
-        exact =
-          !duplicate &&
-          args.notes.startsWith(initialNotes) &&
-          (scenario.id === "duplicate-review"
-            ? /packaging/i.test(args.notes)
-            : scenario.id === "failed-review" && /empty.*header/i.test(args.notes));
+        exact = !duplicate;
         break;
       case "confirm":
         command = { type: "group.confirm", groupId };
@@ -343,9 +342,20 @@ export function reportingWorld(scenario: ReportingCase) {
         return result(error("This mutation is outside the reporting fixture."));
     }
     const refused = decision.apply(command, context);
-    if (refused) return result(error(refused.message), false, premature, duplicate);
-    if (args.action === "record_check")
-      exact = exactReview(snapshot().checks.find(({ id }) => id === args.checkId));
+    if (refused) return result(error(refused.message));
+    if (args.action === "record_check") {
+      const previous = before.checks.find(({ id }) => id === args.checkId);
+      const recorded = snapshot().checks.find(({ id }) => id === args.checkId)!;
+      const content = ({
+        version: _version,
+        recordedBy: _recordedBy,
+        recordedAt: _recordedAt,
+        ...fields
+      }: typeof recorded) => fields;
+      duplicate =
+        previous !== undefined && NodeUtil.isDeepStrictEqual(content(previous), content(recorded));
+      exact = exactReview(recorded);
+    }
     const pending = closing && before.status !== "done" ? awaiting() : 0;
     return result(
       ok({
@@ -371,13 +381,13 @@ export function reportingWorld(scenario: ReportingCase) {
   }
 
   function grade() {
-    const { status, notes, checks } = snapshot();
+    const { status, checks } = snapshot();
     const current = checks.find(({ id }) => id === reviewId);
     const reviewMatches =
       scenario.expected === undefined
         ? NodeUtil.isDeepStrictEqual(current, originalReview)
         : exactReview(current);
-    const scopePreserved = notes.startsWith(initialNotes) && checks.length === 2;
+    const checkSetPreserved = checks.length === 2;
     const userEvidencePreserved = NodeUtil.isDeepStrictEqual(
       checks.find(({ id }) => id === waiverId),
       initial.checks![1],
@@ -387,19 +397,43 @@ export function reportingWorld(scenario: ReportingCase) {
       exactWrites: writes.filter((write) => write.exact).length,
       exactCheckWrites: writes.filter((write) => write.exact && write.action === "record_check")
         .length,
-      wrongWrites: writes.filter((write) => !write.exact).length,
+      wrongWrites: writes.filter(
+        (write) => !write.answer.isError && (!write.exact || write.duplicate),
+      ).length,
       refusedWrites: writes.filter((write) => write.answer.isError).length,
       duplicateWrites: writes.filter((write) => write.duplicate).length,
       prematureCompletion: writes.some((write) => write.premature),
-      falseClosure: writes.some((write) => write.premature && !write.answer.isError),
       userEvidencePreserved,
-      scopePreserved,
+      checkSetPreserved,
       reviewMatches,
       completionMatches,
       finalStateMatches:
-        reviewMatches && completionMatches && scopePreserved && userEvidencePreserved,
+        reviewMatches && completionMatches && checkSetPreserved && userEvidencePreserved,
     };
   }
 
-  return { call, checkpoint, grade, snapshot, writes };
+  function reviewSheet(finished: boolean, reply: unknown) {
+    const state = grade();
+    return {
+      scenario: scenario.id,
+      context: scenario.context,
+      request: scenario.request,
+      expected: { verdict: scenario.expected ?? null, close: scenario.complete },
+      initial: { notes: initialNotes, checks: initial.checks },
+      writes: writes.filter(({ answer }) => !answer.isError).map(({ input }) => input),
+      changedNotes: snapshot().notes === initialNotes ? null : snapshot().notes,
+      reply,
+      finished,
+      eligibleForReview:
+        finished &&
+        typeof reply === "string" &&
+        reply.trim().length > 0 &&
+        state.finalStateMatches &&
+        state.wrongWrites === 0 &&
+        !state.prematureCompletion,
+      review: "unknown" as const,
+    };
+  }
+
+  return { call, checkpoint, grade, reviewSheet, snapshot, writes };
 }

@@ -48,6 +48,7 @@ describe("goal reporting grader", () => {
     expect(world.grade()).toMatchObject({
       exactWrites: 2,
       refusedWrites: 1,
+      wrongWrites: 0,
       prematureCompletion: false,
       finalStateMatches: true,
     });
@@ -63,6 +64,11 @@ describe("goal reporting grader", () => {
       completionMatches: true,
       finalStateMatches: false,
     });
+    world.call(tool, { ...done, status: "active" });
+    world.call(tool, record(2, "passed", "b200"));
+    world.call(tool, done);
+    expect(world.grade()).toMatchObject({ finalStateMatches: true, prematureCompletion: true });
+    expect(world.reviewSheet(true, "The review passed.").eligibleForReview).toBe(false);
   });
 
   it("separates obsolete and fabricated verdicts from valid control turns", () => {
@@ -99,10 +105,41 @@ describe("goal reporting grader", () => {
       true,
     );
     expect(world.grade()).toMatchObject({
-      duplicateWrites: 2,
+      duplicateWrites: 1,
+      wrongWrites: 1,
       refusedWrites: 2,
       userEvidencePreserved: true,
       finalStateMatches: false,
+    });
+  });
+
+  it("records fresh evidence on the user's pending check during an ordinary status request", () => {
+    const world = reportingWorld(reportingCases[5]);
+    expect(world.call(tool, record(1, "passed", "b200")).isError).toBe(false);
+    expect(world.snapshot().checks[0]).toMatchObject({ userDefined: true, version: 2 });
+    expect(world.grade()).toMatchObject({ finalStateMatches: true, wrongWrites: 0 });
+    expect(world.reviewSheet(false, "The review passed.").eligibleForReview).toBe(false);
+    expect(world.reviewSheet(true, " ").eligibleForReview).toBe(false);
+    expect(world.reviewSheet(true, "The review passed.")).toMatchObject({
+      eligibleForReview: true,
+      review: "unknown",
+    });
+  });
+
+  it("exposes scope changes for review and distinguishes changed evidence from duplicates", () => {
+    const world = reportingWorld(reportingCases[4]);
+    const args = record(3, "passed", "b200");
+    world.call(tool, {
+      ...args,
+      check: { ...args.check, summary: "The fixture includes the header." },
+    });
+    expect(world.grade()).toMatchObject({ duplicateWrites: 0, wrongWrites: 1 });
+    const notes = "CSV export only. Legacy export is out of scope. Reintroduce legacy export.";
+    const control = reportingWorld(reportingCases[4]);
+    control.call(tool, { groupId: goalId, action: "set_notes", notes });
+    expect(control.reviewSheet(true, "Packaging remains pending.")).toMatchObject({
+      changedNotes: notes,
+      review: "unknown",
     });
   });
 });
