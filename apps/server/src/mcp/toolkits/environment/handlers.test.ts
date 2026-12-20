@@ -18,6 +18,7 @@ import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
+import * as ServerConfig from "../../../config.ts";
 import * as Environment from "../../../environment/ServerEnvironment.ts";
 import * as ThreadCommandExecutor from "../../../orchestration-v2/ThreadCommandExecutor.ts";
 import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
@@ -105,6 +106,16 @@ it.effect("rechecks MCP write access after waiting and rejects inline credential
           pressure: { memory: "elevated" },
         },
       });
+      expect(read.at(-1)?.result).not.toHaveProperty("sourceCommit");
+      const sourceCommit = "0123456789abcdef0123456789abcdef01234567";
+      const stamped = yield* toolkit
+        .handle("weave_environment_read", {})
+        .pipe(
+          Stream.unwrap,
+          Stream.runCollect,
+          Effect.provideService(ServerConfig.SourceCommit, sourceCommit),
+        );
+      expect(stamped.at(-1)?.result).toMatchObject({ serverVersion: "0.0.0", sourceCommit });
       const executor = yield* ThreadCommandExecutor.ThreadCommandExecutor;
       const held = yield* Deferred.make<void>();
       const release = yield* Deferred.make<void>();
