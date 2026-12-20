@@ -6494,6 +6494,34 @@ it.effect("reads only accepted structured goal changes", () =>
   }).pipe(Effect.provide(FetchHttpClient.layer)),
 );
 
+it.each(["goal-check-report-after-review", "goal-check-helper-finished-without-verdict"])(
+  "renders the production reminder for a fresh helper in %s",
+  (id) => {
+    const scenario = caseIn("goal-template-checks.ndjson", id);
+    const base = buildBase(template, { model: "claude-haiku-5-5", keepUserInstructions: false });
+    const prompt =
+      buildMessages(makeSample(scenario, base))
+        .at(-1)
+        ?.content.map((part) => part.text)
+        .join("\n") ?? "";
+    assert.include(prompt, "No verdict means leave the check untouched");
+    assert.notInclude(prompt, "When this work or a helper report gives you a check result");
+    const goals = scenario.setup.goals!.map((goal) => ({
+      ...goal,
+      hasChecks: true,
+      openCheckCount: 0,
+    }));
+    const revised = { ...scenario, setup: { ...scenario.setup, goals } };
+    const priorVerdict =
+      buildMessages(makeSample(revised, base))
+        .at(-1)
+        ?.content.map((part) => part.text)
+        .join("\n") ?? "";
+    assert.include(priorVerdict, "even if only the revision changed");
+    assert.notInclude(priorVerdict, "Checks awaiting results");
+  },
+);
+
 it.effect("reads accepted template results only through the matching goalId", () =>
   Effect.gen(function* () {
     const scenario = caseIn("goal-template-checks.ndjson", "goal-check-report-after-review");
