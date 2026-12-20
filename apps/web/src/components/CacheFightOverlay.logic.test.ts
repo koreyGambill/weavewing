@@ -29,4 +29,28 @@ describe("cacheFightPlacement", () => {
     expect(cacheFightPlacement(column, content, 268)).toMatchObject({ side: "right", width: 300 });
     expect(cacheFightPlacement(column, content, 269)).toBeNull();
   });
+
+  it("keeps the fight off a docked tool card and moves to the other margin when it no longer fits", () => {
+    const content = { left: 400, top: 60, right: 800, bottom: 840 };
+    const card = (left: number, top = 0, bottom = 900) => ({ left, top, right: 1300, bottom });
+    expect(cacheFightPlacement(column, content, 260, [card(1250)])).toEqual({
+      side: "right",
+      left: 800,
+      top: 50,
+      width: 450,
+      height: 800,
+    });
+    expect(cacheFightPlacement(column, content, 260, [card(1000)])).toEqual({
+      side: "left",
+      left: 100,
+      top: 50,
+      width: 300,
+      height: 800,
+    });
+    expect(cacheFightPlacement(column, content, 300, [card(1000)])).toBeNull();
+    expect(cacheFightPlacement(column, content, 260, [card(1000, 850, 950)])).toMatchObject({
+      side: "right",
+      width: 500,
+    });
+  });
 });

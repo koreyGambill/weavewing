@@ -54,10 +54,16 @@ function measurePlacement(thread: ScopedThreadRef | undefined, fightWidth: numbe
     (stack) => stack.closest("[data-chat-column]") === column && isShown(stack),
   );
   if (content === undefined) return null;
+  // The side panel and its view strip float over the column's edge without narrowing it.
+  const obstacles = Array.from(
+    document.querySelectorAll("[data-side-area], [data-side-area-strip]"),
+    (element) => (isShown(element) ? element.getBoundingClientRect() : null),
+  ).filter((box) => box !== null);
   return cacheFightPlacement(
     column.getBoundingClientRect(),
     content.getBoundingClientRect(),
     fightWidth,
+    obstacles,
   );
 }
 

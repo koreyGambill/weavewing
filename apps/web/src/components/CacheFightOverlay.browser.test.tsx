@@ -119,7 +119,7 @@ it("lets clicks through, closes one fight, and pauses dismissal while confirming
   await vi.waitFor(() => expect(readBrowserClientSettings()?.cacheFightEnabled).toBe(false));
 });
 
-it("places the fight in the chat column's wider margin and centers it when the column narrows", async () => {
+it("places the fight in the chat column's wider free margin and centers it when the column narrows", async () => {
   const previous = getClientSettings();
   using _settings = { [Symbol.dispose]: () => __setClientSettingsForTests(previous) };
   __setClientSettingsForTests({ ...previous, cacheFightEnabled: true });
@@ -133,16 +133,19 @@ it("places the fight in the chat column's wider margin and centers it when the c
     [Symbol.asyncDispose]: () => page.viewport(viewport.width, viewport.height),
   };
   await page.viewport(1400, 900);
-  // The application-level portal needs no route or environment connection.
-  await using _screen = await render(
+  const workspace = (dockedCard: boolean) => (
     <>
       <div data-chat-column="route" className="fixed inset-0">
         <div data-chat-composer-stack className="mx-auto h-full w-full max-w-[400px]" />
       </div>
+      {dockedCard ? (
+        <aside data-side-area="pinned" className="fixed inset-y-0 right-0 w-[400px]" />
+      ) : null}
       <CacheFightOverlay />
-    </>,
-    { router: false },
+    </>
   );
+  // The application-level portal needs no route or environment connection.
+  await using screen = await render(workspace(false), { router: false });
   using _fight = { [Symbol.dispose]: dismissCacheFight };
   await act(() => {
     const fight = cacheFightPresentation({
@@ -163,6 +166,14 @@ it("places the fight in the chat column's wider margin and centers it when the c
   expect(placed.left).toBeGreaterThanOrEqual(content.right + 16);
   expect(placed.left + placed.width / 2).toBeCloseTo((content.right + 1400) / 2, 0);
   expect(placed.top + placed.height / 2).toBeCloseTo(450, 0);
+
+  await screen.rerender(workspace(true));
+  await resizeWindow(1400, 900);
+  const card = document.querySelector("[data-side-area]")!.getBoundingClientRect();
+  const beside = fightBox();
+  expect(beside.right).toBeLessThanOrEqual(content.left - 16);
+  expect(beside.left + beside.width / 2).toBeCloseTo(content.left / 2, 0);
+  expect(beside.right).toBeLessThan(card.left);
 
   await resizeWindow(900, 900);
   const centered = fightBox();
