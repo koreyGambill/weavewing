@@ -764,7 +764,7 @@ function GoalRow({
           ) : null}
           {requests.map((request) => (
             <button
-              key={request.ref}
+              key={request.id}
               type="button"
               className="w-fit rounded-sm text-left break-words text-warning-foreground hover:underline focus-visible:outline-2 focus-visible:outline-ring"
               onClick={() => openRequest(request)}
