@@ -213,7 +213,12 @@ describe("renderGoalCurationContext", () => {
     const { checkpoint, changes } = renderGoalCurationContext(goals, turn);
     expect(checkpoint.match(/ \[clipped\]$/gm)).toHaveLength(28);
     expect(checkpoint.match(/ \[omitted\]$/gm)).toHaveLength(31);
+    expect(checkpoint).toContain(
+      `- ${goalId(27)} "Goal 27" [active] notes: "${"x".repeat(99)}…" [clipped]\n`,
+    );
+    expect(checkpoint).toContain(`- ${goalId(28)} "Goal 28" [active] [omitted]\n`);
     expect(checkpoint.match(/weave_group_list/g)).toHaveLength(1);
+    expect(checkpoint).toContain("call weave_group_list with that goal's goalId");
     expect(checkpoint).toContain(`- ${goalId(62)} "Goal 62" [active]\n`);
     expect(changes).toContain("notes: none");
     expect(changes).toContain('notes: "full note"');
