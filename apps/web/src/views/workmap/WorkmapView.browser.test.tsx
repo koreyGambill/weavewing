@@ -278,7 +278,7 @@ it("maps shared initiative leads and goal memberships, with finished goals and p
   await userEvent.click(screen.getByRole("button", { name: "Project: All projects" }));
   await userEvent.click(page.getByRole("menuitemradio", { name: "Docs project" }));
   await expect.element(release).not.toBeInTheDocument();
-  await expect.element(canvas.getByRole("heading", { name: "Docs refresh" })).toBeVisible();
+  await expect.element(canvas.getByRole("region", { name: "Docs refresh" })).toBeVisible();
 
   await userEvent.keyboard("{Escape}");
   const panelNode = panel.element();
