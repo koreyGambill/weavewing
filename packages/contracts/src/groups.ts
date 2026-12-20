@@ -195,6 +195,54 @@ export type GroupDocumentLink = typeof GroupDocumentLink.Type;
 export const GroupConfirmation = Schema.Struct({ at: IsoDateTime, by: GroupMembershipActor });
 export type GroupConfirmation = typeof GroupConfirmation.Type;
 
+export const GoalCheckId = Schema.String.check(Schema.isUUID()).pipe(Schema.brand("GoalCheckId"));
+export type GoalCheckId = typeof GoalCheckId.Type;
+export const GoalCheckKind = Schema.Literals([
+  "implementation",
+  "test",
+  "review",
+  "security",
+  "docs",
+  "landing",
+  "verification",
+  "other",
+]);
+export type GoalCheckKind = typeof GoalCheckKind.Type;
+export const GoalCheckStatus = Schema.Literals([
+  "pending",
+  "running",
+  "passed",
+  "failed",
+  "waived",
+  "skipped",
+]);
+export type GoalCheckStatus = typeof GoalCheckStatus.Type;
+const CheckDetail = TrimmedNonEmptyString.check(Schema.isMaxLength(1000));
+export const GoalCheckInput = Schema.Struct({
+  title: TrimmedNonEmptyString.check(Schema.isMaxLength(160)),
+  kind: GoalCheckKind,
+  status: GoalCheckStatus,
+  summary: Schema.optionalKey(CheckDetail),
+  reason: Schema.optionalKey(CheckDetail),
+  revision: Schema.optionalKey(TrimmedNonEmptyString.check(Schema.isMaxLength(256))),
+  url: Schema.optionalKey(TrackerLinkUrl),
+  findings: Schema.optionalKey(Schema.Array(CheckDetail).check(Schema.isMaxLength(12))),
+  decisionIds: Schema.optionalKey(
+    Schema.Array(GoalDecisionId).check(Schema.isMaxLength(MAX_GOAL_DECISIONS)),
+  ),
+});
+export type GoalCheckInput = typeof GoalCheckInput.Type;
+export const GoalCheck = Schema.Struct({
+  ...GoalCheckInput.fields,
+  id: GoalCheckId,
+  version: PositiveInt,
+  recordedBy: GroupHistoryActor,
+  recordedAt: IsoDateTime,
+  withdrawn: Schema.Boolean,
+});
+export type GoalCheck = typeof GoalCheck.Type;
+const MAX_GOAL_CHECKS = 48;
+
 /** Group metadata. A null parent places the group at the root of its home project. */
 export const Group = Schema.Struct({
   id: GroupId,
@@ -216,6 +264,7 @@ export const Group = Schema.Struct({
   decisions: Schema.optionalKey(
     Schema.Array(GoalDecision).check(Schema.isMaxLength(MAX_GOAL_DECISIONS)),
   ),
+  checks: Schema.optionalKey(Schema.Array(GoalCheck).check(Schema.isMaxLength(MAX_GOAL_CHECKS))),
   documentLinks: Schema.optionalKey(
     Schema.Array(GroupDocumentLink).check(Schema.isMaxLength(MAX_GROUP_DOCUMENT_LINKS)),
   ),
@@ -310,6 +359,19 @@ export const GroupCommand = Schema.Union([
     name: GroupName,
   }),
   Schema.Struct({ type: Schema.Literal("group.set-notes"), ...GroupTarget, notes: GroupNotes }),
+  Schema.Struct({
+    type: Schema.Literal("group.record-check"),
+    ...GroupTarget,
+    checkId: GoalCheckId,
+    expectedVersion: NonNegativeInt,
+    check: GoalCheckInput,
+  }),
+  Schema.Struct({
+    type: Schema.Literal("group.withdraw-check"),
+    ...GroupTarget,
+    checkId: GoalCheckId,
+    expectedVersion: PositiveInt,
+  }),
   Schema.Struct({
     type: Schema.Literal("group.add-evidence"),
     ...GroupTarget,
