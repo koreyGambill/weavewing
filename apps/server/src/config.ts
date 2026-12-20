@@ -27,6 +27,13 @@ declare const __WEAVE_TELEMETRY_CHANNEL__: ReleaseChannel | undefined;
 export const telemetryChannel: ReleaseChannel =
   typeof __WEAVE_TELEMETRY_CHANNEL__ === "undefined" ? "dev" : __WEAVE_TELEMETRY_CHANNEL__;
 
+// The packer stamps the full commit it built from, or null when the source could not prove one.
+// Unbundled runs (dev, tests) have no stamp. This is build identity, not proof of what is installed.
+declare const __WEAVE_SOURCE_COMMIT__: string | null | undefined;
+/** @public */
+export const sourceCommit: string | undefined =
+  typeof __WEAVE_SOURCE_COMMIT__ === "string" ? __WEAVE_SOURCE_COMMIT__ : undefined;
+
 export const DEFAULT_PORT = 3773;
 
 export const RuntimeMode = Schema.Literals(["web", "desktop"]);
