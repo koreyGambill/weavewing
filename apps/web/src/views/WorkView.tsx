@@ -245,7 +245,7 @@ export function WorkView({
         ) : null}
         {tab === "work-map:pull-requests" ? (
           <Suspense fallback={<PullRequestListGhost rows={7} caption="Loading pull requests…" />}>
-            <PullRequestsTool shared={host === "panel"} />
+            <PullRequestsTool shared={host === "panel"} thread={thread} />
           </Suspense>
         ) : null}
         {tab === "work-map:bitwing" && !unavailable ? (
