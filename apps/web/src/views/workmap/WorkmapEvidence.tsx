@@ -1,13 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import {
-  AuthOrchestrationReadScope,
-  type EnvironmentId,
-  type GoalCheck,
-  type Group,
-  type GroupId,
-  type RunId,
-  type ScopedThreadRef,
-} from "@weave/contracts";
+import { type EnvironmentId, type GoalCheck, type Group, type GroupId } from "@weave/contracts";
 import { useState } from "react";
 
 import { useSideToolPreferences } from "../../components/SideToolFrame";
@@ -18,9 +10,7 @@ import { groupHistory } from "../../components/initiative/state";
 import { Button } from "../../components/ui/button";
 import { useThreadShells } from "../../state/entities";
 import { useEnvironmentQuery } from "../../state/query";
-import { useEnvironmentScope } from "../../state/session";
-import { recordingRunUsage } from "./WorkmapEvidence.logic";
-import { useWorkmapRunUsage } from "./useWorkmapRunUsage";
+import { RecordingUsage } from "./RecordingUsage";
 
 type Props = { environmentId: EnvironmentId; initiativeId: GroupId; goal: Group; check: GoalCheck };
 
@@ -188,52 +178,5 @@ function CheckHistory({ environmentId, initiativeId, goal, check }: Props) {
         </div>
       )}
     </section>
-  );
-}
-
-function RecordingUsage({ thread, runId }: { thread: ScopedThreadRef; runId: RunId }) {
-  const [open, setOpen] = useState(false);
-  const canRead = useEnvironmentScope(thread.environmentId, AuthOrchestrationReadScope);
-  const query = useWorkmapRunUsage(thread, runId, open && canRead);
-  if (!canRead)
-    return (
-      <p className="text-muted-foreground">Recording run usage requires thread read access.</p>
-    );
-  const usage = query.data && recordingRunUsage(query.data, thread.threadId, runId);
-  return (
-    <div className="space-y-1">
-      <Button size="xs" variant="outline" aria-expanded={open} onClick={() => setOpen(!open)}>
-        Recording run usage
-      </Button>
-      {open &&
-        (query.error ? (
-          <p role="alert">
-            {query.error}{" "}
-            <Button size="xs" variant="ghost" onClick={query.refresh}>
-              Retry
-            </Button>
-          </p>
-        ) : !query.data ? (
-          <p role="status">Loading recording run usage…</p>
-        ) : !usage ? (
-          <p>Recording run unavailable.</p>
-        ) : (
-          <>
-            <p>
-              Recording run {usage.run.ordinal}
-              {usage.models.length > 0 && ` · ${usage.models.join(", ")}`}
-            </p>
-            {usage.totals.measuredTurns === 0 ? (
-              <p>No provider token counts available.</p>
-            ) : (
-              <p>
-                {usage.totals.complete ? "Provider-reported" : "Partial provider-reported"}{" "}
-                main-agent tokens · {usage.totals.input?.toLocaleString() ?? "Unknown"} input ·{" "}
-                {usage.totals.output?.toLocaleString() ?? "Unknown"} output
-              </p>
-            )}
-          </>
-        ))}
-    </div>
   );
 }

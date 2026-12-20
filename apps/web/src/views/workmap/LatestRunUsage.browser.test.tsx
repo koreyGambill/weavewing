@@ -6,6 +6,7 @@ import { userEvent } from "vite-plus/test/browser";
 
 import { render } from "../../../test/render";
 import { LatestRunUsage } from "./LatestRunUsage";
+import { RecordingUsage } from "./RecordingUsage";
 
 const state = vi.hoisted(() => ({
   query: vi.fn(),
@@ -17,7 +18,7 @@ vi.mock("../../state/threads", () => ({
   environmentThreadShells: { threadShellAtom: state.threadShellAtom },
 }));
 
-it("refreshes the open panel only when its run finishes and keeps focus", async () => {
+it("shares one refresh across open panels when their run finishes and keeps focus", async () => {
   const thread = { environmentId: EnvironmentId.make("local"), threadId: ThreadId.make("actor") };
   const runId = RunId.make("selected");
   const otherRunId = RunId.make("other");
@@ -45,14 +46,20 @@ it("refreshes the open panel only when its run finishes and keeps focus", async 
   await using screen = await render(
     <RegistryContext.Provider value={registry}>
       <LatestRunUsage thread={thread} runId={runId} />
+      <RecordingUsage thread={thread} runId={runId} />
     </RegistryContext.Provider>,
   );
   expect(read).not.toHaveBeenCalled();
-  const toggle = screen.getByRole("button", { name: "Latest run tokens" });
+  const toggle = screen.getByRole("button", { name: "Recording run usage" });
+  screen.getByRole("button", { name: "Latest run tokens" }).element().focus();
+  await userEvent.keyboard("{Enter}");
+  await expect.element(screen.getByText("No provider token counts available.")).toBeVisible();
   toggle.element().focus();
   await userEvent.keyboard("{Enter}");
   const empty = screen.getByText("No provider token counts available.");
-  await expect.element(empty).toBeVisible();
+  await expect.element(empty.last()).toBeVisible();
+  expect(empty.elements()).toHaveLength(2);
+  await expect.element(screen.getByText("Recording run 1")).toBeVisible();
 
   registry.set(unrelated, { latestRun: { runId, completedAt } });
   registry.set(shell, { latestRun: { runId: otherRunId, completedAt } });
@@ -82,7 +89,9 @@ it("refreshes the open panel only when its run finishes and keeps focus", async 
     ],
   };
   registry.set(shell, { latestRun: { runId, completedAt } });
-  await expect.element(screen.getByText(/500 input · Unknown output/)).toBeVisible();
+  const updated = screen.getByText(/500 input · Unknown output/);
+  await expect.element(updated.last()).toBeVisible();
+  expect(updated.elements()).toHaveLength(2);
   await expect.element(toggle).toHaveFocus();
   expect(read).toHaveBeenCalledTimes(2);
 });
