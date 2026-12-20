@@ -6,6 +6,7 @@ import {
   applyServerProviderDeltas,
   OtlpEndpointCheckInput,
   resolveEnvironmentMachineKind,
+  ServerConfig,
   ServerConfigProviderStatusDeltasPayload,
   ServerObservability,
   ServerProvider,
@@ -105,6 +106,19 @@ describe("server config forward compatibility", () => {
     expect(parsed.usageLimits?.windows).toEqual([
       { id: "primary", kind: "session", label: "Session", usedPercent: 12 },
     ]);
+  });
+
+  it("keeps only a full lowercase source commit instead of failing the config", () => {
+    const decode = Schema.decodeUnknownSync(
+      Schema.Struct({ sourceCommit: ServerConfig.fields.sourceCommit }),
+    );
+    const full = "0123456789abcdef0123456789abcdef01234567";
+
+    expect(decode({ sourceCommit: full })).toEqual({ sourceCommit: full });
+    for (const unreadable of [full.slice(0, 12), full.toUpperCase(), `${full}${"0".repeat(24)}`]) {
+      expect(decode({ sourceCommit: unreadable }).sourceCommit).toBeUndefined();
+    }
+    expect(decode({})).toEqual({});
   });
 });
 

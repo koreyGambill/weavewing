@@ -38,6 +38,7 @@ import { APP_VERSION } from "~/branding";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { serverEnvironment } from "~/state/server";
 import { savedBackendStatus } from "./SavedEnvironmentRows.logic";
+import { ServerRevision } from "./ServerRevision";
 import {
   OutdatedServerUpdateAction,
   ServerUpdateAction,
@@ -183,6 +184,7 @@ export function SavedBackendListRow({
               {statusTooltip}
             </TooltipPopup>
           </Tooltip>
+          <ServerRevision environment={environment} />
           <span aria-hidden className="shrink-0">
             ·
           </span>

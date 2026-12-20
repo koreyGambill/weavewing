@@ -1706,7 +1706,7 @@ it.effect.each([
 );
 
 it.effect(
-  "server.getConfig gates OS homeDirectory on filesystem:read independently of --base-dir",
+  "server.getConfig gates OS homeDirectory on filesystem:read and reports the build commit to any session",
   () =>
     Effect.gen(function* () {
       const keybindings = yield* Keybindings.Keybindings;
@@ -1803,6 +1803,7 @@ it.effect(
       assert.equal(orchestrationOnly.legacyScratchWorkspaceRoot, "/opt/worker-one/.weave/scratch");
       assert.isFalse("homeDirectory" in orchestrationOnly);
       assert.isUndefined(orchestrationOnly.homeDirectory);
+      assert.equal(orchestrationOnly.sourceCommit, "0123456789abcdef0123456789abcdef01234567");
 
       const withFilesystemRead = yield* fetchConfigForScopes([
         AuthOrchestrationReadScope,
@@ -1813,6 +1814,10 @@ it.effect(
     }).pipe(
       Effect.scoped,
       Effect.provideService(HostProcess.HomeDirectory, "/home/devbox"),
+      Effect.provideService(
+        ServerConfigModule.SourceCommit,
+        "0123456789abcdef0123456789abcdef01234567",
+      ),
       Effect.provide(
         Layer.mergeAll(
           Layer.fresh(layerConfigSources),
