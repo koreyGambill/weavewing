@@ -386,7 +386,7 @@ it("attaches and replaces reported test evidence while preserving the check outc
     checks: [{ ...check, ...first.check, version: 2 }],
   }).checks?.[0];
   await screen.rerender(view({ ...saved!, revision: check.revision }));
-  await expect.element(screen.getByText("Stale for check revision")).toBeVisible();
+  await expect.element(screen.getByText(/Stale for check revision/)).toBeVisible();
   await expect.element(screen.getByText("Restores document access")).toBeVisible();
 
   await screen.getByRole("button", { name: "Replace test report" }).click();
