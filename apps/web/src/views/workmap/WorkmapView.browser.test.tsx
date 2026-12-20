@@ -239,7 +239,12 @@ it("opens Workmap beside a narrow chat", async () => {
   const panel = screen.getByRole("complementary", { name: "Side panel" });
   const answer = screen.getByText("Answer 0 for helper.", { exact: false });
   await expect.element(answer).toBeVisible();
-  await activate(goalsButton);
+  await expect.element(goalsButton).toBeVisible();
+  await act(() => {
+    const button = goalsButton.element();
+    if (!(button instanceof HTMLButtonElement)) throw new Error("Expected a Goals button");
+    button.click();
+  });
   await expect.element(screen.getByRole("link", { name: "Restore windows" })).toBeVisible();
   await page.viewport(690, 600);
   openWork.element().focus({ preventScroll: true });
