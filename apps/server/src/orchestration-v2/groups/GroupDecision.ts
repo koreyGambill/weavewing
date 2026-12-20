@@ -5,6 +5,7 @@ import {
   MAX_GOAL_DECISIONS,
   MAX_GOAL_CHECKS,
   type GoalCheck,
+  GoalCheckInput,
   MAX_GROUP_DOCUMENT_LINKS,
   MAX_GROUP_TRACKER_LINKS,
   type EnvironmentId,
@@ -26,6 +27,7 @@ import {
 import * as Schema from "effect/Schema";
 
 const isGoalStatus = Schema.is(GoalStatus);
+const isGoalCheckInput = Schema.is(GoalCheckInput);
 
 function groupsInOrder<A extends { readonly id: string; readonly order: number }>(
   records: Iterable<A>,
@@ -416,8 +418,7 @@ export class GroupDecision {
             actor.environmentId !== environmentId ||
             !context.threads.has(actor.threadId) ||
             (memberFor(current.id, actor)?.relation !== "member" &&
-              !sameThread(ancestor?.leadThread ?? null, actor)) ||
-            previous?.recordedBy.kind === "user"
+              !sameThread(ancestor?.leadThread ?? null, actor))
           ) {
             return new GroupError({ reason: "check-scope" });
           }
@@ -425,7 +426,44 @@ export class GroupDecision {
         if (expectedVersion !== (previous?.version ?? 0))
           return new GroupError({ reason: "check-conflict" });
         const withdrawn = command.type === "group.withdraw-check";
-        const content = withdrawn ? previous : command.check;
+        let content = withdrawn ? previous : command.check;
+        const userDefined = previous?.recordedBy.kind === "user" || previous?.userDefined;
+        if (actor.kind === "thread") {
+          if (content?.status === "waived") return new GroupError({ reason: "check-scope" });
+          if (userDefined) {
+            if (
+              previous?.status !== "pending" ||
+              previous.withdrawn ||
+              current.status === "done" ||
+              current.status === "dropped" ||
+              withdrawn ||
+              (content?.status !== "passed" && content?.status !== "failed") ||
+              content.title !== previous.title ||
+              content.kind !== previous.kind ||
+              (["summary", "reason", "revision", "url"] as const).some(
+                (key) =>
+                  previous[key] !== undefined &&
+                  content?.[key] !== undefined &&
+                  previous[key] !== content[key],
+              )
+            ) {
+              return new GroupError({ reason: "check-scope" });
+            }
+            const { findings, decisionIds } = content;
+            content = {
+              ...previous,
+              ...content,
+              ...(findings === undefined
+                ? {}
+                : { findings: [...new Set([...(previous.findings ?? []), ...findings])] }),
+              ...(decisionIds === undefined
+                ? {}
+                : { decisionIds: [...new Set([...(previous.decisionIds ?? []), ...decisionIds])] }),
+            };
+            if (!isGoalCheckInput(content))
+              return new GroupError({ reason: "check-conflict" });
+          }
+        }
         if (content === undefined || (withdrawn && previous?.withdrawn))
           return new GroupError({ reason: "check-conflict" });
         if (previous === undefined && checks.length >= MAX_GOAL_CHECKS)
@@ -447,6 +485,7 @@ export class GroupDecision {
           recordedBy: actor,
           recordedAt: this.now,
           withdrawn,
+          ...(actor.kind === "thread" && userDefined ? { userDefined: true as const } : {}),
         };
         update({
           checks:
