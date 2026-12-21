@@ -313,7 +313,7 @@ export const readOpenGoals = Effect.fn("GroupStore.readOpenGoals")(function* (
       WHERE child.kind = 'goal'
     )
     SELECT json_group_array(json_object(
-      'goal', json_remove(goal.payload_json, '$.checks'),
+      'goal', json_remove(goal.payload_json, '$.checks', '$.sourceCheckSnapshots'),
       'memberships', json((
         SELECT json_group_array(json(membership.payload_json)
           ORDER BY json_extract(membership.payload_json, '$.order'), membership.membership_id)
@@ -453,7 +453,7 @@ export const readGoalInventory = Effect.fn("GroupStore.readGoalInventory")(funct
           WHERE parent.group_id = json_extract(goal.payload_json, '$.parentId')
         )
       ) END,
-      'goal', json_remove(goal.payload_json, '$.checks'),
+      'goal', json_remove(goal.payload_json, '$.checks', '$.sourceCheckSnapshots'),
       'status', json_extract(goal.payload_json, '$.status'),
       'openChecks', json((
         SELECT json_object(
@@ -642,10 +642,20 @@ function initiativeHistory(
     addAncestors(afterId, nextGroups, initiatives);
     for (const id of initiatives) (entries[id] ??= []).push(entry);
   }
+  // Immutable source snapshots belong to the goal, not each edit in its local history.
+  function localHistory(group: Group | undefined) {
+    if (!group?.sourceCheckSnapshots) return group ?? null;
+    const { sourceCheckSnapshots: _snapshots, ...local } = group;
+    return local;
+  }
   for (const group of change.groups)
-    add({ entity: "group", before: previousGroups.get(group.id) ?? null, after: group });
+    add({
+      entity: "group",
+      before: localHistory(previousGroups.get(group.id)),
+      after: localHistory(group),
+    });
   for (const id of change.deletedGroupIds)
-    add({ entity: "group", before: previousGroups.get(id)!, after: null });
+    add({ entity: "group", before: localHistory(previousGroups.get(id)), after: null });
   for (const member of change.memberships)
     add({ entity: "membership", before: previousMembers.get(member.id) ?? null, after: member });
   for (const id of change.deletedMembershipIds)
