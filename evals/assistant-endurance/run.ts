@@ -9,6 +9,7 @@ import { ISOLATION, runClaude, serveStubs, streamTurns } from "../shared/claude-
 import { turns } from "./cases.ts";
 import { control } from "./control.ts";
 import { grade, measuredUsage } from "./grade.ts";
+import { prepareConversation, readBaseline } from "./replay.ts";
 import { openWorld, variants, type Call } from "./world.ts";
 
 const { values } = NodeUtil.parseArgs({
@@ -19,6 +20,8 @@ const { values } = NodeUtil.parseArgs({
     control: { type: "string" },
     variant: { type: "string", multiple: true },
     limit: { type: "string" },
+    baseline: { type: "string" },
+    "from-turn": { type: "string" },
     "blind-seed": { type: "string" },
   },
 });
@@ -36,6 +39,10 @@ const selected = variants.filter((variant) => !values.variant || values.variant.
 if (!selected.length || values.variant?.some((value) => !selected.some((item) => item === value)))
   throw new Error("Unknown variant.");
 
+const from = Number(values["from-turn"] ?? 1);
+if (!Number.isInteger(from) || from < 1 || from > limit || from > 1 !== !!values.baseline)
+  throw new Error("Use --baseline with --from-turn between 2 and the inclusive --limit.");
+const trace = values.baseline ? readBaseline(NodeFS.readFileSync(values.baseline, "utf8")) : [];
 const out = NodePath.resolve(values.out);
 NodeFS.mkdirSync(out);
 const cwd = NodePath.join(out, "empty");
@@ -48,10 +55,14 @@ const toolFailure = (error: unknown) => ({
   failure: error instanceof Error ? error.message : String(error),
 });
 
-for (const variant of selected) {
+// Validate every requested prefix before the first paid call.
+const prepared = selected.map((variant) => {
   const statePath = NodePath.join(out, `${variant}.json`);
-  let world = openWorld(statePath, variant);
-  let history: { ask: string; reply: string; calls: Call[]; goals?: string }[] = [];
+  return { statePath, variant, ...prepareConversation(statePath, variant, from, trace) };
+});
+for (const session of prepared) {
+  const { statePath, variant, history, context } = session;
+  let world = session.world;
   const blindId = NodeCrypto.createHash("sha256")
     .update(`${blindSeed}/${variant}`)
     .digest("hex")
@@ -59,8 +70,9 @@ for (const variant of selected) {
   key[blindId] = variant;
   const review = [];
   for (const [index, turn] of turns.slice(0, limit).entries()) {
+    if (index + 1 < from) continue;
     if (turn.reset) {
-      history = [];
+      history.length = 0;
       world = openWorld(statePath, variant, true);
     }
     const before = { ...world.state.files };
@@ -182,7 +194,7 @@ for (const variant of selected) {
       evidence: calls.filter((entry) => !entry.name.startsWith("weave_")),
     });
   }
-  packets.push({ id: blindId, turns: review });
+  packets.push({ id: blindId, ...(from > 1 && { context }), turns: review });
 }
 
 NodeFS.writeFileSync(
@@ -196,6 +208,6 @@ NodeFS.writeFileSync(
 NodeFS.writeFileSync(NodePath.join(out, "review-key.json"), JSON.stringify(key, null, 2));
 NodeFS.writeFileSync(
   NodePath.join(out, "metrics.json"),
-  JSON.stringify({ model: values.model ?? null, limit, metrics }, null, 2),
+  JSON.stringify({ model: values.model ?? null, from, limit, metrics }, null, 2),
 );
 process.stdout.write(`Wrote ${metrics.length} turns to ${out}.\n`);

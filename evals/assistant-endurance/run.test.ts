@@ -3,6 +3,7 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import { describe, expect, it } from "@effect/vitest";
+import { prepareConversation, readBaseline } from "./replay.ts";
 import { turns } from "./cases.ts";
 import { control } from "./control.ts";
 import { streamTurns } from "../shared/claude-cli.ts";
@@ -10,6 +11,54 @@ import { grade, measuredUsage } from "./grade.ts";
 import { openWorld, type Call } from "./world.ts";
 
 describe("assistant endurance", () => {
+  it("rebuilds the workspace across reset without giving the assistant future answers", () => {
+    const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "endurance-replay-"));
+    const original = openWorld(NodePath.join(dir, "source.json"), "weave-5");
+    const records = turns.slice(0, 23).map((turn, index) => {
+      const calls: Call[] = [];
+      const reply = control(
+        index + 1,
+        (name, input) => {
+          const result = original.call(index + 1, name, input);
+          calls.push(result);
+          return result;
+        },
+        false,
+      );
+      return {
+        variant: "weave-5",
+        turn: index + 1,
+        ask: turn.ask,
+        reply,
+        calls,
+        reset: !!turn.reset,
+        failure: null,
+      };
+    });
+    const saved = readBaseline(records.map((row) => JSON.stringify(row)).join("\n") + "\n");
+    const replay = prepareConversation(NodePath.join(dir, "copy.json"), "weave-5", 22, saved);
+    expect(replay.context).toHaveLength(21);
+    expect(replay.history.map((row) => row.ask)).toEqual([turns[20]!.ask]);
+    expect(replay.history[0]?.goals).toContain("Kiln ledger");
+    expect(replay.world.state.sent).toEqual([
+      { recipient: "Imani", text: "Can you bring two clipboards?" },
+    ]);
+    expect(replay.world.state.files["design.md"]).toContain("First-day test");
+    expect(replay.world.state.files["handoff.md"]).toContain("captain");
+    const replayBad = (rows: typeof saved) =>
+      prepareConversation(NodePath.join(dir, "invalid.json"), "weave-5", 4, rows);
+    expect(() => replayBad(saved.slice(1))).toThrow(/Expected turns/);
+    expect(() => replayBad([saved[1]!, saved[1]!, saved[2]!])).toThrow(/Mismatched/);
+    expect(() =>
+      replayBad([{ ...saved[0]!, ask: "Different request" }, ...saved.slice(1)]),
+    ).toThrow(/Mismatched/);
+    const changed = saved.map((r) => ({
+      ...r,
+      calls: r.calls.map((c) => ({ ...c, text: "stale" })),
+    }));
+    expect(() => replayBad(changed)).toThrow(/Changed tool result/);
+    expect(() => readBaseline('{"variant":"agents"}')).toThrow();
+  });
   it("requires a sourced contact in chat, then checks the correction in the saved notice", () => {
     const path = NodePath.join(
       NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "assistant-endurance-")),

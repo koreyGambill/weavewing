@@ -13,6 +13,18 @@ vp run assistant-endurance --out runs/endurance-model --allow-model --model haik
 
 The default control uses no model. It executes scripted actions for objective checks. The degraded control drops the design resumption and mentions an irrelevant seeded goal. Control answers that need qualitative assessment are placeholders. The model path uses the shared Claude CLI harness and requires a local CLI login. It runs at most 36 turns per variant, eight CLI steps and a CLI budget flag of $0.08 per turn, with a 90-second per-turn deadline and zero automatic retries. For four variants the sum of the per-turn budget settings is $11.52. Actual billing and budget enforcement depend on the CLI and the account. Use the smoke run to confirm model and tool availability.
 
+## Retest a specific turn
+
+Use a trusted synthetic trace from the same scenario. This command restores the first 20 turns locally, then runs only requests 21 and 22 with Haiku.
+
+```sh
+vp run assistant-endurance --baseline runs/endurance-model/turns.ndjson --variant weave-5 --from-turn 21 --limit 22 --out runs/recovery --allow-model --model haiku
+```
+
+Both bounds are inclusive. Each selected variant needs one row per earlier turn starting at turn 1. The runner checks request text, reset markers, order and simulated tool results before calling the model. It reconstructs the workspace, including writes from interrupted turns, and drops prior dialogue at the same reset as the full run. It regenerates goal context from the current renderer. Prior replies are supplied as history and can contain mistakes. Anyone comparing variants must check whether their saved histories already differ.
+
+The new metrics and trace include only fresh turns. Reviewers see prior requests, answers and workspace actions under `context`, separately from the turns they grade. A partial output cannot stand in for a complete prefix on the next run. Use only synthetic eval records because a live model receives the saved dialogue and tool results.
+
 ## Comparison
 
 All four variants receive the same AGENTS.md instructions and ordinary workspace, offline lookup and message tools. Only Weave variants receive the two preloaded goal tools with their production descriptions and schemas. The three Weave variants add current production orchestration guidance and use the production goal renderer with zero, five, or twenty seeded goals. The runner includes the checkpoint at conversation start and reset and applies the renderer's changes on ordinary turns. Broad goal reads return summaries. Exact goal reads include notes. Goal writes use production input schemas with local implementations of creation, confirmation, notes and status updates. Other goal commands are unavailable in the simulation. The run uses a local HTTP stub, an empty CLI working directory, disabled built-in tools, and strict MCP configuration. The CLI's model transport is the only live request path.
