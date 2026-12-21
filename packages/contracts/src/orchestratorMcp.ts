@@ -662,14 +662,19 @@ const GroupSummary = Schema.Struct({
   status: Group.fields.status,
   statusReason: Group.fields.statusReason,
 });
-const GroupWithoutDocumentLinks = Group.mapFields(
-  ({ documentLinks: _links, documentLinkRevision: _revision, ...fields }) => fields,
+const GroupWithoutAttachments = Group.mapFields(
+  ({
+    documentLinks: _links,
+    documentLinkRevision: _revision,
+    sourceCheckSnapshots: _snapshots,
+    ...fields
+  }) => fields,
 );
 const McpGroupHistoryChange = Schema.Union([
   GroupHistoryChange.members[0].mapFields((fields) => ({
     ...fields,
-    before: Schema.NullOr(GroupWithoutDocumentLinks),
-    after: Schema.NullOr(GroupWithoutDocumentLinks),
+    before: Schema.NullOr(GroupWithoutAttachments),
+    after: Schema.NullOr(GroupWithoutAttachments),
   })),
   GroupHistoryChange.members[1],
 ]);
@@ -708,7 +713,7 @@ export const OrchestratorMcpGroupListResult = Schema.Struct({
   openGoals: Schema.optionalKey(
     Schema.Array(
       Schema.Struct({
-        goal: GroupWithoutDocumentLinks.mapFields(
+        goal: GroupWithoutAttachments.mapFields(
           ({ decisions: _decisions, checks: _checks, ...fields }) => fields,
         ),
         memberships: Schema.Array(GroupMembership),
@@ -718,6 +723,7 @@ export const OrchestratorMcpGroupListResult = Schema.Struct({
   notes: Schema.optionalKey(Group.fields.notes),
   decisions: Group.fields.decisions,
   checks: Group.fields.checks,
+  sourceCheckSnapshots: Group.fields.sourceCheckSnapshots,
 });
 export type OrchestratorMcpGroupListResult = typeof OrchestratorMcpGroupListResult.Type;
 

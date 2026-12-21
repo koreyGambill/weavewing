@@ -4400,6 +4400,9 @@ const make = Effect.gen(function* () {
           notes: goal.notes,
           decisions: goal.decisions ?? [],
           checks: goal.checks ?? [],
+          ...(goal.sourceCheckSnapshots?.length && {
+            sourceCheckSnapshots: goal.sourceCheckSnapshots,
+          }),
         };
       }
       if (input.history !== undefined || input.leadThreadId !== undefined) {
@@ -4420,7 +4423,15 @@ const make = Effect.gen(function* () {
             ? {}
             : {
                 openGoals: openGoals.map(
-                  ({ goal: { decisions: _decisions, checks: _checks, ...goal }, memberships }) => ({
+                  ({
+                    goal: {
+                      decisions: _decisions,
+                      checks: _checks,
+                      sourceCheckSnapshots: _snapshots,
+                      ...goal
+                    },
+                    memberships,
+                  }) => ({
                     goal,
                     memberships,
                   }),

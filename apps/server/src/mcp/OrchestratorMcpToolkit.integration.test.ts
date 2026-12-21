@@ -20,6 +20,7 @@ import * as DateTime from "effect/DateTime";
 import { ServerEnvironmentIdentity } from "../environment/ServerEnvironment.ts";
 import { TicketTracker } from "../ticketTracker/TicketTracker.ts";
 import { EventSinkV2 } from "../orchestration-v2/EventSink.ts";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as Groups from "../orchestration-v2/groups/GroupService.ts";
 import * as NotificationService from "../notifications/NotificationService.ts";
 import { renderTurnOriginText } from "@weave/provider-core/server/turnOriginText";
@@ -444,6 +445,7 @@ describe("orchestrator MCP toolkit", () => {
             Layer.provide(layerOrchestration),
           ),
         ),
+        Layer.provideMerge(SqlitePersistence.layerMemory),
         Layer.provide(Layer.mock(RemoteDelegation.RemoteDelegation)({})),
         Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
       );
@@ -832,9 +834,38 @@ describe("orchestrator MCP toolkit", () => {
             (yield* invoke("weave_thread_group_update", { groupId: goalId, action: "remove" }))
               .isError,
           ).not.toBe(true);
+          const sourceCheckSnapshots = [
+            {
+              sourceEnvironmentId: "source-machine",
+              sourceLabel: "Review laptop",
+              sourceGoalId: goalId,
+              capturedAt: timestamp,
+              checks: [
+                {
+                  id: "912c02dc-2a3a-4606-881f-be5dd34a5561",
+                  version: 8,
+                  title: "Query review",
+                  kind: "review",
+                  status: "passed",
+                  summary: "Source-only verdict",
+                  recordedAt: timestamp,
+                  recordedBy: { kind: "user" },
+                  withdrawn: false,
+                },
+              ],
+            },
+          ];
+          // Seed the imported projection on the in-memory server before exercising the MCP reads.
+          const sql = yield* SqlClient.SqlClient;
+          yield* sql`UPDATE orchestration_group_projection SET payload_json = json_set(payload_json, '$.sourceCheckSnapshots', json(${JSON.stringify(sourceCheckSnapshots)})) WHERE group_id = ${goalId}`;
           expect((yield* invoke("weave_group_list", { goalId })).structuredContent).toMatchObject({
             notes: "Find slow database queries.",
+            checks: [],
+            sourceCheckSnapshots,
           });
+          expect(
+            JSON.stringify((yield* invoke("weave_group_list", {})).structuredContent),
+          ).not.toContain("Source-only verdict");
           for (const selector of [
             { groupId: goalId },
             { leadThreadId: parentThreadId },
@@ -979,6 +1010,7 @@ describe("orchestrator MCP toolkit", () => {
             ],
           });
           expect(list.structuredContent).not.toHaveProperty("openGoals.0.goal.decisions");
+          expect(JSON.stringify(list.structuredContent)).not.toContain("Source-only verdict");
           const checkId = "912c02dc-2a3a-4606-881f-be5dd34a5561";
           const report = {
             action: "record_check",
@@ -1049,6 +1081,7 @@ describe("orchestrator MCP toolkit", () => {
           expect((yield* invoke("weave_group_list", { goalId })).structuredContent).toMatchObject({
             groups: [{ id: goalId, status: null }],
             checks: [{ id: checkId, version: 2, status: "failed", testReport }],
+            sourceCheckSnapshots,
           });
           const withdraw = {
             action: "withdraw_check",
@@ -1066,6 +1099,9 @@ describe("orchestrator MCP toolkit", () => {
           const checkHistory = yield* invoke("weave_group_list", {
             history: { initiativeId: groupId, limit: 2 },
           });
+          expect(JSON.stringify(checkHistory.structuredContent)).not.toContain(
+            "Source-only verdict",
+          );
           expect(checkHistory.structuredContent).toMatchObject({
             history: {
               entries: [
