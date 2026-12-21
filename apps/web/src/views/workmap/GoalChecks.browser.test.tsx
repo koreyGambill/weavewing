@@ -533,3 +533,119 @@ it("keeps a report draft available to copy or discard after another client withd
   await expect.element(screen.getByRole("button", { name: "Add check" })).toBeEnabled();
   expect(rpc.dispatch).not.toHaveBeenCalled();
 });
+
+it("opens source checks by keyboard and edits the local check with the same ID", async () => {
+  setup();
+  const sourceLabel = "Source".repeat(25);
+  const sourceGoal = decodeGroup({
+    ...goal,
+    checks: [],
+    sourceCheckSnapshots: [
+      {
+        sourceEnvironmentId: "first",
+        sourceLabel,
+        sourceGoalId: goal.id,
+        capturedAt: timestamp,
+        checks: [
+          {
+            ...review,
+            status: "waived",
+            reason: "Source accepted this risk.",
+            withdrawn: true,
+            version: 9,
+            recordedBy: { kind: "thread", environmentId: "first", threadId: "source-thread" },
+          },
+        ],
+      },
+      {
+        sourceEnvironmentId: "relay",
+        sourceLabel: "Relay",
+        sourceGoalId: goal.id,
+        capturedAt: timestamp,
+        checks: [
+          {
+            ...review,
+            title: "Relay review",
+            status: "pending",
+            attemptOutcome: "inconclusive",
+            attemptReason: "The review environment was unavailable.",
+            attemptVersion: 2,
+            testReport: {
+              attachmentVersion: 3,
+              selection: "selected",
+              outcome: "passed",
+              executed: ["Access regression"],
+              testedRevision: "b91c020",
+              criterion: "Preserve document access",
+              relevance: "partial",
+              rationale: "Only one access path was exercised.",
+            },
+            version: 3,
+          },
+        ],
+      },
+    ],
+  });
+  const view = (withLocal: boolean) => (
+    <div className="w-64">
+      <GoalChecks
+        initiativeId={initiativeId}
+        environmentId={environmentId}
+        goal={withLocal ? { ...sourceGoal, checks: goal.checks ?? [] } : sourceGoal}
+        allowCheckStarters={false}
+      />
+    </div>
+  );
+  await using screen = await render(view(false));
+  await expect.element(screen.getByText("No local checks yet")).toBeVisible();
+  const relay = screen.getByText(/^Checks from Relay/);
+  await expect.element(relay).toBeVisible();
+  const source = screen.getByText("Checks from " + sourceLabel, { exact: false });
+  await expect.element(source).toBeVisible();
+  source.element().focus();
+  await userEvent.keyboard("{Enter}");
+  const sourceCheck = screen.getByText(/Withdrawn$/);
+  await expect.element(sourceCheck).toBeVisible();
+  sourceCheck.element().focus();
+  await userEvent.keyboard("{Enter}");
+  await expect.element(screen.getByText(/Source accepted this risk/)).toBeVisible();
+  await expect.element(screen.getByText("source-thread")).toBeVisible();
+  await expect.element(screen.getByText("Review access changes", { exact: true })).toBeVisible();
+  await expect.element(screen.getByRole("link")).not.toBeInTheDocument();
+  await expect
+    .element(screen.getByRole("button", { name: /restore|edit details/i }))
+    .not.toBeInTheDocument();
+  relay.element().focus();
+  await userEvent.keyboard("{Enter}");
+  const relayCheck = screen.getByText(/Relay review.*Pending/);
+  await expect.element(relayCheck).toBeVisible();
+  relayCheck.element().focus();
+  await userEvent.keyboard("{Enter}");
+  await expect.element(screen.getByText("The review environment was unavailable.")).toBeVisible();
+  await expect.element(screen.getByText("Access regression")).toBeVisible();
+  const section = screen.getByRole("region", { name: "Goal checks" }).element();
+  expect(section.scrollWidth).toBeLessThanOrEqual(section.clientWidth);
+  expect(rpc.dispatch).not.toHaveBeenCalled();
+
+  await screen.rerender(view(true));
+  await activate(screen.getByRole("button", { name: "Review access changes Failed" }));
+  await activate(screen.getByRole("button", { name: "Edit details" }));
+  await screen.getByRole("textbox", { name: "Check name" }).fill("Local review");
+  await activate(screen.getByRole("button", { name: "Save check" }));
+  expect(rpc.dispatch).toHaveBeenCalledExactlyOnceWith({
+    environmentId,
+    input: {
+      commandId: expect.any(String),
+      commands: [
+        expect.objectContaining({
+          type: "group.record-check",
+          groupId: goal.id,
+          checkId: review?.id,
+          expectedVersion: 2,
+          check: expect.objectContaining({ title: "Local review", status: "failed" }),
+        }),
+      ],
+    },
+  });
+  await expect.element(screen.getByText(/Source accepted this risk/)).toBeVisible();
+});

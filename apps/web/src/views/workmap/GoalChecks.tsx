@@ -10,6 +10,7 @@ import {
   type GoalCheckRecordInput,
   type Group,
   type GroupId,
+  type SourceCheckSnapshot,
 } from "@weave/contracts";
 import { Schema } from "effect";
 import { CheckIcon, CircleIcon, ClockIcon, MinusIcon, PlusIcon, XIcon } from "lucide-react";
@@ -69,16 +70,24 @@ function Recorder({
   label,
   actor,
   at,
+  source = false,
 }: {
   label: string;
   actor: GoalCheck["recordedBy"];
   at: string;
+  source?: boolean;
 }) {
   return (
     <p className="text-xs text-muted-foreground">
       {label}{" "}
       {actor.kind === "thread" ? (
-        <ThreadLink thread={actor} title="Agent thread" />
+        source ? (
+          <>
+            agent thread <code>{actor.threadId}</code> ({actor.environmentId})
+          </>
+        ) : (
+          <ThreadLink thread={actor} title="Agent thread" />
+        )
       ) : actor.kind === "user" ? (
         "a user"
       ) : (
@@ -90,6 +99,141 @@ function Recorder({
         <TooltipPopup>{new Date(at).toLocaleString()}</TooltipPopup>
       </Tooltip>
     </p>
+  );
+}
+
+function CheckFacts({ check, source = false }: { check: GoalCheck; source?: boolean }) {
+  return (
+    <>
+      {check.attemptOutcome === "inconclusive" && (
+        <div>
+          <p className="font-medium">Last attempt · Inconclusive</p>
+          <p className="whitespace-pre-wrap">{check.attemptReason}</p>
+          {source && check.attemptVersion !== undefined && (
+            <p className="text-xs text-muted-foreground">Attempt version {check.attemptVersion}</p>
+          )}
+          {check.attemptRecording && (
+            <Recorder label="Attempt recorded by" {...check.attemptRecording} source={source} />
+          )}
+        </div>
+      )}
+      {check.summary && <p className="whitespace-pre-wrap">{check.summary}</p>}
+      {check.reason && (
+        <p className="whitespace-pre-wrap">
+          <strong>{check.status === "waived" ? "Waiver reason" : "Reason"}</strong> · {check.reason}
+        </p>
+      )}
+      {!!check.findings?.length && (
+        <div>
+          <h5 className="font-medium">Reported findings</h5>
+          <ul className="list-disc space-y-1 ps-5">
+            {check.findings.map((finding, index, findings) => (
+              <li
+                key={JSON.stringify([
+                  finding,
+                  findings.slice(0, index).filter((prior) => prior === finding).length,
+                ])}
+              >
+                {finding}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {(check.revision || check.url) && (
+        <div className="flex flex-wrap gap-x-4 gap-y-1">
+          {check.revision && (
+            <span>
+              Revision <code className="text-xs">{check.revision}</code>
+            </span>
+          )}
+          {check.url &&
+            (source ? (
+              <span>Evidence URL · {check.url}</span>
+            ) : (
+              <a
+                className="text-primary underline"
+                href={check.url}
+                target="_blank"
+                rel="noreferrer"
+              >
+                Open evidence
+              </a>
+            ))}
+        </div>
+      )}
+    </>
+  );
+}
+
+function CheckRecording({ check, source = false }: { check: GoalCheck; source?: boolean }) {
+  return (
+    <>
+      <Recorder
+        label={check.attemptOutcome || check.testReport ? "Requirement recorded by" : "Recorded by"}
+        actor={check.recordedBy}
+        at={check.recordedAt}
+        source={source}
+      />
+      {check.testReport && (
+        <div className="space-y-1">
+          <TestReportDetails report={check.testReport} currentRevision={check.revision} />
+          {check.reportRecording && (
+            <Recorder label="Report attached by" {...check.reportRecording} source={source} />
+          )}
+        </div>
+      )}
+    </>
+  );
+}
+
+function SourceChecks({ snapshot }: { snapshot: SourceCheckSnapshot }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <details
+      className="min-w-0 rounded-md border p-2 text-xs wrap-anywhere"
+      onToggle={(event) => setOpen(event.currentTarget.open)}
+    >
+      <summary className="cursor-pointer rounded-sm font-medium focus-visible:outline-2 focus-visible:outline-ring">
+        Checks from {snapshot.sourceLabel}
+        <span className="font-normal text-muted-foreground">
+          {" · "}
+          <time dateTime={snapshot.capturedAt}>{formatRelativeTimeLabel(snapshot.capturedAt)}</time>
+        </span>
+      </summary>
+      {open && (
+        <>
+          <p className="mt-1 text-muted-foreground">
+            Captured{" "}
+            <time dateTime={snapshot.capturedAt}>
+              {new Date(snapshot.capturedAt).toLocaleString()}
+            </time>
+            {" · Source only · Verify separately here"}
+          </p>
+          <ul className="mt-2 divide-y">
+            {snapshot.checks.map((check) => (
+              <li key={check.id} className="py-2">
+                <details>
+                  <summary className="cursor-pointer rounded-sm focus-visible:outline-2 focus-visible:outline-ring">
+                    <span className="font-medium">{check.title}</span>
+                    {" · "}
+                    <Outcome status={check.status} />
+                    {check.withdrawn && " · Withdrawn"}
+                  </summary>
+                  <div className="mt-2 space-y-2">
+                    <p className="text-muted-foreground">
+                      {kinds[check.kind]} · Version {check.version}
+                    </p>
+                    <CheckFacts check={check} source />
+                    <CheckRecording check={check} source />
+                  </div>
+                </details>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+    </details>
   );
 }
 
@@ -206,7 +350,11 @@ export function GoalChecks({
         </ol>
       )}
       <div className="flex flex-wrap items-center gap-1.5">
-        {checks.length === 0 && <p className="me-2 text-xs text-muted-foreground">No checks yet</p>}
+        {checks.length === 0 && (
+          <p className="me-2 text-xs text-muted-foreground">
+            {goal.sourceCheckSnapshots?.length ? "No local checks yet" : "No checks yet"}
+          </p>
+        )}
         {canAdd && (
           <Button
             size="sm"
@@ -309,58 +457,7 @@ export function GoalChecks({
               <Outcome status={check.status} />
               <span className="text-xs text-muted-foreground">{kinds[check.kind]}</span>
             </div>
-            {check.attemptOutcome === "inconclusive" && (
-              <div>
-                <p className="font-medium">Last attempt · Inconclusive</p>
-                <p className="whitespace-pre-wrap">{check.attemptReason}</p>
-                {check.attemptRecording && (
-                  <Recorder label="Attempt recorded by" {...check.attemptRecording} />
-                )}
-              </div>
-            )}
-            {check.summary && <p className="whitespace-pre-wrap">{check.summary}</p>}
-            {check.reason && (
-              <p className="whitespace-pre-wrap">
-                <strong>{check.status === "waived" ? "Waiver reason" : "Reason"}</strong> ·{" "}
-                {check.reason}
-              </p>
-            )}
-            {!!check.findings?.length && (
-              <div>
-                <h5 className="font-medium">Reported findings</h5>
-                <ul className="list-disc space-y-1 ps-5">
-                  {check.findings.map((finding, index, findings) => (
-                    <li
-                      key={JSON.stringify([
-                        finding,
-                        findings.slice(0, index).filter((prior) => prior === finding).length,
-                      ])}
-                    >
-                      {finding}
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            )}
-            {(check.revision || check.url) && (
-              <div className="flex flex-wrap gap-x-4 gap-y-1">
-                {check.revision && (
-                  <span>
-                    Revision <code className="text-xs">{check.revision}</code>
-                  </span>
-                )}
-                {check.url && (
-                  <a
-                    className="text-primary underline"
-                    href={check.url}
-                    target="_blank"
-                    rel="noreferrer"
-                  >
-                    Open evidence
-                  </a>
-                )}
-              </div>
-            )}
+            <CheckFacts check={check} />
             {!!check.decisionIds?.length && (
               <div>
                 <h5 className="font-medium">Linked decisions</h5>
@@ -389,21 +486,7 @@ export function GoalChecks({
                 </ul>
               </div>
             )}
-            <Recorder
-              label={
-                check.attemptOutcome || check.testReport ? "Requirement recorded by" : "Recorded by"
-              }
-              actor={check.recordedBy}
-              at={check.recordedAt}
-            />
-            {check.testReport && (
-              <div className="space-y-1">
-                <TestReportDetails report={check.testReport} currentRevision={check.revision} />
-                {check.reportRecording && (
-                  <Recorder label="Report attached by" {...check.reportRecording} />
-                )}
-              </div>
-            )}
+            <CheckRecording check={check} />
             {(mutation.allowed || reportDraft) &&
               attemptDraft === null &&
               (reportDraft === null ? (
@@ -593,6 +676,16 @@ export function GoalChecks({
           </div>
         )
       )}
+      {goal.sourceCheckSnapshots?.map((snapshot) => (
+        <SourceChecks
+          key={JSON.stringify([
+            snapshot.sourceEnvironmentId,
+            snapshot.sourceGoalId,
+            snapshot.capturedAt,
+          ])}
+          snapshot={snapshot}
+        />
+      ))}
     </section>
   );
 }
