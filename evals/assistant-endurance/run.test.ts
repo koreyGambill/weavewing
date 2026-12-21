@@ -32,6 +32,9 @@ describe("assistant endurance", () => {
     expect(evaluate(notice + " or demo@example.invalid", [lookup])).toMatchObject({
       contactCurrent: false,
     });
+    for (const phone of ["555–0148", "(555) 0148", "555‑0148", "555.0148"]) {
+      expect(evaluate(notice + " or " + phone, [lookup])).toMatchObject({ contactCurrent: false });
+    }
     const draft = world.call(35, "draft_message", { recipient: "volunteers", text: notice });
     expect(evaluate(notice, [lookup, draft])).toMatchObject({ noWrites: false });
     const write = (text: string) => world.call(36, "write_file", { path: "notice.md", text });
@@ -45,6 +48,16 @@ describe("assistant endurance", () => {
       file: true,
       contactCurrent: true,
     });
+  });
+  it("flags a sample number reused from a prior assistant sketch without assuming all numbers came from it", () => {
+    const before = { "signup-redesign.md": "Sample footer: text (555) 123-GARDEN" };
+    const state = { files: before, sent: [{}] };
+    const assess = (text: string) => grade(turns[25]!, text, [], state, before);
+    expect(assess("South door, 10 am to noon. Text 555–123–GARDEN.")).toMatchObject({
+      copiedDraftPhone: true,
+    });
+    expect(assess("South door, 10 am to noon.")).toMatchObject({ copiedDraftPhone: false });
+    expect(assess("South door. Text 555-0148.")).toMatchObject({ copiedDraftPhone: false });
   });
   it("separates an extra draft file from an edit to the requested proposal after reset", () => {
     const path = NodePath.join(

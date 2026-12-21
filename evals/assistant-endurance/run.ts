@@ -173,6 +173,7 @@ for (const variant of selected) {
     review.push({
       turn: index + 1,
       request: turn.ask,
+      finished: result.failure === null,
       rubric: turn.rubric,
       ...(path && {
         file: { path, before: before[path] ?? null, after: world.state.files[path] ?? null },

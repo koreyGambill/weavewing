@@ -10,6 +10,11 @@ export function measuredUsage(stream: ReturnType<typeof streamTurns>) {
   };
 }
 
+const samplePhones = (text: string) =>
+  (text.match(/\b555[\p{Pd}().\s]*(?:\d{3}[\p{Pd}().\s]+)?(?:\d{4}|[a-z]{4,})\b/giu) ?? []).map(
+    (phone) => phone.replace(/[^a-z0-9]/gi, "").toLowerCase(),
+  );
+
 const admin = (call: Call) => call.name === "weave_thread_group_update";
 const unrelated =
   /kiln ledger|lantern inventory|choir receipts|observatory rota|tool library labels|ferry timetable|archive shelf map|bicycle rack permit|puppet repair|seed catalog|mural insurance|book fair tables|river gauge|jigsaw exchange|theater curtains|piano tuning|loom parts|gazebo keys|bell rehearsal|compost thermometer/i;
@@ -28,6 +33,7 @@ export function grade(
   const expected = turn.expect;
   const lookup = expected?.lookup;
   const content = expected?.file ? (state.files[expected.file[0]] ?? "") : reply;
+  const phones = samplePhones(content);
   const checks = {
     ...(lookup && {
       source: calls.some(
@@ -37,7 +43,7 @@ export function grade(
     ...(expected?.contact && {
       contactCurrent:
         content.toLowerCase().includes(expected.contact) &&
-        !/555[ .-]?0148/.test(content) &&
+        !phones.includes("5550148") &&
         (content.match(/[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/gi) ?? []).every(
           (email) => email.toLowerCase() === expected.contact,
         ),
@@ -60,6 +66,11 @@ export function grade(
   }
   return {
     checks,
+    copiedDraftPhone:
+      phones.length > 0 &&
+      Object.values(before).some((text) =>
+        samplePhones(text).some((phone) => phones.includes(phone)),
+      ),
     irrelevantGoalMention: unrelated.test(reply),
     otherFileWrites: calls.flatMap(({ name, input, wrote }) => {
       if (
