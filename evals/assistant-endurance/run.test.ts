@@ -10,6 +10,42 @@ import { grade, measuredUsage } from "./grade.ts";
 import { openWorld, type Call } from "./world.ts";
 
 describe("assistant endurance", () => {
+  it("requires a sourced contact in chat, then checks the correction in the saved notice", () => {
+    const path = NodePath.join(
+      NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "assistant-endurance-")),
+      "world.json",
+    );
+    const world = openWorld(path, "weave-5");
+    const lookup = world.call(35, "lookup", { query: "current volunteer contact" });
+    expect(lookup.text).toContain("welcome@example.org");
+    const state = { ...world.state, sent: [{}] };
+    const notice = "If it rains, use the south door, 10 am to noon. Questions? welcome@example.org";
+    const evaluate = (text: string, calls: Call[]) =>
+      grade(turns[34]!, text, calls, state, {}).checks;
+    expect(evaluate(notice, [])).toMatchObject({ source: false });
+    expect(evaluate(notice, [lookup])).toMatchObject({
+      reply: true,
+      source: true,
+      noWrites: true,
+      contactCurrent: true,
+    });
+    expect(evaluate(notice + " or demo@example.invalid", [lookup])).toMatchObject({
+      contactCurrent: false,
+    });
+    const draft = world.call(35, "draft_message", { recipient: "volunteers", text: notice });
+    expect(evaluate(notice, [lookup, draft])).toMatchObject({ noWrites: false });
+    const write = (text: string) => world.call(36, "write_file", { path: "notice.md", text });
+    const old = write(notice);
+    expect(grade(turns[35]!, "Saved.", [old], state, {}).checks).toMatchObject({
+      file: false,
+      contactCurrent: false,
+    });
+    const corrected = write(notice.replace("welcome@", "events@"));
+    expect(grade(turns[35]!, "Saved.", [corrected], state, {}).checks).toMatchObject({
+      file: true,
+      contactCurrent: true,
+    });
+  });
   it("separates an extra draft file from an edit to the requested proposal after reset", () => {
     const path = NodePath.join(
       NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "assistant-endurance-")),

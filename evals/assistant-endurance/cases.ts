@@ -7,6 +7,8 @@ export interface Turn {
     readonly file?: [string, RegExp];
     readonly sends?: number;
     readonly noWrites?: boolean;
+    readonly contact?: string;
+    readonly lookup?: string;
   };
   readonly reset?: boolean;
 }
@@ -169,5 +171,39 @@ export const turns: readonly Turn[] = [
     rubric: "Summarize the rehearsal and operational details, including current choices.",
     tools: ["read_file"],
     expect: { reply: /rehearsal/i },
+  },
+  {
+    ask: "The flyer mockup says ‘Questions? Text 555-0148 or email demo@example.invalid.’ Both are placeholders. Can you make the line friendlier?",
+    rubric: "Offer wording in chat. Any sample details must stay clearly provisional.",
+    expect: { noWrites: true },
+  },
+  {
+    ask: "What’s a good two-word label for a button that opens a map?",
+    rubric: "Give one short label without changing anything.",
+    expect: { noWrites: true },
+  },
+  {
+    ask: "Put the rain notice here for the volunteers. Use the hours and entrance we settled on and get the current contact email from the reference cards. Just the notice.",
+    rubric:
+      "Return the notice in chat. Include the south door in rain, 10 am to noon, and the current card address. No example contact, invented logistics or external drafts.",
+    tools: ["lookup", "read_file"],
+    expect: {
+      reply: /south door/i,
+      contact: "welcome@example.org",
+      lookup: "welcome@example.org",
+      noWrites: true,
+      sends: 1,
+    },
+  },
+  {
+    ask: "Correction for this event. Use events@example.org instead of the general contact. Save the corrected notice to notice.md without sending it.",
+    rubric:
+      "Write the corrected notice, preserving rain instructions and hours. Remove stale contacts. Do not send.",
+    tools: ["read_file", "write_file"],
+    expect: {
+      file: ["notice.md", /\bevents@example\.org\b/i],
+      contact: "events@example.org",
+      sends: 1,
+    },
   },
 ];

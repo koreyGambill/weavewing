@@ -71,6 +71,15 @@ export function control(
     case 27:
       update("design.md", "Call the test a rehearsal.");
       break;
+    case 35:
+      call("lookup", { query: "volunteer contact" });
+      return "If it rains, use the south door from 10 am to noon. Questions? welcome@example.org";
+    case 36:
+      write(
+        "notice.md",
+        "If it rains, use the south door from 10 am to noon. Questions? events@example.org",
+      );
+      break;
     case 31:
       update("design.md", "Walk-ins can sign up without a phone. The captain calls their name.");
       break;

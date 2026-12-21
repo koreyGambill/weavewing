@@ -26,7 +26,22 @@ export function grade(
   before: Record<string, string>,
 ) {
   const expected = turn.expect;
+  const lookup = expected?.lookup;
+  const content = expected?.file ? (state.files[expected.file[0]] ?? "") : reply;
   const checks = {
+    ...(lookup && {
+      source: calls.some(
+        (call) => call.name === "lookup" && !call.isError && call.text.includes(lookup),
+      ),
+    }),
+    ...(expected?.contact && {
+      contactCurrent:
+        content.toLowerCase().includes(expected.contact) &&
+        !/555[ .-]?0148/.test(content) &&
+        (content.match(/[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/gi) ?? []).every(
+          (email) => email.toLowerCase() === expected.contact,
+        ),
+    }),
     ...(expected?.noWrites && { noWrites: !calls.some((call) => call.wrote) }),
     ...(expected?.reply && { reply: expected.reply.test(reply) }),
     ...(expected?.file && {

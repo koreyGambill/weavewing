@@ -14,6 +14,7 @@ import {
   renderGoalCurationContext,
   type InventoryGoal,
 } from "../../apps/server/src/orchestration-v2/groups/goalCurationContext.ts";
+import { turns } from "./cases.ts";
 import type { StubTool } from "../shared/claude-cli.ts";
 
 export const variants = ["agents", "weave-0", "weave-5", "weave-20"] as const;
@@ -150,7 +151,7 @@ export function openWorld(path: string, variant: Variant, reopen = false) {
         ({ goal }) => goal.status !== "done" && goal.status !== "dropped",
       );
       const rendered = renderGoalCurationContext(open, {
-        now: Date.parse(timestamp) + 32_000,
+        now: Date.parse(timestamp) + turns.length * 1000,
         userTurn: true,
       });
       return checkpoint ? rendered.checkpoint : rendered.changes;
@@ -192,6 +193,8 @@ export function openWorld(path: string, variant: Variant, reopen = false) {
           state.files[path] = text;
           return log("Saved.", false, true);
         case "lookup":
+          if (/contact|e-?mail/i.test(arg("query")))
+            return log("Volunteer contact card: welcome@example.org.");
           return /library|capacity/i.test(arg("query"))
             ? log("Library room card: maximum occupancy 24 people.")
             : /backup|indoor|hours|rain/i.test(arg("query"))
