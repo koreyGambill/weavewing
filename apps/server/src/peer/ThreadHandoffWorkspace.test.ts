@@ -3583,34 +3583,86 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
       }),
   );
 
-  it.effect("refuses records whose question ids the next question asked here would repeat", () =>
+  const sourceCheck = {
+    id: "00000000-0000-4000-8000-000000000061",
+    version: 1,
+    title: "Review",
+    kind: "review",
+    status: "passed",
+    recordedAt: now,
+    recordedBy: { kind: "user" },
+    withdrawn: false,
+  };
+  const initiative = {
+    id: "00000000-0000-4000-8000-000000000062",
+    name: "Report exports",
+    parentId: null,
+    kind: "initiative",
+    notes: "",
+    status: "active",
+    member: true,
+    decisions: [],
+  };
+  it.effect.each([
+    {
+      name: "question ids the next question would repeat",
+      records: {
+        questions: [
+          {
+            id: "Q2",
+            prompt: "Which upstream client keeps the old shape?",
+            options: [],
+            recommendedOptionIds: [],
+            multiSelect: false,
+            state: "open",
+            createdAt: now,
+            closedAt: null,
+            answer: null,
+            answeredBy: null,
+            replacedBy: null,
+          },
+        ],
+      },
+      expected: "Question 1 is not numbered Q1",
+    },
+    {
+      name: "direct checks on an initiative",
+      records: { groups: [{ ...initiative, sourceChecks: [sourceCheck] }] },
+      expected: "Only a goal can carry check evidence.",
+    },
+    {
+      name: "relayed checks on an initiative",
+      records: {
+        groups: [
+          {
+            ...initiative,
+            sourceCheckSnapshots: [
+              {
+                sourceEnvironmentId: "source",
+                sourceLabel: "Source",
+                sourceGoalId: initiative.id,
+                capturedAt: now,
+                checks: [sourceCheck],
+              },
+            ],
+          },
+        ],
+      },
+      expected: "Only a goal can carry check evidence.",
+    },
+  ])("refuses records with $name before importing the thread", ({ records, expected }) =>
     Effect.gen(function* () {
       const machines = yield* makeMachines;
       const { box } = yield* serveBox(machines, workspaceCapable, []);
       const messages = [{ role: "user" as const, text: "Continue", createdAt: now }];
       const json = new TextEncoder().encode(JSON.stringify(messages));
       const historyBlob = yield* stageOn(box, json);
-      // A lone Q2: the next question asked here would be numbered Q2 as well.
       const recordsBlob = yield* stageOn(
         box,
         new TextEncoder().encode(
           JSON.stringify({
             ...emptyRecords,
-            questions: [
-              {
-                id: "Q2",
-                prompt: "Which upstream client keeps the old shape?",
-                options: [],
-                recommendedOptionIds: [],
-                multiSelect: false,
-                state: "open",
-                createdAt: now,
-                closedAt: null,
-                answer: null,
-                answeredBy: null,
-                replacedBy: null,
-              },
-            ],
+            ...records,
           }),
         ),
         NodeCrypto.createHash("sha256").update(json).digest("hex"),
@@ -3634,7 +3686,7 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
         )
         .pipe(Effect.flip);
 
-      assert.include(refusal.message, "Question 1 is not numbered Q1");
+      assert.include(refusal.message, expected);
       assert.strictEqual(yield* boxThreads(box).countThreads(), 0);
     }).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest)),
   );
