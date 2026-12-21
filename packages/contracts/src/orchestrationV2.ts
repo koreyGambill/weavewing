@@ -5150,6 +5150,8 @@ const handoffGroup = Group.mapFields(
     status,
     statusReason,
     member: Schema.Boolean,
+    sourceChecks: Group.fields.checks,
+    sourceCheckSnapshots: Group.fields.sourceCheckSnapshots,
     decisions: Schema.Array(
       GoalDecision.mapFields(({ recordedBy: _, source: _source, ...fields }) => fields),
     ).check(Schema.isMaxLength(MAX_GOAL_DECISIONS)),

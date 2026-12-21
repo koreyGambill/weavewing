@@ -62,24 +62,56 @@ it("bounds command and import sizes", () => {
   ).toBe(false);
 });
 
-it("decodes legacy and current group statuses and degrades unknown statuses to null", () => {
-  const baseGroup = {
+const baseGroup = {
+  id: groupId,
+  name: "Goal",
+  parentId: null,
+  homeProject: { environmentId: "env-1", projectId: "project-1" },
+  kind: "goal",
+  order: 0,
+  notes: "",
+  notesEditedAt: null,
+  status: null,
+  statusChangedAt: null,
+  leadThread: null,
+  briefRef: null,
+  trackerLinks: [],
+  createdAt: "2026-01-01T00:00:00.000Z",
+  updatedAt: "2026-01-01T00:00:00.000Z",
+};
+it("keeps transferred verdicts outside local checks, including when IDs coincide", () => {
+  const check = {
     id: groupId,
-    name: "Goal",
-    parentId: null,
-    homeProject: { environmentId: "env-1", projectId: "project-1" },
-    kind: "goal",
-    order: 0,
-    notes: "",
-    notesEditedAt: null,
-    status: null,
-    statusChangedAt: null,
-    leadThread: null,
-    briefRef: null,
-    trackerLinks: [],
-    createdAt: "2026-01-01T00:00:00.000Z",
-    updatedAt: "2026-01-01T00:00:00.000Z",
+    version: 1,
+    title: "Review",
+    kind: "review",
+    status: "passed",
+    recordedBy: { kind: "user" },
+    recordedAt: baseGroup.createdAt,
+    withdrawn: false,
   };
+  const snapshot = {
+    sourceEnvironmentId: "env-2",
+    sourceLabel: "Build machine",
+    sourceGoalId: groupId,
+    capturedAt: baseGroup.createdAt,
+    checks: [check],
+  };
+  const arrived = decodeGroup({ ...baseGroup, sourceCheckSnapshots: [snapshot] });
+  expect(arrived).not.toHaveProperty("checks");
+  expect(arrived.sourceCheckSnapshots).toEqual([snapshot]);
+  const local = decodeGroup({ ...arrived, checks: [{ ...check, status: "pending" }] });
+  expect(local.checks?.[0]?.status).toBe("pending");
+  expect(local.sourceCheckSnapshots?.[0]?.checks[0]?.status).toBe("passed");
+  expect(decodeGroup(baseGroup)).not.toHaveProperty("sourceCheckSnapshots");
+  for (const invalid of [{ sourceLabel: "" }, { checks: [] }, { checks: Array(49).fill(check) }]) {
+    expect(() =>
+      decodeGroup({ ...baseGroup, sourceCheckSnapshots: [{ ...snapshot, ...invalid }] }),
+    ).toThrow();
+  }
+});
+
+it("decodes legacy and current group statuses and degrades unknown statuses to null", () => {
   for (const status of [
     null,
     "active",

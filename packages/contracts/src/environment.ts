@@ -270,6 +270,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   threadHandoffWorkspace: Schema.optionalKey(Schema.Boolean),
   /** Receives associated work and attachment metadata in the thread's handoff records. */
   threadHandoffDocuments: Schema.optionalKey(Schema.Boolean),
+  /** A receiving peer preserves source checks as evidence separate from local verification. */
+  threadHandoffCheckSnapshots: Schema.optionalKey(Schema.Boolean),
   threadHandoffExternalCopies: Schema.optionalKey(Schema.Boolean),
   threadHandoffDocumentSummaries: Schema.optionalKey(Schema.Boolean),
   /** Drivers whose native session a handed-off workspace can carry here, so the next turn

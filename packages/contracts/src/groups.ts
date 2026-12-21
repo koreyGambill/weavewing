@@ -263,6 +263,16 @@ export const GoalCheck = Schema.Struct({
 export type GoalCheck = typeof GoalCheck.Type;
 export const MAX_GOAL_CHECKS = 48;
 
+/** Read-only source evidence. Local check IDs, status and permissions never derive from it. */
+export const SourceCheckSnapshot = Schema.Struct({
+  sourceEnvironmentId: ScopedThreadRef.fields.environmentId,
+  sourceLabel: TrimmedNonEmptyString,
+  sourceGoalId: GroupId,
+  capturedAt: IsoDateTime,
+  checks: Schema.NonEmptyArray(GoalCheck).check(Schema.isMaxLength(MAX_GOAL_CHECKS)),
+});
+export type SourceCheckSnapshot = typeof SourceCheckSnapshot.Type;
+
 /** Group metadata. A null parent places the group at the root of its home project. */
 export const Group = Schema.Struct({
   id: GroupId,
@@ -285,6 +295,7 @@ export const Group = Schema.Struct({
     Schema.Array(GoalDecision).check(Schema.isMaxLength(MAX_GOAL_DECISIONS)),
   ),
   checks: Schema.optionalKey(Schema.Array(GoalCheck).check(Schema.isMaxLength(MAX_GOAL_CHECKS))),
+  sourceCheckSnapshots: Schema.optionalKey(Schema.Array(SourceCheckSnapshot)),
   documentLinks: Schema.optionalKey(
     Schema.Array(GroupDocumentLink).check(Schema.isMaxLength(MAX_GROUP_DOCUMENT_LINKS)),
   ),
