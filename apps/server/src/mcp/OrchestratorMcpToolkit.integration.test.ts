@@ -858,7 +858,11 @@ describe("orchestrator MCP toolkit", () => {
           // Seed the imported projection on the in-memory server before exercising the MCP reads.
           const sql = yield* SqlClient.SqlClient;
           yield* sql`UPDATE orchestration_group_projection SET payload_json = json_set(payload_json, '$.sourceCheckSnapshots', json(${JSON.stringify(sourceCheckSnapshots)})) WHERE group_id = ${goalId}`;
-          expect((yield* invoke("weave_group_list", { goalId })).structuredContent).toMatchObject({
+          // An incompatible snapshot on a different record must not be decoded by this lookup.
+          yield* sql`UPDATE orchestration_group_projection SET payload_json = json_set(payload_json,'$.sourceCheckSnapshots',json('[{}]')) WHERE group_id = ${groupId}`;
+          const exactGoal = yield* invoke("weave_group_list", { goalId });
+          yield* sql`UPDATE orchestration_group_projection SET payload_json = json_remove(payload_json,'$.sourceCheckSnapshots') WHERE group_id = ${groupId}`;
+          expect(exactGoal.structuredContent).toMatchObject({
             notes: "Find slow database queries.",
             checks: [],
             sourceCheckSnapshots,

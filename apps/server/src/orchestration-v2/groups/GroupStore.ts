@@ -81,7 +81,19 @@ const encodeChange = Schema.encodeEffect(
   ),
 );
 const encodeGroup = Schema.encodeEffect(Schema.fromJsonString(Group));
+const decodeGoal = Schema.decodeUnknownEffect(Schema.fromJsonString(Group));
 const encodeMembership = Schema.encodeEffect(Schema.fromJsonString(GroupMembership));
+
+export const readGoal = Effect.fn("GroupStore.readGoal")(function* (
+  sql: SqlClient.SqlClient,
+  goalId: GroupId,
+) {
+  const [row] = yield* sql<{ payload_json: string }>`
+    SELECT payload_json FROM orchestration_group_projection
+    WHERE group_id = ${goalId} AND kind = 'goal'
+  `;
+  return row ? yield* decodeGoal(row.payload_json) : undefined;
+});
 
 /** Read one consistent snapshot. A thread filter includes only its groups and memberships. */
 export const readGroupProjection = Effect.fn("GroupStore.readProjection")(function* (

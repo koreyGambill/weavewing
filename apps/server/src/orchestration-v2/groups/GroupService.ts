@@ -43,6 +43,7 @@ import {
   initiativeLeadPredicate,
   readGroupHistory,
   readGoalInventory,
+  readGoal,
   readGroupProjection,
   readOpenGoals,
   readRecordingTurn,
@@ -116,6 +117,7 @@ export class GroupService extends Context.Service<
       threadId?: ThreadId,
       includeAncestors?: boolean,
     ) => Effect.Effect<GroupProjection, GroupError>;
+    readonly goal: (goalId: GroupId) => Effect.Effect<Group | undefined, GroupError>;
     readonly history: (input: GroupHistoryInput) => Effect.Effect<GroupHistoryPage, GroupError>;
     readonly openGoals: (leadThreadId: ThreadId) => Effect.Effect<GroupOpenGoals, GroupError>;
     /** The lead's open goals as a full checkpoint and as the changes since each was curated. */
@@ -477,6 +479,9 @@ const make = Effect.gen(function* () {
       Effect.succeed({ threadId, environmentId }),
     ),
     list,
+    goal: Effect.fn("GroupService.goal")((goalId: GroupId) =>
+      readGoal(sql, goalId).pipe(Effect.mapError(storageError)),
+    ),
     history: Effect.fn("GroupService.history")((input: GroupHistoryInput) =>
       readGroupHistory(sql, input).pipe(Effect.mapError(storageError)),
     ),

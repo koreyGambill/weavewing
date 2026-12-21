@@ -4389,10 +4389,9 @@ const make = Effect.gen(function* () {
       if (input.goalId !== undefined) {
         if (input.history !== undefined || input.leadThreadId !== undefined)
           return yield* failure("invalid_request", "Use goalId on its own.");
-        const snapshot = yield* service.list().pipe(Effect.mapError(threadManagementFailure));
-        const goal = snapshot.groups.find(
-          (group) => group.id === input.goalId && group.kind === "goal",
-        );
+        const goal = yield* service
+          .goal(input.goalId)
+          .pipe(Effect.mapError(threadManagementFailure));
         if (goal === undefined)
           return yield* failure("invalid_request", "The goal was not found in this environment.");
         return {
