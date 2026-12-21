@@ -262,11 +262,18 @@ export const GoalCheck = Schema.Struct({
 });
 export type GoalCheck = typeof GoalCheck.Type;
 export const MAX_GOAL_CHECKS = 48;
+export const MAX_SOURCE_CHECK_SNAPSHOTS = 8;
 
 /** Read-only source evidence. Local check IDs, status and permissions never derive from it. */
 export const SourceCheckSnapshot = Schema.Struct({
   sourceEnvironmentId: ScopedThreadRef.fields.environmentId,
   sourceLabel: TrimmedNonEmptyString,
+  relayedBy: Schema.optionalKey(
+    Schema.Struct({
+      environmentId: ScopedThreadRef.fields.environmentId,
+      label: TrimmedNonEmptyString,
+    }),
+  ),
   sourceGoalId: GroupId,
   capturedAt: IsoDateTime,
   checks: Schema.NonEmptyArray(GoalCheck).check(Schema.isMaxLength(MAX_GOAL_CHECKS)),
@@ -295,7 +302,9 @@ export const Group = Schema.Struct({
     Schema.Array(GoalDecision).check(Schema.isMaxLength(MAX_GOAL_DECISIONS)),
   ),
   checks: Schema.optionalKey(Schema.Array(GoalCheck).check(Schema.isMaxLength(MAX_GOAL_CHECKS))),
-  sourceCheckSnapshots: Schema.optionalKey(Schema.Array(SourceCheckSnapshot)),
+  sourceCheckSnapshots: Schema.optionalKey(
+    Schema.Array(SourceCheckSnapshot).check(Schema.isMaxLength(MAX_SOURCE_CHECK_SNAPSHOTS)),
+  ),
   documentLinks: Schema.optionalKey(
     Schema.Array(GroupDocumentLink).check(Schema.isMaxLength(MAX_GROUP_DOCUMENT_LINKS)),
   ),

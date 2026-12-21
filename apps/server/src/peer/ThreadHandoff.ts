@@ -7,6 +7,8 @@ import {
   GroupId,
   GroupMembershipId,
   MAX_GROUP_DOCUMENT_LINKS,
+  MAX_SOURCE_CHECK_SNAPSHOTS,
+  type SourceCheckSnapshot,
   type Group,
   type GroupMembership,
   isProviderAvailable,
@@ -1151,8 +1153,8 @@ const make = Effect.gen(function* () {
         notes: group.notes,
         status: group.status,
         member: members.has(id),
-        sourceChecks: group.checks,
-        sourceCheckSnapshots: group.sourceCheckSnapshots,
+        sourceChecks: group.kind === "goal" ? group.checks : undefined,
+        sourceCheckSnapshots: group.kind === "goal" ? group.sourceCheckSnapshots : undefined,
         ...(group.statusReason !== undefined && { statusReason: group.statusReason }),
         decisions: (group.decisions ?? []).map(
           ({ recordedBy: _, source: _source, ...decision }) => decision,
@@ -2934,6 +2936,11 @@ const make = Effect.gen(function* () {
     }
     const associated = new Set<GroupId>();
     for (const group of groups.values()) {
+      if (
+        group.kind !== "goal" &&
+        (group.sourceChecks?.length || group.sourceCheckSnapshots?.length)
+      )
+        return yield* refused("Only a goal can carry check evidence.");
       if (!group.member) continue;
       const seen = new Set<GroupId>();
       for (let current: typeof group | undefined = group; current !== undefined;) {
@@ -3173,7 +3180,10 @@ const make = Effect.gen(function* () {
     for (const group of groups) {
       const parent = group.parentId === null ? undefined : groupIds.get(group.parentId);
       const [firstCheck, ...remainingChecks] = group.sourceChecks ?? [];
-      const sourceCheckSnapshots = [...(group.sourceCheckSnapshots ?? [])];
+      // A peer can attest only to its own report. Name the immediate sender of older claims.
+      const sourceCheckSnapshots: SourceCheckSnapshot[] = (group.sourceCheckSnapshots ?? []).map(
+        (snapshot) => ({ ...snapshot, relayedBy: incoming.source }),
+      );
       if (firstCheck !== undefined) {
         sourceCheckSnapshots.push({
           sourceEnvironmentId: incoming.source.environmentId,
@@ -3196,7 +3206,10 @@ const make = Effect.gen(function* () {
           status: group.status,
           statusChangedAt: group.status === null ? null : now,
           ...(group.statusReason !== undefined && { statusReason: group.statusReason }),
-          ...(sourceCheckSnapshots.length > 0 && { sourceCheckSnapshots }),
+          ...(group.kind === "goal" &&
+            sourceCheckSnapshots.length > 0 && {
+              sourceCheckSnapshots: sourceCheckSnapshots.slice(-MAX_SOURCE_CHECK_SNAPSHOTS),
+            }),
           ...(group.kind === "goal" &&
             group.decisions.length > 0 && {
               decisions: group.decisions.map((decision) => ({ ...decision, recordedBy: actor })),

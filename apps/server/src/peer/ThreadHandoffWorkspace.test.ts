@@ -4215,6 +4215,10 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
         capturedAt: now,
         checks,
       };
+      const priorSnapshots = Array.from({ length: 8 }, (_, i) => ({
+        ...priorSnapshot,
+        sourceLabel: "Earlier source " + i,
+      }));
       const sql = source.sql;
       for (const [i, status] of [null, "paused", null, "active"].entries()) {
         const groupId = id(20 + i);
@@ -4242,7 +4246,7 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
             })),
           }),
           ...((mode === "negotiated" || mode === "workspace") && i !== 3 && { checks }),
-          ...(mode === "negotiated" && i === 0 && { sourceCheckSnapshots: [priorSnapshot] }),
+          ...(mode === "negotiated" && i === 0 && { sourceCheckSnapshots: priorSnapshots }),
           documentLinks:
             i === 3
               ? []
@@ -4856,7 +4860,13 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
         };
         assert.isUndefined(active.checks);
         assert.deepEqual(active.sourceCheckSnapshots, [
-          priorSnapshot,
+          ...priorSnapshots.slice(1).map((snapshot) => ({
+            ...snapshot,
+            relayedBy: {
+              environmentId: laptop.environmentId,
+              label: "Linked environment · Laptop",
+            },
+          })),
           {
             sourceEnvironmentId: laptop.environmentId,
             sourceLabel: "Linked environment · Laptop",
