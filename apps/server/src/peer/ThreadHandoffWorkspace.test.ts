@@ -4859,7 +4859,7 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
           priorSnapshot,
           {
             sourceEnvironmentId: laptop.environmentId,
-            sourceLabel: "Laptop",
+            sourceLabel: "Linked environment · Laptop",
             sourceGoalId: GroupId.make(id(20)),
             capturedAt: active.createdAt,
             checks,
