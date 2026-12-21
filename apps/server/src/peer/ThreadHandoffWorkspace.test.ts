@@ -11,6 +11,7 @@ import {
   CommandId,
   GroupId,
   GoalDecisionId,
+  GoalCheckId,
   GroupDocumentLinkId,
   DEFAULT_SERVER_SETTINGS,
   EventId,
@@ -4078,6 +4079,7 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
           ? descriptorOf("box", "Box", {
               threadHandoffWorkspace: true,
               threadHandoffDocuments: true,
+              ...(mode === "negotiated" && { threadHandoffCheckSnapshots: true }),
               threadHandoffDocumentSummaries: true,
               ...(externalMode && { threadHandoffExternalCopies: true }),
             })
@@ -4177,6 +4179,42 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
           withdrawn: true,
         },
       ] as const;
+      const checks = [
+        {
+          id: GoalCheckId.make(id(60)),
+          title: "Source verification",
+          kind: "verification",
+          status: "waived",
+          reason: "Waived on the source",
+          revision: "deadbee",
+          attemptOutcome: "inconclusive",
+          attemptReason: "The first run did not reach the assertion",
+          attemptVersion: 1,
+          attemptRecording: { actor: { kind: "thread", ...thread }, at: now },
+          testReport: {
+            attachmentVersion: 2,
+            selection: "selected",
+            outcome: "passed",
+            executed: ["Checks source verification"],
+            testedRevision: "deadbee",
+            criterion: "Source verification",
+            relevance: "unrelated",
+            rationale: "The test covers a different workflow.",
+          },
+          reportRecording: { actor: { kind: "user" }, at: now },
+          version: 3,
+          recordedBy: { kind: "thread", ...thread },
+          recordedAt: now,
+          withdrawn: true,
+        },
+      ] as const;
+      const priorSnapshot = {
+        sourceEnvironmentId: laptop.environmentId,
+        sourceLabel: "Earlier source",
+        sourceGoalId: GroupId.make(id(61)),
+        capturedAt: now,
+        checks,
+      };
       const sql = source.sql;
       for (const [i, status] of [null, "paused", null, "active"].entries()) {
         const groupId = id(20 + i);
@@ -4203,6 +4241,8 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
               source: { ...thread, messageId: MessageId.make("sender-decision-message") },
             })),
           }),
+          ...((mode === "negotiated" || mode === "workspace") && i !== 3 && { checks }),
+          ...(mode === "negotiated" && i === 0 && { sourceCheckSnapshots: [priorSnapshot] }),
           documentLinks:
             i === 3
               ? []
@@ -4513,6 +4553,15 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
         mode !== "project-denied" && mode !== "external-denied",
       );
       const continuation = moved.continuation!;
+      if (mode === "workspace") {
+        assert.include(continuation.notice, "check evidence stayed here");
+        for (const chunks of received) {
+          assert.notInclude(
+            NodeZlib.zstdDecompressSync(Buffer.concat(chunks)).toString(),
+            "Source verification",
+          );
+        }
+      }
       assert.strictEqual(continuation.records?.artifacts, 1);
       if (mode === "external-source-narrowed") {
         assert.deepEqual(source.uploadOffers, { history: 1, records: 2 });
@@ -4805,6 +4854,17 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
           environmentId: destination.environmentId,
           threadId: moved.targetThreadId,
         };
+        assert.isUndefined(active.checks);
+        assert.deepEqual(active.sourceCheckSnapshots, [
+          priorSnapshot,
+          {
+            sourceEnvironmentId: laptop.environmentId,
+            sourceLabel: "Linked environment · Laptop",
+            sourceGoalId: GroupId.make(id(20)),
+            capturedAt: active.createdAt,
+            checks,
+          },
+        ]);
         assert.isNull(active.leadThread);
         assert.notStrictEqual(parent.id, id(23));
         assert.deepEqual(
@@ -4847,7 +4907,30 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
             ),
           ),
         );
-        yield* Context.get(services, Groups.GroupService).dispatch({
+        const groupService = Context.get(services, Groups.GroupService);
+        const localCheckId = GoalCheckId.make(id(62));
+        yield* groupService.dispatch({
+          commandId: CommandId.make("verify-transferred-goal"),
+          commands: [
+            {
+              type: "group.record-check",
+              groupId: active.id,
+              checkId: localCheckId,
+              expectedVersion: 0,
+              check: { kind: "verification", title: "Destination verification", status: "pending" },
+            },
+          ],
+        });
+        const verified = (yield* readGroupProjection(targetSql)).groups.find(
+          ({ id }) => id === active.id,
+        );
+        assert.deepEqual(
+          verified?.checks?.map(({ id, status }) => ({ id, status })),
+          [{ id: localCheckId, status: "pending" }],
+        );
+        assert.deepEqual(verified?.sourceCheckSnapshots, active.sourceCheckSnapshots);
+
+        yield* groupService.dispatch({
           commandId: CommandId.make("resume-transferred-goal"),
           commands: [{ type: "group.set-status", groupId: paused.id, status: "active" }],
         });

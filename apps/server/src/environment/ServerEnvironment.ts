@@ -335,6 +335,7 @@ export const make = Effect.gen(function* () {
       threadHandoff: true,
       threadHandoffWorkspace: true,
       threadHandoffDocuments: true,
+      threadHandoffCheckSnapshots: true,
       ...(hostPlatform === "linux" || hostPlatform === "darwin"
         ? { threadHandoffExternalCopies: true }
         : {}),

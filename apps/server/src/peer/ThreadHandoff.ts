@@ -416,6 +416,7 @@ function withoutMessageRefs(
 
 /** Records as the destination checked them, with the sha256 of the JSON they arrived as. */
 interface IncomingRecords {
+  readonly source: { readonly environmentId: EnvironmentId; readonly label: string };
   readonly records: ThreadHandoffRecords;
   readonly sha256: string;
 }
@@ -1150,6 +1151,8 @@ const make = Effect.gen(function* () {
         notes: group.notes,
         status: group.status,
         member: members.has(id),
+        sourceChecks: group.checks,
+        sourceCheckSnapshots: group.sourceCheckSnapshots,
         ...(group.statusReason !== undefined && { statusReason: group.statusReason }),
         decisions: (group.decisions ?? []).map(
           ({ recordedBy: _, source: _source, ...decision }) => decision,
@@ -1534,6 +1537,7 @@ const make = Effect.gen(function* () {
     readProjectDocuments = false,
     carrySummaries = false,
     carryExternalCopies = false,
+    carryCheckSnapshots = false,
   ) {
     const unreadable = (what: string) => () =>
       refused(`This thread's ${what} could not be read for the handoff. Try again.`);
@@ -1680,7 +1684,13 @@ const make = Effect.gen(function* () {
       );
     }
     const carried: ThreadHandoffRecords = {
-      ...(groups.length > 0 && { groups }),
+      ...(groups.length > 0 && {
+        groups: groups.map(({ sourceChecks, sourceCheckSnapshots, ...group }) => ({
+          ...group,
+          ...(carryCheckSnapshots && sourceChecks?.length && { sourceChecks }),
+          ...(carryCheckSnapshots && sourceCheckSnapshots?.length && { sourceCheckSnapshots }),
+        })),
+      }),
       ...(documents !== undefined && { documents }),
       questions: workspace.questions,
       checklist: {
@@ -1725,6 +1735,7 @@ const make = Effect.gen(function* () {
     readProjectDocuments = false,
     carrySummaries = false,
     carryExternalCopies = false,
+    carryCheckSnapshots = false,
   ) {
     const { json, sha256, documents } = yield* recordsJson(
       thread,
@@ -1733,6 +1744,7 @@ const make = Effect.gen(function* () {
       readProjectDocuments,
       carrySummaries,
       carryExternalCopies,
+      carryCheckSnapshots,
     );
     const packed = yield* blobs.pack(Stream.succeed(json)).pipe(Effect.mapError(unavailable));
     return { packed, sha256, documents };
@@ -2287,6 +2299,14 @@ const make = Effect.gen(function* () {
           let { snapshotSequence, projection } = yield* snapshotOf(input.threadId);
           const documentLinks = yield* sourceDocuments(here, input.threadId);
           const carryGroups = !inline && resolved.capabilities.threadHandoffDocuments === true;
+          const carryCheckSnapshots =
+            carryGroups && resolved.capabilities.threadHandoffCheckSnapshots === true;
+          const checksOmitted =
+            !carryCheckSnapshots &&
+            (yield* sourceGroups(here, input.threadId)).some(
+              ({ sourceChecks, sourceCheckSnapshots }) =>
+                Boolean(sourceChecks?.length || sourceCheckSnapshots?.length),
+            );
           const omitDocuments = input.workspace === "skip";
           const documentCount = documentLinks.length;
           const carriedDocumentLinks =
@@ -2497,6 +2517,7 @@ const make = Effect.gen(function* () {
                 readProjectDocuments,
                 carrySummaries,
                 carryExternalCopies,
+                carryCheckSnapshots,
               ).pipe(Effect.mapError((error) => (stopped ? afterStop(error) : error)));
           let packedConversation =
             packedRecords === null
@@ -2553,6 +2574,7 @@ const make = Effect.gen(function* () {
                   readProjectDocuments,
                   carrySummaries,
                   externalCopies,
+                  carryCheckSnapshots,
                 );
               const offer = Effect.fn("ThreadHandoff.offerRefreshedRecords")(function* (
                 current: Effect.Success<ReturnType<typeof recordsJson>>,
@@ -2670,6 +2692,7 @@ const make = Effect.gen(function* () {
                   readProjectDocuments,
                   carrySummaries,
                   carryExternalCopies,
+                  carryCheckSnapshots,
                 ).pipe(
                   Effect.map(({ sha256 }) => sha256 !== sentDigest),
                   Effect.orElseSucceed(() => true),
@@ -2755,10 +2778,13 @@ const make = Effect.gen(function* () {
               : extraNotices.length > 0
                 ? extraNotices.join(" ")
                 : null);
-          const notice =
+          const documentNotice =
             omitDocuments && documentCount > 0
               ? `${transferNotice ?? ""} The conversation-only handoff omitted ${counted(documentCount, "attached document")}.`.trim()
               : transferNotice;
+          const notice = checksOmitted
+            ? `${documentNotice ?? ""} Source check evidence stayed here.`.trim()
+            : documentNotice;
           return {
             sequence: archived?._tag === "Success" ? archived.success.sequence : snapshotSequence,
             targetThreadId: target.threadId,
@@ -2856,6 +2882,7 @@ const make = Effect.gen(function* () {
   const incomingRecords = Effect.fn("ThreadHandoff.incomingRecords")(function* (
     input: IncomingConversation,
     origin: OrchestrationV2LinkOrigin,
+    sourceEnvironmentId: EnvironmentId,
     threadId: ThreadId,
     externalSender: EnvironmentId | undefined,
   ) {
@@ -2930,7 +2957,14 @@ const make = Effect.gen(function* () {
         `The thread's records are not well formed, so nothing was imported: ${peerText(problem)}`,
       );
     }
-    return { records, sha256 } satisfies IncomingRecords;
+    return {
+      records,
+      sha256,
+      source: {
+        environmentId: sourceEnvironmentId,
+        label: origin.label.trim() || sourceEnvironmentId,
+      },
+    } satisfies IncomingRecords;
   });
 
   const deriveGroupIds = Effect.fn("ThreadHandoff.deriveGroupIds")(function* (
@@ -3138,6 +3172,17 @@ const make = Effect.gen(function* () {
       );
     for (const group of groups) {
       const parent = group.parentId === null ? undefined : groupIds.get(group.parentId);
+      const [firstCheck, ...remainingChecks] = group.sourceChecks ?? [];
+      const sourceCheckSnapshots = [...(group.sourceCheckSnapshots ?? [])];
+      if (firstCheck !== undefined) {
+        sourceCheckSnapshots.push({
+          sourceEnvironmentId: incoming.source.environmentId,
+          sourceLabel: incoming.source.label,
+          sourceGoalId: group.id,
+          capturedAt: now,
+          checks: [firstCheck, ...remainingChecks],
+        });
+      }
       yield* add(
         {
           ...common,
@@ -3151,6 +3196,7 @@ const make = Effect.gen(function* () {
           status: group.status,
           statusChangedAt: group.status === null ? null : now,
           ...(group.statusReason !== undefined && { statusReason: group.statusReason }),
+          ...(sourceCheckSnapshots.length > 0 && { sourceCheckSnapshots }),
           ...(group.kind === "goal" &&
             group.decisions.length > 0 && {
               decisions: group.decisions.map((decision) => ({ ...decision, recordedBy: actor })),
@@ -4752,7 +4798,13 @@ const make = Effect.gen(function* () {
             pairedEnvironment === source.environmentId
               ? pairedEnvironment
               : undefined;
-          const carried = yield* incomingRecords(input, origin, threadId, externalSender);
+          const carried = yield* incomingRecords(
+            input,
+            origin,
+            source.environmentId,
+            threadId,
+            externalSender,
+          );
           const latest = sink.latestSequence({ threadId }).pipe(Effect.mapError(unavailable));
           const common = { conversation, threadId, source, origin, interactionMode };
           if (workspace === undefined || target === null) {
