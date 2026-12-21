@@ -548,7 +548,7 @@ it("opens source checks by keyboard and edits the local check with the same ID",
         capturedAt: timestamp,
         checks: [
           {
-            ...review,
+            ...review!,
             status: "waived",
             reason: "Source accepted this risk.",
             withdrawn: true,
@@ -564,7 +564,7 @@ it("opens source checks by keyboard and edits the local check with the same ID",
         capturedAt: timestamp,
         checks: [
           {
-            ...review,
+            ...review!,
             title: "Relay review",
             status: "pending",
             attemptOutcome: "inconclusive",
