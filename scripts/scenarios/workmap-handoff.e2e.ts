@@ -15,12 +15,12 @@ const decodePairing = Schema.decodeEffect(
 );
 const move = Effect.fn("scenario.moveWorkmapChecks")(
   function* (from: string, to: string, sourceId: string, destinationId: string) {
-    const source = yield* rpcClient(SECOND_HOME, from);
-    const destination = yield* rpcClient(WEAVE_HOME, to);
+    const source = yield* rpcClient(WEAVE_HOME, from);
+    const destination = yield* rpcClient(SECOND_HOME, to);
     for (const client of [source, destination]) {
       yield* client["server.updateSettings"]({ patch: { linkedEnvironmentsEnabled: true } });
     }
-    const pairing = yield* makeState(WEAVE_HOME).cli(["auth", "pairing", "create", "--json"]);
+    const pairing = yield* makeState(SECOND_HOME).cli(["auth", "pairing", "create", "--json"]);
     const { credential } = yield* decodePairing(pairing.stdout);
     const peer = yield* source["peerLinks.link"]({
       url: to,
@@ -91,7 +91,27 @@ const move = Effect.fn("scenario.moveWorkmapChecks")(
       nativeSession: "skip",
     });
     if (!moved.continuation) return yield* Effect.die("No destination thread");
-    return { threadId: moved.continuation.threadId };
+    const back = yield* makeState(WEAVE_HOME).cli(["auth", "pairing", "create", "--json"]);
+    const reverse = yield* destination["peerLinks.link"]({
+      url: from,
+      pairingCode: (yield* decodePairing(back.stdout)).credential,
+      access: "approval-required",
+    });
+    const returned = yield* destination["orchestration.dispatchCommand"]({
+      type: "thread.transfer",
+      threadId: moved.continuation.threadId,
+      commandId: CommandId.make(yield* random.uuidV4()),
+      destination: reverse.environmentId,
+      projectId: original.thread.projectId,
+      workspace: "skip",
+      nativeSession: "skip",
+    });
+    if (!returned.continuation) return yield* Effect.die("No return thread");
+    return {
+      threadId: returned.continuation.threadId,
+      originId: reverse.environmentId,
+      relayId: peer.environmentId,
+    };
   },
   Effect.scoped,
   Effect.provide(NodeCrypto.layer),
@@ -105,18 +125,18 @@ test(
     try {
       const { host } = await server.ready;
       const second = makeState(SECOND_HOME).state;
-      const source = await second.thread({
-        project: await second.project("Source reports"),
+      const source = await weave.thread({
+        project: await weave.project("Source reports"),
         title: "Review the export",
         messages: ["Verify the export."],
       });
-      const local = await weave.thread({
-        project: await weave.project("Local reports"),
+      const local = await second.thread({
+        project: await second.project("Relay reports"),
         title: "Destination workspace",
         messages: [],
       });
       const moved = await runPromise(
-        move(host, app.baseUrl ?? "", source.threadId, local.threadId),
+        move(app.baseUrl ?? "", host, source.threadId, local.threadId),
       );
       await weave.open(moved);
       await expect(screen.getByRole("heading", "Review the export")).toBeVisible({
@@ -129,6 +149,9 @@ test(
       await screen.getByRole("button", /Keep filtered rows private/).tap();
       await expect(screen.getByText("No local checks yet")).toBeVisible();
       const snapshots = browser.locator('summary:text-matches("^Checks from")');
+      await expect(screen.getByText(/^Relayed by /)).toBeVisible();
+      await expect(snapshots).toContainText(moved.originId.slice(-8));
+      await expect(snapshots).toContainText(moved.relayId.slice(-8));
       await snapshots.focus();
       await browser.keyboard.press("Enter");
       await expect(screen.getByText(/Source only/)).toBeVisible();

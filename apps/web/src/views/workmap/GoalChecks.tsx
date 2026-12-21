@@ -190,6 +190,15 @@ function CheckRecording({ check, source = false }: { check: GoalCheck; source?: 
 
 function SourceChecks({ snapshot }: { snapshot: SourceCheckSnapshot }) {
   const [open, setOpen] = useState(false);
+  const relay = snapshot.relayedBy;
+  const sameLabel =
+    relay?.label === snapshot.sourceLabel && relay.environmentId !== snapshot.sourceEnvironmentId;
+  const suffix = (id: string) => {
+    if (!sameLabel) return "";
+    const length =
+      relay.environmentId.slice(-8) === snapshot.sourceEnvironmentId.slice(-8) ? id.length : 8;
+    return " (" + id.slice(-length) + ")";
+  };
   return (
     <details
       className="min-w-0 rounded-md border p-2 text-xs wrap-anywhere"
@@ -197,12 +206,16 @@ function SourceChecks({ snapshot }: { snapshot: SourceCheckSnapshot }) {
     >
       <summary className="cursor-pointer rounded-sm font-medium focus-visible:outline-2 focus-visible:outline-ring">
         Checks from {snapshot.sourceLabel}
+        {suffix(snapshot.sourceEnvironmentId)}
         <span className="font-normal text-muted-foreground">
           {" · "}
           <time dateTime={snapshot.capturedAt}>{formatRelativeTimeLabel(snapshot.capturedAt)}</time>
         </span>
-        {snapshot.relayedBy && (
-          <span className="block font-normal">Relayed by {snapshot.relayedBy.label}</span>
+        {relay && (
+          <span className="block font-normal">
+            Relayed by {relay.label}
+            {suffix(relay.environmentId)}
+          </span>
         )}
       </summary>
       {open && (
