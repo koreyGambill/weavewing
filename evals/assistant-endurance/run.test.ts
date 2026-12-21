@@ -32,12 +32,14 @@ describe("assistant endurance", () => {
         reply,
         calls,
         reset: !!turn.reset,
-        failure: null,
+        failure: index + 1 === 20 ? "error_max_budget_usd" : null,
       };
     });
     const saved = readBaseline(records.map((row) => JSON.stringify(row)).join("\n") + "\n");
     const replay = prepareConversation(NodePath.join(dir, "copy.json"), "weave-5", 22, saved);
     expect(replay.context).toHaveLength(21);
+    expect(replay.context[19]).toMatchObject({ turn: 20, finished: false });
+    expect(replay.context[20]).toMatchObject({ turn: 21, finished: true });
     expect(replay.history.map((row) => row.ask)).toEqual([turns[20]!.ask]);
     expect(replay.history[0]?.goals).toContain("Kiln ledger");
     expect(replay.world.state.sent).toEqual([
