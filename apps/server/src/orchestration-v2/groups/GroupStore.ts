@@ -91,7 +91,7 @@ export const readGoal = Effect.fn("GroupStore.readGoal")(function* (
   const [row] = yield* sql<{ payload_json: string }>`
     SELECT payload_json FROM orchestration_group_projection
     WHERE group_id = ${goalId} AND kind = 'goal'
-  `;
+  `.pipe(NodeSqliteClient.readOnly);
   return row ? yield* decodeGoal(row.payload_json) : undefined;
 });
 
