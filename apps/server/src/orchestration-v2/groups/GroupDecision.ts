@@ -122,7 +122,7 @@ export class GroupDecision {
 
   /** Applies the patch and retains goal-only fields when the resulting kind and status allow them. */
   private put(current: Group, patch: Partial<Group>) {
-    const { statusReason, decisions, checks, documentLinks, ...next } = {
+    const { statusReason, decisions, checks, sourceCheckSnapshots, documentLinks, ...next } = {
       ...current,
       ...patch,
       updatedAt: this.now,
@@ -131,6 +131,9 @@ export class GroupDecision {
       ...next,
       ...(next.kind === "goal" && decisions !== undefined ? { decisions } : {}),
       ...(next.kind === "goal" && checks !== undefined ? { checks } : {}),
+      ...(next.kind === "goal" && sourceCheckSnapshots !== undefined
+        ? { sourceCheckSnapshots }
+        : {}),
       ...(next.kind !== "group" && documentLinks !== undefined ? { documentLinks } : {}),
     };
     this.groups.set(
@@ -779,6 +782,7 @@ export class GroupDecision {
             statusReason: _reason,
             decisions: _decisions,
             checks: _checks,
+            sourceCheckSnapshots: _snapshots,
             documentLinks: _links,
             ...plain
           } = child;

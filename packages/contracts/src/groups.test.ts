@@ -97,6 +97,12 @@ it("keeps transferred verdicts outside local checks, including when IDs coincide
     capturedAt: baseGroup.createdAt,
     checks: [check],
   };
+  expect(() =>
+    decodeGroup({
+      ...baseGroup,
+      sourceCheckSnapshots: Array.from({ length: 9 }, () => ({ ...snapshot })),
+    }),
+  ).toThrow();
   const arrived = decodeGroup({ ...baseGroup, sourceCheckSnapshots: [snapshot] });
   expect(arrived).not.toHaveProperty("checks");
   expect(arrived.sourceCheckSnapshots).toEqual([snapshot]);
@@ -104,7 +110,11 @@ it("keeps transferred verdicts outside local checks, including when IDs coincide
   expect(local.checks?.[0]?.status).toBe("pending");
   expect(local.sourceCheckSnapshots?.[0]?.checks[0]?.status).toBe("passed");
   expect(decodeGroup(baseGroup)).not.toHaveProperty("sourceCheckSnapshots");
-  for (const invalid of [{ sourceLabel: "" }, { checks: [] }, { checks: Array(49).fill(check) }]) {
+  for (const invalid of [
+    { sourceLabel: "" },
+    { checks: [] },
+    { checks: Array.from({ length: 49 }, () => ({ ...check })) },
+  ]) {
     expect(() =>
       decodeGroup({ ...baseGroup, sourceCheckSnapshots: [{ ...snapshot, ...invalid }] }),
     ).toThrow();

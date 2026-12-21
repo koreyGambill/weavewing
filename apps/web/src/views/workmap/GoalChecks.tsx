@@ -3,6 +3,7 @@ import {
   GoalCheckKind,
   GoalCheckStatus,
   MAX_GOAL_CHECKS,
+  MAX_SOURCE_CHECK_SNAPSHOTS,
   TrackerLinkUrl,
   type EnvironmentId,
   type GoalCheck,
@@ -200,6 +201,9 @@ function SourceChecks({ snapshot }: { snapshot: SourceCheckSnapshot }) {
           {" · "}
           <time dateTime={snapshot.capturedAt}>{formatRelativeTimeLabel(snapshot.capturedAt)}</time>
         </span>
+        {snapshot.relayedBy && (
+          <span className="block font-normal">Relayed by {snapshot.relayedBy.label}</span>
+        )}
       </summary>
       {open && (
         <>
@@ -676,11 +680,18 @@ export function GoalChecks({
           </div>
         )
       )}
+      {goal.sourceCheckSnapshots?.length === MAX_SOURCE_CHECK_SNAPSHOTS && (
+        <p className="text-xs text-muted-foreground">
+          Transfers carry the latest {MAX_SOURCE_CHECK_SNAPSHOTS} snapshots. Earlier evidence stays
+          on the source.
+        </p>
+      )}
       {goal.sourceCheckSnapshots?.map((snapshot) => (
         <SourceChecks
           key={JSON.stringify([
             snapshot.sourceEnvironmentId,
             snapshot.sourceGoalId,
+            snapshot.sourceLabel,
             snapshot.capturedAt,
           ])}
           snapshot={snapshot}

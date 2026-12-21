@@ -2301,7 +2301,38 @@ it.effect(
       yield* run("delete-middle-goal", [{ type: "group.delete", groupId: subgoal }]);
       assert.deepInclude((yield* byId).get(leaf), { parentId: goalId, kind: "goal" });
 
+      const db = yield* SqlClient.SqlClient;
+      const imported = JSON.stringify([
+        {
+          sourceLabel: "Source",
+          sourceEnvironmentId: "remote",
+          sourceGoalId: goalId,
+          capturedAt: "2026-01-01T00:00:00.000Z",
+          checks: [
+            {
+              id: goalId,
+              kind: "review",
+              title: "Imported",
+              status: "passed",
+              version: 1,
+              recordedBy: { kind: "user" },
+              recordedAt: "2026-01-01T00:00:00.000Z",
+              withdrawn: false,
+            },
+          ],
+        },
+      ]);
+      yield* db`UPDATE orchestration_group_projection SET payload_json=json_set(payload_json,'$.sourceCheckSnapshots',json(${imported})) WHERE group_id IN (${leaf},${goalId})`;
+      assert.equal((yield* byId).get(leaf)?.sourceCheckSnapshots?.length, 1);
+      yield* run("convert-imported-goal", [
+        { type: "group.set-kind", groupId: leaf, kind: "group" },
+      ]);
+      assert.isUndefined((yield* byId).get(leaf)?.sourceCheckSnapshots);
+      yield* run("restore-imported-goal-kind", [
+        { type: "group.set-kind", groupId: leaf, kind: "goal" },
+      ]);
       yield* run("delete-initiative", [{ type: "group.delete", groupId: first }]);
+      assert.isUndefined((yield* byId).get(goalId)?.sourceCheckSnapshots);
       const afterDelete = yield* byId;
       for (const id of [goalId, leaf, second]) {
         assert.deepInclude(afterDelete.get(id), { kind: "group", parentId: null, status: null });

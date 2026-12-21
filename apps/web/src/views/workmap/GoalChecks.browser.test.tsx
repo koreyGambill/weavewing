@@ -543,6 +543,7 @@ it("opens source checks by keyboard and edits the local check with the same ID",
     sourceCheckSnapshots: [
       {
         sourceEnvironmentId: "first",
+        relayedBy: { environmentId: "relay", label: "Relay" },
         sourceLabel,
         sourceGoalId: goal.id,
         capturedAt: timestamp,
@@ -602,6 +603,7 @@ it("opens source checks by keyboard and edits the local check with the same ID",
   await expect.element(relay).toBeVisible();
   const source = screen.getByText("Checks from " + sourceLabel, { exact: false });
   await expect.element(source).toBeVisible();
+  await expect.element(screen.getByText("Relayed by Relay")).toBeVisible();
   source.element().focus();
   await userEvent.keyboard("{Enter}");
   const sourceCheck = screen.getByText(/Withdrawn$/);
