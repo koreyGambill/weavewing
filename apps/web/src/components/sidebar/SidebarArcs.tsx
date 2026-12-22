@@ -13,6 +13,7 @@ import {
 
 import { observeResize } from "~/lib/observeResize";
 import { cn } from "~/lib/utils";
+import { useQuietRowOptions } from "../../hooks/useQuietRowOptions";
 import { useUiStateStore } from "../../uiStateStore";
 import {
   hasUnseenCompletion,
@@ -312,18 +313,20 @@ export const SidebarArcHeading = memo(function SidebarArcHeading(
   const facts = useNeeds([...arc.threads, ...arc.elsewhere], props.waitingCards);
   // A need is told once, by the arc that lists its thread. The others only mark its symbol.
   const own = useNeeds(arc.threads, props.waitingCards);
-  const parts = sidebarArcSummary({
+  const [options] = useQuietRowOptions();
+  const everyPart = sidebarArcSummary({
     ...facts,
     needsYou: own.needsYou,
     goals: arc.goals,
     paused: arc.group.status === "paused",
   });
+  const parts = options.summary ? everyPart : [];
   // Beside symbols, which show who works and who finished, the words say the rest.
   const words = parts.filter(({ tone }) => tone === "need" || tone === "quiet");
   const holdsOpenThread = props.openThreadOutline !== undefined;
   const urgent = collapsed ? own.urgent : null;
   // Open, the rows below carry the same symbols, and the words have the line to themselves.
-  const symbols = collapsed ? orderArcSymbols(facts.symbols) : [];
+  const symbols = collapsed && options.symbols ? orderArcSymbols(facts.symbols) : [];
   return (
     <li
       data-testid="sidebar-arc-heading"

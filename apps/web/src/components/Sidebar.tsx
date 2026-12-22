@@ -88,6 +88,7 @@ import {
   ListFilterIcon,
   PlusIcon,
   SettingsIcon,
+  SlidersHorizontalIcon,
   TargetIcon,
 } from "lucide-react";
 import {
@@ -181,6 +182,8 @@ import {
   SidebarHiddenNeeds,
   type SidebarTrail,
 } from "./sidebar/SidebarArcs";
+import { SidebarCustomize } from "./sidebar/SidebarCustomize";
+import { useQuietRowOptions } from "../hooks/useQuietRowOptions";
 import { openInitiative } from "./initiative/openInitiative";
 import { openThreadQuestions } from "./questions/openThreadQuestions";
 import { useNowMinute } from "../hooks/useNowMinute";
@@ -1506,7 +1509,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   });
   const denseRows = useClientSettings((settings) => settings.sidebarThreadDenseRows ?? false);
   const [showProjectIcons] = useLocalStorage(DENSE_PROJECT_ICONS_KEY, true, Schema.Boolean);
-  const [threadNumbers] = useLocalStorage(THREAD_NUMBERS_KEY, false, Schema.Boolean);
+  const [quietOptions] = useQuietRowOptions();
+  const [customThreadNumbers] = useLocalStorage(THREAD_NUMBERS_KEY, false, Schema.Boolean);
+  const threadNumbers = designedView ? quietOptions.numbers : customThreadNumbers;
   const [collapsedGroupBySections, setCollapsedGroupBySections] = useLocalStorage(
     GROUP_BY_COLLAPSED_KEY,
     [],
@@ -2219,6 +2224,21 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       setHeldArcOrder([...shownArcIds, ...looseThreads.map(threadShellKey)]);
     }
   });
+  const [customizing, setCustomizing] = useState(false);
+  const chooseOrder = (value: unknown) => {
+    if (!designedView) {
+      if (!isSidebarThreadOrder(value)) return;
+      if (value === "fixed" && !fixedProjectOrder && boringSidebarEnabled) freezeProjectOrder();
+      setThreadOrder(value);
+      return;
+    }
+    const next = SIDEBAR_ORDERS.find(({ id }) => id === value);
+    if (!next) return;
+    // By hand starts from the order on screen, so choosing it moves nothing.
+    if (next.id === "manual" && arcManualOrder.length === 0) setArcManualOrder(shownArcIds);
+    setHeldArcOrder(null);
+    setOrder(next.id);
+  };
   const [arcDrop, setArcDrop] = useState<{
     readonly id: string;
     readonly side: "before" | "after";
@@ -5108,19 +5128,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         <MenuGroup>
                           <MenuGroupLabel>Order</MenuGroupLabel>
                           {designedView ? (
-                            <MenuRadioGroup
-                              value={sidebarOrder}
-                              onValueChange={(value) => {
-                                const next = SIDEBAR_ORDERS.find(({ id }) => id === value);
-                                if (!next) return;
-                                // By hand starts from the order on screen, so choosing it moves nothing.
-                                if (next.id === "manual" && arcManualOrder.length === 0) {
-                                  setArcManualOrder(shownArcIds);
-                                }
-                                setHeldArcOrder(null);
-                                setOrder(next.id);
-                              }}
-                            >
+                            <MenuRadioGroup value={sidebarOrder} onValueChange={chooseOrder}>
                               {SIDEBAR_ORDERS.map(({ id, label }) => (
                                 <MenuRadioItem key={id} value={id} closeOnClick>
                                   <span className="flex items-center justify-between gap-2">
@@ -5131,20 +5139,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               ))}
                             </MenuRadioGroup>
                           ) : (
-                            <MenuRadioGroup
-                              value={threadOrder}
-                              onValueChange={(value) => {
-                                if (!isSidebarThreadOrder(value)) return;
-                                if (
-                                  value === "fixed" &&
-                                  !fixedProjectOrder &&
-                                  boringSidebarEnabled
-                                ) {
-                                  freezeProjectOrder();
-                                }
-                                setThreadOrder(value);
-                              }}
-                            >
+                            <MenuRadioGroup value={threadOrder} onValueChange={chooseOrder}>
                               {SidebarThreadOrder.literals.map((option) => (
                                 <MenuRadioItem key={option} value={option} closeOnClick>
                                   <span className="flex items-center justify-between gap-2">
@@ -5168,11 +5163,30 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         New group
                       </MenuItem>
                     ) : null}
-                    <MenuItem onClick={() => void router.navigate({ to: "/settings/general" })}>
-                      <SettingsIcon />
-                      Thread list settings
+                    <MenuItem onClick={() => setCustomizing(true)}>
+                      <SlidersHorizontalIcon />
+                      Customize
                     </MenuItem>
                   </MenuPopup>
+                  <SidebarCustomize
+                    open={customizing}
+                    onClose={() => setCustomizing(false)}
+                    anchor={viewMenuTriggerRef}
+                    view={view}
+                    onView={setView}
+                    order={designedView ? sidebarOrder : threadOrder}
+                    orders={
+                      view === "recent"
+                        ? []
+                        : designedView
+                          ? SIDEBAR_ORDERS
+                          : SidebarThreadOrder.literals.map((id) => ({
+                              id,
+                              label: SIDEBAR_THREAD_ORDER_LABEL[id],
+                            }))
+                    }
+                    onOrder={chooseOrder}
+                  />
                 </Menu>
               }
               newThreadDisabled={projects.length === 0 && defaultPlace.place.kind === "none"}
@@ -5459,7 +5473,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             onChooseArc={chooseArc}
                             onGoToArc={goToArc}
                             namesArc={view === "recent" || section === "pinned"}
-                            marksProject={thread.projectId !== marks.projectId}
+                            marksProject={
+                              quietOptions.project || thread.projectId !== marks.projectId
+                            }
                             marksMachine={thread.environmentId !== marks.environmentId}
                             navigationParent={
                               groupRow ??
