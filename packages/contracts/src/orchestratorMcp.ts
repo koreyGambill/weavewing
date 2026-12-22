@@ -753,7 +753,7 @@ const NewGroupThreadIds = Schema.Array(ThreadId)
   .check(Schema.isMaxLength(50))
   .annotate({ description: "Threads to add as members." });
 const InitiativeLeadThreadId = ThreadId.annotate({
-  description: "A top-level thread to lead the initiative; it is added as a member.",
+  description: "A top-level thread to lead the arc; it is added as a member.",
 });
 
 export const OrchestratorMcpThreadGroupUpdateInput = Schema.Union([
@@ -775,7 +775,7 @@ export const OrchestratorMcpThreadGroupUpdateInput = Schema.Union([
     action: Schema.Literal("create_goal"),
     initiativeId: GroupId,
     parentGoalId: Schema.optionalKey(
-      GroupId.annotate({ description: "A goal in this initiative to nest the new goal under." }),
+      GroupId.annotate({ description: "A goal in this arc to nest the new goal under." }),
     ),
     name: GoalName,
     notes: Schema.optionalKey(GoalNotes),
@@ -799,7 +799,7 @@ export const OrchestratorMcpThreadGroupUpdateInput = Schema.Union([
     action: Schema.Literal("move"),
     parentId: Schema.NullOr(GroupId).annotate({
       description:
-        "For a goal, an initiative or a goal already in the same initiative. Otherwise a plain group, or null for the top level.",
+        "For a goal, an arc or a goal already in the same arc. Otherwise a plain group, or null for the top level.",
     }),
     order: Schema.optionalKey(
       NonNegativeInt.annotate({ description: "Zero-based position. Omit to put it last." }),
@@ -887,7 +887,7 @@ export const OrchestratorMcpThreadGroupUpdateInput = Schema.Union([
     reason: Schema.optionalKey(
       GoalStatusReason.annotate({
         description:
-          "Required for a paused or blocked goal: what it waits on or why it stopped. Omit for other statuses and for initiatives.",
+          "Required for a paused or blocked goal: what it waits on or why it stopped. Omit for other statuses and for arcs.",
       }),
     ),
   }),

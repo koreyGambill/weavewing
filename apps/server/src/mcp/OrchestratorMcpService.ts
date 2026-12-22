@@ -3580,7 +3580,7 @@ const make = Effect.gen(function* () {
         if (input.goalId !== undefined) {
           return yield* failure(
             "invalid_request",
-            "A goal helper must run in the same environment as its initiative.",
+            "A goal helper must run in the same environment as its arc.",
           );
         }
         const scope = yield* requireThreadScope(callerScope, "delegate_task");
@@ -4364,7 +4364,7 @@ const make = Effect.gen(function* () {
         )
           return yield* failure(
             "invalid_request",
-            "The initiative or goal is outside this thread's document scope.",
+            "The arc or goal is outside this thread's document scope.",
           );
         const links = group.documentLinks ?? [];
         const documents = attachedDocuments;
@@ -4486,7 +4486,7 @@ const make = Effect.gen(function* () {
                 .pipe(Effect.mapError(threadManagementFailure));
               const byId = new Map(groups.map((group) => [group.id, group]));
               if (byId.get(input.initiativeId)?.kind !== "initiative")
-                return yield* failure("invalid_request", "initiativeId must be an initiative.");
+                return yield* failure("invalid_request", "initiativeId must be the id of an arc.");
               if (input.parentGoalId !== undefined) {
                 let ancestor = byId.get(input.parentGoalId);
                 while (ancestor !== undefined && ancestor.kind === "goal")
@@ -4497,7 +4497,7 @@ const make = Effect.gen(function* () {
                 )
                   return yield* failure(
                     "invalid_request",
-                    "parentGoalId must be a goal in the initiative named by initiativeId.",
+                    "parentGoalId must be a goal in the arc named by initiativeId.",
                   );
               }
               commands.push({
@@ -4641,7 +4641,7 @@ const make = Effect.gen(function* () {
                 )
                   return yield* failure(
                     "invalid_request",
-                    "The initiative or goal is outside this thread's document scope.",
+                    "The arc or goal is outside this thread's document scope.",
                   );
                 const run = ThreadManagementService.latestActiveRun(parent);
                 if (
@@ -4892,7 +4892,7 @@ const make = Effect.gen(function* () {
             );
           }),
           Effect.catch((cause) =>
-            Effect.logWarning("Could not restore questions after resuming a goal or initiative", {
+            Effect.logWarning("Could not restore questions after resuming a goal or arc", {
               cause,
             }).pipe(Effect.as("")),
           ),
