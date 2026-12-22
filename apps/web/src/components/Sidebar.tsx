@@ -5624,6 +5624,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                 key={`area:${entry.id}`}
                                 area={entry}
                                 collapsed={closed}
+                                fields={fields}
                                 waitingCards={waitingCardsEnvironments}
                                 {...openThreadHeaderProps(closed && holdsOpenThread(held))}
                                 onOpenNeed={openArcNeed}

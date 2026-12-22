@@ -102,6 +102,16 @@ export function SidebarNeedLine({
   );
 }
 
+/** Marks a closed heading that needs the user while its words and symbols are switched off. */
+function NeedDot() {
+  return (
+    <span className="flex h-5 shrink-0 items-center">
+      <span aria-hidden className="size-1.5 rounded-full bg-warning" />
+      <span className="sr-only">Needs you</span>
+    </span>
+  );
+}
+
 function useThreadStates(threads: readonly Thread[], waitingCards: ReadonlySet<string>) {
   const visitedLocally = useUiStateStore((state) => state.threadLastVisitedAtById);
   return threads.map((thread) => {
@@ -394,7 +404,7 @@ export const SidebarArcHeading = memo(function SidebarArcHeading(
           ) : parts.length > 0 ? (
             <Summary parts={parts} />
           ) : null}
-          {urgent && !compact ? (
+          {urgent && fields.need ? (
             <SidebarNeedLine
               need={urgent.need}
               onOpen={() => props.onOpenNeed(urgent.of)}
@@ -409,6 +419,7 @@ export const SidebarArcHeading = memo(function SidebarArcHeading(
             {parts[0].text}
           </span>
         ) : null}
+        {urgent && !fields.need && symbols.length === 0 && parts.length === 0 ? <NeedDot /> : null}
       </div>
     </li>
   );
@@ -490,9 +501,9 @@ export const SidebarArcLinks = memo(function SidebarArcLinks({
 
 /** A plain group over its arcs: a quiet label on a rule, so the level costs no indentation. */
 export const SidebarAreaHeading = memo(function SidebarAreaHeading(
-  props: HeadingProps & { area: SidebarArcArea<Thread> },
+  props: HeadingProps & { area: SidebarArcArea<Thread>; fields: SidebarFields },
 ) {
-  const { area, collapsed } = props;
+  const { area, collapsed, fields } = props;
   const threads = [...area.arcs.flatMap((arc) => arc.threads), ...area.threads];
   const facts = useNeeds(threads, props.waitingCards);
   const [part] = sidebarArcSummary({
@@ -524,13 +535,15 @@ export const SidebarAreaHeading = memo(function SidebarAreaHeading(
       >
         <span aria-hidden className="h-px min-w-3 flex-1 bg-sidebar-border" />
         <span className="min-w-0 truncate">{area.group.name}</span>
-        {collapsed && part ? (
+        {collapsed && fields.summary && part ? (
           <span className={cn("shrink-0", SUMMARY_CLASS_NAME[part.tone])}>{part.text}</span>
+        ) : urgent && !fields.need ? (
+          <NeedDot />
         ) : null}
         <ChevronDownIcon aria-hidden className={cn("size-3 shrink-0", collapsed && "-rotate-90")} />
         <span aria-hidden className="h-px min-w-3 flex-1 bg-sidebar-border" />
       </button>
-      {urgent ? (
+      {urgent && fields.need ? (
         <SidebarNeedLine
           need={urgent.need}
           onOpen={() => props.onOpenNeed(urgent.of)}
