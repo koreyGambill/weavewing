@@ -2003,6 +2003,7 @@ describe("orchestrator MCP toolkit", () => {
                 homeProjectId: projectId,
                 name: "Vacant",
               },
+              { type: "group.set-lead", groupId: folderId, threadId: parentThreadId },
             ],
           });
           const newFolder = {
@@ -2070,6 +2071,11 @@ describe("orchestrator MCP toolkit", () => {
                 }),
               ),
               Effect.tap((created) => Effect.sync(() => expect(created.isError).not.toBe(true))),
+              // A helper leading a plain group may still step down.
+              Effect.andThen(
+                invoke("weave_thread_group_update", { action: "clear_lead", groupId: folderId }),
+              ),
+              Effect.tap((cleared) => Effect.sync(() => expect(cleared.isError).not.toBe(true))),
             ),
           );
           yield* asCaller(
