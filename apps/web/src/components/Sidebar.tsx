@@ -1932,6 +1932,23 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       projectsByGroup.get(group.parentId)?.add(project);
     }
   }
+  // The Custom view names arcs on their threads' rows, so a group holding arcs says how many it has.
+  const arcThreadCountByGroup = new Map<string, number>();
+  for (const projection of serverGroups.projections.values()) {
+    const held = new Map<string, Set<string>>();
+    const hold = (arcId: string, key: string) => {
+      const arc = groupRecordsById.get(arcId);
+      const thread = shellsByKey.get(key);
+      if (arc?.kind !== "initiative" || arc.parentId === null) return;
+      if (!thread || thread.archivedAt !== null || thread.settledOverride === "settled") return;
+      const keys = held.get(arc.parentId) ?? new Set<string>();
+      held.set(arc.parentId, keys.add(key));
+    };
+    for (const { groupId, relation, thread } of projection.memberships) {
+      if (relation === "member") hold(groupId, scopedThreadKey(thread));
+    }
+    for (const [groupId, keys] of held) arcThreadCountByGroup.set(groupId, keys.size);
+  }
   const groupProjectKeys = new Set(
     [...projectsByGroup.values()].flatMap((projects) => [...projects]),
   );
@@ -5786,6 +5803,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               record?.parentId != null && collapsedGroups.has(record.parentId);
                             if (hidden || group.collapsed) collapsedGroups.add(groupKey);
                             if (hidden) continue;
+                            const inArcs = arcThreadCountByGroup.get(groupKey) ?? 0;
                             items.push(
                               group.headerless ? (
                                 // Marks where Ungrouped starts for drops; its margin matches a group
@@ -5801,7 +5819,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                   key={`thread-group:${groupKey}`}
                                   groupId={group.groupId}
                                   name={group.name}
-                                  count={group.count}
+                                  count={group.count + inArcs}
                                   nested={record?.parentId != null}
                                   {...(record?.parentId
                                     ? { navigationParent: sidebarThreadGroupRowId(record.parentId) }
@@ -5833,7 +5851,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                   key={`thread-group-empty:${groupKey}`}
                                   className="list-none px-7 pb-1 text-xs text-sidebar-muted-foreground/70"
                                 >
-                                  Drag threads here
+                                  {inArcs === 0
+                                    ? "Drag threads here"
+                                    : `${inArcs} ${inArcs === 1 ? "thread" : "threads"} in its arcs`}
                                 </li>,
                               );
                             }

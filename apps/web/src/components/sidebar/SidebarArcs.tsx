@@ -194,7 +194,7 @@ function ArcSymbols({
       </span>
     ) : null;
   return (
-    <span className="pointer-events-none relative z-10 flex h-5 shrink-0 items-center gap-1">
+    <span className="pointer-events-none relative z-10 -ms-0.5 flex h-5 shrink-0 items-center gap-1">
       {symbols.slice(0, shown).map(({ thread, state }, index) => {
         const label = SYMBOL_LABEL[state];
         return (
@@ -227,12 +227,15 @@ function ArcSymbols({
   );
 }
 
+/** Most pressing first on one line. A part that does not fit wraps out of sight whole. */
 function Summary({ parts }: { parts: readonly SidebarArcSummaryPart[] }) {
   return (
-    <span className="block min-w-0 truncate text-xs leading-4">
+    <span className="flex h-4 min-w-18 flex-1 basis-18 flex-wrap overflow-hidden text-xs leading-4">
       {parts.map((part, index) => (
-        <span key={part.tone + part.text}>
-          {index > 0 ? <span className="text-sidebar-muted-foreground"> · </span> : null}
+        <span key={part.tone + part.text} className="max-w-full truncate">
+          {index > 0 ? (
+            <span className="whitespace-pre text-sidebar-muted-foreground"> · </span>
+          ) : null}
           <span className={SUMMARY_CLASS_NAME[part.tone]}>{part.text}</span>
         </span>
       ))}
@@ -383,7 +386,8 @@ export const SidebarArcHeading = memo(function SidebarArcHeading(
             </TooltipPopup>
           </Tooltip>
           {compact ? null : symbols.length > 0 ? (
-            <div className="-ms-0.5 flex min-w-0 items-center gap-2">
+            // In a narrow list the words take their own line, so symbols never push them out.
+            <div className="flex min-w-0 flex-wrap items-center gap-x-2">
               <ArcSymbols symbols={symbols} shown={SYMBOLS_SHOWN} onOpenThread={onOpenThread} />
               <Summary parts={words.length > 0 ? words : parts.slice(0, 1)} />
             </div>
