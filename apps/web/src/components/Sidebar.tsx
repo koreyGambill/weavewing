@@ -531,6 +531,7 @@ const NO_ARC_CHOICES: Readonly<Record<string, string>> = {};
 const ARC_DRAG_TYPE = "application/x-weave-sidebar-arc";
 const ARC_HOLD_IDLE_MS = 4_000;
 const ARC_FOCUS_DELAY_MS = 200;
+const ROW_MARK_MS = 1_800;
 // Pinned is empty until something is in it, so half of the first row takes the drop too.
 const ARC_PIN_REACH_PX = 14;
 const LOOSE_THREADS_ID = "loose";
@@ -559,6 +560,19 @@ function arcRowKeys(
     ...loose.map(threadShellKey),
     ...collapsed,
   ].join("\n");
+}
+
+/**
+ * Whether an arc is closed. One that mostly points at rows listed elsewhere starts closed, so its
+ * opening is what gets remembered, apart from the closing of an arc that starts open.
+ */
+function arcFold(
+  arc: Pick<SidebarArc<unknown>, "id" | "threads" | "elsewhere">,
+  saved: ReadonlySet<string>,
+) {
+  const startsClosed = arc.elsewhere.length > arc.threads.length;
+  const key = startsClosed ? `open:${arc.id}` : arc.id;
+  return { key, closed: saved.has(key) !== startsClosed };
 }
 
 interface ArcRowMarks {
@@ -851,10 +865,10 @@ function useSidebarThreads(input: {
           return [
             ...arcLayout.entries.flatMap((entry) =>
               entry.kind === "arc"
-                ? [section(entry.threads, closed.has(entry.id))]
+                ? [section(entry.threads, arcFold(entry, closed).closed)]
                 : [
                     ...entry.arcs.map((arc) =>
-                      section(arc.threads, closed.has(entry.id) || closed.has(arc.id)),
+                      section(arc.threads, closed.has(entry.id) || arcFold(arc, closed).closed),
                     ),
                     section(entry.threads, closed.has(entry.id)),
                   ],
@@ -1922,9 +1936,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               ...(serverGroups.writable.has(group.environmentId)
                 ? [
                     { id: "new-group", label: "New group" },
-                    ...(initiativesEnabled
-                      ? [{ id: "new-initiative", label: "New initiative" }]
-                      : []),
+                    ...(initiativesEnabled ? [{ id: "new-initiative", label: "New arc" }] : []),
                   ]
                 : []),
               { id: "copy-path", label: "Copy path" },
@@ -2123,20 +2135,44 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           }
         : null,
   });
-  // An arc whose threads all have their rows elsewhere starts closed, so it is remembered by its
-  // opening, apart from the closing of the same arc once it lists rows.
-  const isArcClosed = (arc: Pick<SidebarArc<unknown>, "id" | "threads">) =>
-    arc.threads.length === 0
-      ? !collapsedArcIds.includes(`open:${arc.id}`)
-      : collapsedArcIds.includes(arc.id);
+  const collapsedArcs = new Set(collapsedArcIds);
+  const isArcClosed = (arc: SidebarArc<EnvironmentThreadShell>) =>
+    arcFold(arc, collapsedArcs).closed;
   const toggleArc = useStableCallback((id: string) => {
     const arc = arcLayout?.entries
       .flatMap((entry) => (entry.kind === "arc" ? [entry] : entry.arcs))
       .find((candidate) => candidate.id === id);
-    const key = arc?.threads.length === 0 ? `open:${id}` : id;
+    const key = arc ? arcFold(arc, collapsedArcs).key : id;
     setCollapsedArcIds((current) =>
       current.includes(key) ? current.filter((candidate) => candidate !== key) : [...current, key],
     );
+  });
+  // Opens the group and arc that close a thread in, then shows its row and marks it for a moment.
+  const revealThreadRow = useStableCallback((threadKey: string) => {
+    for (const entry of arcLayout?.entries ?? []) {
+      const arcs = entry.kind === "arc" ? [entry] : entry.arcs;
+      const arc = arcs.find(({ threads }) => threads.some((t) => threadShellKey(t) === threadKey));
+      const inArea =
+        entry.kind === "area" &&
+        (arc !== undefined || entry.threads.some((t) => threadShellKey(t) === threadKey));
+      if (inArea && collapsedArcs.has(entry.id)) toggleArc(entry.id);
+      if (arc && isArcClosed(arc)) toggleArc(arc.id);
+    }
+    setTimeout(() => {
+      const row = threadListRef.current?.querySelector<HTMLElement>(
+        `li[data-thread-item="${CSS.escape(threadKey)}"]`,
+      );
+      row?.scrollIntoView({ block: "center" });
+      row
+        ?.querySelector<HTMLElement>("[data-sidebar-row]")
+        ?.animate(
+          [
+            { boxShadow: "inset 0 0 0 2px var(--warning)" },
+            { boxShadow: "inset 0 0 0 2px transparent" },
+          ],
+          { duration: ROW_MARK_MS, easing: "ease-in" },
+        );
+    }, ARC_FOCUS_DELAY_MS);
   });
   const chooseArc = useStableCallback((threadKey: string, arcId: string) =>
     setChosenArcs((current) => ({ ...current, [threadKey]: arcId })),
@@ -2414,7 +2450,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               initiativesEnabled &&
               record.kind === "group" &&
               record.parentId === null
-                ? [{ id: "initiative", label: "Mark as initiative" }]
+                ? [{ id: "initiative", label: "Mark as arc" }]
                 : []),
               ...(record?.kind === "group" && (parentChoices.length > 0 || record.parentId !== null)
                 ? [
@@ -4665,7 +4701,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                 .filter((server) => environmentScope.has(server.environmentId))
                                 .map((server) => server.label)
                                 .join(", ")}`
-                        }${AUTOMATION_FILTER_SUFFIX[automationFilter]}${REMOTE_SUBAGENT_FILTER_SUFFIX[remoteSubagentFilter]}${labelFilter === null ? "" : `; label: ${labelFilter}`}${initiativeFilter === null ? "" : `; initiative: ${initiativeFilter.name}`}`}
+                        }${AUTOMATION_FILTER_SUFFIX[automationFilter]}${REMOTE_SUBAGENT_FILTER_SUFFIX[remoteSubagentFilter]}${labelFilter === null ? "" : `; label: ${labelFilter}`}${initiativeFilter === null ? "" : `; arc: ${initiativeFilter.name}`}`}
                       />
                     }
                   >
@@ -4928,16 +4964,16 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       </div>
                     )}
                     {filterableInitiatives.length === 0 ? null : (
-                      <div role="group" aria-label="Initiatives" className="border-t px-1 py-1">
+                      <div role="group" aria-label="Arcs" className="border-t px-1 py-1">
                         <div className="flex min-h-7 items-center justify-between gap-2 px-1.5">
-                          <span className="text-xs text-muted-foreground">Initiatives</span>
+                          <span className="text-xs text-muted-foreground">Arcs</span>
                           {initiativeFilter === null ? null : (
                             <Button
                               size="xs"
                               variant="ghost"
                               onClick={() => setInitiativeFilter(null)}
                             >
-                              Clear initiative filter
+                              Clear arc filter
                             </Button>
                           )}
                         </div>
@@ -5149,7 +5185,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             <SidebarFilterPills
               filters={[
                 initiativeFilter && {
-                  kind: "Initiative",
+                  kind: "Arc",
                   name: initiativeFilter.name,
                   onClear: () => setInitiativeFilter(null),
                 },
@@ -5329,7 +5365,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 }}
               >
                 <SortableContext items={sortableIds} strategy={sidebarSortingStrategy}>
-                  {designedView ? <SidebarHiddenNeeds listRef={threadListRef} /> : null}
+                  {designedView ? (
+                    <SidebarHiddenNeeds listRef={threadListRef} onReveal={revealThreadRow} />
+                  ) : null}
                   <ul
                     ref={attachTreeRef}
                     onPointerMove={holdArcOrder}
@@ -5359,6 +5397,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         trail: SidebarTrail | null = null,
                         marks: ArcRowMarks = commonPlace,
                         homeArcId?: string,
+                        leads = false,
                       ) => {
                         const threadKey = scopedThreadKey(
                           scopeThreadRef(thread.environmentId, thread.id),
@@ -5400,6 +5439,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             familyDepth={familyDepth}
                             variant={rowVariant}
                             trail={trail}
+                            leads={leads}
                             compact={compactView}
                             homeArcId={homeArcId}
                             onChooseArc={chooseArc}
@@ -5566,15 +5606,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               parentRow,
                               row,
                               undefined,
-                              thread === arc.lead
-                                ? last
-                                  ? "lead-only"
-                                  : "lead"
-                                : last
-                                  ? "last"
-                                  : "member",
+                              last ? "last" : "member",
                               place,
                               arc.id,
+                              thread === arc.lead,
                             ),
                           );
                         });

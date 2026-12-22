@@ -44,11 +44,11 @@ const SUMMARY_CLASS_NAME: Record<SidebarArcSummaryPart["tone"], string> = {
 };
 
 /** Where a row sits on its arc's trail. */
-export type SidebarTrail = "lead" | "lead-only" | "member" | "last";
+export type SidebarTrail = "member" | "last";
 
 const TRAIL = "pointer-events-none absolute start-4 z-10 w-px bg-sidebar-foreground/20";
 
-/** The line that joins an arc's rows. It leaves the lead's icon, or the heading with no lead. */
+/** The line that joins an arc's rows, down from its heading. */
 export function SidebarArcTrail({
   place,
   short = false,
@@ -57,10 +57,6 @@ export function SidebarArcTrail({
   /** Meets the middle of a short row or a link. */
   short?: boolean;
 }) {
-  if (place === "lead-only") return null;
-  if (place === "lead") {
-    return <span aria-hidden className={cn(TRAIL, short ? "top-6" : "top-7", "-bottom-px")} />;
-  }
   return (
     <>
       {place === "member" ? <span aria-hidden className={cn(TRAIL, "-top-px -bottom-px")} /> : null}
@@ -132,6 +128,7 @@ function useNeeds(threads: readonly Thread[], waitingCards: ReadonlySet<string>)
               : ("quiet" as const),
     })),
     urgent: mostUrgentNeed(needs),
+    needKeys: needs.map(({ of }) => scopedThreadKey(scopeThreadRef(of.environmentId, of.id))),
     needsYou: needs.length,
     working: states.filter((state) => state.working && state.need === null).length,
     finished: states.filter((state) => state.finished && state.need === null).length,
@@ -302,8 +299,11 @@ export const SidebarArcHeading = memo(function SidebarArcHeading(
   const { arc, collapsed, compact, onOpenThread } = props;
   // An arc speaks for all its threads, wherever their full rows are.
   const facts = useNeeds([...arc.threads, ...arc.elsewhere], props.waitingCards);
+  // A need is told once, by the arc that lists its thread. The others only mark its symbol.
+  const own = useNeeds(arc.threads, props.waitingCards);
   const parts = sidebarArcSummary({
     ...facts,
+    needsYou: own.needsYou,
     goals: arc.goals,
     paused: arc.group.status === "paused",
   });
@@ -311,20 +311,18 @@ export const SidebarArcHeading = memo(function SidebarArcHeading(
   const words = parts.filter(({ tone }) => tone === "need" || tone === "quiet");
   const { leadElsewhere } = arc;
   const holdsOpenThread = props.openThreadOutline !== undefined;
-  const listed = new Set(arc.threads);
-  const urgent = collapsed ? facts.urgent : null;
-  // Only the heading that hides the row counts as a place to find the need.
-  const hidesNeed = urgent !== null && listed.has(urgent.of);
+  const urgent = collapsed ? own.urgent : null;
   // Open, the rows below carry the same symbols, and the words have the line to themselves.
   const symbols = collapsed ? orderArcSymbols(facts.symbols, arc.lead ?? leadElsewhere) : [];
   return (
     <li
       data-testid="sidebar-arc-heading"
-      data-sidebar-needs={hidesNeed ? "" : undefined}
+      data-sidebar-needs={urgent ? JSON.stringify(own.needKeys) : undefined}
       className={cn("relative list-none first:mt-0", compact ? "mt-1" : "mt-2")}
       {...reorderProps(arc.id, props.reorder)}
     >
       <DropLine side={props.dropSide} />
+      {collapsed ? null : <span aria-hidden className={cn(TRAIL, "top-6 -bottom-px")} />}
       <div
         className={cn(
           "group/arc relative flex items-start gap-1.5 rounded-md py-1 px-2 hover:bg-sidebar-row-hover",
@@ -488,10 +486,11 @@ export const SidebarAreaHeading = memo(function SidebarAreaHeading(
     goals: { done: 0, total: 0 },
     paused: false,
   });
+  const urgent = collapsed ? facts.urgent : null;
   return (
     <li
       data-testid="sidebar-area-heading"
-      data-sidebar-needs={collapsed && facts.urgent ? "" : undefined}
+      data-sidebar-needs={urgent ? JSON.stringify(facts.needKeys) : undefined}
       className="relative mt-3 list-none first:mt-0"
     >
       <DropLine side={props.dropSide} />
@@ -516,6 +515,7 @@ export const SidebarAreaHeading = memo(function SidebarAreaHeading(
         ) : null}
         <ChevronDownIcon aria-hidden className={cn("size-3 shrink-0", collapsed && "-rotate-90")} />
       </button>
+      {urgent ? <SidebarNeedLine need={urgent.need} className="px-2 pb-1" /> : null}
     </li>
   );
 });
@@ -524,7 +524,14 @@ export const SidebarAreaHeading = memo(function SidebarAreaHeading(
  * Counts the rows that need the user above and below what the list shows, and goes to the nearest.
  * It reads the rows' own marks, so it covers whatever the view puts a need on.
  */
-export function SidebarHiddenNeeds({ listRef }: { listRef: RefObject<HTMLElement | null> }) {
+export function SidebarHiddenNeeds({
+  listRef,
+  onReveal,
+}: {
+  listRef: RefObject<HTMLElement | null>;
+  /** Opens whatever closes the thread in, then shows its row. */
+  onReveal: (threadKey: string) => void;
+}) {
   const [hidden, setHidden] = useState({ above: 0, below: 0 });
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- measures rows against the scroll viewport as it scrolls and as rows change
   useEffect(() => {
@@ -564,8 +571,9 @@ export function SidebarHiddenNeeds({ listRef }: { listRef: RefObject<HTMLElement
     const list = listRef.current;
     const viewport = list?.closest<HTMLElement>('[data-slot="scroll-area-viewport"]');
     if (!list || !viewport) return;
-    const rows = hiddenNeeds(list, viewport)[side];
-    (side === "above" ? rows.at(-1) : rows[0])?.scrollIntoView({ block: "center" });
+    const keys = hiddenNeeds(list, viewport)[side];
+    const nearest = side === "above" ? keys.at(-1) : keys[0];
+    if (nearest !== undefined) onReveal(nearest);
   };
   return (
     <>
@@ -604,15 +612,25 @@ export function SidebarHiddenNeeds({ listRef }: { listRef: RefObject<HTMLElement
 // The strip that reports hidden rows covers this much of the list.
 const HIDDEN_NEEDS_EDGE_PX = 40;
 
+/** The threads needing the user past each edge, each once, in list order. */
 function hiddenNeeds(list: HTMLElement, viewport: HTMLElement) {
   const view = viewport.getBoundingClientRect();
-  const above: HTMLElement[] = [];
-  const below: HTMLElement[] = [];
+  // With nothing left to scroll that way the strip goes, so a row it covered is never lost.
+  const canRise = viewport.scrollTop > 0;
+  const canFall = viewport.scrollTop + viewport.clientHeight < viewport.scrollHeight - 1;
+  const above = new Set<string>();
+  const below = new Set<string>();
   for (const row of list.querySelectorAll<HTMLElement>("[data-sidebar-needs]")) {
     const box = row.getBoundingClientRect();
     const middle = box.top + box.height / 2;
-    if (middle < view.top + HIDDEN_NEEDS_EDGE_PX) above.push(row);
-    else if (middle > view.bottom - HIDDEN_NEEDS_EDGE_PX) below.push(row);
+    const side =
+      canRise && middle < view.top + HIDDEN_NEEDS_EDGE_PX
+        ? above
+        : canFall && middle > view.bottom - HIDDEN_NEEDS_EDGE_PX
+          ? below
+          : null;
+    if (side === null) continue;
+    for (const key of JSON.parse(row.dataset.sidebarNeeds ?? "[]") as string[]) side.add(key);
   }
-  return { above, below };
+  return { above: [...above], below: [...below] };
 }

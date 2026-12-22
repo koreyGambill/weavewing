@@ -682,6 +682,8 @@ type SidebarThreadRowProps = {
   variant: "card" | "slim" | "dense" | "quiet";
   /** Quiet rows only: where the row sits on its arc's trail; null outside an arc. */
   trail?: SidebarTrail | null | undefined;
+  /** Quiet rows only: the thread leads the arc it is under. */
+  leads?: boolean | undefined;
   /** Quiet rows only: one short line, with a need named beside the title instead of under it. */
   compact?: boolean | undefined;
   /** Quiet rows only: the arc the row sits under, so it can name and reach its others. */
@@ -1916,15 +1918,15 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
   if (variant === "quiet") {
     const compact = props.compact === true;
     const trail = props.trail ?? null;
-    const branch = trail === "member" || trail === "last";
-    const leads = trail === "lead" || trail === "lead-only";
+    const branch = trail !== null;
+    const leads = props.leads === true;
     const need = sidebarThreadNeed(thread, status, props.waitingCardsEnabled);
     const quiet = need === null && shouldRecede;
     return (
       <li
         data-thread-item={threadKey}
         data-thread-group={props.membershipGroupId}
-        data-sidebar-needs={need ? "" : undefined}
+        data-sidebar-needs={need ? JSON.stringify([threadKey]) : undefined}
         {...sortableRootProps}
         style={{ marginInlineStart: trail === null ? familyIndent : undefined }}
         {...(fileDropHandlers ?? {})}

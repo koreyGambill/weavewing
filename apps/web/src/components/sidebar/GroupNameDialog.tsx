@@ -33,7 +33,7 @@ export function GroupNameDialog(props: { target: GroupCreationTarget; onClose: (
     >
       <DialogPopup initialFocus={inputRef}>
         <DialogHeader>
-          <DialogTitle>New {kind}</DialogTitle>
+          <DialogTitle>{kind === "group" ? "New group" : "New arc"}</DialogTitle>
         </DialogHeader>
         <DialogPanel>
           <form
@@ -63,7 +63,7 @@ export function GroupNameDialog(props: { target: GroupCreationTarget; onClose: (
           >
             <Input
               ref={inputRef}
-              aria-label={kind === "group" ? "Group name" : "Initiative name"}
+              aria-label={kind === "group" ? "Group name" : "Arc name"}
               value={name}
               readOnly={saving}
               maxLength={MAX_SIDEBAR_THREAD_GROUP_NAME_LENGTH}

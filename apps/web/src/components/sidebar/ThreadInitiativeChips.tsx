@@ -62,7 +62,7 @@ export function ThreadInitiativeChips({
                         ? "@max-[15rem]/thread-list:max-w-[calc(100%-2.5rem)]"
                         : "@max-[15rem]/thread-list:hidden"),
                   )}
-                  aria-label={`Show only initiative ${initiative.name}`}
+                  aria-label={`Show only arc ${initiative.name}`}
                   render={onFilter ? <button type="button" aria-pressed={active} /> : undefined}
                   {...(onFilter && {
                     onPointerDown: stop,
@@ -102,7 +102,7 @@ function MoreInitiatives({ rest, className }: { rest: readonly Group[]; classNam
   return (
     <Popover>
       <PopoverTrigger
-        aria-label={`${rest.length} more ${rest.length === 1 ? "initiative" : "initiatives"}`}
+        aria-label={`${rest.length} more ${rest.length === 1 ? "arc" : "arcs"}`}
         onClick={stop}
         onPointerDown={stop}
         render={<Badge size="sm" variant="outline" className={className} render={<button />} />}
@@ -110,7 +110,7 @@ function MoreInitiatives({ rest, className }: { rest: readonly Group[]; classNam
         +{rest.length}
       </PopoverTrigger>
       <PopoverPopup
-        aria-label="Hidden initiatives"
+        aria-label="Other arcs"
         align="start"
         width="sm"
         padding="compact"
