@@ -292,15 +292,6 @@ export class GroupDecision {
       return;
     }
     if (current === undefined) return new GroupError({ reason: "group-not-found" });
-    if (
-      context.actor.kind === "thread" &&
-      (command.type === "group.rename" ||
-        command.type === "group.set-status" ||
-        command.type === "group.set-notes") &&
-      current.kind !== "goal"
-    ) {
-      return new GroupError({ reason: "goal-required" });
-    }
 
     const update = (patch: Partial<Group>) => this.put(current, patch);
     const memberFor = (groupId: GroupId, thread: ScopedThreadRef) =>
@@ -762,7 +753,7 @@ export class GroupDecision {
             ? current
             : { ...current, parentId: command.parentId };
         const siblings = this.siblings(moved);
-        siblings.splice(command.order, 0, moved);
+        siblings.splice(command.order ?? siblings.length, 0, moved);
         this.placeGroups(siblings);
         break;
       }

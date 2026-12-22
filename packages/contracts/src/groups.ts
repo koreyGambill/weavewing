@@ -486,7 +486,7 @@ export const GroupCommand = Schema.Union([
     type: Schema.Literal("group.move"),
     ...GroupTarget,
     parentId: Schema.NullOr(GroupId),
-    order: NonNegativeInt,
+    ...OptionalPosition,
   }),
   Schema.Struct({ type: Schema.Literal("group.delete"), ...GroupTarget }),
   Schema.Struct({

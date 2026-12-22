@@ -790,6 +790,22 @@ export const OrchestratorMcpThreadGroupUpdateInput = Schema.Union([
   }),
   Schema.Struct({
     ...GroupUpdateFields,
+    action: Schema.Literal("create_group"),
+    name: GroupName,
+  }),
+  Schema.Struct({
+    ...GroupUpdateFields,
+    action: Schema.Literal("move"),
+    parentId: Schema.NullOr(GroupId).annotate({
+      description:
+        "For a goal, an initiative or a goal already in the same initiative. Otherwise a plain group, or null for the top level.",
+    }),
+    order: Schema.optionalKey(
+      NonNegativeInt.annotate({ description: "Zero-based position. Omit to put it last." }),
+    ),
+  }),
+  Schema.Struct({
+    ...GroupUpdateFields,
     action: Schema.Literal("rename"),
     name: GoalName,
   }),
@@ -870,7 +886,7 @@ export const OrchestratorMcpThreadGroupUpdateInput = Schema.Union([
     reason: Schema.optionalKey(
       GoalStatusReason.annotate({
         description:
-          "Required for paused or blocked: what it waits on or why it stopped. Omit for other statuses.",
+          "Required for a paused or blocked goal: what it waits on or why it stopped. Omit for other statuses and for initiatives.",
       }),
     ),
   }),

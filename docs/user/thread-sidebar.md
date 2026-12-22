@@ -382,6 +382,12 @@ lists goals across initiatives with the most recently updated first. Choose
 **This thread** to limit the list to initiatives this thread leads, belongs to
 or watches. **Working** shows current activity and **Finished** shows closed work.
 
+Ask an agent to reorganize this for you. It can rename or close an initiative, move a
+goal and its subgoals to another initiative, and create a group to put initiatives under.
+Checks, decisions, documents and helpers move with a goal. Its earlier history, including
+evidence for past completions, stays with the initiative it left. The history shows which
+thread moved it, and you can ask an agent to move it back. Only you can delete a group.
+
 Search also checks current goal notes, status reasons, ticket links, assigned
 session titles and current decisions. It skips withdrawn choices and earlier
 versions. Open the goal to inspect its history.

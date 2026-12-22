@@ -8,7 +8,7 @@ import type {
 } from "@weave/contracts";
 import { senderParent } from "../orchestration-v2/senderParent.ts";
 import * as GroupService from "../orchestration-v2/groups/GroupService.ts";
-import { assertNotLinked } from "./linkOrigin.ts";
+import { assertMayReorganize, assertNotLinked, callerLinkOrigin } from "./linkOrigin.ts";
 import {
   isIndefiniteThreadSnooze,
   CommandId,
@@ -4450,6 +4450,8 @@ const make = Effect.gen(function* () {
         if (
           input.action === "create_goal" ||
           input.action === "create_initiative" ||
+          input.action === "create_group" ||
+          input.action === "move" ||
           input.action === "rename" ||
           input.action === "set_status" ||
           input.action === "set_notes" ||
@@ -4474,6 +4476,17 @@ const make = Effect.gen(function* () {
             return yield* failure("target_required", "Run this action from a Weavewing thread.");
           yield* assertLiveCaller(scope, parent);
           caller = parent;
+          const linkCaller = { scope, caller: parent.thread };
+          if (
+            callerLinkOrigin(linkCaller) !== undefined &&
+            (input.action === "rename" ||
+              input.action === "set_status" ||
+              input.action === "set_notes")
+          ) {
+            const { groups } = yield* service.list().pipe(Effect.mapError(threadManagementFailure));
+            if (groups.some(({ id, kind }) => id === groupId && kind !== "goal"))
+              yield* assertMayReorganize(linkCaller);
+          }
           switch (input.action) {
             case "clear_lead":
               commands.push({ type: "group.set-lead", groupId, threadId: null });
@@ -4531,6 +4544,41 @@ const make = Effect.gen(function* () {
               }
               if (input.leadThreadId !== undefined)
                 commands.push({ type: "group.set-lead", groupId, threadId: input.leadThreadId });
+              break;
+            }
+            case "create_group":
+              yield* assertMayReorganize(linkCaller);
+              commands.push({
+                type: "group.create",
+                groupId,
+                name: input.name,
+                kind: "group",
+                homeProjectId: parent.thread.projectId,
+              });
+              break;
+            case "move": {
+              yield* assertMayReorganize(linkCaller);
+              const { groups } = yield* service
+                .list()
+                .pipe(Effect.mapError(threadManagementFailure));
+              const moved = groups.find(({ id }) => id === groupId);
+              const destination = groups.find(({ id }) => id === input.parentId);
+              if (
+                moved !== undefined &&
+                moved.kind !== "goal" &&
+                destination !== undefined &&
+                destination.kind !== "group"
+              )
+                return yield* failure(
+                  "invalid_request",
+                  "An initiative or group can move only under a plain group or to the top level.",
+                );
+              commands.push({
+                type: "group.move",
+                groupId,
+                parentId: input.parentId,
+                ...(input.order === undefined ? {} : { order: input.order }),
+              });
               break;
             }
             case "rename":
@@ -4840,8 +4888,8 @@ const make = Effect.gen(function* () {
           resumeThreadId === undefined
             ? undefined
             : yield* service.list().pipe(Effect.mapError(threadManagementFailure));
-        const resumeGoal = snapshot?.groups.find(
-          (group) => group.id === groupId && group.kind === "goal" && group.status === "paused",
+        const resumed = snapshot?.groups.find(
+          (group) => group.id === groupId && group.status === "paused",
         );
         const result = yield* service
           .dispatch({ commandId, commands }, actor, undefined, callerRecordingRunId(scope, caller))
@@ -4853,10 +4901,10 @@ const make = Effect.gen(function* () {
               ),
             ),
           );
-        if (resumeGoal === undefined || resumeThreadId === undefined || snapshot === undefined)
+        if (resumed === undefined || resumeThreadId === undefined || snapshot === undefined)
           return result;
         const targets = new Map(snapshot.groups.map((group) => [group.id, group]));
-        targets.set(groupId, { ...resumeGoal, status: "active" });
+        targets.set(groupId, { ...resumed, status: "active" });
         const restoredQuestions = yield* threadWorkspace.waitingWork(resumeThreadId).pipe(
           Effect.map(({ questions }) =>
             renderRestoredQuestions(
@@ -4870,13 +4918,13 @@ const make = Effect.gen(function* () {
                 }
                 return false;
               }),
-              resumeGoal.notes,
+              resumed.kind === "goal" ? resumed.notes : null,
             ),
           ),
           Effect.catch((cause) =>
-            Effect.logWarning("Could not restore questions after resuming a goal", { cause }).pipe(
-              Effect.as(""),
-            ),
+            Effect.logWarning("Could not restore questions after resuming a goal or initiative", {
+              cause,
+            }).pipe(Effect.as("")),
           ),
         );
         return restoredQuestions === "" ? result : { ...result, restoredQuestions };

@@ -1499,9 +1499,22 @@ describe("orchestrator MCP toolkit", () => {
           );
           expect(underPausedInitiative.isError).not.toBe(true);
           expect(underPausedInitiative.structuredContent).not.toHaveProperty("restoredQuestions");
+          const initiativeResumed = yield* invoke(
+            "weave_thread_group_update",
+            { action: "set_status", groupId, status: "active" },
+            questionScope,
+          );
+          expect(initiativeResumed.structuredContent).toMatchObject({
+            restoredQuestions: expect.stringContaining(
+              "Which build should receive the validation label?",
+            ),
+          });
           yield* groups.dispatch({
-            commandId: CommandId.make("reactivate-initiative-after-goal-resume"),
-            commands: [{ type: "group.set-status", groupId, status: "active" }],
+            commandId: CommandId.make("user-toggles-initiative"),
+            commands: [
+              { type: "group.set-status", groupId, status: "paused" },
+              { type: "group.set-status", groupId, status: "active" },
+            ],
           });
           const droppedSubgoal = yield* invoke("weave_thread_group_update", {
             action: "set_status",
@@ -1662,9 +1675,70 @@ describe("orchestrator MCP toolkit", () => {
           const initiativeRename = yield* invoke("weave_thread_group_update", {
             groupId,
             action: "rename",
-            name: "Disallowed initiative rename",
+            name: "Service reliability",
           });
-          expect(initiativeRename.isError).toBe(true);
+          expect(initiativeRename.isError).not.toBe(true);
+          const initiativeNotes = yield* invoke("weave_thread_group_update", {
+            groupId,
+            action: "set_notes",
+            notes: "Covers every service.",
+          });
+          expect(initiativeNotes.isError).not.toBe(true);
+          const folderId = GroupId.make("3d6c1a52-7e0b-4f4d-8a35-90b1c2d3e4f5");
+          const createFolder = { action: "create_group", groupId: folderId, name: "Platform" };
+          const nest = { action: "move", groupId, parentId: folderId };
+          const fullAccessLink = {
+            ...invocation,
+            client: {
+              sessionId: "full-access-link",
+              label: "Another environment",
+              access: "full-access" as const,
+              linked: true,
+            },
+          };
+          const beforeLinked = yield* groups.list();
+          for (const change of [
+            createFolder,
+            { ...nest, parentId: null },
+            { action: "rename", groupId, name: "From a link" },
+            { action: "set_status", groupId, status: "done" },
+            { action: "set_notes", groupId, notes: "From a link" },
+          ]) {
+            const refused = yield* invoke("weave_thread_group_update", change, fullAccessLink);
+            expect(refused.content[0]).toMatchObject({
+              type: "text",
+              text: expect.stringContaining("cannot reorganize this environment's"),
+            });
+          }
+          expect(yield* groups.list()).toEqual(beforeLinked);
+          expect((yield* invoke("weave_thread_group_update", createFolder)).isError).not.toBe(true);
+          expect((yield* invoke("weave_thread_group_update", nest)).isError).not.toBe(true);
+          const underInitiative = yield* invoke("weave_thread_group_update", {
+            action: "move",
+            groupId: folderId,
+            parentId: groupId,
+          });
+          expect(underInitiative.content[0]).toMatchObject({
+            type: "text",
+            text: expect.stringContaining("only under a plain group"),
+          });
+          const organized = (yield* groups.list()).groups;
+          expect(organized.find(({ id }) => id === folderId)).toMatchObject({
+            name: "Platform",
+            kind: "group",
+            parentId: null,
+            homeProject: { projectId },
+          });
+          expect(organized.find(({ id }) => id === groupId)).toMatchObject({
+            name: "Service reliability",
+            notes: "Covers every service.",
+            parentId: folderId,
+          });
+          const renest = yield* invoke("weave_thread_group_update", { ...nest, parentId: null });
+          expect(renest.isError).not.toBe(true);
+          expect(
+            (yield* groups.list()).groups.find(({ id }) => id === groupId)?.parentId,
+          ).toBeNull();
           const cleared = yield* invoke("weave_thread_group_update", {
             groupId,
             action: "clear_lead",
