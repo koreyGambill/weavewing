@@ -682,8 +682,6 @@ type SidebarThreadRowProps = {
   variant: "card" | "slim" | "dense" | "quiet";
   /** Quiet rows only: where the row sits on its arc's trail; null outside an arc. */
   trail?: SidebarTrail | null | undefined;
-  /** Quiet rows only: the thread leads the arc it is under. */
-  leads?: boolean | undefined;
   /** Quiet rows only: one short line, with a need named beside the title instead of under it. */
   compact?: boolean | undefined;
   /** Quiet rows only: the arc the row sits under, so it can name and reach its others. */
@@ -1919,9 +1917,9 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
     const compact = props.compact === true;
     const trail = props.trail ?? null;
     const branch = trail !== null;
-    const leads = props.leads === true;
     const need = sidebarThreadNeed(thread, status, props.waitingCardsEnabled);
-    const quiet = need === null && shouldRecede;
+    // Busy threads are what the user looks for, so only threads at rest step back.
+    const quiet = need === null && shouldRecede && status !== "working" && status !== "preparing";
     return (
       <li
         data-thread-item={threadKey}
@@ -1942,14 +1940,14 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                 tabIndex={0}
                 data-sidebar-row={props.navigationRowId ?? threadKey}
                 data-sidebar-parent={props.navigationParent}
-                aria-label={leads ? `${accessibility.label}, leads this arc` : accessibility.label}
+                aria-label={accessibility.label}
                 aria-description={need?.text}
                 aria-current={accessibility.current}
                 data-testid="sidebar-row-quiet"
                 aria-busy={isRegeneratingTitle || undefined}
                 className={cn(
                   rowSurfaceClassName,
-                  "opacity-100",
+                  "scroll-my-12 opacity-100",
                   compact ? "py-0.5" : "py-1.5",
                   branch ? "ps-1.5 pe-2" : "px-2",
                 )}
@@ -1966,19 +1964,12 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
               selected={rowHasSelectedFill}
             />
             <div className="flex h-5 min-w-0 items-center gap-1.5">
-              <span
-                className={cn(
-                  "flex shrink-0 items-center justify-center",
-                  leads && "-m-0.5 rounded-md bg-sidebar-foreground/10 p-0.5",
-                )}
-              >
-                <ThreadGlyph
-                  threadId={thread.id}
-                  seed={thread.glyphSeed}
-                  working={isThreadGlyphWorking(thread)}
-                  className={cn(branch || compact ? "size-4" : "size-4.5", quiet && "opacity-75")}
-                />
-              </span>
+              <ThreadGlyph
+                threadId={thread.id}
+                seed={thread.glyphSeed}
+                working={isThreadGlyphWorking(thread)}
+                className={cn(branch || compact ? "size-4" : "size-4.5", quiet && "opacity-75")}
+              />
               {draftIndicator}
               {isRenaming ? (
                 title

@@ -25,10 +25,6 @@ export interface SidebarArc<T> {
   readonly kind: "arc";
   readonly id: string;
   readonly group: Group;
-  /** The lead when this arc lists it, always the first of `threads`. */
-  readonly lead: T | null;
-  /** The lead when another arc or section lists it; the heading opens it. */
-  readonly leadElsewhere: T | null;
   readonly threads: readonly T[];
   /** Threads that belong here too, but show under another heading. */
   readonly elsewhere: readonly T[];
@@ -232,25 +228,32 @@ export function layoutSidebarArcs<T extends SidebarArcThread>(input: {
       ),
     ).map(({ thread }) => thread);
 
+  const manualRank = new Map(manualOrder.map((id, index) => [id, index]));
   const shownArcs = arcs.flatMap((group): SidebarArc<T>[] => {
-    const lead = leadKey(group);
     const ranks = memberRank.get(group.id);
-    const threads = [...here]
-      .filter((key) => home.get(key) === group.id)
-      .toSorted(
-        (a, b) =>
-          Number(b === lead) - Number(a === lead) ||
-          (ranks?.get(a) ?? Infinity) - (ranks?.get(b) ?? Infinity) ||
-          byKey.get(a)!.createdAt.localeCompare(byKey.get(b)!.createdAt) ||
-          a.localeCompare(b),
-      )
-      .map((key) => byKey.get(key)!);
-    const elsewhere = [...byKey.keys()]
-      .filter((key) => belongs(group, key) && !(here.has(key) && home.get(key) === group.id))
-      .map((key) => byKey.get(key)!);
-    const leadThread = lead === null ? null : (byKey.get(lead) ?? null);
-    const leadHere = leadThread !== null && threads[0] === leadThread;
-    if (threads.length === 0 && leadThread === null) return [];
+    const last = Number.MAX_SAFE_INTEGER;
+    const steady = (a: string, b: string) =>
+      (ranks?.get(a) ?? last) - (ranks?.get(b) ?? last) ||
+      byKey.get(a)!.createdAt.localeCompare(byKey.get(b)!.createdAt) ||
+      a.localeCompare(b);
+    const inOrder =
+      order === "manual"
+        ? (a: string, b: string) =>
+            (manualRank.get(a) ?? last) - (manualRank.get(b) ?? last) || steady(a, b)
+        : steady;
+    const listed = (keys: readonly string[], compare: typeof steady) =>
+      keys.toSorted(compare).map((key) => byKey.get(key)!);
+    const threads = listed(
+      [...here].filter((key) => home.get(key) === group.id),
+      inOrder,
+    );
+    const elsewhere = listed(
+      [...byKey.keys()].filter(
+        (key) => belongs(group, key) && !(here.has(key) && home.get(key) === group.id),
+      ),
+      steady,
+    );
+    if (threads.length + elsewhere.length === 0) return [];
     const goals = initiativeGoalTree([...groups.values()], group).filter(
       ({ goal }) => goal.status !== "dropped",
     );
@@ -259,8 +262,6 @@ export function layoutSidebarArcs<T extends SidebarArcThread>(input: {
         kind: "arc",
         id: group.id,
         group,
-        lead: leadHere ? leadThread : null,
-        leadElsewhere: leadHere ? null : leadThread,
         threads,
         elsewhere,
         goals: {
@@ -288,8 +289,7 @@ export function layoutSidebarArcs<T extends SidebarArcThread>(input: {
     }
     return null;
   };
-  const arcThreads = (arc: SidebarArc<T>) =>
-    arc.threads.length > 0 ? arc.threads : arc.leadElsewhere ? [arc.leadElsewhere] : [];
+  const arcThreads = (arc: SidebarArc<T>) => (arc.threads.length > 0 ? arc.threads : arc.elsewhere);
   const unplaced = input.threads.filter((thread) => !home.has(threadKeyOf(thread)));
   const areas = [...areaIds].flatMap((id): SidebarArcArea<T>[] => {
     const held = shownArcs.filter((arc) => areaOf(arc.group) === id);
@@ -369,7 +369,7 @@ export function sidebarArcSummary(facts: SidebarArcFacts): SidebarArcSummaryPart
   if (goals.total > 0) {
     parts.push({
       tone: "quiet",
-      text: goals.done === goals.total ? "All goals done" : `${goals.done} of ${goals.total} goals`,
+      text: `${goals.done} of ${goals.total} done`,
     });
   }
   return parts;
@@ -437,14 +437,11 @@ export interface SidebarArcSymbol<T> {
   readonly state: "need" | "working" | "finished" | "quiet";
 }
 
-const SYMBOL_RANK = { need: 0, working: 1, finished: 3, quiet: 4 } as const;
+const SYMBOL_RANK = { need: 0, working: 1, finished: 2, quiet: 3 } as const;
 
-/** Orders an arc's symbols so the few that fit are the ones to look at: needs, working, the lead. */
+/** Orders an arc's symbols so the few that fit are the ones to look at: needs, then working. */
 export function orderArcSymbols<T>(
   symbols: ReadonlyArray<SidebarArcSymbol<T>>,
-  lead: T | null,
 ): SidebarArcSymbol<T>[] {
-  const rank = ({ thread, state }: SidebarArcSymbol<T>) =>
-    thread === lead ? Math.min(2, SYMBOL_RANK[state]) : SYMBOL_RANK[state];
-  return symbols.toSorted((a, b) => rank(a) - rank(b));
+  return symbols.toSorted((a, b) => SYMBOL_RANK[a.state] - SYMBOL_RANK[b.state]);
 }

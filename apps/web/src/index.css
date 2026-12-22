@@ -2793,12 +2793,23 @@ code {
   outline-offset: -2px;
 }
 
-.thread-glyph-working {
-  overflow: visible;
+.thread-glyph-orbit {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  transform: rotate(-25deg) scale(1, 0.62);
+}
+.thread-glyph-orbit-tight {
+  transform: rotate(-25deg) scale(0.66, 0.41);
 }
 .thread-glyph-ember {
-  transform-box: view-box;
-  transform-origin: 50% 50%;
+  position: absolute;
+  inset: -75%;
+  width: 250%;
+  height: 250%;
+  max-width: none;
+  animation: thread-glyph-orbit 2.4s linear infinite;
+  animation-play-state: var(--visible-animation-state, paused);
   will-change: var(--visible-animation-will-change, auto);
 }
 .thread-glyph-ember-primary {
@@ -2806,9 +2817,26 @@ code {
 }
 .thread-glyph-ember-secondary {
   transform: rotate(180deg);
+  animation-delay: -1.2s;
 }
-.thread-glyph-ember circle {
-  filter: drop-shadow(0 0 1px currentColor);
+@keyframes thread-glyph-orbit {
+  0% {
+    transform: rotate(0deg) scale(0.9);
+    opacity: 0.4;
+  }
+  50% {
+    transform: rotate(180deg) scale(1.1);
+    opacity: 1;
+  }
+  100% {
+    transform: rotate(360deg) scale(0.9);
+    opacity: 0.4;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .thread-glyph-ember {
+    animation: none;
+  }
 }
 
 [data-tools-theme] {

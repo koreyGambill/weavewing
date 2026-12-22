@@ -1,7 +1,6 @@
 interface ObservedAnimation {
   element: HTMLElement | SVGElement;
   intersecting: boolean;
-  onRunning: ((running: boolean) => void) | undefined;
 }
 
 const animations = new Map<Element, ObservedAnimation>();
@@ -16,18 +15,13 @@ function updateAnimation(animation: ObservedAnimation) {
     "--visible-animation-will-change",
     running ? "transform" : "auto",
   );
-  animation.onRunning?.(running);
 }
 
 function updateAnimations() {
   for (const animation of animations.values()) updateAnimation(animation);
 }
 
-export function observeVisibleAnimation(
-  element: HTMLElement | SVGElement | null,
-  /** For motion a script drives: told whether it should run, each time that is worked out. */
-  onRunning?: (running: boolean) => void,
-) {
+export function observeVisibleAnimation(element: HTMLElement | SVGElement | null) {
   if (element === null) return;
   element.style.setProperty("--visible-animation-state", "paused");
   element.style.setProperty("--visible-animation-will-change", "auto");
@@ -48,7 +42,7 @@ export function observeVisibleAnimation(
     });
   }
 
-  const animation = { element, intersecting: false, onRunning };
+  const animation = { element, intersecting: false };
   animations.set(element, animation);
   observer.observe(element);
 

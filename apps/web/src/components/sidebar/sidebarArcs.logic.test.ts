@@ -106,21 +106,21 @@ function layout(
 }
 
 describe("which arc a thread appears under", () => {
-  it("lists the lead first, members in their own order, and the rest loose", () => {
+  it("lists members in their own order, and the rest loose", () => {
     const { entries, loose } = layout(
       [{ id: "arc", lead: "lead", members: ["b", "a"] }],
       [thread("a", 1), thread("b", 2), thread("lead", 3), thread("other", 4)],
     );
-    expect(entries).toEqual([["arc", ["lead", "b", "a"]]]);
+    expect(entries).toEqual([["arc", ["b", "a", "lead"]]]);
     expect(loose).toEqual(["other"]);
   });
 
   it("lists an arc that has no lead", () => {
     const { result } = layout([{ id: "arc", members: ["a"] }], [thread("a", 1)]);
-    expect(result.entries[0]).toMatchObject({ lead: null, leadElsewhere: null });
+    expect(result.entries[0]).toMatchObject({ id: "arc", elsewhere: [] });
   });
 
-  it("shows a thread once, and keeps a heading that names the lead for its other arcs", () => {
+  it("shows a thread once, and keeps a heading for its other arcs", () => {
     const { entries, result } = layout(
       [
         { id: "first", lead: "lead", members: ["helper"] },
@@ -129,10 +129,10 @@ describe("which arc a thread appears under", () => {
       [thread("lead", 1), thread("helper", 2, startedBy("lead"))],
     );
     expect(entries).toEqual([
-      ["first", ["lead", "helper"]],
+      ["first", ["helper", "lead"]],
       ["second", []],
     ]);
-    expect(result.entries[1]).toMatchObject({ lead: null, leadElsewhere: { id: "lead" } });
+    expect(result.entries[1]).toMatchObject({ elsewhere: [{ id: "helper" }, { id: "lead" }] });
   });
 
   it("prefers an arc the thread leads, then the arc of the thread that started it", () => {
@@ -143,7 +143,10 @@ describe("which arc a thread appears under", () => {
       ],
       [thread("lead", 1), thread("helper", 2, startedBy("lead"))],
     );
-    expect(entries).toEqual([["led", ["lead", "helper"]]]);
+    expect(entries).toEqual([
+      ["shared", []],
+      ["led", ["helper", "lead"]],
+    ]);
   });
 
   it("follows the user's choice, and ignores one for an arc the thread has left", () => {
@@ -158,7 +161,10 @@ describe("which arc a thread appears under", () => {
       ["led", []],
       ["chosen", ["lead", "helper"]],
     ]);
-    expect(under("gone").entries).toEqual([["led", ["lead", "helper"]]]);
+    expect(under("gone").entries).toEqual([
+      ["led", ["helper", "lead"]],
+      ["chosen", []],
+    ]);
   });
 
   it("keeps the heading of an arc whose lead is pinned", () => {
@@ -170,7 +176,7 @@ describe("which arc a thread appears under", () => {
       },
     );
     expect(entries).toEqual([["arc", ["a"]]]);
-    expect(result.entries[0]).toMatchObject({ leadElsewhere: { id: "lead" } });
+    expect(result.entries[0]).toMatchObject({ elsewhere: [{ id: "lead" }] });
   });
 
   it("leaves out finished arcs and survives threads that started each other", () => {
@@ -276,10 +282,10 @@ describe("what an arc's heading says", () => {
         finished: 3,
         goals: { done: 3, total: 7 },
       }).map(({ text }) => text),
-    ).toEqual(["1 needs you", "2 working", "3 finished", "3 of 7 goals"]);
+    ).toEqual(["1 needs you", "2 working", "3 finished", "3 of 7 done"]);
   });
 
-  it("orders symbols by need, then work, then the lead", () => {
+  it("orders symbols by need, then work", () => {
     const symbols = [
       { thread: "lead", state: "quiet" },
       { thread: "idle", state: "quiet" },
@@ -287,11 +293,11 @@ describe("what an arc's heading says", () => {
       { thread: "asks", state: "need" },
       { thread: "ended", state: "finished" },
     ] as const;
-    expect(orderArcSymbols(symbols, "lead").map(({ thread }) => thread)).toEqual([
+    expect(orderArcSymbols(symbols).map(({ thread }) => thread)).toEqual([
       "asks",
       "busy",
-      "lead",
       "ended",
+      "lead",
       "idle",
     ]);
   });

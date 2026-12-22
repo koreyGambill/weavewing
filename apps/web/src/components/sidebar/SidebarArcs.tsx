@@ -75,22 +75,29 @@ export function SidebarArcTrail({
 /** What a thread needs, in one line. */
 export function SidebarNeedLine({
   need,
+  onOpen,
   className,
 }: {
   need: SidebarNeed;
+  /** Under a heading, goes to what the line asks. A row opens its thread itself. */
+  onOpen?: (() => void) | undefined;
   className?: string | undefined;
 }) {
+  const Line = onOpen ? "button" : "span";
   return (
-    <span
+    <Line
+      {...(onOpen ? { type: "button" as const, onClick: onOpen } : {})}
       className={cn(
         "flex min-w-0 items-baseline gap-1.5 text-xs leading-4",
+        onOpen &&
+          "relative z-10 max-w-full cursor-pointer rounded-sm text-start outline-none hover:underline focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
         SIDEBAR_NEED_CLASS_NAME[need.tone],
         className,
       )}
     >
       <span className="min-w-0 truncate">{need.text}</span>
       {need.more > 0 ? <span className="shrink-0 tabular-nums">+{need.more}</span> : null}
-    </span>
+    </Line>
   );
 }
 
@@ -280,8 +287,12 @@ interface HeadingProps {
   openThreadOutline?: "green" | "yellow" | undefined;
   revealOpenThread?: ((row: HTMLElement) => (() => void) | undefined) | undefined;
   onToggle: (id: string) => void;
+  /** Opens a thread at what it asks. */
+  onOpenNeed: (thread: Thread) => void;
   reorder: SidebarArcReorder | null;
   dropSide: "before" | "after" | null;
+  /** Names the drop area below the heading while threads can be ordered by hand. */
+  dropGroup?: string | undefined;
 }
 
 /**
@@ -309,14 +320,14 @@ export const SidebarArcHeading = memo(function SidebarArcHeading(
   });
   // Beside symbols, which show who works and who finished, the words say the rest.
   const words = parts.filter(({ tone }) => tone === "need" || tone === "quiet");
-  const { leadElsewhere } = arc;
   const holdsOpenThread = props.openThreadOutline !== undefined;
   const urgent = collapsed ? own.urgent : null;
   // Open, the rows below carry the same symbols, and the words have the line to themselves.
-  const symbols = collapsed ? orderArcSymbols(facts.symbols, arc.lead ?? leadElsewhere) : [];
+  const symbols = collapsed ? orderArcSymbols(facts.symbols) : [];
   return (
     <li
       data-testid="sidebar-arc-heading"
+      data-sidebar-group-header={props.dropGroup}
       data-sidebar-needs={urgent ? JSON.stringify(own.needKeys) : undefined}
       className={cn("relative list-none first:mt-0", compact ? "mt-1" : "mt-2")}
       {...reorderProps(arc.id, props.reorder)}
@@ -355,7 +366,7 @@ export const SidebarArcHeading = memo(function SidebarArcHeading(
                     props.onContextMenu(arc, { x: event.clientX, y: event.clientY });
                   }}
                   // The whole heading is the target; its symbols sit above it.
-                  className="flex w-full cursor-pointer text-start outline-none after:absolute after:inset-0 after:rounded-md focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-ring"
+                  className="flex w-full scroll-my-12 cursor-pointer text-start outline-none after:absolute after:inset-0 after:rounded-md focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-ring"
                 />
               }
             >
@@ -376,7 +387,13 @@ export const SidebarArcHeading = memo(function SidebarArcHeading(
           ) : parts.length > 0 ? (
             <Summary parts={parts} />
           ) : null}
-          {urgent && !compact ? <SidebarNeedLine need={urgent.need} className="mt-0.5" /> : null}
+          {urgent && !compact ? (
+            <SidebarNeedLine
+              need={urgent.need}
+              onOpen={() => props.onOpenNeed(urgent.of)}
+              className="mt-0.5"
+            />
+          ) : null}
         </div>
         {compact && symbols.length > 0 ? (
           <ArcSymbols symbols={symbols} shown={SYMBOLS_SHOWN_NARROW} onOpenThread={onOpenThread} />
@@ -400,13 +417,11 @@ export interface SidebarArcLinkGroup {
 /** An arc's threads whose full rows are elsewhere: quiet lines under a note that says where. */
 export const SidebarArcLinks = memo(function SidebarArcLinks({
   groups,
-  lead,
   parentRow,
   waitingCards,
   onOpenThread,
 }: {
   groups: readonly SidebarArcLinkGroup[];
-  lead: Thread | null;
   parentRow: string;
   waitingCards: ReadonlySet<string>;
   onOpenThread: (thread: Thread) => void;
@@ -449,12 +464,7 @@ export const SidebarArcLinks = memo(function SidebarArcLinks({
               data-sidebar-row={JSON.stringify([parentRow, thread.id])}
               data-sidebar-parent={parentRow}
               onClick={() => onOpenThread(thread)}
-              aria-label={[
-                thread.title,
-                label?.toLowerCase(),
-                thread === lead ? "leads this arc" : null,
-                `listed in ${place}`,
-              ]
+              aria-label={[thread.title, label?.toLowerCase(), `listed in ${place}`]
                 .filter(Boolean)
                 .join(", ")}
               className="flex h-6 w-full cursor-pointer items-center gap-1.5 rounded-md ps-1.5 pe-2 text-start text-xs text-sidebar-muted-foreground outline-none hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
@@ -463,9 +473,6 @@ export const SidebarArcLinks = memo(function SidebarArcLinks({
                 <SymbolGlyph thread={thread} state={state} />
               </span>
               <span className="min-w-0 flex-1 truncate">{thread.title}</span>
-              {thread === lead ? (
-                <span className="shrink-0 text-2xs @max-[11rem]/thread-list:hidden">Lead</span>
-              ) : null}
             </button>
           </li>
         );
@@ -504,18 +511,25 @@ export const SidebarAreaHeading = memo(function SidebarAreaHeading(
         onClick={() => props.onToggle(area.id)}
         {...reorderProps(area.id, props.reorder)}
         className={cn(
-          "flex h-6 w-full cursor-pointer items-center gap-2 rounded-md px-2 text-xs font-medium text-sidebar-muted-foreground outline-none hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+          "flex h-6 w-full scroll-my-12 cursor-pointer items-center gap-2 rounded-md px-2 text-xs font-medium text-sidebar-muted-foreground outline-none hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
           activeThreadBorder(props.openThreadOutline),
         )}
       >
-        <span className="min-w-0 truncate">{area.group.name}</span>
         <span aria-hidden className="h-px min-w-3 flex-1 bg-sidebar-border" />
+        <span className="min-w-0 truncate">{area.group.name}</span>
         {collapsed && part ? (
           <span className={cn("shrink-0", SUMMARY_CLASS_NAME[part.tone])}>{part.text}</span>
         ) : null}
         <ChevronDownIcon aria-hidden className={cn("size-3 shrink-0", collapsed && "-rotate-90")} />
+        <span aria-hidden className="h-px min-w-3 flex-1 bg-sidebar-border" />
       </button>
-      {urgent ? <SidebarNeedLine need={urgent.need} className="px-2 pb-1" /> : null}
+      {urgent ? (
+        <SidebarNeedLine
+          need={urgent.need}
+          onOpen={() => props.onOpenNeed(urgent.of)}
+          className="mx-auto px-2 pb-1"
+        />
+      ) : null}
     </li>
   );
 });

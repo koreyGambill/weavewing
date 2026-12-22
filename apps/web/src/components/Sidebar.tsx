@@ -182,6 +182,7 @@ import {
   type SidebarTrail,
 } from "./sidebar/SidebarArcs";
 import { openInitiative } from "./initiative/openInitiative";
+import { openThreadQuestions } from "./questions/openThreadQuestions";
 import { useNowMinute } from "../hooks/useNowMinute";
 import {
   useEnvironmentIdentities,
@@ -535,6 +536,8 @@ const ROW_MARK_MS = 1_800;
 // Pinned is empty until something is in it, so half of the first row takes the drop too.
 const ARC_PIN_REACH_PX = 14;
 const LOOSE_THREADS_ID = "loose";
+// Prefixed, so a drag never takes the arc for a group whose stored members it should change.
+const arcDropId = (arcId: string) => `arc:${arcId}`;
 const NO_GROUP_ARRANGEMENT: SidebarThreadGroupArrangement = {
   groups: [],
   ungrouped: [],
@@ -982,7 +985,15 @@ function useSidebarThreads(input: {
           ) ??
             derivedSections?.map((section) =>
               sectionContainer(section.key, section.collapsed, section.threads),
-            ) ?? [sectionContainer(LOOSE_THREADS_ID, false, looseThreads)],
+            ) ?? [
+              ...arcLayout!.entries
+                .flatMap((entry) => (entry.kind === "arc" ? [entry] : entry.arcs))
+                .map((arc) => ({
+                  group: { id: arcDropId(arc.id), name: "", collapsed: false, threadKeys: [] },
+                  families: arc.threads.map((thread) => [threadShellKey(thread)]),
+                })),
+              sectionContainer(LOOSE_THREADS_ID, false, looseThreads),
+            ],
           ungrouped: [],
           ungroupedAt: 0,
           freshAtEnd: true,
@@ -2771,6 +2782,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const openArcThread = useStableCallback((thread: EnvironmentThreadShell) =>
     navigateToThread(scopeThreadRef(thread.environmentId, thread.id)),
   );
+  const openArcNeed = useStableCallback((thread: EnvironmentThreadShell) => {
+    openArcThread(thread);
+    if ((thread.waitingCounts?.question ?? 0) > 0) {
+      openThreadQuestions(scopeThreadRef(thread.environmentId, thread.id), true);
+    }
+  });
   const handleArcContextMenu = useStableCallback(
     (arc: SidebarArc<EnvironmentThreadShell>, position: { x: number; y: number }) => {
       const api = readLocalApi();
@@ -2784,13 +2801,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 : [],
             ) ?? []);
       const index = siblings.indexOf(arc.id);
-      const lead = arc.lead ?? arc.leadElsewhere;
       void (async () => {
         const clicked = await settlePromise(() =>
           api.contextMenu.show(
             [
               { id: "open", label: "Open arc" },
-              ...(lead ? [{ id: "lead", label: `Open lead: ${lead.title}` }] : []),
               { id: "only", label: "Show only this arc" },
               ...(arcReorder === null
                 ? []
@@ -2806,9 +2821,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         switch (clicked.value) {
           case "open":
             openInitiative(arc.group.homeProject.environmentId, arc.id);
-            return;
-          case "lead":
-            if (lead) openArcThread(lead);
             return;
           case "only":
             setInitiativeFilter(arc.id);
@@ -3173,7 +3185,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       groupDropStore.setGeometry(geometry);
     }
     const listY = y - list.getBoundingClientRect().top;
-    const hit = resolveSidebarGroupHit(geometry.rows, listY);
+    // Among arcs, a thread from another section only comes back to Active, and the top is Pinned's.
+    const inArcs =
+      !readArcDrag() ||
+      (readSectionByThreadKey().get(draggedKey) === "active" && listY >= geometry.activeTop);
+    const hit = inArcs ? resolveSidebarGroupHit(geometry.rows, listY) : null;
     // Folders take no shelf drops: pinning or settling from them is left to the menu.
     groupDropStore.setShelf(
       hit === null && (folders === null || readArcDrag())
@@ -5397,7 +5413,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         trail: SidebarTrail | null = null,
                         marks: ArcRowMarks = commonPlace,
                         homeArcId?: string,
-                        leads = false,
                       ) => {
                         const threadKey = scopedThreadKey(
                           scopeThreadRef(thread.environmentId, thread.id),
@@ -5439,7 +5454,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             familyDepth={familyDepth}
                             variant={rowVariant}
                             trail={trail}
-                            leads={leads}
                             compact={compactView}
                             homeArcId={homeArcId}
                             onChooseArc={chooseArc}
@@ -5571,6 +5585,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             {...openThreadHeaderProps(closed && holdsOpenThread(arc.threads))}
                             onToggle={toggleArc}
                             onOpenThread={openArcThread}
+                            onOpenNeed={openArcNeed}
+                            dropGroup={
+                              fixedSectionArrangement === null ? undefined : arcDropId(arc.id)
+                            }
                             onContextMenu={handleArcContextMenu}
                             reorder={arcReorder}
                             dropSide={arcDrop?.id === arc.id ? arcDrop.side : null}
@@ -5580,10 +5598,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         const place = commonThreadPlace(arc.threads);
                         const row = `group:${arc.id}`;
                         const links = new Map<string, SidebarArcLinkGroup>();
-                        for (const thread of [
-                          ...(arc.leadElsewhere ? [arc.leadElsewhere] : []),
-                          ...arc.elsewhere.filter((other) => other !== arc.leadElsewhere),
-                        ]) {
+                        for (const thread of arc.elsewhere) {
                           const key = threadShellKey(thread);
                           const section = sectionByThreadKey.get(key);
                           const homeId =
@@ -5605,20 +5620,26 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               "active",
                               parentRow,
                               row,
-                              undefined,
+                              fixedSectionArrangement === null ? undefined : arcDropId(arc.id),
                               last ? "last" : "member",
                               place,
                               arc.id,
-                              thread === arc.lead,
                             ),
                           );
                         });
+                        if (fixedSectionArrangement !== null) {
+                          items.push(
+                            <SidebarThreadGroupEnd
+                              key={`arc-end:${arc.id}`}
+                              groupId={arcDropId(arc.id)}
+                            />,
+                          );
+                        }
                         if (links.size > 0) {
                           items.push(
                             <SidebarArcLinks
                               key={`arc-links:${arc.id}`}
                               groups={[...links.values()]}
-                              lead={arc.leadElsewhere}
                               parentRow={row}
                               waitingCards={waitingCardsEnvironments}
                               onOpenThread={openArcThread}
@@ -5679,6 +5700,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                 collapsed={closed}
                                 waitingCards={waitingCardsEnvironments}
                                 {...openThreadHeaderProps(closed && holdsOpenThread(held))}
+                                onOpenNeed={openArcNeed}
                                 onToggle={toggleArc}
                                 reorder={arcReorder}
                                 dropSide={arcDrop?.id === entry.id ? arcDrop.side : null}
