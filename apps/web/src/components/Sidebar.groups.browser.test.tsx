@@ -476,8 +476,8 @@ it("hides the open thread in a closed group and marks the group's header instead
 async function createAirfieldInitiative() {
   await act(() => openCommandPalette());
   const palette = page.getByTestId("command-palette");
-  await palette.getByRole("combobox").fill("New initiative");
-  await palette.getByRole("option", { name: "New initiative", exact: true }).click();
+  await palette.getByRole("combobox").fill("New arc");
+  await palette.getByRole("option", { name: "New arc", exact: true }).click();
   await page.getByRole("textbox", { name: "Initiative name" }).fill("Airfield");
   await page.getByRole("button", { name: "Create", exact: true }).click();
   await expect
@@ -506,10 +506,10 @@ it("opens an initiative from the palette", async () => {
   await createAirfieldInitiative();
   await act(() => openCommandPalette());
   const palette = page.getByTestId("command-palette");
-  await palette.getByRole("combobox").fill("Initiatives");
-  await palette.getByRole("option", { name: "Initiatives", exact: true }).click();
+  await palette.getByRole("combobox").fill("Arcs");
+  await palette.getByRole("option", { name: "Arcs", exact: true }).click();
   await palette.getByRole("option", { name: "Airfield", exact: true }).click();
-  const tool = page.getByRole("region", { name: "Initiative", exact: true });
+  const tool = page.getByRole("region", { name: "Arc", exact: true });
   await expect.element(tool.getByRole("heading", { name: "Airfield" })).toBeVisible();
   expect(router.state.location.pathname).toBe(threadPath);
 });
@@ -531,7 +531,7 @@ it("reopens a done initiative from the palette and shows it on its threads again
   await expect.element(page.getByRole("button", { name: /^Thread loose/ })).toBeVisible();
   await expect.element(chip).not.toBeInTheDocument();
   await act(() => openCommandPalette());
-  const doneInitiatives = await findVisiblePaletteOption("Done initiatives");
+  const doneInitiatives = await findVisiblePaletteOption("Done arcs");
   await doneInitiatives.click();
   const reopen = page
     .getByTestId("command-palette")
@@ -562,21 +562,21 @@ it("marks the current initiative done and reopens it from the palette", async ()
   );
   const palette = page.getByTestId("command-palette");
   await act(() => openCommandPalette());
-  const markDone = await findVisiblePaletteOption("Mark initiative done");
+  const markDone = await findVisiblePaletteOption("Mark arc done");
   await expect
-    .element(palette.getByRole("option", { name: "Reopen initiative", exact: true }))
+    .element(palette.getByRole("option", { name: "Reopen arc", exact: true }))
     .not.toBeInTheDocument();
   await markDone.click();
-  await expect.element(page.getByRole("button", { name: "Reopen initiative" })).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "Reopen arc" })).toBeVisible();
   expect(mutations).toHaveBeenLastCalledWith([
     { type: "group.set-status", groupId: secondGroupId, status: "done" },
   ]);
 
   await act(() => openCommandPalette());
-  const reopen = await findVisiblePaletteOption("Reopen initiative");
+  const reopen = await findVisiblePaletteOption("Reopen arc");
   await expect.element(markDone).not.toBeInTheDocument();
   await reopen.click();
-  await expect.element(page.getByRole("combobox", { name: "Initiative status" })).toBeVisible();
+  await expect.element(page.getByRole("combobox", { name: "Arc status" })).toBeVisible();
   expect(mutations).toHaveBeenLastCalledWith([
     { type: "group.set-status", groupId: secondGroupId, status: "active" },
   ]);
@@ -589,14 +589,10 @@ it("marks the current initiative done and reopens it from the palette", async ()
   });
   scopes.splice(scopes.indexOf(AuthOrchestrationOperateScope), 1);
   await act(() => appAtomRegistry.refresh(environmentSession.sessionStateAtom(ENVIRONMENT_ID)));
-  await expect
-    .element(page.getByRole("combobox", { name: "Initiative status" }))
-    .not.toBeInTheDocument();
+  await expect.element(page.getByRole("combobox", { name: "Arc status" })).not.toBeInTheDocument();
   await act(() => openCommandPalette());
   await palette.getByRole("combobox").fill("initiative");
-  await expect
-    .element(palette.getByRole("option", { name: "Initiatives", exact: true }))
-    .toBeVisible();
+  await expect.element(palette.getByRole("option", { name: "Arcs", exact: true })).toBeVisible();
   await expect.element(markDone).not.toBeInTheDocument();
   expect(mutations).toHaveBeenCalledTimes(2);
 });
@@ -632,8 +628,8 @@ it("shows one initiative row per membership with a keyboard-accessible remove ac
   const chip = page.getByRole("button", { name: "Demo +3", exact: true });
   await chip.click();
   const menu = page.getByRole("menu");
-  await expect.element(menu.getByText("Initiatives", { exact: true })).toBeVisible();
-  await expect.element(menu.getByRole("group")).toHaveAccessibleName("Initiatives");
+  await expect.element(menu.getByText("Arcs", { exact: true })).toBeVisible();
+  await expect.element(menu.getByRole("group")).toHaveAccessibleName("Arcs");
   expect(menu.getByRole("group").element().children).toHaveLength(5);
   // Keys reach the menu only once its opening moves focus off the chip.
   await expect.element(menu).toHaveFocus();
@@ -715,7 +711,7 @@ it("opens the initiative chip over the tools panel and respects the setting and 
   await chip.click();
   const threadPath = router.state.location.pathname;
   await page.getByRole("menuitem", { name: "Also here" }).click();
-  const initiative = page.getByRole("region", { name: "Initiative", exact: true });
+  const initiative = page.getByRole("region", { name: "Arc", exact: true });
   await expect
     .element(initiative.getByRole("heading", { name: "Also here", exact: true }))
     .toBeVisible();
@@ -741,12 +737,12 @@ it("opens the initiative chip over the tools panel and respects the setting and 
   await goals.click();
   await expect.element(goals).toHaveAttribute("aria-expanded", "true");
   await expect
-    .element(page.getByRole("region", { name: "Initiative goals" }).getByText("1 open goal"))
+    .element(page.getByRole("region", { name: "Arc goals" }).getByText("1 open goal"))
     .toBeVisible();
   await expect.element(page.getByRole("complementary", { name: "Side panel" })).toBeVisible();
 
   await act(() => router.navigate({ to: "/settings/labs" }));
-  const toggle = page.getByRole("switch", { name: "Initiatives" });
+  const toggle = page.getByRole("switch", { name: "Arcs" });
   await expect.element(toggle).toBeChecked();
   await toggle.click();
   await expect.element(toggle).not.toBeChecked();
@@ -777,14 +773,7 @@ it("opens the initiative chip over the tools panel and respects the setting and 
   await act(() => openCommandPalette());
   const palette = page.getByTestId("command-palette");
   await palette.getByRole("combobox").fill("initiative");
-  for (const name of [
-    "New initiative",
-    "Initiatives",
-    "Done initiatives",
-    "Open initiative",
-    "Mark initiative done",
-    "Add goal",
-  ]) {
+  for (const name of ["New arc", "Arcs", "Done arcs", "Open arc", "Mark arc done", "Add goal"]) {
     await expect
       .element(palette.getByRole("option", { name, exact: true }))
       .not.toBeInTheDocument();

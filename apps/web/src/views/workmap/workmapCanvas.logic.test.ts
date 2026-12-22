@@ -70,7 +70,7 @@ describe("layoutWorkmapCanvas", () => {
     );
     expect(layout.lanes.map(({ title, muted }) => [title, muted])).toEqual([
       ["Faster CI", false],
-      ["No initiative", true],
+      ["Not in an arc", true],
     ]);
     const [first, second] = layout.lanes;
     expect(second?.y).toBe((first?.y ?? 0) + (first?.height ?? 0));

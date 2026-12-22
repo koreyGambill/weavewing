@@ -60,7 +60,7 @@ export function QuestionTargetMenu({
   const change = disabled ? "" : " Change or clear it.";
   const help =
     current.kind === "group"
-      ? `${questionId} is tagged with ${current.option.kind} ${current.option.path}${
+      ? `${questionId} is tagged with ${current.option.kind === "goal" ? "goal" : "arc"} ${current.option.path}${
           current.settled ? ", which is closed" : ""
         }.${change}`
       : current.kind === "unavailable"

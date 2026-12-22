@@ -63,8 +63,8 @@ cannot show whether it was answered by then. Servers without this choice do not 
 
 The **Sources** index points to the original conversation and gives the saved brief revision.
 For a whole-thread handoff, it also lists saved artifact versions, ticket references and
-the goals or initiatives the thread leads, belongs to or watches. These links can remain
-after the last question closes. If a question belongs to an inactive goal or initiative,
+the goals or arcs the thread leads, belongs to or watches. These links can remain
+after the last question closes. If a question belongs to an inactive goal or arc,
 or Weavewing cannot verify its status, **Limits** counts the omitted cards and answers.
 Weavewing marks external references as unverified and skips artifact
 contents. Use your existing access to inspect the source. An artifact version identifies

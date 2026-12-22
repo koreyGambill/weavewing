@@ -235,7 +235,7 @@ it("opens Workmap beside a narrow chat", async () => {
   await using screen = await render(<AppRoot router={router} />, { router: false });
   const goalsButton = screen.getByRole("button", { name: /^Goals: / });
   const openWork = screen
-    .getByRole("region", { name: "Initiative goals" })
+    .getByRole("region", { name: "Arc goals" })
     .getByRole("button", { name: "Open in panel" });
   const panel = screen.getByRole("complementary", { name: "Side panel" });
   const answer = screen.getByText("Answer 0 for helper.", { exact: false });
@@ -298,7 +298,7 @@ it("preserves the chat draft and scroll when opening and closing Workmap", async
   await expect.element(screen.getByText("Answer 7 for shared.", { exact: false })).toBeVisible();
   // Goals above the composer opens Work on the initiative; the Workmap is Work's first tab.
   const goalsButton = screen.getByRole("button", { name: /^Goals: / });
-  const strip = screen.getByRole("region", { name: "Initiative goals" });
+  const strip = screen.getByRole("region", { name: "Arc goals" });
   const openWork = strip.getByRole("button", { name: "Open in panel" });
   const panel = screen.getByRole("complementary", { name: "Side panel" });
   const getTimeline = () =>
@@ -318,7 +318,7 @@ it("preserves the chat draft and scroll when opening and closing Workmap", async
   openWork.element().focus({ preventScroll: true });
   await userEvent.keyboard("{Enter}");
   await expect
-    .element(panel.getByRole("tab", { name: /Initiative/ }))
+    .element(panel.getByRole("tab", { name: /Arc/ }))
     .toHaveAttribute("aria-selected", "true");
   await expect.element(strip).toBeVisible();
   // Pressing inside the panel dismisses the unpinned quick look.
