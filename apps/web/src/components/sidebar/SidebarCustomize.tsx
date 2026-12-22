@@ -3,14 +3,26 @@ import {
   SidebarGroupBy,
 } from "@weave/client-runtime/state/sidebar-grouping";
 import * as Schema from "effect/Schema";
-import { ChevronDownIcon, EyeIcon, PlusIcon, RotateCcwIcon, XIcon } from "lucide-react";
+import {
+  ChevronDownIcon,
+  EllipsisIcon,
+  EyeIcon,
+  PencilIcon,
+  PlusIcon,
+  RotateCcwIcon,
+  Trash2Icon,
+  XIcon,
+} from "lucide-react";
 import { type ReactNode, type RefObject, useState } from "react";
 
 import { cn } from "~/lib/utils";
 import { SIDEBAR_FIELDS, type SidebarFieldId, useSidebarList } from "../../hooks/useSidebarList";
+import { type SidebarFilters, useSavedSidebarViews } from "../../hooks/useSavedSidebarViews";
 import { Button } from "../ui/button";
+import { Input } from "../ui/input";
 import {
   Menu,
+  MenuItem,
   MenuPopup,
   MenuRadioGroup,
   MenuRadioItem,
@@ -81,18 +93,122 @@ function FieldToggle(props: {
   );
 }
 
+function SavedView(props: {
+  name: string;
+  applied: boolean;
+  changed: boolean;
+  onApply: () => void;
+  onRename: () => void;
+  onDelete: () => void;
+}) {
+  return (
+    <span
+      className={cn(
+        "inline-flex h-6 max-w-full items-center rounded-md border text-xs",
+        props.applied ? "border-primary/40 bg-primary/10" : "border-border",
+      )}
+    >
+      <button
+        type="button"
+        aria-pressed={props.applied}
+        aria-label={`${props.name}${props.changed ? ", changed" : ""}`}
+        onClick={props.onApply}
+        className="flex h-full min-w-0 cursor-pointer items-center gap-1 rounded-s-md ps-2 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+      >
+        <span className="truncate">{props.name}</span>
+        {props.changed ? (
+          <span aria-hidden className="size-1 shrink-0 rounded-full bg-primary" />
+        ) : null}
+      </button>
+      <Menu>
+        <MenuTrigger
+          render={
+            <Button
+              size="icon-micro"
+              variant="ghost-muted"
+              aria-label={`${props.name} view actions`}
+            />
+          }
+        >
+          <EllipsisIcon />
+        </MenuTrigger>
+        <MenuPopup align="start">
+          <MenuItem onClick={props.onRename}>
+            <PencilIcon />
+            Rename
+          </MenuItem>
+          <MenuItem onClick={props.onDelete}>
+            <Trash2Icon />
+            Delete view
+          </MenuItem>
+        </MenuPopup>
+      </Menu>
+    </span>
+  );
+}
+
+function ViewName(props: { name: string; onSave: (name: string) => void; onCancel: () => void }) {
+  const [name, setName] = useState(props.name);
+  return (
+    <form
+      className="flex items-center gap-1"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (name.trim()) props.onSave(name.trim());
+      }}
+    >
+      <Input
+        autoFocus
+        size="sm"
+        aria-label="View name"
+        placeholder="Name this view"
+        maxLength={40}
+        value={name}
+        onChange={(event) => setName(event.currentTarget.value)}
+        onKeyDown={(event) => {
+          if (event.key !== "Escape") return;
+          // Escape leaves the name first; the next one closes the panel.
+          event.stopPropagation();
+          props.onCancel();
+        }}
+      />
+      <Button type="submit" size="xs" disabled={!name.trim()}>
+        Save
+      </Button>
+      <Button size="xs" variant="ghost-muted" onClick={props.onCancel}>
+        Cancel
+      </Button>
+    </form>
+  );
+}
+
 /**
  * How the thread list looks, beside the list it changes. It stays open while the list is used, so
  * each change can be judged on the real threads.
  */
 export function SidebarCustomize(props: {
   triggerRef: RefObject<HTMLButtonElement | null>;
-  /** Keeps every thread where it is as Fixed, or its rule for new threads, is chosen. */
+  filters: SidebarFilters;
+  onFilters: (filters: SidebarFilters) => void;
+  /** Gives Fixed a hand order to start from, unless the user already made one. */
+  onChooseFixed: () => void;
+  /** Keeps every thread where it is as the rule for new threads is chosen. */
   onKeepOrder: () => void;
   onNewGroup: (() => void) | null;
 }) {
   const { triggerRef } = props;
-  const { list, fields, choose, isChanged, setField, resetFields } = useSidebarList();
+  const { list, fields, choose, applyView, isChanged, setField, resetFields } = useSidebarList();
+  const saved = useSavedSidebarViews({
+    list,
+    filters: props.filters,
+    onApply: (content) => {
+      if (content.order === "fixed") props.onChooseFixed();
+      applyView(content);
+      props.onFilters(content.filters);
+    },
+  });
+  // The view being renamed, or null while a new one is being named.
+  const [naming, setNaming] = useState<{ readonly id: string | null } | null>(null);
   const [open, setOpen] = useState(false);
   const more = list.group === "arcs" || list.group === "none" ? null : list.group;
   const changed = SIDEBAR_FIELDS.some(({ id }) => isChanged(id));
@@ -119,6 +235,25 @@ export function SidebarCustomize(props: {
         padding="none"
         aria-label="Thread list options"
       >
+        {saved.views.length > 0 ? (
+          <div
+            role="group"
+            aria-label="Saved views"
+            className="flex flex-wrap gap-1 border-b border-border/60 px-3 py-2"
+          >
+            {saved.views.map(({ id, name }) => (
+              <SavedView
+                key={id}
+                name={name}
+                applied={saved.applied?.id === id}
+                changed={saved.applied?.id === id && saved.changed}
+                onApply={() => saved.apply(id)}
+                onRename={() => setNaming({ id })}
+                onDelete={() => saved.remove(id)}
+              />
+            ))}
+          </div>
+        ) : null}
         <div className="flex items-start gap-1 py-2 ps-3 pe-1.5">
           <div className="min-w-0 flex-1 space-y-1">
             <Choice
@@ -176,7 +311,7 @@ export function SidebarCustomize(props: {
                 { id: "fixed", label: "Fixed" },
               ]}
               onChange={(order) => {
-                if (order === "fixed") props.onKeepOrder();
+                if (order === "fixed") props.onChooseFixed();
                 choose({ order });
               }}
             />
@@ -228,6 +363,33 @@ export function SidebarCustomize(props: {
               ))}
             </section>
           ))}
+          {naming ? (
+            <ViewName
+              key={naming.id ?? "new"}
+              name={saved.views.find(({ id }) => id === naming.id)?.name ?? ""}
+              onCancel={() => setNaming(null)}
+              onSave={(name) => {
+                if (naming.id === null) saved.save(name);
+                else saved.rename(naming.id, name);
+                setNaming(null);
+              }}
+            />
+          ) : saved.applied && saved.changed ? (
+            <div className="flex items-center gap-1 text-xs text-muted-foreground">
+              <span className="min-w-0 flex-1 truncate">{saved.applied.name} has changes</span>
+              <Button size="xs" variant="outline" onClick={saved.update}>
+                Update
+              </Button>
+              <Button size="xs" variant="ghost-muted" onClick={() => setNaming({ id: null })}>
+                Save as new
+              </Button>
+            </div>
+          ) : saved.applied ? null : (
+            <Button size="xs" variant="ghost-muted" onClick={() => setNaming({ id: null })}>
+              <PlusIcon />
+              Save view
+            </Button>
+          )}
           {props.onNewGroup ? (
             <Button size="xs" variant="ghost-muted" onClick={props.onNewGroup}>
               <PlusIcon />

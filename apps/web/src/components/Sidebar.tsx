@@ -5081,6 +5081,26 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 <SidebarCustomize
                   triggerRef={viewMenuTriggerRef}
                   onKeepOrder={keepShownOrder}
+                  onChooseFixed={() => {
+                    const fixed = sidebarThreadGroupsForOrder(serverGroups.value, "fixed");
+                    if (arcManualOrder.length + fixed.ungroupedOrder.length === 0) keepShownOrder();
+                  }}
+                  filters={{
+                    projects: projectScopeKeys,
+                    computers: persistedEnvironmentScopeIds,
+                    automation: automationFilter,
+                    remoteSubagents: remoteSubagentFilter,
+                    label: labelFilter,
+                    arc: storedInitiativeFilter,
+                  }}
+                  onFilters={(filters) => {
+                    setProjectScopeKeys(filters.projects);
+                    setPersistedEnvironmentScopeIds(filters.computers);
+                    setAutomationFilter(filters.automation);
+                    setRemoteSubagentFilter(filters.remoteSubagents);
+                    setLabelFilter(filters.label);
+                    setInitiativeFilter(filters.arc);
+                  }}
                   onNewGroup={
                     groupBy === "named" && serverGroups.writable.size > 0
                       ? () => createThreadGroup()

@@ -172,6 +172,19 @@ export function useSidebarList() {
     fields: fields as SidebarFields,
     choose: (next: Partial<Omit<SidebarList, "changes">>) =>
       setList((current) => ({ ...current, ...next })),
+    applyView: (view: {
+      readonly group: SidebarListGroup;
+      readonly density: SidebarDensity;
+      readonly order: SidebarList["order"];
+      readonly fields: Readonly<Record<string, boolean>>;
+    }) =>
+      setList((current) => ({
+        ...current,
+        group: view.group,
+        density: view.density,
+        order: view.order,
+        changes: { ...current.changes, [view.density]: view.fields },
+      })),
     isChanged: (id: SidebarFieldId) => changes[id] !== undefined,
     setField: (id: SidebarFieldId, shown: boolean) =>
       setList((current) => {
