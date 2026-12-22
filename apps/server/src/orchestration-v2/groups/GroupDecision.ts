@@ -252,14 +252,19 @@ export class GroupDecision {
     return exceededDispatchModeLimit(access, lead ?? UNKNOWN_LEAD) !== undefined;
   }
 
-  /** A lead may always step down. Otherwise replacing one needs modes at least as broad. */
+  /**
+   * A lead may always step down. Otherwise, as when naming a successor, a change needs a caller
+   * that is not a delegated helper and has modes at least as broad as the lead's.
+   */
   private refuseLeadChange(
+    command: GroupCommand,
     current: Group,
     environmentId: EnvironmentId,
     threadAccess: ReadonlyMap<ThreadId, GroupThreadAccess>,
     caller: ScopedThreadRef,
   ): GroupError | undefined {
-    if (sameThread(current.leadThread, caller)) return;
+    const steppingDown = command.type !== "group.set-lead" || command.threadId === null;
+    if (steppingDown && sameThread(current.leadThread, caller)) return;
     const access = threadAccess.get(caller.threadId);
     if (access === undefined) return new GroupError({ reason: "thread-not-found" });
     if (access.delegated) return new GroupError({ reason: "reorganize-delegated" });
@@ -411,6 +416,7 @@ export class GroupDecision {
       changesLead(command, current)
     ) {
       const refusal = this.refuseLeadChange(
+        command,
         current,
         context.environmentId,
         context.threadAccess,

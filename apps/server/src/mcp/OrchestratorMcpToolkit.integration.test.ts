@@ -2061,6 +2061,7 @@ describe("orchestrator MCP toolkit", () => {
               takeOtherLead,
               { action: "remove", groupId: otherInitiativeId, threadId: otherLead },
               { action: "set_lead", groupId: vacantId },
+              { action: "set_lead", groupId: folderId, threadId: otherLead },
             ]).pipe(
               Effect.andThen(
                 invoke("weave_thread_group_update", {
