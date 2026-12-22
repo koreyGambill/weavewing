@@ -4,6 +4,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   layoutSidebarArcs,
   moveSidebarEntry,
+  placeShownEntries,
   orderArcSymbols,
   sidebarArcSummary,
   type SidebarArcThread,
@@ -223,6 +224,17 @@ describe("the order of arcs and loose threads", () => {
     expect(order({ manualOrder: ["new"], newThreads: "top" })).toEqual(["old", "new"]);
     expect(moveSidebarEntry(["a", "b", "c"], "c", "a", "before")).toEqual(["c", "a", "b"]);
     expect(moveSidebarEntry(["a", "b", "c"], "a", "b", "after")).toEqual(["b", "a", "c"]);
+  });
+
+  it("gives shown entries a place without moving those a filter hides", () => {
+    expect(placeShownEntries(["a", "hidden", "b"], ["b", "new"])).toEqual([
+      "a",
+      "hidden",
+      "b",
+      "new",
+    ]);
+    expect(placeShownEntries(["a", "b"], ["new", "a", "b"])).toEqual(["new", "a", "b"]);
+    expect(placeShownEntries([], ["x", "y"])).toEqual(["x", "y"]);
   });
 
   it("raises an arc when the user writes, a run ends or a question opens", () => {

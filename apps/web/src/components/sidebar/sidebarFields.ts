@@ -1,0 +1,33 @@
+import type { SidebarList } from "@weave/contracts/settings";
+
+/** Every field a row or heading can show, with the density that shows it from the start. */
+export const SIDEBAR_FIELDS = [
+  { id: "need", label: "What it needs", part: "Row", compact: true, detailed: true },
+  { id: "time", label: "Time", part: "Row", compact: true, detailed: true },
+  { id: "wrap", label: "Wrap titles", part: "Row", compact: false, detailed: false },
+  { id: "small", label: "Smaller titles", part: "Row", compact: false, detailed: false },
+  { id: "numbers", label: "Numbers", part: "Row", compact: false, detailed: false },
+  { id: "project", label: "Project", part: "Details", compact: false, detailed: true },
+  { id: "branch", label: "Branch", part: "Details", compact: false, detailed: true },
+  { id: "pullRequests", label: "Pull requests", part: "Details", compact: false, detailed: true },
+  { id: "arc", label: "Arc", part: "Details", compact: false, detailed: true },
+  { id: "changes", label: "Changes", part: "Details", compact: false, detailed: false },
+  { id: "agents", label: "Agents", part: "Details", compact: false, detailed: false },
+  { id: "provider", label: "Provider", part: "Details", compact: false, detailed: false },
+  { id: "machine", label: "Machine", part: "Details", compact: false, detailed: false },
+  { id: "terminal", label: "Terminals", part: "Details", compact: false, detailed: false },
+  { id: "automation", label: "Automation", part: "Details", compact: false, detailed: false },
+  { id: "labels", label: "Labels", part: "Details", compact: false, detailed: false },
+  { id: "summary", label: "How it is going", part: "Arcs", compact: true, detailed: true },
+  { id: "symbols", label: "Symbols when closed", part: "Arcs", compact: true, detailed: true },
+] as const;
+export type SidebarFieldId = (typeof SIDEBAR_FIELDS)[number]["id"];
+export type SidebarFields = Readonly<Record<SidebarFieldId, boolean>>;
+
+export const DEFAULT_SIDEBAR_LIST: SidebarList = {
+  group: "arcs",
+  density: "compact",
+  order: "recency",
+  newThreads: "bottom",
+  changes: { compact: {}, detailed: {} },
+};

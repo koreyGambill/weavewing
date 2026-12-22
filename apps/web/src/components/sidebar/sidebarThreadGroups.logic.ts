@@ -1,33 +1,5 @@
-import * as Effect from "effect/Effect";
-import * as Schema from "effect/Schema";
+import type { SidebarThreadGroups } from "@weave/contracts/settings";
 
-/**
- * The user's own groups of active threads, keyed by scoped thread key so a group can span
- * projects and servers. Threads missing from `ungroupedOrder` top Ungrouped in recency order, or
- * join its end in fixed order.
- * Ungrouped is headerless above the groups until named, then sits before `groups[ungroupedIndex]`.
- */
-export const SidebarThreadGroups = Schema.Struct({
-  groups: Schema.Array(
-    Schema.Struct({
-      id: Schema.String,
-      name: Schema.String,
-      collapsed: Schema.Boolean,
-      threadKeys: Schema.Array(Schema.String),
-    }),
-  ),
-  ungroupedOrder: Schema.Array(Schema.String),
-  ungroupedCollapsed: Schema.Boolean,
-  ungroupedName: Schema.NullOr(Schema.String).pipe(
-    Schema.withDecodingDefault(Effect.succeed(null)),
-  ),
-  ungroupedIndex: Schema.Number.pipe(Schema.withDecodingDefault(Effect.succeed(0))),
-  /** Ungrouped's manual order under fixed thread order, kept apart so recency moves leave it be. */
-  fixedUngroupedOrder: Schema.Array(Schema.String).pipe(
-    Schema.withDecodingDefault(Effect.succeed([])),
-  ),
-});
-export type SidebarThreadGroups = typeof SidebarThreadGroups.Type;
 export type SidebarThreadGroup = SidebarThreadGroups["groups"][number];
 
 export const EMPTY_SIDEBAR_THREAD_GROUPS: SidebarThreadGroups = {

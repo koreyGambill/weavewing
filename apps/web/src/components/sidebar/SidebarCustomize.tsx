@@ -16,7 +16,7 @@ import {
 import { type ReactNode, type RefObject, useState } from "react";
 
 import { cn } from "~/lib/utils";
-import { SIDEBAR_FIELDS, type SidebarFieldId, useSidebarList } from "../../hooks/useSidebarList";
+import { useSidebarList } from "../../hooks/useSidebarList";
 import { type SidebarFilters, useSavedSidebarViews } from "../../hooks/useSavedSidebarViews";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
@@ -31,6 +31,7 @@ import {
 } from "../ui/menu";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
+import { SIDEBAR_FIELDS, type SidebarFieldId } from "./sidebarFields";
 import { SidebarHeaderIconButton } from "./SidebarThreadHeader";
 
 const isSidebarGroupBy = Schema.is(SidebarGroupBy);

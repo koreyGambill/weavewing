@@ -1,44 +1,18 @@
-import * as Schema from "effect/Schema";
+import type { SidebarList, SidebarSavedViews, SidebarViewContent } from "@weave/contracts/settings";
 
-import {
-  SidebarAutomationThreadFilter,
-  SidebarRemoteSubagentFilter,
-} from "../components/Sidebar.logic";
+import { SIDEBAR_FIELDS } from "../components/sidebar/sidebarFields";
 import { randomUUID } from "../lib/utils";
-import { useLocalStorage } from "./useLocalStorage";
-import { SIDEBAR_FIELDS, type SidebarList, SidebarListGroup } from "./useSidebarList";
+import { useClientSettings } from "./useSettings";
+import { updateSidebarSetting } from "./useSidebarList";
 
-const SidebarFilters = Schema.Struct({
-  projects: Schema.Array(Schema.String),
-  computers: Schema.Array(Schema.String),
-  automation: SidebarAutomationThreadFilter,
-  remoteSubagents: SidebarRemoteSubagentFilter,
-  label: Schema.NullOr(Schema.String),
-  arc: Schema.NullOr(Schema.String),
-});
-export type SidebarFilters = typeof SidebarFilters.Type;
+export type SidebarFilters = SidebarViewContent["filters"];
 
-/** What a view remembers. The hand order, and where it puts new threads, belong to every view. */
-const ViewContent = Schema.Struct({
-  group: SidebarListGroup,
-  density: Schema.Literals(["compact", "detailed"]),
-  order: Schema.Literals(["recency", "fixed"]),
-  /** Changes from the density's own defaults. */
-  fields: Schema.Record(Schema.String, Schema.Boolean),
-  filters: SidebarFilters,
-});
-type ViewContent = typeof ViewContent.Type;
+const NO_VIEWS: SidebarSavedViews = { views: [], appliedId: null };
 
-const SavedViews = Schema.Struct({
-  views: Schema.Array(
-    Schema.Struct({ id: Schema.String, name: Schema.String, content: ViewContent }),
-  ),
-  /** The view last applied, which later changes are measured against. */
-  appliedId: Schema.NullOr(Schema.String),
-});
-const NO_VIEWS: typeof SavedViews.Type = { views: [], appliedId: null };
+const setSaved = (change: (current: SidebarSavedViews) => SidebarSavedViews) =>
+  updateSidebarSetting("sidebarSavedViews", (current) => change(current ?? NO_VIEWS));
 
-const contentOf = (list: SidebarList, filters: SidebarFilters): ViewContent => ({
+const contentOf = (list: SidebarList, filters: SidebarFilters): SidebarViewContent => ({
   group: list.group,
   density: list.density,
   order: list.order,
@@ -46,12 +20,12 @@ const contentOf = (list: SidebarList, filters: SidebarFilters): ViewContent => (
   filters,
 });
 
-const signature = ({ group, density, order, fields, filters }: ViewContent) =>
+const signature = ({ group, density, order, fields, filters }: SidebarViewContent) =>
   JSON.stringify([
     group,
     density,
     order,
-    SIDEBAR_FIELDS.map(({ id }) => fields[id] ?? null),
+    SIDEBAR_FIELDS.map((field) => fields[field.id] ?? field[density]),
     filters.projects.toSorted(),
     filters.computers.toSorted(),
     filters.automation,
@@ -64,13 +38,10 @@ const signature = ({ group, density, order, fields, filters }: ViewContent) =>
 export function useSavedSidebarViews(input: {
   readonly list: SidebarList;
   readonly filters: SidebarFilters;
-  readonly onApply: (content: ViewContent) => void;
+  readonly onApply: (content: SidebarViewContent) => void;
 }) {
-  const [{ views, appliedId }, setSaved] = useLocalStorage(
-    "weave:sidebar:saved-views",
-    NO_VIEWS,
-    SavedViews,
-  );
+  const { views, appliedId } =
+    useClientSettings((settings) => settings.sidebarSavedViews) ?? NO_VIEWS;
   const now = contentOf(input.list, input.filters);
   const applied = views.find(({ id }) => id === appliedId) ?? null;
   return {

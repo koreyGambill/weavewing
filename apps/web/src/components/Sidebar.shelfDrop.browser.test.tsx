@@ -12,6 +12,7 @@ import { AppRoot } from "~/AppRoot";
 import "~/components/ChatView";
 // Drop targets come from measured layout, which needs the app's styles.
 import "~/index.css";
+import { DEFAULT_SIDEBAR_LIST } from "~/components/sidebar/sidebarFields";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { getRouter } from "~/router";
 import {
@@ -159,15 +160,11 @@ const pinnedTop = () =>
   document.querySelector('[data-testid="sidebar-pinned-header"]')!.getBoundingClientRect().top + 2;
 
 it.each([
-  { name: "Recent", thread: threads[3]!, settings: { sidebarView: "recent" } },
-  { name: "Compact", thread: threads[4]!, settings: { sidebarView: "compact" } },
-  {
-    name: "Arcs ordered by hand",
-    thread: threads[5]!,
-    settings: { sidebarView: "arcs", sidebarOrder: "manual" },
-  },
-] as const)("pins a thread dragged to the top in $name", async ({ thread, settings }) => {
-  await using _app = await renderSidebar(settings);
+  { name: "one ungrouped list", thread: threads[3]!, list: { group: "none" } },
+  { name: "detailed rows", thread: threads[4]!, list: { density: "detailed" } },
+  { name: "arcs ordered by hand", thread: threads[5]!, list: { order: "fixed" } },
+] as const)("pins a thread dragged to the top in $name", async ({ thread, list }) => {
+  await using _app = await renderSidebar({ sidebarList: { ...DEFAULT_SIDEBAR_LIST, ...list } });
   using _release = {
     [Symbol.dispose]: () => document.dispatchEvent(pointer("pointerup", -100, 100)),
   };

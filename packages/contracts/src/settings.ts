@@ -539,13 +539,90 @@ export const VoiceTranscriptionDestination = Schema.Union([
 ]);
 export type VoiceTranscriptionDestination = typeof VoiceTranscriptionDestination.Type;
 
-/** The designed thread lists, and Custom, which follows the individual sidebar switches. */
-export const SidebarView = Schema.Literals(["arcs", "recent", "compact", "custom"]);
-export type SidebarView = typeof SidebarView.Type;
+const SidebarListGroup = Schema.Literals([
+  "arcs",
+  "none",
+  "named",
+  "project",
+  "computer",
+  "provider",
+  "model",
+  "label",
+]);
+const SidebarListDensity = Schema.Literals(["compact", "detailed"]);
+const SidebarListOrder = Schema.Literals(["recency", "fixed"]);
+/** Fields the user turned on or off, by id, where they differ from the density's defaults. */
+const SidebarFieldChanges = Schema.Record(Schema.String, Schema.Boolean);
 
-/** How the designed thread lists order arcs and loose threads. */
-export const SidebarOrder = Schema.Literals(["manual", "newest", "oldest", "recency"]);
-export type SidebarOrder = typeof SidebarOrder.Type;
+/** How the thread list is grouped, how dense it is, how it is ordered and what each row shows. */
+export const SidebarList = Schema.Struct({
+  group: SidebarListGroup,
+  density: SidebarListDensity,
+  order: SidebarListOrder,
+  /** Where Fixed puts a thread the user has not placed. */
+  newThreads: Schema.Literals(["top", "bottom"]),
+  changes: Schema.Struct({ compact: SidebarFieldChanges, detailed: SidebarFieldChanges }),
+});
+export type SidebarList = typeof SidebarList.Type;
+
+const SidebarShowFilter = Schema.Literals(["show", "hide", "only"]);
+
+/** What a saved view remembers. The hand order, and where it puts new threads, belong to every view. */
+export const SidebarViewContent = Schema.Struct({
+  group: SidebarListGroup,
+  density: SidebarListDensity,
+  order: SidebarListOrder,
+  fields: SidebarFieldChanges,
+  filters: Schema.Struct({
+    projects: Schema.Array(Schema.String),
+    computers: Schema.Array(Schema.String),
+    automation: SidebarShowFilter,
+    remoteSubagents: SidebarShowFilter,
+    label: Schema.NullOr(Schema.String),
+    arc: Schema.NullOr(Schema.String),
+  }),
+});
+export type SidebarViewContent = typeof SidebarViewContent.Type;
+
+export const SidebarSavedViews = Schema.Struct({
+  views: Schema.Array(
+    Schema.Struct({ id: Schema.String, name: Schema.String, content: SidebarViewContent }),
+  ),
+  /** The view last applied, which later changes are measured against. */
+  appliedId: Schema.NullOr(Schema.String),
+});
+export type SidebarSavedViews = typeof SidebarSavedViews.Type;
+
+/**
+ * The user's own order of active threads, by scoped thread key, and which groups are closed.
+ * Threads missing from `ungroupedOrder` top Ungrouped in recency order, or join its end in fixed
+ * order. Ungrouped is headerless above the groups until named, then sits before
+ * `groups[ungroupedIndex]`.
+ */
+export const SidebarThreadGroups = Schema.Struct({
+  groups: Schema.Array(
+    Schema.Struct({
+      id: Schema.String,
+      name: Schema.String,
+      collapsed: Schema.Boolean,
+      threadKeys: Schema.Array(Schema.String),
+    }),
+  ),
+  ungroupedOrder: Schema.Array(Schema.String),
+  ungroupedCollapsed: Schema.Boolean,
+  ungroupedName: Schema.NullOr(Schema.String).pipe(
+    Schema.withDecodingDefault(Effect.succeed(null)),
+  ),
+  ungroupedIndex: Schema.Number.pipe(Schema.withDecodingDefault(Effect.succeed(0))),
+  /** Ungrouped's manual order under fixed thread order, kept apart so recency moves leave it be. */
+  fixedUngroupedOrder: Schema.Array(Schema.String).pipe(
+    Schema.withDecodingDefault(Effect.succeed([])),
+  ),
+});
+export type SidebarThreadGroups = typeof SidebarThreadGroups.Type;
+
+const SidebarIds = Schema.Array(Schema.String);
+const SidebarArcHomes = Schema.Record(Schema.String, Schema.String);
 
 export const SidebarRowItems = Schema.Record(Schema.String, Schema.String);
 export type SidebarRowItems = typeof SidebarRowItems.Type;
@@ -757,9 +834,14 @@ export const ClientSettingsSchema = Schema.Struct({
     Schema.withDecodingDefault(Effect.succeed({})),
   ),
   initiativesEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
-  // Null until chosen, so a sidebar customized before the views existed opens in Custom.
-  sidebarView: Schema.NullOr(SidebarView).pipe(Schema.withDecodingDefault(Effect.succeed(null))),
-  sidebarOrder: SidebarOrder.pipe(Schema.withDecodingDefault(Effect.succeed("recency"))),
+  // Absent until the web client carries over what it kept in browser storage and older settings.
+  sidebarList: ForwardCompatibleOptional(SidebarList),
+  sidebarSavedViews: ForwardCompatibleOptional(SidebarSavedViews),
+  sidebarThreadGroups: ForwardCompatibleOptional(SidebarThreadGroups),
+  sidebarArcOrder: ForwardCompatibleOptional(SidebarIds),
+  sidebarClosedArcs: ForwardCompatibleOptional(SidebarIds),
+  // The arc that lists a thread's full row, by scoped thread key, where the user chose one.
+  sidebarArcHomes: ForwardCompatibleOptional(SidebarArcHomes),
   sidebarThreadTitleWrap: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   sidebarThreadDenseRows: Schema.optionalKey(Schema.Boolean),
   sidebarThreadSmallText: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
@@ -2767,8 +2849,12 @@ export const ClientSettingsPatch = Schema.Struct({
   threadDetailsUsageEnabled: Schema.optionalKey(Schema.Boolean),
   threadDetailsItems: Schema.optionalKey(Schema.Record(Schema.String, Schema.Boolean)),
   initiativesEnabled: Schema.optionalKey(Schema.Boolean),
-  sidebarView: Schema.optionalKey(Schema.NullOr(SidebarView)),
-  sidebarOrder: Schema.optionalKey(SidebarOrder),
+  sidebarList: Schema.optional(SidebarList),
+  sidebarSavedViews: Schema.optional(SidebarSavedViews),
+  sidebarThreadGroups: Schema.optional(SidebarThreadGroups),
+  sidebarArcOrder: Schema.optional(SidebarIds),
+  sidebarClosedArcs: Schema.optional(SidebarIds),
+  sidebarArcHomes: Schema.optional(SidebarArcHomes),
   sidebarThreadTitleWrap: Schema.optionalKey(Schema.Boolean),
   sidebarThreadDenseRows: Schema.optionalKey(Schema.Boolean),
   sidebarThreadSmallText: Schema.optionalKey(Schema.Boolean),

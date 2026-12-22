@@ -107,8 +107,9 @@ function orderSidebarEntries<E extends Sortable>(
 
 /**
  * Sorts threads under their arcs, each thread once. A thread shows under the arc the user chose
- * for it. Without a choice, it shows under an arc it leads before one it only belongs to, then beside the thread that started it, then in the first open arc by
- * the arcs' own order. None of that depends on activity, so a thread never changes arcs as it runs.
+ * for it. Without a choice, it shows under an arc it leads before one it only belongs to, then
+ * beside the thread that started it, then in the first open arc by the arcs' own order. None of
+ * that depends on activity, so a thread never changes arcs as it runs.
  */
 export function layoutSidebarArcs<T extends SidebarArcThread>(input: {
   readonly projections: Iterable<GroupProjection>;
@@ -319,15 +320,38 @@ export function layoutSidebarArcs<T extends SidebarArcThread>(input: {
   };
 }
 
-/** Moves one id beside another in a hand order, starting from the order on screen. */
+/**
+ * Gives what a section shows a place in the hand order where it has none, beside what it shows
+ * next to. What is placed never moves, so a filtered list cannot disturb the threads it hides.
+ */
+export function placeShownEntries(order: readonly string[], shown: readonly string[]): string[] {
+  const next = [...order];
+  const placed = new Set(order);
+  for (const [index, id] of shown.entries()) {
+    if (placed.has(id)) continue;
+    const previous = shown[index - 1];
+    const following = shown.find((candidate) => placed.has(candidate));
+    const at =
+      previous !== undefined
+        ? next.indexOf(previous) + 1
+        : following !== undefined
+          ? next.indexOf(following)
+          : next.length;
+    next.splice(at, 0, id);
+    placed.add(id);
+  }
+  return next;
+}
+
+/** Moves one id beside another in a hand order. */
 export function moveSidebarEntry(
-  shown: readonly string[],
+  order: readonly string[],
   id: string,
   target: string,
   side: "before" | "after",
 ): string[] {
-  if (id === target) return [...shown];
-  const next = shown.filter((candidate) => candidate !== id);
+  if (id === target) return [...order];
+  const next = order.filter((candidate) => candidate !== id);
   const at = next.indexOf(target);
   next.splice(at === -1 ? next.length : at + (side === "after" ? 1 : 0), 0, id);
   return next;

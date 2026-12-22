@@ -16,12 +16,16 @@ import {
   type GroupCommand,
   type Group,
 } from "@weave/contracts";
+import { SidebarThreadGroups } from "@weave/contracts/settings";
 import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
 import { useEffect, useRef } from "react";
 
 import { randomUUID } from "~/lib/utils";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
+import { LEGACY_THREAD_GROUPS_KEY } from "../../hooks/carryOverSidebar";
+import { useClientSettings } from "../../hooks/useSettings";
+import { updateSidebarSetting } from "../../hooks/useSidebarList";
 import {
   groupEnvironment,
   groupProjectionsAtom,
@@ -32,12 +36,9 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { reportGroupMutation, useGroupMutation } from "./useGroupMutation";
 import {
   EMPTY_SIDEBAR_THREAD_GROUPS,
-  SidebarThreadGroups,
   sidebarThreadGroupsForOrder,
 } from "./sidebarThreadGroups.logic";
 
-const LEGACY_KEY = "weave:sidebar:thread-groups:v1";
-const PRESENTATION_KEY = "weave:sidebar:group-presentation:v1";
 const importPayload = Schema.fromJsonString(GroupImportInput);
 const importInFlight = new Set<EnvironmentId>();
 
@@ -198,12 +199,13 @@ export function useServerThreadGroups(
   projects: readonly EnvironmentProject[],
   initiativesEnabled: boolean,
 ) {
-  const [legacy] = useLocalStorage(LEGACY_KEY, EMPTY_SIDEBAR_THREAD_GROUPS, SidebarThreadGroups);
-  const [presentation, setPresentation] = useLocalStorage(
-    PRESENTATION_KEY,
-    { ...legacy, groups: [] },
+  const [legacy] = useLocalStorage(
+    LEGACY_THREAD_GROUPS_KEY,
+    EMPTY_SIDEBAR_THREAD_GROUPS,
     SidebarThreadGroups,
   );
+  const presentation =
+    useClientSettings((settings) => settings.sidebarThreadGroups) ?? EMPTY_SIDEBAR_THREAD_GROUPS;
   const projections = useAtomValue(groupProjectionsAtom);
   const writable = useAtomValue(writableGroupEnvironmentsAtom);
   const importable = useAtomValue(importableGroupEnvironmentsAtom);
@@ -235,11 +237,14 @@ export function useServerThreadGroups(
         }
         localStorage.setItem(key, "done");
         if (collapsed.length > 0) {
-          setPresentation((current) => ({ ...current, groups: [...current.groups, ...collapsed] }));
+          updateSidebarSetting("sidebarThreadGroups", (current = EMPTY_SIDEBAR_THREAD_GROUPS) => ({
+            ...current,
+            groups: [...current.groups, ...collapsed],
+          }));
         }
       });
     }
-  }, [importable, legacy.groups, projects, projections, runImport, setPresentation]);
+  }, [importable, legacy.groups, projects, projections, runImport]);
 
   const records = Array.from(projections.values()).flatMap((projection) => projection.groups);
   const ordered = visibleSidebarGroupTree(records, initiativesEnabled);
@@ -279,7 +284,7 @@ export function useServerThreadGroups(
     const changedCollapse = next.groups.filter(
       (group) => previousCollapse.get(group.id) !== group.collapsed,
     );
-    setPresentation((stored) => {
+    updateSidebarSetting("sidebarThreadGroups", (stored = EMPTY_SIDEBAR_THREAD_GROUPS) => {
       const collapse = new Map(stored.groups.map((group) => [group.id, group]));
       for (const group of changedCollapse) {
         collapse.set(group.id, {

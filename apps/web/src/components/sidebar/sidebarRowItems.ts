@@ -1,9 +1,7 @@
 import type { ClientSettings } from "@weave/contracts";
 import {
   isDefaultThreadRowItems,
-  resolveThreadRowLayout,
   type ThreadRowItemSettings,
-  type ThreadRowLayout,
 } from "@weave/client-runtime/state/sidebar-row-items";
 
 type SidebarRowSettings = Pick<
@@ -17,13 +15,6 @@ function sidebarRowItemSettings(settings: SidebarRowSettings): ThreadRowItemSett
 
 export function sidebarRowDetailsLineEnabled(settings: SidebarRowSettings): boolean {
   return settings.sidebarRowDetailsLine ?? settings.boringSidebarMultilineRows;
-}
-
-export function resolveSidebarRowLayout(settings: SidebarRowSettings): ThreadRowLayout {
-  return resolveThreadRowLayout(
-    sidebarRowItemSettings(settings),
-    sidebarRowDetailsLineEnabled(settings),
-  );
 }
 
 export function isDefaultSidebarRowLayout(settings: SidebarRowSettings): boolean {

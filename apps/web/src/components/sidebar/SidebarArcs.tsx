@@ -13,7 +13,6 @@ import {
 
 import { observeResize } from "~/lib/observeResize";
 import { cn } from "~/lib/utils";
-import type { SidebarFields } from "../../hooks/useSidebarList";
 import { useUiStateStore } from "../../uiStateStore";
 import {
   hasUnseenCompletion,
@@ -33,6 +32,7 @@ import {
   type SidebarArcSymbol,
   sidebarThreadNeed,
 } from "./sidebarArcs.logic";
+import type { SidebarFields } from "./sidebarFields";
 import { activeThreadBorder, SIDEBAR_NEED_CLASS_NAME } from "./sidebarRowStyles";
 
 type Thread = EnvironmentThreadShell;

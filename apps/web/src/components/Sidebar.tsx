@@ -26,6 +26,7 @@ import { requestCustomSnooze } from "./CustomSnoozeDialog";
 import { useAtomValue } from "@effect/atom-react";
 import * as Option from "effect/Option";
 import { Atom } from "effect/reactivity";
+import type { SidebarThreadGroups } from "@weave/contracts/settings";
 import * as Schema from "effect/Schema";
 import {
   DndContext,
@@ -157,10 +158,11 @@ import {
   useServerThreadGroups,
 } from "./sidebar/useServerThreadGroups";
 import { useLocalStorage } from "../hooks/useLocalStorage";
-import { useSidebarList } from "../hooks/useSidebarList";
+import { updateSidebarSetting, useSidebarList } from "../hooks/useSidebarList";
 import {
   layoutSidebarArcs,
   moveSidebarEntry,
+  placeShownEntries,
   type SidebarArc,
   type SidebarArcLayout,
 } from "./sidebar/sidebarArcs.logic";
@@ -368,7 +370,6 @@ import {
   resolveSidebarGroupDrop,
   resolveSidebarGroupHit,
   resolveSidebarShelfHit,
-  SidebarThreadGroups,
   stepSidebarFolderThread,
   stepSidebarThread,
   toggleSidebarThreadGroup,
@@ -501,11 +502,8 @@ interface SidebarThreadPartitionInput {
   readonly threadOrder: SidebarThreadOrder;
 }
 
-const ARC_ORDER_KEY = "weave:sidebar:arc-order";
-const ARC_COLLAPSED_KEY = "weave:sidebar:arcs-collapsed";
-const ARC_CHOICES_KEY = "weave:sidebar:arc-choices";
-const ArcChoices = Schema.Record(Schema.String, Schema.String);
-const NO_ARC_CHOICES: Readonly<Record<string, string>> = {};
+const NO_IDS: readonly string[] = [];
+const NO_ARC_HOMES: Readonly<Record<string, string>> = {};
 const ARC_DRAG_TYPE = "application/x-weave-sidebar-arc";
 const ARC_HOLD_IDLE_MS = 4_000;
 const ARC_FOCUS_DELAY_MS = 200;
@@ -521,7 +519,6 @@ const NO_GROUP_ARRANGEMENT: SidebarThreadGroupArrangement = {
   ungroupedAt: 0,
   freshAtEnd: true,
 };
-const SidebarIdList = Schema.Array(Schema.String);
 
 /** Every row the arcs show, in order, so the list motion runs only when one moves. */
 function arcRowKeys(
@@ -1385,13 +1382,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     list.group === "arcs" || list.group === "none" ? "none" : list.group;
   const compactView = list.density === "compact";
   const threadOrder = list.order;
-  const [arcManualOrder, setArcManualOrder] = useLocalStorage(ARC_ORDER_KEY, [], SidebarIdList);
-  const [collapsedArcIds, setCollapsedArcIds] = useLocalStorage(
-    ARC_COLLAPSED_KEY,
-    [],
-    SidebarIdList,
-  );
-  const [chosenArcs, setChosenArcs] = useLocalStorage(ARC_CHOICES_KEY, NO_ARC_CHOICES, ArcChoices);
+  const arcManualOrder = useClientSettings((settings) => settings.sidebarArcOrder) ?? NO_IDS;
+  const collapsedArcIds = useClientSettings((settings) => settings.sidebarClosedArcs) ?? NO_IDS;
+  const chosenArcs = useClientSettings((settings) => settings.sidebarArcHomes) ?? NO_ARC_HOMES;
   const [heldArcOrder, setHeldArcOrder] = useState<readonly string[] | null>(null);
   const [labelFilter, setLabelFilter] = useLocalStorage(LABEL_FILTER_KEY, null, SidebarLabelFilter);
   const [groupCreation, setGroupCreation] = useState<GroupCreationTarget | null>(null);
@@ -1867,9 +1860,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             ),
           ),
         );
-  const toggleInitiativeFilter = useStableCallback((groupId: string) =>
-    setInitiativeFilter(storedInitiativeFilter === groupId ? null : groupId),
-  );
   const projectsByGroup = new Map(
     groupRecords
       .filter((group) => !initiativesEnabled || group.kind === "group")
@@ -2143,7 +2133,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       .flatMap((entry) => (entry.kind === "arc" ? [entry] : entry.arcs))
       .find((candidate) => candidate.id === id);
     const key = arc ? arcFold(arc, collapsedArcs).key : id;
-    setCollapsedArcIds((current) =>
+    updateSidebarSetting("sidebarClosedArcs", (current = NO_IDS) =>
       current.includes(key) ? current.filter((candidate) => candidate !== key) : [...current, key],
     );
   });
@@ -2175,7 +2165,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     }, ARC_FOCUS_DELAY_MS);
   });
   const chooseArc = useStableCallback((threadKey: string, arcId: string) =>
-    setChosenArcs((current) => ({ ...current, [threadKey]: arcId })),
+    updateSidebarSetting("sidebarArcHomes", (current) => ({ ...current, [threadKey]: arcId })),
   );
   const goToArc = useStableCallback((arcId: string) => {
     const area = arcLayout?.entries.find(
@@ -2208,30 +2198,37 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       setHeldArcOrder([...shownArcIds, ...looseThreads.map(threadShellKey)]);
     }
   });
+  // Arcs are ordered among their neighbours, so each level is placed on its own.
+  const placedArcOrder = () => {
+    const entries = arcLayout?.entries ?? [];
+    return [
+      entries.map(({ id }) => id),
+      ...entries.map((entry) => (entry.kind === "area" ? entry.arcs.map(({ id }) => id) : [])),
+    ].reduce(placeShownEntries, [...arcManualOrder]);
+  };
   // Fixed starts from what is on screen, so choosing it, or where new threads go, moves nothing.
   const keepShownOrder = () => {
-    const shownThreads =
+    const sections =
       arcLayout === null
-        ? (threadGroupSections ?? derivedSections ?? projectFolders ?? []).flatMap((section) => [
+        ? (threadGroupSections ?? derivedSections ?? projectFolders ?? []).map((section) => [
             ...section.threads,
             ...section.hiddenThreads,
           ])
         : [
             ...arcLayout.entries.flatMap((entry) =>
               entry.kind === "arc"
-                ? entry.threads
-                : [...entry.arcs.flatMap((arc) => arc.threads), ...entry.threads],
+                ? [entry.threads]
+                : [...entry.arcs.map((arc) => arc.threads), entry.threads],
             ),
-            ...looseThreads,
+            looseThreads,
           ];
     const fixed = sidebarThreadGroupsForOrder(serverGroups.value, "fixed");
-    const keys = new Set([
-      ...shownThreads.map(threadShellKey),
-      ...activeKeys,
-      ...fixed.ungroupedOrder,
-    ]);
-    serverGroups.update(fixed, { ...fixed, ungroupedOrder: [...keys] }, "fixed");
-    if (arcLayout !== null) setArcManualOrder(shownArcIds);
+    const ungroupedOrder = [
+      ...sections.map((threads) => threads.map(threadShellKey)),
+      activeKeys,
+    ].reduce(placeShownEntries, [...fixed.ungroupedOrder]);
+    serverGroups.update(fixed, { ...fixed, ungroupedOrder }, "fixed");
+    if (arcLayout !== null) updateSidebarSetting("sidebarArcOrder", placedArcOrder);
     if (boringSidebarEnabled && !fixedProjectOrder) freezeProjectOrder();
     setHeldArcOrder(null);
   };
@@ -2246,7 +2243,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   });
   const placeArc = (id: string, target: string, side: "before" | "after") => {
     setHeldArcOrder(null);
-    setArcManualOrder(moveSidebarEntry(shownArcIds, id, target, side));
+    updateSidebarSetting("sidebarArcOrder", () =>
+      moveSidebarEntry(placedArcOrder(), id, target, side),
+    );
   };
   const startArcDrag = useStableCallback((id: string, event: DragEvent) => {
     draggedArcRef.current = id;
@@ -5015,7 +5014,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               key={initiative.id}
                               type="button"
                               aria-pressed={initiativeFilter === initiative}
-                              onClick={() => toggleInitiativeFilter(initiative.id)}
+                              onClick={() =>
+                                setInitiativeFilter(
+                                  storedInitiativeFilter === initiative.id ? null : initiative.id,
+                                )
+                              }
                               className="flex min-h-7 w-full cursor-pointer items-center gap-2 rounded-sm px-1.5 py-0.5 text-left text-sm outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                             >
                               <CheckboxMark checked={initiativeFilter === initiative} />
@@ -5378,7 +5381,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             }
                             thread={thread}
                             familyDepth={familyDepth}
-                            variant="quiet"
                             fields={fields}
                             trail={trail}
                             compact={compactView}
@@ -5490,8 +5492,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             onUnpin={attemptUnpin}
                             onAcknowledgeWoke={acknowledgeWoke}
                             onFileDropThreads={handleThreadFileDrop}
-                            onInitiativeFilter={toggleInitiativeFilter}
-                            activeInitiativeId={initiativeFilter?.id}
                           />
                         );
                       };

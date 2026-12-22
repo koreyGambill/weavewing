@@ -1,3 +1,4 @@
+import type { SidebarThreadGroups } from "@weave/contracts/settings";
 import { describe, expect, it } from "vite-plus/test";
 import {
   addSidebarThreadGroup,
@@ -27,7 +28,6 @@ import {
   stepSidebarThread,
   toggleSidebarThreadGroup,
   withServerSidebarGroups,
-  type SidebarThreadGroups,
 } from "./sidebarThreadGroups.logic";
 
 const state = (
