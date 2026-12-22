@@ -38,7 +38,7 @@ import {
 import { TicketTracker } from "../../ticketTracker/TicketTracker.ts";
 import { questionTargetIsInactive } from "../../waitingItems/waitingContext.ts";
 import { EventSinkV2 } from "../EventSink.ts";
-import { GroupDecision, reorganizesGroups } from "./GroupDecision.ts";
+import { changesLead, GroupDecision, reorganizesGroups } from "./GroupDecision.ts";
 import {
   initiativeLeadPredicate,
   readGroupHistory,
@@ -399,14 +399,13 @@ const make = Effect.gen(function* () {
             commands.some(
               (command) =>
                 command.type === "group.create" ||
-                reorganizesGroups(command, current.get(command.groupId)),
+                reorganizesGroups(command, current.get(command.groupId)) ||
+                changesLead(command, current.get(command.groupId)),
             )
               ? yield* readThreadAccess(sql, [
                   input.actor.threadId,
-                  ...before.groups.flatMap(({ kind, leadThread }) =>
-                    kind === "initiative" && leadThread?.environmentId === environmentId
-                      ? [leadThread.threadId]
-                      : [],
+                  ...before.groups.flatMap(({ leadThread }) =>
+                    leadThread?.environmentId === environmentId ? [leadThread.threadId] : [],
                   ),
                 ])
               : new Map();

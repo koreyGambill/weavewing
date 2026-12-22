@@ -1990,6 +1990,21 @@ describe("orchestrator MCP toolkit", () => {
               const edited = yield* invoke("weave_thread_group_update", editGoal);
               expect(edited.isError).not.toBe(true);
             });
+          const clearOtherLead = { action: "clear_lead", groupId: otherInitiativeId };
+          const takeOtherLead = { action: "set_lead", groupId: otherInitiativeId };
+          const vacantId = GroupId.make("8a1f6c2e-0b3d-4e5f-9a7c-1d2e3f4a5b70");
+          yield* groups.dispatch({
+            commandId: CommandId.make("seed-vacant-initiative"),
+            commands: [
+              {
+                type: "group.create",
+                groupId: vacantId,
+                kind: "initiative",
+                homeProjectId: projectId,
+                name: "Vacant",
+              },
+            ],
+          });
           const newFolder = {
             action: "create_group",
             groupId: "8a1f6c2e-0b3d-4e5f-9a7c-1d2e3f4a5b6f",
@@ -1999,7 +2014,29 @@ describe("orchestrator MCP toolkit", () => {
             "$.runtimeMode",
             "approval-required",
             Effect.gen(function* () {
-              yield* refuseAll("broader modes than this thread", Object.values(reorganize));
+              const cleared = yield* invoke("weave_thread_group_update", clearOtherLead);
+              const closed = yield* invoke("weave_thread_group_update", reorganize.close);
+              const target = (yield* groups.list()).groups.find(
+                ({ id }) => id === otherInitiativeId,
+              );
+              expect({
+                cleared: cleared.isError !== true,
+                closed: closed.isError !== true,
+                status: target?.status,
+                lead: target?.leadThread?.threadId,
+              }).toEqual({ cleared: false, closed: false, status: "active", lead: otherLead });
+              yield* refuseAll("broader modes than this thread", [
+                ...Object.values(reorganize),
+                clearOtherLead,
+                takeOtherLead,
+              ]);
+              // An initiative nobody leads is open to take, and a lead may always step down.
+              for (const change of [
+                { action: "add", groupId: vacantId },
+                { action: "set_lead", groupId: vacantId },
+                { action: "clear_lead", groupId: vacantId },
+              ])
+                expect((yield* invoke("weave_thread_group_update", change)).isError).not.toBe(true);
               const own = yield* invoke("weave_thread_group_update", {
                 action: "rename",
                 groupId: initiativeId,
@@ -2019,7 +2056,21 @@ describe("orchestrator MCP toolkit", () => {
             refuseAll("Report the change to your lead", [
               ...Object.values(reorganize),
               { action: "rename", groupId: initiativeId, name: "From a helper" },
-            ]),
+              clearOtherLead,
+              takeOtherLead,
+              { action: "remove", groupId: otherInitiativeId, threadId: otherLead },
+              { action: "set_lead", groupId: vacantId },
+            ]).pipe(
+              Effect.andThen(
+                invoke("weave_thread_group_update", {
+                  action: "create_initiative",
+                  groupId: "8a1f6c2e-0b3d-4e5f-9a7c-1d2e3f4a5b71",
+                  name: "Started by a helper",
+                  leadThreadId: otherLead,
+                }),
+              ),
+              Effect.tap((created) => Effect.sync(() => expect(created.isError).not.toBe(true))),
+            ),
           );
           yield* asCaller(
             "$.linkOrigin",
@@ -2037,6 +2088,8 @@ describe("orchestrator MCP toolkit", () => {
             reorganize.notes,
             reorganize.renameFolder,
             reorganize.close,
+            { action: "add", groupId: otherInitiativeId },
+            takeOtherLead,
           ])
             expect((yield* invoke("weave_thread_group_update", change)).isError).not.toBe(true);
           const reorganized = new Map(

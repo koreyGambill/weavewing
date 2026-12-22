@@ -70,9 +70,18 @@ export const reorganizesGroups = (command: GroupCommand, current: Group | undefi
     current !== undefined &&
     current.kind !== "goal");
 
+/** Removing the lead's membership clears the lead too. */
+export const changesLead = (command: GroupCommand, current: Group | undefined) =>
+  current !== undefined &&
+  current.kind !== "goal" &&
+  (command.type === "group.set-lead" ||
+    ((command.type === "membership.remove" || command.type === "membership.move") &&
+      current.leadThread?.threadId === command.threadId));
+
 export class GroupDecision {
   private readonly groups: Map<GroupId, Group>;
   private readonly memberships: Map<MembershipId, GroupMembership>;
+  private readonly committed: ReadonlySet<GroupId>;
 
   private readonly decisionChanges = new Map<GroupId, Map<GoalDecisionId, GoalDecision>>();
   private readonly checkChanges = new Map<GroupId, Set<GoalCheck>>();
@@ -81,6 +90,7 @@ export class GroupDecision {
   constructor(projection: GroupProjection, now: string) {
     this.now = now;
     this.groups = new Map(projection.groups.map((group) => [group.id, group]));
+    this.committed = new Set(this.groups.keys());
     this.memberships = new Map(
       projection.memberships.map((membership) => [membership.id, membership]),
     );
@@ -221,15 +231,40 @@ export class GroupDecision {
       ...this.subtree(current),
       ...this.withAncestors(current.parentId),
       ...this.withAncestors(parentId),
-    ].some(({ kind, leadThread }) => {
-      if (kind !== "initiative" || leadThread === null) return false;
-      const lead =
-        leadThread.environmentId === environmentId
-          ? threadAccess.get(leadThread.threadId)
-          : undefined;
-      return exceededDispatchModeLimit(access, lead ?? UNKNOWN_LEAD) !== undefined;
-    });
+    ].some(
+      ({ kind, leadThread }) =>
+        kind === "initiative" && this.leadIsAbove(access, leadThread, environmentId, threadAccess),
+    );
     if (above) return new GroupError({ reason: "reorganize-above-caller" });
+  }
+
+  private leadIsAbove(
+    access: GroupThreadAccess,
+    leadThread: ScopedThreadRef | null,
+    environmentId: EnvironmentId,
+    threadAccess: ReadonlyMap<ThreadId, GroupThreadAccess>,
+  ) {
+    if (leadThread === null) return false;
+    const lead =
+      leadThread.environmentId === environmentId
+        ? threadAccess.get(leadThread.threadId)
+        : undefined;
+    return exceededDispatchModeLimit(access, lead ?? UNKNOWN_LEAD) !== undefined;
+  }
+
+  /** A lead may always step down. Otherwise replacing one needs modes at least as broad. */
+  private refuseLeadChange(
+    current: Group,
+    environmentId: EnvironmentId,
+    threadAccess: ReadonlyMap<ThreadId, GroupThreadAccess>,
+    caller: ScopedThreadRef,
+  ): GroupError | undefined {
+    if (sameThread(current.leadThread, caller)) return;
+    const access = threadAccess.get(caller.threadId);
+    if (access === undefined) return new GroupError({ reason: "thread-not-found" });
+    if (access.delegated) return new GroupError({ reason: "reorganize-delegated" });
+    if (this.leadIsAbove(access, current.leadThread, environmentId, threadAccess))
+      return new GroupError({ reason: "reorganize-above-caller" });
   }
 
   private members(groupId: GroupId) {
@@ -366,6 +401,20 @@ export class GroupDecision {
         context.environmentId,
         context.threadAccess,
         context.actor.threadId,
+      );
+      if (refusal !== undefined) return refusal;
+    }
+    // An agent creating an initiative names its lead in the same commit.
+    if (
+      context.actor.kind === "thread" &&
+      this.committed.has(current.id) &&
+      changesLead(command, current)
+    ) {
+      const refusal = this.refuseLeadChange(
+        current,
+        context.environmentId,
+        context.threadAccess,
+        context.actor,
       );
       if (refusal !== undefined) return refusal;
     }
