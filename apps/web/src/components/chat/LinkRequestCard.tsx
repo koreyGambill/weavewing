@@ -403,7 +403,7 @@ function LinkRequestDialog(props: {
                           spellCheck={false}
                         />
                         <span className="block text-xs text-muted-foreground">
-                          On {targetName}, open Settings → Environments → Connect a device or
+                          On {targetName}, open Settings → Environments → Pair a device or add a
                           computer and create a link, then paste its code here.
                         </span>
                       </label>

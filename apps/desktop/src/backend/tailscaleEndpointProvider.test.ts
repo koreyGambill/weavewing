@@ -4,7 +4,10 @@ import * as Layer from "effect/Layer";
 import { HttpClient, HttpClientResponse } from "effect/http";
 import { ChildProcessSpawner } from "effect/process";
 
-import { resolveTailscaleAdvertisedEndpoints } from "./tailscaleEndpointProvider.ts";
+import {
+  resolveDetectedTailscaleEndpoints,
+  resolveTailscaleAdvertisedEndpoints,
+} from "./tailscaleEndpointProvider.ts";
 
 const layerUnusedTailscaleExternalServices = Layer.mergeAll(
   Layer.succeed(
@@ -23,6 +26,27 @@ const protonAndTailscaleInterfaces = {
 };
 
 describe("tailscale endpoint provider", () => {
+  it("detects Tailscale from interfaces alone and marks its address as not in use", () => {
+    const endpoints = resolveDetectedTailscaleEndpoints({
+      port: 3773,
+      networkInterfaces: {
+        ...protonAndTailscaleInterfaces,
+        // macOS names the adapter utunN, so the tailnet IPv6 prefix identifies it.
+        utun4: [
+          { address: "100.90.1.2", family: "IPv4", internal: false },
+          { address: "fd7a:115c:a1e0::1", family: "IPv6", internal: false },
+        ],
+      },
+    });
+    assert.deepEqual(
+      endpoints.map(({ httpBaseUrl, status }) => [httpBaseUrl, status]),
+      [
+        ["http://100.74.126.34:3773/", "unavailable"],
+        ["http://100.90.1.2:3773/", "unavailable"],
+      ],
+    );
+  });
+
   it.effect("does not advertise Proton's CGNAT address as a Tailscale pairing endpoint", () =>
     Effect.gen(function* () {
       const endpoints = yield* resolveTailscaleAdvertisedEndpoints({

@@ -809,7 +809,7 @@ export function ThreadTileWorkspace(props: {
       ? fitOverflowCount(
           navigationBudget - titlebarBounds.controlWidth,
           Array.from(
-            { length: 4 + titlebarBounds.terminalSlots },
+            { length: 5 + titlebarBounds.terminalSlots },
             () => titlebarBounds.controlWidth,
           ),
           WINDOW_OVERFLOW_WIDTH,

@@ -3069,19 +3069,22 @@ body:has(
   [data-window-navigation="2"],
   [data-window-navigation="3"],
   [data-window-navigation="4"],
-  [data-window-navigation="5"]
+  [data-window-navigation="5"],
+  [data-window-navigation="6"]
 ) {
+  [data-window-action="pair"],
   [data-window-action="palette"],
   [data-window-action="recent"] {
     width: 0;
     visibility: hidden;
   }
+  [data-window-overflow-action="pair"],
   [data-window-overflow-action="palette"],
   [data-window-overflow-action="recent"] {
     display: contents;
   }
 }
-body:has([data-window-navigation="3"], [data-window-navigation="4"], [data-window-navigation="5"]) {
+body:has([data-window-navigation="4"], [data-window-navigation="5"], [data-window-navigation="6"]) {
   [data-window-action="forward"] {
     width: 0;
     visibility: hidden;
@@ -3090,7 +3093,7 @@ body:has([data-window-navigation="3"], [data-window-navigation="4"], [data-windo
     display: contents;
   }
 }
-body:has([data-window-navigation="4"], [data-window-navigation="5"]) {
+body:has([data-window-navigation="5"], [data-window-navigation="6"]) {
   [data-window-action="back"] {
     width: 0;
     visibility: hidden;
@@ -3099,7 +3102,7 @@ body:has([data-window-navigation="4"], [data-window-navigation="5"]) {
     display: contents;
   }
 }
-body:has([data-window-navigation="5"]) {
+body:has([data-window-navigation="6"]) {
   [data-window-action="terminal"] {
     width: 0;
     visibility: hidden;
@@ -3116,17 +3119,21 @@ body:has([data-window-navigation="5"]) {
     transition: none;
   }
 }
-[data-sidebar-state]:has([data-window-navigation="1"], [data-window-navigation="2"]) {
+[data-sidebar-state]:has(
+  [data-window-navigation="1"],
+  [data-window-navigation="2"],
+  [data-window-navigation="3"]
+) {
   --workspace-titlebar-control-count: 4;
 }
-[data-sidebar-state]:has([data-window-navigation="3"]) {
+[data-sidebar-state]:has([data-window-navigation="4"]) {
   --workspace-titlebar-control-count: 3;
 }
-[data-sidebar-state]:has([data-window-navigation="4"], [data-window-navigation="5"]) {
+[data-sidebar-state]:has([data-window-navigation="5"], [data-window-navigation="6"]) {
   --workspace-titlebar-control-count: 2;
 }
 [data-sidebar-state]:has([data-sidebar-control] [data-dropdown-terminal-toggle]):not(
-    :has([data-window-navigation="5"])
+    :has([data-window-navigation="6"])
   ) {
   --workspace-terminal-toggle-width: var(--workspace-titlebar-control-size);
 }

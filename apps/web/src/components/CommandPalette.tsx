@@ -9,7 +9,8 @@ import {
   useLinksNeedingRenewal,
   usePeerLinkHosts,
 } from "../state/peerLinks";
-import { ArrowRightIcon } from "lucide-react";
+import { ArrowRightIcon, QrCodeIcon } from "lucide-react";
+import { openConnectWizard, PAIR_ACTION_LABEL } from "./settings/environments/connectWizardStore";
 import { DraftProjectPicker } from "./chat/DraftProjectPicker";
 import { openDraftProjectPicker } from "~/draftProjectPicker";
 import { openCommandPalette } from "~/commandPaletteBus";
@@ -2437,6 +2438,18 @@ function OpenCommandPaletteDialog(props: {
       },
     });
   }
+
+  actionItems.push({
+    kind: "action",
+    value: "action:pair-device",
+    title: PAIR_ACTION_LABEL,
+    searchTerms: ["pair", "phone", "tablet", "qr", "qr code", "mobile", "connect", "remote access"],
+    icon: <QrCodeIcon className={ITEM_ICON_CLASS} />,
+    run: async () => {
+      openConnectWizard();
+      await navigate({ to: "/settings/connections" });
+    },
+  });
 
   if (waitingOnYouVisible) {
     actionItems.push({

@@ -422,8 +422,8 @@ function LinkRequestSheet(props: {
                   spellCheck={false}
                 />
                 <Text className="font-sans text-xs text-foreground-muted">
-                  On {targetName}, open Settings → Environments → Connect a device or computer and
-                  create a link, then paste its code here.
+                  On {targetName}, open Settings → Environments → Pair a device or add a computer
+                  and create a link, then paste its code here.
                 </Text>
               </View>
             )}

@@ -134,6 +134,31 @@ describe("runTailcatServe", () => {
       expect(yield* Queue.take(statuses)).toStrictEqual({ state: "not-installed" });
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
+
+  it.live("starts serving soon after a missing binary is installed", () =>
+    Effect.gen(function* () {
+      const { fs, path, dir, statuses, paths } = yield* setUp();
+      const binary = path.join(dir, "later", "tailcat");
+      yield* Tailcat.runTailcatServe({
+        binary,
+        paths,
+        target: { host: "127.0.0.1", port: 4321 },
+        setStatus: (status) => Queue.offer(statuses, status).pipe(Effect.asVoid),
+        notInstalledRetryDelay: "5 millis",
+      }).pipe(Effect.forkScoped);
+
+      expect(yield* Queue.take(statuses)).toStrictEqual({ state: "starting" });
+      expect(yield* Queue.take(statuses)).toStrictEqual({ state: "not-installed" });
+      yield* fs.makeDirectory(path.dirname(binary));
+      // Renamed into place already executable, so no look finds it half installed.
+      yield* fs.writeFileString(`${binary}.new`, KEYED_TAILCAT);
+      yield* fs.chmod(`${binary}.new`, 0o755);
+      yield* fs.rename(`${binary}.new`, binary);
+
+      // No "starting" flicker between looks: the next status is the address.
+      expect((yield* Queue.take(statuses)).state).toBe("running");
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
 });
 
 const DEFAULT_SETTINGS = Schema.decodeSync(ServerSettings)({});

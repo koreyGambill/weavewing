@@ -11,6 +11,7 @@ import {
   parseManualDesktopSshTarget,
   parseRemotePairingFields,
   pairingEndpointOptions,
+  remoteAccessRouteStates,
   resolveAccessEnvironmentId,
   resolveTailscaleServeBaseUrl,
   selectQrEndpointOption,
@@ -64,7 +65,7 @@ it.each([
   expect(serverPairingEndpoints([], desktopLocal)).toEqual([]);
 });
 
-it("shares a Tailcat address only when the explicit Tailcat choice is used", () => {
+it("keeps Tailcat as its own choice, apart from the direct addresses", () => {
   const directEndpoints = serverPairingEndpoints(
     [
       { kind: "lan", httpBaseUrl: "http://192.168.1.42:3774/" },
@@ -313,9 +314,69 @@ describe("selectQrEndpointOption", () => {
     );
   });
 
+  const loopback = options[0]!;
+  const relay = { id: "tailcat", preferenceKey: "tailcat", qrShareable: true, via: "tailcat" };
+
+  it("falls back to Tailcat, never loopback, when no direct address can be shared", () => {
+    expect(selectQrEndpointOption([loopback, relay], null, null)?.id).toBe("tailcat");
+    expect(selectQrEndpointOption([loopback, relay], null, "desktop-core:loopback:http")?.id).toBe(
+      "tailcat",
+    );
+    expect(
+      selectQrEndpointOption([loopback, { ...relay, qrShareable: false }], null, null)?.id,
+    ).toBe(loopback.id);
+  });
+
+  it("prefers a direct address over Tailcat unless Tailcat is the route asked for", () => {
+    expect(selectQrEndpointOption([...options, relay], null, null)?.id).toBe(
+      "tailscale-ip:http://100.84.12.7:4780",
+    );
+    expect(selectQrEndpointOption([...options, relay], null, null, "tailcat")?.id).toBe("tailcat");
+    expect(selectQrEndpointOption([...options, relay], null, "tailcat")?.id).toBe("tailcat");
+    // A route that is not available falls through to the usual order.
+    expect(selectQrEndpointOption([...options, relay], null, null, "lan")?.id).toBe(
+      "tailscale-ip:http://100.84.12.7:4780",
+    );
+  });
+
   it("skips non-QR-shareable options in the fallback so the panel never opens on loopback", () => {
     expect(selectQrEndpointOption(options, "tailscale-ip:gone", "nope")?.id).toBe(
       "tailscale-ip:http://100.84.12.7:4780",
+    );
+  });
+});
+
+describe("remoteAccessRouteStates", () => {
+  const endpoints = serverPairingEndpoints(
+    [
+      { kind: "lan", httpBaseUrl: "http://192.168.1.42:3774/" },
+      { kind: "tailnet", httpBaseUrl: "http://100.84.12.7:3774/" },
+    ],
+    false,
+  );
+
+  it("reports each route that can carry a pairing link, with its address", () => {
+    expect(
+      remoteAccessRouteStates(endpoints, true, { state: "running", address: "tcA" }).map(
+        ({ via, on }) => [via, on],
+      ),
+    ).toEqual([
+      ["lan", true],
+      ["tailnet", true],
+      ["tailcat", true],
+    ]);
+    expect(remoteAccessRouteStates(endpoints, false, undefined)[1]?.address).toBe(
+      "http://100.84.12.7:3774/",
+    );
+  });
+
+  it("counts an address nothing listens on, and a stopped Tailcat, as off", () => {
+    const detected = endpoints.map((endpoint) => ({ ...endpoint, status: "unavailable" as const }));
+    expect(
+      remoteAccessRouteStates(detected, true, { state: "failed" }).some((route) => route.on),
+    ).toBe(false);
+    expect(remoteAccessRouteStates([], false, { state: "running", address: "tcA" })[2]?.on).toBe(
+      false,
     );
   });
 });
@@ -411,7 +472,7 @@ it.each([
   {
     enabled: true,
     status: { state: "running", address: "tcA" },
-    expected: /Tailcat \(any network\)/,
+    expected: /no other route is on/,
   },
 ] as const)("describes tailcat as $expected", ({ enabled, status, expected }) => {
   const described = describeTailcatStatus(enabled, status);

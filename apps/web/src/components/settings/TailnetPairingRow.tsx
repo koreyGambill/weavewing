@@ -27,6 +27,7 @@ export function TailnetPairingRow({
   managed,
   privacy = false,
   canWrite = true,
+  routeNote,
 }: {
   readonly environmentId: EnvironmentId;
   readonly environmentLabel: string;
@@ -34,6 +35,8 @@ export function TailnetPairingRow({
   readonly managed: string | undefined;
   readonly privacy?: boolean;
   readonly canWrite?: boolean;
+  /** Says why the page cannot be opened yet, such as no tailnet route being on. */
+  readonly routeNote?: string | undefined;
 }) {
   const policy = useManagedPolicy(environmentId);
   const settingLockReason = isManagedSettingPath(policy, "tailnetConnect.enabled")
@@ -77,6 +80,7 @@ export function TailnetPairingRow({
         </>
       }
     >
+      {routeNote ? <p className="mt-2 mb-2 text-xs text-muted-foreground">{routeNote}</p> : null}
       {settings.enabled ? (
         <div
           inert={!canWrite || isManagedSettingPath(policy, "tailnetConnect.allowedLogins")}

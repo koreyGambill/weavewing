@@ -91,6 +91,7 @@ import { Checkbox } from "../ui/checkbox";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
 import { QRCodeSvg } from "../ui/qr-code";
+import { openConnectWizard } from "../settings/environments/connectWizardStore";
 import { ScrollArea } from "../ui/scroll-area";
 import { SidebarInset } from "../ui/sidebar";
 import { toastManager } from "../ui/toast";
@@ -1172,14 +1173,20 @@ function PhoneConnectLink({ environmentId }: { readonly environmentId: Environme
   return (
     <>
       <p className="text-sm text-foreground">
-        Open Settings → Privacy to choose how your phone connects, then pair it.
+        Choose how your phone connects, then scan the pairing code.
       </p>
       <Button
         variant="outline"
         size="xs"
-        render={<Link to="/settings/privacy" search={{ machine: environmentId }} />}
+        render={
+          <Link
+            to="/settings/connections"
+            search={{ machine: environmentId }}
+            onClick={() => openConnectWizard()}
+          />
+        }
       >
-        Open Privacy
+        Pair your phone
       </Button>
     </>
   );

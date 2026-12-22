@@ -1421,13 +1421,11 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: ["turn off on disable enable local server agents remote only restart"],
     desktopOnly: true,
   },
-  // Weavewing: keep existing search ids as the controls move to Privacy.
   {
     id: "privacy",
     title: "Privacy",
     to: "/settings/privacy",
-    targetId: "connections-environment",
-    searchTerms: ["outbound data remote devices sharing"],
+    searchTerms: ["outbound data sign out everyone else sessions"],
   },
   {
     id: "what-weavewing-sends",
@@ -1435,17 +1433,34 @@ export const SETTINGS_SEARCH_ITEMS = [
     to: "/settings/privacy",
     searchTerms: ["data providers git github update checks analytics crash reports"],
   },
+  // Listed before the remote access rows so "phone" and "qr" find pairing first.
+  {
+    id: "connect",
+    title: "Pair a device or add a computer",
+    to: "/settings/connections",
+    searchTerms: [
+      "pair pairing phone tablet browser mobile qr code link computer address ssh share access connect",
+    ],
+  },
+  {
+    id: "remote-access",
+    title: "Remote access",
+    to: "/settings/connections",
+    searchTerms: [
+      "reach this computer routes local network tailscale tailcat open to expose phone qr localhost",
+    ],
+  },
   {
     id: "network-access",
     title: "Allow remote devices",
-    to: "/settings/privacy",
+    to: "/settings/connections",
     searchTerms: ["expose backend remote pairing local machine interfaces host restart"],
     localBackendManagementOnly: true,
   },
   {
     id: "tailscale-https",
     title: "Tailscale HTTPS",
-    to: "/settings/privacy",
+    to: "/settings/connections",
     searchTerms: ["serve magicdns endpoint remote secure network"],
     desktopOnly: true,
     localBackendManagementOnly: true,
@@ -1453,13 +1468,13 @@ export const SETTINGS_SEARCH_ITEMS = [
   {
     id: "tailcat",
     title: "Tailcat",
-    to: "/settings/privacy",
+    to: "/settings/connections",
     searchTerms: ["relay derp any network anywhere without tailnet connect"],
   },
   {
     id: "tailnet-pairing",
     title: "Tailnet pairing",
-    to: "/settings/privacy",
+    to: "/settings/connections",
     searchTerms: ["tailscale phone pair devices whois login connect page"],
   },
   {
@@ -1497,12 +1512,6 @@ export const SETTINGS_SEARCH_ITEMS = [
     title: "Servers",
     to: "/settings/connections",
     searchTerms: ["add pair backend host code ssh config agent tunnel saved route"],
-  },
-  {
-    id: "connect",
-    title: "Connect a device or computer",
-    to: "/settings/connections",
-    searchTerms: ["pair phone tablet browser qr code link computer address ssh share access"],
   },
   {
     id: "preferred-environment",
@@ -1597,6 +1606,7 @@ const SPLIT_SETTINGS_PATHS: ReadonlySet<string> = new Set([
   "/settings/source-control",
   "/settings/connections",
   "/settings/access",
+  "/settings/privacy",
   "/settings/about",
   ...Object.keys(RENAMED_SETTINGS_PATHS),
 ]);

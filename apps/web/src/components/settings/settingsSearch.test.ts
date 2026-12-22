@@ -106,6 +106,9 @@ describe("searchSettings", () => {
     } finally {
       localeLowerCase.mockRestore();
     }
+    // Pairing is the word people look for, so the wizard comes first.
+    expect(searchSettings("pair")[0]?.id).toBe("connect");
+    expect(searchSettings("qr").map((item) => item.id)).toContain("connect");
     expect(searchSettings("xyzzy")).toEqual([]);
   });
 
@@ -387,10 +390,12 @@ describe("movedSettingsPath", () => {
       "/settings/worktrees",
     );
     expect(movedSettingsPath("/settings/appearance", "diff-color-scheme")).toBe("/settings/diffs");
-    expect(movedSettingsPath("/settings/connections", "network-access")).toBe("/settings/privacy");
-    for (const id of ["network-access", "tailscale-https", "tailnet-pairing"]) {
-      expect(movedSettingsPath("/settings/access", id)).toBe("/settings/privacy");
+    expect(movedSettingsPath("/settings/connections", "network-access")).toBeNull();
+    for (const id of ["network-access", "tailscale-https", "tailcat", "tailnet-pairing"]) {
+      expect(movedSettingsPath("/settings/access", id)).toBe("/settings/connections");
+      expect(movedSettingsPath("/settings/privacy", id)).toBe("/settings/connections");
     }
+    expect(movedSettingsPath("/settings/privacy", "what-weavewing-sends")).toBeNull();
     expect(movedSettingsPath("/settings/about", "mobile-app")).toBe("/settings/privacy");
     expect(movedSettingsPath("/settings/storage", "storage-worktrees")).toBe("/settings/worktrees");
     expect(movedSettingsPath("/settings/storage", "")).toBe("/settings/maintenance");

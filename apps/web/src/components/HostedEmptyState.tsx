@@ -5,7 +5,7 @@ import { APP_DISPLAY_NAME, DESKTOP_DOWNLOAD_URL } from "~/branding";
 import { isElectron } from "../env";
 import { isLocalEnvironmentDisabled } from "../localEnvironment";
 import { InstallWeaveCommands } from "./InstallWeaveCommands";
-import { CONNECT_COMPUTER_HASH } from "./settings/environments/connectWizardStore";
+import { CONNECT_WIZARD_HASH } from "./settings/environments/connectWizardStore";
 import { Button } from "./ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "./ui/empty";
 import { SidebarInset } from "./ui/sidebar";
@@ -61,7 +61,7 @@ function PairingSteps() {
         <RunOnComputer command="weavewing pair" />
       </SetupStep>
       <SetupStep number={2}>
-        <Button render={<Link to="/settings/connections" hash={CONNECT_COMPUTER_HASH} />} size="sm">
+        <Button render={<Link to="/settings/connections" hash={CONNECT_WIZARD_HASH} />} size="sm">
           Add pairing link
         </Button>
       </SetupStep>

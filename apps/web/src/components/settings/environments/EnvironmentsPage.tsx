@@ -4,23 +4,17 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@weave/client-runtime/state/runtime";
-import { Link } from "@tanstack/react-router";
-import { ArrowUpRightIcon } from "lucide-react";
 import { useState } from "react";
 
 import { environmentCatalog } from "~/connection/catalog";
 import { isDesktopLocalConnectionTarget } from "~/connection/desktopLocal";
 import { requestConfirmDialog } from "~/confirmDialog";
 import { isLocalEnvironmentDisabled } from "~/localEnvironment";
-import { desktopNetworkAccessStateAtom } from "~/state/desktopNetworkAccess";
 import { type EnvironmentPresentation, usePrimaryEnvironmentId } from "~/state/environments";
 import { usePreferredEnvironmentId } from "~/state/preferredEnvironment";
-import { useEnvironmentQuery } from "~/state/query";
 import { useEnvironmentScope } from "~/state/session";
 import { useNowMinute } from "~/hooks/useNowMinute";
 import { useAtomCommand } from "~/state/use-atom-command";
-import { Badge } from "../../ui/badge";
-import { Button } from "../../ui/button";
 import { stackedThreadToast, toastManager } from "../../ui/toast";
 import { AddRouteDialog } from "../AddRouteDialog";
 import { LoadBalancingSettings } from "../LoadBalancingSettings";
@@ -40,9 +34,9 @@ import {
 import { AccessLine, ServerAccessDetail } from "./ServerAccessDetail";
 import { LocalServerRow, ServerAccessToggle } from "./ServerRows";
 import { ConnectWizard } from "./ConnectWizard";
-import { openConnectWizard } from "./connectWizardStore";
 import { ReachGrid } from "./ReachGrid";
 import { EnvironmentMap } from "./EnvironmentMap";
+import { RemoteAccessSection } from "./RemoteAccessSection";
 import { TrustedTogether } from "./TrustedTogether";
 import { type ReachServer, useReachModel } from "./useReachModel";
 import { type SquareChangeState, useSquareChange } from "./useSquareChange";
@@ -74,7 +68,6 @@ export function EnvironmentsPage() {
           {...searchableSetting("connections-environment")}
           title={`This computer · ${data.thisComputer}`}
         >
-          <OpenToRow />
           <LocalEnvironmentSetting />
           <ThisComputerWsl />
           {local.map((server) => (
@@ -88,6 +81,7 @@ export function EnvironmentsPage() {
           ))}
         </SettingsSection>
       ) : null}
+      <RemoteAccessSection />
       <OtherServers
         model={data.model}
         servers={others}
@@ -102,58 +96,6 @@ export function EnvironmentsPage() {
       <LoadBalancingSettings environments={balanced} />
       <PullRequestRoutingSettings environments={balanced} />
     </SettingsPageContainer>
-  );
-}
-
-/**
- * How anything can connect in to this computer. The switches live under Privacy with their
- * restart confirmations, so each chip goes there.
- */
-function OpenToRow() {
-  const primaryEnvironmentId = usePrimaryEnvironmentId();
-  const canMaintain = useEnvironmentScope(primaryEnvironmentId, AuthEnvironmentMaintainScope);
-  const network = useEnvironmentQuery(
-    canMaintain && !isLocalEnvironmentDisabled() ? desktopNetworkAccessStateAtom : null,
-  );
-  const exposure = network.data?.serverExposureState ?? null;
-  const localNetwork = exposure?.mode === "network-accessible";
-  const tailscale =
-    exposure?.tailscaleServeEnabled === true ||
-    (localNetwork &&
-      (network.data?.advertisedEndpoints ?? []).some(
-        (endpoint) => endpoint.provider.id === "tailscale" && endpoint.status === "available",
-      ));
-  const chips = [
-    { label: "Tailscale", on: tailscale, hash: "tailscale-https" },
-    { label: "Local network", on: localNetwork, hash: "network-access" },
-  ];
-  return (
-    <SettingsRow
-      title="Open to"
-      control={
-        <span className="flex flex-wrap justify-end gap-1.5">
-          {exposure === null ? (
-            <span className="text-xs text-muted-foreground">
-              {network.error ?? (canMaintain ? "Loading…" : "Set in Privacy")}
-            </span>
-          ) : (
-            chips.map((chip) => (
-              <Badge
-                key={chip.label}
-                size="lg"
-                variant={chip.on ? "success" : "outline"}
-                render={<Link to="/settings/privacy" hash={chip.hash} />}
-                aria-label={`${chip.label}: ${chip.on ? "on" : "off"}. Change in Privacy`}
-              >
-                {chip.label}
-                {chip.on ? "" : " off"}
-                <ArrowUpRightIcon aria-hidden className="size-3" />
-              </Badge>
-            ))
-          )}
-        </span>
-      }
-    />
   );
 }
 
@@ -291,11 +233,7 @@ function OtherServers({
       {visible.length === 0 ? (
         <SettingsRow
           title="None connected to this app"
-          control={
-            <Button size="xs" variant="outline" onClick={() => openConnectWizard("computer")}>
-              Connect a computer
-            </Button>
-          }
+          description="Add one with Pair a device or add a computer at the top of this page."
         />
       ) : (
         visible.map((server) =>

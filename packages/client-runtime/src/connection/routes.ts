@@ -213,7 +213,7 @@ export function connectionRouteLabel(route: ConnectionRoute): string {
 /** Explains an automatically learned Tailcat route and how to stop sharing it. */
 export function tailcatFallbackDescription(route: ConnectionRoute): string | null {
   if (connectionRouteKind(route) !== "tailcat" || !isLearned(route)) return null;
-  return "Used by default when direct routes fail. Turn it off on the host in Settings → Privacy → Tailcat or run weavewing connect --off.";
+  return "Used by default when direct routes fail. Turn it off on the host in Settings → Environments → Tailcat or run weavewing connect --off.";
 }
 
 export function connectionRouteAddress(route: ConnectionRoute): string | null {

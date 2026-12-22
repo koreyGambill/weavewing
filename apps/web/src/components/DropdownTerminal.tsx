@@ -105,7 +105,7 @@ import { useTerminalUiStateStore } from "../terminalUiStateStore";
 import { CONVERSATION_TAB_ID } from "../threadTileLayout";
 import { makeRoomBesideSideArea, useToolSidebarStore } from "../toolSidebarStore";
 import { EnvironmentMachineIcon } from "./EnvironmentMachineIcon";
-import { CONNECT_COMPUTER_HASH } from "./settings/environments/connectWizardStore";
+import { CONNECT_WIZARD_HASH } from "./settings/environments/connectWizardStore";
 import { SidebarComputerLocalityIcon } from "./sidebar/SidebarComputerLocalityIcon";
 import { ThreadTileWorkspace } from "./chat/ThreadTileWorkspace";
 import { SIDE_AREA_WIDE_MEDIA_QUERY } from "./ToolSidebar.logic";
@@ -1044,7 +1044,7 @@ function DropdownTerminalPanel() {
   const navigate = useNavigate();
   const addConnection = () => {
     useDropdownTerminalStore.getState().close();
-    void navigate({ to: "/settings/connections", hash: CONNECT_COMPUTER_HASH });
+    void navigate({ to: "/settings/connections", hash: CONNECT_WIZARD_HASH });
   };
   const expanded = useDropdownTerminalStore((state) => state.expanded);
   const sideAreaOpen = useToolSidebarStore((state) => state.open);

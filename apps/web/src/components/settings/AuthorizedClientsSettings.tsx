@@ -2,6 +2,7 @@ import { Link } from "@tanstack/react-router";
 import { QrCodeIcon } from "lucide-react";
 import { type ReactNode, memo, useId, useState } from "react";
 import {
+  AuthAccessWriteScope,
   managedCapabilityDenial,
   type AuthEnvironmentScope,
   type AdvertisedEndpoint,
@@ -32,6 +33,8 @@ import { Button } from "../ui/button";
 import { Textarea } from "../ui/textarea";
 import { isLoopbackHostname, type ServerPairingLinkRecord } from "~/environments/primary";
 import { usePrimaryManagedPolicy } from "~/state/managedPolicy";
+import { useEnvironmentScope } from "~/state/session";
+import { useTailcatChange } from "./TailcatRow";
 import { ManagedControl } from "../ManagedPolicy";
 import { ConnectionStatusDot } from "../ConnectionStatusDot";
 import { CLOSED, useWizardStore } from "./environments/connectWizardStore";
@@ -44,6 +47,7 @@ import {
   resolveCurrentOriginPairingUrl,
   isHostedAppPairingUrl,
   pairingEndpointOptions,
+  type PairingVia,
   selectQrEndpointOption,
 } from "./ConnectionsSettings.logic";
 
@@ -113,6 +117,10 @@ type PairingLinkListRowProps = {
   environmentId: EnvironmentId;
   tailcatEnabled: boolean;
   tailcat: ServerTailcatStatus | undefined;
+  /** Why policy keeps Tailcat off, when it does; the share panel then cannot turn it on. */
+  tailcatDenial?: string | undefined;
+  /** The route the link was made for; the share panel opens on it when it is available. */
+  preferredVia?: PairingVia | null | undefined;
 };
 
 /** A pairing grant's remaining lifetime, with its exact expiry on hover. */
@@ -145,7 +153,13 @@ const PairingLinkListRow = memo(function PairingLinkListRow({
   environmentId,
   tailcatEnabled,
   tailcat,
+  tailcatDenial,
+  preferredVia,
 }: PairingLinkListRowProps) {
+  const changeTailcat = useTailcatChange(environmentId);
+  const canWriteAccess = useEnvironmentScope(environmentId, AuthAccessWriteScope);
+  // Picking Tailcat while it is off offers to turn it on, so nobody leaves the panel for Settings.
+  const canTurnOnTailcat = !tailcatEnabled && canWriteAccess && tailcatDenial === undefined;
   const nowMs = useNowSecond();
   const expiresAtMs = new Date(pairingLink.expiresAt).getTime();
   const [isRevealDialogOpen, setIsRevealDialogOpen] = useState(false);
@@ -187,6 +201,7 @@ const PairingLinkListRow = memo(function PairingLinkListRow({
             url: shareablePairingUrl,
             detail: "Devices that can open this address",
             qrShareable: true,
+            via: "other" as const,
           },
         ]
       : directOptions;
@@ -238,10 +253,13 @@ const PairingLinkListRow = memo(function PairingLinkListRow({
   };
 
   const primaryLabel = pairingLink.label ?? "Pairing link";
-  const selectedQrOption =
-    qrEndpointId === pairingOptions?.relay.id && pairingOptions.relay.url !== null
-      ? pairingOptions.relay
-      : selectQrEndpointOption(endpointCopyOptions, qrEndpointId, defaultEndpointKey);
+  // Tailcat comes last, so it is used unasked only when no direct address can be shared.
+  const selectedQrOption = selectQrEndpointOption(
+    pairingOptions === null ? endpointCopyOptions : [...endpointCopyOptions, pairingOptions.relay],
+    qrEndpointId,
+    defaultEndpointKey,
+    preferredVia ?? null,
+  );
   const qrPairingUrl = selectedQrOption?.url ?? shareablePairingUrl;
   const canRenderQrForSelection = selectedQrOption?.qrShareable ?? true;
   if (expiresAtMs <= nowMs) {
@@ -376,20 +394,27 @@ const PairingLinkListRow = memo(function PairingLinkListRow({
               <p className="text-2xs text-muted-foreground/70">Reach this machine via</p>
               {[...endpointCopyOptions, pairingOptions.relay].map((option) => {
                 const isSelected = option.id === selectedQrOption?.id;
+                const turnsOnTailcat = option.id === pairingOptions.relay.id && canTurnOnTailcat;
                 return (
                   <button
                     key={option.id}
                     type="button"
                     role="radio"
                     aria-checked={isSelected}
-                    disabled={option.url === null}
+                    disabled={option.url === null && !turnsOnTailcat}
                     className={cn(
                       "flex w-full flex-wrap items-baseline gap-x-2 rounded-lg border px-2.5 py-1.5 text-left outline-none disabled:opacity-60 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
                       isSelected
                         ? "border-foreground/60 bg-muted/30"
                         : "border-border/50 enabled:hover:bg-muted/20",
                     )}
-                    onClick={() => setQrEndpointId(option.id)}
+                    onClick={() => {
+                      if (!turnsOnTailcat) setQrEndpointId(option.id);
+                      else
+                        void changeTailcat(true).then((turnedOn) => {
+                          if (turnedOn) setQrEndpointId(option.id);
+                        });
+                    }}
                   >
                     <span
                       className={cn(
@@ -400,27 +425,29 @@ const PairingLinkListRow = memo(function PairingLinkListRow({
                       {option.label}
                     </span>
                     <span className="min-w-0 text-2xs text-muted-foreground/70">
-                      {option.detail}
+                      {turnsOnTailcat ? "Off. Select to turn it on." : option.detail}
                     </span>
                   </button>
                 );
               })}
             </div>
-            {!tailcatEnabled ? (
+            {canRenderQrForSelection && (tailcatEnabled || canTurnOnTailcat) ? null : (
               <p className="text-xs text-muted-foreground">
-                Manage Tailcat in{" "}
+                {canRenderQrForSelection
+                  ? "Tailcat is off. Turn it on in "
+                  : "Other devices can't reach this computer yet. Turn on a route in "}
                 <Link
-                  to="/settings/privacy"
+                  to="/settings/connections"
                   search={{ machine: environmentId }}
-                  hash="tailcat"
+                  hash={canRenderQrForSelection ? "tailcat" : "remote-access"}
                   onClick={() => useWizardStore.setState(CLOSED)}
                   className="underline underline-offset-2"
                 >
-                  Settings → Privacy → Tailcat
+                  Settings → Environments → Remote access
                 </Link>
                 .
               </p>
-            ) : null}
+            )}
             {qrPairingUrl !== null ? (
               <div className="flex items-center gap-2 rounded-lg border border-border/60 bg-muted/30 px-2.5 py-1.5">
                 <Tooltip>
@@ -478,7 +505,7 @@ const PairingLinkListRow = memo(function PairingLinkListRow({
           ) : (
             <div className="flex size-[192px] shrink-0 items-center justify-center self-center rounded-xl border border-border/50 p-4 sm:self-start">
               <p className="text-center text-2xs text-muted-foreground/70">
-                Copy this link to pair on this machine.
+                This link opens only on this computer, so there is no QR code to scan.
               </p>
             </div>
           )}
@@ -502,6 +529,10 @@ type PairingClientsListProps = {
   environmentId: EnvironmentId;
   tailcatEnabled: boolean;
   tailcat: ServerTailcatStatus | undefined;
+  /** Why policy keeps Tailcat off, when it does; the share panel then cannot turn it on. */
+  tailcatDenial?: string | undefined;
+  /** The route the link was made for; the share panel opens on it when it is available. */
+  preferredVia?: PairingVia | null | undefined;
 };
 
 /** Pairing links handed out and not used yet, each with its QR code and copy actions. */
@@ -519,6 +550,8 @@ export const PairingClientsList = memo(function PairingClientsList({
   environmentId,
   tailcatEnabled,
   tailcat,
+  tailcatDenial,
+  preferredVia,
 }: PairingClientsListProps) {
   return (
     <>
@@ -538,6 +571,8 @@ export const PairingClientsList = memo(function PairingClientsList({
           environmentId={environmentId}
           tailcatEnabled={tailcatEnabled}
           tailcat={tailcat}
+          tailcatDenial={tailcatDenial}
+          preferredVia={preferredVia}
         />
       ))}
     </>

@@ -110,6 +110,9 @@ export function isQrShareableEndpoint(endpoint: AdvertisedEndpoint): boolean {
   return endpoint.status !== "unavailable" && endpoint.reachability !== "loopback";
 }
 
+/** Run on the host to install tailcat; offered to copy wherever tailcat is reported missing. */
+export const TAILCAT_INSTALL_COMMAND = "brew install tailcat";
+
 /** What the tailcat row says under its switch; null while tailcat is off. */
 export function describeTailcatStatus(
   enabled: boolean,
@@ -121,9 +124,9 @@ export function describeTailcatStatus(
     case "starting":
       return "Starting tailcat…";
     case "running":
-      return "Running. Choose Tailcat (any network) when you create a pairing link.";
+      return "Running. Pairing links use it when you choose Anywhere, or when no other route is on.";
     case "not-installed":
-      return "This build has no tailcat and none is on PATH. Install tailcat: brew install tailcat";
+      return `This build has no tailcat and none is on PATH. Install tailcat: ${TAILCAT_INSTALL_COMMAND}`;
     case "failed":
       return "tailcat stopped. Retrying…";
     case "disallowed":
@@ -144,10 +147,14 @@ export function networkAccessWithoutEndpointDescription(
  * means unchecked. */
 export function missingTailscaleEndpointDescription(
   state: Pick<DesktopServerExposureState, "mode" | "tailscaleServeEnabled"> | null,
+  detected = false,
 ): string {
-  return state && state.mode !== "network-accessible" && !state.tailscaleServeEnabled
-    ? "Turn on Allow remote devices to detect Tailscale."
-    : "Start Tailscale to set up HTTPS access through MagicDNS.";
+  if (state && state.mode !== "network-accessible" && !state.tailscaleServeEnabled) {
+    return detected
+      ? "Tailscale is running on this computer, but nothing here listens on it yet. Turn on Allow remote devices to use its address and set up HTTPS."
+      : "Turn on Allow remote devices to detect Tailscale.";
+  }
+  return "Start Tailscale to set up HTTPS access through MagicDNS.";
 }
 
 export function resolveTailscaleServeBaseUrl(
@@ -174,27 +181,84 @@ export function isWslSettingsRowVisible(input: {
   return state ? state.available || state.enabled || state.wslOnly : error !== null;
 }
 
+/** Where a device connects from, which decides the address a pairing link carries. */
+export type PairingVia = "lan" | "tailnet" | "tailcat" | "other";
+
 export type QrEndpointOption = {
   readonly id: string;
   /** Stable per endpoint type, not unique; used only to match the saved default. */
   readonly preferenceKey: string;
   readonly qrShareable: boolean;
+  /** Absent for an address only this machine can open. */
+  readonly via?: PairingVia | undefined;
 };
 
+/**
+ * The address a share panel opens on: the user's pick, then the route asked for, then the saved
+ * default, then the first address another device can open. Tailcat is listed last, so it is the
+ * fallback when no direct address is shareable.
+ */
 export function selectQrEndpointOption<T extends QrEndpointOption>(
   options: ReadonlyArray<T>,
   selectedId: string | null,
   defaultPreferenceKey: string | null,
+  via: PairingVia | null = null,
 ): T | null {
   return (
     (selectedId !== null ? options.find((option) => option.id === selectedId) : undefined) ??
+    (via !== null
+      ? options.find((option) => option.qrShareable && option.via === via)
+      : undefined) ??
     (defaultPreferenceKey !== null
-      ? options.find((option) => option.preferenceKey === defaultPreferenceKey)
+      ? options.find(
+          (option) => option.qrShareable && option.preferenceKey === defaultPreferenceKey,
+        )
       : undefined) ??
     options.find((option) => option.qrShareable) ??
     options[0] ??
     null
   );
+}
+
+export interface RemoteAccessRouteState {
+  readonly via: Exclude<PairingVia, "other">;
+  readonly label: string;
+  /** Whether a pairing link can carry an address for this route right now. */
+  readonly on: boolean;
+  readonly address: string | null;
+}
+
+/** The three routes into a server and whether each can carry a pairing link now. */
+export function remoteAccessRouteStates(
+  endpoints: ReadonlyArray<AdvertisedEndpoint>,
+  tailcatEnabled: boolean,
+  tailcat: ServerTailcatStatus | undefined,
+): ReadonlyArray<RemoteAccessRouteState> {
+  const addressFor = (via: PairingVia) =>
+    endpoints.find(
+      (endpoint) => isQrShareableEndpoint(endpoint) && endpointPairingVia(endpoint) === via,
+    )?.httpBaseUrl ?? null;
+  const lan = addressFor("lan");
+  const tailnet = addressFor("tailnet");
+  const tailcatOn = tailcatEnabled && tailcat?.state === "running" && tailcat.address !== undefined;
+  return [
+    { via: "lan", label: "Local network", on: lan !== null, address: lan },
+    { via: "tailnet", label: "Tailscale", on: tailnet !== null, address: tailnet },
+    { via: "tailcat", label: "Tailcat", on: tailcatOn, address: null },
+  ];
+}
+
+const VIA_BY_REACHABILITY = {
+  lan: "lan",
+  "private-network": "tailnet",
+  public: "other",
+} as const;
+
+/** The route kind an advertised address belongs to; none for loopback. */
+function endpointPairingVia(endpoint: AdvertisedEndpoint): PairingVia | undefined {
+  return endpoint.reachability === "loopback"
+    ? undefined
+    : VIA_BY_REACHABILITY[endpoint.reachability];
 }
 
 export async function applyWslEnableSelection(input: {
@@ -478,6 +542,7 @@ export function pairingEndpointOptions(
         url,
         detail: endpointShareHint(endpoint, url),
         qrShareable: isQrShareableEndpoint(endpoint),
+        via: endpointPairingVia(endpoint),
       };
     });
   const address = tailcatEnabled && tailcat?.state === "running" ? tailcat.address : undefined;
@@ -498,6 +563,7 @@ export function pairingEndpointOptions(
               ? "Waiting for Tailcat on the host."
               : "Desktop and iOS apps via Tailscale relays",
     qrShareable: address !== undefined,
+    via: "tailcat" as const,
   };
   return { direct, relay };
 }

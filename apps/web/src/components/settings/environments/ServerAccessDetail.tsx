@@ -2,7 +2,7 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@weave/client-runtime/state/runtime";
-import type { AdvertisedEndpoint } from "@weave/contracts";
+import { type AdvertisedEndpoint, managedCapabilityDenial } from "@weave/contracts";
 import { useState } from "react";
 
 import { isDesktopLocalConnectionTarget } from "~/connection/desktopLocal";
@@ -218,6 +218,10 @@ function WaitingLinks({ server }: { readonly server: ReachServer }) {
         environmentId={server.input.environmentId}
         tailcatEnabled={server.environment.serverConfig?.settings.tailcatEnabled === true}
         tailcat={server.environment.serverConfig?.tailcat}
+        tailcatDenial={managedCapabilityDenial(
+          server.environment.serverConfig?.managedPolicy,
+          "tailcat",
+        )}
         servedByEnvironment={server.environment.entry.target._tag === "PrimaryConnectionTarget"}
         endpointUrl={null}
         endpoints={endpoints}

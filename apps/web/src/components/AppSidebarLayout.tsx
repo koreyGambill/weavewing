@@ -496,7 +496,7 @@ export function AppSidebarLayout({
       <ThreadToolsHost>
         <SidebarProvider
           // Window navigation overflow adjusts the reserved titlebar space.
-          className="h-dvh! min-h-0! [--workspace-titlebar-control-count:5] min-[501px]:[--workspace-titlebar-visible-wordmark-width:var(--workspace-titlebar-wordmark-width)]"
+          className="h-dvh! min-h-0! [--workspace-titlebar-control-count:6] min-[501px]:[--workspace-titlebar-visible-wordmark-width:var(--workspace-titlebar-wordmark-width)]"
           data-panel-animations={routePanelAnimationsActive ? "true" : "false"}
           storageKey="chat_thread_sidebar_open"
           style={sidebarProviderStyle}

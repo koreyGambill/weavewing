@@ -83,7 +83,7 @@ export class TailnetConnectRefusedError extends Schema.TaggedError<TailnetConnec
   override get message(): string {
     switch (this.reason) {
       case "disabled":
-        return `Tailnet pairing is off on this server. Turn it on in Settings → Privacy for ${this.detail ?? "this environment"}.`;
+        return `Tailnet pairing is off on this server. Turn it on in Settings → Environments → Remote access for ${this.detail ?? "this environment"}.`;
       case "not_tailnet":
         return "Open this page over the tailnet, at this machine's Tailscale address.";
       case "own_machine":

@@ -26,7 +26,10 @@ import * as DesktopManagedPolicy from "../app/DesktopManagedPolicy.ts";
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import * as DesktopConfig from "../app/DesktopConfig.ts";
 import * as DesktopNetworkInterfaces from "./DesktopNetworkInterfaces.ts";
-import { resolveTailscaleAdvertisedEndpoints } from "./tailscaleEndpointProvider.ts";
+import {
+  resolveDetectedTailscaleEndpoints,
+  resolveTailscaleAdvertisedEndpoints,
+} from "./tailscaleEndpointProvider.ts";
 
 const TAILSCALE_STATUS_CACHE_TTL = Duration.seconds(60);
 
@@ -605,7 +608,13 @@ export const make = Effect.gen(function* () {
 
     // Spawning Mac App Store Tailscale can prompt for TCC access even when exposure is disabled.
     if (state.mode !== "network-accessible" && !state.tailscaleServeEnabled) {
-      return coreEndpoints;
+      return [
+        ...coreEndpoints,
+        ...resolveDetectedTailscaleEndpoints({
+          port: state.port,
+          networkInterfaces: currentNetworkInterfaces,
+        }),
+      ];
     }
 
     const tailscaleEndpoints = yield* resolveTailscaleAdvertisedEndpoints({

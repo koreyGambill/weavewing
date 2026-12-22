@@ -58,10 +58,10 @@ without one. Checked projects are still imported.
 ## Phone
 
 Select **Set up** and scan the code with your phone. It opens upstream T3 Code's app in the App
-Store on an iPhone and Google Play on Android. Open **Settings → Privacy** to choose a remote
-connection route. On a desktop host, turn on **Allow remote devices**. For a server
-started with `weavewing serve`, restart it with `--lan`. Then use **Open pairing** to create
-a one-time pairing link or QR code.
+Store on an iPhone and Google Play on Android. **Pair your phone** opens **Settings →
+Environments** with the pairing steps: choose where the phone will connect from, turning a
+route on there if none is, then create a one-time pairing link and QR code. For a server
+started with `weavewing serve`, restart it with `--lan` to reach it over the local network.
 
 Upstream's store app sends crash reports to upstream by default. Turn them off before pairing
 in the app's **Settings → About → Diagnostics**. Connect over Tailscale or a VPN

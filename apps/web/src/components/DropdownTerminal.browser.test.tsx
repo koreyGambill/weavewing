@@ -692,7 +692,7 @@ it("lists every environment to start a session on and opens new ones where the a
 
   await picker.click();
   await page.getByRole("menuitem", { name: "Add connection", exact: true }).click();
-  expect(navigate).toHaveBeenCalledWith({ to: "/settings/connections", hash: "connect-computer" });
+  expect(navigate).toHaveBeenCalledWith({ to: "/settings/connections", hash: "connect-wizard" });
   expect(useDropdownTerminalStore.getState().tabs).toHaveLength(3);
 });
 

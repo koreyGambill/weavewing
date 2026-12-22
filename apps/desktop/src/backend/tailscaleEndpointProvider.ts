@@ -76,6 +76,20 @@ function resolveTailscaleIpAdvertisedEndpoints(input: {
   return endpoints;
 }
 
+/**
+ * Tailscale addresses seen on this computer's interfaces while the backend listens on loopback
+ * only. Reading interfaces never runs the Tailscale CLI, so it cannot raise a macOS prompt.
+ */
+export const resolveDetectedTailscaleEndpoints = (input: {
+  readonly port: number;
+  readonly networkInterfaces: NetworkInterfaces;
+}): readonly AdvertisedEndpoint[] =>
+  resolveTailscaleIpAdvertisedEndpoints({ ...input, status: null }).map((endpoint) => ({
+    ...endpoint,
+    status: "unavailable",
+    description: "Tailscale is running, but this backend does not listen on it yet.",
+  }));
+
 // The backend may run elsewhere (WSL), so ask it for its id instead of reading the state dir.
 const probeServesThisBackend = (localHttpUrl: string) => (baseUrl: string) =>
   HttpClient.get(new URL("/.well-known/weave/environment", localHttpUrl)).pipe(

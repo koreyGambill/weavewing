@@ -3,6 +3,7 @@ import {
   ArrowLeftIcon,
   ArrowRightIcon,
   Clock3Icon,
+  QrCodeIcon,
   Ellipsis,
   SettingsIcon,
   SlashIcon,
@@ -23,6 +24,7 @@ import { primaryServerKeybindingsAtom } from "../../state/server";
 import { cn } from "../../lib/utils";
 import { WeavewingMark } from "../WeavewingMark";
 import { openCommandPalette } from "../../commandPaletteBus";
+import { openConnectWizard, PAIR_ACTION_LABEL } from "../settings/environments/connectWizardStore";
 import { SidebarStageBackdrop, useSidebarStageBackdropVariant } from "../SidebarStageBackdrop";
 import { Button } from "../ui/button";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
@@ -135,6 +137,7 @@ export function TitlebarControls({
   const canForward = useCanNavigateHistory("forward");
   const overflowTrigger = useRef<HTMLButtonElement>(null);
   const [historyAnchor, setHistoryAnchor] = useState<HTMLElement | null>(null);
+  const openPairing = useOpenPairing();
   return (
     <div className="pointer-events-none flex items-center">
       <div className="pointer-events-auto flex shrink-0 items-center [-webkit-app-region:no-drag]">
@@ -173,6 +176,12 @@ export function TitlebarControls({
         className="pointer-events-auto flex shrink-0 [-webkit-app-region:no-drag]"
       >
         <CommandPaletteMarkButton onBackdrop={onBackdrop} />
+      </div>
+      <div
+        data-window-action="pair"
+        className="pointer-events-auto flex shrink-0 [-webkit-app-region:no-drag]"
+      >
+        <PairDeviceButton onBackdrop={onBackdrop} />
       </div>
       {compact && (
         <div className="workspace-window-overflow pointer-events-auto shrink-0 [-webkit-app-region:no-drag]">
@@ -215,6 +224,11 @@ export function TitlebarControls({
                   <WeavewingMark /> Command palette
                 </MenuItem>
               </div>
+              <div data-window-overflow-action="pair">
+                <MenuItem onClick={openPairing}>
+                  <QrCodeIcon /> {PAIR_ACTION_LABEL}
+                </MenuItem>
+              </div>
               {terminalOverflowControl && (
                 <div data-window-overflow-action="terminal">{terminalOverflowControl}</div>
               )}
@@ -223,6 +237,37 @@ export function TitlebarControls({
         </div>
       )}
     </div>
+  );
+}
+
+/** Opens Settings → Environments with the pairing wizard on its first step. */
+function useOpenPairing() {
+  const navigate = useNavigate();
+  return () => {
+    openConnectWizard();
+    void navigate({ to: "/settings/connections" });
+  };
+}
+
+function PairDeviceButton({ onBackdrop }: { onBackdrop: boolean }) {
+  const openPairing = useOpenPairing();
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <Button
+            aria-label={PAIR_ACTION_LABEL}
+            className={onBackdrop ? "relative top-auto translate-y-0" : undefined}
+            onClick={openPairing}
+            size="icon-sm"
+            variant={onBackdrop ? "media-navigation" : "ghost"}
+          />
+        }
+      >
+        <QrCodeIcon className="size-3.5" />
+      </TooltipTrigger>
+      <TooltipPopup side="bottom">{PAIR_ACTION_LABEL}</TooltipPopup>
+    </Tooltip>
   );
 }
 

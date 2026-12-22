@@ -12,9 +12,22 @@ Weavewing pairs directly: over your local network or Tailscale
 
 Use direct pairing when the other device can reach the host's network address.
 
-On a desktop host, open **Settings → Privacy**, enable **Allow remote devices**,
-then create a pairing link using an address the other device can reach. Changing
-**Allow remote devices** restarts the desktop app. You can turn it off in the same place.
+Every way into a machine is listed under **Settings → Environments → Remote
+access**: **Allow remote devices**, **Tailscale HTTPS**, **Tailcat** and
+**Tailnet pairing**. The first row shows which routes are on. With more than one
+machine, choose which one the section shows.
+
+On a desktop host, enable **Allow remote devices** there, then create a pairing
+link. Changing **Allow remote devices** restarts the desktop app. You can turn it
+off in the same place.
+
+To pair a phone, tablet or browser, open **Pair a device or add a computer** on the
+same page and choose **A phone, tablet or browser**. The next step asks where the
+device will connect from: **The same network**, **My tailnet** or **Anywhere**
+(Tailcat). A route that is off can be turned on from that step. The link and QR
+code then use the route you chose. If you choose nothing, they use the first
+route another device can open, and Tailcat when it is the only one. A link is
+never made for an address only this computer can open.
 
 For a command-line host, choose the local network in `weavewing up`, or run:
 
@@ -33,7 +46,7 @@ weavewing pair
 ```
 
 Scan the QR code on your phone or paste the pairing URL into the receiving app:
-on web and desktop, **Settings → Environments → Connect a device or computer**,
+on web and desktop, **Settings → Environments → Pair a device or add a computer**,
 then **Another computer** and **Link or address**; on mobile, **Settings →
 Environments**. A loopback address such as `127.0.0.1` reaches only the device
 opening the link.
@@ -53,7 +66,7 @@ open. If you close it, create another link to share.
 
 ### Pair a phone with trusted computers
 
-In **Settings → Environments → Connect a device or computer**, choose **A phone,
+In **Settings → Environments → Pair a device or add a computer**, choose **A phone,
 tablet or browser**. Choose the first computer and the permissions for this phone,
 then select any additional computers under **Pair with trusted computers too**.
 The list uses **Trusted together** and shows computers where this app can create
@@ -91,7 +104,7 @@ While connected through a paired address, Weavewing also learns the
 machine's current LAN and Tailscale addresses and adds them as routes. When the
 machine's LAN address changes, for example after it joins another Wi-Fi network,
 the learned route follows it. The machine must allow network access for its LAN
-address to be learned: **Allow remote devices** in Settings → Privacy in the desktop app, or the
+address to be learned: **Allow remote devices** in Settings → Environments → Remote access in the desktop app, or the
 [local network](./background-service.md#local-network-access) choice in `weavewing up`.
 You can reorder a learned route, but not remove it; it
 goes away with the route it was learned through, or when the machine stops
@@ -146,7 +159,10 @@ Mobile keeps its manual environment selection.
 ### Tailscale HTTPS
 
 Join both devices to the same tailnet. In the desktop app, enable **Tailscale
-HTTPS** in **Settings → Privacy**. Turn it off there to remove that route.
+HTTPS** in **Settings → Environments → Remote access**. Turn it off there to
+remove that route. While **Allow remote devices** and **Tailscale HTTPS** are both
+off, the row says whether Tailscale is running on the computer; turn on **Allow
+remote devices** to use its address and to set up HTTPS.
 
 Your tailnet needs MagicDNS and HTTPS certificates enabled; see
 [Tailscale's HTTPS setup](https://tailscale.com/docs/how-to/set-up-https-certificates).
@@ -198,11 +214,13 @@ It prints a pairing link and QR code that carry the machine's tailcat address.
 The choice is saved, so the server starts tailcat again after a restart, and a
 running server picks it up without one. `weavewing status` shows whether
 tailcat is on and running, and `weavewing connect --off` turns it off. In the
-desktop or web app, use **Tailcat** in **Settings → Privacy**; the row shows
-whether tailcat is running. When you create a pairing link or QR code, choose
-**Tailcat (any network)** under **Reach this machine via**. Only that choice and
-`weavewing connect` share the tailcat address. You can keep **Allow remote
-devices** off on the host.
+desktop or web app, use **Tailcat** in **Settings → Environments → Remote
+access**; the row shows whether tailcat is running. When you pair a device,
+choose **Anywhere**, or choose **Tailcat (any network)** under **Reach this
+machine via** on a link you already made. A link also carries the tailcat
+address when tailcat is the machine's only working route. Otherwise only those
+choices and `weavewing connect` share it. You can keep **Allow remote devices**
+off on the host.
 
 The desktop and iOS apps pair through tailcat when you give them a Tailcat
 link. An app already paired over another route learns the tailcat route
@@ -223,7 +241,7 @@ yet.
 ### Pair from your tailnet without copying codes
 
 Each machine can serve a pairing page to your own Tailscale devices. Turn on
-**Tailnet pairing** in **Settings → Privacy** for every machine you want
+**Tailnet pairing** in **Settings → Environments → Remote access** for every machine you want
 to reach. On your phone or laptop, open and bookmark
 `http://<tailnet-ip>:<port>/tailnet`, for example
 `http://100.101.102.103:3773/tailnet`. The full MagicDNS name, such as
@@ -255,7 +273,7 @@ page is not served over Tailscale HTTPS or a LAN address. A server finds others 
 
 Windows and WSL are separate environments with their own projects, threads, and
 pairing links. In the Windows desktop app, open **Settings → Environments →
-Connect a device or computer**, choose a phone, tablet or browser, pick the WSL
+Pair a device or add a computer**, choose a phone, tablet or browser, pick the WSL
 server under **It may use**, and create a link. Choose its Tailscale address.
 On the other laptop or phone, add that link as described in
 [Pair over a LAN or private network](#pair-over-a-lan-or-private-network). Both
@@ -295,7 +313,7 @@ scheme uses HTTP, so include `https://` when your server uses HTTPS.
 
 ## Desktop-managed SSH
 
-In the desktop app, open **Settings → Environments → Connect a device or
+In the desktop app, open **Settings → Environments → Pair a device or add a
 computer**, choose **Another computer** and **SSH**, and enter a host or SSH alias
 such as `user@example.com`. Weavewing starts or reuses a server there and opens
 the port forward for you. Projects, provider
@@ -431,11 +449,11 @@ access applies at once. A new link or a higher level first says what will
 happen; this app then gets a pairing code from the receiving machine and links
 again with it. That takes full access to both machines from this app. A lock on a
 column means this app does not have full access to that machine; change it from
-a device that does. **Connect a device or computer → Another computer** links a
+a device that does. **Pair a device or add a computer → Another computer** links a
 new machine both ways in one step.
 
 Without full access to the receiving machine, create a link there under
-**Settings → Environments → Connect a device or computer** and use its code from
+**Settings → Environments → Pair a device or add a computer** and use its code from
 a terminal: `weavewing environment link <address> --pairing-code <code> --access <mode>`.
 
 Machines with Full access to each other in both directions are listed under
@@ -820,7 +838,7 @@ To change an existing client's permissions, create a fresh pairing link with the
 scopes it needs. In a browser opened directly on the environment, open that link
 to replace the browser's current grant. On mobile, use **Add environment** with
 the fresh link or code; in web or desktop, use **Settings → Environments →
-Connect a device or computer → Another computer**. Pairing the same environment
+Pair a device or add a computer → Another computer**. Pairing the same environment
 replaces its saved grant. Reconnecting alone does not change
 permissions.
 

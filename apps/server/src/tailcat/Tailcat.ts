@@ -38,6 +38,8 @@ const FIRST_RESTART_DELAY = Duration.seconds(1);
 const MAX_RESTART_DELAY = Duration.minutes(5);
 // A run this long was healthy, so its exit restarts from the first delay again.
 const HEALTHY_RUN = Duration.minutes(1);
+// A missing binary is looked for again this often, so an install shows up without a long wait.
+const NOT_INSTALLED_RETRY_DELAY = Duration.seconds(3);
 
 export class TailcatNotInstalledError extends Schema.TaggedError<TailcatNotInstalledError>()(
   "TailcatNotInstalledError",
@@ -170,6 +172,7 @@ export interface TailcatServeOptions {
   readonly target: { readonly host: string; readonly port: number };
   readonly setStatus: (status: ServerTailcatStatus) => Effect.Effect<void>;
   readonly firstRestartDelay?: Duration.Input;
+  readonly notInstalledRetryDelay?: Duration.Input;
 }
 
 // A tailcat that ignores SIGTERM must not keep an old address alive or block a restart.
@@ -228,7 +231,6 @@ const removeAddress = (paths: TailcatPaths) =>
 /** One `tailcat serve` run, from spawn to exit. Fails when it exits, so the caller restarts it. */
 const serveOnce = Effect.fn("Tailcat.serveOnce")(function* (options: TailcatServeOptions) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-  yield* options.setStatus({ state: "starting" });
   yield* ensureKey(options);
   // Registered before the spawn, so it runs after the child is killed and has exited.
   yield* Effect.addFinalizer(() => removeAddress(options.paths));
@@ -288,14 +290,31 @@ export const runTailcatServe = Effect.fn("Tailcat.runTailcatServe")(function* (
   options: TailcatServeOptions,
 ) {
   const firstDelay = Duration.fromInputUnsafe(options.firstRestartDelay ?? FIRST_RESTART_DELAY);
+  const notInstalledDelay = Duration.fromInputUnsafe(
+    options.notInstalledRetryDelay ?? NOT_INSTALLED_RETRY_DELAY,
+  );
   let delay = firstDelay;
+  let missing = false;
   while (true) {
     const startedAt = yield* Clock.currentTimeMillis;
+    // While the binary is missing the status stays "not-installed" between looks.
+    if (!missing) yield* options.setStatus({ state: "starting" });
     const failure = yield* Effect.flip(serveOnce(options));
     const ranFor = Duration.millis((yield* Clock.currentTimeMillis) - startedAt);
-    yield* options.setStatus({
-      state: failure._tag === "TailcatNotInstalledError" ? "not-installed" : "failed",
-    });
+    if (failure._tag === "TailcatNotInstalledError") {
+      // Looking for the binary is cheap, so it is retried at a steady short interval rather than
+      // backing off, and logged once rather than on every look.
+      if (!missing) {
+        yield* options.setStatus({ state: "not-installed" });
+        yield* Effect.logWarning("tailcat is not installed; checking again until it is");
+      }
+      missing = true;
+      delay = firstDelay;
+      yield* Effect.sleep(notInstalledDelay);
+      continue;
+    }
+    missing = false;
+    yield* options.setStatus({ state: "failed" });
     // The error never carries tailcat's output, so it is safe to log.
     yield* Effect.logWarning("tailcat stopped; restarting", {
       reason: failure._tag,

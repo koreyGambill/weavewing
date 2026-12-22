@@ -1,5 +1,7 @@
 import { create } from "zustand";
 
+import type { PairingVia } from "../ConnectionsSettings.logic";
+
 export type Kind = "device" | "computer";
 export type How = "qr" | "link" | "address" | "ssh";
 
@@ -8,20 +10,21 @@ export interface WizardState {
   readonly step: number;
   readonly kind: Kind | null;
   readonly how: How | null;
+  /** Where a device will connect from; null lets the share panel pick a working route. */
+  readonly via: PairingVia | null;
 }
 
-export const CLOSED: WizardState = { open: false, step: 0, kind: null, how: null };
+export const CLOSED: WizardState = { open: false, step: 0, kind: null, how: null, via: null };
 
 export const useWizardStore = create<WizardState>(() => CLOSED);
 
-/** Links that ask for a computer to be added open the wizard on its "How" step. */
-export const CONNECT_COMPUTER_HASH = "connect-computer";
+/** The one name for pairing: the button, the wizard title, the palette command and the icon. */
+export const PAIR_ACTION_LABEL = "Pair a device or add a computer";
 
-/** Opens the Connect wizard; for a computer it starts at "How", with a link or address chosen. */
-export function openConnectWizard(kind: Kind | null = null) {
-  useWizardStore.setState(
-    kind === "computer"
-      ? { open: true, step: 1, kind, how: "address" }
-      : { ...CLOSED, open: true, kind },
-  );
+/** A link from elsewhere in the app opens the wizard by landing on Environments with this hash. */
+export const CONNECT_WIZARD_HASH = "connect-wizard";
+
+/** The one way in: every entry point opens the wizard on its first step, with nothing chosen. */
+export function openConnectWizard() {
+  useWizardStore.setState({ ...CLOSED, open: true });
 }

@@ -1318,7 +1318,8 @@ it("folds the command palette and history first, then the remaining window actio
   resize(0.5);
   await expect.element(button("Recent Threads")).toBeVisible();
   resize(0.217);
-  await vi.waitFor(() => expect(stage()).toBe("1"));
+  // Pairing, the palette and history fold together, so the first fold is two steps in.
+  await vi.waitFor(() => expect(stage()).toBe("2"));
   await expect.element(menu).toBeVisible();
   await menu.click({ timeout: 1500 });
   await expect.element(page.getByRole("menuitem", { name: "Command palette" })).toBeVisible();
@@ -1329,7 +1330,7 @@ it("folds the command palette and history first, then the remaining window actio
   await userEvent.keyboard("{Escape}");
 
   resize(0.1);
-  await vi.waitFor(() => expect(stage()).toBe("5"));
+  await vi.waitFor(() => expect(stage()).toBe("6"));
   await expect.element(button("Toggle main sidebar")).toBeVisible();
   await expect.element(menu).toBeVisible();
   await menu.click({ timeout: 1500 });
@@ -1338,6 +1339,7 @@ it("folds the command palette and history first, then the remaining window actio
     "Go forward",
     "Recent Threads",
     "Command palette",
+    "Pair a device or add a computer",
     /Drop-down terminal/,
   ]) {
     await expect.element(page.getByRole("menuitem", { name })).toBeVisible();
@@ -1360,10 +1362,10 @@ it("folds the command palette and history first, then the remaining window actio
   await expect.element(menu).not.toBeInTheDocument();
 
   shell.style.paddingLeft = "145px";
-  await vi.waitFor(() => expect(stage()).toBe("2"));
+  await vi.waitFor(() => expect(stage()).toBe("3"));
   await expect.element(button("Recent Threads")).not.toBeInTheDocument();
   shell.style.paddingLeft = "75px";
-  await vi.waitFor(() => expect(stage()).toBe("5"));
+  await vi.waitFor(() => expect(stage()).toBe("6"));
   await expect.element(button("Toggle main sidebar")).toBeVisible();
 });
 

@@ -37,6 +37,13 @@ const state = vi.hoisted(() => ({
   connectPairing: vi.fn(),
   createPairingCredential: vi.fn(),
   revokePairingLink: vi.fn(),
+  updateSettings: vi.fn(),
+  canWriteAccess: true,
+}));
+
+vi.mock(import("../../../hooks/useSettings"), async (original) => ({
+  ...(await original()),
+  useUpdateEnvironmentSettings: (() => state.updateSettings) as never,
 }));
 
 vi.mock(import("~/connection/onboarding"), async (original) => ({
@@ -69,6 +76,7 @@ vi.mock(import("../../../state/entities"), async (original) => ({
 vi.mock(import("../../../state/session"), async (original) => ({
   ...(await original()),
   readEnvironmentScope: () => true,
+  useEnvironmentScope: () => state.canWriteAccess,
   useEnvironmentSessionState: (() => ({
     data: { authenticated: true, scopes: [...AuthStandardClientScopes] },
     hasError: false,
@@ -549,6 +557,62 @@ describe("PairDeviceForm", () => {
     await expect.element(removeAdvice).not.toBeInTheDocument();
   });
 
+  it("opens the share panel on Tailcat, not loopback, when it is the only working route", async () => {
+    setup([]);
+    using _clock = vi.spyOn(Date, "now").mockReturnValue(NOW);
+    state.createPairingCredential.mockResolvedValue(issuedGrant("laptop"));
+    const laptop = connectedServer(serviceId, "Laptop", AuthStandardClientScopes, []);
+    const withTailcat = {
+      ...laptop,
+      environment: {
+        ...laptop.environment,
+        serverConfig: {
+          ...laptop.environment.serverConfig,
+          settings: { ...DEFAULT_SERVER_SETTINGS, tailcatEnabled: true },
+          tailcat: { state: "running", address: "tcAddress" },
+        },
+      },
+    } as unknown as ReachServer;
+    await using screen = await render(<PairDeviceForm servers={[withTailcat]} qr />);
+
+    await userEvent.click(screen.getByRole("button", { name: "Create QR code" }));
+
+    await expect
+      .element(screen.getByRole("radio", { name: /Tailcat \(any network\)/ }))
+      .toBeChecked();
+    await expect
+      .element(screen.getByText("http://127.0.0.1/pair#token=laptop-code&tailcat=tcAddress"))
+      .toBeInTheDocument();
+  });
+
+  it("opens the share panel on the route chosen for the device, else a direct address", async () => {
+    setup([]);
+    using _clock = vi.spyOn(Date, "now").mockReturnValue(NOW);
+    state.createPairingCredential.mockResolvedValue(issuedGrant("laptop"));
+    const laptop = connectedServer(serviceId, "Laptop");
+    const withTailcat = {
+      ...laptop,
+      environment: {
+        ...laptop.environment,
+        serverConfig: {
+          ...laptop.environment.serverConfig,
+          settings: { ...DEFAULT_SERVER_SETTINGS, tailcatEnabled: true },
+          tailcat: { state: "running", address: "tcAddress" },
+        },
+      },
+    } as unknown as ReachServer;
+    {
+      await using screen = await render(<PairDeviceForm servers={[withTailcat]} qr />);
+      await userEvent.click(screen.getByRole("button", { name: "Create QR code" }));
+      await expect.element(screen.getByRole("radio", { name: /^Tailscale/ })).toBeChecked();
+    }
+    await using screen = await render(<PairDeviceForm servers={[withTailcat]} qr via="tailcat" />);
+    await userEvent.click(screen.getByRole("button", { name: "Create QR code" }));
+    await expect
+      .element(screen.getByRole("radio", { name: /Tailcat \(any network\)/ }))
+      .toBeChecked();
+  });
+
   it("names the computer when revoking a single link finds nothing to revoke", async () => {
     setup([]);
     using _clock = vi.spyOn(Date, "now").mockReturnValue(NOW);
@@ -598,10 +662,30 @@ describe("PairDeviceForm", () => {
 });
 
 describe("ConnectWizard", () => {
-  it("resets the wizard when opening Tailcat settings from a pairing link", async () => {
+  it("opens on the first step with nothing chosen when a link from elsewhere asks for it", async () => {
+    setup([]);
+    useWizardStore.setState(CLOSED);
+    await using _screen = await render(
+      <ConnectWizard
+        model={buildReachModel({ servers: [] })}
+        servers={[connectedServer(serviceId, "Laptop")]}
+        change={{} as SquareChangeState}
+      />,
+      { router: "/settings/connections#connect-wizard" },
+    );
+
+    await expect.element(page.getByText("A phone, tablet or browser")).toBeVisible();
+    expect(useWizardStore.getState()).toEqual({ ...CLOSED, open: true });
+    await expect.element(page.getByRole("button", { name: "Next" })).toBeDisabled();
+  });
+
+  it("asks where the device connects from, and resets when a pairing link opens Remote access", async () => {
     setup([]);
     using _clock = vi.spyOn(Date, "now").mockReturnValue(NOW);
     state.createPairingCredential.mockResolvedValue(issuedGrant("laptop"));
+    // Without access-write the panel cannot turn Tailcat on, so it points at Settings instead.
+    state.canWriteAccess = false;
+    using _restore = { [Symbol.dispose]: () => void (state.canWriteAccess = true) };
     openConnectWizard();
     await using screen = await render(
       <ConnectWizard
@@ -613,13 +697,58 @@ describe("ConnectWizard", () => {
 
     await userEvent.click(page.getByText("A phone, tablet or browser"));
     await userEvent.click(page.getByRole("button", { name: "Next" }));
-    await userEvent.click(page.getByText("QR code", { exact: true }));
+    // The server's one working route is chosen; Tailcat is off, so it cannot be picked.
+    await expect.element(page.getByRole("radio", { name: /My tailnet/ })).toBeChecked();
+    await expect.element(page.getByRole("radio", { name: /Anywhere/ })).toBeDisabled();
+    await expect.element(page.getByRole("radio", { name: /The same network/ })).toBeDisabled();
     await userEvent.click(page.getByRole("button", { name: "Next" }));
     await userEvent.click(page.getByRole("button", { name: "Create QR code" }));
-    await userEvent.click(page.getByRole("link", { name: "Settings → Privacy → Tailcat" }));
+    await userEvent.click(
+      page.getByRole("link", { name: "Settings → Environments → Remote access" }),
+    );
 
-    expect(screen.router?.state.location.pathname).toBe("/settings/privacy");
+    expect(screen.router?.state.location.pathname).toBe("/settings/connections");
     expect(useWizardStore.getState()).toEqual(CLOSED);
+  });
+
+  it("reopens later steps from the header while the earlier choices still stand", async () => {
+    setup([]);
+    openConnectWizard();
+    await using _screen = await render(
+      <ConnectWizard
+        model={buildReachModel({ servers: [] })}
+        servers={[connectedServer(serviceId, "Laptop")]}
+        change={{} as SquareChangeState}
+      />,
+    );
+
+    // Nothing is chosen yet, so no later step opens.
+    await expect.element(page.getByRole("button", { name: "How, step 2" })).toBeDisabled();
+    await userEvent.click(page.getByText("A phone, tablet or browser"));
+    await userEvent.click(page.getByRole("button", { name: "Next" }));
+    await userEvent.click(page.getByRole("button", { name: "Next" }));
+    await userEvent.click(page.getByRole("button", { name: "What, step 1" }));
+    await expect.element(page.getByText("A phone, tablet or browser")).toBeVisible();
+
+    await userEvent.click(page.getByRole("button", { name: "Access, step 3" }));
+    await expect.element(page.getByRole("button", { name: "Create QR code" })).toBeVisible();
+  });
+
+  it("turns Tailcat on from the share panel when the off route is picked", async () => {
+    setup([]);
+    using _clock = vi.spyOn(Date, "now").mockReturnValue(NOW);
+    state.createPairingCredential.mockResolvedValue(issuedGrant("laptop"));
+    state.updateSettings.mockReset();
+    await using screen = await render(
+      <PairDeviceForm servers={[connectedServer(serviceId, "Laptop")]} qr />,
+    );
+
+    await userEvent.click(screen.getByRole("button", { name: "Create QR code" }));
+    await userEvent.click(screen.getByRole("radio", { name: /Tailcat \(any network\)/ }));
+
+    await vi.waitFor(() =>
+      expect(state.updateSettings).toHaveBeenCalledWith({ tailcatEnabled: true }),
+    );
   });
 
   it("adds a computer from the How step's Next, and never opens Access without one", async () => {
@@ -633,6 +762,9 @@ describe("ConnectWizard", () => {
     );
 
     await userEvent.click(page.getByText("Another computer"));
+    // A computer is added through Next, so the header opens How but not Access.
+    await expect.element(page.getByRole("button", { name: "How, step 2" })).toBeEnabled();
+    await expect.element(page.getByRole("button", { name: "Access, step 3" })).toBeDisabled();
     await userEvent.click(page.getByRole("button", { name: "Next" }));
     await userEvent.click(page.getByText("Link or address"));
     await expect.element(page.getByPlaceholder("backend.example.com")).toBeVisible();

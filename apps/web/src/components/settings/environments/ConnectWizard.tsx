@@ -20,7 +20,11 @@ import { useEffect, useState } from "react";
 import { authEnvironment } from "~/state/auth";
 import { useServerConfigs } from "~/state/entities";
 import type { EnvironmentPresentation } from "~/state/environments";
-import { readEnvironmentScope, useEnvironmentSessionState } from "~/state/session";
+import {
+  readEnvironmentScope,
+  useEnvironmentScope,
+  useEnvironmentSessionState,
+} from "~/state/session";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { useUiStateStore } from "~/uiStateStore";
 import { ManagedControl } from "../../ManagedPolicy";
@@ -41,13 +45,22 @@ import { PairingClientsList, PairingExpiresIn } from "../AuthorizedClientsSettin
 import { useDeadlinePassed } from "~/hooks/useDeadline";
 import { useNowSecond } from "~/hooks/useNowSecond";
 import {
+  describeTailcatStatus,
   isProtectedPairingEndpoint,
   isQrShareableEndpoint,
+  isTailscaleHttpsEndpoint,
+  missingTailscaleEndpointDescription,
+  type PairingVia,
+  type RemoteAccessRouteState,
+  remoteAccessRouteStates,
   selectPairingEndpoint,
   selectPeerPairingEndpoint,
   serverPairingEndpoints,
   togglePairingScopeSelection,
 } from "../ConnectionsSettings.logic";
+import { CopyTailcatInstallButton, useTailcatChange, useTailcatInstallHint } from "../TailcatRow";
+import { cn } from "~/lib/utils";
+import { useDesktopRemoteAccess } from "./useDesktopRemoteAccess";
 import { isLoopbackHostname } from "~/environments/primary";
 import { type DeviceLevel, deviceScopes, joinsTrusted, planConnect } from "./connectPlan.logic";
 import {
@@ -60,7 +73,7 @@ import {
 } from "./reachModel.logic";
 import {
   CLOSED,
-  CONNECT_COMPUTER_HASH,
+  CONNECT_WIZARD_HASH,
   type How,
   type Kind,
   openConnectWizard,
@@ -72,10 +85,8 @@ import type { ReachServer } from "./useReachModel";
 import type { SquareChangeState } from "./useSquareChange";
 
 const HOW_CHOICES: Record<Kind, ReadonlyArray<{ value: How; title: string; detail: string }>> = {
-  device: [
-    { value: "qr", title: "QR code", detail: "Scan this screen." },
-    { value: "link", title: "Link", detail: "Copy a link to open on the device." },
-  ],
+  // A device chooses where it connects from instead; its QR code and link come together.
+  device: [],
   computer: [
     { value: "address", title: "Link or address", detail: "Type its address and a code from it." },
     { value: "ssh", title: "SSH", detail: "You can already ssh in. No code needed." },
@@ -124,7 +135,7 @@ function Tiles<T extends string>({
 }
 
 /**
- * The one way to hand out access and to add a computer: "+ Connect a device or computer". A
+ * The one way to hand out access and to add a computer: "+ Pair a device or add a computer". A
  * device gets a pairing link on one server; a computer is added here, then linked both ways.
  */
 export function ConnectWizard({
@@ -136,17 +147,18 @@ export function ConnectWizard({
   readonly servers: ReadonlyArray<ReachServer>;
   readonly change: SquareChangeState;
 }) {
-  const { open, step, kind, how } = useWizardStore();
+  const { open, step, kind, how, via } = useWizardStore();
   const set = (next: Partial<WizardState>) => useWizardStore.setState(next);
   const hash = useLocation({ select: (location) => location.hash });
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- a link from elsewhere asks for the wizard through the URL
   useEffect(() => {
-    if (hash === CONNECT_COMPUTER_HASH) openConnectWizard("computer");
+    if (hash === CONNECT_WIZARD_HASH) openConnectWizard();
   }, [hash]);
   const canSsh = window.desktopBridge !== undefined;
   const howChoices =
     kind === null ? [] : HOW_CHOICES[kind].filter((c) => c.value !== "ssh" || canSsh);
-  const ready = step === 0 ? kind !== null : step === 1 ? how !== null : true;
+  const ready = step === 0 ? kind !== null : step === 1 ? kind === "device" || how !== null : true;
+  const routeServer = pairingTarget(servers)[0] ?? null;
   const saved = servers
     .map((server) => server.environment)
     .filter((environment) => environment.entry.target._tag !== "PrimaryConnectionTarget");
@@ -154,6 +166,12 @@ export function ConnectWizard({
   // On a computer's How step, Next submits its fields, so Access opens only with one added.
   const addsComputer = step === 1 && kind === "computer" && (how === "address" || how === "ssh");
   const hasComputer = otherComputers(servers).length > 0;
+  // A later step opens from the header while the choices before it still stand, so going back to
+  // look does not mean pressing Next again. Adding a computer still goes through Next, which
+  // submits its fields.
+  const howSettled =
+    kind === "device" || how === "link" || (step === 0 && how !== null && hasComputer);
+  const reachableStep = Math.max(step, kind === null ? 0 : howSettled ? 2 : 1);
 
   return (
     <SettingsSearchTarget {...searchableSetting("connect")} className="px-3 sm:px-4">
@@ -170,17 +188,17 @@ export function ConnectWizard({
           render={
             <Button size="sm" variant="default">
               <PlusIcon className="size-3.5" />
-              Connect a device or computer
+              Pair a device or add a computer
             </Button>
           }
         />
         <WizardPopup>
-          <WizardHeader title="Connect a device or computer">
+          <WizardHeader title="Pair a device or add a computer">
             <WizardSteps
               steps={["What", "How", "Access"]}
               currentStep={step}
               onStepChange={(next) => set({ step: next })}
-              isStepDisabled={(index) => index > step}
+              isStepDisabled={(index) => index > reachableStep}
             />
           </WizardHeader>
           <WizardPanel>
@@ -189,7 +207,7 @@ export function ConnectWizard({
                 label="What are you connecting?"
                 value={kind}
                 onChange={(next) =>
-                  set({ kind: next, how: next === "computer" ? "address" : null })
+                  set({ kind: next, how: next === "computer" ? "address" : null, via: null })
                 }
                 options={[
                   {
@@ -204,6 +222,20 @@ export function ConnectWizard({
                   },
                 ]}
               />
+            ) : step === 1 && kind === "device" ? (
+              routeServer === null ? (
+                <p className="text-sm text-muted-foreground">
+                  This app cannot hand out access on any server. Pair from a device with full access
+                  to one.
+                </p>
+              ) : (
+                <PairingRouteStep
+                  key={routeServer.input.environmentId}
+                  server={routeServer}
+                  via={via}
+                  onChange={(next) => set({ via: next })}
+                />
+              )
             ) : step === 1 ? (
               <div className="space-y-3">
                 <Tiles<How>
@@ -239,7 +271,7 @@ export function ConnectWizard({
                 ) : null}
               </div>
             ) : kind === "device" || how === "link" ? (
-              <PairDeviceForm servers={servers} model={model} qr={how === "qr"} />
+              <PairDeviceForm servers={servers} model={model} qr={kind === "device"} via={via} />
             ) : (
               <ConnectComputerForm
                 model={model}
@@ -275,6 +307,152 @@ export function ConnectWizard({
         </WizardPopup>
       </Dialog>
     </SettingsSearchTarget>
+  );
+}
+
+const ROUTE_CHOICES: ReadonlyArray<{
+  readonly via: RemoteAccessRouteState["via"];
+  readonly title: string;
+  readonly detail: string;
+}> = [
+  { via: "lan", title: "The same network", detail: "Any app, on this Wi-Fi or LAN." },
+  { via: "tailnet", title: "My tailnet", detail: "Any app on a device signed in to Tailscale." },
+  {
+    via: "tailcat",
+    title: "Anywhere",
+    detail: "Tailcat relay. Desktop, iPhone and iPad apps only.",
+  },
+];
+
+/**
+ * Asks where the device will connect from, which decides the address its link carries. A route
+ * that is off can be turned on here, so nobody leaves the wizard to make pairing work.
+ */
+function PairingRouteStep({
+  server,
+  via,
+  onChange,
+}: {
+  readonly server: ReachServer;
+  readonly via: PairingVia | null;
+  readonly onChange: (via: PairingVia) => void;
+}) {
+  const environmentId = server.input.environmentId;
+  const serverConfig = server.environment.serverConfig;
+  const desktop = useDesktopRemoteAccess();
+  const endpoints = usePairingEndpoints(server);
+  const changeTailcat = useTailcatChange(environmentId);
+  const tailcatInstallHint = useTailcatInstallHint();
+  const canWriteAccess = useEnvironmentScope(environmentId, AuthAccessWriteScope);
+  const tailcatEnabled = serverConfig?.settings.tailcatEnabled === true;
+  const routes = remoteAccessRouteStates(endpoints, tailcatEnabled, serverConfig?.tailcat);
+  const managesHere = desktop.manageable && environmentId === desktop.primaryEnvironmentId;
+  const networkOn = desktop.exposure?.mode === "network-accessible";
+  const tailscaleHttps = managesHere ? desktop.endpoints.find(isTailscaleHttpsEndpoint) : undefined;
+  const tailscaleDetected = desktop.endpoints.some(
+    (endpoint) => endpoint.provider.id === "tailscale",
+  );
+  // With no pick yet, the route the share panel would open on is shown as chosen.
+  const chosen = routes.find((route) => route.on && route.via === via) ?? null;
+  const selected = chosen ?? routes.find((route) => route.on) ?? null;
+  const tailcatDenial = managedCapabilityDenial(serverConfig?.managedPolicy, "tailcat");
+  const turnOn = (route: RemoteAccessRouteState["via"]) => {
+    switch (route) {
+      case "lan":
+        return managesHere && !networkOn && desktop.remoteClientsDenial === undefined
+          ? { label: "Turn on…", run: () => desktop.requestNetworkAccess(true) }
+          : null;
+      case "tailnet":
+        if (!managesHere || desktop.tailscaleServeDenial !== undefined) return null;
+        if (tailscaleHttps && tailscaleHttps.status !== "available") {
+          return {
+            label: "Set up HTTPS…",
+            run: () => desktop.startTailscaleServeSetup(tailscaleHttps),
+          };
+        }
+        return networkOn
+          ? null
+          : { label: "Turn on…", run: () => desktop.requestNetworkAccess(true) };
+      case "tailcat":
+        return canWriteAccess && !tailcatEnabled && tailcatDenial === undefined
+          ? { label: "Turn on…", run: () => void changeTailcat(true) }
+          : null;
+    }
+  };
+  const offNote = (route: RemoteAccessRouteState["via"]) => {
+    switch (route) {
+      case "lan":
+        return managesHere
+          ? (desktop.remoteClientsDenial ?? "Off. Turning it on restarts the app.")
+          : "Off. Start the server with weavewing serve --lan.";
+      case "tailnet":
+        return managesHere
+          ? (desktop.tailscaleServeDenial ??
+              missingTailscaleEndpointDescription(desktop.exposure, tailscaleDetected))
+          : "Off. No Tailscale address is advertised by this server.";
+      case "tailcat":
+        if (!tailcatEnabled) return tailcatDenial ?? "Off.";
+        return serverConfig?.tailcat?.state === "not-installed"
+          ? `${describeTailcatStatus(true, serverConfig.tailcat)}. ${tailcatInstallHint}`
+          : (describeTailcatStatus(true, serverConfig?.tailcat) ?? "Starting tailcat…");
+    }
+  };
+  return (
+    <div className="space-y-3">
+      <div
+        role="radiogroup"
+        aria-label={`Where will it connect to ${server.input.label} from?`}
+        className="space-y-2"
+      >
+        <p className="text-xs font-medium">Where will it connect to {server.input.label} from?</p>
+        {ROUTE_CHOICES.map((choice) => {
+          const route = routes.find((entry) => entry.via === choice.via);
+          const on = route?.on === true;
+          const checked = selected?.via === choice.via;
+          const action = on ? null : turnOn(choice.via);
+          return (
+            <div
+              key={choice.via}
+              className={cn(
+                "flex items-start gap-2.5 rounded-lg border px-3 py-2 text-sm",
+                checked && "border-primary",
+              )}
+            >
+              <button
+                type="button"
+                role="radio"
+                aria-checked={checked}
+                disabled={!on}
+                onClick={() => onChange(choice.via)}
+                className="flex min-w-0 flex-1 flex-col items-start rounded-sm text-left outline-none disabled:opacity-70 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+              >
+                <span className="font-medium">{choice.title}</span>
+                <span className="text-xs text-muted-foreground">{choice.detail}</span>
+                <span className="mt-0.5 max-w-full text-xs wrap-anywhere text-muted-foreground">
+                  {on ? (route?.address ?? "On") : offNote(choice.via)}
+                </span>
+              </button>
+              {action ? (
+                <Button type="button" size="xs" variant="outline" onClick={action.run}>
+                  {action.label}
+                </Button>
+              ) : choice.via === "tailcat" &&
+                tailcatEnabled &&
+                serverConfig?.tailcat?.state === "not-installed" ? (
+                <CopyTailcatInstallButton />
+              ) : null}
+            </div>
+          );
+        })}
+      </div>
+      {selected === null ? (
+        <p className="text-xs text-warning-foreground">
+          No route into {server.input.label} is on. You can still create a pairing code and enter it
+          at an address the device can reach.
+        </p>
+      ) : null}
+      {desktop.dialogs}
+    </div>
   );
 }
 
@@ -358,7 +536,7 @@ function TrustedInviteView({
         <>
           <p className="text-sm text-muted-foreground">
             {qr
-              ? "Scan in Weavewing on your phone to pair with these computers."
+              ? "Scan in Weavewing on your phone to pair with these computers, or copy the invitation and paste it into Add environment."
               : "Copy this invitation and paste it into Add environment on your phone."}
           </p>
           {qr ? (
@@ -368,14 +546,13 @@ function TrustedInviteView({
               marginSize={4}
               title="Pair with these computers"
             />
-          ) : (
-            <Input
-              aria-label="Pairing invitation"
-              readOnly
-              value={invite.value}
-              onFocus={(event) => event.currentTarget.select()}
-            />
-          )}
+          ) : null}
+          <Input
+            aria-label="Pairing invitation"
+            readOnly
+            value={invite.value}
+            onFocus={(event) => event.currentTarget.select()}
+          />
         </>
       )}
     </div>
@@ -387,10 +564,13 @@ export function PairDeviceForm({
   servers,
   model,
   qr,
+  via = null,
 }: {
   readonly servers: ReadonlyArray<ReachServer>;
   readonly model?: ReachModel;
   readonly qr: boolean;
+  /** The route chosen for the device; the share panel opens on it when the server has it. */
+  readonly via?: PairingVia | null;
 }) {
   const candidates = pairingTarget(servers);
   const [chosen, setChosen] = useState<EnvironmentId | null>(null);
@@ -503,6 +683,7 @@ export function PairDeviceForm({
         server={server}
         candidates={candidates}
         qr={qr}
+        via={via}
         onServerChange={setChosen}
         revokeUnused={revokeUnused}
         onUnrevoked={(grant) => setUnrevokedGrants((previous) => [...previous, grant])}
@@ -517,6 +698,7 @@ function PairDeviceFields({
   trustedGroups,
   trustedPeers,
   qr,
+  via,
   onServerChange,
   revokeUnused,
   onUnrevoked,
@@ -526,6 +708,7 @@ function PairDeviceFields({
   readonly trustedGroups: ReachModel["trusted"];
   readonly trustedPeers: ReadonlyArray<ReachServer>;
   readonly qr: boolean;
+  readonly via: PairingVia | null;
   readonly onServerChange: (environmentId: EnvironmentId) => void;
   readonly revokeUnused: (grants: ReadonlyArray<IssuedPairingGrant>) => Promise<void>;
   readonly onUnrevoked: (grant: IssuedPairingGrant) => void;
@@ -741,6 +924,10 @@ function PairDeviceFields({
             environmentId={environmentId}
             tailcatEnabled={tailcatEnabled}
             tailcat={tailcat}
+            tailcatDenial={managedCapabilityDenial(
+              server.environment.serverConfig?.managedPolicy,
+              "tailcat",
+            )}
             servedByEnvironment={server.environment.entry.target._tag === "PrimaryConnectionTarget"}
             endpointUrl={null}
             endpoints={endpoints}
@@ -757,6 +944,7 @@ function PairDeviceFields({
             ]}
             createdPairingCredentials={new Map([[created.id, created.credential]])}
             sharedPairingLinkId={created.id}
+            preferredVia={via}
             revokingPairingLinkId={revoking ? created.id : null}
             onRevokePairingLink={(id) => {
               setRevoking(true);

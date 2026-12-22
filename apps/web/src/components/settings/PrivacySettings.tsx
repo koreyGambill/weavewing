@@ -13,20 +13,27 @@ import { RemoteMediaSettingsRow } from "./RemoteMediaSettingsRow";
 import { SettingsRow, SettingsSection } from "./settingsLayout";
 import { searchableSetting } from "./settingsSearch";
 
-export function PrivacyDeviceRows() {
+/** Points at Environments, where remote access is turned on and devices are paired. */
+export function PrivacyDeviceRows({ environmentId }: { readonly environmentId: EnvironmentId }) {
   return (
     <>
       <MobileAppSettingsRow />
       <SettingsRow
-        title="Pair a device"
-        description="Create a one-time link or QR code to grant a device access."
+        title="Remote access and pairing"
+        description="Choose how other devices reach this computer, and pair them, in Environments."
         control={
           <Button
             variant="outline"
             size="sm"
-            render={<Link to="/settings/connections" hash="connect" />}
+            render={
+              <Link
+                to="/settings/connections"
+                search={{ machine: environmentId }}
+                hash="remote-access"
+              />
+            }
           >
-            Open pairing
+            Open Environments
           </Button>
         }
       />

@@ -25,7 +25,7 @@ import { environmentPresentations, useEnvironmentPresentation } from "../../stat
 import { handoffThreadDialogAtom, peerLinkEnvironment } from "../../state/peerLinks";
 import { useEnvironmentQuery } from "../../state/query";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { CONNECT_COMPUTER_HASH } from "../settings/environments/connectWizardStore";
+import { CONNECT_WIZARD_HASH } from "../settings/environments/connectWizardStore";
 import { Button } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
@@ -208,7 +208,7 @@ function ThreadHandoffDialog({ thread }: { readonly thread: ScopedThreadRef }) {
               ) : (
                 <Button
                   render={
-                    <Link to="/settings/connections" hash={CONNECT_COMPUTER_HASH} onClick={close} />
+                    <Link to="/settings/connections" hash={CONNECT_WIZARD_HASH} onClick={close} />
                   }
                 >
                   Connect to machine
