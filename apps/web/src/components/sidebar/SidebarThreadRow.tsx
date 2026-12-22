@@ -1086,6 +1086,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
   const handleSnoozePreset = (preset: Pick<SnoozePreset, "snoozedUntil">) => {
     onSnooze(threadRef, preset);
   };
+  const [arcMenuOpen, setArcMenuOpen] = useState(false);
   const [snoozeMenuOpenRaw, setSnoozeMenuOpen] = useState(false);
   // The React Compiler caches render results on their inputs, so a clock read
   // here would stay frozen until `thread` changes and a queued-turn gate would
@@ -1390,9 +1391,31 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
   const need = sidebarThreadNeed(thread, status, props.waitingCardsEnabled);
   // Busy threads are what the user looks for, so only threads at rest step back.
   const quiet = need === null && shouldRecede && status !== "working" && status !== "preparing";
-  const arcName = fields.arc && props.namesArc ? initiatives?.[0]?.name : undefined;
-  const labels = fields.labels && thread.tags?.length ? thread.tags.join(", ") : undefined;
-  const names = [arcName, labels].filter(Boolean).join(" · ");
+  const arcs = initiatives ?? [];
+  const labels = fields.labels && thread.tags?.length ? thread.tags.join(", ") : null;
+  const arcChoice = (named: boolean) =>
+    props.homeArcId !== undefined &&
+    props.onChooseArc &&
+    props.onGoToArc &&
+    arcs.some(({ id, status }) => id !== props.homeArcId && status !== "dropped") ? (
+      <SidebarArcChoice
+        arcs={arcs}
+        homeId={props.homeArcId}
+        threadTitle={thread.title}
+        named={named}
+        onOpenChange={setArcMenuOpen}
+        onChoose={(arcId) => props.onChooseArc?.(threadKey, arcId)}
+        onGoTo={props.onGoToArc}
+      />
+    ) : null;
+  const arcNames = !fields.arc ? null : props.namesArc && arcs[0] ? (
+    <span className="flex min-w-0 shrink-2 gap-1">
+      <span className="truncate">{arcs[0].name}</span>
+      {arcs.length > 1 ? <span className="shrink-0">+{arcs.length - 1}</span> : null}
+    </span>
+  ) : (
+    arcChoice(true)
+  );
   const showsProject = (fields.project || props.marksProject) && props.project !== null;
   const showsMachine = fields.machine || props.marksMachine;
   const icons = (
@@ -1435,26 +1458,23 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
       {icons}
     </span>
   );
-  // Detailed always has its second line, so its rows keep one height; Compact only for names.
-  const secondLine = compact ? (
-    names ? (
-      <span className="truncate">{names}</span>
-    ) : null
-  ) : (
+  // A row with nothing to add stays one line; the empty line hides itself.
+  const secondLine = (
     <>
-      {showsProject && props.project ? (
+      {!compact && showsProject && props.project ? (
         <span className="flex max-w-1/2 min-w-0 shrink-0 items-center gap-1">
           <ProjectFavicon project={props.project} className="size-3.5 shrink-0" />
           <span className="truncate">{projectDisplayName}</span>
         </span>
       ) : null}
-      {names ? <span className="min-w-0 shrink-2 truncate">{names}</span> : null}
-      {ownBranch ? (
-        <span className="flex min-w-14 flex-1">{ownBranch}</span>
-      ) : (
-        <span className="flex-1" />
+      {arcNames}
+      {labels ? <span className="min-w-0 shrink-2 truncate">{labels}</span> : null}
+      {compact ? null : (
+        <>
+          {ownBranch ? <span className="flex min-w-14 flex-1">{ownBranch}</span> : null}
+          {icons}
+        </>
       )}
-      {icons}
     </>
   );
   // One cap for every row, so a narrow sidebar flattens deep forks evenly instead of leaving any
@@ -1471,7 +1491,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
       className={cn("relative list-none", branch && "ps-6", sortable?.isDragging && "z-20")}
     >
       {trail === null ? null : <SidebarArcTrail place={trail} short={compact} />}
-      <Tooltip disabled={isRenaming || snoozeMenuOpen || sortable?.isDragging}>
+      <Tooltip disabled={isRenaming || snoozeMenuOpen || arcMenuOpen || sortable?.isDragging}>
         <TooltipTrigger
           render={
             <div
@@ -1623,30 +1643,20 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
               </span>
             )}
           </div>
-          {secondLine ? (
-            <div
-              className={cn(
-                "flex h-4 min-w-0 items-center gap-1.5 overflow-hidden text-xs text-sidebar-muted-foreground",
-                branch || compact ? "ps-5.5" : "ps-6",
-              )}
-            >
-              {secondLine}
-            </div>
-          ) : null}
+          <div
+            className={cn(
+              "flex h-4 min-w-0 items-center gap-1.5 overflow-hidden text-xs text-sidebar-muted-foreground empty:hidden",
+              branch || compact ? "ps-5.5" : "ps-6",
+            )}
+          >
+            {secondLine}
+          </div>
           {need && fields.need ? (
             <SidebarNeedLine need={need} className={branch || compact ? "ps-5.5" : "ps-6"} />
           ) : null}
           {rowActions(
             cn("end-1 h-5 bg-sidebar", compact ? "top-0.5" : "top-1.5"),
-            props.homeArcId !== undefined && props.onChooseArc && props.onGoToArc ? (
-              <SidebarArcChoice
-                arcs={initiatives ?? []}
-                homeId={props.homeArcId}
-                threadTitle={thread.title}
-                onChoose={(arcId) => props.onChooseArc?.(threadKey, arcId)}
-                onGoTo={props.onGoToArc}
-              />
-            ) : null,
+            arcNames === null ? arcChoice(false) : null,
           )}
         </TooltipTrigger>
         {detailsTooltip}

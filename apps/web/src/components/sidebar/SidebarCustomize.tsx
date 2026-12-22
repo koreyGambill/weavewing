@@ -224,7 +224,7 @@ export function SidebarCustomize(props: {
     >
       <PopoverTrigger
         ref={triggerRef}
-        render={<SidebarHeaderIconButton label="Thread list options" />}
+        render={<SidebarHeaderIconButton label="Thread list options" active={open} />}
       >
         <EyeIcon className="size-4" />
       </PopoverTrigger>
@@ -356,7 +356,7 @@ export function SidebarCustomize(props: {
               {SIDEBAR_FIELDS.filter((field) => field.part === part).map(({ id, label }) => (
                 <FieldToggle
                   key={id}
-                  label={label}
+                  label={id === "arc" && list.group === "arcs" ? "Also in" : label}
                   shown={fields[id]}
                   changed={isChanged(id satisfies SidebarFieldId)}
                   onChange={(shown) => setField(id, shown)}

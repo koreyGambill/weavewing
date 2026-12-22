@@ -1,6 +1,7 @@
 import type { Group } from "@weave/contracts";
 import { CornerDownRightIcon, WaypointsIcon } from "lucide-react";
 
+import { cn } from "~/lib/utils";
 import {
   Menu,
   MenuGroup,
@@ -14,17 +15,22 @@ import {
   MenuTrigger,
 } from "../ui/menu";
 
-/** A row's other arcs: how many, where they are, and which one lists the thread. */
+/** A row's other arcs: which they are, or how many, and a menu to list the thread under one. */
 export function SidebarArcChoice({
   arcs,
   homeId,
   threadTitle,
+  named,
+  onOpenChange,
   onChoose,
   onGoTo,
 }: {
   arcs: readonly Pick<Group, "id" | "name" | "status">[];
   homeId: string;
   threadTitle: string;
+  /** Says "Also in" with the first arc's name, instead of a count. */
+  named: boolean;
+  onOpenChange: (open: boolean) => void;
   onChoose: (arcId: string) => void;
   onGoTo: (arcId: string) => void;
 }) {
@@ -35,25 +41,39 @@ export function SidebarArcChoice({
   return (
     // The row under the menu opens the thread, drags and has its own menu.
     <span
-      className="flex shrink-0"
+      className={named ? "flex min-w-0 shrink-2" : "flex shrink-0"}
       onClick={(event) => event.stopPropagation()}
       onDoubleClick={(event) => event.stopPropagation()}
       onPointerDown={(event) => event.stopPropagation()}
       onKeyDown={(event) => event.stopPropagation()}
       onContextMenu={(event) => event.stopPropagation()}
     >
-      <Menu>
+      <Menu onOpenChange={onOpenChange}>
         <MenuTrigger
           render={
             <button
               type="button"
               aria-label={label}
-              className="flex h-5 cursor-pointer items-center gap-0.5 rounded-sm px-0.5 text-xs tabular-nums text-sidebar-muted-foreground outline-none hover:bg-sidebar-row-active hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+              className={cn(
+                "flex min-w-0 cursor-pointer items-center rounded-sm text-xs tabular-nums text-sidebar-muted-foreground outline-none hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                named
+                  ? "h-4 gap-1 hover:underline"
+                  : "h-5 gap-0.5 px-0.5 hover:bg-sidebar-row-active",
+              )}
             />
           }
         >
-          <WaypointsIcon aria-hidden className="size-3" />
-          {others.length}
+          {named ? (
+            <>
+              <span className="truncate">Also in {others[0]!.name}</span>
+              {others.length > 1 ? <span className="shrink-0">+{others.length - 1}</span> : null}
+            </>
+          ) : (
+            <>
+              <WaypointsIcon aria-hidden className="size-3" />
+              {others.length}
+            </>
+          )}
         </MenuTrigger>
         <MenuPopup align="start" className="max-w-80">
           <MenuGroup>

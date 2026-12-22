@@ -1850,6 +1850,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     : [];
   const initiativeFilter =
     filterableInitiatives.find((group) => group.id === storedInitiativeFilter) ?? null;
+  const isFiltered =
+    scopedProjectGroups.length > 0 ||
+    environmentScope !== null ||
+    automationFilter !== "show" ||
+    remoteSubagentFilter !== "hide" ||
+    labelFilter !== null ||
+    initiativeFilter !== null;
   const initiativeFilterThreadKeys =
     initiativeFilter === null
       ? null
@@ -4721,6 +4728,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   <ComboboxTrigger
                     render={
                       <SidebarHeaderIconButton
+                        active={projectScopeMenuState.open || isFiltered}
+                        aria-pressed={isFiltered}
                         label={`${
                           scopedProjectGroups.length > 0
                             ? `Filter threads by project: ${scopedProjectGroups.map((project) => project.displayName).join(", ")}`
@@ -4757,16 +4766,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       </span>
                     ) : (
                       <ListFilterIcon className="size-4" />
-                    )}
-                    {automationFilter === "show" &&
-                    remoteSubagentFilter === "hide" &&
-                    environmentScope === null &&
-                    labelFilter === null &&
-                    initiativeFilter === null ? null : (
-                      <span
-                        aria-hidden
-                        className="pointer-events-none absolute top-1 right-1 size-1.5 rounded-full bg-primary"
-                      />
                     )}
                   </ComboboxTrigger>
                   {/* Refocusing the trigger after a pointer close shows its focus ring and opens its tooltip. */}
