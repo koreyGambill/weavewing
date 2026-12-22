@@ -1685,7 +1685,12 @@ describe("orchestrator MCP toolkit", () => {
           });
           expect(initiativeNotes.isError).not.toBe(true);
           const folderId = GroupId.make("3d6c1a52-7e0b-4f4d-8a35-90b1c2d3e4f5");
-          const createFolder = { action: "create_group", groupId: folderId, name: "Platform" };
+          const createFolder = {
+            action: "create_group",
+            groupId: folderId,
+            name: "Platform",
+            threadIds: [parentThreadId],
+          };
           const nest = { action: "move", groupId, parentId: folderId };
           const fullAccessLink = {
             ...invocation,
@@ -1713,6 +1718,11 @@ describe("orchestrator MCP toolkit", () => {
           expect(yield* groups.list()).toEqual(beforeLinked);
           expect((yield* invoke("weave_thread_group_update", createFolder)).isError).not.toBe(true);
           expect((yield* invoke("weave_thread_group_update", nest)).isError).not.toBe(true);
+          expect(
+            (yield* groups.list()).memberships
+              .filter((membership) => membership.groupId === folderId)
+              .map(({ thread }) => thread.threadId),
+          ).toEqual([parentThreadId]);
           const underInitiative = yield* invoke("weave_thread_group_update", {
             action: "move",
             groupId: folderId,

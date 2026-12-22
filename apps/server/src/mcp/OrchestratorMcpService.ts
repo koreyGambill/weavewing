@@ -4524,16 +4524,20 @@ const make = Effect.gen(function* () {
                 commands.push({ type: "group.add-tracker-link", groupId, link: input.trackerLink });
               break;
             }
+            case "create_group":
             case "create_initiative": {
+              if (input.action === "create_group") yield* assertMayReorganize(linkCaller);
+              const leadThreadId =
+                input.action === "create_initiative" ? input.leadThreadId : undefined;
               const memberIds = new Set([
-                ...(input.leadThreadId === undefined ? [] : [input.leadThreadId]),
+                ...(leadThreadId === undefined ? [] : [leadThreadId]),
                 ...(input.threadIds ?? []),
               ]);
               commands.push({
                 type: "group.create",
                 groupId,
                 name: input.name,
-                kind: "initiative",
+                kind: input.action === "create_group" ? "group" : "initiative",
                 homeProjectId: parent.thread.projectId,
               });
               for (const threadId of memberIds) {
@@ -4542,20 +4546,10 @@ const make = Effect.gen(function* () {
                 yield* assertTargetWithinLimits(limits, target.thread);
                 commands.push({ type: "membership.add", groupId, threadId });
               }
-              if (input.leadThreadId !== undefined)
-                commands.push({ type: "group.set-lead", groupId, threadId: input.leadThreadId });
+              if (leadThreadId !== undefined)
+                commands.push({ type: "group.set-lead", groupId, threadId: leadThreadId });
               break;
             }
-            case "create_group":
-              yield* assertMayReorganize(linkCaller);
-              commands.push({
-                type: "group.create",
-                groupId,
-                name: input.name,
-                kind: "group",
-                homeProjectId: parent.thread.projectId,
-              });
-              break;
             case "move": {
               yield* assertMayReorganize(linkCaller);
               const { groups } = yield* service
