@@ -20,7 +20,7 @@ export type SidebarDensity = "compact" | "detailed";
 
 /** Every field a row or heading can show, with the density that shows it from the start. */
 export const SIDEBAR_FIELDS = [
-  { id: "need", label: "What it needs", part: "Row", compact: false, detailed: true },
+  { id: "need", label: "What it needs", part: "Row", compact: true, detailed: true },
   { id: "time", label: "Time", part: "Row", compact: true, detailed: true },
   { id: "wrap", label: "Wrap titles", part: "Row", compact: false, detailed: false },
   { id: "small", label: "Smaller titles", part: "Row", compact: false, detailed: false },
@@ -185,7 +185,8 @@ export function useSidebarList() {
         order: view.order,
         changes: { ...current.changes, [view.density]: view.fields },
       })),
-    isChanged: (id: SidebarFieldId) => changes[id] !== undefined,
+    isChanged: (id: SidebarFieldId) =>
+      fields[id] !== SIDEBAR_FIELDS.find((field) => field.id === id)![list.density],
     setField: (id: SidebarFieldId, shown: boolean) =>
       setList((current) => {
         const { [id]: _, ...others } = current.changes[current.density];
