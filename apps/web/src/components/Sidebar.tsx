@@ -523,8 +523,12 @@ interface SidebarThreadPartitionInput {
 
 const ARC_ORDER_KEY = "weave:sidebar:arc-order";
 const ARC_COLLAPSED_KEY = "weave:sidebar:arcs-collapsed";
+const ARC_CHOICES_KEY = "weave:sidebar:arc-choices";
+const ArcChoices = Schema.Record(Schema.String, Schema.String);
+const NO_ARC_CHOICES: Readonly<Record<string, string>> = {};
 const ARC_DRAG_TYPE = "application/x-weave-sidebar-arc";
 const ARC_HOLD_IDLE_MS = 4_000;
+const ARC_FOCUS_DELAY_MS = 200;
 const LOOSE_THREADS_ID = "loose";
 const SidebarIdList = Schema.Array(Schema.String);
 
@@ -666,6 +670,7 @@ function useSidebarThreads(input: {
     readonly order: SidebarOrder;
     readonly manualOrder: readonly string[];
     readonly heldOrder: readonly string[] | null;
+    readonly chosenArcs: Readonly<Record<string, string>>;
     readonly collapsedIds: ReadonlySet<string>;
   } | null;
 }) {
@@ -1369,6 +1374,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     [],
     SidebarIdList,
   );
+  const [chosenArcs, setChosenArcs] = useLocalStorage(ARC_CHOICES_KEY, NO_ARC_CHOICES, ArcChoices);
   const [heldArcOrder, setHeldArcOrder] = useState<readonly string[] | null>(null);
   const [labelFilter, setLabelFilter] = useLocalStorage(LABEL_FILTER_KEY, null, SidebarLabelFilter);
   const [groupCreation, setGroupCreation] = useState<GroupCreationTarget | null>(null);
@@ -2061,6 +2067,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           order: arcOrder,
           manualOrder: [...arcManualOrder, ...threadGroups.ungroupedOrder],
           heldOrder: heldArcOrder,
+          chosenArcs,
           collapsedIds: new Set(collapsedArcIds),
         }
       : null,
@@ -2109,6 +2116,23 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       current.includes(id) ? current.filter((candidate) => candidate !== id) : [...current, id],
     ),
   );
+  const chooseArc = useStableCallback((threadKey: string, arcId: string) =>
+    setChosenArcs((current) => ({ ...current, [threadKey]: arcId })),
+  );
+  const goToArc = useStableCallback((arcId: string) => {
+    const area = arcLayout?.entries.find(
+      (entry) => entry.kind === "area" && entry.arcs.some(({ id }) => id === arcId),
+    );
+    if (area && collapsedArcIds.includes(area.id)) toggleArc(area.id);
+    // The closing menu returns focus to its row, and an opened group has to draw first.
+    setTimeout(() => {
+      const heading = threadListRef.current?.querySelector<HTMLElement>(
+        `[data-sidebar-row="group:${CSS.escape(arcId)}"]`,
+      );
+      heading?.scrollIntoView({ block: "center" });
+      heading?.focus({ preventScroll: true, focusVisible: true } as FocusOptions);
+    }, ARC_FOCUS_DELAY_MS);
+  });
   const shownArcIds = (arcLayout?.entries ?? []).flatMap((entry) =>
     entry.kind === "arc" ? [entry.id] : [entry.id, ...entry.arcs.map((arc) => arc.id)],
   );
@@ -5295,6 +5319,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         membershipGroupId?: string,
                         trail: SidebarTrail | null = null,
                         marks: ArcRowMarks = commonPlace,
+                        homeArcId?: string,
                       ) => {
                         const threadKey = scopedThreadKey(
                           scopeThreadRef(thread.environmentId, thread.id),
@@ -5337,6 +5362,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             variant={rowVariant}
                             trail={trail}
                             compact={compactView}
+                            homeArcId={homeArcId}
+                            onChooseArc={chooseArc}
+                            onGoToArc={goToArc}
+                            namesArc={view === "recent" || section === "pinned"}
                             marksProject={thread.projectId !== marks.projectId}
                             marksMachine={thread.environmentId !== marks.environmentId}
                             navigationParent={
@@ -5487,6 +5516,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                   ? "last"
                                   : "member",
                               place,
+                              arc.id,
                             ),
                           );
                         });

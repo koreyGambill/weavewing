@@ -10,7 +10,7 @@ import { isProjectFolderDrag } from "./sidebarFolderDrag";
 import { resolveSidebarFolderDot, resolveThreadLastVisitedAt } from "../Sidebar.logic";
 import { ProjectFavicon } from "../ProjectFavicon";
 import { Button } from "../ui/button";
-import { activeThreadBorder } from "./SidebarThreadRow";
+import { activeThreadBorder } from "./sidebarRowStyles";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 
 const FOLDER_DOT_CLASS_NAME = {

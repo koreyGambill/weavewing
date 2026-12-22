@@ -78,6 +78,7 @@ function layout(
     order?: SidebarOrder;
     manualOrder?: readonly string[];
     heldOrder?: readonly string[];
+    chosenArcs?: Readonly<Record<string, string>>;
     listedElsewhere?: readonly SidebarArcThread[];
   } = {},
 ) {
@@ -88,6 +89,7 @@ function layout(
     order: options.order ?? "oldest",
     manualOrder: options.manualOrder ?? [],
     heldOrder: options.heldOrder ?? null,
+    chosenArcs: options.chosenArcs ?? {},
   });
   const ids = (list: readonly SidebarArcThread[]) => list.map(({ id }) => id as string);
   return {
@@ -140,6 +142,21 @@ describe("which arc a thread appears under", () => {
       [thread("lead", 1), thread("helper", 2, startedBy("lead"))],
     );
     expect(entries).toEqual([["led", ["lead", "helper"]]]);
+  });
+
+  it("follows the user's choice, and ignores one for an arc the thread has left", () => {
+    const groups = [
+      { id: "led", lead: "lead", members: ["helper"] },
+      { id: "chosen", members: ["lead", "helper"] },
+    ];
+    const threads = [thread("lead", 1), thread("helper", 2, startedBy("lead"))];
+    const under = (arc: string) => layout(groups, threads, { chosenArcs: { "env:lead": arc } });
+    // The thread it started follows it, as it does by default.
+    expect(under("chosen").entries).toEqual([
+      ["led", []],
+      ["chosen", ["lead", "helper"]],
+    ]);
+    expect(under("gone").entries).toEqual([["led", ["lead", "helper"]]]);
   });
 
   it("keeps the heading of an arc whose lead is pinned", () => {

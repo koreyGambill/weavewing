@@ -9,7 +9,7 @@ import {
   type SidebarListMarker,
 } from "../Sidebar.logic";
 import type { SidebarGroupDropStore } from "./SidebarThreadGroupHeader";
-import { SIDEBAR_SORTABLE_DRAG_DISABLED } from "./SidebarThreadRow";
+import { SIDEBAR_SORTABLE_DRAG_DISABLED } from "./sidebarRowStyles";
 
 const subscribeToNothing = () => () => {};
 

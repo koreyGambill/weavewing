@@ -18,7 +18,7 @@ import type {
   SidebarGroupHitRow,
   SidebarShelfHit,
 } from "./sidebarThreadGroups.logic";
-import { activeThreadBorder } from "./SidebarThreadRow";
+import { activeThreadBorder } from "./sidebarRowStyles";
 import { ThreadLabelDot } from "./threadLabelAccent";
 import { MAX_SIDEBAR_THREAD_GROUP_NAME_LENGTH } from "./sidebarThreadGroups.logic";
 

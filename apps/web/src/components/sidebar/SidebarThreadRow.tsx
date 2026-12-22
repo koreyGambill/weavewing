@@ -156,13 +156,16 @@ import { Menu, MenuItem, MenuItemDetail, MenuPopup, MenuSeparator, MenuTrigger }
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { SidebarAutomationMarker } from "./SidebarAutomationMarker";
 import { ThreadInitiativeChips, useThreadInitiatives } from "./ThreadInitiativeChips";
-import {
-  SIDEBAR_NEED_CLASS_NAME,
-  SidebarArcTrail,
-  SidebarNeedLine,
-  type SidebarTrail,
-} from "./SidebarArcs";
+import { SidebarArcTrail, SidebarNeedLine, type SidebarTrail } from "./SidebarArcs";
 import { sidebarThreadNeed } from "./sidebarArcs.logic";
+import {
+  activeThreadBorder,
+  draftPenClassName,
+  draftSurfaceClassName,
+  SIDEBAR_NEED_CLASS_NAME,
+  SIDEBAR_SORTABLE_DRAG_DISABLED,
+} from "./sidebarRowStyles";
+import { SidebarArcChoice } from "./SidebarArcChoice";
 import { useThreadIntentPrefetch } from "./useThreadIntentPrefetch";
 import { useThreadHasUnsentDraft } from "../../composerDraftStore";
 
@@ -311,6 +314,7 @@ function SidebarThreadTooltip({
   terminalStatus,
   terminalProcessCount,
   waitDetail,
+  arcNames,
   timestampFormat,
 }: {
   thread: SidebarThreadSummary;
@@ -331,6 +335,7 @@ function SidebarThreadTooltip({
   terminalProcessCount: number;
   /** What a waiting thread waits on. */
   waitDetail?: string | null;
+  arcNames?: readonly string[] | undefined;
   timestampFormat: TimestampFormat;
 }) {
   const scratchFolder = scratchThreadFolder(project, thread.worktreePath);
@@ -358,6 +363,9 @@ function SidebarThreadTooltip({
             {project ? <ProjectFavicon project={project} className="size-3 shrink-0" /> : null}
             <div className="min-w-0 wrap-anywhere text-foreground/75">{projectLabel}</div>
           </div>
+        ) : null}
+        {arcNames?.length ? (
+          <div className="min-w-0 wrap-anywhere text-foreground/75">{arcNames.join(", ")}</div>
         ) : null}
         <div>
           Created{" "}
@@ -532,9 +540,6 @@ type SortableThreadRowBag = Pick<
   "listeners" | "setNodeRef" | "isDragging"
 >;
 
-export const draftSurfaceClassName = "bg-warning/4 hover:bg-warning/8";
-export const draftPenClassName = "size-3 shrink-0 text-warning-foreground";
-
 const subscribeToNothing = () => () => {};
 
 function writeDragStyle(
@@ -552,7 +557,6 @@ function writeDragStyle(
 
 // useSortable memoizes on its `disabled` object, so a fresh one per render
 // re-renders every row and marker on each sidebar update.
-export const SIDEBAR_SORTABLE_DRAG_DISABLED = { draggable: true } as const;
 const SIDEBAR_SORTABLE_DRAG_ENABLED = { draggable: false } as const;
 
 // Takes the row's props rather than a render function: a closure from the
@@ -680,6 +684,12 @@ type SidebarThreadRowProps = {
   trail?: SidebarTrail | null | undefined;
   /** Quiet rows only: one short line, with a need named beside the title instead of under it. */
   compact?: boolean | undefined;
+  /** Quiet rows only: the arc the row sits under, so it can name and reach its others. */
+  homeArcId?: string | undefined;
+  onChooseArc?: ((threadKey: string, arcId: string) => void) | undefined;
+  onGoToArc?: ((arcId: string) => void) | undefined;
+  /** Quiet rows only: no heading names the thread's arc, so the row does. */
+  namesArc?: boolean | undefined;
   /** Quiet rows only: the project or machine differs from the rows around it. */
   marksProject?: boolean | undefined;
   marksMachine?: boolean | undefined;
@@ -1046,6 +1056,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
       branchMismatch={branchMismatch}
       terminalStatus={terminalStatus}
       waitDetail={waitDetail}
+      arcNames={variant === "quiet" ? initiatives?.map(({ name }) => name) : undefined}
       terminalProcessCount={terminalProcessCount}
       timestampFormat={props.timestampFormat}
     />
@@ -1905,6 +1916,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
     const compact = props.compact === true;
     const trail = props.trail ?? null;
     const branch = trail === "member" || trail === "last";
+    const leads = trail === "lead" || trail === "lead-only";
     const need = sidebarThreadNeed(thread, status, props.waitingCardsEnabled);
     const quiet = need === null && shouldRecede;
     return (
@@ -1927,11 +1939,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                 tabIndex={0}
                 data-sidebar-row={props.navigationRowId ?? threadKey}
                 data-sidebar-parent={props.navigationParent}
-                aria-label={
-                  trail === "lead" || trail === "lead-only"
-                    ? `${accessibility.label}, leads this arc`
-                    : accessibility.label
-                }
+                aria-label={leads ? `${accessibility.label}, leads this arc` : accessibility.label}
                 aria-description={need?.text}
                 aria-current={accessibility.current}
                 data-testid="sidebar-row-quiet"
@@ -1955,12 +1963,19 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
               selected={rowHasSelectedFill}
             />
             <div className="flex h-5 min-w-0 items-center gap-1.5">
-              <ThreadGlyph
-                threadId={thread.id}
-                seed={thread.glyphSeed}
-                working={isThreadGlyphWorking(thread)}
-                className={cn(branch || compact ? "size-4" : "size-4.5", quiet && "opacity-75")}
-              />
+              <span
+                className={cn(
+                  "flex shrink-0 items-center justify-center",
+                  leads && "-m-0.5 rounded-md bg-sidebar-foreground/10 p-0.5",
+                )}
+              >
+                <ThreadGlyph
+                  threadId={thread.id}
+                  seed={thread.glyphSeed}
+                  working={isThreadGlyphWorking(thread)}
+                  className={cn(branch || compact ? "size-4" : "size-4.5", quiet && "opacity-75")}
+                />
+              </span>
               {draftIndicator}
               {isRenaming ? (
                 title
@@ -1979,6 +1994,15 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                 </span>
               )}
               {pinIndicator}
+              {props.homeArcId !== undefined && props.onChooseArc && props.onGoToArc ? (
+                <SidebarArcChoice
+                  arcs={initiatives ?? []}
+                  homeId={props.homeArcId}
+                  threadTitle={thread.title}
+                  onChoose={(arcId) => props.onChooseArc?.(threadKey, arcId)}
+                  onGoTo={props.onGoToArc}
+                />
+              ) : null}
               {props.marksProject && props.project ? (
                 <ProjectFavicon project={props.project} className="size-3.5 shrink-0" />
               ) : null}
@@ -2023,6 +2047,10 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
             </div>
             {need && !compact ? (
               <SidebarNeedLine need={need} className={branch ? "ps-5.5" : "ps-6"} />
+            ) : props.namesArc && initiatives?.[0] ? (
+              <span className="block truncate ps-6 text-xs leading-4 text-sidebar-muted-foreground">
+                {initiatives[0].name}
+              </span>
             ) : null}
             {rowActions(cn("end-1 h-5 bg-sidebar", compact ? "top-0.5" : "top-1.5"))}
           </TooltipTrigger>
@@ -2342,15 +2370,6 @@ const scrollHighlightedResultIntoView = (node: HTMLLIElement | null) => {
 };
 
 /** The open thread's outline; a closed group header that hides the thread wears it too. */
-export function activeThreadBorder(color: "green" | "yellow" | undefined) {
-  if (color === undefined) return;
-  return cn(
-    "ring-1 ring-inset",
-    color === "green"
-      ? "ring-(color:--weavewing-green) focus-visible:ring-(color:--weavewing-green)"
-      : "ring-(color:--weavewing-yellow) focus-visible:ring-(color:--weavewing-yellow)",
-  );
-}
 
 export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props: {
   isSettled: boolean;

@@ -23,18 +23,10 @@ import {
   orderArcSymbols,
   type SidebarArcSymbol,
   sidebarThreadNeed,
-  type SidebarNeedTone,
 } from "./sidebarArcs.logic";
-import { activeThreadBorder } from "./SidebarThreadRow";
+import { activeThreadBorder, SIDEBAR_NEED_CLASS_NAME } from "./sidebarRowStyles";
 
 type Thread = EnvironmentThreadShell;
-
-export const SIDEBAR_NEED_CLASS_NAME: Record<SidebarNeedTone, string> = {
-  approve: "text-warning-foreground",
-  ask: "text-warning-foreground",
-  limit: "text-warning-foreground",
-  fail: "text-error-foreground",
-};
 
 const SUMMARY_CLASS_NAME: Record<SidebarArcSummaryPart["tone"], string> = {
   need: "font-medium text-warning-foreground",
@@ -136,7 +128,7 @@ const SYMBOL_LABEL = {
   finished: "Finished",
   quiet: null,
 } as const;
-const SYMBOLS_SHOWN = 5;
+const SYMBOLS_SHOWN = 4;
 const SYMBOLS_SHOWN_NARROW = 3;
 
 /** The threads of an arc whose rows are not showing: who is in it, and who is busy. */
@@ -291,6 +283,8 @@ export const SidebarArcHeading = memo(function SidebarArcHeading(
     goals: arc.goals,
     paused: arc.group.status === "paused",
   });
+  // Beside symbols, which already show who needs the user, works or finished, the words say the rest.
+  const unsaid = parts.filter(({ tone }) => tone === "quiet");
   const { leadElsewhere } = arc;
   // No rows of its own: every thread it has shows under another heading.
   const held = arc.threads.length === 0;
@@ -381,7 +375,7 @@ export const SidebarArcHeading = memo(function SidebarArcHeading(
           {held || compact ? null : symbols.length > 0 ? (
             <div className="-ms-0.5 flex min-w-0 items-center gap-2">
               <ArcSymbols symbols={symbols} shown={SYMBOLS_SHOWN} onOpenThread={onOpenThread} />
-              <Summary parts={parts} />
+              <Summary parts={unsaid.length > 0 ? unsaid : parts.slice(0, 1)} />
             </div>
           ) : parts.length > 0 ? (
             <Summary parts={parts} />

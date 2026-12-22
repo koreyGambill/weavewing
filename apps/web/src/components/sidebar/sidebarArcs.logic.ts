@@ -107,8 +107,8 @@ function orderSidebarEntries<E extends Sortable>(
 }
 
 /**
- * Sorts threads under their arcs, each thread once. A thread shows under an arc it leads before
- * one it only belongs to, then beside the thread that started it, then in the first open arc by
+ * Sorts threads under their arcs, each thread once. A thread shows under the arc the user chose
+ * for it. Without a choice, it shows under an arc it leads before one it only belongs to, then beside the thread that started it, then in the first open arc by
  * the arcs' own order. None of that depends on activity, so a thread never changes arcs as it runs.
  */
 export function layoutSidebarArcs<T extends SidebarArcThread>(input: {
@@ -118,6 +118,8 @@ export function layoutSidebarArcs<T extends SidebarArcThread>(input: {
   readonly listedElsewhere: readonly T[];
   readonly order: SidebarOrder;
   readonly manualOrder: readonly string[];
+  /** The arc the user chose to list a thread under, by thread key. */
+  readonly chosenArcs: Readonly<Record<string, string>>;
   /** The ids on screen while the pointer is over the list, which then keep their places. */
   readonly heldOrder: readonly string[] | null;
 }): SidebarArcLayout<T> {
@@ -176,6 +178,7 @@ export function layoutSidebarArcs<T extends SidebarArcThread>(input: {
         ? place(parentKey, new Set([...trail, key]))
         : undefined;
     const arc =
+      joined.find(({ id }) => id === input.chosenArcs[key]) ??
       led ??
       joined.find(({ id }) => id === parentHome) ??
       joined.find((candidate) => {
