@@ -1,286 +1,240 @@
 import {
-  FIXED_THREAD_ROW_ITEMS,
-  resolveThreadRowPlacement,
-  setThreadRowPlacement,
-  THREAD_ROW_ITEMS,
-} from "@weave/client-runtime/state/sidebar-row-items";
-import {
   SIDEBAR_GROUP_BY_LABEL,
   SidebarGroupBy,
 } from "@weave/client-runtime/state/sidebar-grouping";
-import type { SidebarView } from "@weave/contracts/settings";
 import * as Schema from "effect/Schema";
-import { RotateCcwIcon, XIcon } from "lucide-react";
-import type { ReactNode, RefObject } from "react";
+import { ChevronDownIcon, EyeIcon, PlusIcon, RotateCcwIcon, XIcon } from "lucide-react";
+import { type ReactNode, type RefObject, useState } from "react";
 
-import { useLocalStorage } from "../../hooks/useLocalStorage";
-import {
-  DEFAULT_QUIET_ROW_OPTIONS,
-  type QuietRowOptions,
-  useQuietRowOptions,
-} from "../../hooks/useQuietRowOptions";
-import { updateClientSettings, useClientSettings } from "../../hooks/useSettings";
-import { useSidebarGrouping } from "../../hooks/useSidebarGrouping";
-import {
-  DENSE_PROJECT_ICONS_KEY,
-  SIDEBAR_VIEWS,
-  THREAD_NUMBERS_KEY,
-} from "../../hooks/useSidebarView";
+import { cn } from "~/lib/utils";
+import { SIDEBAR_FIELDS, type SidebarFieldId, useSidebarList } from "../../hooks/useSidebarList";
 import { Button } from "../ui/button";
-import { Popover, PopoverPopup } from "../ui/popover";
-import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
-import { Switch } from "../ui/switch";
-import { RESET_SIDEBAR_ROW_LAYOUT, sidebarRowDetailsLineEnabled } from "./sidebarRowItems";
-
-interface Choice {
-  readonly id: string;
-  readonly label: string;
-}
+import {
+  Menu,
+  MenuPopup,
+  MenuRadioGroup,
+  MenuRadioItem,
+  MenuRadioItemIndicator,
+  MenuTrigger,
+} from "../ui/menu";
+import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
+import { Toggle, ToggleGroup } from "../ui/toggle-group";
+import { SidebarHeaderIconButton } from "./SidebarThreadHeader";
 
 const isSidebarGroupBy = Schema.is(SidebarGroupBy);
+const MORE_GROUPS = SidebarGroupBy.literals.filter((id) => id !== "none");
+const PARTS = ["Row", "Details", "Arcs"] as const;
 
-const ROW_OPTIONS: ReadonlyArray<{ readonly id: keyof QuietRowOptions; readonly label: string }> = [
-  { id: "need", label: "What it needs from you" },
-  { id: "time", label: "Time" },
-  { id: "project", label: "Project on every row" },
-  { id: "provider", label: "Provider" },
-  { id: "numbers", label: "Shortcut numbers" },
-];
-const TITLE_OPTIONS: typeof ROW_OPTIONS = [
-  { id: "wrapTitles", label: "Wrap long titles" },
-  { id: "smallTitles", label: "Smaller titles" },
-];
-const ARC_OPTIONS: typeof ROW_OPTIONS = [
-  { id: "summary", label: "How the work is going" },
-  { id: "symbols", label: "Symbols when closed" },
-];
-
-function Group({ title, children }: { title: string; children: ReactNode }) {
-  return (
-    <section aria-label={title} className="border-t border-border/60 px-3 py-2">
-      <h3 className="pb-1 text-xs font-medium text-muted-foreground">{title}</h3>
-      {children}
-    </section>
-  );
-}
-
-function Toggle(props: { label: string; checked: boolean; onChange: (checked: boolean) => void }) {
-  return (
-    <label className="flex min-h-7 cursor-pointer items-center justify-between gap-3 text-sm">
-      {props.label}
-      <Switch
-        aria-label={props.label}
-        checked={props.checked}
-        onCheckedChange={(checked) => props.onChange(Boolean(checked))}
-      />
-    </label>
-  );
-}
-
-function Pick(props: {
+function Choice<Id extends string>(props: {
   label: string;
-  value: string;
-  options: readonly Choice[];
-  onChange: (id: string) => void;
+  value: Id | null;
+  options: ReadonlyArray<{ readonly id: Id; readonly label: string }>;
+  onChange: (id: Id) => void;
+  after?: ReactNode;
 }) {
   return (
-    <div className="flex min-h-8 items-center justify-between gap-3 text-sm">
+    <div className="flex min-h-8 items-center justify-between gap-2 text-sm">
       {props.label}
-      <Select
-        value={props.value}
-        onValueChange={(value) => {
-          if (typeof value === "string") props.onChange(value);
-        }}
-      >
-        <SelectTrigger size="sm" className="w-40" aria-label={props.label}>
-          <SelectValue>{props.options.find(({ id }) => id === props.value)?.label}</SelectValue>
-        </SelectTrigger>
-        <SelectPopup align="end" alignItemWithTrigger={false}>
+      <span className="flex items-center gap-1">
+        <ToggleGroup
+          aria-label={props.label}
+          value={props.value === null ? [] : [props.value]}
+          onValueChange={(values) => {
+            const next = props.options.find(({ id }) => id === values[0]);
+            if (next) props.onChange(next.id);
+          }}
+        >
           {props.options.map(({ id, label }) => (
-            <SelectItem hideIndicator key={id} value={id}>
+            <Toggle key={id} value={id}>
               {label}
-            </SelectItem>
+            </Toggle>
           ))}
-        </SelectPopup>
-      </Select>
+        </ToggleGroup>
+        {props.after}
+      </span>
     </div>
   );
 }
 
-function DesignedOptions({ arcs }: { arcs: boolean }) {
-  const [options, setOptions] = useQuietRowOptions();
-  const toggles = (list: typeof ROW_OPTIONS) =>
-    list.map(({ id, label }) => (
-      <Toggle
-        key={id}
-        label={label}
-        checked={options[id]}
-        onChange={(checked) => setOptions((current) => ({ ...current, [id]: checked }))}
-      />
-    ));
+function FieldToggle(props: {
+  label: string;
+  shown: boolean;
+  changed: boolean;
+  onChange: (shown: boolean) => void;
+}) {
   return (
-    <>
-      {arcs ? <Group title="Arcs">{toggles(ARC_OPTIONS)}</Group> : null}
-      <Group title="Threads">{toggles(ROW_OPTIONS)}</Group>
-      <Group title="Titles">{toggles(TITLE_OPTIONS)}</Group>
-    </>
-  );
-}
-
-function CustomOptions() {
-  const settings = useClientSettings();
-  const [groupBy, setGroupBy] = useSidebarGrouping();
-  const [numbers, setNumbers] = useLocalStorage(THREAD_NUMBERS_KEY, false, Schema.Boolean);
-  const [icons, setIcons] = useLocalStorage(DENSE_PROJECT_ICONS_KEY, true, Schema.Boolean);
-  const detailsLine = sidebarRowDetailsLineEnabled(settings);
-  return (
-    <>
-      <Group title="Layout">
-        <Pick
-          label="Group by"
-          value={groupBy}
-          options={SidebarGroupBy.literals.map((id) => ({ id, label: SIDEBAR_GROUP_BY_LABEL[id] }))}
-          onChange={(value) => {
-            if (isSidebarGroupBy(value)) setGroupBy(value);
-          }}
-        />
-        <Toggle
-          label="Dense rows"
-          checked={settings.sidebarThreadDenseRows ?? false}
-          onChange={(checked) => updateClientSettings({ sidebarThreadDenseRows: checked })}
-        />
-        <Toggle
-          label="Wrap long titles"
-          checked={settings.sidebarThreadTitleWrap}
-          onChange={(checked) => updateClientSettings({ sidebarThreadTitleWrap: checked })}
-        />
-        <Toggle
-          label="Smaller titles"
-          checked={settings.sidebarThreadSmallText}
-          onChange={(checked) => updateClientSettings({ sidebarThreadSmallText: checked })}
-        />
-      </Group>
-      <Group title="Threads">
-        <Toggle label="Shortcut numbers" checked={numbers} onChange={setNumbers} />
-        <Toggle label="Project icons" checked={icons} onChange={setIcons} />
-        <Toggle
-          label="Labels"
-          checked={!settings.sidebarThreadHideLabels}
-          onChange={(checked) => updateClientSettings({ sidebarThreadHideLabels: !checked })}
-        />
-        {[...FIXED_THREAD_ROW_ITEMS, ...THREAD_ROW_ITEMS].map((item) => {
-          const placement = resolveThreadRowPlacement(settings.sidebarRowItems, item);
-          return (
-            <Toggle
-              key={item.id}
-              label={item.label}
-              checked={placement === "title" || (placement === "details" && detailsLine)}
-              onChange={(checked) => {
-                const shown = placement === "hidden" ? item.defaultPlacement : placement;
-                updateClientSettings({
-                  sidebarRowItems: setThreadRowPlacement(
-                    settings.sidebarRowItems,
-                    item,
-                    checked ? shown : "hidden",
-                  ),
-                  ...(checked && shown === "details" && !detailsLine
-                    ? { sidebarRowDetailsLine: true }
-                    : {}),
-                });
-              }}
-            />
-          );
-        })}
-      </Group>
-    </>
+    <button
+      type="button"
+      aria-pressed={props.shown}
+      aria-label={`${props.label}${props.changed ? ", changed" : ""}`}
+      onClick={() => props.onChange(!props.shown)}
+      className={cn(
+        "inline-flex h-6 cursor-pointer items-center gap-1 rounded-md border px-2 text-xs outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+        props.shown
+          ? "border-primary/40 bg-primary/10 text-foreground"
+          : "border-border text-muted-foreground hover:text-foreground",
+      )}
+    >
+      {props.label}
+      {props.changed ? <span aria-hidden className="size-1 rounded-full bg-primary" /> : null}
+    </button>
   );
 }
 
 /**
- * The thread list's options beside the list they change. It stays open while the list is used, so
+ * How the thread list looks, beside the list it changes. It stays open while the list is used, so
  * each change can be judged on the real threads.
  */
 export function SidebarCustomize(props: {
-  open: boolean;
-  onClose: () => void;
-  anchor: RefObject<HTMLElement | null>;
-  view: SidebarView;
-  onView: (view: SidebarView) => void;
-  order: string;
-  /** Empty where the view decides the order. */
-  orders: readonly Choice[];
-  onOrder: (id: string) => void;
+  triggerRef: RefObject<HTMLButtonElement | null>;
+  /** Keeps every thread where it is as Fixed, or its rule for new threads, is chosen. */
+  onKeepOrder: () => void;
+  onNewGroup: (() => void) | null;
 }) {
-  const [, setOptions] = useQuietRowOptions();
-  const [, setNumbers] = useLocalStorage(THREAD_NUMBERS_KEY, false, Schema.Boolean);
-  const [, setIcons] = useLocalStorage(DENSE_PROJECT_ICONS_KEY, true, Schema.Boolean);
-  const custom = props.view === "custom";
-  const reset = () => {
-    if (!custom) {
-      setOptions(DEFAULT_QUIET_ROW_OPTIONS);
-      return;
-    }
-    setNumbers(false);
-    setIcons(true);
-    updateClientSettings({
-      ...RESET_SIDEBAR_ROW_LAYOUT,
-      sidebarThreadDenseRows: false,
-      sidebarThreadTitleWrap: false,
-      sidebarThreadSmallText: false,
-      sidebarThreadHideLabels: false,
-    });
-  };
+  const { triggerRef } = props;
+  const { list, fields, choose, isChanged, setField, resetFields } = useSidebarList();
+  const [open, setOpen] = useState(false);
+  const more = list.group === "arcs" || list.group === "none" ? null : list.group;
+  const changed = SIDEBAR_FIELDS.some(({ id }) => isChanged(id));
   return (
     <Popover
-      open={props.open}
-      onOpenChange={(open, details) => {
-        if (!open && details.reason === "escape-key") props.onClose();
+      open={open}
+      onOpenChange={(next, details) => {
+        if (next || details.reason === "escape-key" || details.reason === "trigger-press") {
+          setOpen(next);
+        }
       }}
     >
+      <PopoverTrigger
+        ref={triggerRef}
+        render={<SidebarHeaderIconButton label="Thread list options" />}
+      >
+        <EyeIcon className="size-4" />
+      </PopoverTrigger>
       <PopoverPopup
-        anchor={props.anchor}
         side="right"
         align="start"
         sideOffset={12}
-        width="sm"
+        width="md"
         padding="none"
-        aria-label="Customize the thread list"
+        aria-label="Thread list options"
       >
-        <div className="flex items-center gap-1 py-1.5 ps-3 pe-1.5">
-          <h2 className="flex-1 text-sm font-medium">Customize</h2>
-          <Button size="xs" variant="ghost-muted" onClick={reset}>
-            <RotateCcwIcon />
-            Reset
-          </Button>
+        <div className="flex items-start gap-1 py-2 ps-3 pe-1.5">
+          <div className="min-w-0 flex-1 space-y-1">
+            <Choice
+              label="Group"
+              value={list.group === "arcs" || list.group === "none" ? list.group : null}
+              options={[
+                { id: "arcs", label: "Arcs" },
+                { id: "none", label: "None" },
+              ]}
+              onChange={(group) => choose({ group })}
+              after={
+                <Menu>
+                  <MenuTrigger
+                    render={
+                      <Button size="xs" variant={more === null ? "ghost-muted" : "secondary"} />
+                    }
+                  >
+                    {more === null ? "More" : SIDEBAR_GROUP_BY_LABEL[more]}
+                    <ChevronDownIcon />
+                  </MenuTrigger>
+                  <MenuPopup align="end">
+                    <MenuRadioGroup
+                      value={more ?? ""}
+                      onValueChange={(value) => {
+                        if (isSidebarGroupBy(value)) choose({ group: value });
+                      }}
+                    >
+                      {MORE_GROUPS.map((id) => (
+                        <MenuRadioItem key={id} value={id} closeOnClick>
+                          <span className="flex items-center justify-between gap-2">
+                            {SIDEBAR_GROUP_BY_LABEL[id]}
+                            <MenuRadioItemIndicator />
+                          </span>
+                        </MenuRadioItem>
+                      ))}
+                    </MenuRadioGroup>
+                  </MenuPopup>
+                </Menu>
+              }
+            />
+            <Choice
+              label="Density"
+              value={list.density}
+              options={[
+                { id: "compact", label: "Compact" },
+                { id: "detailed", label: "Detailed" },
+              ]}
+              onChange={(density) => choose({ density })}
+            />
+            <Choice
+              label="Order"
+              value={list.order}
+              options={[
+                { id: "recency", label: "Recency" },
+                { id: "fixed", label: "Fixed" },
+              ]}
+              onChange={(order) => {
+                if (order === "fixed") props.onKeepOrder();
+                choose({ order });
+              }}
+            />
+            {list.order === "fixed" ? (
+              <Choice
+                label="New threads"
+                value={list.newThreads}
+                options={[
+                  { id: "top", label: "Top" },
+                  { id: "bottom", label: "Bottom" },
+                ]}
+                onChange={(newThreads) => {
+                  props.onKeepOrder();
+                  choose({ newThreads });
+                }}
+              />
+            ) : null}
+          </div>
           <Button
             size="icon-xs"
             variant="ghost-muted"
-            aria-label="Close customize"
-            onClick={props.onClose}
+            aria-label="Close thread list options"
+            onClick={() => setOpen(false)}
           >
             <XIcon />
           </Button>
         </div>
-        <div className="border-t border-border/60 px-3 py-2">
-          <Pick
-            label="View"
-            value={props.view}
-            options={SIDEBAR_VIEWS}
-            onChange={(value) => {
-              const next = SIDEBAR_VIEWS.find(({ id }) => id === value);
-              if (next) props.onView(next.id);
-            }}
-          />
-          {props.orders.length > 0 ? (
-            <Pick
-              label="Order"
-              value={props.order}
-              options={props.orders}
-              onChange={props.onOrder}
-            />
+        <div className="space-y-2.5 border-t border-border/60 px-3 pt-2 pb-3">
+          <div className="flex h-6 items-center justify-between text-sm">
+            Fields in {list.density === "compact" ? "Compact" : "Detailed"}
+            {changed ? (
+              <Button size="xs" variant="ghost-muted" onClick={resetFields}>
+                <RotateCcwIcon />
+                Reset
+              </Button>
+            ) : null}
+          </div>
+          {PARTS.filter((part) => part !== "Arcs" || list.group === "arcs").map((part) => (
+            <section key={part} aria-label={part} className="flex flex-wrap gap-1">
+              <h3 className="w-full text-xs text-muted-foreground">{part}</h3>
+              {SIDEBAR_FIELDS.filter((field) => field.part === part).map(({ id, label }) => (
+                <FieldToggle
+                  key={id}
+                  label={label}
+                  shown={fields[id]}
+                  changed={isChanged(id satisfies SidebarFieldId)}
+                  onChange={(shown) => setField(id, shown)}
+                />
+              ))}
+            </section>
+          ))}
+          {props.onNewGroup ? (
+            <Button size="xs" variant="ghost-muted" onClick={props.onNewGroup}>
+              <PlusIcon />
+              New group
+            </Button>
           ) : null}
         </div>
-        {custom ? <CustomOptions /> : <DesignedOptions arcs={props.view !== "recent"} />}
       </PopoverPopup>
     </Popover>
   );

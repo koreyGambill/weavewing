@@ -4,7 +4,6 @@ import { initiativeGoalTree } from "@weave/client-runtime/goals";
 import type { EnvironmentThreadShell } from "@weave/client-runtime/state/models";
 import { threadWaitingAttention } from "@weave/client-runtime/waiting-attention";
 import type { Group, GroupProjection } from "@weave/contracts";
-import type { SidebarOrder } from "@weave/contracts/settings";
 
 import type { SidebarThreadStatus } from "../Sidebar.logic";
 
@@ -83,26 +82,27 @@ interface Sortable {
   readonly movedAt: number;
 }
 
-/** Orders arcs, plain groups or loose threads. By hand, ids not yet placed go last, oldest first. */
+interface SidebarOrdering {
+  readonly order: "recency" | "fixed";
+  readonly newThreads: "top" | "bottom";
+  readonly manualOrder: readonly string[];
+}
+
+/** Orders arcs, plain groups or loose threads. Fixed puts one with no place yet at the end chosen. */
 function orderSidebarEntries<E extends Sortable>(
   entries: readonly E[],
-  order: SidebarOrder,
-  manual: readonly string[],
+  { order, newThreads, manualOrder }: SidebarOrdering,
 ): E[] {
   const oldestFirst = (a: E, b: E) => a.createdAt - b.createdAt || a.id.localeCompare(b.id);
-  const rank = new Map(manual.map((id, index) => [id, index]));
-  return entries.toSorted((a, b) => {
-    switch (order) {
-      case "newest":
-        return oldestFirst(b, a);
-      case "oldest":
-        return oldestFirst(a, b);
-      case "recency":
-        return b.movedAt - a.movedAt || oldestFirst(a, b);
-      case "manual":
-        return (rank.get(a.id) ?? Infinity) - (rank.get(b.id) ?? Infinity) || oldestFirst(a, b);
-    }
-  });
+  if (order === "recency") {
+    return entries.toSorted((a, b) => b.movedAt - a.movedAt || oldestFirst(a, b));
+  }
+  const rank = new Map(manualOrder.map((id, index) => [id, index]));
+  const top = newThreads === "top";
+  const placeOf = ({ id }: E) => rank.get(id) ?? (top ? -1 : manualOrder.length);
+  return entries.toSorted(
+    (a, b) => placeOf(a) - placeOf(b) || (top ? oldestFirst(b, a) : oldestFirst(a, b)),
+  );
 }
 
 /**
@@ -115,7 +115,9 @@ export function layoutSidebarArcs<T extends SidebarArcThread>(input: {
   readonly threads: readonly T[];
   /** Threads another section lists, such as Pinned, which can still lead an arc. */
   readonly listedElsewhere: readonly T[];
-  readonly order: SidebarOrder;
+  readonly order: "recency" | "fixed";
+  /** Where Fixed puts what it has no place for yet. */
+  readonly newThreads: "top" | "bottom";
   readonly manualOrder: readonly string[];
   /** Recency also counts a run starting, for one plain list that shows how long each has worked. */
   readonly runStartsMove: boolean;
@@ -212,8 +214,7 @@ export function layoutSidebarArcs<T extends SidebarArcThread>(input: {
           ...sortable(entry.id, entry.group.createdAt, threadsOf(entry)),
           entry,
         })),
-        order,
-        manualOrder,
+        input,
       ),
     ).map(({ entry }) => entry);
   const sortedThreads = (threads: readonly T[]) =>
@@ -223,12 +224,13 @@ export function layoutSidebarArcs<T extends SidebarArcThread>(input: {
           ...sortable(threadKeyOf(thread), thread.createdAt, [thread]),
           thread,
         })),
-        order,
-        manualOrder,
+        input,
       ),
     ).map(({ thread }) => thread);
 
   const manualRank = new Map(manualOrder.map((id, index) => [id, index]));
+  const placeOf = (key: string) =>
+    manualRank.get(key) ?? (input.newThreads === "top" ? -1 : manualOrder.length);
   const shownArcs = arcs.flatMap((group): SidebarArc<T>[] => {
     const ranks = memberRank.get(group.id);
     const last = Number.MAX_SAFE_INTEGER;
@@ -237,9 +239,8 @@ export function layoutSidebarArcs<T extends SidebarArcThread>(input: {
       byKey.get(a)!.createdAt.localeCompare(byKey.get(b)!.createdAt) ||
       a.localeCompare(b);
     const inOrder =
-      order === "manual"
-        ? (a: string, b: string) =>
-            (manualRank.get(a) ?? last) - (manualRank.get(b) ?? last) || steady(a, b)
+      order === "fixed"
+        ? (a: string, b: string) => placeOf(a) - placeOf(b) || steady(a, b)
         : steady;
     const listed = (keys: readonly string[], compare: typeof steady) =>
       keys.toSorted(compare).map((key) => byKey.get(key)!);

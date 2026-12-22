@@ -516,66 +516,10 @@ export const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "sidebar-view",
-    title: "Thread list view",
-    to: "/settings/general",
-    searchTerms: ["sidebar arcs recent compact custom designed layout initiatives"],
-  },
-  {
-    id: "sidebar-group-by",
-    title: "Group threads by",
-    to: "/settings/general",
-    searchTerms: ["sidebar custom named groups project computer provider model label sections"],
-  },
-  {
-    id: "sidebar-small-text",
-    title: "Smaller thread titles",
-    to: "/settings/general",
-    searchTerms: ["sidebar small text font size"],
-  },
-  {
-    id: "sidebar-thread-numbers",
-    title: "Thread numbers",
-    to: "/settings/general",
-    searchTerms: ["sidebar jump number shortcut"],
-  },
-  {
-    id: "sidebar-labels",
-    title: "Thread labels",
-    to: "/settings/general",
-    searchTerms: ["sidebar tags chips"],
-  },
-  {
-    id: "sidebar-project-icons",
-    title: "Project icons",
-    to: "/settings/general",
-    searchTerms: ["sidebar favicon"],
-  },
-  {
-    id: "sidebar-details-line",
-    title: "Details line",
+    title: "Thread list",
     to: "/settings/general",
     searchTerms: [
-      "sidebar thread rows two line multiline second line branch pull request agents changes",
-    ],
-  },
-  {
-    id: "sidebar-title-wrap",
-    title: "Wrap thread titles",
-    to: "/settings/general",
-    searchTerms: ["sidebar long titles truncate ellipsis cut off full title multiline"],
-  },
-  {
-    id: "sidebar-dense-rows",
-    title: "Dense rows",
-    to: "/settings/general",
-    searchTerms: ["sidebar thread rows compact single line"],
-  },
-  {
-    id: "sidebar-row-items",
-    title: "Thread row items",
-    to: "/settings/general",
-    searchTerms: [
-      "sidebar customize show hide order glyph project activity time pull requests agents subagents changes diff branch worktree terminal provider machine automation waiting",
+      "sidebar arcs group density compact detailed order recency fixed fields rows wrap titles dense smaller labels numbers project icons details line",
     ],
   },
   {

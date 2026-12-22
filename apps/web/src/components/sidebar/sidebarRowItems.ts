@@ -32,9 +32,3 @@ export function isDefaultSidebarRowLayout(settings: SidebarRowSettings): boolean
     isDefaultThreadRowItems(sidebarRowItemSettings(settings))
   );
 }
-
-export const RESET_SIDEBAR_ROW_LAYOUT = {
-  sidebarRowDetailsLine: null,
-  sidebarRowItems: {},
-  sidebarRowItemOrder: [],
-} satisfies Partial<ClientSettings>;

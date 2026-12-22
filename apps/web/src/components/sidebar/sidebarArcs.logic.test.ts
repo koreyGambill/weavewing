@@ -1,5 +1,4 @@
 import { EnvironmentId, type GroupProjection, ProjectId, ThreadId } from "@weave/contracts";
-import type { SidebarOrder } from "@weave/contracts/settings";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -75,7 +74,8 @@ function layout(
   groups: readonly ArcInput[],
   threads: readonly SidebarArcThread[],
   options: {
-    order?: SidebarOrder;
+    order?: "recency" | "fixed";
+    newThreads?: "top" | "bottom";
     manualOrder?: readonly string[];
     heldOrder?: readonly string[];
     chosenArcs?: Readonly<Record<string, string>>;
@@ -87,7 +87,8 @@ function layout(
     projections: [projection(groups)],
     threads,
     listedElsewhere: options.listedElsewhere ?? [],
-    order: options.order ?? "oldest",
+    order: options.order ?? "fixed",
+    newThreads: options.newThreads ?? "bottom",
     manualOrder: options.manualOrder ?? [],
     heldOrder: options.heldOrder ?? null,
     chosenArcs: options.chosenArcs ?? {},
@@ -212,13 +213,14 @@ describe("the order of arcs and loose threads", () => {
   const order = (options: Parameters<typeof layout>[2], a: Partial<SidebarArcThread> = {}) =>
     layout(groups, [thread("a", 1, a), thread("b", 5)], options).entries.map(([id]) => id);
 
-  it("follows age in the two fixed orders", () => {
-    expect(order({ order: "oldest" })).toEqual(["old", "new"]);
-    expect(order({ order: "newest" })).toEqual(["new", "old"]);
+  it("puts what has no place yet at the end the user chose", () => {
+    expect(order({ newThreads: "bottom" })).toEqual(["old", "new"]);
+    expect(order({ newThreads: "top" })).toEqual(["new", "old"]);
   });
 
   it("follows the hand order, with arcs not placed yet last", () => {
-    expect(order({ order: "manual", manualOrder: ["new"] })).toEqual(["new", "old"]);
+    expect(order({ manualOrder: ["new"] })).toEqual(["new", "old"]);
+    expect(order({ manualOrder: ["new"], newThreads: "top" })).toEqual(["old", "new"]);
     expect(moveSidebarEntry(["a", "b", "c"], "c", "a", "before")).toEqual(["c", "a", "b"]);
     expect(moveSidebarEntry(["a", "b", "c"], "a", "b", "after")).toEqual(["b", "a", "c"]);
   });

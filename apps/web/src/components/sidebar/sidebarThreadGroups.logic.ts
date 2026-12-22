@@ -105,6 +105,7 @@ export function arrangeSidebarThreadGroups(
     readonly hideEmptyGroups: boolean;
     readonly keepGroupId?: string | null;
     readonly threadOrder?: "recency" | "fixed";
+    readonly newThreads?: "top" | "bottom";
   },
 ): SidebarThreadGroupArrangement {
   const familyByHead = new Map(families.map((family) => [family[0]!, family]));
@@ -141,7 +142,9 @@ export function arrangeSidebarThreadGroups(
         entry.families.length > 0 ||
         entry.group.id === options.keepGroupId,
     );
-  const freshAtEnd = options.threadOrder === "fixed";
+  const freshAtEnd = options.threadOrder === "fixed" && options.newThreads !== "top";
+  // Fixed gives families oldest first, so the newest leads where new threads go on top.
+  if (options.threadOrder === "fixed" && !freshAtEnd) fresh.reverse();
   return {
     groups: shown.map(({ entry }) => entry),
     ungrouped: freshAtEnd ? [...ranked, ...fresh] : [...fresh, ...ranked],

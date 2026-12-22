@@ -9,7 +9,6 @@ import {
   type GroupProjection,
   type ScopedProjectRef,
 } from "@weave/contracts";
-import type { SidebarOrder } from "@weave/contracts/settings";
 import type { EnvironmentServerConfig } from "@weave/client-runtime/connection";
 import {
   dropThreadContext,
@@ -84,11 +83,9 @@ import {
   CheckIcon,
   ChevronDownIcon,
   FolderIcon,
-  EyeIcon,
   ListFilterIcon,
   PlusIcon,
   SettingsIcon,
-  SlidersHorizontalIcon,
   TargetIcon,
 } from "lucide-react";
 import {
@@ -160,14 +157,7 @@ import {
   useServerThreadGroups,
 } from "./sidebar/useServerThreadGroups";
 import { useLocalStorage } from "../hooks/useLocalStorage";
-import { useSidebarGrouping } from "../hooks/useSidebarGrouping";
-import {
-  DENSE_PROJECT_ICONS_KEY,
-  SIDEBAR_ORDERS,
-  SIDEBAR_VIEWS,
-  THREAD_NUMBERS_KEY,
-  useSidebarView,
-} from "../hooks/useSidebarView";
+import { useSidebarList } from "../hooks/useSidebarList";
 import {
   layoutSidebarArcs,
   moveSidebarEntry,
@@ -183,7 +173,6 @@ import {
   type SidebarTrail,
 } from "./sidebar/SidebarArcs";
 import { SidebarCustomize } from "./sidebar/SidebarCustomize";
-import { useQuietRowOptions } from "../hooks/useQuietRowOptions";
 import { openInitiative } from "./initiative/openInitiative";
 import { openThreadQuestions } from "./questions/openThreadQuestions";
 import { useNowMinute } from "../hooks/useNowMinute";
@@ -387,23 +376,10 @@ import {
   type SidebarThreadGroupArrangement,
 } from "./sidebar/sidebarThreadGroups.logic";
 import {
-  SIDEBAR_GROUP_BY_LABEL,
-  SIDEBAR_THREAD_ORDER_LABEL,
+  type SidebarGroupBy,
   SidebarThreadOrder,
   sectionSidebarFamilies,
 } from "./sidebar/sidebarGroupBy.logic";
-import {
-  Menu,
-  MenuGroup,
-  MenuGroupLabel,
-  MenuItem,
-  MenuPopup,
-  MenuRadioGroup,
-  MenuRadioItem,
-  MenuRadioItemIndicator,
-  MenuSeparator,
-  MenuTrigger,
-} from "./ui/menu";
 import { getTriggerDisplayModelName } from "./chat/providerIconUtils";
 import {
   SidebarProjectFolderHeader,
@@ -473,8 +449,6 @@ const SETTLED_SHELF_EXPANDED_KEY = "weave:sidebar:settled-expanded";
 const SNOOZED_SHELF_EXPANDED_KEY = "weave:sidebar:snoozed-expanded";
 // Entries are `${groupBy}:${section key}`, so each grouping remembers its own closed sections.
 const GROUP_BY_COLLAPSED_KEY = "weave:sidebar:group-by-collapsed";
-const THREAD_ORDER_KEY = "weave:sidebar:thread-order";
-const isSidebarThreadOrder = Schema.is(SidebarThreadOrder);
 const CollapsedGroupBySections = Schema.Array(Schema.String);
 // Group ids are UUIDs, so this never names a real group.
 const UNGROUPED_RENAME_ID = "ungrouped";
@@ -694,10 +668,13 @@ function useSidebarThreads(input: {
   } | null;
   readonly environmentScope: ReadonlySet<string> | null;
   readonly threadOrder: SidebarThreadOrder;
+  // Where Fixed puts a thread it has no place for yet.
+  readonly newThreads: "top" | "bottom";
   // Set in the designed views, which list active threads under their arcs.
   readonly arcs: {
     readonly projections: readonly GroupProjection[];
-    readonly order: SidebarOrder;
+    readonly order: SidebarThreadOrder;
+    readonly newThreads: "top" | "bottom";
     readonly manualOrder: readonly string[];
     readonly heldOrder: readonly string[] | null;
     readonly chosenArcs: Readonly<Record<string, string>>;
@@ -825,7 +802,7 @@ function useSidebarThreads(input: {
           return arrangeSidebarThreadGroups(
             { ...EMPTY_SIDEBAR_THREAD_GROUPS, ungroupedOrder: fixedThreadOrder },
             activeKeyFamilies,
-            { hideEmptyGroups: false, threadOrder: "fixed" },
+            { hideEmptyGroups: false, threadOrder: "fixed", newThreads: input.newThreads },
           ).ungrouped.map((family) => family.map((key) => threadByActiveKey.get(key)!));
         })();
   const projectFolders =
@@ -897,6 +874,7 @@ function useSidebarThreads(input: {
               remoteSubagentFilter === "only" ||
               environmentScope !== null,
             keepGroupId: renamingGroupId,
+            newThreads: input.newThreads,
             threadOrder,
           },
         );
@@ -1398,15 +1376,15 @@ function readRouteThreadKey(router: AnyRouter): string | null {
 }
 
 export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReveal }) {
-  const viewMenuTriggerRef = useRef<HTMLButtonElement>(null);
   const environmentAccents = useClientSettings((settings) => settings.environmentAccents);
-  const { view, order: sidebarOrder, setView, setOrder } = useSidebarView();
-  const designedView = view !== "custom";
-  const compactView = view === "compact";
-  const [customGroupBy] = useSidebarGrouping();
-  const groupBy = designedView ? "none" : customGroupBy;
-  // Recent is one list by recency, so the order choice belongs to the views with arcs.
-  const arcOrder: SidebarOrder = view === "recent" ? "recency" : sidebarOrder;
+  const viewMenuTriggerRef = useRef<HTMLButtonElement>(null);
+  const { list, fields } = useSidebarList();
+  // Arcs and None share one layout; None is that layout with no arcs in it.
+  const arcView = list.group === "arcs" || list.group === "none";
+  const groupBy: SidebarGroupBy =
+    list.group === "arcs" || list.group === "none" ? "none" : list.group;
+  const compactView = list.density === "compact";
+  const threadOrder = list.order;
   const [arcManualOrder, setArcManualOrder] = useLocalStorage(ARC_ORDER_KEY, [], SidebarIdList);
   const [collapsedArcIds, setCollapsedArcIds] = useLocalStorage(
     ARC_COLLAPSED_KEY,
@@ -1419,16 +1397,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const [groupCreation, setGroupCreation] = useState<GroupCreationTarget | null>(null);
   const [labelEditorThread, setLabelEditorThread] = useState<ScopedThreadRef | null>(null);
   const boringSidebarEnabled = groupBy === "project";
-  const [customThreadOrder, setThreadOrder] = useLocalStorage(
-    THREAD_ORDER_KEY,
-    "fixed",
-    SidebarThreadOrder,
-  );
-  const threadOrder = !designedView
-    ? customThreadOrder
-    : arcOrder === "manual"
-      ? "fixed"
-      : "recency";
   // Fixed order holds project folders where the user dragged them, not where activity puts them.
   const fixedProjectOrder = boringSidebarEnabled && threadOrder === "fixed";
   const {
@@ -1507,11 +1475,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       );
     },
   });
-  const denseRows = useClientSettings((settings) => settings.sidebarThreadDenseRows ?? false);
-  const [showProjectIcons] = useLocalStorage(DENSE_PROJECT_ICONS_KEY, true, Schema.Boolean);
-  const [quietOptions] = useQuietRowOptions();
-  const [customThreadNumbers] = useLocalStorage(THREAD_NUMBERS_KEY, false, Schema.Boolean);
-  const threadNumbers = designedView ? quietOptions.numbers : customThreadNumbers;
   const [collapsedGroupBySections, setCollapsedGroupBySections] = useLocalStorage(
     GROUP_BY_COLLAPSED_KEY,
     [],
@@ -2093,6 +2056,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     groupByLabel: groupBy === "label",
     environmentScope,
     threadOrder,
+    newThreads: list.newThreads,
     folderGroups: boringSidebarEnabled
       ? scopedProjectGroups.length === 0
         ? // An archived project keeps a folder for its active threads, below the rest.
@@ -2109,22 +2073,25 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       groupBy === "named"
         ? threadGroups
         : // Ungrouped under fixed order is Named's Ungrouped without the groups.
-          !designedView && groupBy === "none" && threadOrder === "fixed"
+          !arcView && groupBy === "none" && threadOrder === "fixed"
           ? { ...threadGroups, groups: [] }
           : null,
     fixedThreadOrder:
-      threadOrder === "fixed" && (designedView || (groupBy !== "named" && groupBy !== "none"))
+      threadOrder === "fixed" && (arcView || (groupBy !== "named" && groupBy !== "none"))
         ? threadGroups.ungroupedOrder
         : null,
-    arcs: designedView
+    arcs: arcView
       ? {
           projections:
-            view === "recent" || !initiativesEnabled ? [] : [...serverGroups.projections.values()],
-          order: arcOrder,
+            list.group === "none" || !initiativesEnabled
+              ? []
+              : [...serverGroups.projections.values()],
+          order: threadOrder,
+          newThreads: list.newThreads,
           manualOrder: [...arcManualOrder, ...threadGroups.ungroupedOrder],
           heldOrder: heldArcOrder,
           chosenArcs,
-          runStartsMove: view === "recent",
+          runStartsMove: list.group === "none",
           collapsedIds: new Set(collapsedArcIds),
         }
       : null,
@@ -2234,27 +2201,39 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   });
   // Rows keep their places while the pointer moves over them; a resting pointer lets go.
   const holdArcOrder = useStableCallback(() => {
-    if (!designedView) return;
+    if (!arcView) return;
     clearTimeout(holdReleaseRef.current);
     holdReleaseRef.current = setTimeout(releaseArcOrder, ARC_HOLD_IDLE_MS);
     if (heldArcOrder === null) {
       setHeldArcOrder([...shownArcIds, ...looseThreads.map(threadShellKey)]);
     }
   });
-  const [customizing, setCustomizing] = useState(false);
-  const chooseOrder = (value: unknown) => {
-    if (!designedView) {
-      if (!isSidebarThreadOrder(value)) return;
-      if (value === "fixed" && !fixedProjectOrder && boringSidebarEnabled) freezeProjectOrder();
-      setThreadOrder(value);
-      return;
-    }
-    const next = SIDEBAR_ORDERS.find(({ id }) => id === value);
-    if (!next) return;
-    // By hand starts from the order on screen, so choosing it moves nothing.
-    if (next.id === "manual" && arcManualOrder.length === 0) setArcManualOrder(shownArcIds);
+  // Fixed starts from what is on screen, so choosing it, or where new threads go, moves nothing.
+  const keepShownOrder = () => {
+    const shownThreads =
+      arcLayout === null
+        ? (threadGroupSections ?? derivedSections ?? projectFolders ?? []).flatMap((section) => [
+            ...section.threads,
+            ...section.hiddenThreads,
+          ])
+        : [
+            ...arcLayout.entries.flatMap((entry) =>
+              entry.kind === "arc"
+                ? entry.threads
+                : [...entry.arcs.flatMap((arc) => arc.threads), ...entry.threads],
+            ),
+            ...looseThreads,
+          ];
+    const fixed = sidebarThreadGroupsForOrder(serverGroups.value, "fixed");
+    const keys = new Set([
+      ...shownThreads.map(threadShellKey),
+      ...activeKeys,
+      ...fixed.ungroupedOrder,
+    ]);
+    serverGroups.update(fixed, { ...fixed, ungroupedOrder: [...keys] }, "fixed");
+    if (arcLayout !== null) setArcManualOrder(shownArcIds);
+    if (boringSidebarEnabled && !fixedProjectOrder) freezeProjectOrder();
     setHeldArcOrder(null);
-    setOrder(next.id);
   };
   const [arcDrop, setArcDrop] = useState<{
     readonly id: string;
@@ -2284,7 +2263,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     if (dragged !== null && dragged !== id) placeArc(dragged, id, side);
   });
   const arcReorder =
-    designedView && arcOrder === "manual"
+    arcView && threadOrder === "fixed"
       ? { onDragStart: startArcDrag, onDragOver: overArc, onDrop: dropArc, onDragEnd: endArcDrag }
       : null;
   const toggleGroupBySection = useStableCallback((key: string | null) => {
@@ -5099,112 +5078,15 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               onNewThread={handleNewThreadClick}
               onNewThreadInProject={handleNewThreadInProjectClick}
               viewMenu={
-                <Menu>
-                  <MenuTrigger
-                    ref={viewMenuTriggerRef}
-                    render={
-                      <SidebarHeaderIconButton
-                        label={
-                          designedView
-                            ? `View: ${SIDEBAR_VIEWS.find(({ id }) => id === view)!.label}`
-                            : `View: Custom, ${SIDEBAR_GROUP_BY_LABEL[groupBy].toLowerCase()}`
-                        }
-                      />
-                    }
-                  >
-                    <EyeIcon className="size-4" />
-                  </MenuTrigger>
-                  <MenuPopup side="right" align="start" sideOffset={12} className="w-64">
-                    <MenuGroup>
-                      <MenuGroupLabel>View</MenuGroupLabel>
-                      <MenuRadioGroup
-                        value={view}
-                        onValueChange={(value) => {
-                          const next = SIDEBAR_VIEWS.find(({ id }) => id === value);
-                          if (next) setView(next.id);
-                        }}
-                      >
-                        {SIDEBAR_VIEWS.map(({ id, label, detail }) => (
-                          <MenuRadioItem key={id} value={id} closeOnClick>
-                            <span className="flex items-center justify-between gap-2">
-                              <span className="min-w-0">
-                                <span className="block">{label}</span>
-                                <span className="block text-xs text-muted-foreground">
-                                  {detail}
-                                </span>
-                              </span>
-                              <MenuRadioItemIndicator />
-                            </span>
-                          </MenuRadioItem>
-                        ))}
-                      </MenuRadioGroup>
-                    </MenuGroup>
-                    {view === "recent" ? null : (
-                      <>
-                        <MenuSeparator />
-                        <MenuGroup>
-                          <MenuGroupLabel>Order</MenuGroupLabel>
-                          {designedView ? (
-                            <MenuRadioGroup value={sidebarOrder} onValueChange={chooseOrder}>
-                              {SIDEBAR_ORDERS.map(({ id, label }) => (
-                                <MenuRadioItem key={id} value={id} closeOnClick>
-                                  <span className="flex items-center justify-between gap-2">
-                                    {label}
-                                    <MenuRadioItemIndicator />
-                                  </span>
-                                </MenuRadioItem>
-                              ))}
-                            </MenuRadioGroup>
-                          ) : (
-                            <MenuRadioGroup value={threadOrder} onValueChange={chooseOrder}>
-                              {SidebarThreadOrder.literals.map((option) => (
-                                <MenuRadioItem key={option} value={option} closeOnClick>
-                                  <span className="flex items-center justify-between gap-2">
-                                    {SIDEBAR_THREAD_ORDER_LABEL[option]}
-                                    <MenuRadioItemIndicator />
-                                  </span>
-                                </MenuRadioItem>
-                              ))}
-                            </MenuRadioGroup>
-                          )}
-                        </MenuGroup>
-                      </>
-                    )}
-                    <MenuSeparator />
-                    {groupBy === "named" ? (
-                      <MenuItem
-                        disabled={serverGroups.writable.size === 0}
-                        onClick={() => createThreadGroup()}
-                      >
-                        <PlusIcon />
-                        New group
-                      </MenuItem>
-                    ) : null}
-                    <MenuItem onClick={() => setCustomizing(true)}>
-                      <SlidersHorizontalIcon />
-                      Customize
-                    </MenuItem>
-                  </MenuPopup>
-                  <SidebarCustomize
-                    open={customizing}
-                    onClose={() => setCustomizing(false)}
-                    anchor={viewMenuTriggerRef}
-                    view={view}
-                    onView={setView}
-                    order={designedView ? sidebarOrder : threadOrder}
-                    orders={
-                      view === "recent"
-                        ? []
-                        : designedView
-                          ? SIDEBAR_ORDERS
-                          : SidebarThreadOrder.literals.map((id) => ({
-                              id,
-                              label: SIDEBAR_THREAD_ORDER_LABEL[id],
-                            }))
-                    }
-                    onOrder={chooseOrder}
-                  />
-                </Menu>
+                <SidebarCustomize
+                  triggerRef={viewMenuTriggerRef}
+                  onKeepOrder={keepShownOrder}
+                  onNewGroup={
+                    groupBy === "named" && serverGroups.writable.size > 0
+                      ? () => createThreadGroup()
+                      : null
+                  }
+                />
               }
               newThreadDisabled={projects.length === 0 && defaultPlace.place.kind === "none"}
               newThreadShortcutLabel={newThreadShortcutLabel}
@@ -5291,7 +5173,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       );
                       return (
                         <SidebarSearchResultRow
-                          showProjectIcon={showProjectIcons}
+                          showProjectIcon
                           isSettled={settledThreadKeys.has(threadKey)}
                           key={threadKey}
                           thread={thread}
@@ -5412,7 +5294,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 }}
               >
                 <SortableContext items={sortableIds} strategy={sidebarSortingStrategy}>
-                  {designedView ? (
+                  {arcView ? (
                     <SidebarHiddenNeeds listRef={threadListRef} onReveal={revealThreadRow} />
                   ) : null}
                   <ul
@@ -5461,13 +5343,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                 scopeThreadRef(thread.environmentId, thread.lineage.parentThreadId),
                               )
                             : undefined;
-                        const rowVariant = designedView
-                          ? "quiet"
-                          : groupBy !== "project" &&
-                              denseRows &&
-                              (section === "active" || section === "pinned")
-                            ? "dense"
-                            : "card";
                         return (
                           <SortableThreadRow
                             key={rowId}
@@ -5483,16 +5358,15 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             }
                             thread={thread}
                             familyDepth={familyDepth}
-                            variant={rowVariant}
+                            variant="quiet"
+                            fields={fields}
                             trail={trail}
                             compact={compactView}
                             homeArcId={homeArcId}
                             onChooseArc={chooseArc}
                             onGoToArc={goToArc}
-                            namesArc={view === "recent" || section === "pinned"}
-                            marksProject={
-                              quietOptions.project || thread.projectId !== marks.projectId
-                            }
+                            namesArc={list.group !== "arcs" || section === "pinned"}
+                            marksProject={thread.projectId !== marks.projectId}
                             marksMachine={thread.environmentId !== marks.environmentId}
                             navigationParent={
                               groupRow ??
@@ -5551,10 +5425,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               showJumpHints ? (jumpLabelByKey.get(threadKey) ?? null) : null
                             }
                             positionLabel={
-                              threadNumbers ? (positionLabelByKey.get(threadKey) ?? null) : null
+                              fields.numbers ? (positionLabelByKey.get(threadKey) ?? null) : null
                             }
-                            showPositionGutter={threadNumbers}
-                            showProjectIcon={showProjectIcons}
                             onThisComputer={computerLocalityById.get(thread.environmentId) ?? null}
                             environmentLabel={
                               environmentLabelById.get(thread.environmentId) ?? null
@@ -5613,6 +5485,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             key={`arc:${arc.id}`}
                             arc={arc}
                             collapsed={closed}
+                            fields={fields}
                             compact={compactView}
                             waitingCards={waitingCardsEnvironments}
                             {...openThreadHeaderProps(closed && holdsOpenThread(arc.threads))}

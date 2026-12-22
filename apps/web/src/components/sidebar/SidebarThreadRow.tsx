@@ -168,7 +168,11 @@ import {
 import { SidebarArcChoice } from "./SidebarArcChoice";
 import { useThreadIntentPrefetch } from "./useThreadIntentPrefetch";
 import { useThreadHasUnsentDraft } from "../../composerDraftStore";
-import { useQuietRowOptions } from "../../hooks/useQuietRowOptions";
+import {
+  SIDEBAR_FIELDS,
+  type SidebarFieldId,
+  type SidebarFields,
+} from "../../hooks/useSidebarList";
 
 // The fields thread rows show. Provider status pushes refresh `checkedAt`,
 // status and auth on every provider; leaving those out keeps each
@@ -683,6 +687,8 @@ type SidebarThreadRowProps = {
   variant: "card" | "slim" | "dense" | "quiet";
   /** Quiet rows only: where the row sits on its arc's trail; null outside an arc. */
   trail?: SidebarTrail | null | undefined;
+  /** Quiet rows only: what the row shows. */
+  fields?: SidebarFields | undefined;
   /** Quiet rows only: one short line, with a need named beside the title instead of under it. */
   compact?: boolean | undefined;
   /** Quiet rows only: the arc the row sits under, so it can name and reach its others. */
@@ -804,6 +810,8 @@ function ThreadRenameInput(props: {
   );
 }
 
+const NO_FIELDS = Object.fromEntries(SIDEBAR_FIELDS.map(({ id }) => [id, false])) as SidebarFields;
+
 const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowProps) {
   const {
     isRenaming,
@@ -855,7 +863,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
   const terminalStatus = terminalStatusFromRunningIds(runningTerminalIds);
   const terminalProcessCount = runningTerminalIds.length;
   const hasUnsentDraft = useThreadHasUnsentDraft(threadRef) && !props.isRouteThread;
-  const [quietOptions] = useQuietRowOptions();
+  const fields = props.fields ?? NO_FIELDS;
   const rowLayout = useClientSettings(resolveSidebarRowLayout);
   const rowVisibility = useClientSettings((settings) => settings.sidebarRowItems);
   const smallText = useClientSettings((settings) => settings.sidebarThreadSmallText);
@@ -865,7 +873,10 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
   const titleFit = wrapTitle
     ? cn("whitespace-normal break-words", variant !== "card" && "leading-6")
     : "truncate";
-  const showsAgents = rowLayout.title.includes("agents") || rowLayout.details.includes("agents");
+  const showsAgents =
+    variant === "quiet"
+      ? fields.agents
+      : rowLayout.title.includes("agents") || rowLayout.details.includes("agents");
   const workingAgentCount = useWorkingChildAgentCount(showsAgents ? threadRef : null);
   const handleDiscardDraftClick = (event: ReactMouseEvent) => {
     event.preventDefault();
@@ -900,7 +911,10 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
   );
   const checkoutThread = withoutRemovedCheckout(thread, visibleGitStatus);
   // Only a thread with its own worktree owns its checkout's changes; others share one.
-  const showsChanges = rowLayout.title.includes("changes") || rowLayout.details.includes("changes");
+  const showsChanges =
+    variant === "quiet"
+      ? fields.changes
+      : rowLayout.title.includes("changes") || rowLayout.details.includes("changes");
   const diff = useAtomValue(
     showsChanges && leaseLiveStatus && checkoutThread.worktreePath !== null
       ? checkoutDiffAtom(
@@ -1922,6 +1936,58 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
     const need = sidebarThreadNeed(thread, status, props.waitingCardsEnabled);
     // Busy threads are what the user looks for, so only threads at rest step back.
     const quiet = need === null && shouldRecede && status !== "working" && status !== "preparing";
+    const line = compact ? "title" : "details";
+    const item = (id: SidebarRowItemId) =>
+      fields[id as SidebarFieldId] ? rowItem(id, line) : null;
+    const arcName = fields.arc && props.namesArc ? initiatives?.[0]?.name : undefined;
+    const labels = fields.labels && thread.tags?.length ? thread.tags.join(", ") : undefined;
+    const names = [arcName, labels].filter(Boolean).join(" · ");
+    const showsProject = (fields.project || props.marksProject) && props.project !== null;
+    const showsMachine = fields.machine || props.marksMachine;
+    const icons = (
+      <>
+        {item("agents")}
+        {item("changes")}
+        {item("pullRequests")}
+        {item("terminal")}
+        {fields.automation ? automationMarker : null}
+        {showsMachine ? machineIcon : null}
+        {item("provider")}
+      </>
+    );
+    // The default branch says nothing about a thread, so the row names only one of its own.
+    const ownBranch = /^(main|master)$/.test(checkoutThread.branch ?? "") ? null : item("branch");
+    const inlineDetails = (
+      <span className="flex h-5 min-w-0 shrink-0 items-center gap-1.5 empty:hidden">
+        {ownBranch}
+        {showsProject && props.project ? (
+          <ProjectFavicon project={props.project} className="size-3.5 shrink-0" />
+        ) : null}
+        {icons}
+      </span>
+    );
+    // Detailed always has its second line, so its rows keep one height; Compact only for names.
+    const secondLine = compact ? (
+      names ? (
+        <span className="truncate">{names}</span>
+      ) : null
+    ) : (
+      <>
+        {showsProject && props.project ? (
+          <span className="flex max-w-1/2 min-w-0 shrink-0 items-center gap-1">
+            <ProjectFavicon project={props.project} className="size-3.5 shrink-0" />
+            <span className="truncate">{projectDisplayName}</span>
+          </span>
+        ) : null}
+        {names ? <span className="min-w-0 shrink-2 truncate">{names}</span> : null}
+        {ownBranch ? (
+          <span className="flex min-w-14 flex-1">{ownBranch}</span>
+        ) : (
+          <span className="flex-1" />
+        )}
+        {icons}
+      </>
+    );
     return (
       <li
         data-thread-item={threadKey}
@@ -1968,7 +2034,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
             <div
               className={cn(
                 "flex min-h-5 min-w-0 gap-1.5",
-                quietOptions.wrapTitles ? "items-start" : "h-5 items-center",
+                fields.wrap ? "items-start" : "h-5 items-center",
               )}
             >
               <ThreadGlyph
@@ -1978,7 +2044,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                 className={cn(
                   branch || compact ? "size-4" : "size-4.5",
                   quiet && "opacity-75",
-                  quietOptions.wrapTitles && "mt-0.5",
+                  fields.wrap && "mt-0.5",
                 )}
               />
               {props.positionLabel !== null ? (
@@ -1998,8 +2064,8 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                   dir={textDirection(thread.title)}
                   className={cn(
                     "min-w-0 flex-1 leading-5",
-                    quietOptions.smallTitles ? "text-xs" : "text-sm",
-                    quietOptions.wrapTitles ? "wrap-break-word" : "truncate",
+                    fields.small ? "text-xs" : "text-sm",
+                    fields.wrap ? "line-clamp-3 wrap-break-word" : "truncate",
                     quiet && !props.isActive
                       ? "text-sidebar-muted-foreground group-hover/sidebar-row:text-sidebar-foreground"
                       : "font-medium text-sidebar-foreground",
@@ -2010,16 +2076,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                 </span>
               )}
               {pinIndicator}
-              {props.marksProject && props.project ? (
-                <ProjectFavicon project={props.project} className="size-3.5 shrink-0" />
-              ) : null}
-              {props.marksMachine ? machineIcon : null}
-              {quietOptions.provider ? (
-                <SidebarProviderStack
-                  stack={providerStack}
-                  providerEntryByInstanceId={props.providerEntryByInstanceId}
-                />
-              ) : null}
+              {compact ? inlineDetails : null}
               {showsDropVerb || props.sweepAction !== null ? (
                 dragDestination
               ) : (
@@ -2027,14 +2084,14 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                   className={cn(
                     "relative flex h-5 shrink-0 items-center justify-end gap-1 text-xs tabular-nums @max-[11rem]/thread-list:-ms-1.5",
                     jumpHintLabel && JUMP_HINT_SLOT_CLASS_NAME,
-                    (compact || !quietOptions.need) && need
+                    !fields.need && need
                       ? SIDEBAR_NEED_CLASS_NAME[need.tone]
                       : topStatus && need === null
                         ? topStatus.className
                         : "text-sidebar-muted-foreground",
                   )}
                 >
-                  {(compact || !quietOptions.need) && need ? (
+                  {!fields.need && need ? (
                     <CircleAlertIcon aria-hidden className="size-3.5" />
                   ) : topStatus && need === null ? (
                     <>
@@ -2044,7 +2101,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                         <span
                           className={cn(
                             "@max-[11rem]/thread-list:hidden",
-                            !quietOptions.time && "hidden",
+                            !fields.time && "hidden",
                           )}
                         >
                           <RelativeTimeLabel timestamp={resolveWorkingStartedAt(thread)} />
@@ -2055,10 +2112,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                     </>
                   ) : (
                     <span
-                      className={cn(
-                        "@max-[11rem]/thread-list:hidden",
-                        !quietOptions.time && "hidden",
-                      )}
+                      className={cn("@max-[11rem]/thread-list:hidden", !fields.time && "hidden")}
                     >
                       <RelativeTimeLabel timestamp={activityTimestamp} />
                     </span>
@@ -2067,12 +2121,18 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                 </span>
               )}
             </div>
-            {need && !compact && quietOptions.need ? (
-              <SidebarNeedLine need={need} className={branch ? "ps-5.5" : "ps-6"} />
-            ) : props.namesArc && initiatives?.[0] ? (
-              <span className="block truncate ps-6 text-xs leading-4 text-sidebar-muted-foreground">
-                {initiatives[0].name}
-              </span>
+            {secondLine ? (
+              <div
+                className={cn(
+                  "flex h-4 min-w-0 items-center gap-1.5 overflow-hidden text-xs text-sidebar-muted-foreground",
+                  branch || compact ? "ps-5.5" : "ps-6",
+                )}
+              >
+                {secondLine}
+              </div>
+            ) : null}
+            {need && fields.need ? (
+              <SidebarNeedLine need={need} className={branch || compact ? "ps-5.5" : "ps-6"} />
             ) : null}
             {rowActions(
               cn("end-1 h-5 bg-sidebar", compact ? "top-0.5" : "top-1.5"),
