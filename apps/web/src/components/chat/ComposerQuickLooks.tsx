@@ -271,7 +271,7 @@ function AgentRow({
                 aria-disabled
                 className={cn(
                   AGENT_ROW_CLASS,
-                  "cursor-not-allowed opacity-64 focus-visible:outline-2 focus-visible:outline-ring",
+                  "cursor-default opacity-64 focus-visible:outline-2 focus-visible:outline-ring",
                 )}
               />
             )

@@ -49,8 +49,7 @@ export const ModelListRow = memo(function ModelListRow(props: {
       disabled={Boolean(props.disabledReason)}
       className={cn(
         "group relative w-full !min-w-0 max-w-full cursor-pointer",
-        props.disabledReason &&
-          "data-disabled:pointer-events-auto data-disabled:cursor-not-allowed",
+        props.disabledReason && "data-disabled:pointer-events-auto data-disabled:cursor-default",
       )}
     >
       {/* One row shape in every tab: the logo names the provider, so Favorites needs no second line. */}

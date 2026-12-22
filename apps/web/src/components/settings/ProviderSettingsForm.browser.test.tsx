@@ -56,6 +56,15 @@ it("starts with every built-in tool unticked and keeps focus on the actions afte
   await expect.element(recommended).toHaveAttribute("aria-disabled", "true");
 });
 
+it("explains an applied preset on hover", async () => {
+  await using screen = await render(<ClaudeForm />);
+  const recommended = screen.getByRole("button", { name: "Recommended" });
+
+  await expect.element(recommended).toHaveAttribute("aria-disabled", "true");
+  await userEvent.hover(recommended);
+  await expect.element(page.getByText("Already applied")).toBeVisible();
+});
+
 it("saves a ticked tool as kept and an unticked one as left out", async () => {
   const saved: Array<unknown> = [];
   function RecordingForm() {

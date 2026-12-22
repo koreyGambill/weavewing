@@ -25,6 +25,7 @@ import { SecretSourceInput, useSecretSources } from "./SecretSourceInput";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Switch } from "../ui/switch";
 import { Textarea } from "../ui/textarea";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import type { ProviderClientDefinition } from "@weave/provider-core/client";
 
 export type SettingsFormDefinition = Pick<ProviderClientDefinition, "settingsSchema"> & {
@@ -509,20 +510,27 @@ function ProviderSettingsChecklistActions({
     <div className="flex flex-wrap gap-2">
       {(field.presets ?? []).map((preset) => {
         const applied = checklistPresetApplied(value, field, preset);
+        // The tooltip always wraps the button, so applying a preset never remounts it and drops focus.
         return (
-          <Button
-            key={preset.label}
-            type="button"
-            size="sm"
-            variant="outline"
-            disabled={disabled}
-            aria-disabled={applied || undefined}
-            onClick={() => {
-              if (!applied) onChange(nextProviderConfigWithPreset(value, field, preset));
-            }}
-          >
-            {preset.label}
-          </Button>
+          <Tooltip key={preset.label} disabled={!applied || disabled}>
+            <TooltipTrigger
+              render={
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={disabled}
+                  aria-disabled={applied || undefined}
+                  onClick={() => {
+                    if (!applied) onChange(nextProviderConfigWithPreset(value, field, preset));
+                  }}
+                >
+                  {preset.label}
+                </Button>
+              }
+            />
+            <TooltipPopup side="top">Already applied</TooltipPopup>
+          </Tooltip>
         );
       })}
     </div>
