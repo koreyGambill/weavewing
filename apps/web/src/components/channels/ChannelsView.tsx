@@ -128,7 +128,7 @@ type Filter = "all" | "unacknowledged" | "flagged" | "snoozed" | "dismissed";
 
 const EVENT_KINDS = {
   "goal-finished": { label: "Goal finished", Icon: TargetIcon },
-  "initiative-done": { label: "Initiative done", Icon: MilestoneIcon },
+  "initiative-done": { label: "Arc done", Icon: MilestoneIcon },
 } as const;
 
 /** Shows eligible channel attention in the rail, picker and overflow menu. */

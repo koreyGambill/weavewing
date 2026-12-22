@@ -705,13 +705,13 @@ export class GroupError extends Schema.TaggedError<GroupError>()("GroupError", {
       case "document-link-conflict":
         return "The document link has changed. Check its latest revision.";
       case "document-link-already-attached":
-        return "This external Markdown file is already linked to this initiative or goal.";
+        return "This external Markdown file is already linked to this arc or goal.";
       case "document-link-limit":
-        return `An initiative or goal can hold at most ${MAX_GROUP_DOCUMENT_LINKS} document links.`;
+        return `An arc or goal can hold at most ${MAX_GROUP_DOCUMENT_LINKS} document links.`;
       case "external-document-unavailable":
         return "The external Markdown file is unavailable or in an unsupported location on the hosting machine.";
       case "document-link-scope":
-        return "The document link requires an initiative or goal and a source within its scope.";
+        return "The document link requires an arc or goal and a source within its scope.";
       case "document-link-user-controlled":
         return "Only the user can change this document’s loading preference or pin.";
       case "decision-conflict":
@@ -739,27 +739,27 @@ export class GroupError extends Schema.TaggedError<GroupError>()("GroupError", {
       case "goal-not-open":
         return "The goal must be open in this environment.";
       case "goal-uses-initiative-lead":
-        return "A goal belongs to its initiative's lead.";
+        return "A goal belongs to its arc's lead.";
       case "lead-must-be-top-level":
-        return "An initiative's lead must be a top-level thread.";
+        return "An arc's lead must be a top-level thread.";
       case "lead-must-be-member":
         return "Add the thread to the group before setting it as lead.";
       case "cycle":
         return "A group cannot move inside itself or one of its descendants.";
       case "invalid-status":
-        return "Initiatives use active, paused, or done. Goals use active, paused, blocked, needs_you, done, dropped, or a derived status.";
+        return "Arcs use active, paused, or done. Goals use active, paused, blocked, needs_you, done, dropped, or a derived status.";
       case "invalid-status-reason":
         return "Paused and blocked goals need a reason. Other statuses take none.";
       case "goal-requires-initiative":
-        return "A goal must belong to an initiative or to a goal in the same initiative.";
+        return "A goal must belong to an arc or to a goal in the same arc.";
       case "group-parent-required":
-        return "An initiative or group can move only under a plain group or to the top level.";
+        return "An arc or group can move only under a plain group or to the top level.";
       case "reorganize-linked":
-        return "This work was started through a linked environment, so it cannot reorganize this environment's initiatives and groups.";
+        return "This work was started through a linked environment, so it cannot reorganize this environment's arcs and groups.";
       case "reorganize-delegated":
-        return "A delegated helper cannot reorganize initiatives and groups. Report the change to your lead, who can make it.";
+        return "A delegated helper cannot reorganize arcs and groups. Report the change to your lead, who can make it.";
       case "reorganize-above-caller":
-        return "This affects an initiative whose lead runs in broader modes than this thread. Ask the user to make the change, or have that lead make it.";
+        return "This affects an arc whose lead runs in broader modes than this thread. Ask the user to make the change, or have that lead make it.";
       case "command-id-conflict":
         return "This command id has already been used for a different group change.";
       case "storage":

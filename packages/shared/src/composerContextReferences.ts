@@ -604,7 +604,7 @@ export function composerContextPayloadFields(
               {
                 key: "initiative",
                 value: singleLine(record.initiative.name),
-                shown: shownAs("Initiative"),
+                shown: shownAs("Arc"),
               },
               { key: "initiativeId", value: record.initiative.groupId },
             ]

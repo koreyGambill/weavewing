@@ -68,7 +68,7 @@ export function ThreadInitiativeChip({ thread }: { thread: ScopedThreadRef }) {
         aria-label={
           first
             ? `${first.name}${memberships.length > 1 ? ` +${memberships.length - 1}` : ""}`
-            : "Add to initiative"
+            : "Add to arc"
         }
         render={<Button size="xs" variant="ghost-muted" />}
       >
@@ -80,14 +80,14 @@ export function ThreadInitiativeChip({ thread }: { thread: ScopedThreadRef }) {
           <PlusIcon aria-hidden />
         )}
         <span className="hidden max-w-36 truncate min-[600px]:inline">
-          {first?.name ?? "Add to initiative"}
+          {first?.name ?? "Add to arc"}
         </span>
         {memberships.length > 1 ? <span>+{memberships.length - 1}</span> : null}
       </MenuTrigger>
       <MenuPopup align="start">
         {memberships.length > 0 && (
           <MenuGroup>
-            <MenuGroupLabel>{firstIsInitiative ? "Initiatives" : "Groups"}</MenuGroupLabel>
+            <MenuGroupLabel>{firstIsInitiative ? "Arcs" : "Groups"}</MenuGroupLabel>
             {memberships.map((group) => {
               const parent = groups.groups.find((candidate) => candidate.id === group.parentId);
               const path = parent ? `${parent.name} / ${group.name}` : group.name;

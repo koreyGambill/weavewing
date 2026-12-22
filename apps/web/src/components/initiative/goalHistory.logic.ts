@@ -85,7 +85,7 @@ export function describeGoalActivity(
   const group = after ?? before;
   if (!group) return { summaries, details };
   const updates: string[] = [];
-  const label = group.kind === "goal" ? "Goal" : "Initiative";
+  const label = group.kind === "goal" ? "Goal" : "Arc";
   if (!before || !after) summaries.push(`${label} ${after ? "added" : "removed"} · ${group.name}`);
   if (before && after) {
     if (before.name !== after.name) summaries.push(`Renamed ${before.name} to ${after.name}`);

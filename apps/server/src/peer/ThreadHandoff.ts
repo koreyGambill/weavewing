@@ -654,7 +654,7 @@ function missingDocumentsLine(records: ThreadHandoffRecordsReceipt | undefined) 
 function recordsLine(records: ThreadHandoffRecordsReceipt | undefined) {
   if (records === undefined) return null;
   const parts = [
-    records.groups === undefined ? null : counted(records.groups, "goal or initiative"),
+    records.groups === undefined ? null : counted(records.groups, "goal or arc"),
     records.documents === undefined
       ? null
       : `${records.documents.filter(({ outcome }) => outcome === "installed").length} of ${records.documents.length} attached documents recovered`,
@@ -1681,9 +1681,7 @@ const make = Effect.gen(function* () {
       ? yield* sourceGroups(yield* environment.getEnvironmentId, thread.id)
       : [];
     if (groups.length > THREAD_HANDOFF_DOCUMENTS_MAX) {
-      return yield* refused(
-        "This thread has too many associated goals and initiatives to transfer.",
-      );
+      return yield* refused("This thread has too many associated goals and arcs to transfer.");
     }
     const carried: ThreadHandoffRecords = {
       ...(groups.length > 0 && {
@@ -2932,7 +2930,7 @@ const make = Effect.gen(function* () {
       return yield* refused("The transferred work contains duplicate document links.");
     const groups = new Map(records.groups?.map((group) => [group.id, group]));
     if (records.groups !== undefined && groups.size !== records.groups.length) {
-      return yield* refused("The transferred work contains duplicate goals or initiatives.");
+      return yield* refused("The transferred work contains duplicate goals or arcs.");
     }
     const associated = new Set<GroupId>();
     for (const group of groups.values()) {
@@ -2947,7 +2945,7 @@ const make = Effect.gen(function* () {
         if (seen.has(current.id))
           return yield* refused("The transferred work has a circular parent link.");
         if (current.kind === "group")
-          return yield* refused("The handoff can only carry goals and initiatives.");
+          return yield* refused("The handoff can only carry goals and arcs.");
         seen.add(current.id);
         associated.add(current.id);
         current = current.parentId === null ? undefined : groups.get(current.parentId);
