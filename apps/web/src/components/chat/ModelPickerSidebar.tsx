@@ -61,6 +61,7 @@ export const ModelPickerSidebar = memo(function ModelPickerSidebar(props: {
     }
     setSelectedIndicatorTop(selectedItem.offsetTop + selectedItem.offsetHeight / 2 - 10);
   }, [props.instanceEntries, props.selectedInstanceId, showFavorites]);
+  // Adding, removing or reordering providers moves the selected item, so the indicator re-measures.
 
   return (
     <Toolbar.Root
