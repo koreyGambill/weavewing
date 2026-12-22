@@ -529,7 +529,15 @@ const NO_ARC_CHOICES: Readonly<Record<string, string>> = {};
 const ARC_DRAG_TYPE = "application/x-weave-sidebar-arc";
 const ARC_HOLD_IDLE_MS = 4_000;
 const ARC_FOCUS_DELAY_MS = 200;
+// Pinned is empty until something is in it, so half of the first row takes the drop too.
+const ARC_PIN_REACH_PX = 14;
 const LOOSE_THREADS_ID = "loose";
+const NO_GROUP_ARRANGEMENT: SidebarThreadGroupArrangement = {
+  groups: [],
+  ungrouped: [],
+  ungroupedAt: 0,
+  freshAtEnd: true,
+};
 const SidebarIdList = Schema.Array(Schema.String);
 
 /** Every row the arcs show, in order, so the list motion runs only when one moves. */
@@ -2292,6 +2300,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   // Stable for drag sensor options, which must keep their identity, yet reads the latest layout.
   const readThreadGroupArrangement = useStableCallback(() => threadGroupArrangement);
   const readFolderArrangement = useStableCallback(() => fixedSectionArrangement);
+  const readArcDrag = useStableCallback(() => arcLayout !== null);
   const readSectionByThreadKey = useStableCallback(() => sectionByThreadKey);
   const toggleThreadGroup = useStableCallback((groupId: string | null) =>
     setThreadGroups((current) => toggleSidebarThreadGroup(current, groupId)),
@@ -2970,11 +2979,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const isGroupDrag =
     threadGroupSections !== null ||
     fixedSectionArrangement !== null ||
+    arcLayout !== null ||
     projectGroupArrangement !== null;
   const isContextDrag =
     projectFolders !== null ||
     derivedSections !== null ||
-    arcLayout !== null ||
     isGroupDrag ||
     dragState?.contextDrag === true ||
     dragState?.activeSection === "working";
@@ -3054,9 +3063,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       });
     }
     const settled = list.querySelector('[data-testid="sidebar-settled-header"]');
+    const arcsStart = list.querySelector("[data-sidebar-arcs-start]");
     return {
       rows,
       pinnedRows,
+      activeTop:
+        arcsStart === null
+          ? (rows.find((row) => row.kind === "header")?.top ?? Number.POSITIVE_INFINITY)
+          : arcsStart.getBoundingClientRect().top - listTop + ARC_PIN_REACH_PX,
       settledTop: settled === null ? null : settled.getBoundingClientRect().top - listTop,
     };
   };
@@ -3070,15 +3084,23 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     const hit = resolveSidebarShelfHit({
       y: listY,
       listTop: 0,
-      firstGroupTop:
-        geometry.rows.find((row) => row.kind === "header")?.top ?? Number.POSITIVE_INFINITY,
+      firstGroupTop: geometry.activeTop,
       pinnedRows: geometry.pinnedRows,
       pinnedHeaderId: sidebarMarkerId("pinned-header"),
       settledTop: geometry.settledTop,
       settledHeaderId: sidebarMarkerId("settled-header"),
     });
-    if (hit === null) return null;
     const from = readSectionByThreadKey().get(draggedKey);
+    if (hit === null) {
+      // Arcs place threads themselves, so anywhere among them only brings one back to Active.
+      return readArcDrag() && from !== undefined && from !== "active" && listY >= geometry.activeTop
+        ? {
+            section: "active",
+            overId: sidebarMarkerId("active-placeholder"),
+            verb: resolveSidebarDropVerb(from, "active"),
+          }
+        : null;
+    }
     return { ...hit, verb: from === undefined ? null : resolveSidebarDropVerb(from, hit.section) };
   };
   const updateGroupDrop = (y: number) => {
@@ -3087,7 +3109,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     const folders = readFolderArrangement();
     const projectGroups = projectGroupsForDrag();
     const namedGroups = readThreadGroupArrangement();
-    const arrangement = namedGroups ?? projectGroups ?? folders;
+    const arrangement =
+      namedGroups ?? projectGroups ?? folders ?? (readArcDrag() ? NO_GROUP_ARRANGEMENT : null);
     const draggedKey = contextDragKeyRef.current;
     if (list === null || arrangement === null || draggedKey === null) {
       groupDropStore.set(null);
@@ -3103,7 +3126,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     const hit = resolveSidebarGroupHit(geometry.rows, listY);
     // Folders take no shelf drops: pinning or settling from them is left to the menu.
     groupDropStore.setShelf(
-      hit === null && folders === null ? readShelfDrop(geometry, listY, draggedKey) : null,
+      hit === null && (folders === null || readArcDrag())
+        ? readShelfDrop(geometry, listY, draggedKey)
+        : null,
     );
     const groupHit =
       projectGroups !== null &&
@@ -3579,7 +3604,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         placedInGroups = true;
       }
     }
-    if (projectFolders !== null || derivedSections !== null || arcLayout !== null) return;
+    if (projectFolders !== null || derivedSections !== null) return;
     const activeKey = draggedThreadKey;
     const activeSection = sectionByThreadKey.get(activeKey);
     // A thread placed into the groups from another section still has to join Active.
@@ -5549,6 +5574,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           continue;
                         }
                         if (arcLayout !== null && item.marker === "active-placeholder") {
+                          items.push(
+                            <li
+                              key="arcs-start"
+                              aria-hidden
+                              data-sidebar-arcs-start=""
+                              className="pointer-events-none h-0 list-none"
+                            />,
+                          );
                           for (const entry of arcLayout.entries) {
                             if (entry.kind === "arc") {
                               renderArc(entry);

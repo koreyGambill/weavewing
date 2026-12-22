@@ -243,6 +243,7 @@ export interface FakeThread {
       | "waitingCounts"
       | "waitingAnswers"
       | "waitingFlags"
+      | "pinnedAt"
       | "tags"
       | "settledOverride"
       | "latestRunCompletedAt"

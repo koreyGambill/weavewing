@@ -1,7 +1,9 @@
 import { createMemoryHistory } from "@tanstack/react-router";
 import { scopedThreadKey, scopeThreadRef } from "@weave/client-runtime/environment";
 import { DEFAULT_CLIENT_SETTINGS } from "@weave/contracts/settings";
+import type { ClientSettings } from "@weave/contracts";
 import type * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
@@ -39,20 +41,28 @@ vi.mock(import("~/rpc/requestLatencyState"), async (original) => ({
 // A drop's command never confirms in the fake environment: its optimistic placement holds every
 // row still, and it holds later commands on that thread. So each test drops a different thread
 // once, from the same list, since the app's thread state outlives a test. The route holds the
-// first thread open and neither test drags it.
+// first thread open and no test drags it.
 const threads = [
   threadWithHistory("open", 1),
   threadWithHistory("first", 1),
   threadWithHistory("second", 1),
+  threadWithHistory("recent", 1),
+  threadWithHistory("compact", 1),
+  threadWithHistory("manual", 1),
+  {
+    ...threadWithHistory("kept", 1),
+    shell: { pinnedAt: DateTime.makeUnsafe("2026-01-01T00:00:00.000Z") },
+  },
 ];
 
-async function renderSidebar() {
+async function renderSidebar(settings: Partial<ClientSettings> = {}) {
   await page.viewport(1400, 900);
   // A failed wait below still unmounts the app and the fake environment.
   await using stack = new AsyncDisposableStack();
   stack.use(installFakeEnvironment(threads));
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
+    ...settings,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
   });
   const router = getRouter(
@@ -141,6 +151,49 @@ it("settles a thread dragged onto the Settled header without groups", async () =
   await vi.waitFor(() =>
     expect(dispatchedCommands()).toContainEqual(
       expect.objectContaining({ type: "thread.settle", threadId: settled.id }),
+    ),
+  );
+});
+
+const pinnedTop = () =>
+  document.querySelector('[data-testid="sidebar-pinned-header"]')!.getBoundingClientRect().top + 2;
+
+it.each([
+  { name: "Recent", thread: threads[3]!, settings: { sidebarView: "recent" } },
+  { name: "Compact", thread: threads[4]!, settings: { sidebarView: "compact" } },
+  {
+    name: "Arcs ordered by hand",
+    thread: threads[5]!,
+    settings: { sidebarView: "arcs", sidebarOrder: "manual" },
+  },
+] as const)("pins a thread dragged to the top in $name", async ({ thread, settings }) => {
+  await using _app = await renderSidebar(settings);
+  using _release = {
+    [Symbol.dispose]: () => document.dispatchEvent(pointer("pointerup", -100, 100)),
+  };
+  using _clock = vi.spyOn(performance, "now").mockReturnValue(1e12);
+  await dragOnto(thread, pinnedTop);
+  await vi.waitFor(() =>
+    expect(dispatchedCommands()).toContainEqual(
+      expect.objectContaining({ type: "thread.pin", threadId: thread.id }),
+    ),
+  );
+});
+
+it("unpins a thread dragged from Pinned back among the arcs", async () => {
+  await using _app = await renderSidebar();
+  using _release = {
+    [Symbol.dispose]: () => document.dispatchEvent(pointer("pointerup", -100, 100)),
+  };
+  using _clock = vi.spyOn(performance, "now").mockReturnValue(1e12);
+  const kept = threads[6]!;
+  await dragOnto(kept, () => {
+    const bounds = row(threads[0]!).getBoundingClientRect();
+    return bounds.y + bounds.height / 2;
+  });
+  await vi.waitFor(() =>
+    expect(dispatchedCommands()).toContainEqual(
+      expect.objectContaining({ type: "thread.unpin", threadId: kept.id }),
     ),
   );
 });

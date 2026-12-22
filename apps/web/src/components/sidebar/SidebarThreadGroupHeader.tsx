@@ -230,9 +230,12 @@ export interface SidebarGroupGeometry {
     readonly bottom: number;
   }>;
   readonly settledTop: number | null;
+  /** Where Pinned ends for a drop. */
+  readonly activeTop: number;
 }
 
-export interface SidebarShelfDrop extends SidebarShelfHit {
+export interface SidebarShelfDrop extends Omit<SidebarShelfHit, "section"> {
+  readonly section: SidebarShelfHit["section"] | "active";
   readonly verb: SidebarDropVerb | null;
 }
 
