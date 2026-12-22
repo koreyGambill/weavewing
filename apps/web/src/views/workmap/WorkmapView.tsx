@@ -625,14 +625,14 @@ function WorkmapList({
   return (
     <div className="min-h-0 flex-1 overflow-auto">
       {model.lanes.map((lane) => (
-        <section key={lane.key} aria-label={lane.initiative?.name ?? "No arc"}>
+        <section key={lane.key} aria-label={lane.initiative?.name ?? "Not in an arc"}>
           <h3
             className={cn(
               "flex items-center gap-2 border-b bg-muted/40 px-3 py-1.5 font-medium",
               lane.initiative === null && "text-muted-foreground",
             )}
           >
-            <span className="truncate">{lane.initiative?.name ?? "No arc"}</span>
+            <span className="truncate">{lane.initiative?.name ?? "Not in an arc"}</span>
             <span className="shrink-0 font-normal text-muted-foreground tabular-nums">
               {lane.threads.length} {lane.threads.length === 1 ? "thread" : "threads"}
             </span>

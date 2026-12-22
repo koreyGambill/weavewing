@@ -68,7 +68,7 @@ export function ThreadInitiativeChip({ thread }: { thread: ScopedThreadRef }) {
         aria-label={
           first
             ? `${first.name}${memberships.length > 1 ? ` +${memberships.length - 1}` : ""}`
-            : "Add to arc"
+            : "Add to an arc"
         }
         render={<Button size="xs" variant="ghost-muted" />}
       >
@@ -80,7 +80,7 @@ export function ThreadInitiativeChip({ thread }: { thread: ScopedThreadRef }) {
           <PlusIcon aria-hidden />
         )}
         <span className="hidden max-w-36 truncate min-[600px]:inline">
-          {first?.name ?? "Add to arc"}
+          {first?.name ?? "Add to an arc"}
         </span>
         {memberships.length > 1 ? <span>+{memberships.length - 1}</span> : null}
       </MenuTrigger>

@@ -158,7 +158,7 @@ function InitiativesRow() {
     <SettingsRow
       devicePreference
       {...searchableSetting("initiatives")}
-      description="Show arc status, goals and thread links."
+      description="An arc is an outcome with any number of threads. Show its status, goals and threads."
       control={
         <Switch
           checked={enabled}
