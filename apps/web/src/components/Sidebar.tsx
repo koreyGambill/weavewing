@@ -175,6 +175,8 @@ import {
 } from "./sidebar/sidebarArcs.logic";
 import {
   SidebarArcHeading,
+  type SidebarArcLinkGroup,
+  SidebarArcLinks,
   SidebarAreaHeading,
   SidebarHiddenNeeds,
   type SidebarTrail,
@@ -679,6 +681,7 @@ function useSidebarThreads(input: {
     readonly manualOrder: readonly string[];
     readonly heldOrder: readonly string[] | null;
     readonly chosenArcs: Readonly<Record<string, string>>;
+    readonly runStartsMove: boolean;
     readonly collapsedIds: ReadonlySet<string>;
   } | null;
 }) {
@@ -2076,6 +2079,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           manualOrder: [...arcManualOrder, ...threadGroups.ungroupedOrder],
           heldOrder: heldArcOrder,
           chosenArcs,
+          runStartsMove: view === "recent",
           collapsedIds: new Set(collapsedArcIds),
         }
       : null,
@@ -2119,11 +2123,21 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           }
         : null,
   });
-  const toggleArc = useStableCallback((id: string) =>
+  // An arc whose threads all have their rows elsewhere starts closed, so it is remembered by its
+  // opening, apart from the closing of the same arc once it lists rows.
+  const isArcClosed = (arc: Pick<SidebarArc<unknown>, "id" | "threads">) =>
+    arc.threads.length === 0
+      ? !collapsedArcIds.includes(`open:${arc.id}`)
+      : collapsedArcIds.includes(arc.id);
+  const toggleArc = useStableCallback((id: string) => {
+    const arc = arcLayout?.entries
+      .flatMap((entry) => (entry.kind === "arc" ? [entry] : entry.arcs))
+      .find((candidate) => candidate.id === id);
+    const key = arc?.threads.length === 0 ? `open:${id}` : id;
     setCollapsedArcIds((current) =>
-      current.includes(id) ? current.filter((candidate) => candidate !== id) : [...current, id],
-    ),
-  );
+      current.includes(key) ? current.filter((candidate) => candidate !== key) : [...current, key],
+    );
+  });
   const chooseArc = useStableCallback((threadKey: string, arcId: string) =>
     setChosenArcs((current) => ({ ...current, [threadKey]: arcId })),
   );
@@ -5506,7 +5520,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         arc: SidebarArc<EnvironmentThreadShell>,
                         parentRow?: string,
                       ) => {
-                        const closed = collapsedArcIds.includes(arc.id);
+                        const closed = isArcClosed(arc);
                         items.push(
                           <SidebarArcHeading
                             key={`arc:${arc.id}`}
@@ -5524,14 +5538,33 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         );
                         if (closed) return;
                         const place = commonThreadPlace(arc.threads);
+                        const row = `group:${arc.id}`;
+                        const links = new Map<string, SidebarArcLinkGroup>();
+                        for (const thread of [
+                          ...(arc.leadElsewhere ? [arc.leadElsewhere] : []),
+                          ...arc.elsewhere.filter((other) => other !== arc.leadElsewhere),
+                        ]) {
+                          const key = threadShellKey(thread);
+                          const section = sectionByThreadKey.get(key);
+                          const homeId =
+                            section === "active" ? arcLayout?.homes.get(key) : undefined;
+                          const home = homeId ? groupRecordsById.get(homeId) : undefined;
+                          const place =
+                            home?.name ?? (section === "snoozed" ? "Snoozed" : "Pinned");
+                          links.set(place, {
+                            place,
+                            threads: [...(links.get(place)?.threads ?? []), thread],
+                            onGoToPlace: home ? () => goToArc(home.id) : undefined,
+                          });
+                        }
                         arc.threads.forEach((thread, index) => {
-                          const last = index === arc.threads.length - 1;
+                          const last = index === arc.threads.length - 1 && links.size === 0;
                           items.push(
                             renderThreadRow(
                               thread,
                               "active",
                               parentRow,
-                              `group:${arc.id}`,
+                              row,
                               undefined,
                               thread === arc.lead
                                 ? last
@@ -5545,6 +5578,18 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             ),
                           );
                         });
+                        if (links.size > 0) {
+                          items.push(
+                            <SidebarArcLinks
+                              key={`arc-links:${arc.id}`}
+                              groups={[...links.values()]}
+                              lead={arc.leadElsewhere}
+                              parentRow={row}
+                              waitingCards={waitingCardsEnvironments}
+                              onOpenThread={openArcThread}
+                            />,
+                          );
+                        }
                       };
                       const from = isContextDrag ? null : (dragState?.activeSection ?? null);
                       const items: ReactNode[] = [

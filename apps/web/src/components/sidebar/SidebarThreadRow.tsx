@@ -1850,7 +1850,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
             Icon: CheckIcon,
             click: handleSettleClick,
           };
-  const rowActions = (className: string) =>
+  const rowActions = (className: string, before?: ReactNode) =>
     !showsDropVerb &&
     !isRenaming &&
     props.sweepAction === null &&
@@ -1859,11 +1859,12 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
         className={cn(
           // Mouse clicks leave Settle focused; focus-within would pin controls over
           // the title after the pointer leaves. Use focus-visible instead.
-          "pointer-events-none absolute z-10 flex items-stretch rounded-md opacity-0 has-[:focus-visible]:pointer-events-auto has-[:focus-visible]:opacity-100 group-any-hover/sidebar-row:pointer-events-auto group-any-hover/sidebar-row:opacity-100",
+          "pointer-events-none absolute z-10 flex items-stretch rounded-md opacity-0 has-[:focus-visible]:pointer-events-auto has-[:focus-visible]:opacity-100 has-[[data-popup-open]]:pointer-events-auto has-[[data-popup-open]]:opacity-100 group-any-hover/sidebar-row:pointer-events-auto group-any-hover/sidebar-row:opacity-100",
           className,
           snoozeMenuOpen && "pointer-events-auto opacity-100",
         )}
       >
+        {before}
         {hasUnsentDraft ? (
           <Tooltip>
             <TooltipTrigger
@@ -1929,7 +1930,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
         {...(fileDropHandlers ?? {})}
         className={cn("relative list-none", branch && "ps-6", sortable?.isDragging && "z-20")}
       >
-        {trail === null ? null : <SidebarArcTrail place={trail} />}
+        {trail === null ? null : <SidebarArcTrail place={trail} short={compact} />}
         <Tooltip disabled={isRenaming || snoozeMenuOpen || sortable?.isDragging}>
           <TooltipTrigger
             render={
@@ -1994,15 +1995,6 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                 </span>
               )}
               {pinIndicator}
-              {props.homeArcId !== undefined && props.onChooseArc && props.onGoToArc ? (
-                <SidebarArcChoice
-                  arcs={initiatives ?? []}
-                  homeId={props.homeArcId}
-                  threadTitle={thread.title}
-                  onChoose={(arcId) => props.onChooseArc?.(threadKey, arcId)}
-                  onGoTo={props.onGoToArc}
-                />
-              ) : null}
               {props.marksProject && props.project ? (
                 <ProjectFavicon project={props.project} className="size-3.5 shrink-0" />
               ) : null}
@@ -2012,7 +2004,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
               ) : (
                 <span
                   className={cn(
-                    "relative flex h-5 shrink-0 items-center justify-end gap-1 text-xs tabular-nums",
+                    "relative flex h-5 shrink-0 items-center justify-end gap-1 text-xs tabular-nums @max-[11rem]/thread-list:-ms-1.5",
                     jumpHintLabel && JUMP_HINT_SLOT_CLASS_NAME,
                     compact && need
                       ? SIDEBAR_NEED_CLASS_NAME[need.tone]
@@ -2025,21 +2017,20 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                     <CircleAlertIcon aria-hidden className="size-3.5" />
                   ) : topStatus && need === null ? (
                     <>
-                      <TopStatusIcon icon={topStatus.icon} className="size-3.5" />
                       <span className="sr-only">{topStatus.label}</span>
+                      {/* The turning icon already says working, so the slot keeps only how long. */}
                       {status === "working" || status === "preparing" ? (
-                        <span aria-hidden>
-                          <WorkingDuration
-                            environmentId={thread.environmentId}
-                            startedAt={resolveWorkingStartedAt(thread)}
-                          />
+                        <span className="@max-[11rem]/thread-list:hidden">
+                          <RelativeTimeLabel timestamp={resolveWorkingStartedAt(thread)} />
                         </span>
                       ) : (
-                        <RelativeTimeLabel timestamp={activityTimestamp} />
+                        <TopStatusIcon icon={topStatus.icon} className="size-3.5" />
                       )}
                     </>
                   ) : (
-                    <RelativeTimeLabel timestamp={activityTimestamp} />
+                    <span className="@max-[11rem]/thread-list:hidden">
+                      <RelativeTimeLabel timestamp={activityTimestamp} />
+                    </span>
                   )}
                   {jumpHintLabel ? <JumpHintBadge label={jumpHintLabel} /> : null}
                 </span>
@@ -2052,7 +2043,18 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                 {initiatives[0].name}
               </span>
             ) : null}
-            {rowActions(cn("end-1 h-5 bg-sidebar", compact ? "top-0.5" : "top-1.5"))}
+            {rowActions(
+              cn("end-1 h-5 bg-sidebar", compact ? "top-0.5" : "top-1.5"),
+              props.homeArcId !== undefined && props.onChooseArc && props.onGoToArc ? (
+                <SidebarArcChoice
+                  arcs={initiatives ?? []}
+                  homeId={props.homeArcId}
+                  threadTitle={thread.title}
+                  onChoose={(arcId) => props.onChooseArc?.(threadKey, arcId)}
+                  onGoTo={props.onGoToArc}
+                />
+              ) : null,
+            )}
           </TooltipTrigger>
           {detailsTooltip}
         </Tooltip>

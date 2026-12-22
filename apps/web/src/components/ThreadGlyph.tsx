@@ -1,6 +1,6 @@
 import { type CSSProperties } from "react";
 
-import { observeVisibleAnimation } from "../lib/visibleAnimation";
+import { observeThreadGlyphOrbit } from "../lib/threadGlyphOrbit";
 import { resolveThreadGlyph } from "@weave/client-runtime/thread-glyphs";
 
 export function ThreadGlyph({
@@ -10,6 +10,7 @@ export function ThreadGlyph({
   working = false,
   attention = false,
   decorative = false,
+  tight = false,
 }: {
   threadId: string;
   seed?: number | undefined;
@@ -18,6 +19,8 @@ export function ThreadGlyph({
   attention?: boolean | undefined;
   /** Beside the thread's title: hidden from assistive technology and left out of the text. */
   decorative?: boolean | undefined;
+  /** Among other glyphs: the embers stay inside the glyph's own space. */
+  tight?: boolean | undefined;
 }) {
   const glyph = resolveThreadGlyph(threadId, seed);
   const colors: CSSProperties & {
@@ -35,7 +38,7 @@ export function ThreadGlyph({
   const label = `${glyph.colorName} ${glyph.name}${working ? ", working" : ""}${attention ? ", needs attention" : ""}`;
   return (
     <svg
-      ref={working ? observeVisibleAnimation : undefined}
+      ref={working ? observeThreadGlyphOrbit : undefined}
       {...(decorative ? { "aria-hidden": true } : { role: "img" })}
       aria-label={label}
       viewBox="0 0 24 24"
@@ -55,7 +58,7 @@ export function ThreadGlyph({
       {working ? (
         <g
           aria-hidden="true"
-          transform="translate(12 12) rotate(-25) scale(1 0.62) translate(-12 -12)"
+          transform={`translate(12 12) rotate(-25) scale(${tight ? "0.66 0.41" : "1 0.62"}) translate(-12 -12)`}
         >
           {["primary", "secondary"].map((ember) => (
             <g

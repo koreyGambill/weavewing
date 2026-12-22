@@ -46,6 +46,8 @@ export interface SidebarArcArea<T> {
 
 export interface SidebarArcLayout<T> {
   readonly entries: ReadonlyArray<SidebarArc<T> | SidebarArcArea<T>>;
+  /** The arc that lists each thread, by thread key. */
+  readonly homes: ReadonlyMap<string, string>;
   /** Threads in no arc and no plain group. */
   readonly loose: readonly T[];
 }
@@ -62,8 +64,9 @@ const time = (value: string | null | undefined) => {
  * When a thread last did something the user would look for: they wrote to it, its run ended, or
  * it asked for something. Agent steps never count, so a working thread stays where it is.
  */
-function sidebarThreadMovedAt(thread: SidebarArcThread): number {
+function sidebarThreadMovedAt(thread: SidebarArcThread, runStarts: boolean): number {
   return Math.max(
+    runStarts ? time(thread.latestRun?.requestedAt) : 0,
     time(thread.createdAt),
     time(
       thread.latestUserAuthoredMessageAt === undefined
@@ -118,6 +121,8 @@ export function layoutSidebarArcs<T extends SidebarArcThread>(input: {
   readonly listedElsewhere: readonly T[];
   readonly order: SidebarOrder;
   readonly manualOrder: readonly string[];
+  /** Recency also counts a run starting, for one plain list that shows how long each has worked. */
+  readonly runStartsMove: boolean;
   /** The arc the user chose to list a thread under, by thread key. */
   readonly chosenArcs: Readonly<Record<string, string>>;
   /** The ids on screen while the pointer is over the list, which then keep their places. */
@@ -196,7 +201,10 @@ export function layoutSidebarArcs<T extends SidebarArcThread>(input: {
   const sortable = (id: string, createdAt: string, threads: readonly T[]) => ({
     id,
     createdAt: time(createdAt),
-    movedAt: Math.max(0, ...threads.map(sidebarThreadMovedAt)),
+    movedAt: Math.max(
+      0,
+      ...threads.map((thread) => sidebarThreadMovedAt(thread, input.runStartsMove)),
+    ),
   });
   const sorted = <E extends { id: string; group: Group }>(
     entries: readonly E[],
@@ -298,6 +306,7 @@ export function layoutSidebarArcs<T extends SidebarArcThread>(input: {
     ];
   });
   return {
+    homes: home,
     entries: sorted<SidebarArc<T> | SidebarArcArea<T>>(
       [...areas, ...shownArcs.filter((arc) => areaOf(arc.group) === null)],
       (entry) =>

@@ -79,6 +79,7 @@ function layout(
     manualOrder?: readonly string[];
     heldOrder?: readonly string[];
     chosenArcs?: Readonly<Record<string, string>>;
+    runStartsMove?: boolean;
     listedElsewhere?: readonly SidebarArcThread[];
   } = {},
 ) {
@@ -90,6 +91,7 @@ function layout(
     manualOrder: options.manualOrder ?? [],
     heldOrder: options.heldOrder ?? null,
     chosenArcs: options.chosenArcs ?? {},
+    runStartsMove: options.runStartsMove ?? false,
   });
   const ids = (list: readonly SidebarArcThread[]) => list.map(({ id }) => id as string);
   return {
@@ -237,6 +239,16 @@ describe("the order of arcs and loose threads", () => {
       "new",
       "old",
     ]);
+  });
+
+  it("counts a run starting where the list asks for it", () => {
+    const started = { latestRun: { requestedAt: at(9), startedAt: at(9), completedAt: null } };
+    expect(
+      order(
+        { order: "recency", runStartsMove: true },
+        started as unknown as Partial<SidebarArcThread>,
+      ),
+    ).toEqual(["old", "new"]);
   });
 
   it("holds the order on screen while the pointer is over the list", () => {
