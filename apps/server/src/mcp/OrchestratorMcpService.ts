@@ -8,7 +8,7 @@ import type {
 } from "@weave/contracts";
 import { senderParent } from "../orchestration-v2/senderParent.ts";
 import * as GroupService from "../orchestration-v2/groups/GroupService.ts";
-import { assertMayReorganize, assertNotLinked, callerLinkOrigin } from "./linkOrigin.ts";
+import { assertNotLinked } from "./linkOrigin.ts";
 import {
   isIndefiniteThreadSnooze,
   CommandId,
@@ -4476,17 +4476,6 @@ const make = Effect.gen(function* () {
             return yield* failure("target_required", "Run this action from a Weavewing thread.");
           yield* assertLiveCaller(scope, parent);
           caller = parent;
-          const linkCaller = { scope, caller: parent.thread };
-          if (
-            callerLinkOrigin(linkCaller) !== undefined &&
-            (input.action === "rename" ||
-              input.action === "set_status" ||
-              input.action === "set_notes")
-          ) {
-            const { groups } = yield* service.list().pipe(Effect.mapError(threadManagementFailure));
-            if (groups.some(({ id, kind }) => id === groupId && kind !== "goal"))
-              yield* assertMayReorganize(linkCaller);
-          }
           switch (input.action) {
             case "clear_lead":
               commands.push({ type: "group.set-lead", groupId, threadId: null });
@@ -4526,7 +4515,6 @@ const make = Effect.gen(function* () {
             }
             case "create_group":
             case "create_initiative": {
-              if (input.action === "create_group") yield* assertMayReorganize(linkCaller);
               const leadThreadId =
                 input.action === "create_initiative" ? input.leadThreadId : undefined;
               const memberIds = new Set([
@@ -4550,23 +4538,7 @@ const make = Effect.gen(function* () {
                 commands.push({ type: "group.set-lead", groupId, threadId: leadThreadId });
               break;
             }
-            case "move": {
-              yield* assertMayReorganize(linkCaller);
-              const { groups } = yield* service
-                .list()
-                .pipe(Effect.mapError(threadManagementFailure));
-              const moved = groups.find(({ id }) => id === groupId);
-              const destination = groups.find(({ id }) => id === input.parentId);
-              if (
-                moved !== undefined &&
-                moved.kind !== "goal" &&
-                destination !== undefined &&
-                destination.kind !== "group"
-              )
-                return yield* failure(
-                  "invalid_request",
-                  "An initiative or group can move only under a plain group or to the top level.",
-                );
+            case "move":
               commands.push({
                 type: "group.move",
                 groupId,
@@ -4574,7 +4546,6 @@ const make = Effect.gen(function* () {
                 ...(input.order === undefined ? {} : { order: input.order }),
               });
               break;
-            }
             case "rename":
               commands.push({ type: "group.rename", groupId, name: input.name });
               break;
@@ -4878,30 +4849,35 @@ const make = Effect.gen(function* () {
           scope.capabilities.has("questions")
             ? actor?.threadId
             : undefined;
-        const snapshot =
-          resumeThreadId === undefined
-            ? undefined
-            : yield* service.list().pipe(Effect.mapError(threadManagementFailure));
-        const resumed = snapshot?.groups.find(
-          (group) => group.id === groupId && group.status === "paused",
-        );
+        const wasPaused =
+          resumeThreadId !== undefined &&
+          (yield* service.list().pipe(Effect.mapError(threadManagementFailure))).groups.some(
+            (group) => group.id === groupId && group.status === "paused",
+          );
         const result = yield* service
           .dispatch({ commandId, commands }, actor, undefined, callerRecordingRunId(scope, caller))
           .pipe(
             Effect.mapError((cause) =>
               failure(
-                cause.reason === "storage" ? "orchestration_error" : "invalid_request",
+                cause.reason === "storage"
+                  ? "orchestration_error"
+                  : cause.reason.startsWith("reorganize-")
+                    ? "capability_denied"
+                    : "invalid_request",
                 cause.message,
               ),
             ),
           );
-        if (resumed === undefined || resumeThreadId === undefined || snapshot === undefined)
-          return result;
-        const targets = new Map(snapshot.groups.map((group) => [group.id, group]));
-        targets.set(groupId, { ...resumed, status: "active" });
-        const restoredQuestions = yield* threadWorkspace.waitingWork(resumeThreadId).pipe(
-          Effect.map(({ questions }) =>
-            renderRestoredQuestions(
+        if (!wasPaused || resumeThreadId === undefined) return result;
+        // Read the committed state: a retry of an earlier resume changes nothing.
+        const restoredQuestions = yield* Effect.all([
+          service.list(),
+          threadWorkspace.waitingWork(resumeThreadId),
+        ]).pipe(
+          Effect.map(([{ groups }, { questions }]) => {
+            const targets = new Map(groups.map((group) => [group.id, group]));
+            const resumed = targets.get(groupId);
+            return renderRestoredQuestions(
               questions.filter((question) => {
                 if (question.targetGroupId === undefined) return false;
                 const target = targets.get(question.targetGroupId);
@@ -4912,9 +4888,9 @@ const make = Effect.gen(function* () {
                 }
                 return false;
               }),
-              resumed.kind === "goal" ? resumed.notes : null,
-            ),
-          ),
+              resumed?.kind === "goal" ? resumed.notes : null,
+            );
+          }),
           Effect.catch((cause) =>
             Effect.logWarning("Could not restore questions after resuming a goal or initiative", {
               cause,

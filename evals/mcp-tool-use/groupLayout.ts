@@ -1,0 +1,192 @@
+import {
+  EnvironmentId,
+  Group,
+  GroupMembershipId,
+  OrchestratorMcpThreadGroupUpdateInput,
+  ProjectId,
+  ThreadId,
+  type GroupCommand,
+} from "@weave/contracts";
+import * as Result from "effect/Result";
+import * as Schema from "effect/Schema";
+import { GroupDecision } from "../../apps/server/src/orchestration-v2/groups/GroupDecision.ts";
+
+/** One group, initiative or goal a case starts with. */
+export const LayoutGroup = Schema.Struct({
+  id: Group.fields.id,
+  name: Group.fields.name,
+  kind: Group.fields.kind,
+  parentId: Group.fields.parentId,
+  notes: Schema.optional(Group.fields.notes),
+});
+type LayoutGroup = typeof LayoutGroup.Type;
+
+const AT = "2026-12-01T09:00:00.000Z";
+const environmentId = EnvironmentId.make("eval-environment");
+const projectId = ProjectId.make("acme-app");
+const caller = ThreadId.make("current-thread");
+const decodeUpdate = Schema.decodeUnknownResult(OrchestratorMcpThreadGroupUpdateInput);
+
+const commandsFor = (input: OrchestratorMcpThreadGroupUpdateInput): ReadonlyArray<GroupCommand> => {
+  const { groupId } = input;
+  switch (input.action) {
+    case "create_group":
+    case "create_initiative":
+      return [
+        {
+          type: "group.create",
+          groupId,
+          name: input.name,
+          kind: input.action === "create_group" ? "group" : "initiative",
+          homeProjectId: projectId,
+        },
+        ...(input.threadIds ?? []).map((threadId) => ({
+          type: "membership.add" as const,
+          groupId,
+          threadId,
+        })),
+      ];
+    case "create_goal":
+      return [
+        {
+          type: "group.create",
+          groupId,
+          name: input.name,
+          kind: "goal",
+          parentId: input.parentGoalId ?? input.initiativeId,
+        },
+      ];
+    case "move":
+      return [{ type: "group.move", groupId, parentId: input.parentId }];
+    case "rename":
+      return [{ type: "group.rename", groupId, name: input.name }];
+    case "set_notes":
+      return [{ type: "group.set-notes", groupId, notes: input.notes }];
+    case "set_status":
+      return [
+        {
+          type: "group.set-status",
+          groupId,
+          status: input.status,
+          ...(input.reason === undefined ? {} : { reason: input.reason }),
+        },
+      ];
+    case "add":
+      return [{ type: "membership.add", groupId, threadId: input.threadId ?? caller }];
+    case "remove":
+      return [{ type: "membership.remove", groupId, threadId: input.threadId ?? caller }];
+    default:
+      return [];
+  }
+};
+
+/**
+ * Applies `weave_thread_group_update` inputs in order with Weave's own decision code. `failure` is
+ * why the last input was refused; a refused input changes nothing.
+ */
+export function replayGroupLayout(
+  before: ReadonlyArray<LayoutGroup>,
+  inputs: ReadonlyArray<unknown>,
+) {
+  let state: ReturnType<GroupDecision["snapshot"]> = {
+    groups: before.map(({ notes, ...group }, order) => ({
+      ...group,
+      notes: notes ?? "",
+      order,
+      homeProject: { environmentId, projectId },
+      status: group.kind === "group" ? null : "active",
+      statusChangedAt: null,
+      notesEditedAt: null,
+      leadThread: null,
+      briefRef: null,
+      trackerLinks: [],
+      createdAt: AT,
+      updatedAt: AT,
+    })),
+    memberships: [],
+  };
+  let failure: string | undefined;
+  let added = 0;
+  for (const input of inputs) {
+    const decoded = decodeUpdate(input);
+    failure = Result.isFailure(decoded) ? decoded.failure.message : undefined;
+    if (Result.isFailure(decoded)) continue;
+    const decision = new GroupDecision({ sequence: 1, ...state }, AT);
+    const commands = commandsFor(decoded.success);
+    const threads = new Set(
+      commands.flatMap((command) => (command.type === "membership.add" ? [command.threadId] : [])),
+    );
+    for (const command of commands) {
+      const refused = decision.apply(command, {
+        environmentId,
+        actor: { kind: "thread", environmentId, threadId: caller },
+        projects: new Set([projectId]),
+        threads,
+        threadProjects: new Map(),
+        topLevelThreads: threads,
+        threadAccess: new Map([
+          [
+            caller,
+            {
+              linked: false,
+              delegated: false,
+              runtimeMode: "full-access",
+              interactionMode: "default",
+            },
+          ],
+        ]),
+        membershipId: GroupMembershipId.make(
+          `00000000-0000-4000-8000-${String(++added).padStart(12, "0")}`,
+        ),
+      });
+      if (refused !== undefined) {
+        failure = refused.message;
+        break;
+      }
+    }
+    if (failure === undefined) state = decision.snapshot();
+  }
+  return { ...state, failure };
+}
+
+/** What `weave_group_list` answers for a layout. */
+export function listGroupLayout(
+  { groups }: Pick<ReturnType<typeof replayGroupLayout>, "groups">,
+  input: Record<string, unknown>,
+) {
+  const summary = ({ id, name, parentId, homeProject, kind, order, status }: Group) => ({
+    id,
+    name,
+    parentId,
+    homeProject,
+    kind,
+    order,
+    status,
+  });
+  const id = input.goalId ?? input.groupId;
+  if (id === undefined)
+    return input.history === undefined
+      ? { groups: groups.map(summary) }
+      : { groups: [], history: { entries: [], nextBeforeSequence: null } };
+  const group = groups.find((candidate) => candidate.id === id);
+  if (group === undefined) return undefined;
+  return input.goalId === undefined
+    ? { groups: [summary(group)], documentLinks: [] }
+    : { groups: [summary(group)], notes: group.notes, decisions: [], checks: [] };
+}
+
+/** The layout as a case names it: parents by name, members by thread ID. */
+export const describeGroupLayout = ({
+  groups,
+  memberships,
+}: Pick<ReturnType<typeof replayGroupLayout>, "groups" | "memberships">) =>
+  groups.map(({ id, name, kind, status, parentId }) => ({
+    id,
+    name,
+    kind,
+    status,
+    parent: groups.find((group) => group.id === parentId)?.name ?? null,
+    threads: memberships
+      .filter((membership) => membership.groupId === id)
+      .map((membership) => String(membership.thread.threadId)),
+  }));

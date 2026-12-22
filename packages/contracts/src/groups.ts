@@ -679,6 +679,10 @@ export class GroupError extends Schema.TaggedError<GroupError>()("GroupError", {
     "invalid-status",
     "invalid-status-reason",
     "goal-requires-initiative",
+    "group-parent-required",
+    "reorganize-linked",
+    "reorganize-delegated",
+    "reorganize-above-caller",
     "command-id-conflict",
     "storage",
   ]),
@@ -748,6 +752,14 @@ export class GroupError extends Schema.TaggedError<GroupError>()("GroupError", {
         return "Paused and blocked goals need a reason. Other statuses take none.";
       case "goal-requires-initiative":
         return "A goal must belong to an initiative or to a goal in the same initiative.";
+      case "group-parent-required":
+        return "An initiative or group can move only under a plain group or to the top level.";
+      case "reorganize-linked":
+        return "This work was started through a linked environment, so it cannot reorganize this environment's initiatives and groups.";
+      case "reorganize-delegated":
+        return "A delegated helper cannot reorganize initiatives and groups. Report the change to your lead, who can make it.";
+      case "reorganize-above-caller":
+        return "This affects an initiative whose lead runs in broader modes than this thread. Ask the user to make the change, or have that lead make it.";
       case "command-id-conflict":
         return "This command id has already been used for a different group change.";
       case "storage":

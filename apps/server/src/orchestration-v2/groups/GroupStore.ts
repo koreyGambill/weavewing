@@ -14,7 +14,9 @@ import {
   GroupProjection,
   GroupTrackerLinkId,
   IsoDateTime,
+  isDelegatedAppThread,
   NonNegativeInt,
+  OrchestrationV2AppThread,
   PositiveInt,
   type CommandId,
   type EnvironmentId,
@@ -32,7 +34,7 @@ import * as Schema from "effect/Schema";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import type * as SqlClient from "effect/sql/SqlClient";
 import { presentedShellRunId } from "../presentedRunSql.ts";
-import { GroupDecision } from "./GroupDecision.ts";
+import { GroupDecision, type GroupThreadAccess } from "./GroupDecision.ts";
 import type { HelperActivity, InventoryGoal } from "./goalCurationContext.ts";
 
 const readSnapshot = Schema.decodeUnknownEffect(
@@ -291,6 +293,48 @@ export const validateGoalEvidence = Effect.fn("GroupStore.validateGoalEvidence")
       AND ${correctionSequence(sql)} IS NULL
   `;
   if (prior === undefined) return yield* new GroupError({ reason: "evidence-conflict" });
+});
+
+const decodeThreadAccess = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(
+    Schema.Struct({
+      runtimeMode: OrchestrationV2AppThread.fields.runtimeMode,
+      interactionMode: OrchestrationV2AppThread.fields.interactionMode,
+      lineage: OrchestrationV2AppThread.fields.lineage,
+      linkOrigin: OrchestrationV2AppThread.fields.linkOrigin,
+      delegatedFrom: OrchestrationV2AppThread.fields.delegatedFrom,
+    }),
+  ),
+);
+
+/** Read in the commit's transaction, so a mode change cannot slip between the check and the write. */
+export const readThreadAccess = Effect.fn("GroupStore.readThreadAccess")(function* (
+  sql: SqlClient.SqlClient,
+  threadIds: ReadonlyArray<ScopedThreadRef["threadId"]>,
+) {
+  const rows = yield* sql<{
+    readonly thread_id: ScopedThreadRef["threadId"];
+    readonly payload_json: string;
+  }>`
+    SELECT thread_id, payload_json FROM orchestration_v2_projection_threads
+    WHERE deleted_at IS NULL
+      AND thread_id IN (SELECT value FROM json_each(${yield* encodeIds(threadIds)}))
+  `;
+  return new Map(
+    yield* Effect.forEach(rows, ({ thread_id, payload_json }) =>
+      decodeThreadAccess(payload_json).pipe(
+        Effect.map((thread): readonly [ScopedThreadRef["threadId"], GroupThreadAccess] => [
+          thread_id,
+          {
+            runtimeMode: thread.runtimeMode,
+            interactionMode: thread.interactionMode,
+            linked: thread.linkOrigin != null,
+            delegated: isDelegatedAppThread(thread),
+          },
+        ]),
+      ),
+    ),
+  );
 });
 
 /** Standalone forks are listed threads. Side chats, archives, and delegated work are not leads. */

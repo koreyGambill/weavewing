@@ -27,6 +27,7 @@ import {
 } from "@weave/contracts";
 
 import * as Schema from "effect/Schema";
+import { exceededDispatchModeLimit, type DispatchModes } from "../DispatchModeLimit.ts";
 
 const isGoalStatus = Schema.is(GoalStatus);
 const isGoalCheckInput = Schema.is(GoalCheckInput);
@@ -51,6 +52,23 @@ const sameDocumentSource = (left: GroupDocumentSource, right: GroupDocumentSourc
       : right.kind === "artifact" && sameThread(left.thread, right.thread) && left.id === right.id;
 
 type MembershipId = GroupMembership["id"];
+
+/** What a thread may reorganize, read with the groups it changes. */
+export interface GroupThreadAccess extends DispatchModes {
+  readonly linked: boolean;
+  readonly delegated: boolean;
+}
+
+/** A lead whose modes are not in this database counts as unrestricted. */
+const UNKNOWN_LEAD: DispatchModes = { runtimeMode: "full-access", interactionMode: "default" };
+
+export const reorganizesGroups = (command: GroupCommand, current: Group | undefined) =>
+  command.type === "group.move" ||
+  ((command.type === "group.rename" ||
+    command.type === "group.set-status" ||
+    command.type === "group.set-notes") &&
+    current !== undefined &&
+    current.kind !== "goal");
 
 export class GroupDecision {
   private readonly groups: Map<GroupId, Group>;
@@ -173,6 +191,47 @@ export class GroupDecision {
     ];
   }
 
+  /** The group with everything it sits in, whose leads its place concerns. */
+  private withAncestors(groupId: GroupId | null): Group[] {
+    const group = groupId === null ? undefined : this.groups.get(groupId);
+    return group === undefined ? [] : [group, ...this.withAncestors(group.parentId)];
+  }
+
+  private subtree(group: Group): Group[] {
+    return [group, ...this.childrenOf(group.id).flatMap((child) => this.subtree(child))];
+  }
+
+  /** Agents reorganize only within their own reach; the user is not limited. */
+  private refuseReorganizing(
+    command: GroupCommand,
+    current: Group,
+    environmentId: EnvironmentId,
+    threadAccess: ReadonlyMap<ThreadId, GroupThreadAccess>,
+    caller: ThreadId,
+  ): GroupError | undefined {
+    const access = threadAccess.get(caller);
+    if (access === undefined) return new GroupError({ reason: "thread-not-found" });
+    if (access.linked) return new GroupError({ reason: "reorganize-linked" });
+    if (access.delegated) return new GroupError({ reason: "reorganize-delegated" });
+    const parentId = command.type === "group.move" ? command.parentId : null;
+    const parent = parentId === null ? undefined : this.groups.get(parentId);
+    if (current.kind !== "goal" && parent !== undefined && parent.kind !== "group")
+      return new GroupError({ reason: "group-parent-required" });
+    const above = [
+      ...this.subtree(current),
+      ...this.withAncestors(current.parentId),
+      ...this.withAncestors(parentId),
+    ].some(({ kind, leadThread }) => {
+      if (kind !== "initiative" || leadThread === null) return false;
+      const lead =
+        leadThread.environmentId === environmentId
+          ? threadAccess.get(leadThread.threadId)
+          : undefined;
+      return exceededDispatchModeLimit(access, lead ?? UNKNOWN_LEAD) !== undefined;
+    });
+    if (above) return new GroupError({ reason: "reorganize-above-caller" });
+  }
+
   private members(groupId: GroupId) {
     return groupsInOrder(
       [...this.memberships.values()].filter((member) => member.groupId === groupId),
@@ -247,6 +306,8 @@ export class GroupDecision {
       readonly threads: ReadonlySet<ThreadId>;
       readonly threadProjects: ReadonlyMap<ThreadId, ProjectId>;
       readonly topLevelThreads: ReadonlySet<ThreadId>;
+      /** The acting thread and initiative leads. Only a thread's reorganizing needs it. */
+      readonly threadAccess: ReadonlyMap<ThreadId, GroupThreadAccess>;
       readonly membershipId: MembershipId | undefined;
     },
   ): GroupError | undefined {
@@ -257,6 +318,12 @@ export class GroupDecision {
       if (parentId !== null && !this.groups.has(parentId))
         return new GroupError({ reason: "group-not-found" });
       const kind = command.kind ?? "group";
+      if (
+        kind === "group" &&
+        context.actor.kind === "thread" &&
+        context.threadAccess.get(context.actor.threadId)?.linked !== false
+      )
+        return new GroupError({ reason: "reorganize-linked" });
       if (kind === "goal" && !this.goalParent(parentId)) {
         return new GroupError({ reason: "goal-requires-initiative" });
       }
@@ -292,6 +359,16 @@ export class GroupDecision {
       return;
     }
     if (current === undefined) return new GroupError({ reason: "group-not-found" });
+    if (context.actor.kind === "thread" && reorganizesGroups(command, current)) {
+      const refusal = this.refuseReorganizing(
+        command,
+        current,
+        context.environmentId,
+        context.threadAccess,
+        context.actor.threadId,
+      );
+      if (refusal !== undefined) return refusal;
+    }
 
     const update = (patch: Partial<Group>) => this.put(current, patch);
     const memberFor = (groupId: GroupId, thread: ScopedThreadRef) =>

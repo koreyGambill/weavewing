@@ -54,19 +54,6 @@ export const assertSameLink = (
     : Effect.fail(outsideLink(origin, `it may change only threads that link started.`));
 };
 
-/** The layout of initiatives and groups is for this environment's own agents, whatever a link's access. */
-export const assertMayReorganize = (caller: LinkCaller) => {
-  const origin = callerLinkOrigin(caller);
-  return origin === undefined
-    ? Effect.void
-    : Effect.fail(
-        new OrchestratorMcpFailure({
-          code: "capability_denied",
-          message: `This work was started from ${origin.label} through a linked environment, so it cannot reorganize this environment's initiatives and groups.`,
-        }),
-      );
-};
-
 /** Fenced work never changes what the environment already has: projects, settings, scheduled runs. */
 export const assertNotLinked = (caller: LinkCaller, what: string) => {
   const origin = fencingLinkOrigin(caller);
