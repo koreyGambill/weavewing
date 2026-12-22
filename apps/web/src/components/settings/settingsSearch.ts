@@ -515,6 +515,42 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: ["usage quota rate limit reset recover continue"],
   },
   {
+    id: "sidebar-view",
+    title: "Thread list view",
+    to: "/settings/general",
+    searchTerms: ["sidebar arcs recent compact custom designed layout initiatives"],
+  },
+  {
+    id: "sidebar-group-by",
+    title: "Group threads by",
+    to: "/settings/general",
+    searchTerms: ["sidebar custom named groups project computer provider model label sections"],
+  },
+  {
+    id: "sidebar-small-text",
+    title: "Smaller thread titles",
+    to: "/settings/general",
+    searchTerms: ["sidebar small text font size"],
+  },
+  {
+    id: "sidebar-thread-numbers",
+    title: "Thread numbers",
+    to: "/settings/general",
+    searchTerms: ["sidebar jump number shortcut"],
+  },
+  {
+    id: "sidebar-labels",
+    title: "Thread labels",
+    to: "/settings/general",
+    searchTerms: ["sidebar tags chips"],
+  },
+  {
+    id: "sidebar-project-icons",
+    title: "Project icons",
+    to: "/settings/general",
+    searchTerms: ["sidebar favicon"],
+  },
+  {
     id: "sidebar-details-line",
     title: "Details line",
     to: "/settings/general",

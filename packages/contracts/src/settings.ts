@@ -539,6 +539,14 @@ export const VoiceTranscriptionDestination = Schema.Union([
 ]);
 export type VoiceTranscriptionDestination = typeof VoiceTranscriptionDestination.Type;
 
+/** The designed thread lists, and Custom, which follows the individual sidebar switches. */
+export const SidebarView = Schema.Literals(["arcs", "recent", "compact", "custom"]);
+export type SidebarView = typeof SidebarView.Type;
+
+/** How the designed thread lists order arcs and loose threads. */
+export const SidebarOrder = Schema.Literals(["manual", "newest", "oldest", "recency"]);
+export type SidebarOrder = typeof SidebarOrder.Type;
+
 export const SidebarRowItems = Schema.Record(Schema.String, Schema.String);
 export type SidebarRowItems = typeof SidebarRowItems.Type;
 
@@ -749,6 +757,9 @@ export const ClientSettingsSchema = Schema.Struct({
     Schema.withDecodingDefault(Effect.succeed({})),
   ),
   initiativesEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+  // Null until chosen, so a sidebar customized before the views existed opens in Custom.
+  sidebarView: Schema.NullOr(SidebarView).pipe(Schema.withDecodingDefault(Effect.succeed(null))),
+  sidebarOrder: SidebarOrder.pipe(Schema.withDecodingDefault(Effect.succeed("recency"))),
   sidebarThreadTitleWrap: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   sidebarThreadDenseRows: Schema.optionalKey(Schema.Boolean),
   sidebarThreadSmallText: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
@@ -2756,6 +2767,8 @@ export const ClientSettingsPatch = Schema.Struct({
   threadDetailsUsageEnabled: Schema.optionalKey(Schema.Boolean),
   threadDetailsItems: Schema.optionalKey(Schema.Record(Schema.String, Schema.Boolean)),
   initiativesEnabled: Schema.optionalKey(Schema.Boolean),
+  sidebarView: Schema.optionalKey(Schema.NullOr(SidebarView)),
+  sidebarOrder: Schema.optionalKey(SidebarOrder),
   sidebarThreadTitleWrap: Schema.optionalKey(Schema.Boolean),
   sidebarThreadDenseRows: Schema.optionalKey(Schema.Boolean),
   sidebarThreadSmallText: Schema.optionalKey(Schema.Boolean),

@@ -156,6 +156,13 @@ import { Menu, MenuItem, MenuItemDetail, MenuPopup, MenuSeparator, MenuTrigger }
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { SidebarAutomationMarker } from "./SidebarAutomationMarker";
 import { ThreadInitiativeChips, useThreadInitiatives } from "./ThreadInitiativeChips";
+import {
+  SIDEBAR_NEED_CLASS_NAME,
+  SidebarArcTrail,
+  SidebarNeedLine,
+  type SidebarTrail,
+} from "./SidebarArcs";
+import { sidebarThreadNeed } from "./sidebarArcs.logic";
 import { useThreadIntentPrefetch } from "./useThreadIntentPrefetch";
 import { useThreadHasUnsentDraft } from "../../composerDraftStore";
 
@@ -668,7 +675,14 @@ function TopStatusIcon(props: { icon: keyof typeof TOP_STATUS_ICONS; className: 
 type SidebarThreadRowProps = {
   navigationRowId?: string;
   thread: SidebarThreadSummary;
-  variant: "card" | "slim" | "dense";
+  variant: "card" | "slim" | "dense" | "quiet";
+  /** Quiet rows only: where the row sits on its arc's trail; null outside an arc. */
+  trail?: SidebarTrail | null | undefined;
+  /** Quiet rows only: one short line, with a need named beside the title instead of under it. */
+  compact?: boolean | undefined;
+  /** Quiet rows only: the project or machine differs from the rows around it. */
+  marksProject?: boolean | undefined;
+  marksMachine?: boolean | undefined;
   navigationParent?: string | undefined;
   membershipGroupId?: string | undefined;
   familyDepth?: number | undefined;
@@ -1565,7 +1579,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
   // any row too narrow for its title minimum, PR icon and markers.
   const familyIndent = `min(${Math.min(props.familyDepth ?? 0, 4) * 12}px, max(0px, 100% - ${ROW_MIN_WIDTH}px))`;
 
-  if (variant !== "card") {
+  if (variant === "slim" || variant === "dense") {
     const dense = variant === "dense";
     const multiline = !dense && (detailsLine !== null || labelsLine !== null);
     const hasPositionGutter = props.showPositionGutter === true || props.positionLabel !== null;
@@ -1825,6 +1839,198 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
             Icon: CheckIcon,
             click: handleSettleClick,
           };
+  const rowActions = (className: string) =>
+    !showsDropVerb &&
+    !isRenaming &&
+    props.sweepAction === null &&
+    (cardAction.supported || showSnoozeButton || hasUnsentDraft) ? (
+      <span
+        className={cn(
+          // Mouse clicks leave Settle focused; focus-within would pin controls over
+          // the title after the pointer leaves. Use focus-visible instead.
+          "pointer-events-none absolute z-10 flex items-stretch rounded-md opacity-0 has-[:focus-visible]:pointer-events-auto has-[:focus-visible]:opacity-100 group-any-hover/sidebar-row:pointer-events-auto group-any-hover/sidebar-row:opacity-100",
+          className,
+          snoozeMenuOpen && "pointer-events-auto opacity-100",
+        )}
+      >
+        {hasUnsentDraft ? (
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <button
+                  type="button"
+                  aria-label="Discard draft"
+                  onClick={handleDiscardDraftClick}
+                  className="inline-flex cursor-pointer items-center rounded-md bg-transparent px-1.5 text-xs text-muted-foreground hover:text-foreground"
+                />
+              }
+            >
+              <XIcon className="size-3.5" />
+            </TooltipTrigger>
+            <TooltipPopup side="top">Discard draft</TooltipPopup>
+          </Tooltip>
+        ) : null}
+        {showSnoozeButton ? (
+          <SnoozeMenuButton
+            open={snoozeMenuOpen}
+            onOpenChange={setSnoozeMenuOpen}
+            onSnooze={handleSnoozePreset}
+            timestampFormat={props.timestampFormat}
+            environmentId={thread.environmentId}
+          />
+        ) : null}
+        {cardAction.supported ? (
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <button
+                  type="button"
+                  aria-label={cardAction.label}
+                  onClick={cardAction.click}
+                  onPointerDown={handleActionPointerDown}
+                  className="inline-flex cursor-pointer items-center gap-1 rounded-md bg-transparent px-1.5 text-xs text-muted-foreground hover:text-foreground"
+                />
+              }
+            >
+              <cardAction.Icon className="size-3.5" />
+              {variantAction === "settle" && variant === "card" ? "Settle" : null}
+            </TooltipTrigger>
+            <TooltipPopup>{cardAction.label}</TooltipPopup>
+          </Tooltip>
+        ) : null}
+      </span>
+    ) : null;
+
+  if (variant === "quiet") {
+    const compact = props.compact === true;
+    const trail = props.trail ?? null;
+    const branch = trail === "member" || trail === "last";
+    const need = sidebarThreadNeed(thread, status, props.waitingCardsEnabled);
+    const quiet = need === null && shouldRecede;
+    return (
+      <li
+        data-thread-item={threadKey}
+        data-thread-group={props.membershipGroupId}
+        data-sidebar-needs={need ? "" : undefined}
+        {...sortableRootProps}
+        style={{ marginInlineStart: trail === null ? familyIndent : undefined }}
+        {...(fileDropHandlers ?? {})}
+        className={cn("relative list-none", branch && "ps-6", sortable?.isDragging && "z-20")}
+      >
+        {trail === null ? null : <SidebarArcTrail place={trail} />}
+        <Tooltip disabled={isRenaming || snoozeMenuOpen || sortable?.isDragging}>
+          <TooltipTrigger
+            render={
+              <div
+                ref={rowRef}
+                role="button"
+                tabIndex={0}
+                data-sidebar-row={props.navigationRowId ?? threadKey}
+                data-sidebar-parent={props.navigationParent}
+                aria-label={
+                  trail === "lead" || trail === "lead-only"
+                    ? `${accessibility.label}, leads this arc`
+                    : accessibility.label
+                }
+                aria-description={need?.text}
+                aria-current={accessibility.current}
+                data-testid="sidebar-row-quiet"
+                aria-busy={isRegeneratingTitle || undefined}
+                className={cn(
+                  rowSurfaceClassName,
+                  "opacity-100",
+                  compact ? "py-0.5" : "py-1.5",
+                  branch ? "ps-1.5 pe-2" : "px-2",
+                )}
+                onClick={handleClick}
+                {...intentPrefetch}
+                onDoubleClick={handleDoubleClick}
+                onKeyDown={handleKeyDown}
+                onContextMenu={handleContextMenu}
+              />
+            }
+          >
+            <EnvironmentAccentEdge
+              environmentId={thread.environmentId}
+              selected={rowHasSelectedFill}
+            />
+            <div className="flex h-5 min-w-0 items-center gap-1.5">
+              <ThreadGlyph
+                threadId={thread.id}
+                seed={thread.glyphSeed}
+                working={isThreadGlyphWorking(thread)}
+                className={cn(branch || compact ? "size-4" : "size-4.5", quiet && "opacity-75")}
+              />
+              {draftIndicator}
+              {isRenaming ? (
+                title
+              ) : (
+                <span
+                  dir={textDirection(thread.title)}
+                  className={cn(
+                    "min-w-0 flex-1 truncate text-sm",
+                    quiet && !props.isActive
+                      ? "text-sidebar-muted-foreground group-hover/sidebar-row:text-sidebar-foreground"
+                      : "font-medium text-sidebar-foreground",
+                    isRegeneratingTitle && "opacity-55",
+                  )}
+                >
+                  {thread.title}
+                </span>
+              )}
+              {pinIndicator}
+              {props.marksProject && props.project ? (
+                <ProjectFavicon project={props.project} className="size-3.5 shrink-0" />
+              ) : null}
+              {props.marksMachine ? machineIcon : null}
+              {showsDropVerb || props.sweepAction !== null ? (
+                dragDestination
+              ) : (
+                <span
+                  className={cn(
+                    "relative flex h-5 shrink-0 items-center justify-end gap-1 text-xs tabular-nums",
+                    jumpHintLabel && JUMP_HINT_SLOT_CLASS_NAME,
+                    compact && need
+                      ? SIDEBAR_NEED_CLASS_NAME[need.tone]
+                      : topStatus && need === null
+                        ? topStatus.className
+                        : "text-sidebar-muted-foreground",
+                  )}
+                >
+                  {compact && need ? (
+                    <CircleAlertIcon aria-hidden className="size-3.5" />
+                  ) : topStatus && need === null ? (
+                    <>
+                      <TopStatusIcon icon={topStatus.icon} className="size-3.5" />
+                      <span className="sr-only">{topStatus.label}</span>
+                      {status === "working" || status === "preparing" ? (
+                        <span aria-hidden>
+                          <WorkingDuration
+                            environmentId={thread.environmentId}
+                            startedAt={resolveWorkingStartedAt(thread)}
+                          />
+                        </span>
+                      ) : (
+                        <RelativeTimeLabel timestamp={activityTimestamp} />
+                      )}
+                    </>
+                  ) : (
+                    <RelativeTimeLabel timestamp={activityTimestamp} />
+                  )}
+                  {jumpHintLabel ? <JumpHintBadge label={jumpHintLabel} /> : null}
+                </span>
+              )}
+            </div>
+            {need && !compact ? (
+              <SidebarNeedLine need={need} className={branch ? "ps-5.5" : "ps-6"} />
+            ) : null}
+            {rowActions(cn("end-1 h-5 bg-sidebar", compact ? "top-0.5" : "top-1.5"))}
+          </TooltipTrigger>
+          {detailsTooltip}
+        </Tooltip>
+      </li>
+    );
+  }
 
   return (
     <li
@@ -2022,65 +2228,9 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                 : waitingChip}
               {props.sweepAction !== null ? dragDestination : null}
             </div>
-            {!showsDropVerb &&
-            !isRenaming &&
-            props.sweepAction === null &&
-            (cardAction.supported || showSnoozeButton || hasUnsentDraft) ? (
-              <span
-                className={cn(
-                  // Mouse clicks leave Settle focused; focus-within would pin controls over
-                  // the title after the pointer leaves. Use focus-visible instead.
-                  "pointer-events-none absolute end-(--sidebar-row-content-inset) top-(--sidebar-content-inset) z-10 flex h-5 @max-[15rem]/thread-list:end-1.5 @max-[15rem]/thread-list:top-1.5 @max-[15rem]/thread-list:h-4 items-stretch rounded-md bg-sidebar opacity-0 has-[:focus-visible]:pointer-events-auto has-[:focus-visible]:opacity-100 group-any-hover/sidebar-row:pointer-events-auto group-any-hover/sidebar-row:opacity-100",
-                  snoozeMenuOpen && "pointer-events-auto opacity-100",
-                )}
-              >
-                {hasUnsentDraft ? (
-                  <Tooltip>
-                    <TooltipTrigger
-                      render={
-                        <button
-                          type="button"
-                          aria-label="Discard draft"
-                          onClick={handleDiscardDraftClick}
-                          className="inline-flex cursor-pointer items-center rounded-md bg-transparent px-1.5 text-xs text-muted-foreground hover:text-foreground"
-                        />
-                      }
-                    >
-                      <XIcon className="size-3.5" />
-                    </TooltipTrigger>
-                    <TooltipPopup side="top">Discard draft</TooltipPopup>
-                  </Tooltip>
-                ) : null}
-                {showSnoozeButton ? (
-                  <SnoozeMenuButton
-                    open={snoozeMenuOpen}
-                    onOpenChange={setSnoozeMenuOpen}
-                    onSnooze={handleSnoozePreset}
-                    timestampFormat={props.timestampFormat}
-                    environmentId={thread.environmentId}
-                  />
-                ) : null}
-                {cardAction.supported ? (
-                  <Tooltip>
-                    <TooltipTrigger
-                      render={
-                        <button
-                          type="button"
-                          aria-label={cardAction.label}
-                          onClick={cardAction.click}
-                          onPointerDown={handleActionPointerDown}
-                          className="inline-flex cursor-pointer items-center gap-1 rounded-md bg-transparent px-1.5 text-xs text-muted-foreground hover:text-foreground"
-                        />
-                      }
-                    >
-                      <cardAction.Icon className="size-3.5" />
-                      {variantAction === "settle" ? "Settle" : null}
-                    </TooltipTrigger>
-                    <TooltipPopup>{cardAction.label}</TooltipPopup>
-                  </Tooltip>
-                ) : null}
-              </span>
-            ) : null}
+            {rowActions(
+              "end-(--sidebar-row-content-inset) top-(--sidebar-content-inset) h-5 @max-[15rem]/thread-list:end-1.5 @max-[15rem]/thread-list:top-1.5 @max-[15rem]/thread-list:h-4 bg-sidebar",
+            )}
             {detailsLine}
             {labelsLine}
           </div>

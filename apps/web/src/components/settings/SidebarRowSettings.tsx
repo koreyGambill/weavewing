@@ -12,7 +12,19 @@ import { CSS } from "@dnd-kit/utilities";
 import { ArrowDownIcon, ArrowUpIcon, GripVerticalIcon } from "lucide-react";
 
 import { cn } from "~/lib/utils";
+import {
+  SIDEBAR_GROUP_BY_LABEL,
+  SidebarGroupBy,
+} from "@weave/client-runtime/state/sidebar-grouping";
+import * as Schema from "effect/Schema";
+import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { PROJECT_FOLDER_ROW_HINT, useSidebarGrouping } from "../../hooks/useSidebarGrouping";
+import {
+  DENSE_PROJECT_ICONS_KEY,
+  SIDEBAR_VIEWS,
+  THREAD_NUMBERS_KEY,
+  useSidebarView,
+} from "../../hooks/useSidebarView";
 import { updateClientSettings, useClientSettings } from "../../hooks/useSettings";
 import {
   FIXED_THREAD_ROW_ITEMS,
@@ -39,6 +51,8 @@ const PLACEMENT_LABELS = Object.fromEntries(
   SIDEBAR_ROW_PLACEMENTS.map((placement) => [placement.id, placement.label]),
 ) as Record<SidebarRowPlacement, string>;
 
+const isSidebarGroupBy = Schema.is(SidebarGroupBy);
+
 function isPlacement(value: unknown): value is SidebarRowPlacement {
   return SIDEBAR_ROW_PLACEMENTS.some((placement) => placement.id === value);
 }
@@ -46,7 +60,19 @@ function isPlacement(value: unknown): value is SidebarRowPlacement {
 /** The details line, title wrapping, and where each thread row item shows. */
 export function SidebarRowSettings() {
   const settings = useClientSettings();
-  const [groupBy] = useSidebarGrouping();
+  const [groupBy, setGroupBy] = useSidebarGrouping();
+  const { view, setView } = useSidebarView();
+  const custom = view === "custom";
+  const [threadNumbers, setThreadNumbers] = useLocalStorage(
+    THREAD_NUMBERS_KEY,
+    false,
+    Schema.Boolean,
+  );
+  const [projectIcons, setProjectIcons] = useLocalStorage(
+    DENSE_PROJECT_ICONS_KEY,
+    true,
+    Schema.Boolean,
+  );
   const detailsLine = sidebarRowDetailsLineEnabled(settings);
   const items = orderedThreadRowItems(settings.sidebarRowItemOrder);
   const ids = items.map((item) => item.id);
@@ -63,8 +89,103 @@ export function SidebarRowSettings() {
     if (item !== undefined && to !== -1) move(item, to - from);
   };
 
+  const toggles = [
+    {
+      id: "sidebar-small-text",
+      description: "Show thread titles in a smaller size.",
+      checked: settings.sidebarThreadSmallText,
+      set: (checked: boolean) => updateClientSettings({ sidebarThreadSmallText: checked }),
+    },
+    {
+      id: "sidebar-thread-numbers",
+      description: "Number the first nine threads with their jump shortcut.",
+      checked: threadNumbers,
+      set: setThreadNumbers,
+    },
+    {
+      id: "sidebar-labels",
+      description: "Show each thread's labels under its title.",
+      checked: !settings.sidebarThreadHideLabels,
+      set: (checked: boolean) => updateClientSettings({ sidebarThreadHideLabels: !checked }),
+    },
+    {
+      id: "sidebar-project-icons",
+      description: "Show each thread's project icon.",
+      checked: projectIcons,
+      set: setProjectIcons,
+    },
+  ] as const;
+
   return (
     <>
+      <SettingsRow
+        {...searchableSetting("sidebar-view")}
+        description={
+          custom
+            ? "Custom follows the grouping and row settings below."
+            : "The grouping and row settings below apply to the Custom view."
+        }
+        control={
+          <Select
+            value={view}
+            onValueChange={(value) => {
+              const next = SIDEBAR_VIEWS.find(({ id }) => id === value);
+              if (next) setView(next.id);
+            }}
+          >
+            <SelectTrigger size="sm" className="w-full sm:w-44" aria-label="Thread list view">
+              <SelectValue>{SIDEBAR_VIEWS.find(({ id }) => id === view)?.label}</SelectValue>
+            </SelectTrigger>
+            <SelectPopup align="end" alignItemWithTrigger={false}>
+              {SIDEBAR_VIEWS.map(({ id, label }) => (
+                <SelectItem hideIndicator key={id} value={id}>
+                  {label}
+                </SelectItem>
+              ))}
+            </SelectPopup>
+          </Select>
+        }
+      />
+      <SettingsRow
+        {...searchableSetting("sidebar-group-by")}
+        description="How the Custom view sections its threads."
+        control={
+          <Select
+            value={groupBy}
+            onValueChange={(value) => {
+              if (isSidebarGroupBy(value)) setGroupBy(value);
+            }}
+          >
+            <SelectTrigger size="sm" className="w-full sm:w-44" aria-label="Group threads by">
+              <SelectValue>{SIDEBAR_GROUP_BY_LABEL[groupBy]}</SelectValue>
+            </SelectTrigger>
+            <SelectPopup align="end" alignItemWithTrigger={false}>
+              {SidebarGroupBy.literals.map((option) => (
+                <SelectItem hideIndicator key={option} value={option}>
+                  {SIDEBAR_GROUP_BY_LABEL[option]}
+                </SelectItem>
+              ))}
+            </SelectPopup>
+          </Select>
+        }
+      />
+      {toggles.map(({ id, description, checked, set }) => {
+        const row = searchableSetting(id);
+        return (
+          <SettingsRow
+            key={id}
+            {...row}
+            description={description}
+            control={
+              <Switch
+                checked={checked}
+                onCheckedChange={(next) => set(Boolean(next))}
+                aria-label={row.title}
+              />
+            }
+          />
+        );
+      })}
       <SettingsRow
         {...searchableSetting("sidebar-details-line")}
         description="Show a second line under each thread with the items placed on the details line below."

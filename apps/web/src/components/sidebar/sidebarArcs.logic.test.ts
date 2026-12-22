@@ -1,0 +1,301 @@
+import { EnvironmentId, type GroupProjection, ProjectId, ThreadId } from "@weave/contracts";
+import type { SidebarOrder } from "@weave/contracts/settings";
+import { describe, expect, it } from "vite-plus/test";
+
+import {
+  layoutSidebarArcs,
+  moveSidebarEntry,
+  orderArcSymbols,
+  sidebarArcSummary,
+  type SidebarArcThread,
+  sidebarThreadNeed,
+} from "./sidebarArcs.logic";
+
+const environmentId = EnvironmentId.make("env");
+const at = (hour: number) => `2026-12-22T${String(hour).padStart(2, "0")}:00:00.000Z`;
+
+function thread(id: string, created: number, extra: Partial<SidebarArcThread> = {}) {
+  return {
+    id: ThreadId.make(id),
+    environmentId,
+    projectId: ProjectId.make("project"),
+    createdAt: at(created),
+    lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: ThreadId.make(id) },
+    latestRun: null,
+    latestUserAuthoredMessageAt: null,
+    ...extra,
+  } as SidebarArcThread;
+}
+
+function startedBy(parent: string): Partial<SidebarArcThread> {
+  return {
+    lineage: {
+      parentThreadId: ThreadId.make(parent),
+      relationshipToParent: "subagent",
+      rootThreadId: ThreadId.make(parent),
+    },
+  } as Partial<SidebarArcThread>;
+}
+
+interface ArcInput {
+  readonly id: string;
+  readonly kind?: "group" | "initiative" | "goal";
+  readonly lead?: string;
+  readonly members?: readonly string[];
+  readonly parentId?: string;
+  readonly status?: string;
+  readonly created?: number;
+}
+
+function projection(groups: readonly ArcInput[]) {
+  return {
+    sequence: 1,
+    groups: groups.map((group, order) => ({
+      id: group.id,
+      name: group.id,
+      kind: group.kind ?? "initiative",
+      parentId: group.parentId ?? null,
+      status: group.status ?? "active",
+      leadThread: group.lead ? { environmentId, threadId: group.lead } : null,
+      order,
+      createdAt: at(group.created ?? order),
+    })),
+    memberships: groups.flatMap((group) =>
+      (group.members ?? []).map((threadId, order) => ({
+        groupId: group.id,
+        thread: { environmentId, threadId },
+        relation: "member",
+        order,
+      })),
+    ),
+  } as unknown as GroupProjection;
+}
+
+function layout(
+  groups: readonly ArcInput[],
+  threads: readonly SidebarArcThread[],
+  options: {
+    order?: SidebarOrder;
+    manualOrder?: readonly string[];
+    heldOrder?: readonly string[];
+    listedElsewhere?: readonly SidebarArcThread[];
+  } = {},
+) {
+  const result = layoutSidebarArcs({
+    projections: [projection(groups)],
+    threads,
+    listedElsewhere: options.listedElsewhere ?? [],
+    order: options.order ?? "oldest",
+    manualOrder: options.manualOrder ?? [],
+    heldOrder: options.heldOrder ?? null,
+  });
+  const ids = (list: readonly SidebarArcThread[]) => list.map(({ id }) => id as string);
+  return {
+    result,
+    loose: ids(result.loose),
+    entries: result.entries.map((entry) =>
+      entry.kind === "arc"
+        ? [entry.id, ids(entry.threads)]
+        : [entry.id, entry.arcs.map((arc) => [arc.id, ids(arc.threads)]), ids(entry.threads)],
+    ),
+  };
+}
+
+describe("which arc a thread appears under", () => {
+  it("lists the lead first, members in their own order, and the rest loose", () => {
+    const { entries, loose } = layout(
+      [{ id: "arc", lead: "lead", members: ["b", "a"] }],
+      [thread("a", 1), thread("b", 2), thread("lead", 3), thread("other", 4)],
+    );
+    expect(entries).toEqual([["arc", ["lead", "b", "a"]]]);
+    expect(loose).toEqual(["other"]);
+  });
+
+  it("lists an arc that has no lead", () => {
+    const { result } = layout([{ id: "arc", members: ["a"] }], [thread("a", 1)]);
+    expect(result.entries[0]).toMatchObject({ lead: null, leadElsewhere: null });
+  });
+
+  it("shows a thread once, and keeps a heading that names the lead for its other arcs", () => {
+    const { entries, result } = layout(
+      [
+        { id: "first", lead: "lead", members: ["helper"] },
+        { id: "second", lead: "lead", members: ["helper"] },
+      ],
+      [thread("lead", 1), thread("helper", 2, startedBy("lead"))],
+    );
+    expect(entries).toEqual([
+      ["first", ["lead", "helper"]],
+      ["second", []],
+    ]);
+    expect(result.entries[1]).toMatchObject({ lead: null, leadElsewhere: { id: "lead" } });
+  });
+
+  it("prefers an arc the thread leads, then the arc of the thread that started it", () => {
+    const { entries } = layout(
+      [
+        { id: "shared", members: ["lead", "helper"] },
+        { id: "led", lead: "lead", members: ["helper"] },
+      ],
+      [thread("lead", 1), thread("helper", 2, startedBy("lead"))],
+    );
+    expect(entries).toEqual([["led", ["lead", "helper"]]]);
+  });
+
+  it("keeps the heading of an arc whose lead is pinned", () => {
+    const { result, entries } = layout(
+      [{ id: "arc", lead: "lead", members: ["a"] }],
+      [thread("a", 1)],
+      {
+        listedElsewhere: [thread("lead", 2)],
+      },
+    );
+    expect(entries).toEqual([["arc", ["a"]]]);
+    expect(result.entries[0]).toMatchObject({ leadElsewhere: { id: "lead" } });
+  });
+
+  it("leaves out finished arcs and survives threads that started each other", () => {
+    const { entries, loose } = layout(
+      [
+        { id: "done", status: "done", members: ["a"] },
+        { id: "open", members: ["b", "c"] },
+      ],
+      [thread("a", 1), thread("b", 2, startedBy("c")), thread("c", 3, startedBy("b"))],
+    );
+    expect(entries).toEqual([["open", ["b", "c"]]]);
+    expect(loose).toEqual(["a"]);
+  });
+
+  it("puts arcs and threads under the plain group that holds them", () => {
+    const { entries, loose } = layout(
+      [
+        { id: "area", kind: "group", members: ["note"] },
+        { id: "arc", parentId: "area", members: ["a"] },
+      ],
+      [thread("a", 1), thread("note", 2)],
+    );
+    expect(entries).toEqual([["area", [["arc", ["a"]]], ["note"]]]);
+    expect(loose).toEqual([]);
+  });
+});
+
+describe("the order of arcs and loose threads", () => {
+  const groups = [
+    { id: "old", members: ["a"], created: 1 },
+    { id: "new", members: ["b"], created: 5 },
+  ];
+  const order = (options: Parameters<typeof layout>[2], a: Partial<SidebarArcThread> = {}) =>
+    layout(groups, [thread("a", 1, a), thread("b", 5)], options).entries.map(([id]) => id);
+
+  it("follows age in the two fixed orders", () => {
+    expect(order({ order: "oldest" })).toEqual(["old", "new"]);
+    expect(order({ order: "newest" })).toEqual(["new", "old"]);
+  });
+
+  it("follows the hand order, with arcs not placed yet last", () => {
+    expect(order({ order: "manual", manualOrder: ["new"] })).toEqual(["new", "old"]);
+    expect(moveSidebarEntry(["a", "b", "c"], "c", "a", "before")).toEqual(["c", "a", "b"]);
+    expect(moveSidebarEntry(["a", "b", "c"], "a", "b", "after")).toEqual(["b", "a", "c"]);
+  });
+
+  it("raises an arc when the user writes, a run ends or a question opens", () => {
+    const recency = { order: "recency" } as const;
+    expect(order(recency)).toEqual(["new", "old"]);
+    for (const event of [
+      { latestUserAuthoredMessageAt: at(9) },
+      { latestRun: { completedAt: at(9) } },
+      {
+        waiting: [
+          { kind: "question", ref: "Q1", key: "q", title: "?", state: "open", since: at(9) },
+        ],
+      },
+    ]) {
+      expect(order(recency, event as Partial<SidebarArcThread>)).toEqual(["old", "new"]);
+    }
+  });
+
+  it("does not move an arc for an agent's own steps", () => {
+    const running = { latestRun: { requestedAt: at(9), startedAt: at(9), completedAt: null } };
+    expect(order({ order: "recency" }, running as unknown as Partial<SidebarArcThread>)).toEqual([
+      "new",
+      "old",
+    ]);
+  });
+
+  it("holds the order on screen while the pointer is over the list", () => {
+    const wrote = { latestUserAuthoredMessageAt: at(9) };
+    expect(order({ order: "recency", heldOrder: ["new", "old"] }, wrote)).toEqual(["new", "old"]);
+  });
+});
+
+describe("what an arc's heading says", () => {
+  const none = {
+    needsYou: 0,
+    working: 0,
+    finished: 0,
+    goals: { done: 0, total: 0 },
+    paused: false,
+  };
+
+  it("puts what needs the user first and says nothing when there is nothing to say", () => {
+    expect(sidebarArcSummary(none)).toEqual([]);
+    expect(
+      sidebarArcSummary({
+        ...none,
+        needsYou: 1,
+        working: 2,
+        finished: 3,
+        goals: { done: 3, total: 7 },
+      }).map(({ text }) => text),
+    ).toEqual(["1 needs you", "2 working", "3 finished", "3 of 7 goals"]);
+  });
+
+  it("orders symbols by need, then work, then the lead", () => {
+    const symbols = [
+      { thread: "lead", state: "quiet" },
+      { thread: "idle", state: "quiet" },
+      { thread: "busy", state: "working" },
+      { thread: "asks", state: "need" },
+      { thread: "ended", state: "finished" },
+    ] as const;
+    expect(orderArcSymbols(symbols, "lead").map(({ thread }) => thread)).toEqual([
+      "asks",
+      "busy",
+      "lead",
+      "ended",
+      "idle",
+    ]);
+  });
+});
+
+describe("what a row says it needs", () => {
+  const question = (title: string, state = "open") => ({
+    kind: "question",
+    ref: "Q1",
+    key: title,
+    title,
+    state,
+  });
+  const need = (extra: object, status: Parameters<typeof sidebarThreadNeed>[1] = "ready") =>
+    sidebarThreadNeed(extra as Parameters<typeof sidebarThreadNeed>[0], status, true);
+
+  it("uses the open question's title and counts the others", () => {
+    expect(
+      need({
+        waiting: [question("Set aside", "deferred"), question("Pick a color")],
+        waitingCounts: { question: 3, qa: 0, task: 0 },
+      }),
+    ).toEqual({ tone: "ask", text: "Pick a color", more: 2 });
+  });
+
+  it("puts an approval ahead of questions, and says nothing for a quiet thread", () => {
+    expect(
+      need(
+        { waiting: [question("Pick")], waitingCounts: { question: 1, qa: 0, task: 0 } },
+        "approval",
+      ),
+    ).toMatchObject({ tone: "approve" });
+    expect(need({})).toBeNull();
+    expect(need({}, "failed")).toMatchObject({ tone: "fail" });
+  });
+});
