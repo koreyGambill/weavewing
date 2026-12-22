@@ -266,7 +266,7 @@ function SidebarUpdateControl() {
       ? false
       : showUpdateDetails
         ? isDesktopUpdateButtonDisabled(state)
-        : !canCheckForUpdate(state);
+        : false;
   const isInteractionDisabled = disabled || isActionPending || isRunningEverything;
   const showReleaseNotesPopover =
     !isRunningEverything && shouldUseSidebarUpdateReleaseNotesPopover(showUpdateDetails, state);
@@ -293,17 +293,16 @@ function SidebarUpdateControl() {
       return;
     }
 
-    if (!bridge || !state) return;
     setIsActionPending(true);
 
-    if (action === "download") {
+    if (bridge && action === "download") {
       void downloadLocalUpdate(bridge, { notifyDownloaded: true }).finally(() =>
         setIsActionPending(false),
       );
       return;
     }
 
-    if (action === "install") {
+    if (bridge && state && action === "install") {
       let confirmed = false;
       try {
         confirmed = await ensureLocalApi().dialogs.confirm(
@@ -333,10 +332,12 @@ function SidebarUpdateControl() {
       setIsCheckAnimationLatched(true);
       setCheckAnimationKey((key) => key + 1);
     }
-    const appCheck = bridge
-      .checkForUpdate()
+    // Provider checks still run when this build cannot update itself.
+    const appCheck = (
+      bridge && canCheckForUpdate(state) ? bridge.checkForUpdate() : Promise.resolve(null)
+    )
       .then((result) => {
-        if (result.checked) return;
+        if (result === null || result.checked) return;
         toastManager.add(
           stackedThreadToast({
             type: "error",

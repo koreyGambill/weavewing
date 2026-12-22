@@ -166,6 +166,9 @@ export function getDesktopUpdateIdleTooltip(
 ) {
   const disabledReason = getDesktopUpdateDisabledReason(state, managedDenial);
   return disabledReason
-    ? { title: "Updates unavailable", detail: disabledReason }
+    ? {
+        title: "Check provider updates",
+        detail: `Weavewing updates unavailable: ${disabledReason}`,
+      }
     : { title: "Check for updates", detail: null };
 }

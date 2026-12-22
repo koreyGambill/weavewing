@@ -1,4 +1,4 @@
-import type { DesktopUpdateState } from "@weave/contracts";
+import type { DesktopBridge, DesktopUpdateState } from "@weave/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -20,8 +20,13 @@ const mocks = vi.hoisted(() => {
     notify: () => {
       for (const listener of listeners) listener();
     },
+    checkProviderUpdates: vi.fn(() => Promise.resolve()),
   };
 });
+vi.mock("../ProviderUpdatesAction", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../ProviderUpdatesAction")>()),
+  useCheckProviderUpdates: () => mocks.checkProviderUpdates,
+}));
 vi.mock("../../state/desktopUpdate", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../state/desktopUpdate")>()),
   useDesktopUpdateState: (await import("react")).useSyncExternalStore.bind(
@@ -166,5 +171,30 @@ describe("SidebarUpdatePill update everything", () => {
     const row = table.getByRole("row", { name: new RegExp(label) });
     await expect.element(row.getByRole("cell", { name: label, exact: true })).toBeVisible();
     await expect.element(row.getByRole("cell", { name: "Claude", exact: true })).toBeVisible();
+  });
+});
+
+describe("SidebarUpdatePill without an app update feed", () => {
+  it("still checks provider updates and leaves the app updater alone", async () => {
+    const checkForUpdate = vi.fn();
+    window.desktopBridge = { checkForUpdate } as unknown as DesktopBridge;
+    setup({
+      ...nightlyUpdate([]),
+      enabled: false,
+      status: "disabled",
+      availableVersion: null,
+      message: "Automatic updates are not available because no update feed is configured.",
+    });
+    mocks.checkProviderUpdates.mockClear();
+    try {
+      await using screen = await render(<SidebarUpdatePill />);
+
+      await userEvent.click(screen.getByRole("button", { name: /^Check provider updates/ }));
+
+      await vi.waitFor(() => expect(mocks.checkProviderUpdates).toHaveBeenCalledTimes(1));
+      expect(checkForUpdate).not.toHaveBeenCalled();
+    } finally {
+      delete window.desktopBridge;
+    }
   });
 });
