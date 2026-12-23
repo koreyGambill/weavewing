@@ -5517,6 +5517,31 @@ it.each([
   );
 });
 
+it.effect("gives a parent its helpers' results as Weave words them, newest first", () =>
+  Effect.gen(function* () {
+    const requests: Array<string> = [];
+    yield* evalCommand(
+      [
+        "--case",
+        "helper-results-newest-decides",
+        "--transport",
+        "claude-cli",
+        "--model",
+        "claude-haiku-5-5",
+        "--dry-run",
+      ],
+      (line) => requests.push(line),
+    );
+    assert.lengthOf(requests, 1);
+    const newer = requests[0]!.indexOf("(task-1) [completed], finished 2026-12-21T11:40:00.000Z:");
+    const older = requests[0]!.indexOf("(task-2) [completed], finished 2026-12-21T09:40:00.000Z:");
+    assert.isAbove(newer, -1);
+    assert.isAbove(older, newer);
+  }).pipe(
+    Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, FetchHttpClient.layer)),
+  ),
+);
+
 it("grades the replayed card decision with either short labels or full paths", () => {
   const testCase = caseIn("chat-replay.ndjson", "chat-replay-oversized-question-keeps-revocation");
   const run = (finalText: string) => ({

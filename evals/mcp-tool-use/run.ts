@@ -94,6 +94,7 @@ import {
   inputHeading,
   withInlineContext,
 } from "../../apps/server/src/orchestration-v2/ContextHandoffDelivery.ts";
+import { delegatedCompletionWakeDetail } from "../../apps/server/src/orchestration-v2/Orchestrator.ts";
 import { chatReplayForTurn } from "../../apps/server/src/orchestration-v2/chatReplayDelivery.ts";
 import {
   briefUpkeepNote,
@@ -808,6 +809,22 @@ export const McpToolUseCase = Schema.Struct({
    */
   rewindSummary: Schema.optional(
     Schema.Struct({ turns: Schema.Number, replyExcerpt: Schema.String }),
+  ),
+  /**
+   * Helpers' finished tasks, in the order the parent started them: the message this checkout gives
+   * the parent for them replaces `prompt`. Pair it with a `subagent` `origin`.
+   */
+  helperResults: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        taskId: Schema.String,
+        title: Schema.String,
+        status: Schema.Literals(["completed", "failed", "interrupted"]),
+        completedAt: Schema.DateTimeUtcFromString,
+        /** As Weave stores it, with its "Report written at" line when the task was held open. */
+        result: Schema.String,
+      }),
+    ),
   ),
   /**
    * Someone other than the user sent `prompt`, such as another thread or a schedule: Weave's origin
@@ -4468,6 +4485,20 @@ export const evalCommand = Effect.fnUntraced(function* (
       item.idleCheckinTaskId === undefined
         ? item
         : { ...item, prompt: idleCheckinPrompt(ScheduledTaskId.make(item.idleCheckinTaskId)) },
+    )
+    .map((item) =>
+      item.helperResults === undefined
+        ? item
+        : {
+            ...item,
+            prompt: delegatedCompletionWakeDetail(
+              item.helperResults.map(({ taskId }) => taskId),
+              item.helperResults.map(({ taskId, ...task }) => ({
+                ...task,
+                id: Contracts.NodeId.make(taskId),
+              })),
+            ),
+          },
     )
     .map((item) =>
       item.rewindSummary === undefined
