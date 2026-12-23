@@ -4775,7 +4775,7 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
       const finish = Effect.fnUntraced(function* (
         run: OrchestrationV2Run,
         text: string | null,
-        status: "completed" | "failed" = "completed",
+        status: "completed" | "failed" | "cancelled" = "completed",
       ) {
         const sink = yield* EventSink.EventSinkV2;
         const now = yield* DateTime.now;
@@ -5016,6 +5016,104 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
           assert.equal(settled.completionDelivery?.state, "claimed");
           assert.equal(settled.status, owner === "a follow-up" ? "completed" : ending);
         }),
+    );
+
+    it.effect("a continuation that writes nothing keeps the report its cut run wrote", () =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const now = yield* DateTime.now;
+        const name = "cut-run-report";
+        const { parentThreadId, child } = yield* seedFinishedChildWithIdleParent(name);
+        const { childThreadId } = child;
+        const turns = childTurns(name, parentThreadId, childThreadId);
+        yield* turns.command(true);
+        const cut = yield* parentSend({ name, parentThreadId, childThreadId });
+        yield* turns.finish(cut, "CUT REPORT", "cancelled");
+        const continuation = runEvent({
+          threadId: childThreadId,
+          runId: RunId.make(`run:${name}:continuation`),
+          ordinal: cut.ordinal + 1,
+          status: "completed",
+          now,
+        }).payload;
+        yield* turns.finish(
+          {
+            ...continuation,
+            delegatedTaskId: cut.delegatedTaskId,
+            restartContinuationOfRunId: cut.id,
+          },
+          null,
+        );
+        yield* turns.command(false);
+        yield* orchestrator.recoverDelegatedTasks;
+        const task = (yield* orchestrator.getThreadProjection(parentThreadId)).subagents.find(
+          (row) => row.id === cut.delegatedTaskId,
+        );
+        assert.deepInclude(task, { status: "completed", result: "CUT REPORT" });
+      }),
+    );
+
+    it.effect("a follow-up's untagged wake that writes nothing keeps the follow-up's report", () =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const sink = yield* EventSink.EventSinkV2;
+        const now = yield* DateTime.now;
+        const name = "untagged-wake-report";
+        const { parentThreadId, child } = yield* seedFinishedChildWithIdleParent(name);
+        const { childThreadId } = child;
+        const turns = childTurns(name, parentThreadId, childThreadId);
+        yield* turns.command(true);
+        const spawn = (yield* orchestrator.getThreadProjection(childThreadId)).runs[0]!;
+        yield* turns.finish(spawn, "ORIGINAL REPORT");
+        const followUp = yield* parentSend({ name, parentThreadId, childThreadId });
+        yield* turns.finish(followUp, "FOLLOW-UP REPORT");
+        // The child's own subagent finishing wakes it in a run without a delegatedTaskId.
+        const wake = runEvent({
+          threadId: childThreadId,
+          runId: RunId.make(`run:${name}:wake`),
+          ordinal: followUp.ordinal + 1,
+          status: "completed",
+          now,
+        }).payload;
+        yield* sink.write({
+          commandId: reconcileCommandId(`${name}-wake`),
+          events: [
+            {
+              id: EventId.make(`event:${name}:wake`),
+              type: "message.updated",
+              threadId: childThreadId,
+              runId: wake.id,
+              occurredAt: now,
+              payload: {
+                id: wake.userMessageId,
+                threadId: childThreadId,
+                runId: wake.id,
+                nodeId: null,
+                role: "user",
+                text: "Delegated task finished.",
+                attachments: [],
+                streaming: false,
+                createdBy: "agent",
+                creationSource: "server",
+                delegatedCompletion: {
+                  parentRunId: followUp.id,
+                  generation: 1,
+                  taskIds: [NodeId.make(`node:${name}-grandchild`)],
+                },
+                createdAt: now,
+                updatedAt: now,
+              },
+            },
+          ],
+        });
+        yield* turns.finish(wake, null);
+        yield* turns.command(false);
+        yield* orchestrator.recoverDelegatedTasks;
+        const task = (yield* orchestrator.getThreadProjection(parentThreadId)).subagents.find(
+          (row) => row.id === followUp.delegatedTaskId,
+        );
+        assert.deepInclude(task, { status: "completed", result: "FOLLOW-UP REPORT" });
+      }),
     );
 
     it.effect.each(["one parent run", "two parent runs"] as const)(

@@ -17554,6 +17554,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const withEarlierTaskReport = Effect.fn("Orchestrator.withEarlierTaskReport")(function* (
     child: ProjectionRecords<"runs" | "messages" | "providerTurns">,
     projection: Pick<OrchestrationV2ThreadProjection, "messages" | "turnItems" | "providerTurns">,
+    taskRuns: ReadonlyArray<OrchestrationV2Run>,
     resultRun: OrchestrationV2Run,
   ) {
     const latest = subagentResultForRun(projection, resultRun);
@@ -17564,16 +17565,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         .filter((message) => message.notification?.source.kind === "monitor")
         .map((message) => message.runId),
     );
-    // The original task's spawn run carries no task id; wakes it bound to later do.
-    const forkNodeId =
-      child.thread.forkedFrom?.type === "node" ? child.thread.forkedFrom.nodeId : undefined;
-    const taskOf = (run: OrchestrationV2Run) => run.delegatedTaskId ?? forkNodeId;
-    const earlier = child.runs
+    // A restart cancels the run it cuts; its continuation answers for what that run wrote.
+    const continued = new Set(taskRuns.map((run) => run.restartContinuationOfRunId));
+    const earlier = taskRuns
       .filter(
         (run) =>
           run.ordinal < resultRun.ordinal &&
-          run.status === "completed" &&
-          taskOf(run) === taskOf(resultRun) &&
+          (run.status === "completed" || (run.status === "cancelled" && continued.has(run.id))) &&
           run.mergedIntoRunId === undefined &&
           !monitorRunIds.has(run.id),
       )
@@ -17805,10 +17803,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ["claimed", "delivered", "acknowledged"].includes(reporter.completionDelivery?.state ?? "");
       if (cancelled && terminalStatus === "completed") outcome = terminalStatus = "interrupted";
       const now = yield* DateTime.now;
-      const result = yield* withEarlierTaskReport(childControls, childProjection, {
-        ...childRun,
-        status: outcome,
-      });
+      const result = yield* withEarlierTaskReport(
+        childControls,
+        childProjection,
+        taskRuns.length === 0 ? childControls.runs : taskRuns,
+        { ...childRun, status: outcome },
+      );
       const writtenAt = result.reportRun.completedAt;
       const resultText =
         writtenAt !== null &&
