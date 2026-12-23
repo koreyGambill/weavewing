@@ -105,6 +105,7 @@ export const goalPhasesQuery = createEnvironmentGuardedRpcQueryAtomFamily(connec
   label: "groups:goal-phases",
   tag: WS_METHODS.groupsGoalPhases,
   staleTimeMs: 0,
+  idleTtlMs: 0,
   refreshTrigger: ({ environmentId, input }) =>
     goalPhasesVersionAtom(JSON.stringify([environmentId, input.goalId])),
 });

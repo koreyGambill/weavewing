@@ -26,6 +26,7 @@ import { ThreadOpenLink, useOpenThread } from "../ThreadOpenLink";
 import { Button } from "../ui/button";
 import { Spinner } from "../ui/spinner";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { workStatusTextClass } from "../WorkStatusMark";
 import { noteArcPlace } from "./arcHistory";
 import { LiveElapsed } from "./GoalAssignments";
 import { useGoalDoubts, useOpenGoalRequest } from "./GoalRequestList";
@@ -149,7 +150,7 @@ function AskAnswer({ ask, amber }: { ask: GoalAsk; amber: boolean }) {
       <span
         className={cn(
           "font-medium whitespace-pre-line",
-          amber ? "text-warning" : "text-foreground",
+          amber ? workStatusTextClass("needs you") : "text-foreground",
         )}
       >
         {excerpt === null || whole ? text : excerpt}

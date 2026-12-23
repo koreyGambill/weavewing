@@ -1,0 +1,170 @@
+import { EnvironmentId, ThreadId, type GoalEvidenceReport, type GoalPhase } from "@weave/contracts";
+import { describe, expect, it } from "vite-plus/test";
+
+import {
+  contributorName,
+  findingsLabel,
+  goalSummary,
+  phaseDetails,
+  phaseDocuments,
+  phaseFiles,
+  phaseHeadline,
+  phaseTone,
+  phaseVerdict,
+  workedLabel,
+} from "./goalPhases.logic";
+
+const at = "2026-01-01T08:00:00.000Z";
+const ref = (thread: string) => ({
+  environmentId: EnvironmentId.make("environment"),
+  threadId: ThreadId.make(thread),
+});
+const contributor = (
+  thread: string,
+  input: Partial<GoalPhase["contributors"][number]> = {},
+): GoalPhase["contributors"][number] => ({
+  thread: ref(thread),
+  title: `Work of ${thread}`,
+  subagent: true,
+  glyphSeed: null,
+  model: null,
+  kind: "review",
+  state: "finished",
+  turns: 1,
+  workedMs: 60_000,
+  report: null,
+  files: [],
+  ...input,
+});
+const result = (thread: string, report: Partial<GoalEvidenceReport>) => ({
+  sequence: 1,
+  at,
+  thread: ref(thread),
+  report: { kind: "review" as const, summary: "Not yet\nTwo gaps", ...report },
+});
+const phase = (input: Partial<GoalPhase> = {}): GoalPhase => ({
+  id: "phase",
+  kind: "review",
+  startedAt: at,
+  endedAt: at,
+  contributors: [contributor("a")],
+  results: [],
+  findings: [],
+  answer: null,
+  ...input,
+});
+const findings = (...states: ("not_fixed" | "fixed" | "left_out")[]) =>
+  states.map((state, index) => ({
+    number: index + 1,
+    text: `Finding ${index}`,
+    state,
+    settledBy: null,
+  }));
+const failed = [result("a", { result: "failed" })];
+
+describe("phaseTone and phaseVerdict", () => {
+  it.each([
+    ["a review without a result", phase(), "quiet", null],
+    ["a finished build without a result", phase({ kind: "implementation" }), "good", null],
+    ["work still going on", phase({ endedAt: null }), "running", null],
+    [
+      "findings not fixed yet",
+      phase({ results: failed, findings: findings("not_fixed", "fixed") }),
+      "bad",
+      "1 to fix",
+    ],
+    [
+      "a failed review with nothing left to fix",
+      phase({ results: failed, findings: findings("fixed", "left_out") }),
+      "good",
+      "1 fixed",
+    ],
+    ["a failed review", phase({ results: [result("a", { result: "failed" })] }), "bad", "Failed"],
+    ["a passed review", phase({ results: [result("a", { result: "passed" })] }), "good", "Passed"],
+  ] as const)("reads %s", (_, input, tone, verdict) => {
+    expect([phaseTone(input), phaseVerdict(input, false)]).toEqual([tone, verdict]);
+  });
+});
+
+it("leads a joint review with the reviewer's words, whoever reported last", () => {
+  const joint = phase({
+    contributors: [contributor("a"), contributor("b", { kind: "test" })],
+    results: [result("a", {}), result("b", { kind: "test", summary: "Tried it" })],
+  });
+  expect(phaseHeadline(joint)).toEqual({ text: "Not yet", claimed: true });
+  expect(phaseHeadline({ ...joint, results: [] })).toEqual({
+    text: "Work of a, and 1 more",
+    claimed: false,
+  });
+});
+
+it("says of a finished goal's findings only what is recorded", () => {
+  const mixed = phase({ results: failed, findings: findings("not_fixed", "fixed", "left_out") });
+  expect(findingsLabel(mixed.findings, false)).toBe("3 found · 1 not fixed yet");
+  expect(findingsLabel(mixed.findings, true)).toBe("3 found · 1 not recorded as fixed");
+  expect(phaseVerdict(mixed, true)).toBe("1 not recorded as fixed");
+  expect(findingsLabel(findings("fixed"), false)).toBe("1 found · nothing left to fix");
+});
+
+it("does not repeat a phase's headline when it opens", () => {
+  const joint = phase({
+    results: [result("a", {}), result("b", { kind: "test", summary: "Tried it" })],
+  });
+  expect(phaseDetails(joint).map(({ text }) => text)).toEqual(["Two gaps", "Tried it"]);
+});
+
+it("collects each document once with the newest phase that named it, without the pictures", () => {
+  const files = [
+    { name: "guide.md", path: "/docs/guide.md" },
+    { name: "Plan", artifactId: "plan" },
+    { name: "a.png", path: "/tmp/a.png" },
+  ];
+  const newer = phase({ id: "newer", results: [result("a", { files: files.slice(0, 1) })] });
+  const older = phase({ id: "older", results: [result("a", { files })] });
+  expect(
+    phaseDocuments([newer, older]).map(({ file, phase: from }) => [file.name, from.id]),
+  ).toEqual([
+    ["guide.md", "newer"],
+    ["Plan", "older"],
+  ]);
+});
+
+it("shows a reported picture once, by its kept copy, when the agent's message shows it too", () => {
+  const kept = { name: "After", attachmentId: "kept", path: "/tmp/after.png" };
+  expect(
+    phaseFiles(
+      phase({
+        contributors: [contributor("a", { files: [{ name: "x", path: "/tmp/after.png" }] })],
+        results: [result("a", { files: [kept] })],
+      }),
+    ),
+  ).toEqual([{ ...kept, thread: ref("a") }]);
+});
+
+it("takes what comes next out of the notes", () => {
+  expect(goalSummary("Two gaps left.\n\nNext: landing")).toEqual({
+    summary: "Two gaps left.",
+    next: "landing",
+  });
+  expect(goalSummary("The next: step is unclear")).toEqual({
+    summary: "The next: step is unclear",
+    next: null,
+  });
+});
+
+it("says how long work took", () => {
+  expect([10, 41, 120, 90, 605].map((minutes) => workedLabel(minutes * 60_000))).toEqual([
+    "10 min",
+    "41 min",
+    "2 h",
+    "1 h 30",
+    "10 h",
+  ]);
+});
+
+it("names a contributor by what it is", () => {
+  expect(contributorName({ subagent: true, title: "Second review" })).toBe(
+    "Subagent “Second review”",
+  );
+  expect(contributorName({ subagent: false, title: "Arc page" })).toBe("Thread “Arc page”");
+});

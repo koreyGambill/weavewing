@@ -1,4 +1,5 @@
-import type { EnvironmentId, GoalPhase, GoalPhaseKind, GoalPoint } from "@weave/contracts";
+import type { EnvironmentId, GoalFindingState, GoalPhase, GoalPhaseKind } from "@weave/contracts";
+import { formatModelSlugName } from "@weave/shared/model";
 import {
   CheckIcon,
   FrameIcon,
@@ -13,10 +14,12 @@ import {
   UserIcon,
   type LucideIcon,
 } from "lucide-react";
-import { useId, useState } from "react";
+import { useId, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { cn } from "../../lib/utils";
 import { useClientSettings } from "../../hooks/useSettings";
 import { useEnvironmentProviders } from "../../state/environments";
+import { useThreadContextSidebarStore } from "../../threadContextSidebarStore";
 import { formatDayAwareTimestamp, formatShortTimestamp } from "../../timestampFormat";
 import ChatMarkdown from "../ChatMarkdown";
 import { ThreadGlyph } from "../ThreadGlyph";
@@ -27,15 +30,16 @@ import { GoalPictureGallery } from "./GoalPictureGallery";
 import {
   contributionLabel,
   contributorName,
+  findingsLabel,
   isPicture,
   PHASE_LABEL,
+  phaseDetails,
   phaseFiles,
   phaseHeadline,
-  phasePoints,
   phaseTone,
   phaseVerdict,
   phaseWorkedMs,
-  reportParts,
+  unfixedWords,
   workedLabel,
   type PhaseFile,
   type PhaseTone,
@@ -77,7 +81,7 @@ function useModelName(environmentId: EnvironmentId) {
       : (providers
           .flatMap(({ models }) => models)
           .find((model) => model.slug === slug || model.aliases?.includes(slug))
-          ?.name.replace(/^Claude /, "") ?? slug);
+          ?.name.replace(/^Claude /, "") ?? formatModelSlugName(slug));
 }
 
 /** A contributing thread's own symbol, which opens that thread. */
@@ -115,9 +119,14 @@ function ContributorGlyphs({ contributors }: { contributors: readonly Contributo
   const rest = contributors.slice(GLYPH_LIMIT);
   const names = rest.map(contributorName);
   return (
-    <span className="hidden shrink-0 items-center @min-[33rem]/goal:flex">
-      {contributors.slice(0, GLYPH_LIMIT).map((contributor) => (
-        <ContributorGlyph key={contributor.thread.threadId} contributor={contributor} />
+    <span className="flex shrink-0 items-center empty:hidden">
+      {contributors.slice(0, GLYPH_LIMIT).map((contributor, index) => (
+        <span
+          key={contributor.thread.threadId}
+          className={index > 0 ? "hidden @min-[33rem]/goal:inline" : undefined}
+        >
+          <ContributorGlyph contributor={contributor} />
+        </span>
       ))}
       {rest.length > 0 && (
         <Tooltip>
@@ -126,7 +135,7 @@ function ContributorGlyphs({ contributors }: { contributors: readonly Contributo
               <span
                 role="img"
                 aria-label={names.join(", ")}
-                className="relative z-1 ps-0.5 text-xs tabular-nums text-muted-foreground"
+                className="relative z-1 hidden ps-0.5 text-xs tabular-nums text-muted-foreground @min-[33rem]/goal:inline"
               />
             }
           >
@@ -170,81 +179,122 @@ function PhaseTime({ phase }: { phase: GoalPhase }) {
   );
 }
 
-const POINT_LIMIT = 5;
-const POINT_MARK = {
-  open: { label: "Open", icon: null, look: "border-destructive" },
-  done: { label: "Done", icon: CheckIcon, look: "border-success text-success" },
-  left_out: { label: "Left out", icon: MinusIcon, look: "border-border text-muted-foreground" },
+const FINDING_LIMIT = 5;
+const FINDING_MARK = {
+  not_fixed: { icon: null, look: "border-destructive", bar: "bg-destructive" },
+  fixed: { icon: CheckIcon, look: "border-success text-success", bar: "bg-success" },
+  left_out: { icon: MinusIcon, look: "border-border text-muted-foreground", bar: "bg-border" },
 } as const;
+const FINDING_ORDER = ["not_fixed", "fixed", "left_out"] as const;
 
-function Points({ points }: { points: readonly GoalPoint[] }) {
+/** What a review or test found. The list is the record of its moment; the marks are of today. */
+function Findings({
+  findings,
+  phases,
+  goalDone,
+  onPhase,
+}: {
+  findings: GoalPhase["findings"];
+  phases: readonly GoalPhase[];
+  goalDone: boolean;
+  onPhase: (id: string) => void;
+}) {
   const [all, setAll] = useState(false);
-  if (points.length === 0) return null;
-  const count = (state: GoalPoint["state"]) =>
-    points.filter((point) => point.state === state).length;
-  const open = count("open");
-  const shown = all ? points : points.slice(0, POINT_LIMIT);
+  if (findings.length === 0) return null;
+  const count = (state: GoalFindingState) =>
+    findings.filter((finding) => finding.state === state).length;
+  const sorted = FINDING_ORDER.flatMap((state) =>
+    findings.filter((finding) => finding.state === state),
+  );
+  const words = {
+    not_fixed: unfixedWords(goalDone),
+    fixed: "Fixed",
+    left_out: "Left out on purpose",
+  };
   return (
-    <div className="rounded-lg border border-border bg-card px-3.5 py-3">
-      {open > 0 && (
-        <>
-          <p className="font-semibold">
-            {open} of {points.length} {points.length === 1 ? "point" : "points"} still open
-          </p>
-          <div aria-hidden className="my-2.5 flex h-1.5 gap-0.75">
-            {(["open", "done", "left_out"] as const).map(
-              (state) =>
-                count(state) > 0 && (
-                  <span
-                    key={state}
-                    className={cn(
-                      "rounded-full",
-                      state === "open"
-                        ? "bg-destructive"
-                        : state === "done"
-                          ? "bg-success"
-                          : "bg-border",
-                    )}
-                    style={{ flexGrow: count(state) }}
-                  />
-                ),
-            )}
-          </div>
-        </>
-      )}
-      <ul aria-label="Points">
-        {shown.map(({ text, state }) => {
-          const { label, icon: Icon, look } = POINT_MARK[state];
-          return (
-            <li
-              key={`${state} ${text}`}
-              className={cn(
-                "flex items-start gap-2.25 py-0.75",
-                state === "left_out" && "text-muted-foreground",
-              )}
-            >
+    <div className="rounded-lg border border-border bg-accent/40 px-3.5 py-3">
+      <p className="font-semibold">{findingsLabel(findings, goalDone)}</p>
+      <div aria-hidden className="my-2.5 flex h-1.5 gap-0.75">
+        {FINDING_ORDER.map(
+          (state) =>
+            count(state) > 0 && (
               <span
-                role="img"
-                aria-label={label}
+                key={state}
                 className={cn(
-                  "mt-0.75 grid size-3.75 shrink-0 place-items-center rounded-full border",
-                  look,
+                  "rounded-full",
+                  state === "not_fixed" && goalDone
+                    ? "bg-muted-foreground"
+                    : FINDING_MARK[state].bar,
+                )}
+                style={{ flexGrow: count(state) }}
+              />
+            ),
+        )}
+      </div>
+      <ul aria-label="Findings">
+        {(all ? sorted : sorted.slice(0, FINDING_LIMIT)).map(
+          ({ number, text, state, reason, settledBy }) => {
+            const { icon: Icon, look } = FINDING_MARK[state];
+            const by = phases.find(({ id }) => id === settledBy);
+            return (
+              <li
+                key={number}
+                className={cn(
+                  "flex items-start gap-2.25 py-0.75",
+                  state === "left_out" && "text-muted-foreground",
                 )}
               >
-                {Icon && <Icon className="size-2.5" strokeWidth={3} />}
-              </span>
-              <span className="min-w-0 wrap-anywhere">
-                {text}
-                {state === "left_out" && " · left out on purpose"}
-              </span>
-            </li>
-          );
-        })}
+                <Tooltip>
+                  <TooltipTrigger
+                    render={
+                      <span
+                        role="img"
+                        aria-label={words[state]}
+                        className={cn(
+                          "mt-0.75 grid size-3.75 shrink-0 place-items-center rounded-full border",
+                          state === "not_fixed" && goalDone ? "border-muted-foreground" : look,
+                        )}
+                      />
+                    }
+                  >
+                    {Icon && <Icon className="size-2.5" strokeWidth={3} />}
+                  </TooltipTrigger>
+                  <TooltipPopup>{words[state]}</TooltipPopup>
+                </Tooltip>
+                <span className="min-w-0 flex-1 wrap-anywhere">
+                  {text}
+                  {(by || reason || state === "left_out") && (
+                    <span className="block text-xs text-muted-foreground">
+                      {state === "left_out" && "Left out on purpose"}
+                      {state === "not_fixed" && by && "Not fixed after all"}
+                      {state === "fixed" && by && "Fixed"}
+                      {by && (
+                        <>
+                          {" in "}
+                          <button
+                            type="button"
+                            className={goalLinkClass}
+                            onClick={() => onPhase(by.id)}
+                          >
+                            {PHASE_LABEL[by.kind]}: {phaseHeadline(by).text}
+                          </button>
+                        </>
+                      )}
+                      {reason && `${by || state === "left_out" ? ": " : ""}${reason}`}
+                    </span>
+                  )}
+                </span>
+              </li>
+            );
+          },
+        )}
       </ul>
-      {points.length > POINT_LIMIT && (
-        <Button size="xs" variant="ghost-muted" aria-expanded={all} onClick={() => setAll(!all)}>
-          {all ? "Show fewer" : `Show all ${points.length}`}
-        </Button>
+      {findings.length > FINDING_LIMIT && (
+        <div className="-ms-2">
+          <Button size="xs" variant="ghost-muted" aria-expanded={all} onClick={() => setAll(!all)}>
+            {all ? "Show fewer" : `Show all ${findings.length}`}
+          </Button>
+        </div>
       )}
     </div>
   );
@@ -276,7 +326,7 @@ function ReportStart({ contributor, named }: { contributor: Contributor; named: 
   const { report, thread, title } = contributor;
   if (!report) return null;
   return (
-    <div className="rounded-lg border border-border bg-card px-3.5 py-3">
+    <div className="rounded-lg border border-border bg-accent/40 px-3.5 py-3">
       {named && <p className="pb-1 font-semibold wrap-anywhere">{title}</p>}
       <ChatMarkdown text={report.text} cwd={undefined} threadRef={thread} />
       {report.partial && (
@@ -290,20 +340,51 @@ function ReportStart({ contributor, named }: { contributor: Contributor; named: 
   );
 }
 
-/** Files other than pictures, opened the way a file link in chat opens. */
-function FileLinks({ files }: { files: readonly PhaseFile[] }) {
-  return files.map(({ name, path, thread }) => (
-    <span key={path ?? name} className="min-w-0">
-      {path === undefined ? (
-        name
-      ) : (
-        <ChatMarkdown inline text={`[File](<${path}>)`} cwd={undefined} threadRef={thread} />
-      )}
-    </span>
-  ));
+/** One document a phase named, opened the way chat opens a file or an artifact. */
+export function PhaseDocument({ file }: { file: PhaseFile }) {
+  const { name, path, artifactId, thread } = file;
+  if (artifactId !== undefined)
+    return (
+      <button
+        type="button"
+        className={goalLinkClass}
+        onClick={() =>
+          useThreadContextSidebarStore.getState().show("links", {
+            section: "links:artifacts",
+            thread,
+            artifactId,
+          })
+        }
+      >
+        {name}
+      </button>
+    );
+  if (path === undefined) return name;
+  return (
+    <ChatMarkdown
+      inline
+      text={`[${path.split(/[\\/]/).at(-1)}](<${path}>)`}
+      cwd={undefined}
+      threadRef={thread}
+    />
+  );
 }
 
-function PhaseBody({ phase, environmentId }: { phase: GoalPhase; environmentId: EnvironmentId }) {
+interface PhaseContext {
+  /** Every phase, for the ones a finding names. */
+  phases: readonly GoalPhase[];
+  goalDone: boolean;
+  environmentId: EnvironmentId;
+  onPhase: (id: string) => void;
+}
+
+function PhaseBody({
+  phase,
+  phases,
+  goalDone,
+  environmentId,
+  onPhase,
+}: PhaseContext & { phase: GoalPhase }) {
   const modelName = useModelName(environmentId);
   const { answer, contributors, results } = phase;
   if (answer)
@@ -341,22 +422,16 @@ function PhaseBody({ phase, environmentId }: { phase: GoalPhase; environmentId: 
   const silent = contributors.filter(
     ({ thread, state }) => state !== "running" && !reporters.has(thread.threadId),
   );
-  const details = results.flatMap(({ sequence, at, report }, index) => {
-    const { headline, detail } = reportParts(report.summary);
-    // The last report's headline is the phase's own line; an earlier one is said only here.
-    const text = index === results.length - 1 ? detail : [headline, detail].join("\n");
-    return text.trim() ? [{ key: `${sequence}:${at}`, text: text.trim() }] : [];
-  });
   const changes = results.filter(({ report }) => report.revision || report.url);
   const documents = files.filter((file) => !isPicture(file));
   return (
     <div className="space-y-2.5">
-      {details.map(({ key, text }) => (
+      {phaseDetails(phase).map(({ key, text }) => (
         <p key={key} className="max-w-[62ch] whitespace-pre-line wrap-anywhere">
           {text}
         </p>
       ))}
-      <Points points={phasePoints(phase)} />
+      <Findings findings={phase.findings} {...{ phases, goalDone, onPhase }} />
       {silent.map((contributor) => (
         <ReportStart
           key={contributor.thread.threadId}
@@ -401,7 +476,11 @@ function PhaseBody({ phase, environmentId }: { phase: GoalPhase; environmentId: 
               </Tooltip>
             );
           })}
-          <FileLinks files={documents} />
+          {documents.map((file) => (
+            <span key={file.path ?? file.artifactId ?? file.name} className="min-w-0">
+              <PhaseDocument file={file} />
+            </span>
+          ))}
         </div>
       )}
     </div>
@@ -411,20 +490,19 @@ function PhaseBody({ phase, environmentId }: { phase: GoalPhase; environmentId: 
 function Phase({
   phase,
   last,
-  environmentId,
   open,
   onToggle,
-}: {
+  ...context
+}: PhaseContext & {
   phase: GoalPhase;
   last: boolean;
-  environmentId: EnvironmentId;
   open: boolean;
   onToggle: () => void;
 }) {
   const bodyId = useId();
   const tone = phaseTone(phase);
   const { text, claimed } = phaseHeadline(phase);
-  const verdict = phaseVerdict(phase);
+  const verdict = phaseVerdict(phase, context.goalDone);
   const Icon = ICON[phase.kind];
   return (
     <li className="relative pb-1.5 ps-8.5 @min-[33rem]/goal:ps-9.5">
@@ -445,6 +523,7 @@ function Phase({
         {/* The button covers the row, so all of it toggles except the symbols above it. */}
         <button
           type="button"
+          data-phase={phase.id}
           aria-expanded={open}
           aria-controls={bodyId}
           className="flex min-w-0 flex-1 cursor-pointer items-center gap-2.25 text-start outline-none after:absolute after:inset-0 after:rounded-lg focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-ring"
@@ -473,26 +552,44 @@ function Phase({
       </div>
       {open && (
         <div id={bodyId} className="px-2 pt-1.5 pb-3.5">
-          <PhaseBody phase={phase} environmentId={environmentId} />
+          <PhaseBody phase={phase} {...context} />
         </div>
       )}
     </li>
   );
 }
 
+/** Phases drawn before the earlier ones are asked for, so a goal of any size opens at once. */
+const PHASE_LIMIT = 20;
+
 /** A goal's phases, newest first, each opening in place. */
 export function GoalPhaseList({
   phases,
   next,
+  goalDone,
   environmentId,
 }: {
   phases: readonly GoalPhase[];
   next: string | null;
+  goalDone: boolean;
   environmentId: EnvironmentId;
 }) {
   const [toggled, setToggled] = useState<ReadonlyMap<string, boolean>>(new Map());
+  const [all, setAll] = useState(false);
+  const shown = all ? phases : phases.slice(0, PHASE_LIMIT);
+  const earlier = phases.length - shown.length;
+  const list = useRef<HTMLOListElement>(null);
+  function showPhase(id: string) {
+    flushSync(() => {
+      setToggled(new Map(toggled).set(id, true));
+      if (!shown.some((phase) => phase.id === id)) setAll(true);
+    });
+    const row = list.current?.querySelector<HTMLElement>(`[data-phase="${CSS.escape(id)}"]`);
+    row?.scrollIntoView({ block: "center" });
+    row?.focus({ preventScroll: true });
+  }
   return (
-    <ol aria-label="Phases">
+    <ol ref={list} aria-label="Phases">
       {next && (
         <li className="relative pb-1.5 ps-8.5 @min-[33rem]/goal:ps-9.5">
           {phases.length > 0 && (
@@ -505,19 +602,27 @@ export function GoalPhaseList({
           <p className="px-2 pt-1.25 pb-2 text-muted-foreground wrap-anywhere">Next: {next}</p>
         </li>
       )}
-      {phases.map((phase, index) => {
+      {shown.map((phase, index) => {
         const open = toggled.get(phase.id) ?? false;
         return (
           <Phase
             key={phase.id}
             phase={phase}
-            last={index === phases.length - 1}
-            environmentId={environmentId}
+            last={index === shown.length - 1}
+            {...{ phases, goalDone, environmentId }}
+            onPhase={showPhase}
             open={open}
             onToggle={() => setToggled(new Map(toggled).set(phase.id, !open))}
           />
         );
       })}
+      {earlier > 0 && (
+        <li className="ps-6.5 @min-[33rem]/goal:ps-7.5">
+          <Button size="xs" variant="ghost-muted" onClick={() => setAll(true)}>
+            {earlier} earlier {earlier === 1 ? "phase" : "phases"}
+          </Button>
+        </li>
+      )}
     </ol>
   );
 }

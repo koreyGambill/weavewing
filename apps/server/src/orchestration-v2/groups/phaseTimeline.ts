@@ -1,4 +1,5 @@
 import type {
+  GoalFinding,
   GoalPhase,
   GoalPhaseContributor,
   GoalPhaseKind,
@@ -67,6 +68,70 @@ function reportStart(text: string) {
 
 const threadKey = ({ environmentId, threadId }: ScopedThreadRef) => `${environmentId}:${threadId}`;
 const time = (at: string) => Date.parse(at);
+
+/** A goal's findings in the order they were reported, each as the last result to name it left it. */
+export function numberedFindings(results: readonly PhaseResult[]) {
+  const findings: {
+    number: number;
+    finding: GoalFinding;
+    readonly raisedBy: number;
+    settledBy: number | null;
+  }[] = [];
+  for (const { sequence, report } of results.toSorted((a, b) => a.sequence - b.sequence)) {
+    for (const { finding: number, state, reason } of report.fixes ?? []) {
+      const known = findings[number - 1];
+      if (!known) continue;
+      known.finding = { text: known.finding.text, state, ...(reason ? { reason } : {}) };
+      known.settledBy = sequence;
+    }
+    for (const finding of report.findings ?? [])
+      findings.push({ number: findings.length + 1, finding, raisedBy: sequence, settledBy: null });
+  }
+  return findings;
+}
+
+/** Findings nobody has settled, for the agent that works on the goal next. */
+export const unfixedFindings = (results: readonly PhaseResult[]) =>
+  numberedFindings(results).flatMap(({ number, finding }) =>
+    finding.state === "not_fixed" ? [{ number, text: finding.text }] : [],
+  );
+
+const STAGES = [
+  ["implementation", "built"],
+  ["landing", "landed"],
+  ["release", "released"],
+  ["install", "installed"],
+] as const;
+
+/** How far a goal's work is by what was recorded, for a reader who must not take a wish for it. */
+export function recordedStages(goal: Pick<Group, "checks">, results: readonly PhaseResult[]) {
+  const checked = (goal.checks ?? []).filter(
+    ({ withdrawn, status }) => !withdrawn && status === "passed",
+  );
+  const stages = STAGES.map(([kind, word]) => {
+    const last = results.findLast(({ report }) => report.kind === kind)?.report;
+    const reported =
+      last !== undefined && last.result !== "failed" && last.result !== "skipped"
+        ? last
+        : undefined;
+    const done = reported ?? checked.findLast((check) => check.kind === kind);
+    return { word, done, partly: reported?.result === "partial" };
+  });
+  const yes = stages.flatMap(({ word, done, partly }) =>
+    done
+      ? [
+          `${partly ? "partly " : ""}${word}${done.revision ? ` (${done.revision.slice(0, 40)})` : ""}`,
+        ]
+      : [],
+  );
+  const no = stages.flatMap(({ word, done }) => (done ? [] : [word]));
+  return [
+    `Recorded so far: ${yes.join(", ") || "nothing"}.`,
+    no.length > 0 ? `Not recorded: ${no.join(", ")}.` : "",
+  ]
+    .filter((part) => part !== "")
+    .join(" ");
+}
 
 interface Stretch {
   readonly id: string;
@@ -290,6 +355,12 @@ export function goalPhases(input: {
     previous.results.push(...next.results);
     if (next.kind === "review") previous.kind = "review";
   }
+  const phaseOf = new Map(
+    stretches.flatMap(({ id, results: own }) => own.map(({ sequence }) => [sequence, id] as const)),
+  );
+  const findings = Map.groupBy(numberedFindings(input.results), ({ raisedBy }) =>
+    phaseOf.get(raisedBy),
+  );
   return stretches.toReversed().map((stretch) => ({
     id: stretch.id,
     kind: stretch.kind,
@@ -297,6 +368,10 @@ export function goalPhases(input: {
     endedAt: endOf(stretch),
     contributors: contributors(stretch),
     results: stretch.results.map(({ runId: _runId, ...result }) => result),
+    findings: (findings.get(stretch.id) ?? []).map(({ number, finding, settledBy }) => {
+      const by = settledBy === null ? undefined : phaseOf.get(settledBy);
+      return { ...finding, number, settledBy: by === stretch.id ? null : (by ?? null) };
+    }),
     answer: stretch.answer,
   }));
 }

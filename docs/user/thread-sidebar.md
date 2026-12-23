@@ -523,18 +523,33 @@ its parent's arc when the parent is in only one open arc, and otherwise none. A 
 except that forking on web or desktop uses the thread's main arc. You can add a thread to an arc
 yourself at any time.
 
-Open a goal to read three answers. **Now** says what is happening: the thread working on it
-and the first sentence of its note, or why it is paused or blocked. Helpers its threads
-started count too. When nothing is running it says so and shows the last note with its age. When
-a thread is on a computer that is offline it says that the thread's state is unknown. A run that ended or failed after the note was
-written comes before the note. A finished goal shows how and when it was closed. **You** lists
-what the goal needs from you. Approvals always come first, including those of helpers its threads
-started, and **Review** opens the approval itself. Questions follow, newest first, with any that
-stop their thread ahead of the rest. Each shows the answer its agent suggests. **Proof** counts
-the checks that have passed and lists what is still unproven, or what proved a finished goal. It
-says when the checks ran on different versions. Select the count to see every check. A landed
-commit counts toward a part of the goal and never finishes it. In Workmap, an opened goal shows
-**Now** and **You** above its checks, because you record and edit the checks there.
+Open a goal to see its page. Under its name is what the goal is for: something wanted, which may not
+exist yet. **Now** says how it stands, with the age of that status, and which thread works on it, or why
+it is paused or blocked. Helpers its threads started count too. When a thread is on a computer that is
+offline, it says that the thread's state is unknown. **You** shows only while something waits for you.
+Approvals come first, and **Review** opens the approval itself. Questions follow, newest first, with
+any that stop their thread ahead of the rest. Each shows the answer its agent suggests. Choose **Edit**
+in the goal's menu to change what it is for or its status.
+
+**Phases** lists what happened, newest first: designing, building, reviews, tests, landings, releases,
+installs, and what you answered or decided. Weavewing works the phases out from the turns of the goal's
+threads, so nobody sets a current phase, and several can run at once. A review and a test at the same
+time are one phase. The symbols beside a phase are the threads that worked on it. Choose one to open its
+thread. Open a phase to read what came out, who worked on it and for how long, with its pictures, changes
+and documents. When an agent reported no result, the phase shows its thread's title and the start of its
+last message, and claims nothing more.
+
+A review or a test lists its findings. A finding is **Not fixed yet**, **Fixed** or **Left out on
+purpose**. You don't mark them yourself. The agent that fixes a finding names it in its own result, and
+the finding then links to the phase that fixed it. A later review can say that it is not fixed after
+all. The phase's own words stay as they were written. The row turns green when nothing is left to fix. If
+the goal is done and nobody named a finding, it says **Not recorded as fixed**.
+
+**Evidence** shows every picture from the phases, with the results and the goal's checks. Choose a
+picture to see it large. Weavewing keeps a copy of a picture when an agent in Full access mode reports
+it, so it stays after the agent's folder is gone. Other pictures are read from the agent's computer and
+say so when they are no longer there. In Workmap, an opened goal shows **Now** and **You** above its
+checks, because you record and edit the checks there.
 
 An agent can say which other goal a blocked goal waits for. When that goal is done, the blocked goal
 becomes active again and the threads working on it start with one message. If the other goal is
@@ -559,10 +574,10 @@ A watch ends when its goal is dropped, or seven days after it is done. An agent 
 watch. Watching links from before this change stay in place and start nothing until an agent watches
 again.
 
-**More** holds the rest of the goal, one section at a time: the full **Note** with its tickets
-and when it was last confirmed, **History**, **Threads**, **Decisions** and **Documents**.
-**Flagged** joins them when an agent has flagged a passage for you. On a phone, **More** shows
-the note, decisions, history and threads together, and you add documents from a computer.
+**Decisions**, **Threads** and **Documents** hold the rest. Documents also lists the files and
+artifacts that phases named, and the goal's tickets. **Flagged** joins the tabs when an agent has flagged
+a passage for you. When the goal was last confirmed shows under its phases. On a phone, a goal shows its
+answers and checks, and **More** holds its note, decisions, history and threads.
 
 Ask an agent to reorganize this for you. It can rename or close an arc, move a
 goal and its subgoals to another arc, and create a folder to put arcs under.
@@ -574,8 +589,8 @@ Search also checks current goal notes, status reasons, ticket links, linked
 thread titles and current decisions. It skips withdrawn choices and earlier
 versions. Open the goal to inspect its history.
 
-To share a design with the agents working on it, open the arc or a
-goal and choose **More → Documents**. Choose **Add document** and enter the Markdown
+To share a design with the agents working on it, open a goal's **Documents**, or an
+arc's **More → Documents**. Choose **Add document** and enter the Markdown
 file’s path relative to the home project, such as `docs/design.md`, or enter an
 absolute or `~/` path on the machine hosting the environment. The form shows
 which scope applies. External attachments require filesystem read and orchestration
@@ -605,8 +620,8 @@ in **Settings → Threads → Design documents**.
 On either platform, attach the saved file separately. Choose **Add document**
 and enter the path shown after saving.
 
-Open a goal and choose **More → History** for a timeline of its status changes with their
-reasons, its finished checks and its finished parts, newest first. Choose **Every change** to see who changed the goal and when.
+Choose **Every change** under a goal's phases for its status changes with their reasons, its finished
+checks and its finished parts, and for who changed the goal and when.
 Open **Change details** to compare notes, assignments or ticket links. Choose
 a thread name to inspect the conversation beside your chat.
 
@@ -618,14 +633,14 @@ entries when the server recorded the turn and you can access the thread.
 a choice. It can be in a different conversation from the recording turn.
 Use the thread name when a direct link is unavailable.
 
-Open **More → Decisions** to record a choice and the reason for it. You can also
+Open a goal's **Decisions** to record a choice and the reason for it. You can also
 note an alternative and when to reconsider. The person or agent credited
 with a choice can differ from the one who recorded it. Choosing **Edit**,
 **Withdraw** or **Restore** keeps previous versions in **Every change**.
 If someone else changes the same decision, review the latest version before
 saving your draft. On a phone you can read current decisions.
 
-**Completion report**, under **More → History**, preserves the goal's note from the moment the goal was
+**Completion report**, under **Evidence**, preserves the goal's note from the moment the goal was
 marked done. **Recorded facts** shows who marked it done, when, and which
 tickets were linked then. **Decisions at completion** shows the choices in
 force at that point. A later edit to the goal leaves that report intact.

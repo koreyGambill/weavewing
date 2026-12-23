@@ -109,6 +109,10 @@ export function describeGoalActivity(
   const previousNotes = before?.notes || null;
   const nextNotes = after?.notes || null;
   if (previousNotes !== nextNotes) record("Notes", "Notes updated", previousNotes, nextNotes);
+  const previousPurpose = before?.purpose ?? null;
+  const nextPurpose = after?.purpose ?? null;
+  if (previousPurpose !== nextPurpose)
+    record("What it is for", "Purpose updated", previousPurpose, nextPurpose);
   const previousReason = before?.statusReason ?? null;
   const nextReason = after?.statusReason ?? null;
   if (previousReason !== nextReason) {

@@ -1,7 +1,7 @@
 import type {
+  GoalFindingState,
   GoalPhase,
   GoalPhaseKind,
-  GoalPoint,
   GoalResultFile,
   ScopedThreadRef,
 } from "@weave/contracts";
@@ -32,6 +32,8 @@ export function phaseTone(phase: GoalPhase): PhaseTone {
   const { kind, endedAt, contributors } = phase;
   if (kind === "you") return "you";
   if (endedAt === null) return "running";
+  const { findings } = phase;
+  if (findings.length > 0 && findings.every(({ state }) => state !== "not_fixed")) return "good";
   const outcome = leadingResult(phase)?.report.result;
   if (outcome === "failed" || outcome === "partial") return "bad";
   if (outcome === "passed") return "good";
@@ -66,27 +68,41 @@ export const contributorName = ({
 }: Pick<GoalPhase["contributors"][number], "subagent" | "title">) =>
   `${subagent ? "Subagent" : "Thread"} “${title}”`;
 
-/** Each contributor's latest points: a later report of the same agent replaces its earlier one. */
-export function phasePoints({ results }: GoalPhase): readonly GoalPoint[] {
-  const latest = new Map<string, readonly GoalPoint[]>();
-  for (const { thread, report } of results)
-    if (report.points?.length) latest.set(thread?.threadId ?? "", report.points);
-  const order = { open: 0, done: 1, left_out: 2 };
-  return [...latest.values()].flat().sort((a, b) => order[a.state] - order[b.state]);
-}
-
 /** The short verdict beside a phase; null when nothing was reported. */
-export function phaseVerdict(phase: GoalPhase) {
-  const points = phasePoints(phase);
-  const open = points.filter(({ state }) => state === "open").length;
-  const done = points.filter(({ state }) => state === "done").length;
-  if (open > 0) return `${open} ${isChecking(phase.kind) ? "to fix" : "open"}`;
-  if (isChecking(phase.kind) && done > 0) return `${done} done`;
+export function phaseVerdict(phase: GoalPhase, goalDone: boolean) {
+  const count = (state: GoalFindingState) =>
+    phase.findings.filter((finding) => finding.state === state).length;
+  const unfixed = count("not_fixed");
+  if (unfixed > 0) return `${unfixed} ${goalDone ? "not recorded as fixed" : "to fix"}`;
+  if (count("fixed") > 0) return `${count("fixed")} fixed`;
   const outcome = leadingResult(phase)?.report.result;
   if (outcome === "failed") return "Failed";
   if (outcome === "partial") return "Partly";
   return isChecking(phase.kind) && outcome === "passed" ? "Passed" : null;
 }
+
+/** What a phase's reports say beyond the headline its row already shows. */
+export function phaseDetails(phase: GoalPhase) {
+  const leading = leadingResult(phase);
+  return phase.results.flatMap((result) => {
+    const { headline, detail } = reportParts(result.report.summary);
+    const text = result === leading ? detail : [headline, detail].filter(Boolean).join("\n");
+    return text ? [{ key: `${result.sequence}:${result.at}`, text }] : [];
+  });
+}
+
+/** "10 found · 7 not fixed yet" */
+export function findingsLabel(findings: GoalPhase["findings"], goalDone: boolean) {
+  const unfixed = findings.filter(({ state }) => state === "not_fixed").length;
+  return [
+    `${findings.length} found`,
+    unfixed > 0 ? `${unfixed} ${unfixedWords(goalDone).toLowerCase()}` : "nothing left to fix",
+  ].join(" · ");
+}
+
+/** A finished goal cannot say a finding is still being fixed, nor that it was. */
+export const unfixedWords = (goalDone: boolean) =>
+  goalDone ? "Not recorded as fixed" : "Not fixed yet";
 
 export interface PhaseFile extends GoalResultFile {
   /** The thread that named it, through whose access a file that was not kept is read. */
@@ -94,20 +110,31 @@ export interface PhaseFile extends GoalResultFile {
 }
 
 const PICTURE = /\.(?:png|jpe?g|gif|webp|avif)$/i;
-export const isPicture = ({ attachmentId, path, name }: GoalResultFile) =>
-  attachmentId !== undefined || PICTURE.test(path ?? name);
+export const isPicture = ({ attachmentId, artifactId, path, name }: GoalResultFile) =>
+  attachmentId !== undefined || (artifactId === undefined && PICTURE.test(path ?? name));
 
 /** Everything a phase shows or names, once each. A report's own files come before observed ones. */
 export function phaseFiles({ results, contributors }: GoalPhase): readonly PhaseFile[] {
   const files = new Map<string, PhaseFile>();
   const add = (file: GoalResultFile, thread: ScopedThreadRef) => {
-    const key = file.path ?? file.attachmentId ?? file.name;
+    const key = file.path ?? file.attachmentId ?? file.artifactId ?? file.name;
     if (!files.has(key)) files.set(key, { ...file, thread });
   };
   for (const { report, thread } of results)
     if (thread) for (const file of report.files ?? []) add(file, thread);
   for (const { files: shown, thread } of contributors) for (const file of shown) add(file, thread);
   return [...files.values()];
+}
+
+/** Every document a goal's phases name, once each, with the newest phase that named it. */
+export function phaseDocuments(phases: readonly GoalPhase[]) {
+  const documents = new Map<string, { file: PhaseFile; phase: GoalPhase }>();
+  for (const phase of phases)
+    for (const file of phaseFiles(phase)) {
+      const key = file.path ?? `${file.thread.threadId}:${file.artifactId ?? file.name}`;
+      if (!isPicture(file) && !documents.has(key)) documents.set(key, { file, phase });
+    }
+  return [...documents.values()];
 }
 
 /** How long work took, as "4 min", "2 h" or "1 h 30". */

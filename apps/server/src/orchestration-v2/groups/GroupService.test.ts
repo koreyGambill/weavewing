@@ -21,6 +21,7 @@ import {
   ProviderInstanceId,
   RunId,
   ThreadId,
+  type GoalEvidenceReport,
   type GroupCommand,
   type GroupMembershipActor,
   type GroupProjection,
@@ -46,6 +47,8 @@ import * as ProviderAdapterRegistry from "../ProviderAdapterRegistry.ts";
 import * as ProviderReplayHarness from "../testkit/ProviderReplayHarness.ts";
 import * as Notifications from "../../notifications/NotificationService.ts";
 import { eligibleGroups } from "../../threadWorkspace/documentSelection.ts";
+import { ThreadWorkspace } from "../../threadWorkspace/ThreadWorkspace.ts";
+import * as GoalPhases from "./GoalPhases.ts";
 import * as Groups from "./GroupService.ts";
 import * as QuestionTargets from "./QuestionTargets.ts";
 import { TicketTracker } from "../../ticketTracker/TicketTracker.ts";
@@ -3138,6 +3141,56 @@ it.effect(
       );
       assert.equal(reports.entries[1]?.correctedBySequence, correction.sequence);
 
+      // Apps from before phases know only these kinds, and one unknown kind fails a whole page.
+      const design = { kind: "design" as const, summary: "Two sketches" };
+      const refused = yield* Effect.flip(
+        run("new-kind-on-completion", [{ ...evidence, report: design }], lead, turn.runId),
+      );
+      assert.equal(refused.reason, "evidence-conflict");
+      yield* run("phase-result", [{ type: evidence.type, groupId: goalId, report: design }], lead);
+      yield* run(
+        "completion-with-points",
+        [
+          {
+            ...evidence,
+            report: {
+              ...evidence.report,
+              findings: [{ text: "Slow query", state: "fixed" }],
+              files: [{ name: "a.png", path: "/tmp/a.png" }],
+            },
+          },
+        ],
+        lead,
+      );
+      const older = Schema.decodeUnknownEffect(
+        Schema.Struct({
+          entries: Schema.Array(
+            Schema.Struct({
+              evidence: Schema.Struct({
+                completionSequence: Schema.Number,
+                report: Schema.Struct({
+                  kind: Schema.Literals([
+                    "implementation",
+                    "review",
+                    "test",
+                    "landing",
+                    "release",
+                    "install",
+                    "other",
+                  ]),
+                  summary: Schema.String,
+                }),
+              }),
+            }),
+          ),
+        }),
+      );
+      const page = yield* groups.history({ initiativeId: first, evidenceFor });
+      assert.deepEqual(
+        (yield* older(page)).entries.map((entry) => entry.evidence.report.kind),
+        ["test", "test", "test"],
+      );
+
       const checkId = GoalCheckId.make("e1000000-0000-4000-8000-000000000001");
       yield* run("nest-reviewed-goal", [
         { type: "group.set-status", groupId: goalId, status: "active" },
@@ -3313,4 +3366,195 @@ it.effect(
       assert.isUndefined(latest.entries[0]?.check?.attemptReason);
       assert.deepEqual((yield* groups.history({ initiativeId: third, checkFor })).entries, []);
     }).pipe(Effect.provide(layer)),
+);
+
+it.effect("reads a goal's phases from the turns that were for it", () =>
+  Effect.gen(function* () {
+    yield* createProject(projectId);
+    for (const thread of [parentThread, memberThread, thirdThread]) yield* createThread(thread);
+    const groups = yield* Groups.GroupService;
+    const sql = yield* SqlClient.SqlClient;
+    const dispatch = (
+      id: string,
+      commands: ReadonlyArray<GroupCommand>,
+      actor?: GroupMembershipActor,
+      runId?: RunId,
+    ) => groups.dispatch({ commandId: CommandId.make(id), commands }, actor, undefined, runId);
+    const at = (minutes: number) =>
+      DateTime.now.pipe(Effect.map((now) => DateTime.formatIso(DateTime.add(now, { minutes }))));
+    const turn = Effect.fnUntraced(function* (
+      threadId: ThreadId,
+      ordinal: number,
+      from: number,
+      text: string,
+      status = "completed",
+    ) {
+      const id = RunId.make(`${threadId}:${ordinal}`);
+      const start = yield* at(from);
+      const end = yield* at(from + 5);
+      yield* sql`
+        INSERT INTO orchestration_v2_projection_runs
+          (run_id, thread_id, ordinal, provider, provider_thread_id, status, requested_at, completed_at, payload_json)
+        VALUES (${id}, ${threadId}, ${ordinal}, 'codex', NULL, ${status}, ${start},
+          ${status === "queued" ? null : end}, ${JSON.stringify({ startedAt: start, userMessageId: `${id}:user`, modelSelection })})
+      `;
+      yield* sql`
+        INSERT INTO orchestration_v2_projection_messages
+          (message_id, thread_id, run_id, node_id, role, streaming, created_at, updated_at, payload_json)
+        VALUES (${`${id}:final`}, ${threadId}, ${id}, NULL, 'assistant', 0, ${end}, ${end}, ${JSON.stringify({ text })})
+      `;
+      return id;
+    });
+    yield* turn(memberThread, 1, -20, "Before it joined");
+    yield* dispatch("phases-setup", [
+      {
+        type: "group.create",
+        groupId: first,
+        kind: "initiative",
+        homeProjectId: projectId,
+        name: "Arc",
+      },
+      { type: "membership.add", groupId: first, threadId: parentThread },
+      { type: "group.set-lead", groupId: first, threadId: parentThread },
+      { type: "group.create", groupId: goalId, parentId: first, kind: "goal", name: "Goal" },
+      { type: "group.create", groupId: second, parentId: first, kind: "goal", name: "Other goal" },
+      { type: "membership.add", groupId: goalId, threadId: memberThread },
+      { type: "membership.add", groupId: goalId, threadId: thirdThread },
+      { type: "membership.add", groupId: second, threadId: thirdThread },
+    ]);
+    const own = yield* turn(memberThread, 2, 10, "For this goal");
+    yield* turn(memberThread, 3, 30, "Waits", "queued");
+    yield* turn(thirdThread, 1, 40, "For the other goal");
+    const shared = yield* turn(thirdThread, 2, 50, "For this goal too");
+    const actor = { kind: "thread", threadId: thirdThread, environmentId } as const;
+    yield* dispatch(
+      "phase-result",
+      [
+        {
+          type: "group.add-evidence",
+          groupId: goalId,
+          report: {
+            kind: "review",
+            result: "failed",
+            summary: "Not yet",
+            findings: [{ text: "Empty exports fail", state: "not_fixed" }],
+          },
+        },
+      ],
+      actor,
+      shared,
+    );
+    const phases = yield* GoalPhases.GoalPhases;
+    const page = yield* phases.read(goalId);
+    assert.deepEqual(
+      page.phases.map(({ id, kind, results, contributors }) => [
+        id,
+        kind,
+        results.map(({ report }) => report.summary),
+        contributors.map(({ report }) => report?.text),
+      ]),
+      [
+        ["answer:environment:replay:group-parent-thread:Q1", "you", [], []],
+        [shared, "review", ["Not yet"], ["For this goal too"]],
+        [own, "other", [], ["For this goal"]],
+      ],
+    );
+    const missing = yield* Effect.flip(phases.read(first));
+    assert.equal(missing.reason, "group-not-found");
+
+    const helper = yield* groups.phaseReportContext(memberThread);
+    assert.include(helper, `Goal ${goalId} "Goal"`);
+    assert.include(helper, 'Findings not fixed yet:\n1 "Empty exports fail"');
+    assert.include(helper, "leave the goal's notes alone");
+    // With two goals the thread chooses one, and the lead keeps the notes itself.
+    assert.include(yield* groups.phaseReportContext(thirdThread), "one of these goals");
+    assert.equal(yield* groups.phaseReportContext(parentThread), "");
+    yield* dispatch("lead-joins", [
+      { type: "membership.add", groupId: goalId, threadId: parentThread },
+    ]);
+    assert.notInclude(yield* groups.phaseReportContext(parentThread), "leave the goal's notes");
+    const report = (id: string, report: GoalEvidenceReport) =>
+      dispatch(
+        id,
+        [{ type: "group.add-evidence", groupId: goalId, report }],
+        { kind: "thread", threadId: memberThread, environmentId },
+        own,
+      );
+    const built = { kind: "implementation" as const, summary: "Fixed it" };
+    const unknown = yield* Effect.flip(
+      report("unknown-finding", { ...built, fixes: [{ finding: 2, state: "fixed" }] }),
+    );
+    assert.equal(unknown.reason, "finding-not-found");
+    const misplaced = yield* Effect.flip(
+      report("build-findings", { ...built, findings: [{ text: "Slow", state: "not_fixed" }] }),
+    );
+    assert.equal(misplaced.reason, "finding-needs-check");
+    yield* report("fixed-finding", { ...built, fixes: [{ finding: 1, state: "fixed" }] });
+    assert.notInclude(yield* groups.phaseReportContext(memberThread), "Empty exports fail");
+
+    yield* dispatch("purpose", [
+      { type: "group.set-purpose", groupId: goalId, purpose: " Exports should open in Excel. " },
+      { type: "group.set-notes", groupId: goalId, notes: "One finding fixed." },
+    ]);
+    const goal = (yield* groups.goal(goalId))!;
+    assert.equal(goal.purpose, "Exports should open in Excel.");
+    assert.equal(
+      yield* groups.goalStanding(goal),
+      [
+        "Wanted (not necessarily true yet): Exports should open in Excel.",
+        "Status 0m ago: see notes.",
+        "Recorded so far: built. Not recorded: landed, released, installed.",
+      ].join("\n"),
+    );
+    yield* dispatch("no-purpose", [{ type: "group.set-purpose", groupId: goalId, purpose: "" }]);
+    assert.notProperty(yield* groups.goal(goalId), "purpose");
+    const onArc = yield* Effect.flip(
+      dispatch("arc-purpose", [{ type: "group.set-purpose", groupId: first, purpose: "X" }]),
+    );
+    assert.equal(onArc.reason, "goal-required");
+    yield* dispatch("goal-done", [{ type: "group.set-status", groupId: goalId, status: "done" }]);
+    assert.equal(yield* groups.phaseReportContext(memberThread), "");
+  }).pipe(
+    Effect.provide(
+      GoalPhases.layer.pipe(
+        Layer.provide(
+          Layer.mock(ThreadWorkspace)({
+            readSaved: (threadId) =>
+              Effect.succeed({
+                brief: null,
+                more: 0,
+                questions: [
+                  { target: goalId, id: "Q1" },
+                  { target: second, id: "Q2" },
+                ].flatMap(({ target, id }) =>
+                  threadId === parentThread
+                    ? [
+                        {
+                          id,
+                          prompt: "Ship it?",
+                          options: [],
+                          recommendedOptionIds: [],
+                          multiSelect: false,
+                          targetGroupId: target,
+                          state: "answered" as const,
+                          createdAt: "2030-01-01T00:00:00.000Z",
+                          closedAt: "2030-01-01T00:00:00.000Z",
+                          answer: {
+                            chosenOptionIds: [],
+                            notes: "Yes",
+                            submittedAt: "2030-01-01T00:00:00.000Z",
+                          },
+                          answeredBy: "user" as const,
+                          replacedBy: null,
+                        },
+                      ]
+                    : [],
+                ),
+              }),
+          }),
+        ),
+        Layer.provideMerge(layer),
+      ),
+    ),
+  ),
 );

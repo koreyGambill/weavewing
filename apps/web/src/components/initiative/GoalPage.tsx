@@ -1,6 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
-import { goalNoteLead, type GoalBrief } from "@weave/client-runtime/goal-brief";
-import type { InitiativeGoalRow } from "@weave/client-runtime/goals";
+import { goalNoteLead, goalProofLabel, type GoalBrief } from "@weave/client-runtime/goal-brief";
+import { goalReason, type InitiativeGoalRow } from "@weave/client-runtime/goals";
 import { goalCappedFlagThreads, goalFlags } from "@weave/client-runtime/state/thread-flags";
 import type { EnvironmentThreadShell } from "@weave/client-runtime/state/models";
 import type { EnvironmentId, GoalPhase, Group } from "@weave/contracts";
@@ -17,11 +17,12 @@ import { GoalCompletion } from "./GoalCompletion";
 import { GoalDecisions } from "./GoalDecisions";
 import { GoalHistory } from "./GoalHistory";
 import { GoalTimeline } from "./GoalMore";
-import { GoalPhaseList } from "./GoalPhaseList";
+import { GoalPhaseList, PhaseDocument } from "./GoalPhaseList";
 import {
   goalSummary,
   isPicture,
   PHASE_LABEL,
+  phaseDocuments,
   phaseFiles,
   phaseTone,
   reportParts,
@@ -36,16 +37,15 @@ const TABS = ["Phases", "Decisions", "Evidence", "Threads", "Documents", "Flagge
 type Tab = (typeof TABS)[number];
 
 /** Notes longer than this show their start until the rest is asked for. */
-const SUMMARY_CHARS = 320;
+const STATUS_CHARS = 320;
 
-function Summary({ text }: { text: string }) {
+function Status({ text, at }: { text: string; at: string | null }) {
   const [whole, setWhole] = useState(false);
-  if (text === "") return null;
-  const long = text.length > SUMMARY_CHARS;
+  const long = text.length > STATUS_CHARS;
   const lead = goalNoteLead(text);
   return (
-    <p className="max-w-[62ch] whitespace-pre-wrap wrap-anywhere select-text">
-      {long && !whole ? lead : text}
+    <p className="max-w-[80ch] whitespace-pre-wrap wrap-anywhere select-text">
+      <span>{long && !whole ? lead : text}</span> <GoalAge at={at} />
       {long && (
         <>
           {" "}
@@ -63,29 +63,44 @@ function Summary({ text }: { text: string }) {
   );
 }
 
-function Now({ brief }: { brief: GoalBrief }) {
+function Now({
+  brief,
+  status,
+  statusAt,
+  reason,
+}: {
+  brief: GoalBrief;
+  /** The goal's notes, which say where it stands. */
+  status: string;
+  statusAt: string | null;
+  reason: ReactNode;
+}) {
   const { now, threads, active, ran, closed } = brief;
   return (
     <AnswerRow label={closed ? "Result" : "Now"}>
-      <dd className="flex min-w-0 items-start gap-2">
-        {active && (
-          <span className="flex h-5 items-center text-info">
-            <Spinner size="xs" aria-label="An agent is working" />
-          </span>
-        )}
-        <span className="min-w-0 wrap-anywhere">
-          {now && (
-            <span className={cn(now.quiet && "text-muted-foreground")}>
+      <dd className="min-w-0 space-y-0.5 wrap-anywhere">
+        {status !== "" && <Status text={status} at={statusAt} />}
+        {reason ??
+          (now && (
+            <p className={cn(now.quiet && "text-muted-foreground")}>
               {now.text} <GoalAge at={now.at} />
-            </span>
-          )}
-          <RunningThreads threads={threads} />
-          {ran?.failed && (
-            <span className="block text-destructive-foreground">
-              {ran.title} {ran.label} <GoalAge at={ran.at} />
-            </span>
-          )}
-        </span>
+            </p>
+          ))}
+        {threads.length > 0 && (
+          <div className="flex min-w-0 items-start gap-2">
+            {active && (
+              <span className="flex h-5 items-center text-info">
+                <Spinner size="xs" aria-label="An agent is working" />
+              </span>
+            )}
+            <RunningThreads threads={threads} />
+          </div>
+        )}
+        {ran?.failed && (
+          <p className="text-destructive-foreground">
+            {ran.title} {ran.label} <GoalAge at={ran.at} />
+          </p>
+        )}
       </dd>
     </AnswerRow>
   );
@@ -159,11 +174,13 @@ function Results({ phases }: { phases: readonly GoalPhase[] }) {
 }
 
 function EvidenceTab({
+  goal,
   phases,
   brief,
   environmentId,
   children,
 }: {
+  goal: Group;
   phases: readonly GoalPhase[];
   brief: GoalBrief;
   environmentId: EnvironmentId;
@@ -201,7 +218,12 @@ function EvidenceTab({
         </div>
       )}
       <Results phases={phases} />
-      {brief.checks.length > 0 && <GoalChecks brief={brief} />}
+      {(brief.checks.length > 0 || brief.parts.total > 0) && (
+        <div>
+          <p className="pb-1 text-muted-foreground">{goalProofLabel(brief, goal)}</p>
+          {brief.checks.length > 0 && <GoalChecks brief={brief} />}
+        </div>
+      )}
       {children}
     </div>
   );
@@ -253,12 +275,13 @@ export function GoalPage({
     flags.length > 0 ||
     goalCappedFlagThreads(flagIndex, environmentId, groupId, goalThreadIds).length > 0;
   const { summary, next } = goalSummary(goal.notes);
+  const documents = phaseDocuments(phases);
   const counts: Partial<Record<Tab, number>> = {
     Decisions:
       (goal.decisions?.filter(({ withdrawn }) => !withdrawn).length ?? 0) +
       phases.filter(({ answer }) => answer?.question).length,
     Threads: row.assignments.length,
-    Documents: (goal.documentLinks?.length ?? 0) + goal.trackerLinks.length,
+    Documents: (goal.documentLinks?.length ?? 0) + goal.trackerLinks.length + documents.length,
     Flagged: flags.length,
   };
   const tabs = TABS.filter((name) => name !== "Flagged" || hasFlags);
@@ -302,10 +325,18 @@ export function GoalPage({
   return (
     <div className="@container/goal min-w-0 text-sm">
       <div className="space-y-3">
-        <Summary text={summary} />
-        {reason}
+        {goal.purpose && (
+          <p className="max-w-[62ch] whitespace-pre-wrap wrap-anywhere select-text">
+            {goal.purpose}
+          </p>
+        )}
         <dl className="m-0 space-y-1.5 [--text-xs:0.8125rem]">
-          <Now brief={brief} />
+          <Now
+            brief={brief}
+            status={summary}
+            statusAt={goal.notesEditedAt}
+            reason={goalReason(goal) ? reason : null}
+          />
           {(!brief.closed || brief.asks.length > 0) && (
             <GoalYou
               {...{ row, brief, environmentId, everyAsk }}
@@ -357,7 +388,21 @@ export function GoalPage({
         </div>
         {menu}
       </div>
-      <div role="tabpanel" id={`${id}-panel`} aria-labelledby={`${id}-${tab}`} className="pt-3.5">
+      <div
+        role="tabpanel"
+        id={`${id}-panel`}
+        aria-labelledby={`${id}-${tab}`}
+        className="pt-3.5"
+        // The panel around a goal closes on Escape, which must not throw away what was typed.
+        onKeyDown={(event) => {
+          if (event.key !== "Escape" || event.defaultPrevented) return;
+          const { target, currentTarget } = event;
+          if (!(target instanceof HTMLElement) || !currentTarget.contains(target)) return;
+          if (!target.matches("input, textarea, [contenteditable]")) return;
+          event.preventDefault();
+          tabList.current?.querySelector<HTMLElement>("[aria-selected=true]")?.focus();
+        }}
+      >
         {tab === "Phases" && (
           <>
             {query.data === null ? (
@@ -365,30 +410,37 @@ export function GoalPage({
             ) : phases.length === 0 && !next ? (
               <Quiet>No work yet. Phases appear here once an agent works on this goal.</Quiet>
             ) : (
-              <GoalPhaseList {...{ phases, next, environmentId }} />
+              <GoalPhaseList
+                {...{ phases, next, environmentId }}
+                goalDone={goal.status === "done"}
+              />
             )}
             {query.data?.more && <Quiet>Older work is left out here.</Quiet>}
             <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-border pt-2">
-              <Button
-                size="xs"
-                variant="ghost-muted"
-                aria-expanded={showChanges}
-                onClick={() => setShowChanges(!showChanges)}
-              >
-                Every change
-              </Button>
+              <div className="-ms-2">
+                <Button
+                  size="xs"
+                  variant="ghost-muted"
+                  aria-expanded={showChanges}
+                  onClick={() => setShowChanges(!showChanges)}
+                >
+                  Every change
+                </Button>
+              </div>
               {confirmation}
             </div>
             {showChanges && (
-              <section aria-label="Every change" className="space-y-3 pt-2 text-xs">
+              <div className="space-y-3 pt-2 text-xs">
                 <GoalTimeline {...{ row, environmentId }} initiativeId={initiative.id} />
-                <GoalHistory
-                  environmentId={environmentId}
-                  initiativeId={initiative.id}
-                  goalId={groupId}
-                  threads={threads}
-                />
-              </section>
+                <section aria-label="Every change">
+                  <GoalHistory
+                    environmentId={environmentId}
+                    initiativeId={initiative.id}
+                    goalId={groupId}
+                    threads={threads}
+                  />
+                </section>
+              </div>
             )}
           </>
         )}
@@ -399,12 +451,14 @@ export function GoalPage({
           </>
         )}
         {tab === "Evidence" && (
-          <EvidenceTab {...{ phases, brief, environmentId }}>
-            <GoalCompletion
-              environmentId={environmentId}
-              initiativeId={initiative.id}
-              {...{ goal, threads }}
-            />
+          <EvidenceTab {...{ goal, phases, brief, environmentId }}>
+            <div className="-ms-2 empty:hidden [&_section]:ps-2">
+              <GoalCompletion
+                environmentId={environmentId}
+                initiativeId={initiative.id}
+                {...{ goal, threads }}
+              />
+            </div>
           </EvidenceTab>
         )}
         {tab === "Threads" && (
@@ -433,6 +487,23 @@ export function GoalPage({
                 {goal.trackerLinks.map((link) => (
                   <li key={link.id} className="border-b border-border py-2">
                     <TrackerLink link={link} />
+                  </li>
+                ))}
+              </ul>
+            )}
+            {documents.length > 0 && (
+              <ul aria-label="From phases">
+                {documents.map(({ file, phase }) => (
+                  <li
+                    key={file.path ?? file.artifactId ?? file.name}
+                    className="flex items-baseline justify-between gap-3 border-b border-border py-2"
+                  >
+                    <span className="min-w-0 wrap-anywhere">
+                      <PhaseDocument file={file} />
+                    </span>
+                    <span className="shrink-0 text-xs whitespace-nowrap text-muted-foreground">
+                      {PHASE_LABEL[phase.kind]} · <GoalAge at={phase.endedAt ?? phase.startedAt} />
+                    </span>
                   </li>
                 ))}
               </ul>

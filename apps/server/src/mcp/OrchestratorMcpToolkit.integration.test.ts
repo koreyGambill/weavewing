@@ -104,6 +104,17 @@ const layerOrchestratorToolkit = McpHttpServer.layerOrchestratorToolkit.pipe(
           const workspace = yield* ThreadWorkspace.ThreadWorkspace;
           return {
             ...workspace,
+            artifactList: () =>
+              Effect.succeed([
+                {
+                  id: "latency-plan",
+                  title: "Latency plan",
+                  format: "markdown" as const,
+                  version: 1,
+                  createdAt: "2026-01-01T00:00:00.000Z",
+                  unansweredQuestions: 0,
+                },
+              ]),
             waitingWork: (threadId: ThreadId) =>
               Effect.succeed({
                 questions:
@@ -1707,6 +1718,23 @@ describe("orchestrator MCP toolkit", () => {
               history: { initiativeId: groupId, limit: 1 },
             })).structuredContent,
           ).toEqual(history.structuredContent);
+          // A turn's result: an artifact or an absolute path is kept, a finding is new or known.
+          for (const [refused, report] of [
+            [false, { files: ["latency-plan", "/tmp/missing.png"] }],
+            [true, { files: ["no-such-artifact"] }],
+            [false, { findings: [{ text: "Slow at night", state: "not_fixed" }] }],
+            [false, { findings: [{ number: 1, state: "fixed" }] }],
+            [false, { findings: [{ number: 7, text: "Slow on Mondays", state: "not_fixed" }] }],
+            [true, { findings: [{ number: 7, state: "fixed" }] }],
+            [true, { findings: [{ state: "fixed" }] }],
+          ] as const) {
+            const answer = yield* invoke("weave_thread_group_update", {
+              action: "add_evidence",
+              groupId: goalId,
+              report: { kind: "review", summary: "Looked at latency", ...report },
+            });
+            expect([report, answer.isError === true]).toEqual([report, refused]);
+          }
           const closedAssignment = yield* invoke("delegate_task", {
             task: "Help with the completed goal",
             goalId,

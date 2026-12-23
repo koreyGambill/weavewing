@@ -1,12 +1,9 @@
 import {
-  GoalEvidenceReport,
   GroupError,
-  GroupHistoryActor,
   GroupId,
   IsoDateTime,
   OrchestrationV2DelegateRole,
   RunId,
-  ScopedThreadRef,
   ThreadId,
   type EnvironmentId,
   type GoalPhases as GoalPhasesPage,
@@ -21,8 +18,8 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import { ServerEnvironmentIdentity } from "../../environment/ServerEnvironment.ts";
 import { ThreadWorkspace } from "../../threadWorkspace/ThreadWorkspace.ts";
-import { goalPhases, type PhaseResult, type PhaseRun } from "./phaseTimeline.ts";
-import { readGoal } from "./GroupStore.ts";
+import { goalPhases, type PhaseRun } from "./phaseTimeline.ts";
+import { readGoal, readGoalArc, readPhaseResults } from "./GroupStore.ts";
 
 /** Reads a goal's phases. Apart from `GroupService` because answers live in thread workspaces. */
 export class GoalPhases extends Context.Service<
@@ -32,19 +29,10 @@ export class GoalPhases extends Context.Service<
 
 /** More turns than any goal has had; past it the oldest are left out and the page says so. */
 const RUN_LIMIT = 400;
-const RESULT_LIMIT = 200;
 /** How many of the arc's changes are searched for turns that touched the goal. */
 const HISTORY_LIMIT = 500;
 const FINAL_TEXT_CHARS = 20_000;
 
-const decodeArc = Schema.decodeUnknownEffect(
-  Schema.Array(
-    Schema.Struct({
-      id: GroupId,
-      lead: Schema.NullOr(Schema.fromJsonString(ScopedThreadRef)),
-    }),
-  ),
-);
 const decodeRuns = Schema.decodeUnknownEffect(
   Schema.Array(
     Schema.Struct({
@@ -62,63 +50,6 @@ const decodeRuns = Schema.decodeUnknownEffect(
     }),
   ),
 );
-const decodeResults = Schema.decodeUnknownEffect(
-  Schema.Array(
-    Schema.Struct({
-      sequence: Schema.Number,
-      at: IsoDateTime,
-      actor: Schema.fromJsonString(GroupHistoryActor),
-      runId: Schema.NullOr(RunId),
-      report: Schema.fromJsonString(GoalEvidenceReport),
-    }),
-  ),
-);
-
-/** The arc a goal is in, through any goals above it. */
-const readArc = Effect.fn("GoalPhases.readArc")(function* (
-  sql: SqlClient.SqlClient,
-  goalId: GroupId,
-) {
-  const rows = yield* sql`
-    WITH RECURSIVE chain(group_id, parent_id, kind, payload_json, depth) AS (
-      SELECT group_id, parent_id, kind, payload_json, 0
-      FROM orchestration_group_projection WHERE group_id = ${goalId}
-      UNION ALL
-      SELECT parent.group_id, parent.parent_id, parent.kind, parent.payload_json, chain.depth + 1
-      FROM orchestration_group_projection AS parent
-      JOIN chain ON parent.group_id = chain.parent_id
-      WHERE chain.depth < 64
-    )
-    SELECT group_id AS id, json_extract(payload_json, '$.leadThread') AS lead
-    FROM chain WHERE kind = 'initiative' ORDER BY depth LIMIT 1
-  `.pipe(NodeSqliteClient.readOnly);
-  return (yield* decodeArc(rows))[0];
-});
-
-const readResults = Effect.fn("GoalPhases.readResults")(function* (
-  sql: SqlClient.SqlClient,
-  arcId: GroupId,
-  goalId: GroupId,
-) {
-  const rows = yield* sql`
-    SELECT event.sequence, event.occurred_at AS "at", event.actor_json AS actor,
-      json_extract(event.payload_json, '$.recordingTurn.runId') AS "runId",
-      json_extract(event.payload_json, '$.evidence.report') AS report
-    FROM orchestration_initiative_history AS history
-    JOIN orchestration_group_events AS event ON event.sequence = history.sequence
-    WHERE history.initiative_id = ${arcId} AND history.changes_json = '[]'
-      AND json_extract(event.payload_json, '$.evidence.goalId') = ${goalId}
-    ORDER BY history.sequence DESC LIMIT ${RESULT_LIMIT}
-  `.pipe(NodeSqliteClient.readOnly);
-  return (yield* decodeResults(rows)).toReversed().map(({ actor, ...result }): PhaseResult => ({
-    ...result,
-    thread:
-      actor.kind === "thread"
-        ? { environmentId: actor.environmentId, threadId: actor.threadId }
-        : null,
-  }));
-});
-
 /**
  * Turns of the goal's member threads. A helper was started for the goal, so all its turns count. A
  * thread the user talks to counts from when it joined, and when it helps with several goals only by
@@ -233,11 +164,11 @@ export const layer = Layer.effect(
       read: Effect.fn("GoalPhases.read")(
         function* (goalId) {
           const goal = yield* readGoal(sql, goalId);
-          const arc = goal && (yield* readArc(sql, goalId));
+          const arc = goal && (yield* readGoalArc(sql, goalId));
           if (!goal || !arc) return yield* new GroupError({ reason: "group-not-found" });
           const [{ runs, more }, results] = yield* Effect.all([
             readRuns(sql, arc.id, goal, environmentId),
-            readResults(sql, arc.id, goalId),
+            readPhaseResults(sql, arc.id, goalId),
           ]);
           const asking = new Set([
             ...runs.map(({ thread }) => thread.threadId),

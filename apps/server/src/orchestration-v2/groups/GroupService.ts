@@ -45,15 +45,24 @@ import {
   readGroupHistory,
   readGoalInventory,
   readGoal,
+  readGoalArc,
   readGroupProjection,
+  readHelpedGoals,
   readOpenGoals,
+  readPhaseResults,
   readRecordingTurn,
   readThreadAccess,
   recordGroupChange,
   requireOpenGoal,
   validateGoalEvidence,
 } from "./GroupStore.ts";
-import { renderGoalCurationContext, type GoalCurationContext } from "./goalCurationContext.ts";
+import { renderPhaseReportContext } from "./phaseReportContext.ts";
+import { numberedFindings, recordedStages, unfixedFindings } from "./phaseTimeline.ts";
+import {
+  renderGoalCurationContext,
+  renderGoalStanding,
+  type GoalCurationContext,
+} from "./goalCurationContext.ts";
 
 /** The arc a goal is in, through any goals above it. */
 function arcOf(groups: ReadonlyArray<Group>, goal: Group) {
@@ -136,6 +145,12 @@ export class GroupService extends Context.Service<
       leadThreadId: ThreadId,
       turn: { readonly userTurn: boolean },
     ) => Effect.Effect<GoalCurationContext, GroupError>;
+    /** What asks a thread for this turn's result on the open goals it helps with. */
+    readonly phaseReportContext: (threadId: ThreadId) => Effect.Effect<string, GroupError>;
+    /** How many findings a goal's results have reported, which is the number of its last one. */
+    readonly findingCount: (goalId: GroupId) => Effect.Effect<number, GroupError>;
+    /** A goal's wanted text, status and recorded stages in words that keep the three apart. */
+    readonly goalStanding: (goal: Group) => Effect.Effect<string, GroupError>;
     readonly ticketStates: (initiativeId: GroupId) => Effect.Effect<GroupTicketStates, GroupError>;
     readonly validateGoalAssignment: (goalId: GroupId) => Effect.Effect<void, GroupError>;
     readonly subscribe: () => Stream.Stream<GroupProjection, GroupError>;
@@ -260,6 +275,11 @@ const make = Effect.gen(function* () {
       includeAncestors,
     ).pipe(Effect.mapError(storageError));
   });
+
+  const resultsOf = Effect.fn("GroupService.resultsOf")(function* (goalId: GroupId) {
+    const arc = yield* readGoalArc(sql, goalId);
+    return arc === undefined ? [] : yield* readPhaseResults(sql, arc.id, goalId);
+  }, Effect.mapError(storageError));
 
   const mutations = yield* Semaphore.make(1);
   const commitGroupChange: typeof sink.commitGroupChange = (change) =>
@@ -578,6 +598,28 @@ const make = Effect.gen(function* () {
       );
       const now = DateTime.toEpochMillis(yield* DateTime.now);
       return renderGoalCurationContext(goals, { now, userTurn: turn.userTurn });
+    }),
+    phaseReportContext: Effect.fn("GroupService.phaseReportContext")(function* (
+      threadId: ThreadId,
+    ) {
+      const goals = yield* readHelpedGoals(sql, { environmentId, threadId });
+      const [only] = goals;
+      const results =
+        only !== undefined && goals.length === 1
+          ? yield* readPhaseResults(sql, only.arcId, only.id)
+          : [];
+      return renderPhaseReportContext(goals, {
+        leads: goals.some(({ leads }) => leads),
+        unfixed: unfixedFindings(results),
+      });
+    }, Effect.mapError(storageError)),
+    findingCount: Effect.fn("GroupService.findingCount")((goalId: GroupId) =>
+      resultsOf(goalId).pipe(Effect.map((results) => numberedFindings(results).length)),
+    ),
+    goalStanding: Effect.fn("GroupService.goalStanding")(function* (goal: Group) {
+      const results = yield* resultsOf(goal.id);
+      const now = DateTime.toEpochMillis(yield* DateTime.now);
+      return renderGoalStanding(goal, recordedStages(goal, results), now);
     }),
     dispatch: Effect.fn("GroupService.dispatch")(function* (
       request: GroupDispatchInput,

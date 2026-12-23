@@ -524,6 +524,14 @@ export class GroupDecision {
         else if (current.notes !== command.notes)
           update({ notes: command.notes, notesEditedAt: this.now });
         break;
+      case "group.set-purpose": {
+        if (current.kind !== "goal") return new GroupError({ reason: "goal-required" });
+        const purpose = command.purpose.trim();
+        if (purpose === (current.purpose ?? "")) break;
+        const { purpose: _previous, ...goal } = current;
+        this.put(purpose === "" ? goal : current, purpose === "" ? {} : { purpose });
+        break;
+      }
       case "group.attach-document":
       case "group.set-document-loading":
       case "group.detach-document": {

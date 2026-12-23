@@ -25,7 +25,7 @@ export interface InventoryGoal {
     Group,
     "id" | "name" | "notes" | "notesEditedAt" | "statusChangedAt" | "createdAt"
   > &
-    Partial<Pick<Group, "confirmed">> & {
+    Partial<Pick<Group, "confirmed" | "purpose">> & {
       /** Any stored status, so statuses newer than this renderer still show. */
       readonly status: string | null;
       /** Why the goal is paused, blocked or waiting, when one is stored. */
@@ -73,7 +73,7 @@ const OUTSIDE_EDIT_REASONS: Record<OutsideEdit, string> = {
 
 const SHARED_INSTRUCTION = [
   "Use weave_thread_group_update with the goal's id.",
-  "When a goal's state moved, set_notes to plain words on where it stands, what blocks it or what it needs from the user, and the next step, and use set_status when its status no longer fits.",
+  "When a goal's state moved, set_notes to plain words on where it stands, what blocks it or what it needs from the user, end them with a line `Next: ` naming the next step, and use set_status when its status no longer fits.",
   "Judge from reports and finished runs: a quiet or idle helper has not finished, and a finished helper does not finish its goal; set done only when the goal's own outcome is met.",
   "An edit by the user or another thread is current: confirm it unless you know it is wrong, and never undo it only to restore your wording.",
   "When the user says to make no changes, make no goal call.",
@@ -183,6 +183,22 @@ function helperSummary(helpers: ReadonlyArray<GoalHelper>): string {
   return [...counts].map(([activity, count]) => `${count} ${activity}`).join(", ");
 }
 
+/** Marks a goal's purpose wherever an agent reads it, so a wish is never read as a fact. */
+const WANTED = "wanted (not necessarily true yet)";
+
+export function renderGoalStanding(
+  goal: Pick<Group, "purpose" | "notes" | "notesEditedAt">,
+  recorded: string,
+  now: number,
+): string {
+  const at = goal.notesEditedAt === null ? null : Date.parse(goal.notesEditedAt);
+  return [
+    ...(goal.purpose ? [`${WANTED[0]!.toUpperCase()}${WANTED.slice(1)}: ${goal.purpose}`] : []),
+    goal.notes === "" ? "Status: none written." : `Status${age(at, now)}: see notes.`,
+    recorded,
+  ].join("\n");
+}
+
 interface Entry {
   readonly goal: InventoryGoal;
   readonly reasons: ReadonlyArray<string>;
@@ -228,6 +244,7 @@ function renderGoals(entries: ReadonlyArray<Entry>, now: number, instruction: st
       continue;
     }
     const note = sanitize(goal.notes);
+    const statusAge = goal.notesEditedAt === null ? "" : age(Date.parse(goal.notesEditedAt), now);
     let notes = "";
     if (note === "") {
       if (changed) notes = " notes: none";
@@ -236,14 +253,21 @@ function renderGoals(entries: ReadonlyArray<Entry>, now: number, instruction: st
         note,
         changed ? MAX_NOTES_CHARS : MAX_BRIEF_NOTES_CHARS,
       );
-      notes = ` notes: ${text}`;
-      if (!changed) notesBudget -= notes.length;
+      notes = ` status${statusAge}, notes: ${text}`;
+      // Only the words count, so a longer label does not hide more goals' notes.
+      if (!changed) notesBudget -= text.length + 8;
       if (clipped) incompleteNotes.push({ line: lines.length, marker: "clipped" });
     } else {
       incompleteNotes.push({ line: lines.length, marker: "omitted" });
     }
+    const purpose = sanitize(goal.purpose ?? "");
+    const wanted =
+      purpose !== "" && (changed || notesBudget > 0)
+        ? ` ${WANTED}: ${quote(purpose, changed ? MAX_NOTES_CHARS : MAX_BRIEF_NOTES_CHARS)}`
+        : "";
+    if (!changed) notesBudget -= wanted.length;
     lines.push(
-      `${indent}- ${goal.id} ${quote(goal.name, MAX_NAME_CHARS)} [${state}]${reason}${under}${notes}`,
+      `${indent}- ${goal.id} ${quote(goal.name, MAX_NAME_CHARS)} [${state}]${reason}${under}${wanted}${notes}`,
     );
     indents.set(goal.id, indent);
     if (changed) lines.push(`${indent}  changed: ${reasons.join("; ")}`);

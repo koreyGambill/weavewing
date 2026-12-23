@@ -13,6 +13,9 @@ import { GoalPictures } from "../orchestration-v2/groups/GoalPictures.ts";
 import * as GroupService from "../orchestration-v2/groups/GroupService.ts";
 import { assertNotLinked } from "./linkOrigin.ts";
 import {
+  GoalFinding,
+  GoalFindingUpdate,
+  MAX_GOAL_RESULT_FILES,
   isIndefiniteThreadSnooze,
   GOAL_WAIT_OVER_HINT,
   CommandId,
@@ -1511,6 +1514,43 @@ function summarizeGroup(group: Group): OrchestratorMcpGroupListResult["groups"][
     ...(waitsForGoalId === undefined ? {} : { waitsForGoalId }),
   };
 }
+
+const decodeFindings = Schema.decodeUnknownEffect(
+  Schema.Struct({
+    findings: Schema.Array(GoalFinding).check(Schema.isMaxLength(20)),
+    fixes: Schema.Array(GoalFindingUpdate).check(Schema.isMaxLength(40)),
+  }),
+);
+
+/**
+ * Tells new findings from updates to the ones the goal has. An agent may number its new findings
+ * itself, so a number past the known ones with text is a new finding too.
+ */
+const splitFindings = Effect.fnUntraced(function* (
+  said: ReadonlyArray<{
+    readonly number?: number;
+    readonly text?: string;
+    readonly state: string;
+    readonly reason?: string;
+  }>,
+  known: number,
+) {
+  const isNew = ({ number, text }: (typeof said)[number]) =>
+    number === undefined || (number > known && text !== undefined);
+  return yield* decodeFindings({
+    findings: said.filter(isNew).map(({ number: _number, ...finding }) => finding),
+    fixes: said
+      .filter((entry) => !isNew(entry))
+      .map(({ number, text: _text, ...update }) => ({ finding: number, ...update })),
+  }).pipe(
+    Effect.mapError(() =>
+      failure(
+        "invalid_request",
+        "Each finding needs text (at most 280 characters) or the number of one the goal has, and a state.",
+      ),
+    ),
+  );
+});
 
 const make = Effect.gen(function* () {
   const random = yield* SecureRandom.SecureRandom;
@@ -4473,6 +4513,9 @@ const make = Effect.gen(function* () {
         return {
           groups: [summarizeGroup(goal)],
           ...(goal.status === "blocked" && { whenWaitIsOver: GOAL_WAIT_OVER_HINT }),
+          standing: yield* service
+            .goalStanding(goal)
+            .pipe(Effect.mapError(threadManagementFailure)),
           notes: goal.notes,
           decisions: goal.decisions ?? [],
           checks: goal.checks ?? [],
@@ -4550,6 +4593,8 @@ const make = Effect.gen(function* () {
             { scope, caller: parent?.thread },
             "change this environment's goals",
           );
+          if ("purpose" in input && (input.purpose?.length ?? 0) > 500)
+            return yield* failure("invalid_request", "Keep purpose to at most 500 characters.");
           if (parent === undefined)
             return yield* failure("target_required", "Run this action from a Weavewing thread.");
           yield* assertLiveCaller(scope, parent);
@@ -4585,6 +4630,8 @@ const make = Effect.gen(function* () {
                 kind: "goal",
                 parentId: input.parentGoalId ?? input.initiativeId,
               });
+              if (input.purpose !== undefined)
+                commands.push({ type: "group.set-purpose", groupId, purpose: input.purpose });
               if (input.notes !== undefined)
                 commands.push({ type: "group.set-notes", groupId, notes: input.notes });
               if (input.trackerLink !== undefined)
@@ -4626,6 +4673,8 @@ const make = Effect.gen(function* () {
               break;
             case "rename":
               commands.push({ type: "group.rename", groupId, name: input.name });
+              if (input.purpose !== undefined)
+                commands.push({ type: "group.set-purpose", groupId, purpose: input.purpose });
               break;
             case "set_notes":
               commands.push({ type: "group.set-notes", groupId, notes: input.notes });
@@ -4637,23 +4686,58 @@ const make = Effect.gen(function* () {
                   "invalid_request",
                   "Pass initiativeId and completionSequence together for a finished goal, or neither for this turn's result.",
                 );
-              const { files: paths, ...report } = input.report;
-              const files =
-                paths === undefined || paths.length === 0
+              const { files: named = [], findings: said = [], ...report } = input.report;
+              const known = said.some(({ number }) => number !== undefined)
+                ? yield* service
+                    .findingCount(groupId)
+                    .pipe(Effect.mapError(threadManagementFailure))
+                : 0;
+              const { findings, fixes } = yield* splitFindings(said, known);
+              if (named.length > MAX_GOAL_RESULT_FILES || named.some((file) => file.length > 1024))
+                return yield* failure(
+                  "invalid_request",
+                  `Name at most ${MAX_GOAL_RESULT_FILES} files, each by a path of at most 1024 characters.`,
+                );
+              const isPath = (file: string) => /^(?:\/|[a-z]:[\\/])/i.test(file);
+              const paths = named.filter(isPath);
+              const artifacts =
+                paths.length === named.length
                   ? []
-                  : goalPictures === undefined
-                    ? paths.map((path) => ({ name: path.slice(-255), path }))
-                    : yield* goalPictures.keep({
-                        threadId: parent.thread.id,
-                        paths,
-                        mayRead: limits.runtimeMode === "full-access",
-                      });
+                  : yield* threadWorkspace
+                      .artifactList({ threadId: parent.thread.id })
+                      .pipe(Effect.mapError(threadManagementFailure));
+              const kept =
+                goalPictures === undefined
+                  ? paths.map((path) => ({ name: path.slice(-255), path }))
+                  : yield* goalPictures.keep({
+                      threadId: parent.thread.id,
+                      paths,
+                      mayRead: limits.runtimeMode === "full-access",
+                    });
+              const files = [];
+              for (const file of named) {
+                const artifact = artifacts.find(({ id }) => id === file);
+                const found = artifact
+                  ? { name: artifact.title.slice(0, 255), artifactId: artifact.id }
+                  : kept.find(({ path }) => path === file);
+                if (found === undefined)
+                  return yield* failure(
+                    "invalid_request",
+                    `"${file}" is neither an absolute path nor the id of one of this thread's artifacts.`,
+                  );
+                files.push(found);
+              }
               commands.push({
                 type: "group.add-evidence",
                 groupId,
                 ...(initiativeId === undefined ? {} : { initiativeId }),
                 ...(completionSequence === undefined ? {} : { completionSequence }),
-                report: { ...report, ...(files.length === 0 ? {} : { files }) },
+                report: {
+                  ...report,
+                  ...(findings.length === 0 ? {} : { findings }),
+                  ...(fixes.length === 0 ? {} : { fixes }),
+                  ...(files.length === 0 ? {} : { files }),
+                },
               });
               break;
             }

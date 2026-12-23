@@ -66,6 +66,7 @@ export function GoalEditor({
 }) {
   const mutation = useGoalMutation(environmentId);
   const [name, setName] = useState(goal?.name ?? "");
+  const [purpose, setPurpose] = useState(goal?.purpose ?? "");
   const [notes, setNotes] = useState(goal?.notes ?? "");
   return (
     <Dialog
@@ -97,6 +98,9 @@ export function GoalEditor({
                     parentId: parentGoal?.id ?? initiative.id,
                     name: name.trim(),
                   },
+              ...(purpose.trim() !== (goal?.purpose ?? "")
+                ? [{ type: "group.set-purpose" as const, groupId, purpose: purpose.trim() }]
+                : []),
               ...(notes !== (goal?.notes ?? "")
                 ? [{ type: "group.set-notes" as const, groupId, notes }]
                 : []),
@@ -116,7 +120,16 @@ export function GoalEditor({
                 />
               </label>
               <label className="block text-sm">
-                Summary
+                What it is for
+                <Textarea
+                  maxLength={500}
+                  placeholder="Drivers should get a warning before an order runs late."
+                  value={purpose}
+                  onChange={(event) => setPurpose(event.target.value)}
+                />
+              </label>
+              <label className="block text-sm">
+                Status now
                 <Textarea
                   maxLength={2000}
                   value={notes}

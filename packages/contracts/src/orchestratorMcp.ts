@@ -4,7 +4,7 @@ import {
   GoalDecisionId,
   GoalDecisionInput,
   GoalEvidenceReport,
-  MAX_GOAL_RESULT_FILES,
+  GoalFindingState,
   GoalStatus,
   GoalStatusReason,
   Group,
@@ -723,6 +723,8 @@ export const OrchestratorMcpGroupListResult = Schema.Struct({
       }),
     ),
   ),
+  /** What is wanted and what is so far recorded, told apart in words. */
+  standing: Schema.optionalKey(Schema.String),
   notes: Schema.optionalKey(Group.fields.notes),
   decisions: Group.fields.decisions,
   checks: Group.fields.checks,
@@ -747,6 +749,8 @@ const ThreadGroupUpdateFields = {
 const GoalName = GroupName.annotate({
   description: "The outcome the related work delivers together.",
 });
+/** The server checks its length; a plain string keeps the advertised schema small. */
+const Purpose = Schema.String;
 const GoalNotes = GroupNotes.annotate({
   description: "Brief plain-language status. Omit ticket keys and branch names.",
 });
@@ -764,15 +768,27 @@ const InitiativeLeadThreadId = ThreadId.annotate({
   description: "A top-level thread to lead the arc; it is added as a member.",
 });
 
-const { files: _keptFiles, ...GoalReportFields } = GoalEvidenceReport.fields;
+const {
+  files: _keptFiles,
+  findings: _findings,
+  fixes: _fixes,
+  ...GoalReportFields
+} = GoalEvidenceReport.fields;
 /** Agents name files by path; Weavewing keeps a copy of each picture. */
 const GoalReportInput = Schema.Struct({
   ...GoalReportFields,
-  files: Schema.optionalKey(
-    Schema.Array(TrimmedNonEmptyString.check(Schema.isMaxLength(1024)))
-      .check(Schema.isMaxLength(MAX_GOAL_RESULT_FILES))
-      .annotate({ description: "Absolute paths of pictures or files to show." }),
+  /** A new finding has text; a number names one the goal already has. */
+  findings: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        number: Schema.optionalKey(Schema.Int),
+        text: Schema.optionalKey(Schema.String),
+        state: GoalFindingState,
+        reason: Schema.optionalKey(Schema.String),
+      }),
+    ),
   ),
+  files: Schema.optionalKey(Schema.Array(Schema.String)),
 });
 
 export const OrchestratorMcpThreadGroupUpdateInput = Schema.Union([
@@ -808,6 +824,7 @@ export const OrchestratorMcpThreadGroupUpdateInput = Schema.Union([
       GroupId.annotate({ description: "A goal in this arc to nest the new goal under." }),
     ),
     name: GoalName,
+    purpose: Schema.optionalKey(Purpose),
     notes: Schema.optionalKey(GoalNotes),
     trackerLink: Schema.optionalKey(GroupTrackerLinkInput),
   }),
@@ -839,6 +856,7 @@ export const OrchestratorMcpThreadGroupUpdateInput = Schema.Union([
     ...GroupUpdateFields,
     action: Schema.Literal("rename"),
     name: GoalName,
+    purpose: Schema.optionalKey(Purpose),
   }),
   Schema.Struct({
     ...GroupUpdateFields,

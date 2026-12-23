@@ -1,6 +1,7 @@
 import {
   GoalCheck,
   GoalEvidence,
+  GoalEvidenceReport,
   Group,
   GroupError,
   GroupHistoryActor,
@@ -25,8 +26,8 @@ import {
   type GroupHistoryInput,
   type GroupThreadSource,
   type OrchestrationV2DomainEvent,
-  type RunId,
-  type ScopedThreadRef,
+  RunId,
+  ScopedThreadRef,
 } from "@weave/contracts";
 import * as NodeSqliteClient from "@weave/shared/nodeSqliteClient";
 import * as DateTime from "effect/DateTime";
@@ -36,6 +37,7 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import type * as SqlClient from "effect/sql/SqlClient";
 import { presentedShellRunId } from "../presentedRunSql.ts";
 import { GroupDecision, type GroupThreadAccess } from "./GroupDecision.ts";
+import { numberedFindings, type PhaseResult } from "./phaseTimeline.ts";
 import type { HelperActivity, InventoryGoal } from "./goalCurationContext.ts";
 
 const readSnapshot = Schema.decodeUnknownEffect(
@@ -252,6 +254,13 @@ export const validateGoalEvidence = Effect.fn("GroupStore.validateGoalEvidence")
   environmentId: EnvironmentId,
 ) {
   const { goalId, completionSequence, report } = evidence;
+  if (report.findings?.length && report.kind !== "review" && report.kind !== "test")
+    return yield* new GroupError({ reason: "finding-needs-check" });
+  if (report.fixes?.length) {
+    const known = numberedFindings(yield* readPhaseResults(sql, initiativeId, goalId));
+    if (report.fixes.some(({ finding }) => finding > known.length))
+      return yield* new GroupError({ reason: "finding-not-found" });
+  }
   if (completionSequence === undefined) {
     if (report.correctsSequence !== undefined)
       return yield* new GroupError({ reason: "evidence-conflict" });
@@ -301,6 +310,124 @@ export const validateGoalEvidence = Effect.fn("GroupStore.validateGoalEvidence")
       AND ${correctionSequence(sql)} IS NULL
   `;
   if (prior === undefined) return yield* new GroupError({ reason: "evidence-conflict" });
+});
+
+const decodeArc = Schema.decodeUnknownEffect(
+  Schema.Array(
+    Schema.Struct({
+      id: GroupId,
+      lead: Schema.NullOr(Schema.fromJsonString(ScopedThreadRef)),
+    }),
+  ),
+);
+/** The arc a goal is in, through any goals above it. */
+export const readGoalArc = Effect.fn("GroupStore.readGoalArc")(function* (
+  sql: SqlClient.SqlClient,
+  goalId: GroupId,
+) {
+  const rows = yield* sql`
+    WITH RECURSIVE chain(group_id, parent_id, kind, payload_json, depth) AS (
+      SELECT group_id, parent_id, kind, payload_json, 0
+      FROM orchestration_group_projection WHERE group_id = ${goalId}
+      UNION ALL
+      SELECT parent.group_id, parent.parent_id, parent.kind, parent.payload_json, chain.depth + 1
+      FROM orchestration_group_projection AS parent
+      JOIN chain ON parent.group_id = chain.parent_id
+      WHERE chain.depth < 64
+    )
+    SELECT group_id AS id, json_extract(payload_json, '$.leadThread') AS lead
+    FROM chain WHERE kind = 'initiative' ORDER BY depth LIMIT 1
+  `.pipe(NodeSqliteClient.readOnly);
+  return (yield* decodeArc(rows))[0];
+});
+
+/** Findings are numbered from a goal's first result on, so this must stay out of reach. */
+const PHASE_RESULT_LIMIT = 5_000;
+const decodePhaseResults = Schema.decodeUnknownEffect(
+  Schema.Array(
+    Schema.Struct({
+      sequence: Schema.Number,
+      at: IsoDateTime,
+      actor: Schema.fromJsonString(GroupHistoryActor),
+      runId: Schema.NullOr(RunId),
+      report: Schema.fromJsonString(GoalEvidenceReport),
+    }),
+  ),
+);
+
+/** What agents reported about their phases of a goal, oldest first. */
+export const readPhaseResults = Effect.fn("GroupStore.readPhaseResults")(function* (
+  sql: SqlClient.SqlClient,
+  arcId: GroupId,
+  goalId: GroupId,
+) {
+  const rows = yield* sql`
+    SELECT event.sequence, event.occurred_at AS "at", event.actor_json AS actor,
+      json_extract(event.payload_json, '$.recordingTurn.runId') AS "runId",
+      json_extract(event.payload_json, '$.evidence.report') AS report
+    FROM orchestration_initiative_history AS history
+    JOIN orchestration_group_events AS event ON event.sequence = history.sequence
+    WHERE history.initiative_id = ${arcId} AND history.changes_json = '[]'
+      AND json_extract(event.payload_json, '$.evidence.goalId') = ${goalId}
+    ORDER BY history.sequence DESC LIMIT ${PHASE_RESULT_LIMIT}
+  `.pipe(NodeSqliteClient.readOnly);
+  return (yield* decodePhaseResults(rows))
+    .toReversed()
+    .map(({ actor, ...result }): PhaseResult => ({
+      ...result,
+      thread:
+        actor.kind === "thread"
+          ? { environmentId: actor.environmentId, threadId: actor.threadId }
+          : null,
+    }));
+});
+
+const decodeHelpedGoals = Schema.decodeUnknownEffect(
+  Schema.Array(
+    Schema.Struct({
+      id: GroupId,
+      name: Schema.String,
+      arcId: GroupId,
+      leads: Schema.BooleanFromBit,
+    }),
+  ),
+);
+
+/** The open goals a thread helps with, the one it joined last first, and whether their notes are its job. */
+export const readHelpedGoals = Effect.fn("GroupStore.readHelpedGoals")(function* (
+  sql: SqlClient.SqlClient,
+  thread: ScopedThreadRef,
+) {
+  const rows = yield* sql`
+    WITH RECURSIVE chain(goal_id, name, joined_at, group_id, parent_id, kind, payload_json) AS (
+      SELECT goal.group_id, json_extract(goal.payload_json, '$.name'),
+        json_extract(membership.payload_json, '$.createdAt'),
+        goal.group_id, goal.parent_id, goal.kind, goal.payload_json
+      FROM orchestration_group_membership_projection AS membership
+      JOIN orchestration_group_projection AS goal ON goal.group_id = membership.group_id
+      WHERE membership.thread_id = ${thread.threadId}
+        AND membership.thread_environment_id = ${thread.environmentId}
+        AND json_extract(membership.payload_json, '$.relation') = 'member'
+        AND goal.kind = 'goal'
+        AND COALESCE(json_extract(goal.payload_json, '$.status'), 'active')
+          NOT IN ('paused', 'done', 'dropped')
+      UNION
+      SELECT chain.goal_id, chain.name, chain.joined_at,
+        parent.group_id, parent.parent_id, parent.kind, parent.payload_json
+      FROM chain JOIN orchestration_group_projection AS parent ON parent.group_id = chain.parent_id
+      WHERE chain.kind = 'goal'
+    )
+    SELECT goal_id AS id, name, group_id AS "arcId",
+      json_extract(payload_json, '$.leadThread') IS NULL
+        OR json_extract(payload_json, '$.leadThread.threadId') IS ${thread.threadId}
+        AND json_extract(payload_json, '$.leadThread.environmentId') IS ${thread.environmentId}
+        AS leads
+    FROM chain
+    WHERE kind = 'initiative'
+      AND COALESCE(json_extract(payload_json, '$.status'), 'active') NOT IN ('paused', 'done', 'dropped')
+    ORDER BY joined_at DESC, goal_id
+  `.pipe(NodeSqliteClient.readOnly);
+  return yield* decodeHelpedGoals(rows);
 });
 
 const decodeThreadAccess = Schema.decodeUnknownEffect(
@@ -447,7 +574,7 @@ const substantiveGoalChange = (sql: SqlClient.SqlClient) =>
     " OR ",
     false,
   )(
-    ["name", "notes", "status", "statusReason", "parentId", "confirmed"].map(
+    ["name", "purpose", "notes", "status", "statusReason", "parentId", "confirmed"].map(
       (field) =>
         sql`json_extract(change.value, ${`$.before.${field}`}) IS NOT json_extract(change.value, ${`$.after.${field}`})`,
     ),
