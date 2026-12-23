@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { View, type ColorValue } from "react-native";
+import { Pressable, View, type ColorValue } from "react-native";
 import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
 import { ShimmeringWorkContent } from "./thread-work-log";
@@ -13,6 +13,10 @@ export function ThreadContextDivider(props: {
   children?: ReactNode;
   /** Content under the divider, which brings its own spacing. */
   detail?: ReactNode;
+  /** Shows `detail` only while `expanded`, and a tap on the divider changes that. */
+  onToggle?: () => void;
+  expanded?: boolean;
+  accessibilityLabel?: string;
 }) {
   const divider = (
     <View className="flex-row items-center gap-3">
@@ -49,8 +53,20 @@ export function ThreadContextDivider(props: {
   );
   return (
     <View className="mb-3 px-1 py-1">
-      {divider}
-      {props.detail}
+      {props.onToggle === undefined ? (
+        divider
+      ) : (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={props.accessibilityLabel ?? props.label}
+          accessibilityState={{ expanded: props.expanded === true }}
+          hitSlop={12}
+          onPress={props.onToggle}
+        >
+          {divider}
+        </Pressable>
+      )}
+      {props.onToggle === undefined || props.expanded === true ? props.detail : null}
     </View>
   );
 }

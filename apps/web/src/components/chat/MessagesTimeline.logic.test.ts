@@ -719,7 +719,6 @@ describe("deriveMessagesTimelineRows", () => {
       expect(completedRows.find((row) => row.kind === "context-compaction")).toMatchObject({
         active: false,
         label: "Context compacted 899K → 19K tokens",
-        tokenCounts: { before: "899K", after: "19K" },
       });
       expect(completedRows.at(-1)?.kind).toBe("thinking");
 
@@ -815,7 +814,7 @@ describe("deriveMessagesTimelineRows", () => {
         {
           kind: "context-compaction",
           active: false,
-          tokenCounts: { before: "899K", after: "19K" },
+          label: "Context compacted 899K → 19K tokens",
         },
       ]);
       expect(liveRows[0]?.kind === "context-compaction" ? liveRows[0].title : null).toBe(title);
@@ -907,7 +906,7 @@ describe("deriveMessagesTimelineRows", () => {
       expect(rows.filter((row) => row.kind === "turn-fold")).toHaveLength(1);
       expect(rows.some((row) => row.kind === "work")).toBe(false);
       expect(rows.filter((row) => row.kind === "context-compaction")).toMatchObject([
-        { active: false, tokenCounts: { before: "100K", after: "20K" } },
+        { active: false, label: "Context compacted 100K → 20K tokens" },
       ]);
       if (promptText === "/compact") {
         expect(rows.some((row) => row.kind === "message")).toBe(false);
@@ -963,12 +962,12 @@ describe("deriveMessagesTimelineRows", () => {
     expect(collapsed.filter((row) => row.kind === "turn-fold")).toHaveLength(1);
     expect(collapsed.some((row) => row.kind === "work")).toBe(false);
     expect(collapsed.filter((row) => row.kind === "context-compaction")).toMatchObject([
-      { tokenCounts: { before: "90K", after: "30K" } },
+      { label: "Context compacted 90K → 30K tokens" },
     ]);
     const expanded = rowsFor(new Set([fixture.runId]));
     expect(expanded.filter((row) => row.kind === "context-compaction")).toMatchObject([
-      { tokenCounts: { before: "100K", after: "20K" } },
-      { tokenCounts: { before: "90K", after: "30K" } },
+      { label: "Context compacted 100K → 20K tokens" },
+      { label: "Context compacted 90K → 30K tokens" },
     ]);
   });
 

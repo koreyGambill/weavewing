@@ -4,6 +4,7 @@ import { ThreadId, TurnItemId, type OrchestrationV2TurnItem } from "@weave/contr
 import * as DateTime from "effect/DateTime";
 
 import {
+  contextCompactionExplanation,
   resolveWorkEntryToolPresentation,
   workEntryIconPresentation,
   toolGroupIconPresentation,
@@ -303,5 +304,22 @@ describe("work row icon presentation", () => {
     ["thread-create", "weave", "Created thread"],
   ] as const)("names grouped %s activity", (kind, iconName, label) => {
     expect(toolGroupIconPresentation(kind)).toEqual({ iconName, label });
+  });
+});
+
+describe("contextCompactionExplanation", () => {
+  const finished = new Date(2026, 11, 22, 19, 5);
+  const explain = (now: Date) =>
+    contextCompactionExplanation(finished.toISOString(), () => "7:05 PM", now.getTime());
+
+  it("says what happened and when, with the day once it is no longer today", () => {
+    expect(explain(new Date(2026, 11, 22, 23, 0))).toEqual({
+      full: "Earlier messages were summarized at 7:05\u00a0PM so the agent could keep going. You can still read them all.",
+      short: "Summarized at 7:05\u00a0PM. You can still read everything.",
+    });
+    const day = (now: Date) => /summarized on (.*) at 7:05\u00a0PM/.exec(explain(now).full)?.[1];
+    expect(day(new Date(2026, 11, 23, 0, 5))).toMatch(/22/);
+    expect(day(new Date(2026, 11, 23, 0, 5))).not.toMatch(/2026/);
+    expect(day(new Date(2027, 0, 2))).toMatch(/2026/);
   });
 });

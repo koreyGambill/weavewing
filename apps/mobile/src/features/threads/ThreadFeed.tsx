@@ -106,7 +106,10 @@ import {
   classifyMarkdownImageSource,
   markdownImageSourceFragment,
 } from "@weave/client-runtime/markdown-images";
-import { resolveViewedImageAsset } from "@weave/client-runtime/work-log/presentation";
+import {
+  contextCompactionExplanation,
+  resolveViewedImageAsset,
+} from "@weave/client-runtime/work-log/presentation";
 import { renderCodexInlineDirectivesAsMarkdown } from "@weave/shared/codexMarkdownDirectives";
 import { CHAT_LIST_ANCHOR_OFFSET, resolveChatListAnchoredEndSpace } from "@weave/shared/chatList";
 import { imageMimeType } from "@weave/shared/image";
@@ -278,6 +281,7 @@ import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useModelMentions } from "../../state/model-mentions";
 import { composerDocumentAttachmentRecord } from "../../lib/composerContext";
+import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { environmentThreadShells, threadEnvironment } from "../../state/threads";
@@ -1745,6 +1749,9 @@ function ThreadAutomationMessageRow(props: {
   );
 }
 
+/** The narrowest chat that shows a compaction's whole explanation on one line. */
+const COMPACTION_FULL_TEXT_WIDTH = 640;
+
 /** Leads with why the app compacted, when it did so without being asked. */
 function compactionLabel(label: string, title: string | undefined) {
   return title !== undefined && label.startsWith("Context compacted")
@@ -1851,7 +1858,7 @@ function renderFeedEntry(
     | "threadId"
     | "workspaceRoot"
   > & {
-    readonly formatMessageTime: (input: string) => string;
+    readonly formatMessageTime: (input: string, nowMs?: number) => string;
     /** Render a `decision_record` or question call as its tool row, as when waiting cards are off. */
     readonly decisionToolRow?: boolean;
     readonly copiedRowId: string | null;
@@ -2104,6 +2111,32 @@ function renderFeedEntry(
     const labels = props.compactionLabelsByEntryId.get(entry.id);
     const failure =
       item.type === "compaction" && item.status === "failed" ? item.summary?.trim() : undefined;
+    if (item.type === "compaction" && item.status === "completed") {
+      const finishedAt = DateTime.formatIso(item.completedAt ?? item.updatedAt);
+      const explanation = contextCompactionExplanation(finishedAt, (input) =>
+        props.formatMessageTime(input, Date.parse(input)),
+      );
+      const rowId = `compaction:${entry.id}`;
+      return (
+        <ThreadContextDivider
+          label={
+            props.markdownContentWidth >= COMPACTION_FULL_TEXT_WIDTH
+              ? explanation.full
+              : explanation.short
+          }
+          icon="arrow.down.right.and.arrow.up.left"
+          iconColor={iconSubtleColor}
+          accessibilityLabel={explanation.full}
+          expanded={props.expandedWorkRows[rowId] ?? false}
+          onToggle={() => props.onToggleWorkRow(rowId, entry.id)}
+          detail={
+            <Text className="pt-1 text-center text-xs text-foreground-muted">
+              {compactionLabel(label, labels?.title)}
+            </Text>
+          }
+        />
+      );
+    }
     return (
       <ThreadContextDivider
         label={

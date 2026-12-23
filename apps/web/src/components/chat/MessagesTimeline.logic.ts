@@ -24,7 +24,6 @@ import {
   summarizeToolGroup,
   toolGroupAction,
   toolGroupSummaryKind,
-  contextCompactionTokenCounts,
   workEntryOutgoingMessage,
   workEntriesViewedImagePaths,
   type ToolGroupSummaryKind,
@@ -635,13 +634,14 @@ type MessagesTimelineRowContent =
       id: string;
       createdAt: string;
       label: string;
-      tokenCounts: ReturnType<typeof contextCompactionTokenCounts>;
       active: boolean;
       /** Replaces "Context compacted" when Weavewing compacted without being asked. */
       title?: string;
       failed?: true;
       /** The provider's reason, when a failed compaction gave one. */
       failure?: string;
+      /** When a completed compaction finished. */
+      finishedAt?: string;
     }
   | {
       kind: "message";
@@ -2252,10 +2252,11 @@ export function deriveMessagesTimelineRows(input: {
         ...(title ? { title } : {}),
         ...(failed ? { failed: true } : {}),
         ...(failure ? { failure } : {}),
+        ...(compaction?.type === "compaction" && compaction.status === "completed"
+          ? { finishedAt: DateTime.formatIso(compaction.completedAt ?? compaction.updatedAt) }
+          : {}),
         createdAt: timelineEntry.createdAt,
         label: active && reason ? IDLE_COMPACTING_LABELS[reason] : timelineEntry.entry.label,
-        tokenCounts:
-          compaction?.type === "compaction" ? contextCompactionTokenCounts(compaction) : null,
         active,
       });
       continue;
@@ -2572,7 +2573,6 @@ export function deriveMessagesTimelineRows(input: {
               ? IDLE_COMPACTING_LABELS[reason]
               : "Compacting context"
             : "Context compaction",
-          tokenCounts: null,
           active: pending,
         });
       }
@@ -3240,7 +3240,8 @@ function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean
         a.active === bc.active &&
         a.title === bc.title &&
         a.failed === bc.failed &&
-        a.failure === bc.failure
+        a.failure === bc.failure &&
+        a.finishedAt === bc.finishedAt
       );
     }
 

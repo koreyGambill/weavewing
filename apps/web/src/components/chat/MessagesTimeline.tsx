@@ -37,6 +37,7 @@ import {
 } from "@weave/contracts";
 import type { ContextChipGoToTarget } from "../contextChipParts";
 import { parseScopedThreadKey } from "@weave/client-runtime/environment";
+import { contextCompactionExplanation } from "@weave/client-runtime/work-log/presentation";
 import { resolveWorkGroupScrollAnchor } from "@weave/client-runtime/work-log/scroll-anchor";
 import type { WorkflowOpening } from "@weave/client-runtime/state/subagentRuntime";
 import { observeResize } from "~/lib/observeResize";
@@ -77,7 +78,6 @@ import { type PendingApproval, type TimelineEntry } from "../../session-logic";
 import type { CodexArtifactTemplate } from "@weave/shared/codexArtifactTemplates";
 import { type ChatFileAttachment, type TurnDiffSummary } from "../../types";
 import {
-  ArrowRightIcon,
   BotIcon,
   CircleAlertIcon,
   MessagesSquareIcon,
@@ -123,6 +123,9 @@ import { WorktreeSetupCard } from "./WorktreeSetupCard";
 import { useOpenPrLink } from "~/lib/openPullRequestLink";
 import { useMediaQuery } from "~/hooks/useMediaQuery";
 import { cn } from "~/lib/utils";
+import { formatChatTimestampTooltip, formatShortTimestamp } from "~/timestampFormat";
+import { InlineButton } from "../ui/button";
+import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { type TimestampFormat } from "@weave/contracts/settings";
 import { type HandoffTimelineRun } from "./V2LifecycleRow";
 import { TimelineSystemDivider } from "./TimelineSystemDivider";
@@ -2538,10 +2541,42 @@ function ContextCompactionTimelineRow({
 }: {
   row: Extract<TimelineRow, { kind: "context-compaction" }>;
 }) {
+  const { timestampFormat } = use(TimelineRowCtx);
   const label =
     row.title && row.label.startsWith("Context compacted")
       ? row.title + row.label.slice("Context compacted".length)
       : row.label;
+  if (row.finishedAt !== undefined) {
+    const explanation = contextCompactionExplanation(row.finishedAt, (iso) =>
+      formatShortTimestamp(iso, timestampFormat),
+    );
+    return (
+      <div className="@container/compaction mx-auto flex w-full max-w-(--chat-content-max-width) items-center gap-3 py-1 text-xs text-muted-foreground [--inline-button-white-space:normal]">
+        <span role="separator" className="h-px min-w-2 flex-1 bg-border/70" />
+        <div className="min-w-0">
+          <Popover>
+            <PopoverTrigger
+              openOnHover
+              render={<InlineButton tone="inherit" aria-label={explanation.full} />}
+            >
+              <span className="text-balance">
+                <Minimize2Icon aria-hidden="true" className="me-1.5 inline size-3 align-[-1px]" />
+                <span className="hidden @2xl/compaction:inline">{explanation.full}</span>
+                <span className="@2xl/compaction:hidden">{explanation.short}</span>
+              </span>
+            </PopoverTrigger>
+            <PopoverPopup side="top" padding="compact" aria-label="Compaction details">
+              <p className="text-xs">{label}</p>
+              <p className="text-xs text-muted-foreground">
+                {formatChatTimestampTooltip(row.finishedAt, timestampFormat)}
+              </p>
+            </PopoverPopup>
+          </Popover>
+        </div>
+        <span aria-hidden="true" className="h-px min-w-2 flex-1 bg-border/70" />
+      </div>
+    );
+  }
   const content = (
     <span className="flex min-w-0 items-center gap-1.5">
       {row.failed ? (
@@ -2549,15 +2584,7 @@ function ContextCompactionTimelineRow({
       ) : (
         <Minimize2Icon aria-hidden="true" className="size-3" />
       )}
-      {row.tokenCounts ? (
-        <>
-          {row.title ?? "Context compacted"} {row.tokenCounts.before}
-          <ArrowRightIcon aria-hidden="true" className="size-3" />
-          {row.tokenCounts.after} tokens
-        </>
-      ) : (
-        label
-      )}
+      {label}
       {row.failure ? (
         <span className="min-w-0 truncate opacity-80">&middot; {row.failure}</span>
       ) : null}

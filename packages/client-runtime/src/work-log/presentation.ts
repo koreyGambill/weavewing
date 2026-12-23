@@ -58,7 +58,7 @@ type CompactionLabelItem = Pick<
   "status" | "beforeTokenCount" | "afterTokenCount"
 >;
 
-export function contextCompactionTokenCounts(
+function contextCompactionTokenCounts(
   item: CompactionLabelItem,
 ): { readonly before: string; readonly after: string } | null {
   if (
@@ -80,6 +80,33 @@ export function contextCompactionLabel(item: CompactionLabelItem): string {
   return tokens
     ? `Context compacted ${tokens.before} → ${tokens.after} tokens`
     : "Context compacted";
+}
+
+/**
+ * A finished compaction in plain words: what happened, when, and that nothing is gone. `short` is
+ * for narrow widths. `formatTime` gives the time of day in the client's own clock format.
+ */
+export function contextCompactionExplanation(
+  finishedAt: string,
+  formatTime: (iso: string) => string,
+  nowMs: number = Date.now(),
+): { readonly full: string; readonly short: string } {
+  const date = new Date(finishedAt);
+  const now = new Date(nowMs);
+  const day =
+    date.toDateString() === now.toDateString()
+      ? ""
+      : `on ${date.toLocaleDateString(undefined, {
+          month: "short",
+          day: "numeric",
+          ...(date.getFullYear() === now.getFullYear() ? {} : { year: "numeric" }),
+        })} `;
+  // The time stays whole where the sentence wraps.
+  const when = `${day}at ${formatTime(finishedAt).replaceAll(" ", "\u00a0")}`;
+  return {
+    full: `Earlier messages were summarized ${when} so the agent could keep going. You can still read them all.`,
+    short: `Summarized ${when}. You can still read everything.`,
+  };
 }
 
 export interface WorkLogPresentationEntry {
