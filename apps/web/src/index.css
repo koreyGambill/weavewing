@@ -3047,9 +3047,25 @@ body:has(> [data-dropdown-terminal]:not([inert])) [data-dropdown-terminal-toggle
     background-color: transparent;
   }
 
-  &:is(:hover, [data-pressed]) > svg,
-  &:is(:hover, [data-pressed]) > span > svg:first-child {
-    scale: 1.125;
+  &:is(:hover, [data-pressed]) {
+    --strip-icon-scale: 1.125;
+  }
+}
+
+/* Kept apart from :has(): Chromium pools the targets of all :has() rules, so one ending in svg
+   restyles every icon on the page whenever an element is added anywhere. */
+:is(
+    [data-sidebar-control],
+    [data-workspace-global-controls],
+    .workspace-tile-titlebar,
+    .dropdown-terminal-titlebar,
+    [data-side-area-strip],
+    [data-slot="sidebar-footer"]
+  )
+  button:enabled:is(:hover, [data-pressed]) {
+  > svg,
+  > span > svg:first-child {
+    scale: var(--strip-icon-scale, none);
   }
 }
 
