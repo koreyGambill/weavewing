@@ -749,11 +749,11 @@ const GoalThreadRelation = GroupMembershipRelation.annotate({
 const InitiativeName = GroupName.annotate({
   description: "The shared effort, in a few words a person would recognize.",
 });
-const InitiativeThreadIds = Schema.Array(ThreadId)
+const NewGroupThreadIds = Schema.Array(ThreadId)
   .check(Schema.isMaxLength(50))
   .annotate({ description: "Threads to add as members." });
 const InitiativeLeadThreadId = ThreadId.annotate({
-  description: "A top-level thread to lead the initiative; it is added as a member.",
+  description: "A top-level thread to lead the arc; it is added as a member.",
 });
 
 export const OrchestratorMcpThreadGroupUpdateInput = Schema.Union([
@@ -775,7 +775,7 @@ export const OrchestratorMcpThreadGroupUpdateInput = Schema.Union([
     action: Schema.Literal("create_goal"),
     initiativeId: GroupId,
     parentGoalId: Schema.optionalKey(
-      GroupId.annotate({ description: "A goal in this initiative to nest the new goal under." }),
+      GroupId.annotate({ description: "A goal in this arc to nest the new goal under." }),
     ),
     name: GoalName,
     notes: Schema.optionalKey(GoalNotes),
@@ -785,8 +785,25 @@ export const OrchestratorMcpThreadGroupUpdateInput = Schema.Union([
     ...GroupUpdateFields,
     action: Schema.Literal("create_initiative"),
     name: InitiativeName,
-    threadIds: Schema.optionalKey(InitiativeThreadIds),
+    threadIds: Schema.optionalKey(NewGroupThreadIds),
     leadThreadId: Schema.optionalKey(InitiativeLeadThreadId),
+  }),
+  Schema.Struct({
+    ...GroupUpdateFields,
+    action: Schema.Literal("create_group"),
+    name: GroupName,
+    threadIds: Schema.optionalKey(NewGroupThreadIds),
+  }),
+  Schema.Struct({
+    ...GroupUpdateFields,
+    action: Schema.Literal("move"),
+    parentId: Schema.NullOr(GroupId).annotate({
+      description:
+        "For a goal, an arc or a goal already in the same arc. Otherwise a folder, or null for the top level.",
+    }),
+    order: Schema.optionalKey(
+      NonNegativeInt.annotate({ description: "Zero-based position. Omit to put it last." }),
+    ),
   }),
   Schema.Struct({
     ...GroupUpdateFields,
@@ -870,7 +887,7 @@ export const OrchestratorMcpThreadGroupUpdateInput = Schema.Union([
     reason: Schema.optionalKey(
       GoalStatusReason.annotate({
         description:
-          "Required for paused or blocked: what it waits on or why it stopped. Omit for other statuses.",
+          "Required for a paused or blocked goal: what it waits on or why it stopped. Omit for other statuses and for arcs.",
       }),
     ),
   }),

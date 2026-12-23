@@ -1087,12 +1087,28 @@ it.effect("keeps a paused or blocked goal open with its reason until it resumes"
         status: "paused",
         reason: "Initiatives pause without one",
       }),
-      "goal-required",
+      "invalid-status-reason",
     );
-    yield* groups.dispatch({
-      commandId: CommandId.make("pause-initiative"),
-      commands: [{ type: "group.set-status", groupId: first, status: "paused" }],
-    });
+    const setInitiativeStatus = (
+      id: string,
+      status: "active" | "paused",
+      actor: GroupMembershipActor = user,
+    ) =>
+      groups.dispatch(
+        {
+          commandId: CommandId.make(id),
+          commands: [{ type: "group.set-status", groupId: first, status }],
+        },
+        actor,
+      );
+    yield* setInitiativeStatus("agent-pauses-initiative", "paused", lead);
+    yield* setInitiativeStatus("agent-resumes-initiative", "active", lead);
+    // Only a user's own resume brings suspended questions back into the next turn.
+    assert.notProperty(
+      (yield* groups.list()).groups.find(({ id }) => id === first),
+      "userResumedAt",
+    );
+    yield* setInitiativeStatus("pause-initiative", "paused");
     assert.equal(
       yield* reject(
         "initiative-blocked",
@@ -1109,18 +1125,7 @@ it.effect("keeps a paused or blocked goal open with its reason until it resumes"
       ),
       "invalid-status-reason",
     );
-    assert.equal(
-      yield* reject("agent-initiative-resume", {
-        type: "group.set-status",
-        groupId: first,
-        status: "active",
-      }),
-      "goal-required",
-    );
-    yield* groups.dispatch({
-      commandId: CommandId.make("resume-initiative"),
-      commands: [{ type: "group.set-status", groupId: first, status: "active" }],
-    });
+    yield* setInitiativeStatus("resume-initiative", "active");
     const initiative = (yield* groups.list()).groups.find(({ id }) => id === first);
     assert.isString(initiative?.userResumedAt);
     assert.equal(initiative?.userResumedAt, initiative?.statusChangedAt);
@@ -2664,6 +2669,152 @@ it.effect(
       );
       assert.lengthOf((yield* read)?.decisions ?? [], MAX_GOAL_DECISIONS);
     }).pipe(Effect.provide(layer)),
+);
+
+it.effect("moves a goal and its subgoals to another initiative with everything they carry", () =>
+  Effect.gen(function* () {
+    yield* createProject(projectId);
+    for (const thread of [parentThread, memberThread, thirdThread]) yield* createThread(thread);
+    yield* (yield* OrchestrationEffectWorkerV2).drain();
+    const groups = yield* Groups.GroupService;
+    const targets = yield* QuestionTargets.QuestionTargets;
+    const subgoal = third;
+    const checkId = GoalCheckId.make("e1000000-0000-4000-8000-000000000003");
+    const mover = { kind: "thread" as const, environmentId, threadId: memberThread };
+    const run = (id: string, commands: GroupCommand[], actor?: GroupMembershipActor) =>
+      groups.dispatch({ commandId: CommandId.make(id), commands }, actor);
+    const initiative = (groupId: GroupId, name: string): GroupCommand => ({
+      type: "group.create",
+      groupId,
+      kind: "initiative",
+      homeProjectId: projectId,
+      name,
+    });
+    const move = (id: string, parentId: GroupId) =>
+      run(id, [{ type: "group.move", groupId: goalId, parentId }], mover);
+    const setup = yield* run("setup-goal-move", [
+      initiative(first, "Old"),
+      initiative(second, "New"),
+      { type: "membership.add", groupId: first, threadId: parentThread },
+      { type: "group.set-lead", groupId: first, threadId: parentThread },
+      { type: "membership.add", groupId: second, threadId: thirdThread },
+      { type: "group.set-lead", groupId: second, threadId: thirdThread },
+      { type: "group.create", groupId: fourth, parentId: second, kind: "goal", name: "Existing" },
+      { type: "group.create", groupId: goalId, parentId: first, kind: "goal", name: "Trace" },
+      { type: "group.create", groupId: subgoal, parentId: goalId, kind: "goal", name: "Spans" },
+      { type: "membership.add", groupId: goalId, threadId: memberThread },
+      { type: "membership.add", groupId: goalId, threadId: parentThread, relation: "watches" },
+      { type: "membership.add", groupId: subgoal, threadId: memberThread },
+      { type: "group.set-notes", groupId: goalId, notes: "Spans reach the API." },
+      {
+        type: "group.record-check",
+        groupId: goalId,
+        checkId,
+        expectedVersion: 0,
+        check: { title: "Review", kind: "review", status: "pending" },
+      },
+      {
+        type: "group.record-decision",
+        groupId: goalId,
+        decisionId: GoalDecisionId.make("e1000000-0000-4000-8000-000000000004"),
+        expectedVersion: 0,
+        decision: {
+          kind: "engineering",
+          choice: "Sample at ten percent",
+          rationale: "Full traces cost too much",
+          decidedBy: "user",
+        },
+      },
+      {
+        type: "group.attach-document",
+        groupId: goalId,
+        linkId: GroupDocumentLinkId.make("e1000000-0000-4000-8000-000000000005"),
+        source: { kind: "project", environmentId, projectId, path: "docs/tracing.md" },
+        choice: "full",
+      },
+      {
+        type: "group.add-tracker-link",
+        groupId: goalId,
+        link: { id: trackerLink, tracker: "bitwing", target: "ticket", key: "BW-1" },
+      },
+    ]);
+    const completion = yield* run("complete-before-move", [
+      { type: "group.set-status", groupId: goalId, status: "done" },
+    ]);
+    const evidence = {
+      type: "group.add-evidence" as const,
+      groupId: goalId,
+      initiativeId: first,
+      completionSequence: completion.sequence,
+      report: { kind: "test" as const, summary: "Traces verified" },
+    };
+    yield* run("evidence-before-move", [evidence]);
+    yield* run("reopen-before-move", [
+      { type: "group.set-status", groupId: goalId, status: "active" },
+    ]);
+    const before = yield* groups.list();
+    const record = (projection: GroupProjection, id: GroupId) => {
+      const { updatedAt: _updatedAt, ...group } = projection.groups.find((g) => g.id === id)!;
+      return group;
+    };
+
+    yield* TestClock.adjust("1 minute");
+    const moved = yield* move("move-goal", second);
+    const after = yield* groups.list();
+    assert.deepEqual(record(after, goalId), {
+      ...record(before, goalId),
+      parentId: second,
+      order: 1,
+    });
+    assert.deepEqual(record(after, subgoal), record(before, subgoal));
+    assert.deepEqual(after.memberships, before.memberships);
+
+    // The goals leave one lead's checkpoint for the other's, which says who moved them.
+    const checkpoint = (lead: ThreadId) => groups.goalCurationContext(lead, { userTurn: false });
+    assert.notInclude((yield* checkpoint(parentThread)).checkpoint, goalId);
+    const received = yield* checkpoint(thirdThread);
+    assert.include(received.checkpoint, subgoal);
+    assert.include(received.changes, `${goalId} "Trace"`);
+    assert.include(received.changes, "changed: edited by another thread");
+
+    // Both initiatives record the move; earlier entries and evidence stay with the first.
+    for (const initiativeId of [first, second]) {
+      const [entry] = (yield* groups.history({ initiativeId, limit: 1 })).entries;
+      assert.equal(entry?.sequence, moved.sequence);
+      assert.deepEqual(entry?.actor, mover);
+      const change = entry?.changes.find((c) => c.entity === "group" && c.after?.id === goalId);
+      assert.deepInclude(change?.before, { parentId: first });
+      assert.deepInclude(change?.after, { parentId: second });
+    }
+    const evidenceFor = { goalId, completionSequence: completion.sequence };
+    yield* run("evidence-after-move", [evidence], mover);
+    assert.lengthOf((yield* groups.history({ initiativeId: first, evidenceFor })).entries, 2);
+    assert.deepEqual(
+      (yield* groups.history({ initiativeId: second, checkFor: { goalId, checkId } })).entries.map(
+        ({ sequence }) => sequence,
+      ),
+      [setup.sequence],
+    );
+
+    // A question keeps its goal, so it now opens and closes with the new initiative.
+    yield* run("close-old", [{ type: "group.set-status", groupId: first, status: "done" }], mover);
+    for (const target of [goalId, subgoal]) yield* targets.require(target);
+    yield* run("close-new", [{ type: "group.set-status", groupId: second, status: "done" }], mover);
+    for (const target of [goalId, subgoal])
+      assert.equal((yield* Effect.flip(targets.require(target))).reason, "group-not-found");
+
+    for (const groupId of [first, second])
+      yield* run(
+        `reopen-${groupId}`,
+        [{ type: "group.set-status", groupId, status: "active" }],
+        mover,
+      );
+    yield* move("move-goal-back", first);
+    const restored = yield* groups.list();
+    for (const id of [goalId, subgoal, fourth])
+      assert.deepEqual(record(restored, id), record(before, id));
+    assert.deepEqual(restored.memberships, before.memberships);
+  }).pipe(Effect.provide(Layer.merge(layer, QuestionTargets.layer.pipe(Layer.provide(database))))),
 );
 
 const seedTurn = Effect.fn("groupTest.seedTurn")(function* (threadId: ThreadId, ordinal: number) {

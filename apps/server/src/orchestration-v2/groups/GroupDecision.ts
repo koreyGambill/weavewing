@@ -27,6 +27,7 @@ import {
 } from "@weave/contracts";
 
 import * as Schema from "effect/Schema";
+import { exceededDispatchModeLimit, type DispatchModes } from "../DispatchModeLimit.ts";
 
 const isGoalStatus = Schema.is(GoalStatus);
 const isGoalCheckInput = Schema.is(GoalCheckInput);
@@ -52,9 +53,35 @@ const sameDocumentSource = (left: GroupDocumentSource, right: GroupDocumentSourc
 
 type MembershipId = GroupMembership["id"];
 
+/** What a thread may reorganize, read with the groups it changes. */
+export interface GroupThreadAccess extends DispatchModes {
+  readonly linked: boolean;
+  readonly delegated: boolean;
+}
+
+/** A lead whose modes are not in this database counts as unrestricted. */
+const UNKNOWN_LEAD: DispatchModes = { runtimeMode: "full-access", interactionMode: "default" };
+
+export const reorganizesGroups = (command: GroupCommand, current: Group | undefined) =>
+  command.type === "group.move" ||
+  ((command.type === "group.rename" ||
+    command.type === "group.set-status" ||
+    command.type === "group.set-notes") &&
+    current !== undefined &&
+    current.kind !== "goal");
+
+/** Removing the lead's membership clears the lead too. */
+export const changesLead = (command: GroupCommand, current: Group | undefined) =>
+  current !== undefined &&
+  current.kind !== "goal" &&
+  (command.type === "group.set-lead" ||
+    ((command.type === "membership.remove" || command.type === "membership.move") &&
+      current.leadThread?.threadId === command.threadId));
+
 export class GroupDecision {
   private readonly groups: Map<GroupId, Group>;
   private readonly memberships: Map<MembershipId, GroupMembership>;
+  private readonly committed: ReadonlySet<GroupId>;
 
   private readonly decisionChanges = new Map<GroupId, Map<GoalDecisionId, GoalDecision>>();
   private readonly checkChanges = new Map<GroupId, Set<GoalCheck>>();
@@ -63,6 +90,7 @@ export class GroupDecision {
   constructor(projection: GroupProjection, now: string) {
     this.now = now;
     this.groups = new Map(projection.groups.map((group) => [group.id, group]));
+    this.committed = new Set(this.groups.keys());
     this.memberships = new Map(
       projection.memberships.map((membership) => [membership.id, membership]),
     );
@@ -173,6 +201,77 @@ export class GroupDecision {
     ];
   }
 
+  /** The group with everything it sits in, whose leads its place concerns. */
+  private withAncestors(groupId: GroupId | null): Group[] {
+    const group = groupId === null ? undefined : this.groups.get(groupId);
+    return group === undefined ? [] : [group, ...this.withAncestors(group.parentId)];
+  }
+
+  private subtree(group: Group): Group[] {
+    return [group, ...this.childrenOf(group.id).flatMap((child) => this.subtree(child))];
+  }
+
+  /** Agents reorganize only within their own reach; the user is not limited. */
+  private refuseReorganizing(
+    command: GroupCommand,
+    current: Group,
+    environmentId: EnvironmentId,
+    threadAccess: ReadonlyMap<ThreadId, GroupThreadAccess>,
+    caller: ThreadId,
+  ): GroupError | undefined {
+    const access = threadAccess.get(caller);
+    if (access === undefined) return new GroupError({ reason: "thread-not-found" });
+    if (access.linked) return new GroupError({ reason: "reorganize-linked" });
+    if (access.delegated) return new GroupError({ reason: "reorganize-delegated" });
+    const parentId = command.type === "group.move" ? command.parentId : null;
+    const parent = parentId === null ? undefined : this.groups.get(parentId);
+    if (current.kind !== "goal" && parent !== undefined && parent.kind !== "group")
+      return new GroupError({ reason: "group-parent-required" });
+    const above = [
+      ...this.subtree(current),
+      ...this.withAncestors(current.parentId),
+      ...this.withAncestors(parentId),
+    ].some(
+      ({ kind, leadThread }) =>
+        kind === "initiative" && this.leadIsAbove(access, leadThread, environmentId, threadAccess),
+    );
+    if (above) return new GroupError({ reason: "reorganize-above-caller" });
+  }
+
+  private leadIsAbove(
+    access: GroupThreadAccess,
+    leadThread: ScopedThreadRef | null,
+    environmentId: EnvironmentId,
+    threadAccess: ReadonlyMap<ThreadId, GroupThreadAccess>,
+  ) {
+    if (leadThread === null) return false;
+    const lead =
+      leadThread.environmentId === environmentId
+        ? threadAccess.get(leadThread.threadId)
+        : undefined;
+    return exceededDispatchModeLimit(access, lead ?? UNKNOWN_LEAD) !== undefined;
+  }
+
+  /**
+   * A lead may always step down. Otherwise, as when naming a successor, a change needs a caller
+   * that is not a delegated helper and has modes at least as broad as the lead's.
+   */
+  private refuseLeadChange(
+    command: GroupCommand,
+    current: Group,
+    environmentId: EnvironmentId,
+    threadAccess: ReadonlyMap<ThreadId, GroupThreadAccess>,
+    caller: ScopedThreadRef,
+  ): GroupError | undefined {
+    const steppingDown = command.type !== "group.set-lead" || command.threadId === null;
+    if (steppingDown && sameThread(current.leadThread, caller)) return;
+    const access = threadAccess.get(caller.threadId);
+    if (access === undefined) return new GroupError({ reason: "thread-not-found" });
+    if (access.delegated) return new GroupError({ reason: "reorganize-delegated" });
+    if (this.leadIsAbove(access, current.leadThread, environmentId, threadAccess))
+      return new GroupError({ reason: "reorganize-above-caller" });
+  }
+
   private members(groupId: GroupId) {
     return groupsInOrder(
       [...this.memberships.values()].filter((member) => member.groupId === groupId),
@@ -247,6 +346,8 @@ export class GroupDecision {
       readonly threads: ReadonlySet<ThreadId>;
       readonly threadProjects: ReadonlyMap<ThreadId, ProjectId>;
       readonly topLevelThreads: ReadonlySet<ThreadId>;
+      /** The acting thread and initiative leads. Only a thread's reorganizing needs it. */
+      readonly threadAccess: ReadonlyMap<ThreadId, GroupThreadAccess>;
       readonly membershipId: MembershipId | undefined;
     },
   ): GroupError | undefined {
@@ -257,6 +358,12 @@ export class GroupDecision {
       if (parentId !== null && !this.groups.has(parentId))
         return new GroupError({ reason: "group-not-found" });
       const kind = command.kind ?? "group";
+      if (
+        kind === "group" &&
+        context.actor.kind === "thread" &&
+        context.threadAccess.get(context.actor.threadId)?.linked !== false
+      )
+        return new GroupError({ reason: "reorganize-linked" });
       if (kind === "goal" && !this.goalParent(parentId)) {
         return new GroupError({ reason: "goal-requires-initiative" });
       }
@@ -292,14 +399,30 @@ export class GroupDecision {
       return;
     }
     if (current === undefined) return new GroupError({ reason: "group-not-found" });
+    if (context.actor.kind === "thread" && reorganizesGroups(command, current)) {
+      const refusal = this.refuseReorganizing(
+        command,
+        current,
+        context.environmentId,
+        context.threadAccess,
+        context.actor.threadId,
+      );
+      if (refusal !== undefined) return refusal;
+    }
+    // An agent creating an initiative names its lead in the same commit.
     if (
       context.actor.kind === "thread" &&
-      (command.type === "group.rename" ||
-        command.type === "group.set-status" ||
-        command.type === "group.set-notes") &&
-      current.kind !== "goal"
+      this.committed.has(current.id) &&
+      changesLead(command, current)
     ) {
-      return new GroupError({ reason: "goal-required" });
+      const refusal = this.refuseLeadChange(
+        command,
+        current,
+        context.environmentId,
+        context.threadAccess,
+        context.actor,
+      );
+      if (refusal !== undefined) return refusal;
     }
 
     const update = (patch: Partial<Group>) => this.put(current, patch);
@@ -762,7 +885,7 @@ export class GroupDecision {
             ? current
             : { ...current, parentId: command.parentId };
         const siblings = this.siblings(moved);
-        siblings.splice(command.order, 0, moved);
+        siblings.splice(command.order ?? siblings.length, 0, moved);
         this.placeGroups(siblings);
         break;
       }

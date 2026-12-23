@@ -38,7 +38,7 @@ import {
 import { TicketTracker } from "../../ticketTracker/TicketTracker.ts";
 import { questionTargetIsInactive } from "../../waitingItems/waitingContext.ts";
 import { EventSinkV2 } from "../EventSink.ts";
-import { GroupDecision } from "./GroupDecision.ts";
+import { changesLead, GroupDecision, reorganizesGroups } from "./GroupDecision.ts";
 import {
   initiativeLeadPredicate,
   readGroupHistory,
@@ -47,6 +47,7 @@ import {
   readGroupProjection,
   readOpenGoals,
   readRecordingTurn,
+  readThreadAccess,
   recordGroupChange,
   requireOpenGoal,
   validateGoalEvidence,
@@ -391,6 +392,23 @@ const make = Effect.gen(function* () {
           const now = DateTime.formatIso(yield* DateTime.now);
           const decision = new GroupDecision(before, now);
           const liveThreads = new Set(threads.keys());
+          const current = new Map(before.groups.map((group) => [group.id, group]));
+          const threadAccess =
+            input.type === "dispatch" &&
+            input.actor.kind === "thread" &&
+            commands.some(
+              (command) =>
+                command.type === "group.create" ||
+                reorganizesGroups(command, current.get(command.groupId)) ||
+                changesLead(command, current.get(command.groupId)),
+            )
+              ? yield* readThreadAccess(sql, [
+                  input.actor.threadId,
+                  ...before.groups.flatMap(({ leadThread }) =>
+                    leadThread?.environmentId === environmentId ? [leadThread.threadId] : [],
+                  ),
+                ])
+              : new Map();
           for (const command of commands) {
             const failure = decision.apply(command, {
               environmentId,
@@ -399,6 +417,7 @@ const make = Effect.gen(function* () {
               threads: liveThreads,
               threadProjects: threads,
               topLevelThreads,
+              threadAccess,
               membershipId:
                 command.type === "membership.add"
                   ? GroupMembershipId.make(yield* random.uuidV4())

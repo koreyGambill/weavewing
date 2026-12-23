@@ -18,13 +18,13 @@ chat you opened. Touch and hold either arrow to open Recent chats. Inside a
 chat, tap **Thread actions and details** to open Terminal, Git controls, Files,
 or Waiting and history.
 
-On mobile, open **View** in Chats to group active chats by named group, project, computer,
-provider, model, or label. Choose **Ungrouped** to see one list. **Recency** orders them by the
-latest message you sent. **Fixed** keeps their saved order and lets you move chats from the row
-menu. In **Named groups**, choose **New group** to create one. Touch and hold a chat to move it to
-a named group, or touch and hold a named group heading to manage it. Tap a heading to collapse
-the group. A named group on mobile is a folder on web and desktop, which
-[arrange the list](#arrange-the-thread-list) differently.
+On mobile, open **View** in Chats to group active chats by folder, project, computer, provider,
+model, or label. Choose **Ungrouped** to see one list. **Recency** orders them by the latest
+message you sent. **Fixed** keeps their saved order and lets you move chats from the row menu. In
+**Folders**, choose **New folder** to create one. Touch and hold a chat to move it to a folder, or
+touch and hold a folder heading to manage it. Tap a heading to collapse the folder. Folders are the
+same ones that web and desktop show, which [arrange the list](#arrange-the-thread-list)
+differently.
 
 To label a thread, open its row menu and choose **Edit labels** on web or desktop,
 or **Labels** on mobile. The labels appear at the bottom of its row, each with
@@ -278,8 +278,8 @@ place. For more room, **Maximize side panel** expands any view below the title b
 tile** moves it into the workspace. In the command palette, **Work** opens the side panel, and
 **Workmap**, **Activity**, **Pull requests** and, where it is on, **Bitwing** open their tabs there. A pull request link opened
 outside any thread opens in Work's **Pull requests** tab. Older links to a tool's page, such as
-`/view/calendar`, `/view/bitwing`, `/pull-requests` or an initiative's page, open that tool in the
-side panel and keep the thread you were on; Initiative and Bitwing links open their Work tab, and
+`/view/calendar`, `/view/bitwing`, `/pull-requests` or an arc's page, open that tool in the
+side panel and keep the thread you were on; Arc and Bitwing links open their Work tab, and
 saved tiles and layouts of either reopen as that Work tab.
 
 While the left sidebar is hidden, its toggle shows when something needs you, such as
@@ -370,16 +370,16 @@ restored tile says the view is not available.
 
 ### Work
 
-**Work** brings together **Workmap**, **Initiative**, **Environments**, **Activity**, **Pull requests**
+**Work** brings together **Workmap**, **Arc**, **Environments**, **Activity**, **Pull requests**
 and **Bitwing**. The side panel and
 each Work tile remember their own tab, and a Work tile is named for its tab. **Open as
 tile** opens the side panel's tab as its own tile beside any other Work tiles, or selects
-the tile already showing it. A tab this connection may not read is disabled. **Initiative**
-shows only while initiatives are turned on, and **Bitwing** only where this connection may
+the tile already showing it. A tab this connection may not read is disabled. **Arc**
+shows only while arcs are turned on, and **Bitwing** only where this connection may
 read Bitwing and it is turned on under **Settings > Tools**. In a narrow panel the tabs use
 short names and wrap onto a second row.
 
-In **Work → Workmap**, expand an initiative and a goal to see its checks and
+In **Work → Workmap**, expand an arc and a goal to see its checks and
 agent activity. Choose **Open in Workmap** from a thread to locate it on the
 canvas. Switch to **List** to follow threads and what they are waiting for.
 
@@ -394,7 +394,7 @@ Changing the defaults leaves existing goals alone.
 
 Select a review and choose **Edit details** to record its outcome, findings,
 revision, evidence link and related decisions. Waiving a check requires a
-reason. The initiative lead or a member of the goal can report a pass or
+reason. The arc lead or a member of the goal can report a pass or
 failure on a pending step you added. Agents cannot waive your checks.
 
 If a reviewer could not reach a verdict, select the pending code or security
@@ -416,17 +416,26 @@ Token counts cover that run, which might be only part of the review.
 **Withdraw check** removes a step from the active list. Expand **Withdrawn
 checks** to inspect its history or restore it.
 
-Open **Work → Initiative** or **Goals** above the composer. **By initiative**
+An arc is an outcome with any number of threads. An arc can have its own lead, one agent can
+carry several arcs, and a thread needs no arc.
+
+Open **Work → Arc** or **Goals** above the composer. **By arc**
 shows goal counts and current activity before you expand a row. **Recent goals**
-lists goals across initiatives with the most recently updated first. Choose
-**This thread** to limit the list to initiatives this thread leads, belongs to
+lists goals across arcs with the most recently updated first. Choose
+**This thread** to limit the list to arcs this thread leads, belongs to
 or watches. **Working** shows current activity and **Finished** shows closed work.
+
+Ask an agent to reorganize this for you. It can rename or close an arc, move a
+goal and its subgoals to another arc, and create a folder to put arcs under.
+Checks, decisions, documents and helpers move with a goal. Its earlier history, including
+evidence for past completions, stays with the arc it left. The history shows which
+thread moved it, and you can ask an agent to move it back. Only you can delete a folder.
 
 Search also checks current goal notes, status reasons, ticket links, assigned
 session titles and current decisions. It skips withdrawn choices and earlier
 versions. Open the goal to inspect its history.
 
-To share a design with the agents working on it, open the initiative or expand
+To share a design with the agents working on it, open the arc or expand
 a goal. Under **Documents**, choose **Add document** and enter the Markdown
 file’s path relative to the home project, such as `docs/design.md`, or enter an
 absolute or `~/` path on the machine hosting the environment. The form shows
@@ -436,7 +445,7 @@ operate access and display the filename while keeping the host path private.
 A new link starts as a reference. Choose **Manage → Pin full text** to give the
 document priority when context is restored. It still has to fit. Pausing the
 work suspends automatic loading through that link. Detaching it keeps the file.
-External links can be added to open initiatives and goals, including paused work.
+External links can be added to open arcs and goals, including paused work.
 Use a local Markdown file on a supported Linux filesystem or on macOS.
 Only Codex can attach external files through agent tools or load them
 automatically. With the standard settings, both require **Full access**.
@@ -519,9 +528,9 @@ Pull requests and tickets attached to touched Xwing environments also appear on 
 piece and in the **Links** tab of the thread's **Library**.
 
 The **Activity** tab follows the thread beside the panel and starts with the threads it
-delegated to, forked from or opened as side chats. While Initiative, Environments, Activity or
+delegated to, forked from or opened as side chats. While Arc, Environments, Activity or
 Bitwing is selected, **Lock to thread** keeps them on one thread, as in the thread views.
-On the other tabs the panel says **Initiative, Environments and Activity are locked to** that
+On the other tabs the panel says **Arc, Environments and Activity are locked to** that
 thread, naming Bitwing too where it is on, and **Unlock from thread** still works. When the
 thread has a piece on the map, the tab also shows its stage, gate status and pull
 requests. Select **Runs** on a map
@@ -655,9 +664,9 @@ or **Settled** to drag a parked thread back into either live section. Each drop 
 saves the order, so it survives a refresh and appears on your other connected devices.
 
 To move several threads at once, Ctrl-click (Cmd-click on Mac) or Shift-click to select them,
-then drag one of them. In named groups, the selected active threads land together where you drop.
+then drag one of them. In folders, the selected active threads land together where you drop.
 
-When the sidebar is grouped by project and **Fixed** is chosen under the View menu, project
+When the list is grouped by project and its order is **Fixed**, project
 folders stay where you put them instead of following recent activity. Drag a folder header to
 move it, or select several headers with Ctrl-click (Cmd-click on Mac) or Shift-click and drag
 them together. Folder order is saved on this device.

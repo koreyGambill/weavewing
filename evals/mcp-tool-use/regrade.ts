@@ -41,6 +41,7 @@ for (const file of positionals) {
       row,
       pastedText(testCase),
       worldFilePaths(testCase),
+      testCase.setup.groupLayout,
     );
     const failed = checks.filter((check) => !check.pass);
     const pass = samplePassed(checks, row.stopReason);

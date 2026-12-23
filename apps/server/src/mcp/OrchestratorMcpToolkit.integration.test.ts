@@ -526,33 +526,36 @@ describe("orchestrator MCP toolkit", () => {
           const sink = yield* EventSinkV2;
           const acceptedAt = yield* DateTime.now;
           const timestamp = DateTime.formatIso(acceptedAt);
-          const commandId = CommandId.make("create-group-test-project");
-          yield* sink.commitProjectCommand({
-            commandId,
-            projectId,
-            commandType: "project.create",
-            acceptedAt,
-            event: {
-              eventId: EventId.make("create-group-test-project"),
-              type: "project.created",
-              aggregateKind: "project",
-              aggregateId: projectId,
-              occurredAt: timestamp,
+          const createGroupProject = (id: ProjectId) => {
+            const commandId = CommandId.make(`create-group-test-project:${id}`);
+            return sink.commitProjectCommand({
               commandId,
-              causationEventId: null,
-              correlationId: null,
-              metadata: {},
-              payload: {
-                projectId,
-                workspaceRoot: cwd,
-                title: "Group test",
-                defaultModelSelection: null,
-                scripts: [],
-                createdAt: timestamp,
-                updatedAt: timestamp,
+              projectId: id,
+              commandType: "project.create",
+              acceptedAt,
+              event: {
+                eventId: EventId.make(commandId),
+                type: "project.created",
+                aggregateKind: "project",
+                aggregateId: id,
+                occurredAt: timestamp,
+                commandId,
+                causationEventId: null,
+                correlationId: null,
+                metadata: {},
+                payload: {
+                  projectId: id,
+                  workspaceRoot: id === projectId ? cwd : `${cwd}/${id}`,
+                  title: "Group test",
+                  defaultModelSelection: null,
+                  scripts: [],
+                  createdAt: timestamp,
+                  updatedAt: timestamp,
+                },
               },
-            },
-          });
+            });
+          };
+          yield* createGroupProject(projectId);
           const groupId = GroupId.make("a2d8635c-43f1-44f4-9cbd-29d0748eae33");
           yield* groups.dispatch({
             commandId: CommandId.make("create-group-for-mcp"),
@@ -1499,8 +1502,35 @@ describe("orchestrator MCP toolkit", () => {
           );
           expect(underPausedInitiative.isError).not.toBe(true);
           expect(underPausedInitiative.structuredContent).not.toHaveProperty("restoredQuestions");
+          const resumeInitiative = {
+            action: "set_status",
+            groupId,
+            status: "active",
+            clientRequestId: "resume-initiative-once",
+          };
+          const initiativeResumed = yield* invoke(
+            "weave_thread_group_update",
+            resumeInitiative,
+            questionScope,
+          );
+          expect(initiativeResumed.structuredContent).toMatchObject({
+            restoredQuestions: expect.stringContaining(
+              "Which build should receive the validation label?",
+            ),
+          });
           yield* groups.dispatch({
-            commandId: CommandId.make("reactivate-initiative-after-goal-resume"),
+            commandId: CommandId.make("user-pauses-resumed-initiative"),
+            commands: [{ type: "group.set-status", groupId, status: "paused" }],
+          });
+          const retriedResume = yield* invoke(
+            "weave_thread_group_update",
+            resumeInitiative,
+            questionScope,
+          );
+          expect(retriedResume.isError).not.toBe(true);
+          expect(retriedResume.structuredContent).not.toHaveProperty("restoredQuestions");
+          yield* groups.dispatch({
+            commandId: CommandId.make("user-resumes-initiative"),
             commands: [{ type: "group.set-status", groupId, status: "active" }],
           });
           const droppedSubgoal = yield* invoke("weave_thread_group_update", {
@@ -1662,9 +1692,56 @@ describe("orchestrator MCP toolkit", () => {
           const initiativeRename = yield* invoke("weave_thread_group_update", {
             groupId,
             action: "rename",
-            name: "Disallowed initiative rename",
+            name: "Service reliability",
           });
-          expect(initiativeRename.isError).toBe(true);
+          expect(initiativeRename.isError).not.toBe(true);
+          const initiativeNotes = yield* invoke("weave_thread_group_update", {
+            groupId,
+            action: "set_notes",
+            notes: "Covers every service.",
+          });
+          expect(initiativeNotes.isError).not.toBe(true);
+          const folderId = GroupId.make("3d6c1a52-7e0b-4f4d-8a35-90b1c2d3e4f5");
+          const createFolder = {
+            action: "create_group",
+            groupId: folderId,
+            name: "Platform",
+            threadIds: [parentThreadId],
+          };
+          const nest = { action: "move", groupId, parentId: folderId };
+          expect((yield* invoke("weave_thread_group_update", createFolder)).isError).not.toBe(true);
+          expect((yield* invoke("weave_thread_group_update", nest)).isError).not.toBe(true);
+          expect(
+            (yield* groups.list()).memberships
+              .filter((membership) => membership.groupId === folderId)
+              .map(({ thread }) => thread.threadId),
+          ).toEqual([parentThreadId]);
+          const underInitiative = yield* invoke("weave_thread_group_update", {
+            action: "move",
+            groupId: folderId,
+            parentId: groupId,
+          });
+          expect(underInitiative.content[0]).toMatchObject({
+            type: "text",
+            text: expect.stringContaining("only under a folder"),
+          });
+          const organized = (yield* groups.list()).groups;
+          expect(organized.find(({ id }) => id === folderId)).toMatchObject({
+            name: "Platform",
+            kind: "group",
+            parentId: null,
+            homeProject: { projectId },
+          });
+          expect(organized.find(({ id }) => id === groupId)).toMatchObject({
+            name: "Service reliability",
+            notes: "Covers every service.",
+            parentId: folderId,
+          });
+          const renest = yield* invoke("weave_thread_group_update", { ...nest, parentId: null });
+          expect(renest.isError).not.toBe(true);
+          expect(
+            (yield* groups.list()).groups.find(({ id }) => id === groupId)?.parentId,
+          ).toBeNull();
           const cleared = yield* invoke("weave_thread_group_update", {
             groupId,
             action: "clear_lead",
@@ -1821,6 +1898,218 @@ describe("orchestrator MCP toolkit", () => {
             name: "Checkout reliability",
             leadThread: { threadId: parentThreadId },
           });
+
+          // Another project's initiative, led by a full-access thread, beside the caller's own.
+          const otherProjectId = ProjectId.make("reorganize-other-project");
+          const otherLead = ThreadId.make("reorganize-other-lead");
+          const otherInitiativeId = GroupId.make("8a1f6c2e-0b3d-4e5f-9a7c-1d2e3f4a5b6c");
+          const otherGoalId = GroupId.make("8a1f6c2e-0b3d-4e5f-9a7c-1d2e3f4a5b6d");
+          const ownGoalId = GroupId.make("8a1f6c2e-0b3d-4e5f-9a7c-1d2e3f4a5b6e");
+          yield* orchestrator.dispatch({
+            type: "thread.create",
+            commandId: CommandId.make("reorganize-other-lead-create"),
+            threadId: otherLead,
+            projectId: otherProjectId,
+            title: "Other project lead",
+            modelSelection: codexSelection,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: null,
+            createdBy: "user",
+            creationSource: "web",
+          });
+          yield* createGroupProject(otherProjectId);
+          yield* groups.dispatch({
+            commandId: CommandId.make("seed-other-project-initiative"),
+            commands: [
+              {
+                type: "group.create",
+                groupId: otherInitiativeId,
+                kind: "initiative",
+                homeProjectId: otherProjectId,
+                name: "Other project",
+              },
+              { type: "membership.add", groupId: otherInitiativeId, threadId: otherLead },
+              { type: "group.set-lead", groupId: otherInitiativeId, threadId: otherLead },
+              {
+                type: "group.create",
+                groupId: otherGoalId,
+                kind: "goal",
+                parentId: otherInitiativeId,
+                name: "Other goal",
+              },
+              {
+                type: "group.create",
+                groupId: ownGoalId,
+                kind: "goal",
+                parentId: initiativeId,
+                name: "Own goal",
+              },
+              { type: "group.move", groupId: otherInitiativeId, parentId: folderId },
+            ],
+          });
+          const reorganize = {
+            rename: { action: "rename", groupId: otherInitiativeId, name: "Renamed" },
+            close: { action: "set_status", groupId: otherInitiativeId, status: "done" },
+            notes: { action: "set_notes", groupId: otherInitiativeId, notes: "Edited" },
+            nest: { action: "move", groupId: otherInitiativeId, parentId: null },
+            renameFolder: { action: "rename", groupId: folderId, name: "Renamed folder" },
+            takeGoal: { action: "move", groupId: otherGoalId, parentId: initiativeId },
+            giveGoal: { action: "move", groupId: ownGoalId, parentId: otherInitiativeId },
+          };
+          const editGoal = { action: "rename", groupId: otherGoalId, name: "Edited goal" };
+          const asCaller = <A, E, R>(path: string, value: unknown, use: Effect.Effect<A, E, R>) =>
+            Effect.acquireUseRelease(
+              sql<{ readonly payload: string }>`SELECT payload_json AS payload
+                FROM orchestration_v2_projection_threads WHERE thread_id = ${parentThreadId}`.pipe(
+                Effect.tap(
+                  () => sql`UPDATE orchestration_v2_projection_threads
+                    SET payload_json = json_set(payload_json, ${path}, json(${JSON.stringify(value)}))
+                    WHERE thread_id = ${parentThreadId}`,
+                ),
+              ),
+              () => use,
+              ([row]) =>
+                sql`UPDATE orchestration_v2_projection_threads
+                  SET payload_json = ${row!.payload} WHERE thread_id = ${parentThreadId}`.pipe(
+                  Effect.orDie,
+                ),
+            );
+          const refuseAll = (message: string, changes: ReadonlyArray<Record<string, unknown>>) =>
+            Effect.gen(function* () {
+              const before = yield* groups.list();
+              for (const change of changes) {
+                const refused = yield* invoke("weave_thread_group_update", change);
+                expect(refused.content[0]).toMatchObject({
+                  type: "text",
+                  text: expect.stringContaining(message),
+                });
+              }
+              expect(yield* groups.list()).toEqual(before);
+              const edited = yield* invoke("weave_thread_group_update", editGoal);
+              expect(edited.isError).not.toBe(true);
+            });
+          const clearOtherLead = { action: "clear_lead", groupId: otherInitiativeId };
+          const takeOtherLead = { action: "set_lead", groupId: otherInitiativeId };
+          const vacantId = GroupId.make("8a1f6c2e-0b3d-4e5f-9a7c-1d2e3f4a5b70");
+          yield* groups.dispatch({
+            commandId: CommandId.make("seed-vacant-initiative"),
+            commands: [
+              {
+                type: "group.create",
+                groupId: vacantId,
+                kind: "initiative",
+                homeProjectId: projectId,
+                name: "Vacant",
+              },
+              { type: "group.set-lead", groupId: folderId, threadId: parentThreadId },
+            ],
+          });
+          const newFolder = {
+            action: "create_group",
+            groupId: "8a1f6c2e-0b3d-4e5f-9a7c-1d2e3f4a5b6f",
+            name: "New folder",
+          };
+          yield* asCaller(
+            "$.runtimeMode",
+            "approval-required",
+            Effect.gen(function* () {
+              const cleared = yield* invoke("weave_thread_group_update", clearOtherLead);
+              const closed = yield* invoke("weave_thread_group_update", reorganize.close);
+              const target = (yield* groups.list()).groups.find(
+                ({ id }) => id === otherInitiativeId,
+              );
+              expect({
+                cleared: cleared.isError !== true,
+                closed: closed.isError !== true,
+                status: target?.status,
+                lead: target?.leadThread?.threadId,
+              }).toEqual({ cleared: false, closed: false, status: "active", lead: otherLead });
+              yield* refuseAll("broader modes than this thread", [
+                ...Object.values(reorganize),
+                clearOtherLead,
+                takeOtherLead,
+              ]);
+              // An initiative nobody leads is open to take, and a lead may always step down.
+              for (const change of [
+                { action: "add", groupId: vacantId },
+                { action: "set_lead", groupId: vacantId },
+                { action: "clear_lead", groupId: vacantId },
+              ])
+                expect((yield* invoke("weave_thread_group_update", change)).isError).not.toBe(true);
+              const own = yield* invoke("weave_thread_group_update", {
+                action: "rename",
+                groupId: initiativeId,
+                name: "Checkout",
+              });
+              expect(own.isError).not.toBe(true);
+            }),
+          );
+          yield* asCaller(
+            "$.interactionMode",
+            "plan",
+            refuseAll("broader modes than this thread", [reorganize.close]),
+          );
+          yield* asCaller(
+            "$.lineage.relationshipToParent",
+            "subagent",
+            refuseAll("Report the change to your lead", [
+              ...Object.values(reorganize),
+              { action: "rename", groupId: initiativeId, name: "From a helper" },
+              clearOtherLead,
+              takeOtherLead,
+              { action: "remove", groupId: otherInitiativeId, threadId: otherLead },
+              { action: "set_lead", groupId: vacantId },
+              { action: "set_lead", groupId: folderId, threadId: otherLead },
+            ]).pipe(
+              Effect.andThen(
+                invoke("weave_thread_group_update", {
+                  action: "create_initiative",
+                  groupId: "8a1f6c2e-0b3d-4e5f-9a7c-1d2e3f4a5b71",
+                  name: "Started by a helper",
+                  leadThreadId: otherLead,
+                }),
+              ),
+              Effect.tap((created) => Effect.sync(() => expect(created.isError).not.toBe(true))),
+              // A helper leading a plain group may still step down.
+              Effect.andThen(
+                invoke("weave_thread_group_update", { action: "clear_lead", groupId: folderId }),
+              ),
+              Effect.tap((cleared) => Effect.sync(() => expect(cleared.isError).not.toBe(true))),
+            ),
+          );
+          yield* asCaller(
+            "$.linkOrigin",
+            { sessionId: "full-link", label: "Another environment", access: "full-access" },
+            refuseAll("cannot reorganize this environment's", [
+              ...Object.values(reorganize),
+              newFolder,
+            ]),
+          );
+          for (const change of [
+            reorganize.takeGoal,
+            reorganize.giveGoal,
+            reorganize.nest,
+            reorganize.rename,
+            reorganize.notes,
+            reorganize.renameFolder,
+            reorganize.close,
+            { action: "add", groupId: otherInitiativeId },
+            takeOtherLead,
+          ])
+            expect((yield* invoke("weave_thread_group_update", change)).isError).not.toBe(true);
+          const reorganized = new Map(
+            (yield* groups.list()).groups.map((group) => [group.id, group]),
+          );
+          expect(reorganized.get(otherInitiativeId)).toMatchObject({
+            name: "Renamed",
+            notes: "Edited",
+            status: "done",
+            parentId: null,
+          });
+          expect(reorganized.get(otherGoalId)?.parentId).toBe(initiativeId);
+          expect(reorganized.get(ownGoalId)?.parentId).toBe(otherInitiativeId);
         }
 
         const delegationStartSequence = yield* orchestrator.getThreadEventSequence(parentThreadId);

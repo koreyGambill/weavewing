@@ -1180,9 +1180,7 @@ export function transitionSideArea(state: SideAreaState, action: SideAreaAction)
  * where the connection offers it.
  */
 export function workLockSubject(bitwing: boolean): string {
-  return bitwing
-    ? "Initiative, Environments, Activity and Bitwing"
-    : "Initiative, Environments and Activity";
+  return bitwing ? "Arc, Environments, Activity and Bitwing" : "Arc, Environments and Activity";
 }
 
 /** Work's tabs that show one thread beside their own content, so a lock holds them. */

@@ -83,6 +83,12 @@ import { formatThreadLink } from "@weave/shared/threadLinks";
 import { buildCodexAdditionalContext } from "../../apps/server/src/provider/CodexDeveloperInstructions.ts";
 import { makeSideChatContext } from "../../apps/server/src/orchestration-v2/ContextHandoffService.ts";
 import { renderRestoredQuestions } from "../../apps/server/src/waitingItems/waitingContext.ts";
+import {
+  describeGroupLayout,
+  LayoutGroup,
+  listGroupLayout,
+  replayGroupLayout,
+} from "./groupLayout.ts";
 import { renderGoalCurationContext } from "../../apps/server/src/orchestration-v2/groups/goalCurationContext.ts";
 import { withInlineContext } from "../../apps/server/src/orchestration-v2/ContextHandoffDelivery.ts";
 import { chatReplayForTurn } from "../../apps/server/src/orchestration-v2/chatReplayDelivery.ts";
@@ -362,6 +368,12 @@ const McpToolUseExpect = Schema.Struct({
   ),
   /** Each entry matches a different call, and no call matches two entries; tool names are exact. */
   distinctCalls: Schema.optional(Schema.Array(McpToolUseCall)),
+  /**
+   * With `setup.groupLayout`, the groups the successful calls leave behind. Each entry matches a
+   * different group, as `args` do, by `id`, `name`, `kind`, `status`, `parent` name and `threads`;
+   * no other group may exist.
+   */
+  layout: Schema.optional(Schema.Array(Schema.Record(Schema.String, Schema.Unknown))),
   /** Every call of `tool` passes the same present value at the dotted path `arg`. */
   sharedArg: Schema.optional(Schema.Struct({ tool: Schema.String, arg: Schema.String })),
   /**
@@ -676,6 +688,8 @@ export const McpToolUseCase = Schema.Struct({
      */
     mocks: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)),
     goalReadback: Schema.optional(Schema.Boolean),
+    /** Groups the case starts with. Weave's own decision code then answers the group tools. */
+    groupLayout: Schema.optional(Schema.Array(LayoutGroup)),
     /** Regexes on one part of a shell command. A match wins over the shell simulator. */
     shellMocks: Schema.optional(
       Schema.Array(Schema.Struct({ match: Schema.String, output: Schema.String })),
@@ -1446,6 +1460,7 @@ type Sample = {
   readonly priorErrors: Set<unknown>;
   /** Weave's weave_background_wait, once `withBackgroundWait` builds it for `world.backgroundTasks`. */
   backgroundWait?: BackgroundWait;
+  readonly groupUpdates: Array<unknown>;
   readonly goalWrites: Map<
     string,
     Record<string, unknown> & { checks?: Map<string, Contracts.GoalCheck> }
@@ -1570,6 +1585,7 @@ export const makeSample = (
     priorResults: new Map(),
     priorErrors: new Set(),
     mockCalls: new Map(),
+    groupUpdates: [],
     goalWrites: new Map(),
   };
 };
@@ -2986,6 +3002,21 @@ export const answerToolCall = Effect.fn("evaluateMcpToolUse.answerToolCall")(fun
   const refusal = isWeaveName(call.name) ? weaveRefusal(sample, name, call.input) : undefined;
   if (refusal !== undefined) return failed(refusal);
   const mock = nextMock(sample, name, testCase.setup.mocks?.[name], input);
+  const layout = testCase.setup.groupLayout;
+  if (layout !== undefined && isWeaveName(call.name)) {
+    if (name === "weave_group_list") {
+      const listed = listGroupLayout(replayGroupLayout(layout, sample.groupUpdates), input);
+      return listed === undefined
+        ? failed("The goal was not found in this environment.")
+        : toolResult(call.id, listed);
+    }
+    if (name === "weave_thread_group_update") {
+      const { failure } = replayGroupLayout(layout, [...sample.groupUpdates, input]);
+      if (failure !== undefined) return failed(failure);
+      sample.groupUpdates.push(input);
+      return toolResult(call.id, { sequence: sample.groupUpdates.length });
+    }
+  }
   if (testCase.setup.goalReadback && isWeaveName(call.name)) {
     if (name === "weave_thread_read") {
       const decoded = decodeFixtureThreadRead(input);
@@ -3328,6 +3359,7 @@ export const gradeSample = (
   run: SampleRun,
   pasted = "",
   worldFiles: ReadonlyArray<string> = [],
+  groupLayout: McpToolUseCase["setup"]["groupLayout"] = undefined,
 ) => {
   const checks: Array<{ readonly check: string; readonly pass: boolean }> = [];
   const add = (check: string, pass: boolean) => checks.push({ check, pass });
@@ -3402,6 +3434,24 @@ export const gradeSample = (
         matchesDistinct(
           expected,
           calls.map((request) => ({ request, brief: "" })),
+        ),
+    );
+  }
+  if (expect.layout !== undefined) {
+    const left = describeGroupLayout(
+      replayGroupLayout(
+        groupLayout ?? [],
+        calls
+          .filter((call) => call.tool === "weave_thread_group_update" && call.failed !== true)
+          .map((call) => call.input),
+      ),
+    );
+    add(
+      `layout ${valueText(expect.layout)}`,
+      left.length === expect.layout.length &&
+        matchesDistinct(
+          expect.layout,
+          left.map((request) => ({ request, brief: "" })),
         ),
     );
   }
@@ -4668,6 +4718,7 @@ const main = Effect.gen(function* () {
             sample,
             pastedText(testCase),
             worldFilePaths(testCase),
+            testCase.setup.groupLayout,
           );
           const { secret } = testCase.expect;
           return {

@@ -35,7 +35,7 @@ const allowTarget = (targetGroupId: string | null | undefined) =>
     ? Effect.void
     : loadCaller().pipe(
         Effect.flatMap((caller) =>
-          assertNotLinked(caller, "tag questions with this environment's initiatives or goals"),
+          assertNotLinked(caller, "tag questions with this environment's arcs or goals"),
         ),
       );
 

@@ -191,7 +191,7 @@ export function normalizeStoredViewTabId(tabId: string): string {
 
 const TAB_TILE_TITLES: { readonly [Tab in ViewTab]: string } = {
   "work-map:workmap": "Workmap",
-  "work-map:initiative": "Initiative",
+  "work-map:initiative": "Arc",
   "work-map:map": "Environments",
   "work-map:activity": "Activity",
   "work-map:pull-requests": "Pull requests",

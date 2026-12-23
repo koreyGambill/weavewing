@@ -210,6 +210,7 @@ const handlers = {
     (input) => {
       if (input.action === "create_initiative")
         return [input.leadThreadId, ...(input.threadIds ?? [])];
+      if (input.action === "create_group") return input.threadIds ?? [];
       if (input.action === "record_decision") return [input.decision.source?.threadId];
       return ["threadId" in input ? input.threadId : undefined];
     },

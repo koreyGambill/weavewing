@@ -88,7 +88,7 @@ export function InitiativeBrowser({
     scope.live,
   );
   const scopes = [
-    { value: "all", label: `All initiatives (${sections.length})` },
+    { value: "all", label: `All arcs (${sections.length})` },
     {
       value: "thread",
       label: `This thread (${sections.filter(({ relation }) => relation !== null).length})`,
@@ -105,7 +105,7 @@ export function InitiativeBrowser({
             pressed={mode === "grouped"}
             onPressedChange={() => setMode("grouped")}
           >
-            By initiative
+            By arc
           </Toggle>
           <Toggle
             size="segmented"
@@ -122,7 +122,7 @@ export function InitiativeBrowser({
             value={onlyThread ? "thread" : "all"}
             onValueChange={(value) => setOnlyThread(value === "thread")}
           >
-            <SelectTrigger size="xs" variant="ghost" aria-label="Initiative scope">
+            <SelectTrigger size="xs" variant="ghost" aria-label="Arc scope">
               <SelectValue />
             </SelectTrigger>
             <SelectPopup>
@@ -159,8 +159,8 @@ export function InitiativeBrowser({
             ref={searchRef}
             type="search"
             size="compact"
-            aria-label="Search initiatives and goals"
-            placeholder="Search initiatives and goals"
+            aria-label="Search arcs and goals"
+            placeholder="Search arcs and goals"
             maxLength={512}
             value={search}
             onChange={(event) => {
@@ -207,11 +207,11 @@ export function InitiativeBrowser({
         ) : grouped.length === 0 ? (
           <SideToolEmpty>
             {onlyThread && !query && filter === "all"
-              ? "This thread has no linked initiatives."
-              : "No matching initiatives."}
+              ? "This thread has no linked arcs."
+              : "No matching arcs."}
           </SideToolEmpty>
         ) : (
-          <ul aria-label="Initiatives" className="divide-y divide-border">
+          <ul aria-label="Arcs" className="divide-y divide-border">
             {grouped.map(({ section, rows, expanded, loadThreads }) => (
               <li key={section.key}>
                 <section aria-label={section.initiative.name}>
@@ -317,7 +317,7 @@ function InitiativeSummary({
         >
           <PanelRightOpenIcon />
         </TooltipTrigger>
-        <TooltipPopup>Open initiative details</TooltipPopup>
+        <TooltipPopup>Open arc details</TooltipPopup>
       </Tooltip>
     </div>
   );
@@ -443,7 +443,7 @@ function GroupedGoals({
           >
             <HistoryIcon />
           </TooltipTrigger>
-          <TooltipPopup>Initiative history</TooltipPopup>
+          <TooltipPopup>Arc history</TooltipPopup>
         </Tooltip>
       </div>
       {adding && (

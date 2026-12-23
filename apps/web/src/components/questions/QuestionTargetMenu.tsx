@@ -60,14 +60,14 @@ export function QuestionTargetMenu({
   const change = disabled ? "" : " Change or clear it.";
   const help =
     current.kind === "group"
-      ? `${questionId} is tagged with ${current.option.kind} ${current.option.path}${
+      ? `${questionId} is tagged with ${current.option.kind === "goal" ? "goal" : "arc"} ${current.option.path}${
           current.settled ? ", which is closed" : ""
         }.${change}`
       : current.kind === "unavailable"
-        ? `${questionId} is tagged with a goal or initiative that was deleted or that you cannot see.${change}`
+        ? `${questionId} is tagged with a goal or arc that was deleted or that you cannot see.${change}`
         : current.kind === "unknown"
           ? `${questionId} has a goal, but this environment's goals have not loaded, so it can't be shown or changed yet.`
-          : `Tag ${questionId} with the goal or initiative it falls under, so it shows there.`;
+          : `Tag ${questionId} with the goal or arc it falls under, so it shows there.`;
   // A closed or unavailable tag stays checked until the user picks another.
   const value = current.kind === "none" ? NONE : (targetGroupId ?? NONE);
   return (
@@ -133,7 +133,7 @@ export function QuestionTargetMenu({
               value={option.id}
               closeOnClick
               disabled={option.context}
-              aria-label={`${option.kind === "goal" ? "Goal" : "Initiative"} ${option.path}${option.context ? " (finished)" : ""}`}
+              aria-label={`${option.kind === "goal" ? "Goal" : "Arc"} ${option.path}${option.context ? " (finished)" : ""}`}
             >
               <CheckedLabel>
                 <span

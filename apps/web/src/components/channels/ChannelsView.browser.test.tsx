@@ -955,8 +955,8 @@ it("edits a channel's event subscriptions and saves them with its settings", asy
   await page.getByRole("menuitem", { name: "Settings", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Channel settings" });
   const list = dialog.getByRole("list", { name: "Subscriptions" });
-  await expect.element(list.getByText("Initiative done")).toBeVisible();
-  await dialog.getByRole("button", { name: "Remove Initiative done from All projects" }).click();
+  await expect.element(list.getByText("Arc done")).toBeVisible();
+  await dialog.getByRole("button", { name: "Remove Arc done from All projects" }).click();
   expect(dialog.getByRole("list", { name: "Subscriptions" }).query()).toBeNull();
   await dialog.getByRole("button", { name: "Add subscription" }).click();
   await dialog
