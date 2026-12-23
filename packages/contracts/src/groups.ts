@@ -338,7 +338,10 @@ export const GroupProjection = Schema.Struct({
 });
 export type GroupProjection = typeof GroupProjection.Type;
 
-/** Start a new thread in the group and optionally inherit the initiating thread's other groups. */
+/**
+ * Start a new thread in the group. With `parentThreadId` it also joins that thread's plain groups
+ * and, when the group is a plain one, the only open initiative that thread is a member of.
+ */
 export const GroupThreadSource = Schema.Struct({
   groupId: GroupId,
   parentThreadId: Schema.optionalKey(ThreadId),

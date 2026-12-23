@@ -406,6 +406,7 @@ const make = Effect.gen(function* () {
     return candidate;
   });
 
+  /** Read-only. The caller has checked that the thread may read this group's documents. */
   const summaryMetadata = Effect.fn("AttachedDocuments.summaryMetadata")(function* (input: {
     readonly thread: ScopedThreadRef;
     readonly project: NonNullable<SelectInput["project"]>;
@@ -417,14 +418,7 @@ const make = Effect.gen(function* () {
     const group = input.projection.groups.find(({ id }) => id === input.groupId);
     if (
       group?.homeProject?.projectId !== input.project.id ||
-      group.homeProject.environmentId !== input.thread.environmentId ||
-      !input.projection.memberships.some(
-        ({ groupId, relation, thread }) =>
-          groupId === input.groupId &&
-          relation === "member" &&
-          thread.environmentId === input.thread.environmentId &&
-          thread.threadId === input.thread.threadId,
-      )
+      group.homeProject.environmentId !== input.thread.environmentId
     )
       return [];
     return yield* Effect.forEach(group.documentLinks ?? [], (link) =>

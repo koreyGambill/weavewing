@@ -19582,7 +19582,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                   environmentId: yield* environmentIdentity.getEnvironmentId,
                 },
               }
-            : {}),
+            : command.type === "thread.fork" && command.initiativeId !== undefined
+              ? {
+                  groupSource: {
+                    forkInitiativeId: command.initiativeId,
+                    environmentId: yield* environmentIdentity.getEnvironmentId,
+                  },
+                }
+              : {}),
         ...(command.type === "message.dispatch" &&
         command.replyRequested &&
         command.senderThreadId !== undefined

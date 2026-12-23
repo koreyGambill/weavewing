@@ -4357,6 +4357,11 @@ export const OrchestrationV2Command = Schema.Union([
         messageId: MessageId,
       }),
     ]),
+    /**
+     * The initiative the user forked from. The fork joins it when the source is a member. Otherwise
+     * it joins the only open initiative the source is a member of, or none when there are several.
+     */
+    initiativeId: Schema.optionalKey(GroupId),
     title: Schema.optional(TrimmedNonEmptyString),
     sideChat: Schema.optional(Schema.Boolean),
     /** Only the server sets this, for the hidden fork that checks a comment. */

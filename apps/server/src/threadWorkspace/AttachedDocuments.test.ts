@@ -475,6 +475,25 @@ it.effect("keeps current summary receipts scoped to the supplying goal link", ()
     ]);
     const detached = { ...scope, groups: [{ ...group, documentLinks: [] }, scope.groups[1]!] };
     expect(yield* documents.summaryMetadata({ ...inspect, projection: detached })).toEqual([]);
+    // A member of only the goal reads its initiative's documents, and cannot save summaries there.
+    const throughGoal = {
+      ...projection,
+      groups: [
+        { ...group, id: other, kind: "initiative" as const, parentId: null },
+        { ...group, kind: "goal" as const, parentId: other, documentLinks: [] },
+      ],
+      memberships: [projection.memberships[0]!],
+    };
+    expect(
+      yield* documents.summaryMetadata({ ...inspect, projection: throughGoal, groupId: other }),
+    ).toMatchObject([{ id: link.id, sourceRevision: missing[0]!.revision }]);
+    expect(
+      yield* documents.saveSummary({
+        ...save,
+        groupId: other,
+        readProjection: Effect.succeed(throughGoal),
+      }),
+    ).toEqual({ status: "unavailable-link" });
     expect(
       yield* documents.saveSummary({ ...save, readProjection: Effect.succeed(detached) }),
     ).toEqual({ status: "unavailable-link" });

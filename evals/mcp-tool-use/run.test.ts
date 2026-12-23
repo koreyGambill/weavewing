@@ -1,5 +1,4 @@
 // @effect-diagnostics nodeBuiltinImport:off
-import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -25,6 +24,7 @@ import { projectComposerContextForProvider } from "@weave/shared/composerContext
 import {
   answerToolCall,
   buildBase,
+  evalCommand,
   buildMessages,
   failedEarly,
   executeCodex,
@@ -57,37 +57,39 @@ import { briefRoute, gradeDevice, shellInvocations } from "./device-grading.ts";
 import { taskPrompt } from "../../apps/server/src/mcp/delegatedTaskModes.ts";
 import { quotedText } from "../../packages/provider-core/src/server/quotedText.ts";
 
-it("builds the Codex decision recovery requests from the shipped template", () => {
-  const output = NodeChildProcess.execFileSync(
-    process.execPath,
-    [
-      NodePath.join(import.meta.dirname, "run.ts"),
-      "--cases",
-      NodePath.join(import.meta.dirname, "cases", "goal-decision-recovery.ndjson"),
-      "--model",
-      "gpt-6-luna",
-      "--shell-model",
-      "gpt-6.1-terra",
-      "--dry-run",
-    ],
-    { encoding: "utf8" },
-  );
-  const requests = output.trim().split("\n");
-  assert.lengthOf(requests, 2);
-  for (const request of requests) {
-    assert.lengthOf(request.match(/<weave_runtime>/g) ?? [], 1);
-    assert.notInclude(request, "<weave_runtime></weave_runtime>");
-    assert.notInclude(request, "t3_code_runtime");
-    assert.notInclude(request, "Claude Code attached this context");
-    assert.include(request, "# gitStatus");
-    assert.notInclude(request, "indigo-7");
-    assert.notInclude(request, "silver-2");
-    assert.include(request, "<weave_goals>");
-    assert.include(request, "61000000-0000-4000-8000-000000000001");
-    assert.include(request, '"type":"additional_tools"');
-    assert.include(request, '"name":"exec"');
-  }
-});
+it.effect("builds the Codex decision recovery requests from the shipped template", () =>
+  Effect.gen(function* () {
+    const requests: Array<string> = [];
+    yield* evalCommand(
+      [
+        "--cases",
+        NodePath.join(import.meta.dirname, "cases", "goal-decision-recovery.ndjson"),
+        "--model",
+        "gpt-6-luna",
+        "--shell-model",
+        "gpt-6.1-terra",
+        "--dry-run",
+      ],
+      (line) => requests.push(line),
+    );
+    assert.lengthOf(requests, 2);
+    for (const request of requests) {
+      assert.lengthOf(request.match(/<weave_runtime>/g) ?? [], 1);
+      assert.notInclude(request, "<weave_runtime></weave_runtime>");
+      assert.notInclude(request, "t3_code_runtime");
+      assert.notInclude(request, "Claude Code attached this context");
+      assert.include(request, "# gitStatus");
+      assert.notInclude(request, "indigo-7");
+      assert.notInclude(request, "silver-2");
+      assert.include(request, "<weave_goals>");
+      assert.include(request, "61000000-0000-4000-8000-000000000001");
+      assert.include(request, '"type":"additional_tools"');
+      assert.include(request, '"name":"exec"');
+    }
+  }).pipe(
+    Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, FetchHttpClient.layer)),
+  ),
+);
 
 it("grades Codex shell and subagent calls with the shared rules", () => {
   const calls = [

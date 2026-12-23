@@ -45,6 +45,7 @@ import { OrchestratorV2 } from "../Orchestrator.ts";
 import * as ProviderAdapterRegistry from "../ProviderAdapterRegistry.ts";
 import * as ProviderReplayHarness from "../testkit/ProviderReplayHarness.ts";
 import * as Notifications from "../../notifications/NotificationService.ts";
+import { eligibleGroups } from "../../threadWorkspace/documentSelection.ts";
 import * as Groups from "./GroupService.ts";
 import * as QuestionTargets from "./QuestionTargets.ts";
 import { TicketTracker } from "../../ticketTracker/TicketTracker.ts";
@@ -424,7 +425,7 @@ it.effect(
 );
 
 it.effect(
-  "copies memberships on group starts, forks, local delegates and provider-created children",
+  "places group starts, forks, local delegates and provider-created children beside their parent",
   () =>
     Effect.gen(function* () {
       yield* createProject(projectId);
@@ -452,7 +453,7 @@ it.effect(
             name: "Ship the API",
           },
           { type: "membership.add", groupId: goalId, threadId: parentThread, relation: "watches" },
-          { type: "membership.add", groupId: first, threadId: parentThread, relation: "watches" },
+          { type: "membership.add", groupId: first, threadId: parentThread },
           { type: "membership.add", groupId: second, threadId: parentThread },
           { type: "group.set-lead", groupId: first, threadId: parentThread },
         ],
@@ -654,7 +655,7 @@ it.effect(
       for (const child of [native, fork, delegate]) {
         assert.deepEqual(
           yield* groupIds(child),
-          child === delegate ? [first, second, goalId] : [first, second],
+          child === delegate ? [goalId] : child === native ? [first] : [first, second],
         );
         assert.isTrue(
           (yield* service.list(child)).memberships.every(
@@ -723,6 +724,175 @@ it.effect(
         threadId: parentThread,
       });
     }).pipe(Effect.provide(layer)),
+);
+
+it.effect("a helper or fork joins only the initiative it works on", () =>
+  Effect.gen(function* () {
+    yield* createProject(projectId);
+    const watcher = ThreadId.make("watching-thread");
+    const goalOnly = ThreadId.make("goal-only-thread");
+    for (const id of [parentThread, memberThread, watcher, goalOnly]) yield* createThread(id);
+    const service = yield* Groups.GroupService;
+    const engine = yield* OrchestratorV2;
+    const sink = yield* EventSinkV2;
+    const initiative = (groupId: GroupId): GroupCommand => ({
+      ...createGroup(groupId),
+      type: "group.create",
+      name: groupId,
+      kind: "initiative",
+    });
+    const unjoined = third;
+    yield* service.dispatch({
+      commandId: CommandId.make("seed-initiatives"),
+      commands: [
+        initiative(first),
+        initiative(second),
+        initiative(unjoined),
+        { type: "group.create", groupId: goalId, kind: "goal", parentId: second, name: "Goal" },
+        { type: "group.create", groupId: fourth, kind: "goal", parentId: unjoined, name: "Other" },
+        { type: "membership.add", groupId: first, threadId: parentThread },
+        { type: "membership.add", groupId: second, threadId: parentThread },
+        { type: "membership.add", groupId: first, threadId: memberThread },
+        { type: "membership.add", groupId: second, threadId: memberThread, relation: "watches" },
+        { type: "membership.add", groupId: first, threadId: watcher, relation: "watches" },
+        { type: "membership.add", groupId: goalId, threadId: goalOnly },
+      ],
+    });
+    const joined = Effect.fn("groupTest.joined")(function* (threadId: ThreadId) {
+      const { memberships } = yield* service.list(threadId);
+      assert.isTrue(memberships.every(({ relation }) => relation === "member"));
+      return memberships.map(({ groupId }) => groupId).sort();
+    });
+    const template = (yield* engine.getThreadRecords(parentThread, [])).thread;
+    const helperOf = Effect.fn("groupTest.helperOf")(function* (parent: ThreadId, name: string) {
+      const id = ThreadId.make(name);
+      yield* sink.write({
+        events: [
+          {
+            id: EventId.make(`${name}:create`),
+            type: "thread.created",
+            threadId: id,
+            occurredAt: yield* DateTime.now,
+            payload: {
+              ...template,
+              id,
+              lineage: {
+                parentThreadId: parent,
+                rootThreadId: parent,
+                relationshipToParent: "subagent",
+              },
+            },
+          },
+        ],
+      });
+      return yield* joined(id);
+    });
+    assert.deepEqual(yield* helperOf(parentThread, "helper-of-two"), []);
+    assert.deepEqual(yield* helperOf(memberThread, "helper-of-one"), [first]);
+    assert.deepEqual(yield* helperOf(watcher, "helper-of-watcher"), []);
+    assert.deepEqual(yield* helperOf(goalOnly, "helper-of-goal-member"), []);
+    assert.deepEqual(yield* helperOf(ThreadId.make("helper-of-one"), "nested-helper"), [first]);
+    assert.deepEqual(yield* helperOf(ThreadId.make("helper-of-two"), "nested-unplaced"), []);
+
+    const now = yield* DateTime.now;
+    const runId = RunId.make("finished-run");
+    yield* sink.write({
+      events: [
+        {
+          id: EventId.make("finished-run"),
+          type: "run.created",
+          threadId: parentThread,
+          runId,
+          occurredAt: now,
+          payload: {
+            id: runId,
+            threadId: parentThread,
+            ordinal: 1,
+            providerInstanceId: instanceId,
+            modelSelection,
+            providerThreadId: null,
+            userMessageId: MessageId.make("finished-message"),
+            rootNodeId: null,
+            activeAttemptId: null,
+            status: "completed",
+            queuePosition: null,
+            requestedAt: now,
+            startedAt: now,
+            completedAt: now,
+            checkpointId: null,
+            contextHandoffId: null,
+          },
+        },
+      ],
+    });
+    const fork = (name: string, initiativeId?: GroupId) =>
+      engine.dispatch({
+        type: "thread.fork",
+        commandId: CommandId.make(name),
+        sourceThreadId: parentThread,
+        targetThreadId: ThreadId.make(name),
+        sourcePoint: { type: "run", runId },
+        ...(initiativeId === undefined ? {} : { initiativeId }),
+        createdBy: "user",
+        creationSource: "web",
+      });
+    yield* fork("plain-fork");
+    assert.deepEqual(yield* joined(ThreadId.make("plain-fork")), []);
+    yield* fork("placed-fork", second);
+    assert.deepEqual(yield* joined(ThreadId.make("placed-fork")), [second]);
+    // Naming an initiative its source is not in gives a fork no access the source lacks.
+    yield* fork("misplaced-fork", unjoined);
+    assert.deepEqual(yield* joined(ThreadId.make("misplaced-fork")), []);
+
+    yield* engine.dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make("start-parent"),
+      threadId: parentThread,
+      messageId: MessageId.make("start-parent"),
+      text: "Start parent",
+      attachments: [],
+      origin: { kind: "user" },
+      dispatchMode: { type: "start_immediately" },
+      createdBy: "user",
+      creationSource: "web",
+    });
+    const parentRun = (yield* engine.getThreadProjection(parentThread)).runs.at(-1)!;
+    const delegate = Effect.fn("groupTest.delegate")(function* (goal: GroupId) {
+      const { storedEvents } = yield* engine.dispatch({
+        type: "delegated_task.request",
+        commandId: CommandId.make(`delegate:${goal}`),
+        goalId: goal,
+        parentThreadId: parentThread,
+        parentRunId: parentRun.id,
+        parentNodeId: parentRun.rootNodeId!,
+        task: "Inspect the change",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        completionWake: "always",
+        createdBy: "agent",
+        creationSource: "mcp",
+      });
+      return storedEvents.find(({ event }) => event.type === "thread.created")!.event.threadId;
+    });
+    const goalHelper = yield* delegate(goalId);
+    assert.deepEqual(yield* joined(goalHelper), [goalId]);
+    assert.deepEqual(yield* helperOf(goalHelper, "helper-of-goal-helper"), []);
+    assert.deepEqual(yield* joined(yield* delegate(fourth)), [fourth]);
+    // The goal alone still brings the initiative's documents into the helper's context.
+    const context = yield* service.list(goalHelper, true);
+    assert.deepEqual(
+      [...eligibleGroups(context, { environmentId, threadId: goalHelper })].sort(),
+      [second, goalId].sort(),
+    );
+
+    yield* service.dispatch({
+      commandId: CommandId.make("finish-second"),
+      commands: [{ type: "group.set-status", groupId: second, status: "done" }],
+    });
+    assert.deepEqual(yield* helperOf(parentThread, "helper-of-one-still-open"), [first]);
+    assert.deepEqual(yield* joined(parentThread), [first, second]);
+  }).pipe(Effect.provide(layer)),
 );
 
 it.effect(
