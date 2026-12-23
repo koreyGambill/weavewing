@@ -91,7 +91,7 @@ export function GoalEvidence({
       : null,
   );
   const page = query.error ? null : query.data;
-  function matchesCompletion(ref: GoalCompletionRef | undefined) {
+  function matchesCompletion(ref: Partial<GoalCompletionRef> | undefined) {
     return (
       ref?.goalId === evidenceFor.goalId &&
       ref.completionSequence === evidenceFor.completionSequence

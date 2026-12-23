@@ -1,9 +1,9 @@
 // @effect-diagnostics nodeBuiltinImport:off - uses Node helpers for hashing, machine capacity and terminal output.
 // Runs CI's fast checks for this branch's changes: format and lint of the
 // changed files, knip, generated GraphQL operations, typecheck of the affected
-// packages and their dependents, the test files beside or importing the changed files, and
-// the cross-file checks those miss (agent context budget, React Compiler
-// coverage of the changed client files).
+// packages and their dependents, the test files beside the changed files, importing them or
+// importing a module that does, and the cross-file checks those miss (agent
+// context budget, React Compiler coverage of the changed client files).
 // A dependency change also gets the unused-patch install check below. CI still
 // runs the full test suites and the jobs listed in the summary.
 //
@@ -251,7 +251,7 @@ export const comparisonBase = Effect.fn("checkChanged.comparisonBase")(function*
 });
 
 // A changed module or package entry that would select more tests than this is left to CI.
-// Of the modules changed in 100 recent commits, 95% selected 24 or fewer.
+// Of the modules changed in 100 recent commits, 95% selected 24 or fewer through direct importers.
 const IMPORTING_TEST_LIMIT = 30;
 
 // CI's lint and knip also read Astro components' frontmatter.
@@ -439,9 +439,9 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   const { affected, outputs } = decide(files, packages, false);
 
   // Changed tests, tests beside a changed file (foo.ts -> foo.test.ts), and tests
-  // that import it (lib/importing-tests.ts). Vitest's `related` follows the whole
-  // graph: one leaf server file pulled in 252 of 406 server test files and took
-  // 7 minutes. CI runs the rest.
+  // that import it or one of its direct importers (lib/importing-tests.ts). Vitest's
+  // `related` follows the whole graph: one leaf server file pulled in 252 of 406
+  // server test files and took 7 minutes. CI runs the rest.
   const tests = new Set(code.filter((file) => TEST.test(file)));
   for (const file of code) {
     const dir = path.dirname(file);
@@ -745,9 +745,10 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   if (ciOnly.length > 0) summary.push(`  CI also runs: ${ciOnly.join(", ")}`);
   if (!runPatchCheck) summary.push("  unused patch check skipped: no dependency files changed");
   if (!runKnip) summary.push("  knip skipped: no code or manifest changed");
-  for (const { module, specifier, tests: count } of importers.skipped) {
+  for (const { module, specifier, tests: count, throughImporters } of importers.skipped) {
     const through = specifier ? ` (${specifier})` : "";
-    summary.push(`  ${count} tests importing ${module}${through} skipped: CI runs them`);
+    const selected = throughImporters ? "more tests one import away from" : "tests importing";
+    summary.push(`  ${count} ${selected} ${module}${through} skipped: CI runs them`);
   }
   yield* Console.log(`\n${summary.join("\n")}`);
 

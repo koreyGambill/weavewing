@@ -20,6 +20,9 @@ import {
   type GroupCommand,
   type GroupDispatchInput,
   type GroupAttachExternalDocumentInput,
+  type GoalPhase,
+  type GoalPhases,
+  type GoalPhasesInput,
   type GroupHistoryInput,
   type GroupHistoryPage,
   type GroupMembership,
@@ -56,6 +59,7 @@ import { getRouter } from "../../router";
 import { randomUUID } from "../../lib/utils";
 import {
   answerRpc,
+  emitThreadShell,
   ENVIRONMENT_ID,
   installFakeEnvironment,
   PROJECT_ID,
@@ -123,6 +127,7 @@ const setup = Effect.fnUntraced(function* (
     active?: boolean;
     completed?: boolean;
     repeated?: boolean | "sparse";
+    phases?: readonly GoalPhase[];
     evidence?: boolean;
     unchangedNote?: boolean;
     /** Adds a second initiative the lead thread leads, with one goal. */
@@ -587,7 +592,7 @@ const setup = Effect.fnUntraced(function* (
             changes: [],
             evidence: {
               goalId: command.groupId,
-              completionSequence: command.completionSequence,
+              completionSequence: command.completionSequence!,
               report: command.report,
             },
           });
@@ -836,6 +841,15 @@ const setup = Effect.fnUntraced(function* (
     );
   });
   const history = answerRpc(WS_METHODS.groupsHistory, loadHistory);
+  const loadPhases = vi.fn(({ limit = 20 }: GoalPhasesInput) => {
+    const all = options.phases ?? [];
+    return Effect.succeed<GoalPhases>({
+      phases: all.slice(0, limit),
+      earlier: Math.max(0, all.length - limit),
+      more: false,
+    });
+  });
+  const phases = answerRpc(WS_METHODS.groupsGoalPhases, loadPhases);
   const doneTickets = new Set<string>();
   const ticketStates = vi.fn(() =>
     Effect.map(SubscriptionRef.get(live), (projection) =>
@@ -857,15 +871,29 @@ const setup = Effect.fnUntraced(function* (
     refusal,
     doneTickets,
     ticketStates,
+    /** Tells of a report on First goal, which changes nothing else about it. */
+    report: SubscriptionRef.update(live, (value) =>
+      value
+        ? {
+            ...value,
+            sequence: value.sequence + 1,
+            groups: value.groups.map((group) =>
+              group.id === firstId ? { ...group, reportedSequence: 99 } : group,
+            ),
+          }
+        : value,
+    ),
     bump: SubscriptionRef.update(live, (value) =>
       value ? { ...value, sequence: value.sequence + 1 } : value,
     ),
     lead,
     helper,
+    workers,
     commands,
     dispatchGroup,
     evidenceIds,
     loadHistory,
+    loadPhases,
     subscribe,
     pageUrl: `/initiatives/${initiativeId}?initiativeEnvironment=${ENVIRONMENT_ID}`,
     goalUrl: (goalId: GroupId) =>
@@ -876,6 +904,7 @@ const setup = Effect.fnUntraced(function* (
       localStorage.removeItem(`weave:initiative-close-dismissed:${ENVIRONMENT_ID}:${initiativeId}`);
       localStorage.removeItem(`weave:subgoal-offer-dismissed:${ENVIRONMENT_ID}:${firstId}`);
       history[Symbol.dispose]();
+      phases[Symbol.dispose]();
       dispatch[Symbol.dispose]();
       subscription[Symbol.dispose]();
       environment[Symbol.dispose]();
@@ -934,13 +963,25 @@ async function openArcSummary(name = "Improve navigation") {
   await expect.element(arcHeading(name)).toBeVisible();
 }
 
-/** Opens one section of an opened goal's More. */
-async function openMore(
+/** Opens one tab of an opened goal. */
+async function openTab(
   goal: string,
+  tab: "Phases" | "Decisions" | "Evidence" | "Threads" | "Documents",
+  within: Pick<typeof page, "getByRole"> = page,
+) {
+  await within
+    .getByRole("tablist", { name: `About ${goal}`, exact: true })
+    .getByRole("tab", { name: new RegExp(`^${tab}`) })
+    .click();
+}
+
+/** Opens one section of an arc's More. */
+async function openMore(
+  arc: string,
   section: string,
   within: Pick<typeof page, "getByRole"> = page,
 ) {
-  const name = `More about ${goal}`;
+  const name = `More about ${arc}`;
   const more = within.getByRole("button", { name, exact: true });
   await expect.element(more).toBeVisible();
   if (more.element().getAttribute("aria-expanded") !== "true") await more.click();
@@ -1023,7 +1064,8 @@ it.effect(
         await strip.getByRole("button", { name: "Add goal to Improve navigation" }).click();
         let dialog = page.getByRole("dialog", { name: "Add goal" });
         await dialog.getByLabelText("Name").fill("New goal");
-        await dialog.getByLabelText("Summary").fill("New summary");
+        await dialog.getByLabelText("What it is for").fill("Orders should export.");
+        await dialog.getByLabelText("Status now").fill("New summary");
         await dialog.getByRole("button", { name: "Add goal" }).click();
         await goalLine("New goal").click();
         await goalAction("New goal", "Edit");
@@ -1036,7 +1078,7 @@ it.effect(
         await dialog.getByRole("combobox", { name: "Thread", exact: true }).click();
         await page.getByRole("option", { name: "Helper thread", exact: true }).click();
         await dialog.getByRole("button", { name: "Link thread" }).click();
-        await openMore("Renamed goal", "Threads", strip);
+        await openTab("Renamed goal", "Threads", strip);
         const linked = strip.getByRole("region", { name: "Goal threads" });
         await expect
           .element(linked.getByRole("link", { name: "Helper thread", exact: true }))
@@ -1055,6 +1097,7 @@ it.effect(
           "group.set-status",
           "group.set-status",
           "group.create",
+          "group.set-purpose",
           "group.set-notes",
           "group.rename",
           "membership.add",
@@ -1127,8 +1170,8 @@ it.effect("lists each led initiative's goals one line each and opens a goal's no
       await goalLine("First goal").click();
       const other = goalLine("Other goal");
       expect(other.element().parentElement!.textContent).toContain("No thread linked");
-      // With nothing recorded, one muted line says so instead of three empty answers.
-      const blank = strip.getByText("No note, checks or questions yet", { exact: true });
+      // With nothing recorded, muted lines say so.
+      const blank = strip.getByText(/^No work yet\./);
       await expect.element(blank).not.toBeInTheDocument();
       await other.click();
       await expect.element(other).toHaveAttribute("aria-expanded", "true");
@@ -1136,9 +1179,6 @@ it.effect("lists each led initiative's goals one line each and opens a goal's no
       await expect
         .element(strip.getByRole("button", { name: "Actions for Other goal" }))
         .toBeVisible();
-      // Confirmation sits behind More, out of the reading path.
-      expect(strip.getByRole("button", { name: "Confirm", exact: true }).query()).toBeNull();
-      await openMore("Other goal", "Note", strip);
       await strip.getByRole("button", { name: "Confirm", exact: true }).click();
       expect(fixture.commands).toEqual([{ type: "group.confirm", groupId: expect.anything() }]);
       await other.click();
@@ -1378,11 +1418,11 @@ it.effect("browses finished initiatives and attributes live sessions only to ass
       );
       expect(names.slice(0, 2)).toEqual(["Review the draft", "Choose a date"]);
       await recent.getByRole("button", { name: /^First goal/ }).click();
-      await openMore("First goal", "Note", recent);
+      await openTab("First goal", "Documents", recent);
       await expect
         .element(recent.getByRole("link", { name: "BW-2" }))
         .toHaveAttribute("href", "https://tracker.example/BW-2");
-      await openMore("First goal", "History", recent);
+      await openTab("First goal", "Phases", recent);
       await recent.getByRole("button", { name: "Every change", exact: true }).click();
       await expect
         .element(
@@ -1393,11 +1433,11 @@ it.effect("browses finished initiatives and attributes live sessions only to ass
       const tool = arcPage();
       await arcRow("First goal").click();
       await expect.element(tool.getByText(/The first draft is ready\./).first()).toBeVisible();
-      await openMore("First goal", "Note", tool);
+      await openTab("First goal", "Documents", tool);
       await expect
         .element(tool.getByRole("link", { name: "BW-2" }))
         .toHaveAttribute("href", "https://tracker.example/BW-2");
-      await openMore("First goal", "History", tool);
+      await openTab("First goal", "Phases", tool);
       await tool.getByRole("button", { name: "Every change", exact: true }).click();
       const goalHistory = tool.getByRole("region", { name: "Every change" });
       await expect
@@ -1409,7 +1449,7 @@ it.effect("browses finished initiatives and attributes live sessions only to ass
       await tool.getByRole("button", { name: "All arcs" }).click();
       await arcRow("Plan the release").click();
       await arcRow("Choose a date").click();
-      await openMore("Choose a date", "History", tool);
+      await openTab("Choose a date", "Evidence", tool);
       await expect.element(tool.getByRole("button", { name: "Completion report" })).toBeVisible();
       await tool.getByRole("button", { name: "Plan the release", exact: true }).click();
       await expect.element(arcHeading("Plan the release")).toBeVisible();
@@ -2075,11 +2115,11 @@ it.effect("shows a goal’s recorded changes on its full card without opening an
       const card = page.getByRole("article", { name: "First goal", exact: true });
       // Nothing reads the history until it is asked for.
       expect(fixture.loadHistory).not.toHaveBeenCalled();
-      await openMore("First goal", "History", card);
-      await expect.element(card.getByRole("list", { name: "Timeline" })).toBeVisible();
+      await openTab("First goal", "Phases", card);
       const toggle = card.getByRole("button", { name: "Every change", exact: true });
       await expect.element(toggle).toBeVisible();
       await toggle.click();
+      await expect.element(card.getByRole("list", { name: "Timeline" })).toBeVisible();
       const history = card.getByRole("region", { name: "Every change" });
       await expect.element(history.getByText("You", { exact: true })).toBeVisible();
       const time = history.getByRole("time").first();
@@ -2120,7 +2160,7 @@ it.effect(
         await goalsButton().click();
         await goalLine("First goal").click();
         const strip = page.getByRole("region", { name: "Arc goals" });
-        await openMore("First goal", "History", strip);
+        await openTab("First goal", "Phases", strip);
         await strip.getByRole("button", { name: "Every change", exact: true }).click();
         const history = strip.getByRole("region", { name: "Every change" });
         const entry = history.getByRole("listitem").first();
@@ -2153,7 +2193,7 @@ it.effect("compares separate completions of the same goal without changing the c
     using fixture = yield* setup({ completed: true, repeated: true });
     yield* Effect.promise(async () => {
       await using _app = await openApp(fixture.goalUrl(fixture.firstId));
-      await openMore("First goal", "History");
+      await openTab("First goal", "Evidence");
       await page.getByRole("button", { name: "Completion report", exact: true }).click();
       const report = page.getByRole("region", { name: "Completion report" });
       await expect.element(report.getByText(/The new navigation is ready/)).toBeVisible();
@@ -2178,9 +2218,8 @@ it.effect("compares separate completions of the same goal without changing the c
       await vi.waitFor(() => expect(writeText).toHaveBeenCalledWith("Original report"));
       await report.getByRole("button", { name: "Newer completion" }).click();
       await expect.element(report.getByText(/The new navigation is ready/)).toBeVisible();
-      await openMore("First goal", "Note");
       await expect
-        .element(page.getByRole("region", { name: "More about First goal" }).getByText(laterNote))
+        .element(page.getByRole("article", { name: "First goal" }).getByText(laterNote))
         .toBeVisible();
     });
   }),
@@ -2191,7 +2230,7 @@ it.effect("retries an evidence draft and scopes corrections to the selected comp
     using fixture = yield* setup({ completed: true, repeated: true, evidence: true });
     yield* Effect.promise(async () => {
       await using _app = await openApp(fixture.goalUrl(fixture.firstId));
-      await openMore("First goal", "History");
+      await openTab("First goal", "Evidence");
       await page.getByRole("button", { name: "Completion report", exact: true }).click();
       const report = page.getByRole("region", { name: "Completion report" });
       await report.getByRole("button", { name: "Evidence", exact: true }).click();
@@ -2256,7 +2295,7 @@ it.effect("skips sparse pages when returning to the newer completion", () =>
     using fixture = yield* setup({ completed: true, repeated: "sparse" });
     yield* Effect.promise(async () => {
       await using _app = await openApp(fixture.goalUrl(fixture.firstId));
-      await openMore("First goal", "History");
+      await openTab("First goal", "Evidence");
       await page.getByRole("button", { name: "Completion report", exact: true }).click();
       const report = page.getByRole("region", { name: "Completion report" });
       const more = report.getByRole("button", { name: "Search older history" });
@@ -2302,7 +2341,7 @@ it.effect("recovers the completion note from older history in Arc and Goals", ()
       await using app = await openApp(fixture.goalUrl(fixture.firstId));
       // Nothing reads the history until it is asked for.
       expect(fixture.loadHistory).not.toHaveBeenCalled();
-      await openMore("First goal", "History");
+      await openTab("First goal", "Evidence");
       const disclosure = page.getByRole("button", { name: "Completion report", exact: true });
       await expect.element(disclosure).toBeVisible();
       await disclosure.click();
@@ -2325,7 +2364,7 @@ it.effect("recovers the completion note from older history in Arc and Goals", ()
         search: { focusGoal: fixture.firstId },
       });
       const strip = page.getByRole("region", { name: "Arc goals" });
-      await openMore("First goal", "History", strip);
+      await openTab("First goal", "Evidence", strip);
       await strip.getByRole("button", { name: "Completion report", exact: true }).click();
       await report.getByRole("button", { name: "Search older history" }).click();
       await expect.element(report.getByRole("link", { name: "Helper thread" })).toBeVisible();
@@ -2418,7 +2457,7 @@ it.effect("attaches a hosting-machine Markdown path and detaches its link", () =
     using _external = answerRpc(WS_METHODS.groupsAttachExternalDocument, attach);
     yield* Effect.promise(async () => {
       await using _app = await openApp(fixture.goalUrl(fixture.firstId));
-      await openMore("First goal", "Documents");
+      await openTab("First goal", "Documents");
       const documents = page.getByRole("region", { name: "First goal documents" });
       await documents.getByRole("button", { name: "Add document" }).click();
       await documents
@@ -2445,7 +2484,7 @@ it.effect("attaches a project document and detaches its link", () =>
     using fixture = yield* setup();
     yield* Effect.promise(async () => {
       await using _app = await openApp(fixture.goalUrl(fixture.firstId));
-      await openMore("First goal", "Documents");
+      await openTab("First goal", "Documents");
       const documents = page.getByRole("region", { name: "First goal documents" });
       await documents.getByRole("button", { name: "Add document" }).click();
       const path = documents.getByRole("textbox", { name: "Markdown path" });
@@ -2582,7 +2621,7 @@ it.effect(
     }),
 );
 
-it.effect("keeps confirmation under More and confirms a stale goal from there", () =>
+it.effect("says who confirmed a goal and confirms a stale one", () =>
   Effect.gen(function* () {
     using fixture = yield* setup({ confirmed: true });
     yield* Effect.promise(async () => {
@@ -2590,8 +2629,6 @@ it.effect("keeps confirmation under More and confirms a stale goal from there", 
       const goal = (name: string) => arcPage().getByRole("article", { name, exact: true });
       const other = goal("Other goal");
       await expect.element(arcHeading("Other goal")).toBeVisible();
-      expect(other.getByText(/^Confirmed /).query()).toBeNull();
-      await openMore("Other goal", "Note", other);
       await expect.element(other.getByText(/^Confirmed .* by Helper thread$/)).toBeVisible();
       await expect.element(other.getByRole("link", { name: "Helper thread" })).toBeVisible();
       expect(other.getByLabelText("Stale goal").query()).toBeNull();
@@ -2599,7 +2636,6 @@ it.effect("keeps confirmation under More and confirms a stale goal from there", 
       await page.getByRole("button", { name: "All arcs" }).click();
       await arcRow("First goal").click();
       const first = goal("First goal");
-      await openMore("First goal", "Note", first);
       await expect.element(first.getByLabelText("Stale goal")).toBeVisible();
       await expect.element(first.getByText(/^Updated /)).toBeVisible();
       await first.getByRole("button", { name: "Confirm", exact: true }).click();
@@ -2737,6 +2773,7 @@ it.effect("counts, lists first and opens the exact approval a helper's helper wa
         .element(strip.getByText("1 thread waiting on you · 1 question", { exact: true }))
         .toBeVisible();
       await goalLine("Other goal").click();
+      await openTab("Other goal", "Evidence", strip);
       // A check marked in progress stays still while no thread works on its goal.
       await expect.element(strip.getByRole("img", { name: "In progress" })).toBeVisible();
       await goalLine("First goal").click();
@@ -2754,7 +2791,7 @@ it.effect("counts, lists first and opens the exact approval a helper's helper wa
   }),
 );
 
-it.effect("closes More, not the panel around it, on Escape, and keeps withdrawn decisions", () =>
+it.effect("walks a goal's tabs by keyboard and keeps withdrawn decisions", () =>
   Effect.gen(function* () {
     using fixture = yield* setup({
       withdrawn: true,
@@ -2765,12 +2802,12 @@ it.effect("closes More, not the panel around it, on Escape, and keeps withdrawn 
         `/${ENVIRONMENT_ID}/${fixture.lead.id}?focusGoal=${fixture.firstId}`,
       );
       const strip = page.getByRole("region", { name: "Arc goals" });
-      await openMore("First goal", "Decisions", strip);
+      await openTab("First goal", "Phases", strip);
+      await userEvent.keyboard("{ArrowRight}");
+      await expect.element(strip.getByRole("tab", { name: /^Decisions/ })).toHaveFocus();
       await expect.element(strip.getByText("Ship on Friday")).toBeVisible();
-      await userEvent.keyboard("{Escape}");
+      await userEvent.keyboard("{End}");
       await expect.element(strip.getByText("Ship on Friday")).not.toBeInTheDocument();
-      const more = strip.getByRole("button", { name: "More about First goal", exact: true });
-      await expect.element(more).toHaveFocus();
       await userEvent.keyboard("{Escape}");
       await expect.element(strip).not.toBeInTheDocument();
     });
@@ -2929,6 +2966,7 @@ it.effect(
               command.status === "done",
           );
         await expect.element(goalLine("Sub B")).toBeVisible();
+        await openTab("First goal", "Evidence", strip);
         await expect.element(strip.getByText("No checks yet · 1 of 2 parts done")).toBeVisible();
         await expect.element(strip.getByText("3 open goals", { exact: true })).toBeVisible();
         await expect.element(offer).not.toBeInTheDocument();
@@ -3045,7 +3083,6 @@ it.effect("pauses and blocks a goal with a reason it shows, edits and clears on 
       await expect
         .element(goalLine("First goal"))
         .toHaveAccessibleName("First goal, Paused: Release freeze");
-      await openMore("First goal", "Note", strip);
       await strip.getByRole("button", { name: "Edit reason" }).click();
       dialog = page.getByRole("dialog", { name: "Edit reason" });
       // The label's accessible name includes the field's current text, so find the field by role.
@@ -3256,16 +3293,15 @@ it.effect(
         expect(first.element().querySelector('[role="status"]')).toBeNull();
 
         await goalLine("Other goal").click();
-        // The running thread started after the note, so it speaks first and the note keeps its age.
         await expect.element(strip.getByRole("link", { name: "Worker 0" })).toBeVisible();
-        await expect.element(strip.getByText(/: Keyboard paging works/)).toBeVisible();
-        // Opening More must not move the control that opened it.
-        const more = strip.getByRole("button", { name: "More about Other goal", exact: true });
+        await expect.element(strip.getByText(/^Keyboard paging works/)).toBeVisible();
+        // Changing tabs must not move the tabs.
+        const more = strip.getByRole("tablist", { name: "About Other goal", exact: true });
         const moreOffset = () =>
           more.element().getBoundingClientRect().top -
           goalLine("Other goal").element().getBoundingClientRect().top;
         const before = moreOffset();
-        await openMore("Other goal", "Threads", strip);
+        await openTab("Other goal", "Threads", strip);
         expect(moreOffset()).toBe(before);
         const sessions = strip.getByRole("region", { name: "Goal threads" });
         await expect.element(sessions.getByText("Worker 0")).toBeVisible();
@@ -3322,7 +3358,7 @@ it.effect(
         const done = await goalRow("Other goal");
         expect(done.element().querySelector('[data-work-status="working"]')).toBeNull();
         await expect.element(done.getByRole("img", { name: "Done" })).toBeVisible();
-        await openMore("Other goal", "Threads", strip);
+        await openTab("Other goal", "Threads", strip);
         // Only the recorded status says done; the session still running stays in its list.
         await expect.element(sessions.getByText(/^running · /)).toBeVisible();
       });
@@ -3363,6 +3399,268 @@ it.effect("offers older initiative flags from a lead without goal assignments", 
       const section = page.getByRole("region", { name: "Improve navigation" });
       await section.getByRole("button", { name: "Received and dismissed" }).first().click();
       await expect.element(section.getByText("Older flags in Lead thread").first()).toBeVisible();
+    });
+  }),
+);
+
+it.effect("opens a contributor, a picture and the phase that fixed a finding", () =>
+  Effect.gen(function* () {
+    const by = (threadId: string, title: string): GoalPhase["contributors"][number] => ({
+      thread: { environmentId: ENVIRONMENT_ID, threadId: ThreadId.make(threadId) },
+      title,
+      subagent: threadId !== "lead",
+      glyphSeed: null,
+      model: null,
+      kind: "review",
+      state: "finished",
+      turns: 1,
+      workedMs: 60_000,
+      report: null,
+      files: [],
+    });
+    const contributors = [
+      by("helper", "Second review"),
+      by("lead", "Arc page"),
+      by("c", "Third"),
+      by("d", "Fourth"),
+      by("e", "Fifth"),
+    ];
+    const pictures = vi.fn(() =>
+      Effect.succeed({
+        relativeUrl: "/favicon.ico",
+        expiresAt: Date.parse("2099-01-01T00:00:00.000Z"),
+      }),
+    );
+    using _assets = answerRpc(WS_METHODS.assetsCreateUrl, pictures);
+    using fixture = yield* setup({
+      assigned: [{ goal: "first", status: "running", startedAt: Date.parse(confirmedAt) }],
+      phases: [
+        {
+          id: "review",
+          kind: "review",
+          startedAt: confirmedAt,
+          endedAt: confirmedAt,
+          contributors,
+          findings: [
+            {
+              number: 1,
+              text: "Empty exports fail",
+              state: "fixed",
+              settledBy: "build",
+            },
+          ],
+          results: [
+            {
+              sequence: 5,
+              at: confirmedAt,
+              thread: contributors[0]!.thread,
+              completion: false,
+              report: {
+                kind: "review",
+                summary: "Not yet",
+                files: [{ name: "After", attachmentId: "kept-picture" }],
+              },
+            },
+          ],
+          answer: null,
+        },
+        {
+          id: "build",
+          kind: "implementation",
+          startedAt: confirmedAt,
+          endedAt: confirmedAt,
+          contributors: [],
+          findings: [],
+          results: [
+            {
+              sequence: 6,
+              at: confirmedAt,
+              thread: contributors[1]!.thread,
+              completion: false,
+              report: { kind: "implementation", summary: "Exports work when empty" },
+            },
+          ],
+          answer: null,
+        },
+      ],
+    });
+    yield* Effect.promise(async () => {
+      await using _app = await openApp(fixture.goalUrl(fixture.firstId));
+      await page.getByRole("button", { name: "Maximize side panel" }).click();
+      const goal = page.getByRole("article", { name: "First goal" });
+      const phase = goal.getByRole("button", { name: /Not yet/ });
+      await expect.element(phase).toHaveAttribute("aria-expanded", "false");
+      await expect
+        .element(goal.getByRole("img", { name: "Subagent “Fourth”, Subagent “Fifth”" }))
+        .toHaveTextContent("+2");
+      await expect.element(goal.getByRole("link", { name: "Thread “Arc page”" })).toBeVisible();
+      // Reading the pictures waits for the phase.
+      expect(pictures).not.toHaveBeenCalled();
+      await phase.click();
+      await goal.getByRole("button", { name: "Open After" }).click();
+      const viewer = page.getByRole("dialog");
+      await expect.element(viewer).toBeVisible();
+      await userEvent.keyboard("{Escape}");
+      await expect.element(viewer).not.toBeInTheDocument();
+      const build = goal.getByRole("button", { name: /^Build Exports work/ });
+      await expect.element(build).toHaveAttribute("aria-expanded", "false");
+      await goal.getByRole("button", { name: "Build", exact: true }).click();
+      await expect.element(build).toHaveAttribute("aria-expanded", "true");
+      await expect.element(build).toHaveFocus();
+      await phase.click();
+
+      const reads = fixture.loadPhases.mock.calls.length;
+      // A working thread changes all the time; only the end of its run is news for the goal.
+      const [worker] = fixture.workers;
+      const change = async (shell: object, title: string) => {
+        await emitThreadShell({ ...worker!, title, shell: { ...worker!.shell, ...shell } });
+        await expect.element(goal.getByRole("link", { name: title }).first()).toBeVisible();
+      };
+      await goal.getByRole("tab", { name: /^Threads/ }).click();
+      await change({}, "Still working");
+      await change({}, "Working on");
+      expect(fixture.loadPhases).toHaveBeenCalledTimes(reads);
+      await change({ status: "completed" }, "Finished");
+      await vi.waitFor(() => expect(fixture.loadPhases).toHaveBeenCalledTimes(reads + 1));
+      await goal.getByRole("tab", { name: /^Phases/ }).click();
+
+      const glyph = goal.getByRole("link", { name: "Subagent “Second review”" });
+      await glyph.hover();
+      await expect.element(page.getByText("Subagent “Second review”")).toBeVisible();
+      await glyph.click();
+      await expect.element(phase).toHaveAttribute("aria-expanded", "false");
+    });
+  }),
+);
+
+it.effect("reads an open goal's phases again for a report, and when the arc's lead waits", () =>
+  Effect.gen(function* () {
+    using fixture = yield* setup();
+    const app = yield* Effect.promise(() => openApp(fixture.goalUrl(fixture.firstId)));
+    yield* Effect.addFinalizer(() => Effect.promise(() => app[Symbol.asyncDispose]()));
+    const settled = page.getByText(
+      "No work yet. Phases appear here once an agent works on this goal.",
+    );
+    yield* Effect.promise(async () => {
+      await expect.element(settled).toBeVisible();
+      // The threads load beside the goal, and the lead's run is part of what is watched.
+      await expect.element(page.getByText("Lead thread").first()).toBeVisible();
+    });
+    const reads = fixture.loadPhases.mock.calls.length;
+    yield* fixture.bump;
+    yield* fixture.report;
+    yield* Effect.promise(() =>
+      vi.waitFor(() => expect(fixture.loadPhases.mock.calls.length).toBeGreaterThan(reads)),
+    );
+    expect(fixture.loadPhases).toHaveBeenCalledTimes(reads + 1);
+    // The arc's lead can report on a goal it never joined, so its stops count here too.
+    const working = { status: "running" as const };
+    const asks = {
+      id: RuntimeRequestId.make("lead-approval"),
+      kind: "command" as const,
+      createdAt: DateTime.makeUnsafe(confirmedAt),
+    };
+    for (const [index, shell] of [
+      working,
+      { ...working, pendingRuntimeRequest: asks },
+      working,
+    ].entries())
+      yield* Effect.promise(async () => {
+        await emitThreadShell({ ...fixture.lead, shell });
+        await vi.waitFor(() => expect(fixture.loadPhases).toHaveBeenCalledTimes(reads + 2 + index));
+      });
+  }),
+);
+
+it.effect("keeps the whole status and claims nothing where a server has no phases", () =>
+  Effect.gen(function* () {
+    using fixture = yield* setup({ otherNotes: "Works on every route.\nNext: landing" });
+    using _older = answerRpc(WS_METHODS.groupsGoalPhases, () =>
+      Effect.die("Unknown request tag: groups.goalPhases"),
+    );
+    yield* Effect.promise(async () => {
+      await using _app = await openApp(fixture.goalUrl(fixture.otherId));
+      const goal = page.getByRole("article", { name: "Other goal" });
+      const unavailable = goal.getByText(/Phases and evidence are not available from this server/);
+      await expect.element(unavailable).toBeVisible();
+      await expect.element(goal.getByText(/Next: landing/)).toBeVisible();
+      await openTab("Other goal", "Evidence", goal);
+      await expect.element(unavailable).toBeVisible();
+      expect(goal.getByText(/No results recorded/).query()).toBeNull();
+    });
+  }),
+);
+
+it.effect("fetches earlier phases on request, from every tab that lists what phases hold", () =>
+  Effect.gen(function* () {
+    using fixture = yield* setup({
+      phases: Array.from({ length: 23 }, (_, index) => ({
+        id: `answer-${index}`,
+        kind: "you" as const,
+        startedAt: confirmedAt,
+        endedAt: confirmedAt,
+        contributors: [],
+        results: [],
+        findings: [],
+        answer: {
+          question: "Which one?",
+          text: `Answer ${index}`,
+          thread: null,
+          messageId: null,
+          reportedByAgent: false,
+        },
+      })),
+    });
+    yield* Effect.promise(async () => {
+      await using _app = await openApp(fixture.goalUrl(fixture.firstId));
+      const goal = page.getByRole("article", { name: "First goal" });
+      const last = goal.getByText(/^Answer 22/);
+      await expect.element(goal.getByRole("button", { name: "3 earlier phases" })).toBeVisible();
+      await expect.element(last).not.toBeInTheDocument();
+      await openTab("First goal", "Decisions", goal);
+      await goal.getByRole("button", { name: "Look in 3 earlier phases too" }).click();
+      await expect.element(last).toBeVisible();
+      expect(fixture.loadPhases.mock.lastCall?.[0].limit).toBe(60);
+    });
+  }),
+);
+
+it.effect("keeps the oldest loaded phase open when a newer one arrives", () =>
+  Effect.gen(function* () {
+    const built = (index: number): GoalPhase => ({
+      id: `build-${index}`,
+      kind: "implementation",
+      startedAt: confirmedAt,
+      endedAt: confirmedAt,
+      contributors: [],
+      results: [
+        {
+          sequence: index,
+          at: confirmedAt,
+          thread: null,
+          completion: false,
+          report: { kind: "implementation", summary: `Change ${index}.` },
+        },
+      ],
+      findings: [],
+      answer: null,
+    });
+    const phases = Array.from({ length: 25 }, (_, index) => built(100 - index));
+    using fixture = yield* setup({ phases });
+    const app = yield* Effect.promise(() => openApp(fixture.goalUrl(fixture.firstId)));
+    yield* Effect.addFinalizer(() => Effect.promise(() => app[Symbol.asyncDispose]()));
+    const goal = page.getByRole("article", { name: "First goal" });
+    const oldest = goal.getByRole("button", { name: /Change 81\./ });
+    yield* Effect.promise(async () => {
+      await oldest.click();
+      await expect.element(oldest).toHaveAttribute("aria-expanded", "true");
+    });
+    phases.unshift(built(101));
+    yield* fixture.report;
+    yield* Effect.promise(async () => {
+      await expect.element(goal.getByRole("button", { name: /Change 101\./ })).toBeVisible();
+      await expect.element(oldest).toHaveAttribute("aria-expanded", "true");
+      await expect.element(goal.getByRole("button", { name: "5 earlier phases" })).toBeVisible();
     });
   }),
 );

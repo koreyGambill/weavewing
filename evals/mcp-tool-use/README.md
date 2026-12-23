@@ -702,6 +702,21 @@ Each sample read the depended-on parked thread in the index case and no other, a
 3. Read the output for user data before you commit it: `zcat <file> | less`.
 4. Run the full eval on the old and new templates, and compare.
 
+## Goal phase cases
+
+`cases/goal-phases.ndjson` checks that a helper records its turn's result on its goal, with the
+finding it fixed by number, that a reviewer lists its findings, that a chat question records nothing,
+and that a goal's wanted text is not taken for something that exists. `setup.phaseReport` renders the
+request with this checkout's `renderPhaseReportContext`.
+
+On 2026-12-23, through `--transport claude-cli`, Sonnet 5.5 passed the build and review cases in 1 of 1
+sample each. Haiku 5.5 passed the review case in 2 of 3 and the build case in 1 of 3; in one build sample
+it recorded nothing. Both passed the question control in every sample. The runs cost about $1 together.
+
+`goal-wanted-is-not-built` passed on Haiku (3 of 3) and Sonnet (1 of 1). The same facts in one unlabelled
+note, as goals had them before, passed just as often, so this case guards the wording but does not show
+that it helps.
+
 ## Goal reporting
 
 From the eval package, run:

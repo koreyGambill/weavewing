@@ -1214,6 +1214,16 @@ it.effect("a failed install is told and leaves a once watch armed for the succes
     yield* setup;
     yield* change([watch(schema, other, { events: ["installed"], once: true })]);
     yield* change([block(schema)]);
+    // A turn's report counts as an install only once it says that it worked.
+    yield* change([
+      {
+        type: "group.add-evidence",
+        groupId: schema,
+        report: { kind: "install", summary: "Ready to install" },
+      },
+    ]);
+    yield* deliver;
+    assert.deepEqual(yield* messages(other), []);
     const { sequence } = yield* change([setStatus(schema, "done")]);
     yield* report(schema, sequence, { kind: "landing", summary: "On main" });
     yield* report(schema, sequence, { kind: "install", summary: "Disk full", result: "failed" });

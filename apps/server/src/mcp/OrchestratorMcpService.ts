@@ -9,9 +9,13 @@ import type {
   OrchestratorMcpThreadGroupUpdateInput,
 } from "@weave/contracts";
 import { senderParent } from "../orchestration-v2/senderParent.ts";
+import { GoalPictures } from "../orchestration-v2/groups/GoalPictures.ts";
 import * as GroupService from "../orchestration-v2/groups/GroupService.ts";
 import { assertNotLinked } from "./linkOrigin.ts";
 import {
+  GoalFinding,
+  GoalFindingUpdate,
+  MAX_GOAL_RESULT_FILES,
   isIndefiniteThreadSnooze,
   GOAL_WAIT_OVER_HINT,
   CommandId,
@@ -1511,6 +1515,42 @@ function summarizeGroup(group: Group): OrchestratorMcpGroupListResult["groups"][
   };
 }
 
+const decodeFindings = Schema.decodeUnknownEffect(
+  Schema.Struct({
+    findings: Schema.Array(GoalFinding).check(Schema.isMaxLength(20)),
+    fixes: Schema.Array(GoalFindingUpdate).check(Schema.isMaxLength(40)),
+  }),
+);
+
+/** Tells new findings, which have text, from changes to one the goal has, which name its number. */
+const splitFindings = Effect.fnUntraced(function* (
+  said: ReadonlyArray<{
+    readonly number?: number;
+    readonly text?: string;
+    readonly state: string;
+    readonly reason?: string;
+  }>,
+) {
+  if (said.some(({ number, text }) => (number === undefined) === (text === undefined)))
+    return yield* failure(
+      "invalid_request",
+      "Give each finding either text, for a new one, or the number of one this goal lists, never both. Weavewing numbers new findings.",
+    );
+  return yield* decodeFindings({
+    findings: said.flatMap(({ number, ...finding }) => (number === undefined ? [finding] : [])),
+    fixes: said.flatMap(({ number, text: _text, ...update }) =>
+      number === undefined ? [] : [{ finding: number, ...update }],
+    ),
+  }).pipe(
+    Effect.mapError(() =>
+      failure(
+        "invalid_request",
+        "Each finding needs a state, and text of at most 280 characters or a number.",
+      ),
+    ),
+  );
+});
+
 const make = Effect.gen(function* () {
   const random = yield* SecureRandom.SecureRandom;
   const threadManagement = yield* ThreadManagementService.ThreadManagementService;
@@ -1521,6 +1561,7 @@ const make = Effect.gen(function* () {
   const runtimePolicy = Option.getOrUndefined(yield* Effect.serviceOption(RuntimePolicyV2));
   const workspaceFiles = Option.getOrUndefined(yield* Effect.serviceOption(WorkspaceFileSystem));
   const hostPath = Option.getOrUndefined(yield* Effect.serviceOption(Path.Path));
+  const goalPictures = Option.getOrUndefined(yield* Effect.serviceOption(GoalPictures));
   const groupService = yield* Effect.serviceOption(GroupService.GroupService);
   const requireGroups = Effect.fromOption(groupService).pipe(
     Effect.mapError(() =>
@@ -4471,6 +4512,9 @@ const make = Effect.gen(function* () {
         return {
           groups: [summarizeGroup(goal)],
           ...(goal.status === "blocked" && { whenWaitIsOver: GOAL_WAIT_OVER_HINT }),
+          standing: yield* service
+            .goalStanding(goal)
+            .pipe(Effect.mapError(threadManagementFailure)),
           notes: goal.notes,
           decisions: goal.decisions ?? [],
           checks: goal.checks ?? [],
@@ -4520,6 +4564,7 @@ const make = Effect.gen(function* () {
       function* (scope, input) {
         const service = yield* requireGroups;
         const commands: GroupCommand[] = [];
+        let keepFiles: GroupService.KeepFiles | undefined;
         const groupId = input.groupId;
         let caller: Pick<OrchestrationV2ThreadProjection, "thread" | "runs"> | undefined;
         if (
@@ -4548,6 +4593,8 @@ const make = Effect.gen(function* () {
             { scope, caller: parent?.thread },
             "change this environment's goals",
           );
+          if ("purpose" in input && (input.purpose?.length ?? 0) > 500)
+            return yield* failure("invalid_request", "Keep purpose to at most 500 characters.");
           if (parent === undefined)
             return yield* failure("target_required", "Run this action from a Weavewing thread.");
           yield* assertLiveCaller(scope, parent);
@@ -4583,6 +4630,8 @@ const make = Effect.gen(function* () {
                 kind: "goal",
                 parentId: input.parentGoalId ?? input.initiativeId,
               });
+              if (input.purpose !== undefined)
+                commands.push({ type: "group.set-purpose", groupId, purpose: input.purpose });
               if (input.notes !== undefined)
                 commands.push({ type: "group.set-notes", groupId, notes: input.notes });
               if (input.trackerLink !== undefined)
@@ -4624,19 +4673,80 @@ const make = Effect.gen(function* () {
               break;
             case "rename":
               commands.push({ type: "group.rename", groupId, name: input.name });
+              if (input.purpose !== undefined)
+                commands.push({ type: "group.set-purpose", groupId, purpose: input.purpose });
               break;
             case "set_notes":
               commands.push({ type: "group.set-notes", groupId, notes: input.notes });
               break;
-            case "add_evidence":
+            case "add_evidence": {
+              const { initiativeId, completionSequence } = input;
+              if ((initiativeId === undefined) !== (completionSequence === undefined))
+                return yield* failure(
+                  "invalid_request",
+                  "Pass initiativeId and completionSequence together for a finished goal, or neither for this turn's result.",
+                );
+              const {
+                files: named = [],
+                findings: said = [],
+                name: phaseName,
+                ...report
+              } = input.report;
+              const name = phaseName?.trim() ?? "";
+              if (name.length > 40)
+                return yield* failure(
+                  "invalid_request",
+                  "Keep a phase's name to at most 40 characters.",
+                );
+              const { findings, fixes } = yield* splitFindings(said);
+              if (named.length > MAX_GOAL_RESULT_FILES || named.some((file) => file.length > 1024))
+                return yield* failure(
+                  "invalid_request",
+                  `Name at most ${MAX_GOAL_RESULT_FILES} files, each by a path of at most 1024 characters.`,
+                );
+              const isPath = (file: string) => /^(?:\/|[a-z]:[\\/])/i.test(file);
+              const artifacts = named.every(isPath)
+                ? []
+                : yield* threadWorkspace
+                    .artifactList({ threadId: parent.thread.id })
+                    .pipe(Effect.mapError(threadManagementFailure));
+              const unknown = named.find(
+                (file) => !isPath(file) && !artifacts.some(({ id }) => id === file),
+              );
+              if (unknown !== undefined)
+                return yield* failure(
+                  "invalid_request",
+                  `"${unknown}" is neither an absolute path nor the id of one of this thread's artifacts.`,
+                );
+              const files = named.map((file) => {
+                const artifact = artifacts.find(({ id }) => id === file);
+                return artifact
+                  ? { name: artifact.title.slice(0, 255), artifactId: artifact.id }
+                  : { name: file.split(/[\\/]/).at(-1)?.slice(0, 255) || "File", path: file };
+              });
+              keepFiles =
+                goalPictures &&
+                ((files) =>
+                  goalPictures.keep({
+                    threadId: parent.thread.id,
+                    files,
+                    mayRead: limits.runtimeMode === "full-access",
+                  }));
               commands.push({
                 type: "group.add-evidence",
                 groupId,
-                initiativeId: input.initiativeId,
-                completionSequence: input.completionSequence,
-                report: input.report,
+                ...(initiativeId === undefined ? {} : { initiativeId }),
+                ...(completionSequence === undefined ? {} : { completionSequence }),
+                report: {
+                  ...report,
+                  ...(name === "" ? {} : { name }),
+                  ...(findings.length === 0 ? {} : { findings }),
+                  ...(fixes.length === 0 ? {} : { fixes }),
+                  ...(files.length === 0 ? {} : { files }),
+                },
               });
               break;
+            }
             case "record_check":
             case "withdraw_check": {
               const { checkId, expectedVersion } = input;
@@ -4948,7 +5058,13 @@ const make = Effect.gen(function* () {
             (group) => group.id === groupId && group.status === "paused",
           );
         const result = yield* service
-          .dispatch({ commandId, commands }, actor, undefined, callerRecordingRunId(scope, caller))
+          .dispatch(
+            { commandId, commands },
+            actor,
+            undefined,
+            callerRecordingRunId(scope, caller),
+            keepFiles,
+          )
           .pipe(
             Effect.mapError((cause) =>
               failure(
