@@ -642,6 +642,8 @@ type MessagesTimelineRowContent =
       failure?: string;
       /** When a completed compaction finished. */
       finishedAt?: string;
+      /** The settled command this row stands for, whose run says how it ended. */
+      commandRunId?: RunId;
     }
   | {
       kind: "message";
@@ -2573,6 +2575,7 @@ export function deriveMessagesTimelineRows(input: {
               ? IDLE_COMPACTING_LABELS[reason]
               : "Compacting context"
             : "Context compaction",
+          ...(pending ? {} : { commandRunId: compactionRunId }),
           active: pending,
         });
       }
@@ -3241,7 +3244,8 @@ function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean
         a.title === bc.title &&
         a.failed === bc.failed &&
         a.failure === bc.failure &&
-        a.finishedAt === bc.finishedAt
+        a.finishedAt === bc.finishedAt &&
+        a.commandRunId === bc.commandRunId
       );
     }
 

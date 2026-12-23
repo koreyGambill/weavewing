@@ -37,7 +37,10 @@ import {
 } from "@weave/contracts";
 import type { ContextChipGoToTarget } from "../contextChipParts";
 import { parseScopedThreadKey } from "@weave/client-runtime/environment";
-import { contextCompactionExplanation } from "@weave/client-runtime/work-log/presentation";
+import {
+  compactionCommandOutcome,
+  contextCompactionExplanation,
+} from "@weave/client-runtime/work-log/presentation";
 import { resolveWorkGroupScrollAnchor } from "@weave/client-runtime/work-log/scroll-anchor";
 import type { WorkflowOpening } from "@weave/client-runtime/state/subagentRuntime";
 import { observeResize } from "~/lib/observeResize";
@@ -123,6 +126,8 @@ import { WorktreeSetupCard } from "./WorktreeSetupCard";
 import { useOpenPrLink } from "~/lib/openPullRequestLink";
 import { useMediaQuery } from "~/hooks/useMediaQuery";
 import { cn } from "~/lib/utils";
+import { environmentThreadDetails } from "~/state/threads";
+import { useAtomValue } from "@effect/atom-react";
 import { formatChatTimestampTooltip, formatShortTimestamp } from "~/timestampFormat";
 import { InlineButton } from "../ui/button";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
@@ -2388,6 +2393,7 @@ function getItemType(item: MessagesTimelineRow) {
 }
 
 const TimelineRowContent = memo(function TimelineRowContent({ row }: { row: TimelineRow }) {
+  const threadRef = parseScopedThreadKey(use(TimelineRowCtx).routeThreadKey);
   const inlineAnswers = row.kind === "message" ? row.inlineAnswers : undefined;
   const isExpandedToolGroup = row.kind === "work" && row.isExpandedToolGroup;
   const isSubagentGroup = row.kind === "event" && row.projectedItem.item.type === "subagent";
@@ -2462,7 +2468,13 @@ const TimelineRowContent = memo(function TimelineRowContent({ row }: { row: Time
       ) : null}
       {row.kind === "turn-fold" ? <TurnFoldTimelineRow key={row.id} row={row} /> : null}
       {row.kind === "attempt-fold" ? <AttemptFoldTimelineRow row={row} /> : null}
-      {row.kind === "context-compaction" ? <ContextCompactionTimelineRow row={row} /> : null}
+      {row.kind === "context-compaction" ? (
+        row.commandRunId === undefined || threadRef === null ? (
+          <ContextCompactionTimelineRow row={row} />
+        ) : (
+          <CompactionCommandTimelineRow row={row} runId={row.commandRunId} threadRef={threadRef} />
+        )
+      ) : null}
       {row.kind === "message" && row.message.role === "user" ? <UserMessageRow row={row} /> : null}
       {row.kind === "message" && row.message.role === "assistant" ? (
         <AssistantTimelineRow
@@ -2534,6 +2546,21 @@ function WorktreeSetupTimelineRow({
       onOpenTerminal={onOpenTerminal}
     />
   );
+}
+
+function CompactionCommandTimelineRow({
+  row,
+  runId,
+  threadRef,
+}: {
+  row: Extract<TimelineRow, { kind: "context-compaction" }>;
+  runId: RunId;
+  threadRef: ScopedThreadRef;
+}) {
+  const run = useAtomValue(environmentThreadDetails.threadAtom(threadRef))?.projection?.runs.find(
+    (candidate) => candidate.id === runId,
+  );
+  return <ContextCompactionTimelineRow row={{ ...row, ...compactionCommandOutcome(run) }} />;
 }
 
 function ContextCompactionTimelineRow({

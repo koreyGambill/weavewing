@@ -107,6 +107,7 @@ import {
   markdownImageSourceFragment,
 } from "@weave/client-runtime/markdown-images";
 import {
+  compactionCommandOutcome,
   contextCompactionExplanation,
   resolveViewedImageAsset,
 } from "@weave/client-runtime/work-log/presentation";
@@ -283,6 +284,8 @@ import { useModelMentions } from "../../state/model-mentions";
 import { composerDocumentAttachmentRecord } from "../../lib/composerContext";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
+import { useAtomValue } from "@effect/atom-react";
+import { environmentThreadDetails } from "../../state/threads";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { environmentThreadShells, threadEnvironment } from "../../state/threads";
 import { ThreadWorkflowOpening, useWorkflowOpening } from "./thread-workflow-opening";
@@ -1759,6 +1762,65 @@ function compactionLabel(label: string, title: string | undefined) {
     : label;
 }
 
+interface CompactionDividerProps {
+  readonly formatMessageTime: (input: string, nowMs?: number) => string;
+  readonly width: number;
+  readonly iconColor: ColorValue;
+  readonly expanded: boolean;
+  readonly onToggle: () => void;
+}
+
+function CompactionExplanationDivider(
+  props: CompactionDividerProps & { readonly finishedAt: string; readonly detail: string },
+) {
+  const explanation = contextCompactionExplanation(props.finishedAt, (input) =>
+    props.formatMessageTime(input, Date.parse(input)),
+  );
+  return (
+    <ThreadContextDivider
+      label={props.width >= COMPACTION_FULL_TEXT_WIDTH ? explanation.full : explanation.short}
+      icon="arrow.down.right.and.arrow.up.left"
+      iconColor={props.iconColor}
+      accessibilityLabel={explanation.full}
+      expanded={props.expanded}
+      onToggle={props.onToggle}
+      detail={
+        <Text className="pt-1 text-center text-xs text-foreground-muted">{props.detail}</Text>
+      }
+    />
+  );
+}
+
+/** A settled `/compact` whose provider reported no compaction, told from its run. */
+function CompactionCommandDivider(
+  props: CompactionDividerProps & {
+    readonly threadRef: ScopedThreadRef;
+    readonly runId: RunId;
+  },
+) {
+  const run = useAtomValue(
+    environmentThreadDetails.threadAtom(props.threadRef),
+  )?.projection?.runs.find((candidate) => candidate.id === props.runId);
+  const outcome = compactionCommandOutcome(run);
+  if (outcome?.finishedAt !== undefined) {
+    return (
+      <CompactionExplanationDivider
+        {...props}
+        finishedAt={outcome.finishedAt}
+        detail={outcome.label}
+      />
+    );
+  }
+  return (
+    <ThreadContextDivider
+      label={outcome?.label ?? "Context compaction"}
+      icon={outcome?.failed ? "exclamationmark.circle" : "arrow.down.right.and.arrow.up.left"}
+      iconColor={props.iconColor}
+      failed={outcome?.failed === true}
+    />
+  );
+}
+
 function RunFoldButton({
   entry,
   environmentId,
@@ -2112,28 +2174,16 @@ function renderFeedEntry(
     const failure =
       item.type === "compaction" && item.status === "failed" ? item.summary?.trim() : undefined;
     if (item.type === "compaction" && item.status === "completed") {
-      const finishedAt = DateTime.formatIso(item.completedAt ?? item.updatedAt);
-      const explanation = contextCompactionExplanation(finishedAt, (input) =>
-        props.formatMessageTime(input, Date.parse(input)),
-      );
       const rowId = `compaction:${entry.id}`;
       return (
-        <ThreadContextDivider
-          label={
-            props.markdownContentWidth >= COMPACTION_FULL_TEXT_WIDTH
-              ? explanation.full
-              : explanation.short
-          }
-          icon="arrow.down.right.and.arrow.up.left"
+        <CompactionExplanationDivider
+          finishedAt={DateTime.formatIso(item.completedAt ?? item.updatedAt)}
+          detail={compactionLabel(label, labels?.title)}
+          formatMessageTime={props.formatMessageTime}
+          width={props.markdownContentWidth}
           iconColor={iconSubtleColor}
-          accessibilityLabel={explanation.full}
           expanded={props.expandedWorkRows[rowId] ?? false}
           onToggle={() => props.onToggleWorkRow(rowId, entry.id)}
-          detail={
-            <Text className="pt-1 text-center text-xs text-foreground-muted">
-              {compactionLabel(label, labels?.title)}
-            </Text>
-          }
         />
       );
     }
@@ -2189,6 +2239,20 @@ function renderFeedEntry(
     if (isCompactionCommandFeedEntry(entry)) {
       // Stands in for the compaction item until the provider reports it.
       const active = props.unsettledTurnId !== null && message.runId === props.unsettledTurnId;
+      if (!active && message.runId !== null) {
+        const rowId = `compaction:${entry.id}`;
+        return (
+          <CompactionCommandDivider
+            threadRef={scopeThreadRef(props.environmentId, props.threadId)}
+            runId={message.runId}
+            formatMessageTime={props.formatMessageTime}
+            width={props.markdownContentWidth}
+            iconColor={iconSubtleColor}
+            expanded={props.expandedWorkRows[rowId] ?? false}
+            onToggle={() => props.onToggleWorkRow(rowId, entry.id)}
+          />
+        );
+      }
       const reason = idleCompactionOf(message);
       return (
         <ThreadContextDivider

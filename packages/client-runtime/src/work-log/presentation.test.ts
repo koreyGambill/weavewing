@@ -4,6 +4,7 @@ import { ThreadId, TurnItemId, type OrchestrationV2TurnItem } from "@weave/contr
 import * as DateTime from "effect/DateTime";
 
 import {
+  compactionCommandOutcome,
   contextCompactionExplanation,
   resolveWorkEntryToolPresentation,
   workEntryIconPresentation,
@@ -322,4 +323,21 @@ describe("contextCompactionExplanation", () => {
     expect(day(new Date(2026, 11, 23, 0, 5))).not.toMatch(/2026/);
     expect(day(new Date(2027, 0, 2))).toMatch(/2026/);
   });
+});
+
+it("tells how a compaction command ended from its run", () => {
+  const completedAt = DateTime.makeUnsafe("2026-12-22T19:05:00Z");
+  expect(compactionCommandOutcome({ status: "completed", completedAt })).toEqual({
+    label: "Context compacted",
+    finishedAt: "2026-12-22T19:05:00.000Z",
+  });
+  expect(compactionCommandOutcome({ status: "failed", completedAt })).toEqual({
+    label: "Context compaction failed",
+    failed: true,
+  });
+  expect(compactionCommandOutcome({ status: "interrupted", completedAt })?.label).toBe(
+    "Context compaction stopped",
+  );
+  expect(compactionCommandOutcome({ status: "running", completedAt: null })).toBeNull();
+  expect(compactionCommandOutcome(undefined)).toBeNull();
 });

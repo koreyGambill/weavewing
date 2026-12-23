@@ -6,9 +6,11 @@ import {
   type ToolActivitySource,
   type ToolActivitySurface,
   type ToolActivityIcon,
+  type OrchestrationV2Run,
   type OrchestrationV2TurnItem,
   type ThreadId,
 } from "@weave/contracts";
+import * as DateTime from "effect/DateTime";
 import type { ToolCallVisibility } from "@weave/contracts/settings";
 import {
   resolveWeaveMcpSummaryAction,
@@ -80,6 +82,29 @@ export function contextCompactionLabel(item: CompactionLabelItem): string {
   return tokens
     ? `Context compacted ${tokens.before} → ${tokens.after} tokens`
     : "Context compacted";
+}
+
+/**
+ * How a compaction command ended when the provider reported no compaction of its own, or null
+ * while its run is unknown or unsettled.
+ */
+export function compactionCommandOutcome(
+  run: Pick<OrchestrationV2Run, "status" | "completedAt"> | undefined,
+): { readonly label: string; readonly failed?: true; readonly finishedAt?: string } | null {
+  switch (run?.status) {
+    case "completed":
+      return {
+        label: "Context compacted",
+        ...(run.completedAt === null ? {} : { finishedAt: DateTime.formatIso(run.completedAt) }),
+      };
+    case "failed":
+      return { label: "Context compaction failed", failed: true };
+    case "cancelled":
+    case "interrupted":
+      return { label: "Context compaction stopped" };
+    default:
+      return null;
+  }
 }
 
 /**

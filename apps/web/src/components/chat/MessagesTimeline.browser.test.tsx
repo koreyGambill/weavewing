@@ -3702,6 +3702,36 @@ it("renders automatic compaction as one live divider that finishes with its reas
   await expect.element(screen.getByText(/You can still read them all\.$/)).not.toBeVisible();
 });
 
+it.each([
+  ["completed", /^Earlier messages were summarized/],
+  ["failed", "Context compaction failed"],
+] as const)(
+  "tells how a %s compact command ended when the provider reported no compaction",
+  async (status, text) => {
+    setup();
+    const fixture = makeStreamingTimelineFixture();
+    const prompt = fixture.visibleTurnItems[3]!;
+    if (prompt.item.type !== "user_message") throw new Error("Expected a prompt");
+    using _threadAtom = vi.spyOn(environmentThreadDetails, "threadAtom").mockReturnValue(
+      Atom.make({
+        projection: {
+          runs: [
+            { id: fixture.runId, status, completedAt: DateTime.makeUnsafe("2026-12-22T19:05:00Z") },
+          ],
+        },
+      }) as never,
+    );
+    await using screen = await renderTimeline(
+      deriveTimelineEntriesFromVisibleTurnItems({
+        visibleTurnItems: [{ ...prompt, item: { ...prompt.item, text: "/compact" } }],
+        optimisticMessages: [],
+      }),
+    );
+    await expect.element(screen.getByText(text)).toBeInTheDocument();
+    expect(screen.container.textContent).not.toMatch(/Context compaction$/);
+  },
+);
+
 function TimelineChangedFilesCard() {
   const [expanded, setExpanded] = useState(true);
   return (
