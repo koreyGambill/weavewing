@@ -1,3 +1,4 @@
+import { isEditableFocused } from "../lib/editableFocus";
 import { useComposerHandleContext } from "../composerHandleContext";
 import { isThreadOpening, OutgoingConversationCheck, threadHandoffStore } from "../threadHandoff";
 import { retainThreadOverlaysForThread } from "./chat/threadOverlayRetention";
@@ -203,7 +204,15 @@ export function ThreadRouteView({
     if (ownsFocus && row) row.focus({ preventScroll: true });
     else if (ownsFocus) focused.blur();
     const editor = outgoingRef.current?.querySelector("[data-chat-composer-thread]");
+    threadHandoffStore.setState({ claimedFocus: null });
+    const claimFocus = (event: FocusEvent) => {
+      threadHandoffStore.setState({
+        claimedFocus: isEditableFocused(event.target) ? event.target : null,
+      });
+    };
+    document.addEventListener("focusin", claimFocus);
     return () => {
+      document.removeEventListener("focusin", claimFocus);
       queueMicrotask(() => {
         if (editor?.isConnected && composerHandleRef?.current === null) {
           composerHandleRef.current = composer;

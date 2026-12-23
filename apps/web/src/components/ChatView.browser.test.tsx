@@ -3440,7 +3440,7 @@ it("keeps the sidebar working under the cover, and a shared chord away from the 
   );
   await expect.element(page.getByText("Edit from here?")).toBeVisible();
 
-  using _cover = holdCover();
+  using cover = holdCover();
   await openThread(router, incoming.id);
   await expect.element(page.getByText("Opening Thread incoming")).toBeInTheDocument();
   await expect.element(page.getByText("Edit from here?")).not.toBeInTheDocument();
@@ -3464,4 +3464,10 @@ it("keeps the sidebar working under the cover, and a shared chord away from the 
   field.focus();
   field.dispatchEvent(paste);
   expect(paste.defaultPrevented).toBe(false);
+
+  // The conversation that arrives leaves the caret where the user went meanwhile.
+  await act(() => cover.held.at(-1)!());
+  await expect.element(page.getByText("Answer 0 for elsewhere.")).toBeVisible();
+  await userEvent.keyboard("still here");
+  expect(field.value).toBe("still here");
 });
