@@ -4,7 +4,7 @@ export const designChoices = `# Design choices
 
 ## What the user sees
 
-Each choice is its own question card, numbered Q like any other: its \`prompt\` as the title and its \`details\` under it. The options are tiles side by side: the option's mock as a picture, then its \`title\` and its \`what\` as one line, with a Recommended badge on the option you recommend. A click on a tile picks it, and a corner button opens the mock large, stepping through the options. Every option's \`cost\` and \`why\` sit together under one "Cost and reasoning" disclosure, closed until the user opens it. The user can add a note and puts the answer in the composer; nothing reaches you until they send it. Answers arrive like \`question_ask\` answers, one per question.
+Each choice is its own question card, numbered Q like any other: its \`prompt\` as the title and its \`details\` under it. The options are tiles side by side: the option's mock as a picture, then its \`title\` and its \`what\` as one line, with a Recommended badge on the option you recommend. A click on the picture opens the mock large, stepping through the options, and a click on the part under it picks the option. Every option's \`cost\` and \`why\` sit together under one "Cost and reasoning" disclosure, closed until the user opens it. The user can add a note and puts the answer in the composer; nothing reaches you until they send it. Answers arrive like \`question_ask\` answers, one per question.
 
 ## Before you ask
 
