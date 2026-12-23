@@ -1,6 +1,6 @@
 import type { EnvironmentId, TurnOrigin } from "@weave/contracts";
 import { numberedTurnOrigins } from "@weave/shared/messageReactions";
-import { escapeXmlAttribute } from "@weave/shared/xml";
+import { quotedAttribute } from "./quotedText.ts";
 
 /** Bounds a parent title, which another agent chose, so it cannot crowd the message it labels. */
 const PARENT_TITLE_MAX_LENGTH = 120;
@@ -57,9 +57,7 @@ export function renderTurnOriginText(
   };
   const header = Object.entries(attributes)
     .filter((entry): entry is [string, string] => entry[1] !== undefined)
-    .map(
-      ([key, value]) => `${key}="${escapeXmlAttribute(value).replace(/[\r\n\u2028\u2029]/g, " ")}"`,
-    )
+    .map(([key, value]) => `${key}="${quotedAttribute(value)}"`)
     .join(" ");
   const statement =
     sender === undefined

@@ -21,6 +21,7 @@ import { mergeBackMessageText } from "../Orchestrator.ts";
 
 import { ClaudeOrchestratorReplayHarness } from "../Adapters/ClaudeAdapterV2.testkit.ts";
 import { CodexOrchestratorReplayHarness } from "../Adapters/CodexAdapterV2.testkit.ts";
+import { quotedText } from "@weave/provider-core/server/quotedText";
 import { renderTurnOriginText } from "@weave/provider-core/server/turnOriginText";
 import * as IdAllocator from "@weave/provider-core/server/IdAllocator";
 import { provideDeterministicTestRuntime } from "./DeterministicRuntime.ts";
@@ -96,18 +97,22 @@ const CLAUDE_MODEL_SELECTION = {
   instanceId: ProviderInstanceId.make("claudeAgent"),
   model: "claude-sonnet-4-6",
 } as const;
-const FIRST_SIBLING_MERGE_USER_TEXT = mergeBackMessageText({
-  sideChat: false,
-  title: "First merge-back sibling",
-  scope: "additional",
-  throughOrdinal: 1,
-});
-const SECOND_SIBLING_MERGE_USER_TEXT = mergeBackMessageText({
-  sideChat: false,
-  title: "Second merge-back sibling",
-  scope: "additional",
-  throughOrdinal: 1,
-});
+const FIRST_SIBLING_MERGE_USER_TEXT = quotedText(
+  mergeBackMessageText({
+    sideChat: false,
+    title: "First merge-back sibling",
+    scope: "additional",
+    throughOrdinal: 1,
+  }),
+);
+const SECOND_SIBLING_MERGE_USER_TEXT = quotedText(
+  mergeBackMessageText({
+    sideChat: false,
+    title: "Second merge-back sibling",
+    scope: "additional",
+    throughOrdinal: 1,
+  }),
+);
 
 interface ProviderVariant {
   readonly driver: ProviderDriverKind;

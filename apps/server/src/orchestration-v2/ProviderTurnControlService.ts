@@ -25,6 +25,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import * as ProviderAdapter from "@weave/provider-core/server/ProviderAdapter";
+import { steeredMessageText } from "./ContextHandoffDelivery.ts";
 import * as EventSink from "./EventSink.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
@@ -515,9 +516,12 @@ export const layer: Layer.Layer<
                   ...(message.origin === undefined ? {} : { origin: message.origin }),
                   text: renderTurnOriginText(
                     message.origin ?? { kind: "user" },
-                    session?.capabilities?.has("questions")
-                      ? withTrackedAnswerContext(text, message, tracked)
-                      : text,
+                    steeredMessageText(
+                      message,
+                      session?.capabilities?.has("questions")
+                        ? withTrackedAnswerContext(text, message, tracked)
+                        : text,
+                    ),
                     receivingEnvironmentId,
                     originIndex,
                   ),

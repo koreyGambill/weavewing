@@ -17,7 +17,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
-import { HttpClient, HttpClientRequest } from "effect/http";
+import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 import { CLIENT_WIRE_CAPABILITIES } from "../connection/compatibility.ts";
 import { environmentEndpointUrl } from "../environment/endpoint.ts";
 import * as ClientCapabilities from "../platform/capabilities.ts";
@@ -132,6 +132,9 @@ export const bootstrapRemoteBearerSession = Effect.fn(
         ...clientMetadataTokenExchangeFields(input.clientMetadata),
       },
     }),
+  ).pipe(
+    // A followed redirect would hand the one-time code to an address nobody confirmed.
+    Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),
   );
 });
 

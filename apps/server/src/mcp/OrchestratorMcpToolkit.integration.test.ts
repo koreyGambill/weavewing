@@ -24,6 +24,7 @@ import { EventSinkV2 } from "../orchestration-v2/EventSink.ts";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Groups from "../orchestration-v2/groups/GroupService.ts";
 import * as NotificationService from "../notifications/NotificationService.ts";
+import { quotedText } from "@weave/provider-core/server/quotedText";
 import { renderTurnOriginText } from "@weave/provider-core/server/turnOriginText";
 import * as DevelopmentEnvironmentLifecycle from "../developmentEnvironments/DevelopmentEnvironmentLifecycle.ts";
 import * as DevelopmentEnvironments from "../developmentEnvironments/DevelopmentEnvironments.ts";
@@ -233,7 +234,7 @@ const readDelegatedTaskStatusTranscript = Effect.fn("readDelegatedTaskStatusTran
                   : EnvironmentId.make("environment:mcp-replay"),
               reply: prompt === delegatedPrompt ? "not expected" : "expected",
             },
-            prompt,
+            prompt === delegatedPrompt ? prompt : quotedText(prompt),
             environmentId,
           ),
         ),

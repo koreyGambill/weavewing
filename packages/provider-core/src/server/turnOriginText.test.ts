@@ -74,6 +74,16 @@ describe("renderTurnOriginText", () => {
     expect(text.split("</weave_origin>")).toHaveLength(2);
   });
 
+  it("keeps line breaks of every kind out of a title", () => {
+    expect(
+      renderTurnOriginText(
+        { kind: "wake", detail: "a\u0085b\u000bc\u2028d $HOME /tmp e" },
+        "body",
+        receiver,
+      ),
+    ).toContain('title="a b c d $HOME /tmp e"');
+  });
+
   it.each(["expected", "not expected"] as const)(
     "includes foreign environment and reply %s in canonical order",
     (reply) => {

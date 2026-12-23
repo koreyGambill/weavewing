@@ -1,5 +1,10 @@
+import { renderTurnOriginText } from "@weave/provider-core/server/turnOriginText";
 import { describe, expect, it } from "vite-plus/test";
 
+import {
+  loneMessageText,
+  renderInputMessages,
+} from "../../orchestration-v2/ContextHandoffDelivery.ts";
 import { planClaudeSkillDispatch, type ClaudeSkillTarget } from "./ClaudeSkillDispatch.ts";
 
 const skillPath = (name: string) => `/home/me/.claude/skills/${name}/SKILL.md`;
@@ -14,6 +19,22 @@ describe("planClaudeSkillDispatch", () => {
   it("leaves a prompt without a known skill untouched", () => {
     expect(planClaudeSkillDispatch("fix the build", SKILLS)).toBeUndefined();
     expect(planClaudeSkillDispatch("echo $HOME then $unknown", SKILLS)).toBeUndefined();
+  });
+
+  it("starts the skill of the user's own schedule, alone and beside another message", () => {
+    const schedule = {
+      createdBy: "user" as const,
+      attachments: [],
+      origin: { kind: "scheduled-task" as const, title: "Nightly" },
+      text: "$review\nfocus on auth",
+    };
+    const user = { createdBy: "user" as const, text: "Fix the build." };
+    for (const prompt of [
+      renderTurnOriginText(schedule.origin, loneMessageText(schedule, schedule.text, false), null),
+      renderInputMessages([user, schedule], null),
+    ]) {
+      expect(planClaudeSkillDispatch(prompt, SKILLS)?.commandText).toBe("/review\nfocus on auth");
+    }
   });
 
   it("keeps the whole request ahead of a mid-prompt slash command", () => {

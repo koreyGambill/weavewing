@@ -32,7 +32,6 @@ import {
   waitingContextInput,
   type WaitingKindsAvailable,
 } from "../waitingItems/waitingContext.ts";
-import { numberedTurnOrigins } from "@weave/shared/messageReactions";
 import { modelSelectionsEqual } from "@weave/shared/model";
 import { projectComposerContextForProvider } from "@weave/shared/composerContextReferences";
 import {
@@ -129,7 +128,8 @@ import {
   deliveredHandoffOccupancy,
   deliveredItemIds as deliveredHandoffItemIds,
   inputHeading,
-  messageHeading,
+  loneMessageText,
+  renderInputMessages,
   withInlineContext,
 } from "./ContextHandoffDelivery.ts";
 import * as ProviderAdapter from "@weave/provider-core/server/ProviderAdapter";
@@ -3670,9 +3670,6 @@ export const layer: Layer.Layer<
         getHandoffs,
       } = input;
       const runId = run.id;
-      const originIndexes = new Map(
-        numberedTurnOrigins(inputMessages).map(({ message, index }) => [message.id, index]),
-      );
       const mcpSession = yield* mcpSessions.read(projection.thread.id);
       // A cold plan has no session yet; the one turn start opens will carry the predicted tools.
       const predicted =
@@ -3698,7 +3695,6 @@ export const layer: Layer.Layer<
         });
         return available.questions ? withTrackedAnswerContext(text, input, tracked) : text;
       };
-      const mixedSenders = new Set(inputMessages.map(messageHeading)).size > 1;
       const heading = inputHeading(inputMessages);
       const renderInput = (text: string) =>
         inputMessages.length > 1
@@ -3710,19 +3706,8 @@ export const layer: Layer.Layer<
             );
       const userText =
         inputMessages.length > 1
-          ? inputMessages
-              .map((input) =>
-                renderTurnOriginText(
-                  input.origin ?? { kind: "user" },
-                  mixedSenders
-                    ? `${messageHeading(input)}\n${projectInput(input)}`
-                    : projectInput(input),
-                  receivingEnvironmentId,
-                  originIndexes.get(input.id),
-                ),
-              )
-              .join("\n\n---\n\n")
-          : projectInput(providerMessage);
+          ? renderInputMessages(inputMessages, receivingEnvironmentId, projectInput)
+          : loneMessageText(providerMessage, projectInput(providerMessage), run.ordinal === 1);
       // Native goal commands go verbatim; handoff history waits a turn.
       const goalDriver =
         session.driver === "codex" ||

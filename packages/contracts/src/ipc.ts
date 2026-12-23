@@ -1395,6 +1395,8 @@ export interface ConfirmDialogOptions {
   readonly variant?: ConfirmDialogVariant;
   /** Which button takes focus on open. Defaults to Cancel. */
   readonly initialFocus?: "confirm" | "cancel";
+  /** Keeps Confirm disabled this long after opening, so a click meant for an earlier dialog misses. */
+  readonly confirmDelayMs?: number;
 }
 
 export interface LocalApi {

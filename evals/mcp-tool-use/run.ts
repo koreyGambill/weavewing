@@ -92,6 +92,8 @@ import {
 import { renderGoalCurationContext } from "../../apps/server/src/orchestration-v2/groups/goalCurationContext.ts";
 import {
   inputHeading,
+  loneMessageText,
+  renderInputMessages,
   withInlineContext,
 } from "../../apps/server/src/orchestration-v2/ContextHandoffDelivery.ts";
 import { chatReplayForTurn } from "../../apps/server/src/orchestration-v2/chatReplayDelivery.ts";
@@ -154,6 +156,7 @@ import {
   CONTEXT_REWIND_SUMMARY_ORIGIN,
   contextRewindSummaryPrompt,
 } from "../../apps/server/src/orchestration-v2/contextRewind.ts";
+import { providerMessageTextWithAttachmentPaths } from "../../packages/provider-core/src/server/attachmentPrompt.ts";
 import { renderTurnOriginText } from "../../packages/provider-core/src/server/turnOriginText.ts";
 import {
   CONTEXT_REWIND_TOOL_NAMES,
@@ -814,6 +817,12 @@ export const McpToolUseCase = Schema.Struct({
    * both rendered by this checkout.
    */
   origin: Schema.optional(Contracts.TurnOrigin),
+  /** Messages from others that reach the agent in the same turn, after `prompt`, in order. */
+  batch: Schema.optional(
+    Schema.Array(Schema.Struct({ origin: Contracts.TurnOrigin, text: Schema.String })),
+  ),
+  /** Names of files attached to the turn, listed after its text as Weave lists them. */
+  attachmentNames: Schema.optional(Schema.Array(Schema.String)),
   expect: McpToolUseExpect,
   /** Model calls this case may need. Overrides `--max-steps`. */
   maxSteps: Schema.optional(Schema.Number),
@@ -2104,9 +2113,38 @@ export const buildMessages = (sample: Sample) => {
     testCase.promptContext === undefined
       ? testCase.prompt
       : projectComposerContextForProvider({ text: testCase.prompt, ...testCase.promptContext });
-  const userText = testCase.setup.trackedAsk
+  const sentText = testCase.setup.trackedAsk
     ? `${trackedAskAboutLine(testCase.setup.trackedAsk.ref)}\n\n${body}`
     : body;
+  const receivingEnvironmentId =
+    testCase.origin !== undefined && "environmentId" in testCase.origin
+      ? (testCase.origin.environmentId ?? null)
+      : null;
+  const sent = {
+    createdBy:
+      testCase.origin === undefined || testCase.origin.kind === "scheduled-task"
+        ? ("user" as const)
+        : ("agent" as const),
+    origin: testCase.origin,
+    text: sentText,
+    attachments: [],
+  };
+  const inputMessages = [
+    sent,
+    ...(testCase.batch ?? []).map((message) => ({
+      ...message,
+      createdBy: "agent" as const,
+      attachments: [],
+    })),
+  ];
+  const batched = inputMessages.length > 1;
+  const userText = batched
+    ? renderInputMessages(inputMessages, receivingEnvironmentId)
+    : loneMessageText(
+        sent,
+        sentText,
+        priorTurns.length === 0 && testCase.setup.chatReplay === undefined,
+      );
   const recordEntries = fixtureRecordEntries(testCase);
   const canListDecisions = role === "top" && testCase.setup.questions !== undefined;
   // Weave lists what waits on the user ahead of a user's own message, after any handoff or side-chat context.
@@ -2161,19 +2199,28 @@ export const buildMessages = (sample: Sample) => {
   ]
     .filter((part) => part !== "")
     .join("\n\n");
-  const heading = inputHeading([
-    { createdBy: testCase.origin === undefined ? "user" : "agent", origin: testCase.origin },
-  ]);
+  const heading = inputHeading(inputMessages);
   const withContext = withInlineContext(inlineContext, userText, heading);
-  // The sender's tag leads the whole prompt, as Weave sends it.
-  const prompt =
-    testCase.origin === undefined
+  // A lone sender's tag leads the whole prompt, as Weave sends it; a batch tags each message.
+  const tagged =
+    testCase.origin === undefined || batched
       ? withContext
-      : renderTurnOriginText(
-          testCase.origin,
-          withContext,
-          "environmentId" in testCase.origin ? (testCase.origin.environmentId ?? null) : null,
-        );
+      : renderTurnOriginText(testCase.origin, withContext, receivingEnvironmentId);
+  const prompt = Effect.runSync(
+    providerMessageTextWithAttachmentPaths({
+      text: tagged,
+      attachments: (testCase.attachmentNames ?? []).map((name, index) =>
+        Contracts.ChatFileAttachment.make({
+          id: Contracts.ChatAttachmentId.make(`file-${index + 1}`),
+          type: "file",
+          name,
+          mimeType: "text/plain",
+          sizeBytes: 100,
+        }),
+      ),
+      resolveAttachmentPath: ({ id }) => `/home/user/.weave/attachments/${id}.txt`,
+    }),
+  );
   // A case with a thread record models a top-level Claude thread just after compaction.
   const record =
     testCase.setup.threadRecord === undefined
