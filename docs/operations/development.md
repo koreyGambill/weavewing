@@ -226,9 +226,12 @@ for the security model.
 `xwing app test` runs CI's fast checks for your branch's changes: format and lint of the
 changed files, `knip:check` when code or a manifest changes, the generated GraphQL checks, typecheck
 of the affected packages and their dependents, the test files beside the changed files, and the
-test files that import or mock a changed module (deleted and renamed ones included) or sit beside a
-module that does, directly or through a package entry such as `@weave/contracts`. A changed module
-or entry that would select more than 30 tests is left to CI, and the summary names it. It also
+test files that import or mock a changed module (deleted and renamed ones included) or a module that
+imports it, or sit beside such an importer, directly or through a package entry such as
+`@weave/contracts`. A changed module or entry adds at most 30 tests. If the tests that import its
+importers would exceed that, the gate leaves those out. If the other tests exceed it on their own, the
+gate runs none of them. The summary names each such module and how many tests were skipped, which
+only the full suites run. It also
 runs the checks that read other files: the agent context budget when the server is affected, the
 tests that migrate to the latest migration (`reconcileV2PreviewMigration.test.ts` and
 `migrate-dev-db.test.ts`) when a migration or the migration registry changes, and React Compiler
