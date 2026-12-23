@@ -47,7 +47,6 @@ import {
   workedLabel,
   type PhaseFile,
   type PhaseTone,
-  type WaitingThreads,
 } from "./goalPhases.logic";
 import { MessageRevealLink } from "./RecordingTurnLink";
 
@@ -317,24 +316,16 @@ function Findings({
   );
 }
 
-function ContributorRow({
-  contributor,
-  waiting,
-  name,
-}: {
-  contributor: Contributor;
-  waiting: boolean;
-  name: string;
-}) {
+function ContributorRow({ contributor, name }: { contributor: Contributor; name: string }) {
   const { thread, state, workedMs } = contributor;
   return (
     <li className="flex flex-wrap items-center gap-x-2.25 gap-y-0.5 py-1">
       <ContributorGlyph contributor={contributor} />
       <span className="min-w-0 flex-1 wrap-anywhere">
         <span className="font-semibold">{name}</span>{" "}
-        <span className="text-muted-foreground">{contributionLabel(contributor, waiting)}</span>
+        <span className="text-muted-foreground">{contributionLabel(contributor)}</span>
       </span>
-      {(workedMs > 0 || state !== "running") && (
+      {(workedMs > 0 || !isAtWork(state)) && (
         <span className="text-xs whitespace-nowrap tabular-nums text-muted-foreground">
           {workedLabel(workedMs)}
         </span>
@@ -414,11 +405,12 @@ export function ResultSource({
   );
 }
 
+const isAtWork = (state: Contributor["state"]) => state === "running" || state === "waiting";
+
 interface PhaseContext {
   /** Every phase, for the ones a finding names. */
   phases: readonly GoalPhase[];
   goalDone: boolean;
-  waiting: WaitingThreads;
   environmentId: EnvironmentId;
   onPhase: (id: string) => void;
 }
@@ -427,7 +419,6 @@ function PhaseBody({
   phase,
   phases,
   goalDone,
-  waiting,
   environmentId,
   onPhase,
 }: PhaseContext & { phase: GoalPhase }) {
@@ -473,7 +464,7 @@ function PhaseBody({
   const files = phaseFiles(phase);
   const reporters = new Set(results.map(({ thread }) => thread?.threadId));
   const silent = contributors.filter(
-    ({ thread, state }) => state !== "running" && !reporters.has(thread.threadId),
+    ({ thread, state }) => !isAtWork(state) && !reporters.has(thread.threadId),
   );
   const changes = results.filter(({ report }) => report.revision || report.url);
   const documents = files.filter((file) => !isPicture(file));
@@ -500,7 +491,6 @@ function PhaseBody({
             <ContributorRow
               key={contributor.thread.threadId}
               contributor={contributor}
-              waiting={waiting.has(contributor.thread.threadId)}
               name={modelName(contributor.model)}
             />
           ))}
@@ -555,7 +545,7 @@ function Phase({
   onToggle: () => void;
 }) {
   const bodyId = useId();
-  const tone = phaseTone(phase, context.waiting);
+  const tone = phaseTone(phase);
   const { text, claimed } = phaseHeadline(phase);
   const verdict = phaseVerdict(phase, context.goalDone);
   const Icon = ICON[phase.kind];
@@ -630,13 +620,11 @@ export function GoalPhaseList({
   phases,
   next,
   goalDone,
-  waiting,
   environmentId,
 }: {
   phases: readonly GoalPhase[];
   next: string | null;
   goalDone: boolean;
-  waiting: WaitingThreads;
   environmentId: EnvironmentId;
 }) {
   const [toggled, setToggled] = useState<ReadonlyMap<string, boolean>>(new Map());
@@ -668,7 +656,7 @@ export function GoalPhaseList({
             key={phase.id}
             phase={phase}
             last={index === phases.length - 1}
-            {...{ phases, goalDone, waiting, environmentId }}
+            {...{ phases, goalDone, environmentId }}
             onPhase={showPhase}
             open={open}
             onToggle={() => setToggled(new Map(toggled).set(phase.id, !open))}

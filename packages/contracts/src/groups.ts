@@ -477,9 +477,12 @@ export type GoalEvidence = typeof GoalEvidence.Type;
 
 /** How many of a goal's newest phases a page holds until earlier ones are asked for. */
 export const GOAL_PHASE_PAGE = 20;
+export const MAX_GOAL_PHASES = 2_000;
 export const GoalPhasesInput = Schema.Struct({
   goalId: GroupId,
-  limit: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 2_000 }))),
+  limit: Schema.optionalKey(
+    Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: MAX_GOAL_PHASES })),
+  ),
 });
 export type GoalPhasesInput = typeof GoalPhasesInput.Type;
 
@@ -510,7 +513,8 @@ export const GoalPhaseContributor = Schema.Struct({
   glyphSeed: Schema.NullOr(NonNegativeInt),
   model: Schema.NullOr(Schema.String),
   kind: GoalPhaseKind,
-  state: Schema.Literals(["running", "finished", "stopped"]),
+  /** `waiting` while its turn has stopped on the user. */
+  state: Schema.Literals(["running", "waiting", "finished", "stopped"]),
   turns: PositiveInt,
   workedMs: NonNegativeInt,
   /** The start of its last message in the phase, where that ended a turn. */
@@ -916,7 +920,7 @@ export class GroupError extends Schema.TaggedError<GroupError>()("GroupError", {
       case "evidence-not-member":
         return "Only a thread that belongs to this goal, or its arc's lead, can report on it.";
       case "evidence-attachment":
-        return "A report can name only attachments of the thread that records it.";
+        return "Name a report's files by their path, not by a stored copy.";
       case "document-link-conflict":
         return "The document link has changed. Check its latest revision.";
       case "document-link-already-attached":

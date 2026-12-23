@@ -96,16 +96,14 @@ const decodeDocumentLinks = Schema.decodeUnknownSync(
   Schema.Struct({ documentLinks: Schema.Array(GroupDocumentLink) }),
 );
 
-const discardedPictures: string[][] = [];
+const keptFiles: string[][] = [];
 const layerOrchestratorToolkit = McpHttpServer.layerOrchestratorToolkit.pipe(
   Layer.provide(
     Layer.succeed(GoalPictures, {
-      keep: ({ paths }) =>
-        Effect.succeed({
-          files: paths.map((path) => ({ name: path, path })),
-          discard: Effect.sync(() => {
-            discardedPictures.push([...paths]);
-          }),
+      keep: ({ files }) =>
+        Effect.sync(() => {
+          keptFiles.push(files.map(({ name }) => name));
+          return files;
         }),
     }),
   ),
@@ -1748,8 +1746,8 @@ describe("orchestrator MCP toolkit", () => {
             });
             expect([report, answer.isError === true]).toEqual([report, refused]);
           }
-          // The refused report with a picture gave its copy back, and only that one did.
-          expect(discardedPictures).toEqual([["/tmp/kept.png"]]);
+          // Nothing is copied for a report that is refused.
+          expect(keptFiles).toEqual([[expect.any(String), "missing.png"]]);
           const closedAssignment = yield* invoke("delegate_task", {
             task: "Help with the completed goal",
             goalId,

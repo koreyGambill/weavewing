@@ -22,11 +22,13 @@ import { GoalPhaseList, PhaseDocument, ResultSource } from "./GoalPhaseList";
 import {
   goalSummary,
   isPicture,
+  largerRead,
   PHASE_LABEL,
   phaseDocuments,
   phaseFiles,
   phaseLabel,
   phaseTone,
+  pushedOutPhases,
   reportParts,
 } from "./goalPhases.logic";
 import { GoalPictureGallery } from "./GoalPictureGallery";
@@ -302,10 +304,17 @@ export function GoalPage({
   const query = useEnvironmentQuery(
     canRead ? goalPhasesQuery({ environmentId, input: { goalId: groupId, limit } }) : null,
   );
-  // Asking for earlier phases is a new read, during which the ones at hand stay in place.
-  const [kept, setKept] = useState(query.data);
-  if (query.data !== null && query.data !== kept) setKept(query.data);
-  const page = query.data ?? kept;
+  // A larger read keeps the phases at hand in place, and so does one that new phases ask for:
+  // the ones they would push out may be open.
+  const [kept, setKept] = useState({ page: query.data, limit });
+  if (query.data !== null && query.data !== kept.page) {
+    const pushedOut =
+      kept.limit === limit && kept.page !== null ? pushedOutPhases(query.data, kept.page) : 0;
+    const larger = pushedOut > 0 ? largerRead(limit, pushedOut) : null;
+    if (larger === null) setKept({ page: query.data, limit });
+    else setLimit(larger);
+  }
+  const page = kept.page;
   const phases = page?.phases ?? [];
   const flagIndex = useAtomValue(goalFlagIndexAtom);
   const goalThreadIds = row.assignments.map((assignment) => assignment.link.thread.threadId);
@@ -318,9 +327,6 @@ export function GoalPage({
   const { summary, next } = noPhases
     ? { summary: goal.notes.trim(), next: null }
     : goalSummary(goal.notes);
-  const waiting = new Set(
-    brief.asks.flatMap(({ kind, thread }) => (kind === "question" ? [] : [thread.threadId])),
-  );
   const documents = phaseDocuments(phases);
   const counts: Partial<Record<Tab, number>> = {
     Decisions:
@@ -369,13 +375,14 @@ export function GoalPage({
     </Quiet>
   );
   // What the tabs list comes from the phases at hand, so each says when there is more to read.
-  const earlier = page !== null && page.earlier > 0 && (
+  const larger = largerRead(limit, EARLIER_STEP);
+  const earlier = page !== null && page.earlier > 0 && larger !== null && (
     <div className="-ms-2 pt-1">
       <Button
         size="xs"
         variant="ghost-muted"
         disabled={query.data === null}
-        onClick={() => setLimit(limit + EARLIER_STEP)}
+        onClick={() => setLimit(larger)}
       >
         {tab === "Phases"
           ? `${page.earlier} earlier ${page.earlier === 1 ? "phase" : "phases"}`
@@ -472,12 +479,14 @@ export function GoalPage({
               <Quiet>No work yet. Phases appear here once an agent works on this goal.</Quiet>
             ) : (
               <GoalPhaseList
-                {...{ phases, next, waiting, environmentId }}
+                {...{ phases, next, environmentId }}
                 goalDone={goal.status === "done"}
               />
             )}
             {earlier}
-            {page?.more && page.earlier === 0 && <Quiet>Older work is left out here.</Quiet>}
+            {page !== null && !earlier && (page.more || page.earlier > 0) && (
+              <Quiet>Older work is left out here.</Quiet>
+            )}
             <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-border pt-2">
               <div className="-ms-2">
                 <Button

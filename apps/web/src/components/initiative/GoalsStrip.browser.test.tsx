@@ -3533,7 +3533,7 @@ it.effect("opens a contributor, a picture and the phase that fixed a finding", (
   }),
 );
 
-it.effect("reads an open goal's phases again for a new report, not for other goals' changes", () =>
+it.effect("reads an open goal's phases again for a report, and when the arc's lead waits", () =>
   Effect.gen(function* () {
     using fixture = yield* setup();
     const app = yield* Effect.promise(() => openApp(fixture.goalUrl(fixture.firstId)));
@@ -3543,6 +3543,8 @@ it.effect("reads an open goal's phases again for a new report, not for other goa
     );
     yield* Effect.promise(async () => {
       await expect.element(settled).toBeVisible();
+      // The threads load beside the goal, and the lead's run is part of what is watched.
+      await expect.element(page.getByText("Lead thread").first()).toBeVisible();
     });
     const reads = fixture.loadPhases.mock.calls.length;
     yield* fixture.bump;
@@ -3551,6 +3553,22 @@ it.effect("reads an open goal's phases again for a new report, not for other goa
       vi.waitFor(() => expect(fixture.loadPhases.mock.calls.length).toBeGreaterThan(reads)),
     );
     expect(fixture.loadPhases).toHaveBeenCalledTimes(reads + 1);
+    // The arc's lead can report on a goal it never joined, so its stops count here too.
+    const working = { status: "running" as const };
+    const asks = {
+      id: RuntimeRequestId.make("lead-approval"),
+      kind: "command" as const,
+      createdAt: DateTime.makeUnsafe(confirmedAt),
+    };
+    for (const [index, shell] of [
+      working,
+      { ...working, pendingRuntimeRequest: asks },
+      working,
+    ].entries())
+      yield* Effect.promise(async () => {
+        await emitThreadShell({ ...fixture.lead, shell });
+        await vi.waitFor(() => expect(fixture.loadPhases).toHaveBeenCalledTimes(reads + 2 + index));
+      });
   }),
 );
 
@@ -3603,6 +3621,46 @@ it.effect("fetches earlier phases on request, from every tab that lists what pha
       await goal.getByRole("button", { name: "Look in 3 earlier phases too" }).click();
       await expect.element(last).toBeVisible();
       expect(fixture.loadPhases.mock.lastCall?.[0].limit).toBe(60);
+    });
+  }),
+);
+
+it.effect("keeps the oldest loaded phase open when a newer one arrives", () =>
+  Effect.gen(function* () {
+    const built = (index: number): GoalPhase => ({
+      id: `build-${index}`,
+      kind: "implementation",
+      startedAt: confirmedAt,
+      endedAt: confirmedAt,
+      contributors: [],
+      results: [
+        {
+          sequence: index,
+          at: confirmedAt,
+          thread: null,
+          completion: false,
+          report: { kind: "implementation", summary: `Change ${index}.` },
+        },
+      ],
+      findings: [],
+      answer: null,
+    });
+    const phases = Array.from({ length: 25 }, (_, index) => built(100 - index));
+    using fixture = yield* setup({ phases });
+    const app = yield* Effect.promise(() => openApp(fixture.goalUrl(fixture.firstId)));
+    yield* Effect.addFinalizer(() => Effect.promise(() => app[Symbol.asyncDispose]()));
+    const goal = page.getByRole("article", { name: "First goal" });
+    const oldest = goal.getByRole("button", { name: /Change 81\./ });
+    yield* Effect.promise(async () => {
+      await oldest.click();
+      await expect.element(oldest).toHaveAttribute("aria-expanded", "true");
+    });
+    phases.unshift(built(101));
+    yield* fixture.report;
+    yield* Effect.promise(async () => {
+      await expect.element(goal.getByRole("button", { name: /Change 101\./ })).toBeVisible();
+      await expect.element(oldest).toHaveAttribute("aria-expanded", "true");
+      await expect.element(goal.getByRole("button", { name: "5 earlier phases" })).toBeVisible();
     });
   }),
 );

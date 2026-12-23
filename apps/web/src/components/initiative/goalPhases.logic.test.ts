@@ -6,6 +6,7 @@ import {
   fileLink,
   findingsLabel,
   goalSummary,
+  largerRead,
   phaseDetails,
   phaseDocuments,
   phaseFiles,
@@ -13,6 +14,7 @@ import {
   phaseLabel,
   phaseTone,
   phaseVerdict,
+  pushedOutPhases,
   workedLabel,
 } from "./goalPhases.logic";
 
@@ -111,6 +113,77 @@ it("shows both outcomes of a joint check, and is green only when both hold", () 
   expect(read(joint(null))).toEqual(["quiet", "Review passed · Test not reported"]);
 });
 
+it("keeps one contributor's failure when another's later check passes", () => {
+  const read = (results: GoalPhase["results"], found: GoalPhase["findings"] = []) => {
+    const joint = phase({
+      contributors: [contributor("a"), contributor("b"), contributor("c", { kind: "test" })],
+      results,
+      findings: found,
+    });
+    return [phaseTone(joint), phaseVerdict(joint, false)];
+  };
+  const refused = result("a", { result: "failed", summary: "Unsafe" });
+  const others = [
+    result("b", { result: "passed", summary: "Fine" }),
+    result("c", { kind: "test", result: "passed" }),
+  ];
+  expect(read([refused, ...others])).toEqual(["bad", "Review failed · Test passed"]);
+  expect(phaseHeadline(phase({ results: [refused, ...others] })).text).toBe("Unsafe");
+  // What someone else found and fixed settles nothing for the one who only said no.
+  expect(read([refused, ...others], findings("fixed"))).toEqual([
+    "bad",
+    "Review failed · Test passed",
+  ]);
+  expect(read([refused, ...others, result("a", { result: "passed" })])).toEqual([
+    "good",
+    "Review passed · Test passed",
+  ]);
+});
+
+it("is green for a failed test only once it passes, not once its findings are fixed", () => {
+  const failedTest = result("a", {
+    kind: "test",
+    result: "failed",
+    findings: [{ number: 1, text: "Gap", state: "not_fixed" }],
+  });
+  const read = (state: "not_fixed" | "fixed", ...later: GoalPhase["results"]) => {
+    const test = phase({
+      kind: "test",
+      contributors: [contributor("a", { kind: "test" })],
+      results: [failedTest, ...later],
+      findings: findings(state),
+    });
+    return [phaseTone(test), phaseVerdict(test, false)];
+  };
+  expect(read("not_fixed")).toEqual(["bad", "1 to fix"]);
+  expect(read("fixed")).toEqual(["quiet", "1 fixed"]);
+  expect(read("fixed", result("a", { kind: "test", result: "passed" }))).toEqual([
+    "good",
+    "1 fixed",
+  ]);
+});
+
+it("reads a result whose finding has no number", () => {
+  const unnumbered = phase({
+    results: [result("a", { result: "failed", findings: [{ text: "Gap", state: "not_fixed" }] })],
+  });
+  expect([phaseTone(unnumbered), phaseVerdict(unnumbered, false)]).toEqual(["bad", "Failed"]);
+  expect(phaseDetails(unnumbered)).toHaveLength(1);
+});
+
+it("counts the phases that newer ones pushed out of a read, and stops at the server's limit", () => {
+  const read = (ids: string[], earlier: number) => ({
+    phases: ids.map((id) => phase({ id })),
+    earlier,
+    more: false,
+  });
+  expect(pushedOutPhases(read(["d", "c", "b"], 1), read(["c", "b", "a"], 0))).toBe(1);
+  expect(pushedOutPhases(read(["c", "a"], 1), read(["c", "b", "a"], 0))).toBe(0);
+  // A phase that is gone altogether was not pushed out.
+  expect(pushedOutPhases(read(["c", "b"], 0), read(["c", "b", "a"], 0))).toBe(0);
+  expect([20, 1_980, 2_000].map((limit) => largerRead(limit, 40))).toEqual([60, 2_000, null]);
+});
+
 it("does not call a delivery done until its turn says that it worked", () => {
   const install = (report: Partial<GoalEvidenceReport>, completion = false) =>
     phase({
@@ -123,16 +196,14 @@ it("does not call a delivery done until its turn says that it worked", () => {
 });
 
 it("waits for the user only while nobody else still works on the phase", () => {
-  const running = phase({
-    endedAt: null,
-    contributors: [
-      contributor("a", { state: "running" }),
-      contributor("b", { state: "running" }),
-      contributor("c"),
-    ],
-  });
-  expect(phaseTone(running, new Set(["a"]))).toBe("running");
-  expect(phaseTone(running, new Set(["a", "b"]))).toBe("waiting");
+  const beside = (state: "running" | "waiting" | "finished") =>
+    phase({
+      endedAt: null,
+      contributors: [contributor("a", { state: "waiting" }), contributor("b", { state })],
+    });
+  expect(phaseTone(beside("running"))).toBe("running");
+  expect(phaseTone(beside("waiting"))).toBe("waiting");
+  expect(phaseTone(beside("finished"))).toBe("waiting");
 });
 
 it("does not put an agent's report in the user's mouth", () => {

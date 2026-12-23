@@ -4,6 +4,7 @@ import {
   GroupImportInput,
   GroupMembershipActor,
   GroupMembershipId,
+  type GoalResultFile,
   type GroupCommand,
   type GroupCommandResult,
   type Group,
@@ -30,10 +31,6 @@ import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Hex from "effect/encoding/Hex";
 import * as SqlClient from "effect/sql/SqlClient";
-import {
-  parseThreadSegmentFromAttachmentId,
-  toSafeThreadAttachmentSegment,
-} from "../../attachmentStore.ts";
 import { ServerEnvironmentIdentity } from "../../environment/ServerEnvironment.ts";
 import {
   NotificationService,
@@ -119,19 +116,23 @@ function completionCheckReporting(
   return `Goal ${goalId} was marked done with ${remaining} unresolved ${remaining === 1 ? "check" : "checks"}. Read weave_group_list by goalId and mention any gaps in your reply. Use add_evidence with this completion sequence for later results. Do not reopen the goal solely to report them.`;
 }
 
+type ReportFiles = ReadonlyArray<GoalResultFile>;
+export type KeepFiles = (files: ReportFiles) => Effect.Effect<ReportFiles>;
+
 export class GroupService extends Context.Service<
   GroupService,
   {
     /**
-     * `recordingRunId` names the thread actor's own active run, resolved by the server and never
-     * taken from a client. It stays out of the retry digest, so a retry from a later run of the
-     * same session still matches its first attempt.
+     * The server resolves `recordingRunId`, the actor's active run, never a client. It stays out of
+     * the retry digest, so a retry from a later run still matches. `keepFiles` stores a report's
+     * pictures once nothing refuses it, and is the only way for a stored copy to get into one.
      */
     readonly dispatch: (
       input: GroupDispatchInput,
       actor?: GroupMembershipActor,
       registeredExternalId?: string,
       recordingRunId?: RunId,
+      keepFiles?: KeepFiles,
     ) => Effect.Effect<GroupCommandResult, GroupError>;
     readonly importGroups: (
       input: GroupImportInput,
@@ -284,15 +285,72 @@ const make = Effect.gen(function* () {
     return arc === undefined ? [] : yield* readPhaseResults(sql, arc.id, goalId);
   }, Effect.mapError(storageError));
 
+  /** Refuses a report that its writer may not make or that does not fit the goal. */
+  const checkEvidence = Effect.fn("GroupService.checkEvidence")(function* (
+    before: GroupProjection,
+    commands: ReadonlyArray<GroupCommand>,
+    command: Extract<GroupCommand, { type: "group.add-evidence" }>,
+    actor: GroupMembershipActor,
+  ) {
+    if (commands.length !== 1) return yield* new GroupError({ reason: "evidence-conflict" });
+    const { groupId, completionSequence, report } = command;
+    const goal = before.groups.find(({ id }) => id === groupId);
+    if (goal?.kind !== "goal" || goal.homeProject.environmentId !== environmentId)
+      return yield* new GroupError({ reason: "group-not-found" });
+    const arc = arcOf(before.groups, goal);
+    const initiativeId = command.initiativeId ?? arc?.id;
+    if (initiativeId === undefined)
+      return yield* new GroupError({ reason: "goal-requires-initiative" });
+    const isActor = (thread: ScopedThreadRef | null | undefined) =>
+      actor.kind === "thread" &&
+      thread?.threadId === actor.threadId &&
+      thread.environmentId === actor.environmentId;
+    if (
+      actor.kind === "thread" &&
+      !isActor(arc?.leadThread) &&
+      !before.memberships.some(
+        (link) => link.groupId === groupId && link.relation === "member" && isActor(link.thread),
+      )
+    )
+      return yield* new GroupError({ reason: "evidence-not-member" });
+    if (
+      report.files?.some(
+        ({ attachmentId, artifactId }) =>
+          attachmentId !== undefined || (artifactId !== undefined && actor.kind !== "thread"),
+      )
+    )
+      return yield* new GroupError({ reason: "evidence-attachment" });
+    const results = yield* readPhaseResults(sql, initiativeId, groupId);
+    const evidence = {
+      goalId: groupId,
+      ...(completionSequence === undefined ? {} : { completionSequence }),
+      report,
+    };
+    yield* validateGoalEvidence(sql, initiativeId, evidence, environmentId, results);
+    return { initiativeId, evidence, results };
+  });
+
   const mutations = yield* Semaphore.make(1);
   const commitGroupChange: typeof sink.commitGroupChange = (change) =>
     mutations.withPermit(sink.commitGroupChange(change));
   const commit = Effect.fn("GroupService.commit")(
-    function* (input: typeof GroupRequest.Type, recordingRunId?: RunId) {
+    function* (input: typeof GroupRequest.Type, recordingRunId?: RunId, keepFiles?: KeepFiles) {
       const requestBytes = new TextEncoder().encode(yield* encodeRequest(input));
       const requestDigest = Hex.encode(yield* digest.digest(Digest.sha256, requestBytes));
       const commandId = input.request.commandId;
       let finished: ReadonlyArray<ChannelEventInput> = [];
+      let files: ReportFiles | undefined;
+      if (input.type === "dispatch" && keepFiles !== undefined) {
+        const { commands } = input.request;
+        const command = commands.find((item) => item.type === "group.add-evidence");
+        const recorded = yield* sql`
+          SELECT 1 FROM orchestration_group_events WHERE command_id = ${commandId}
+        `;
+        if (command?.report.files !== undefined && recorded.length === 0) {
+          yield* checkEvidence(yield* list(), commands, command, input.actor);
+          files = yield* keepFiles(command.report.files);
+        }
+      }
       const result = yield* commitGroupChange(
         Effect.gen(function* () {
           const [receipt] = yield* sql<{
@@ -328,58 +386,17 @@ const make = Effect.gen(function* () {
               (item) => item.type === "group.add-evidence",
             );
             if (command !== undefined) {
-              if (input.request.commands.length !== 1) {
-                return yield* new GroupError({ reason: "evidence-conflict" });
-              }
               const { groupId, completionSequence, report } = command;
-              const { actor } = input;
-              const goal = before.groups.find(({ id }) => id === groupId);
-              if (goal?.kind !== "goal" || goal.homeProject.environmentId !== environmentId) {
-                return yield* new GroupError({ reason: "group-not-found" });
-              }
-              const arc = arcOf(before.groups, goal);
-              const initiativeId = command.initiativeId ?? arc?.id;
-              if (initiativeId === undefined)
-                return yield* new GroupError({ reason: "goal-requires-initiative" });
-              const isActor = (thread: ScopedThreadRef | null | undefined) =>
-                actor.kind === "thread" &&
-                thread?.threadId === actor.threadId &&
-                thread.environmentId === actor.environmentId;
-              if (
-                actor.kind === "thread" &&
-                (completionSequence === undefined ||
-                  report.fixes?.length ||
-                  report.findings?.length) &&
-                !isActor(arc?.leadThread) &&
-                !before.memberships.some(
-                  (link) =>
-                    link.groupId === groupId && link.relation === "member" && isActor(link.thread),
-                )
-              )
-                return yield* new GroupError({ reason: "evidence-not-member" });
-              const segment =
-                actor.kind === "thread" ? toSafeThreadAttachmentSegment(actor.threadId) : null;
-              if (
-                report.files?.some(
-                  ({ attachmentId, artifactId }) =>
-                    (artifactId !== undefined && actor.kind !== "thread") ||
-                    (attachmentId !== undefined &&
-                      (segment === null ||
-                        parseThreadSegmentFromAttachmentId(attachmentId) !== segment)),
-                )
-              )
-                return yield* new GroupError({ reason: "evidence-attachment" });
-              const results = yield* readPhaseResults(sql, initiativeId, groupId);
-              const evidence = {
-                goalId: groupId,
-                ...(completionSequence === undefined ? {} : { completionSequence }),
-                report,
-              };
-              yield* validateGoalEvidence(sql, initiativeId, evidence, environmentId, results);
+              const { initiativeId, evidence, results } = yield* checkEvidence(
+                before,
+                input.request.commands,
+                command,
+                input.actor,
+              );
               const entry = {
                 ...evidence,
                 report: withFindingNumbers(
-                  report,
+                  files === undefined ? report : { ...report, files },
                   results.filter(
                     ({ sequence, runId, completion }) =>
                       sequence === report.correctsSequence ||
@@ -672,6 +689,7 @@ const make = Effect.gen(function* () {
       actor: GroupMembershipActor = userActor,
       registeredExternalId?: string,
       recordingRunId?: RunId,
+      keepFiles?: KeepFiles,
     ) {
       if (
         request.commands.some(
@@ -682,7 +700,7 @@ const make = Effect.gen(function* () {
         )
       )
         return yield* new GroupError({ reason: "document-link-scope" });
-      return yield* commit({ type: "dispatch", request, actor }, recordingRunId);
+      return yield* commit({ type: "dispatch", request, actor }, recordingRunId, keepFiles);
     }),
     importGroups: Effect.fn("GroupService.importGroups")((request: GroupImportInput) =>
       commit({ type: "import", request }),

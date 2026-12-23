@@ -23,19 +23,14 @@ export class GoalPictures extends Context.Service<
   GoalPictures,
   {
     /**
-     * Names each file, with the kept copy for a picture and the path alone for anything else. The
-     * server reads the pictures for the caller, so `mayRead` is only for a thread that reads files
-     * without asking.
+     * Adds the kept copy to each picture named by its path. The server reads the pictures for the
+     * caller, so `mayRead` is only for a thread that reads files without asking.
      */
     readonly keep: (input: {
       readonly threadId: ThreadId;
-      readonly paths: ReadonlyArray<string>;
-      readonly mayRead: boolean;
-    }) => Effect.Effect<{
       readonly files: ReadonlyArray<GoalResultFile>;
-      /** Removes the copies this call made, for a report that was then refused. */
-      readonly discard: Effect.Effect<void>;
-    }>;
+      readonly mayRead: boolean;
+    }) => Effect.Effect<ReadonlyArray<GoalResultFile>>;
   }
 >()("weave/orchestration-v2/groups/GoalPictures") {}
 
@@ -48,11 +43,7 @@ export const layer = Layer.effect(
     const { attachmentsDir } = yield* ServerConfig.ServerConfig;
     const isServerInternalPath = yield* makeIsServerInternalPath;
 
-    const copy = Effect.fn("GoalPictures.copy")(function* (
-      threadId: ThreadId,
-      source: string,
-      made: string[],
-    ) {
+    const copy = Effect.fn("GoalPictures.copy")(function* (threadId: ThreadId, source: string) {
       const file = yield* fileSystem.realPath(source);
       if (yield* isServerInternalPath(file)) return undefined;
       const opened = yield* openMediaFile(file);
@@ -70,50 +61,36 @@ export const layer = Layer.effect(
               relativePath: `${attachmentId}${path.extname(source).toLowerCase()}`,
             });
       if (attachmentId === null || target === null) return undefined;
-      if (!(yield* fileSystem.exists(target))) {
-        made.push(target);
-        yield* fileSystem.writeFile(target, bytes);
-      }
+      if (!(yield* fileSystem.exists(target))) yield* fileSystem.writeFile(target, bytes);
       return attachmentId;
     }, Effect.scoped);
 
     return GoalPictures.of({
-      keep: Effect.fn("GoalPictures.keep")(function* ({ threadId, paths, mayRead }) {
-        const made: string[] = [];
-        const files = yield* Effect.forEach(
-          paths,
-          (source) => {
-            const name = path.basename(source).slice(0, 255) || "File";
-            const named: GoalResultFile = { name, path: source };
+      keep: Effect.fn("GoalPictures.keep")(({ threadId, files, mayRead }) =>
+        Effect.forEach(
+          files,
+          (file) => {
+            const source = file.path;
             if (
               !mayRead ||
+              source === undefined ||
               !path.isAbsolute(source) ||
               isNetworkPath(source) ||
               !PICTURE.test(source)
             )
-              return Effect.succeed(named);
-            return copy(threadId, source, made).pipe(
+              return Effect.succeed(file);
+            return copy(threadId, source).pipe(
               Effect.map((attachmentId): GoalResultFile =>
-                attachmentId === undefined ? named : { name, attachmentId, path: source },
+                attachmentId === undefined ? file : { ...file, attachmentId },
               ),
               Effect.catch((cause) =>
-                Effect.logWarning("Could not keep a goal picture", { cause }).pipe(
-                  Effect.as(named),
-                ),
+                Effect.logWarning("Could not keep a goal picture", { cause }).pipe(Effect.as(file)),
               ),
             );
           },
           { concurrency: 4 },
-        );
-        return {
-          files,
-          discard: Effect.forEach(
-            made,
-            (file) => fileSystem.remove(file, { force: true }).pipe(Effect.ignore),
-            { discard: true },
-          ),
-        };
-      }),
+        ),
+      ),
     });
   }),
 ).pipe(Layer.provide(Digest.layerWebCrypto));

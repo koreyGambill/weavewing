@@ -27,22 +27,15 @@ it.layer(layer)("GoalPictures", (it) => {
       const folder = yield* fileSystem.makeTempDirectoryScoped();
       const file = path.join(folder, "after.png");
       yield* fileSystem.writeFile(file, png);
-      const keep = pictures.keep({ threadId, paths: [file], mayRead: true });
-      const {
-        files: [first],
-      } = yield* keep;
-      const {
-        files: [again],
-        discard,
-      } = yield* keep;
+      const files = [{ name: "After", path: file }];
+      const keep = pictures.keep({ threadId, files, mayRead: true });
+      const [[first], [again]] = yield* Effect.all([keep, keep]);
       yield* fileSystem.remove(file);
       assert.deepEqual(again, first);
       const kept = resolveAttachmentPathById({
         attachmentsDir,
         attachmentId: first!.attachmentId!,
       });
-      // A refused second report takes back only what it added, which was nothing.
-      yield* discard;
       assert.deepEqual(yield* fileSystem.readFile(kept!), png);
     }),
   );
@@ -63,32 +56,20 @@ it.layer(layer)("GoalPictures", (it) => {
       yield* fileSystem.writeFileString(renamed, "API_KEY=1");
       yield* fileSystem.writeFile(internal, png);
       yield* fileSystem.symlink(internal, linked);
-      const added = yield* pictures.keep({
-        threadId: ThreadId.make("thread-b"),
-        paths: [picture],
-        mayRead: true,
-      });
-      yield* added.discard;
-      const { attachmentsDir } = yield* ServerConfig.ServerConfig;
-      const { attachmentId } = added.files[0]!;
-      assert.isNull(resolveAttachmentPathById({ attachmentsDir, attachmentId: attachmentId! }));
-      const paths = [
+      const files = [
         "//host/share/x.png",
         renamed,
         internal,
         linked,
         path.join(folder, "missing.png"),
         "relative.png",
-      ];
-      const named = yield* pictures.keep({ threadId, paths, mayRead: true });
+      ].map((file) => ({ name: path.basename(file), path: file }));
+      assert.deepEqual(yield* pictures.keep({ threadId, files, mayRead: true }), files);
+      const supervised = [{ name: "real.png", path: picture }];
       assert.deepEqual(
-        named.files,
-        paths.map((file) => ({ name: path.basename(file), path: file })),
+        yield* pictures.keep({ threadId, files: supervised, mayRead: false }),
+        supervised,
       );
-      const {
-        files: [supervised],
-      } = yield* pictures.keep({ threadId, paths: [picture], mayRead: false });
-      assert.deepEqual(supervised, { name: "real.png", path: picture });
     }),
   );
 });

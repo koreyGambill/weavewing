@@ -46,6 +46,7 @@ const decodeRuns = Schema.decodeUnknownEffect(
       startedAt: IsoDateTime,
       completedAt: Schema.NullOr(IsoDateTime),
       status: Schema.String,
+      waiting: Schema.BooleanFromBit,
       finalText: Schema.NullOr(Schema.String),
     }),
   ),
@@ -180,6 +181,17 @@ const readRuns = Effect.fn("GoalPhases.readRuns")(function* (
       json_extract(run.payload_json, '$.modelSelection.model') AS model,
       COALESCE(json_extract(run.payload_json, '$.startedAt'), run.requested_at) AS "startedAt",
       run.completed_at AS "completedAt",
+      run.completed_at IS NULL AND (
+        EXISTS (
+          SELECT 1 FROM orchestration_v2_projection_runtime_requests AS request
+          WHERE request.thread_id = run.thread_id AND request.status = 'pending'
+            AND request.kind <> 'auth_refresh'
+        ) OR EXISTS (
+          SELECT 1 FROM orchestration_v2_projection_turn_items AS item
+          WHERE item.thread_id = run.thread_id AND item.run_id = run.run_id
+            AND item.type = 'secret_request' AND item.status = 'waiting'
+        )
+      ) AS waiting,
       CASE WHEN run.completed_at IS NOT NULL THEN (
         SELECT substr(json_extract(message.payload_json, '$.text'), 1, ${FINAL_TEXT_CHARS})
         FROM orchestration_v2_projection_messages AS message
@@ -197,12 +209,21 @@ const readRuns = Effect.fn("GoalPhases.readRuns")(function* (
   const runs = yield* decodeRuns(rows);
   return {
     more: runs.length > RUN_LIMIT,
-    runs: runs.slice(0, RUN_LIMIT).map(({ threadId, completedAt, status, ...run }): PhaseRun => ({
-      ...run,
-      thread: { environmentId, threadId },
-      endedAt: completedAt,
-      state: completedAt === null ? "running" : status === "completed" ? "finished" : "stopped",
-    })),
+    runs: runs
+      .slice(0, RUN_LIMIT)
+      .map(({ threadId, completedAt, status, waiting, ...run }): PhaseRun => ({
+        ...run,
+        thread: { environmentId, threadId },
+        endedAt: completedAt,
+        state:
+          completedAt === null
+            ? waiting
+              ? "waiting"
+              : "running"
+            : status === "completed"
+              ? "finished"
+              : "stopped",
+      })),
   };
 });
 

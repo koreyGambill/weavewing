@@ -4564,7 +4564,7 @@ const make = Effect.gen(function* () {
       function* (scope, input) {
         const service = yield* requireGroups;
         const commands: GroupCommand[] = [];
-        let discardPictures = Effect.void;
+        let keepFiles: GroupService.KeepFiles | undefined;
         const groupId = input.groupId;
         let caller: Pick<OrchestrationV2ThreadProjection, "thread" | "runs"> | undefined;
         if (
@@ -4705,13 +4705,11 @@ const make = Effect.gen(function* () {
                   `Name at most ${MAX_GOAL_RESULT_FILES} files, each by a path of at most 1024 characters.`,
                 );
               const isPath = (file: string) => /^(?:\/|[a-z]:[\\/])/i.test(file);
-              const paths = named.filter(isPath);
-              const artifacts =
-                paths.length === named.length
-                  ? []
-                  : yield* threadWorkspace
-                      .artifactList({ threadId: parent.thread.id })
-                      .pipe(Effect.mapError(threadManagementFailure));
+              const artifacts = named.every(isPath)
+                ? []
+                : yield* threadWorkspace
+                    .artifactList({ threadId: parent.thread.id })
+                    .pipe(Effect.mapError(threadManagementFailure));
               const unknown = named.find(
                 (file) => !isPath(file) && !artifacts.some(({ id }) => id === file),
               );
@@ -4720,23 +4718,20 @@ const make = Effect.gen(function* () {
                   "invalid_request",
                   `"${unknown}" is neither an absolute path nor the id of one of this thread's artifacts.`,
                 );
-              const kept = yield* goalPictures === undefined
-                ? Effect.succeed({
-                    files: paths.map((path) => ({ name: path.slice(-255), path })),
-                    discard: Effect.void,
-                  })
-                : goalPictures.keep({
-                    threadId: parent.thread.id,
-                    paths,
-                    mayRead: limits.runtimeMode === "full-access",
-                  });
-              discardPictures = kept.discard;
-              const files = named.flatMap((file) => {
+              const files = named.map((file) => {
                 const artifact = artifacts.find(({ id }) => id === file);
                 return artifact
-                  ? [{ name: artifact.title.slice(0, 255), artifactId: artifact.id }]
-                  : kept.files.filter(({ path }) => path === file);
+                  ? { name: artifact.title.slice(0, 255), artifactId: artifact.id }
+                  : { name: file.split(/[\\/]/).at(-1)?.slice(0, 255) || "File", path: file };
               });
+              keepFiles =
+                goalPictures &&
+                ((files) =>
+                  goalPictures.keep({
+                    threadId: parent.thread.id,
+                    files,
+                    mayRead: limits.runtimeMode === "full-access",
+                  }));
               commands.push({
                 type: "group.add-evidence",
                 groupId,
@@ -5063,9 +5058,14 @@ const make = Effect.gen(function* () {
             (group) => group.id === groupId && group.status === "paused",
           );
         const result = yield* service
-          .dispatch({ commandId, commands }, actor, undefined, callerRecordingRunId(scope, caller))
+          .dispatch(
+            { commandId, commands },
+            actor,
+            undefined,
+            callerRecordingRunId(scope, caller),
+            keepFiles,
+          )
           .pipe(
-            Effect.onError(() => discardPictures),
             Effect.mapError((cause) =>
               failure(
                 cause.reason === "storage"

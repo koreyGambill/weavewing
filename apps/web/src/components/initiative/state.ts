@@ -63,8 +63,9 @@ export const groupTimeline = createEnvironmentGuardedRpcQueryAtomFamily(connecti
 });
 
 /**
- * Changes when a goal, its links, its open questions or a run of one of its threads does. Updates
- * within a run leave it alone, so an open goal is not read again while an agent just works.
+ * Changes when a goal, its links or its open questions do, or when a run of one of its threads or
+ * its arc's lead starts, ends or stops on the user. Other updates within a run leave it alone, so an
+ * open goal is not read again while an agent just works.
  */
 const goalPhasesVersionAtom = Atom.family((key: string) => {
   const [environmentId, goalId] = JSON.parse(key) as [EnvironmentId, string];
@@ -76,16 +77,21 @@ const goalPhasesVersionAtom = Atom.family((key: string) => {
     const goal = projection?.groups.find(({ id }) => id === goalId);
     if (!projection || !goal) return "";
     const links = projection.memberships.filter(({ groupId }) => groupId === goalId);
+    const groups = new Map(projection.groups.map((group) => [group.id, group]));
+    let arc = goal;
+    while (arc.kind === "goal" && arc.parentId !== null && groups.has(arc.parentId))
+      arc = groups.get(arc.parentId)!;
     const threadIds = new Set(
-      links
-        .filter(({ thread }) => thread.environmentId === environmentId)
-        .map(({ thread }) => thread.threadId),
+      [...links.map(({ thread }) => thread), arc.leadThread].flatMap((thread) =>
+        thread?.environmentId === environmentId ? [thread.threadId] : [],
+      ),
     );
     const runs = [...threadIds].map((threadId) => {
-      const run = get(
-        environmentThreadShells.threadShellAtom({ environmentId, threadId }),
-      )?.latestRun;
-      return run ? `${run.runId}:${run.completedAt === null ? "open" : "done"}` : "";
+      const shell = get(environmentThreadShells.threadShellAtom({ environmentId, threadId }));
+      const run = shell?.latestRun;
+      if (!run) return "";
+      const waits = shell.hasPendingApprovals || shell.hasPendingUserInput;
+      return `${run.runId}:${run.completedAt !== null ? "done" : waits ? "waits" : "open"}`;
     });
     const asked = goalRequestIndex(get(environmentThreadShells.threadShellsAtom), {
       live: get(liveShellEnvironmentIdsAtom),

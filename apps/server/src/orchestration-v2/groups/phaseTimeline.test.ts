@@ -214,6 +214,70 @@ describe("goalPhases", () => {
     );
   });
 
+  it("takes a corrected report's marks back, and keeps the numbers of its findings", () => {
+    const review = run("r", "review", 1, 5);
+    const raised = result(review, 4, {
+      kind: "review",
+      findings: [
+        { number: 1, text: "Slow", state: "not_fixed" },
+        { number: 2, text: "Ugly", state: "fixed" },
+      ],
+    });
+    const claimed = {
+      ...result(run("b", null, 6, 9), 8, { fixes: [{ finding: 1, state: "fixed" }] }),
+      completion: true,
+    };
+    const corrected = (of: PhaseResult, report: Partial<GoalEvidenceReport>) => ({
+      ...result(run("b", null, 10, 12), 11, { correctsSequence: of.sequence, ...report }),
+      completion: true,
+    });
+    assert.deepEqual(unfixedFindings([raised, claimed]), []);
+    const back = corrected(claimed, { summary: "The fix did not ship" });
+    assert.deepEqual(unfixedFindings([raised, claimed, back]), [{ number: 1, text: "Slow" }]);
+    const [, phase] = phases({ runs: [review], results: [raised, claimed, back] });
+    assert.deepEqual(
+      phase!.findings.map(({ number, settledBy }) => [number, settledBy]),
+      [
+        [1, null],
+        [2, null],
+      ],
+    );
+    assert.deepEqual(unfixedFindings([raised, corrected(raised, { kind: "review" })]), [
+      { number: 1, text: "Slow" },
+      { number: 2, text: "Ugly" },
+    ]);
+  });
+
+  it("keeps what a turn built beside what it landed, with the findings the build fixed", () => {
+    const review = run("r", "review", 1, 5);
+    const build = run("b", null, 6, 9);
+    const results = [
+      result(review, 4, {
+        kind: "review",
+        findings: [{ number: 1, text: "Slow", state: "not_fixed" }],
+      }),
+      result(build, 7, { fixes: [{ finding: 1, state: "fixed" }] }),
+      result(build, 8, { kind: "landing", summary: "Landed", result: "passed" }),
+    ];
+    assert.deepEqual(unfixedFindings(results), []);
+    assert.deepEqual(
+      phases({ runs: [review, build], results }).map(({ kind }) => kind),
+      ["landing", "implementation", "review"],
+    );
+  });
+
+  it("reads past a finding without a number", () => {
+    const review = run("r", "review", 1, 5);
+    const [phase] = phases({
+      runs: [review],
+      results: [
+        result(review, 4, { kind: "review", findings: [{ text: "Slow", state: "not_fixed" }] }),
+      ],
+    });
+    assert.lengthOf(phase!.results, 1);
+    assert.deepEqual(phase!.findings, []);
+  });
+
   it("numbers findings past every one the goal had, but a repeated report keeps its own", () => {
     const review = run("r", "review", 1, 5);
     const before = result(review, 3, {

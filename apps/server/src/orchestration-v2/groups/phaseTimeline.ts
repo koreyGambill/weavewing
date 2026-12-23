@@ -71,19 +71,21 @@ const threadKey = ({ environmentId, threadId }: ScopedThreadRef) => `${environme
 const time = (at: string) => Date.parse(at);
 
 /**
- * The results that hold. A correction replaces what it corrects, and a turn that reports again
- * replaces its earlier result. `replacedBy` leads from any other result to the one that holds.
+ * The results that hold. A correction replaces what it corrects, and a turn that reports the same
+ * kind of work again replaces its earlier result. `replacedBy` leads from any other result to the
+ * one that holds.
  */
 function standingResults(results: readonly PhaseResult[]) {
   const sorted = results.toSorted((a, b) => a.sequence - b.sequence);
   const replacedBy = new Map<number, number>();
-  const lastOfRun = new Map<RunId, number>();
+  const lastOfRun = new Map<string, number>();
   for (const { sequence, runId, completion, report } of sorted) {
     if (report.correctsSequence !== undefined) replacedBy.set(report.correctsSequence, sequence);
     if (completion || runId === null) continue;
-    const earlier = lastOfRun.get(runId);
+    const work = `${report.kind}:${runId}`;
+    const earlier = lastOfRun.get(work);
     if (earlier !== undefined) replacedBy.set(earlier, sequence);
-    lastOfRun.set(runId, sequence);
+    lastOfRun.set(work, sequence);
   }
   return {
     results: sorted.filter(({ sequence }) => !replacedBy.has(sequence)),
@@ -92,16 +94,18 @@ function standingResults(results: readonly PhaseResult[]) {
 }
 
 /**
- * A goal's findings by their stored number, each as the last result to name it left it. One raised
- * by a result that was replaced stays, because nobody has said that it is settled.
+ * A goal's findings by their stored number, each as the last result that holds left it. One raised
+ * by a result that was replaced keeps its number but none of that result's marks.
  */
 export function numberedFindings(results: readonly PhaseResult[]) {
   const findings = new Map<
     number,
     { number: number; finding: GoalFinding; raisedBy: number; settledBy: number | null }
   >();
+  const { replacedBy } = standingResults(results);
   for (const { sequence, report } of results.toSorted((a, b) => a.sequence - b.sequence)) {
-    for (const { finding: number, state, reason } of report.fixes ?? []) {
+    const holds = !replacedBy.has(sequence);
+    for (const { finding: number, state, reason } of holds ? (report.fixes ?? []) : []) {
       const known = findings.get(number);
       if (!known) continue;
       known.finding = { text: known.finding.text, state, ...(reason ? { reason } : {}) };
@@ -109,7 +113,12 @@ export function numberedFindings(results: readonly PhaseResult[]) {
     }
     for (const { number, ...finding } of report.findings ?? [])
       if (number !== undefined)
-        findings.set(number, { number, finding, raisedBy: sequence, settledBy: null });
+        findings.set(number, {
+          number,
+          finding: holds ? finding : { text: finding.text, state: "not_fixed" },
+          raisedBy: sequence,
+          settledBy: null,
+        });
   }
   return [...findings.values()].toSorted((a, b) => a.number - b.number);
 }
@@ -251,7 +260,7 @@ function contributors({ runs, results, kind }: Stretch): GoalPhaseContributor[] 
           .kind ??
         last.role ??
         kind,
-      state: own.some(({ state }) => state === "running") ? "running" : last.state,
+      state: own.find(({ endedAt }) => endedAt === null)?.state ?? last.state,
       turns: own.length,
       workedMs: own.reduce(
         (total, { startedAt, endedAt }) =>

@@ -1094,6 +1094,7 @@ it.effect(
         commandId: CommandId.make("complete-again"),
         commands: [
           { type: "group.move", groupId: goalId, parentId: second, order: 0 },
+          { type: "membership.add", groupId: goalId, threadId: owner.threadId },
           { type: "group.set-status", groupId: goalId, status: "done" },
         ],
       });
@@ -3134,6 +3135,9 @@ it.effect(
         completionSequence: done.sequence,
         report: { kind: "test" as const, summary: "Focused checks passed" },
       };
+      yield* run("lead-joins-goal", [
+        { type: "membership.add", groupId: goalId, threadId: lead.threadId },
+      ]);
       const report = yield* run("turn-evidence", [evidence], lead, turn.runId);
       assert.deepEqual(yield* run("turn-evidence", [evidence], lead, laterTurn.runId), report);
       const correction = yield* run(
@@ -3158,9 +3162,6 @@ it.effect(
         run("new-kind-on-completion", [{ ...evidence, report: design }], lead, turn.runId),
       );
       assert.equal(refused.reason, "evidence-conflict");
-      yield* run("lead-joins-goal", [
-        { type: "membership.add", groupId: goalId, threadId: lead.threadId },
-      ]);
       yield* run("phase-result", [{ type: evidence.type, groupId: goalId, report: design }], lead);
       yield* run(
         "completion-with-points",
@@ -3393,7 +3394,15 @@ it.effect("reads a goal's phases from the turns that were for it", () =>
       commands: ReadonlyArray<GroupCommand>,
       actor?: GroupMembershipActor,
       runId?: RunId,
-    ) => groups.dispatch({ commandId: CommandId.make(id), commands }, actor, undefined, runId);
+      keepFiles?: Groups.KeepFiles,
+    ) =>
+      groups.dispatch(
+        { commandId: CommandId.make(id), commands },
+        actor,
+        undefined,
+        runId,
+        keepFiles,
+      );
     const at = (minutes: number) =>
       DateTime.now.pipe(Effect.map((now) => DateTime.formatIso(DateTime.add(now, { minutes }))));
     const turn = Effect.fnUntraced(function* (
@@ -3410,7 +3419,7 @@ it.effect("reads a goal's phases from the turns that were for it", () =>
         INSERT INTO orchestration_v2_projection_runs
           (run_id, thread_id, ordinal, provider, provider_thread_id, status, requested_at, completed_at, payload_json)
         VALUES (${id}, ${threadId}, ${ordinal}, 'codex', NULL, ${status}, ${start},
-          ${status === "queued" ? null : end}, ${JSON.stringify({ startedAt: start, userMessageId: `${id}:user`, modelSelection })})
+          ${status === "queued" || status === "running" ? null : end}, ${JSON.stringify({ startedAt: start, userMessageId: `${id}:user`, modelSelection })})
       `;
       yield* sql`
         INSERT INTO orchestration_v2_projection_messages
@@ -3566,7 +3575,8 @@ it.effect("reads a goal's phases from the turns that were for it", () =>
     const reportAs = (
       id: string,
       actor: GroupMembershipActor,
-      files: GoalEvidenceReport["files"],
+      files?: GoalEvidenceReport["files"],
+      keepFiles?: Groups.KeepFiles,
     ) =>
       dispatch(
         id,
@@ -3578,27 +3588,81 @@ it.effect("reads a goal's phases from the turns that were for it", () =>
           },
         ],
         actor,
+        undefined,
+        keepFiles,
       );
     const as = (threadId: ThreadId) => ({ kind: "thread" as const, threadId, environmentId });
-    const outsider = yield* Effect.flip(reportAs("outsider", as(memberThread), undefined));
+    const outsider = yield* Effect.flip(reportAs("outsider", as(memberThread)));
     assert.equal(outsider.reason, "evidence-not-member");
-    yield* reportAs("lead", as(parentThread), undefined);
-    const pictureOf = (threadId: ThreadId) => [
-      { name: "a.png", attachmentId: createAttachmentId(threadId, "png")! },
-    ];
-    for (const [id, actor] of [
-      ["foreign", as(thirdThread)],
-      ["user", { kind: "user" }],
-    ] as const) {
-      const refused = yield* Effect.flip(reportAs(id, actor, pictureOf(memberThread)));
-      assert.equal(refused.reason, "evidence-attachment");
-    }
-    const picture = pictureOf(thirdThread);
-    yield* reportAs("own-picture", as(thirdThread), picture);
+    yield* reportAs("lead", as(parentThread));
+    // A stored copy gets into a report only from the server, once nothing refuses the report.
+    const named = [{ name: "a.png", path: "/tmp/a.png" }];
+    const copy = { ...named[0]!, attachmentId: createAttachmentId(thirdThread, "png")! };
+    const kept: string[] = [];
+    const keep =
+      (id: string): Groups.KeepFiles =>
+      () =>
+        Effect.sync(() => {
+          kept.push(id);
+          return [copy];
+        });
+    const sent = yield* Effect.flip(reportAs("sent-copy", as(thirdThread), [copy], keep("sent")));
+    assert.equal(sent.reason, "evidence-attachment");
+    yield* Effect.flip(reportAs("outsider-copy", as(memberThread), named, keep("outsider")));
+    yield* reportAs("own-picture", as(thirdThread), named, keep("own"));
+    yield* reportAs("own-picture", as(thirdThread), named, keep("retry"));
+    assert.deepEqual(kept, ["own"]);
+
+    // It goes with the thread that reported it, unless another thread's report shows it too.
     const projections = yield* ProjectionStoreV2;
-    assert.deepEqual(yield* projections.getThreadAttachmentIds(thirdThread), [
-      picture[0]!.attachmentId,
+    const pictures = (thread: ThreadId) => projections.getThreadAttachmentIds(thread);
+    assert.deepEqual(yield* pictures(thirdThread), [copy.attachmentId]);
+    assert.deepEqual(yield* pictures(memberThread), []);
+    yield* reportAs("shared-picture", as(parentThread), named, keep("shared"));
+    assert.deepEqual(yield* pictures(thirdThread), []);
+    const deletion = (thread: ThreadId, at: string | null) => sql`
+      UPDATE orchestration_v2_projection_threads SET deleted_at = ${at} WHERE thread_id = ${thread}
+    `;
+    yield* deletion(parentThread, yield* at(0));
+    assert.deepEqual(yield* pictures(thirdThread), [copy.attachmentId]);
+    yield* deletion(thirdThread, yield* at(0));
+    assert.deepEqual(yield* pictures(memberThread), []);
+    // The name inside the id is the third thread's, but the report is what counts.
+    assert.deepEqual(yield* pictures(parentThread), [copy.attachmentId]);
+    yield* deletion(parentThread, null);
+    yield* deletion(thirdThread, null);
+
+    // The arc's lead reports without joining, and its turn can stop on the user like any other.
+    const led = yield* turn(parentThread, 9, 70, "", "running");
+    yield* dispatch("lead-leaves", [
+      { type: "membership.remove", groupId: goalId, threadId: parentThread },
     ]);
+    yield* dispatch(
+      "lead-result",
+      [{ type: "group.add-evidence", groupId: goalId, report: plain }],
+      as(parentThread),
+      led,
+    );
+    const leadState = phases
+      .read({ goalId })
+      .pipe(
+        Effect.map(
+          (page) =>
+            page.phases
+              .flatMap(({ contributors }) => contributors)
+              .find(({ thread }) => thread.threadId === parentThread)?.state,
+        ),
+      );
+    assert.equal(yield* leadState, "running");
+    const request = (status: string) => sql`
+      INSERT OR REPLACE INTO orchestration_v2_projection_runtime_requests
+        (runtime_request_id, thread_id, node_id, kind, status, created_at, payload_json)
+      VALUES ('approval', ${parentThread}, 'node', 'command', ${status}, ${plain.summary}, '{}')
+    `;
+    yield* request("pending");
+    assert.equal(yield* leadState, "waiting");
+    yield* request("resolved");
+    assert.equal(yield* leadState, "running");
 
     // What a thread did while linked stays when the link goes.
     const before = (yield* phases.read({ goalId })).phases.map(({ id }) => id);
@@ -3611,8 +3675,21 @@ it.effect("reads a goal's phases from the turns that were for it", () =>
       (yield* phases.read({ goalId })).phases.map(({ id }) => id),
       before,
     );
-    yield* dispatch("goal-done", [{ type: "group.set-status", groupId: goalId, status: "done" }]);
+    const done = yield* dispatch("goal-done", [
+      { type: "group.set-status", groupId: goalId, status: "done" },
+    ]);
     assert.equal(yield* groups.phaseReportContext(memberThread), "");
+    // A finished goal takes reports from the same threads only.
+    const completed = {
+      type: "group.add-evidence" as const,
+      groupId: goalId,
+      initiativeId: first,
+      completionSequence: done.sequence,
+      report: plain,
+    };
+    const late = yield* Effect.flip(dispatch("late", [completed], as(memberThread)));
+    assert.equal(late.reason, "evidence-not-member");
+    yield* dispatch("late-member", [completed], as(thirdThread));
   }).pipe(
     Effect.provide(
       GoalPhases.layer.pipe(

@@ -545,8 +545,9 @@ with the 20 newest phases, and a button under them reads earlier ones.
 A review or a test lists its findings. A finding is **Not fixed yet**, **Fixed** or **Left out on
 purpose**. You don't mark them yourself. The agent that fixes a finding names it in its own result, and
 the finding then links to the phase that fixed it. A later review can say that it is not fixed after
-all. The phase's own words stay as they were written. The row turns green when nothing is left to fix. If
-the goal is done and nobody named a finding, it says **Not recorded as fixed**.
+all. The phase's own words stay as they were written. A failed review turns green when nothing it found
+is left to fix, but a failed test only when it passes. When several agents checked together, one
+agent's pass never hides another's failure. If the goal is done and nobody named a finding, it says **Not recorded as fixed**.
 
 **Evidence** shows every picture from the phases, with the results and the goal's checks. Choose a
 picture to see it large. Weavewing keeps a copy of a picture when an agent in Full access mode reports

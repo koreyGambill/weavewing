@@ -1,9 +1,11 @@
-import type {
-  GoalFindingState,
-  GoalPhase,
-  GoalPhaseKind,
-  GoalResultFile,
-  ScopedThreadRef,
+import {
+  MAX_GOAL_PHASES,
+  type GoalFindingState,
+  type GoalPhase,
+  type GoalPhaseKind,
+  type GoalPhases,
+  type GoalResultFile,
+  type ScopedThreadRef,
 } from "@weave/contracts";
 
 export const PHASE_LABEL: Record<GoalPhaseKind, string> = {
@@ -21,14 +23,42 @@ export const PHASE_LABEL: Record<GoalPhaseKind, string> = {
 
 export type PhaseTone = "running" | "waiting" | "you" | "good" | "bad" | "quiet";
 
-/** Threads that have stopped on the user, by id. */
-export type WaitingThreads = ReadonlySet<string>;
-
 const isChecking = (kind: GoalPhaseKind) => kind === "review" || kind === "test";
 
-/** The result that speaks for a phase: the last one about its own kind of work. */
-const leadingResult = ({ kind, results }: GoalPhase) =>
-  results.findLast(({ report }) => report.kind === kind) ?? results.at(-1);
+type Result = GoalPhase["results"][number];
+
+/**
+ * How a check ended. Once nothing that it found is left to fix, a failed review is settled, but a
+ * failed test still has to pass.
+ */
+function checkTone({ report }: Result, findings: GoalPhase["findings"]): "good" | "bad" | "quiet" {
+  const numbers = new Set(report.findings?.map(({ number }) => number));
+  const found = findings.filter(({ number }) => numbers.has(number));
+  if (found.some(({ state }) => state === "not_fixed")) return "bad";
+  if (report.result === "passed") return "good";
+  if (report.result !== "failed" && report.result !== "partial") return "quiet";
+  if (found.length === 0) return "bad";
+  return report.kind === "review" ? "good" : "quiet";
+}
+
+const threadOf = ({ thread }: Result) => thread && `${thread.environmentId}:${thread.threadId}`;
+
+/**
+ * The result that speaks for one kind of work in a phase: the last one, but of a check the worst of
+ * its contributors' own last ones, so nobody's pass hides another's failure.
+ */
+function speakingResult({ results, findings }: GoalPhase, kind: GoalPhaseKind) {
+  const own = results.filter(({ report }) => report.kind === kind);
+  if (!isChecking(kind)) return own.at(-1);
+  const last = own.filter(
+    (result, index) => !own.slice(index + 1).some((later) => threadOf(later) === threadOf(result)),
+  );
+  const ended = (tone: string) => last.findLast((result) => checkTone(result, findings) === tone);
+  return ended("bad") ?? ended("quiet") ?? ended("good");
+}
+
+const leadingResult = (phase: GoalPhase) =>
+  speakingResult(phase, phase.kind) ?? phase.results.at(-1);
 
 /** What a phase is called: the name its agent gave it, or its kind of work. */
 export const phaseLabel = (phase: GoalPhase) =>
@@ -40,8 +70,9 @@ export const phaseLabel = (phase: GoalPhase) =>
 const isDelivery = (kind: GoalPhaseKind) =>
   kind === "landing" || kind === "release" || kind === "install";
 
-/** The kinds of check a phase holds, each with the last result about it, if there is one. */
-function phaseChecks({ kind, contributors, results }: GoalPhase) {
+/** The kinds of check a phase holds, each with the result that speaks for it, if there is one. */
+function phaseChecks(phase: GoalPhase) {
+  const { kind, contributors, results, findings } = phase;
   const kinds = new Set([
     ...contributors.map((contributor) => contributor.kind),
     ...results.map(({ report }) => report.kind),
@@ -49,46 +80,27 @@ function phaseChecks({ kind, contributors, results }: GoalPhase) {
   ]);
   return (["review", "test"] as const)
     .filter((check) => kinds.has(check))
-    .map((check) => ({
-      kind: check,
-      result: results.findLast(({ report }) => report.kind === check),
-    }));
-}
-
-/** How a check ended: a failed one is good again once nothing that it found is left to fix. */
-function checkTone(
-  result: GoalPhase["results"][number] | undefined,
-  findings: GoalPhase["findings"],
-): "good" | "bad" | "quiet" {
-  if (!result) return "quiet";
-  const numbers = new Set(result.report.findings?.map(({ number }) => number));
-  const found = findings.filter(({ number }) => numbers.has(number));
-  if (found.some(({ state }) => state === "not_fixed")) return "bad";
-  const outcome = result.report.result;
-  if (outcome === "passed") return "good";
-  if (outcome === "failed" || outcome === "partial") return found.length > 0 ? "good" : "bad";
-  return "quiet";
+    .map((check) => {
+      const result = speakingResult(phase, check);
+      return { kind: check, result, tone: result ? checkTone(result, findings) : "quiet" };
+    });
 }
 
 /** Whether everyone still at work on a phase waits for the user. */
-const phaseWaits = ({ endedAt, contributors }: GoalPhase, waiting: WaitingThreads) =>
-  endedAt === null &&
-  contributors.some(({ state }) => state === "running") &&
-  contributors.every(({ state, thread }) => state !== "running" || waiting.has(thread.threadId));
+const phaseWaits = ({ contributors }: GoalPhase) =>
+  contributors.some(({ state }) => state === "waiting") &&
+  contributors.every(({ state }) => state !== "running");
 
 /** Colour says how a phase ended only as far as that is known: a check without a verdict stays grey. */
-export function phaseTone(phase: GoalPhase, waiting: WaitingThreads = new Set()): PhaseTone {
+export function phaseTone(phase: GoalPhase): PhaseTone {
   const { kind, endedAt, contributors, findings, answer } = phase;
   if (kind === "you") return answer?.reportedByAgent ? "quiet" : "you";
-  if (endedAt === null) return phaseWaits(phase, waiting) ? "waiting" : "running";
+  if (endedAt === null) return phaseWaits(phase) ? "waiting" : "running";
   if (isChecking(kind)) {
     if (findings.some(({ state }) => state === "not_fixed")) return "bad";
-    const tones = phaseChecks(phase).map(({ result }) => checkTone(result, findings));
-    return tones.includes("bad")
-      ? "bad"
-      : tones.every((tone) => tone === "good")
-        ? "good"
-        : "quiet";
+    const checks = phaseChecks(phase);
+    if (checks.some(({ tone }) => tone === "bad")) return "bad";
+    return checks.every(({ tone }) => tone === "good") ? "good" : "quiet";
   }
   const leading = leadingResult(phase);
   const outcome = leading?.report.result;
@@ -145,8 +157,9 @@ export function phaseVerdict(phase: GoalPhase, goalDone: boolean) {
     phase.findings.filter((finding) => finding.state === state).length;
   const unfixed = count("not_fixed");
   if (unfixed > 0) return `${unfixed} ${goalDone ? "not recorded as fixed" : "to fix"}`;
-  if (count("fixed") > 0) return `${count("fixed")} fixed`;
   const checks = phaseChecks(phase);
+  if (count("fixed") > 0 && checks.every(({ tone }) => tone !== "bad"))
+    return `${count("fixed")} fixed`;
   if (isChecking(phase.kind) && checks.length > 1)
     return phase.results.length === 0
       ? null
@@ -246,11 +259,13 @@ const DID: Partial<Record<GoalPhaseKind, string>> = {
   research: "looked into it",
 };
 
-export function contributionLabel(
-  { kind, state, turns }: Pick<GoalPhase["contributors"][number], "kind" | "state" | "turns">,
-  waiting = false,
-) {
-  if (state === "running") return waiting ? "is waiting for you" : "is working";
+export function contributionLabel({
+  kind,
+  state,
+  turns,
+}: Pick<GoalPhase["contributors"][number], "kind" | "state" | "turns">) {
+  if (state === "waiting") return "is waiting for you";
+  if (state === "running") return "is working";
   const did = `${DID[kind] ?? "worked"}${turns > 1 ? ` in ${turns} turns` : ""}`;
   return state === "stopped" ? `${did}, then stopped` : did;
 }
@@ -268,3 +283,15 @@ export function goalSummary(notes: string) {
     next: lines[at]!.trim().replace(/^next:\s*/i, ""),
   };
 }
+
+/** How many phases at hand a new read left out because newer ones took their place. */
+export function pushedOutPhases(read: GoalPhases, atHand: GoalPhases) {
+  const ids = new Set(read.phases.map(({ id }) => id));
+  const oldest = atHand.phases.at(-1);
+  if (read.earlier === 0 || oldest === undefined || ids.has(oldest.id)) return 0;
+  return atHand.phases.filter(({ id }) => !ids.has(id)).length;
+}
+
+/** The limit that reads `by` more phases; null once the server gives no more. */
+export const largerRead = (limit: number, by: number) =>
+  limit >= MAX_GOAL_PHASES ? null : Math.min(limit + by, MAX_GOAL_PHASES);
