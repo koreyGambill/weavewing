@@ -218,7 +218,6 @@ export function reportingWorld(scenario: ReportingCase) {
         helpers: [
           {
             title: "Independent reviewer",
-            relation: "member",
             activity: "finished",
             at: scenario.id === "duplicate-review" ? createdAt : reportedAt,
           },

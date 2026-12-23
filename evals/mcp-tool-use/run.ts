@@ -649,7 +649,6 @@ export const McpToolUseCase = Schema.Struct({
             Schema.Array(
               Schema.Struct({
                 title: Schema.String,
-                relation: Schema.optional(Schema.Literals(["member", "watches"])),
                 activity: Schema.Literals(["running", "waiting", "finished", "stopped", "idle"]),
                 hoursAgo: Schema.Number,
               }),
@@ -1953,7 +1952,6 @@ const goalContext = (testCase: McpToolUseCase) => {
       },
       helpers: (goal.helpers ?? []).map((helper) => ({
         title: helper.title,
-        relation: helper.relation ?? "member",
         activity: helper.activity,
         at: helper.activity === "idle" ? null : goalsHoursAgo(helper.hoursAgo),
       })),
