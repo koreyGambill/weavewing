@@ -45,15 +45,23 @@ If a server is already running, generate a fresh link without restarting it:
 weavewing pair
 ```
 
-Scan the QR code on your phone or paste the pairing URL into the receiving app:
-on web and desktop, **Settings → Environments → Pair a device or add a computer**,
-then **Another computer** and **Link or address**; on mobile, **Settings →
-Environments**. A loopback address such as `127.0.0.1` reaches only the device
-opening the link.
+The command says where to use each link it prints. All of them carry the same
+one-time code, so use only one:
 
-On a computer with the desktop app, you can open the printed `weave://pair`
-app link instead. The desktop app asks you to confirm the server address, then
-adds it.
+- **A web browser**: open the `http` link in the browser you want to connect.
+- **An app window**: paste the link into that window, under **Settings →
+  Environments → Pair a device or add a computer**, then **Another computer** and
+  **Link or address**. This is the sure way to connect one particular window when
+  several are open.
+- **The installed desktop app**: open the `weave://pair` link.
+- **A phone**: scan the QR code, or paste the link under **Settings →
+  Environments**. The code is printed only when the address can be reached from
+  another device; `127.0.0.1` reaches only the computer the server runs on.
+
+A development server prints two addresses, because its web address works in a
+browser but refuses the desktop app. Paste the first one, the server's own address,
+into an app window on the same computer. It prints no `weave://` link, because that
+would open the installed app instead of your development window.
 
 If your HTTPS endpoint uses a certificate from your own certificate authority,
 install that CA on Android as a **CA certificate** in its security settings; the

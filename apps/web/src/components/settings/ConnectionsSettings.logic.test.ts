@@ -1,5 +1,6 @@
 import { type DesktopWslState, EnvironmentId } from "@weave/contracts";
 import { createAdvertisedEndpoint } from "@weave/shared/advertisedEndpoint";
+import { buildPairingAppLink } from "@weave/shared/remote";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { presentClientLabel } from "~/connection/clientMetadata";
 import {
@@ -110,6 +111,13 @@ it("passes a pasted Tailcat link intact to desktop onboarding", () => {
   expect(
     parseRemotePairingFields({
       host: "http://192.168.1.42:3774/pair#token=test-token",
+      pairingCode: "",
+    }),
+  ).toEqual({ host: "http://192.168.1.42:3774", pairingCode: "test-token" });
+  // The link that opens the installed app also works pasted into any other window.
+  expect(
+    parseRemotePairingFields({
+      host: buildPairingAppLink("http://192.168.1.42:3774/pair#token=test-token"),
       pairingCode: "",
     }),
   ).toEqual({ host: "http://192.168.1.42:3774", pairingCode: "test-token" });
