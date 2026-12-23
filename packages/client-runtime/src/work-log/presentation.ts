@@ -114,18 +114,18 @@ export function compactionCommandOutcome(
 export function contextCompactionExplanation(
   finishedAt: string,
   formatTime: (iso: string) => string,
-  nowMs: number = Date.now(),
+  now: DateTime.DateTime = DateTime.nowUnsafe(),
 ): { readonly full: string; readonly short: string } {
-  const date = new Date(finishedAt);
-  const now = new Date(nowMs);
-  const day =
-    date.toDateString() === now.toDateString()
-      ? ""
-      : `on ${date.toLocaleDateString(undefined, {
-          month: "short",
-          day: "numeric",
-          ...(date.getFullYear() === now.getFullYear() ? {} : { year: "numeric" }),
-        })} `;
+  const finished = DateTime.makeUnsafe(finishedAt);
+  const same = (options: Intl.DateTimeFormatOptions) =>
+    DateTime.formatLocal(finished, options) === DateTime.formatLocal(now, options);
+  const day = same({ year: "numeric", month: "numeric", day: "numeric" })
+    ? ""
+    : `on ${DateTime.formatLocal(finished, {
+        month: "short",
+        day: "numeric",
+        ...(same({ year: "numeric" }) ? {} : { year: "numeric" }),
+      })} `;
   // The time stays whole where the sentence wraps.
   const when = `${day}at ${formatTime(finishedAt).replaceAll(" ", "\u00a0")}`;
   return {

@@ -309,19 +309,25 @@ describe("work row icon presentation", () => {
 });
 
 describe("contextCompactionExplanation", () => {
-  const finished = new Date(2026, 11, 22, 19, 5);
-  const explain = (now: Date) =>
-    contextCompactionExplanation(finished.toISOString(), () => "7:05 PM", now.getTime());
+  const local = (year: number, month: number, day: number, hour: number, minute = 0) =>
+    DateTime.makeZonedUnsafe(
+      { year, month, day, hour, minute },
+      { timeZone: DateTime.zoneMakeLocal(), adjustForTimeZone: true },
+    );
+  const finished = local(2026, 12, 22, 19, 5);
+  const explain = (now: DateTime.DateTime) =>
+    contextCompactionExplanation(DateTime.formatIso(finished), () => "7:05 PM", now);
 
   it("says what happened and when, with the day once it is no longer today", () => {
-    expect(explain(new Date(2026, 11, 22, 23, 0))).toEqual({
+    expect(explain(local(2026, 12, 22, 23))).toEqual({
       full: "Earlier messages were summarized at 7:05\u00a0PM so the agent could keep going. You can still read them all.",
       short: "Summarized at 7:05\u00a0PM. You can still read everything.",
     });
-    const day = (now: Date) => /summarized on (.*) at 7:05\u00a0PM/.exec(explain(now).full)?.[1];
-    expect(day(new Date(2026, 11, 23, 0, 5))).toMatch(/22/);
-    expect(day(new Date(2026, 11, 23, 0, 5))).not.toMatch(/2026/);
-    expect(day(new Date(2027, 0, 2))).toMatch(/2026/);
+    const day = (now: DateTime.DateTime) =>
+      /summarized on (.*) at 7:05\u00a0PM/.exec(explain(now).full)?.[1];
+    expect(day(local(2026, 12, 23, 0, 5))).toMatch(/22/);
+    expect(day(local(2026, 12, 23, 0, 5))).not.toMatch(/2026/);
+    expect(day(local(2027, 1, 2, 9))).toMatch(/2026/);
   });
 });
 
