@@ -83,6 +83,7 @@ vi.mock("../../state/threads", async () => {
               runs,
               messages: [],
               contextTransfers: [],
+              runtimeRequests: [],
               providerThreads: [],
               providerSessions: [
                 {

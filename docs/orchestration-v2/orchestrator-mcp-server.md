@@ -448,6 +448,11 @@ Sends a message to any ordinary or delegated thread in the environment:
   applies: the provider cannot stop a turn, Stop has already reached the turn,
   or the turn or the new message is `/compact` or `/logout`.
 
+An agent's send never closes an approval the user has not answered. Where a steer would close it,
+because the provider stops the pending tool or restarts the turn, `auto` queues and names the
+approval in `waitingApproval`, and `steer` fails with `thread_not_sendable`. `restart` always fails
+while an approval waits.
+
 The target runtime and interaction modes may not be broader than the caller's.
 Stable command and message IDs are derived from `clientRequestId` for
 idempotent retries.

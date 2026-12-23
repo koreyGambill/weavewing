@@ -137,8 +137,8 @@ export function followUpOwnerRun(
   );
 }
 
-function providerTurnCapabilities(
-  projection: OrchestrationV2ThreadProjection,
+export function providerTurnCapabilities(
+  projection: Pick<OrchestrationV2ThreadProjection, "providerThreads" | "providerSessions">,
   run: OrchestrationV2Run,
 ) {
   const providerThread = projection.providerThreads.find(

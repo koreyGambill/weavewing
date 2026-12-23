@@ -1,4 +1,4 @@
-import { assert, it } from "@effect/vitest";
+import { assert, describe, it } from "@effect/vitest";
 import * as TestClock from "effect/testing/TestClock";
 import {
   ChatAttachmentId,
@@ -12,12 +12,14 @@ import {
   ProviderInstanceId,
   ProviderThreadId,
   ProviderTurnId,
+  RuntimeRequestId,
   ScheduledTaskId,
   ThreadId,
   TurnItemId,
   type ModelSelection,
   type OrchestrationV2DomainEvent,
 } from "@weave/contracts";
+import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -519,6 +521,7 @@ const nextTurnSelectionHarness = Effect.fn("nextTurnSelectionHarness")(function*
   ) => Effect.Effect<void, ProviderAdapter.ProviderAdapterV2Error> = () => Effect.void,
   extraAdapters: ReadonlyArray<ProviderAdapter.ProviderAdapterV2["Service"]> = [],
   options: Parameters<typeof ProviderReplayHarness.layerWithRegistry>[2] = {},
+  steeringInterruptsTools = false,
 ) {
   const driver = ProviderDriverKind.make(nativeGoals === undefined ? "codex" : "opencode");
   const cwd = yield* checkpointWorkspace(name);
@@ -534,6 +537,7 @@ const nextTurnSelectionHarness = Effect.fn("nextTurnSelectionHarness")(function*
       supportsActiveSteering: canSteer,
       supportsSteeringByInterruptRestart: canRestart,
       activeSteeringAcceptsAttachments: steeringAcceptsAttachments,
+      activeSteeringInterruptsTools: steeringInterruptsTools,
       ...(nativeGoals === undefined ? {} : { supportsNativeGoals: nativeGoals }),
     },
   };
@@ -2237,6 +2241,178 @@ it.effect("queues a steer until the turn ends when the provider cannot steer it"
     }).pipe(Effect.provide(layer));
   }),
 );
+
+describe("a send into a turn that waits for an approval", () => {
+  const closes = { interruptsTools: true, canSteer: true } as const;
+  const restarts = { interruptsTools: false, canSteer: false } as const;
+  const keeps = { interruptsTools: false, canSteer: true } as const;
+  it.effect.each([
+    { provider: closes, mode: "auto", sender: "agent", expected: "queued" },
+    { provider: closes, mode: "steer", sender: "agent", expected: "refused" },
+    { provider: closes, mode: "restart", sender: "agent", expected: "refused" },
+    { provider: closes, mode: "queue", sender: "agent", expected: "queued" },
+    { provider: closes, mode: "promote", sender: "agent", expected: "refused" },
+    { provider: restarts, mode: "auto", sender: "agent", expected: "queued" },
+    { provider: restarts, mode: "steer", sender: "agent", expected: "refused" },
+    { provider: keeps, mode: "auto", sender: "agent", expected: "steered" },
+    { provider: keeps, mode: "restart", sender: "agent", expected: "refused" },
+    { provider: closes, mode: "steer", sender: "user", expected: "queued" },
+    { provider: restarts, mode: "restart", sender: "user", expected: "cancelled" },
+  ] as const)("$sender $mode with $provider is $expected", ({ provider, mode, sender, expected }) =>
+    Effect.gen(function* () {
+      const { started, steered, interrupted, layer, startFirstTurn } =
+        yield* nextTurnSelectionHarness(
+          `approval-${mode}-${sender}-${expected}-${provider.canSteer}`,
+          true,
+          provider.canSteer,
+          undefined,
+          true,
+          undefined,
+          undefined,
+          [],
+          {},
+          provider.interruptsTools,
+        );
+      yield* Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const threadId = yield* startFirstTurn;
+        const targetRunId = started[0]!.runId;
+        const { providerTurns, providerSessions } =
+          yield* orchestrator.getThreadProjection(threadId);
+        const now = yield* DateTime.now;
+        const requestId = RuntimeRequestId.make("request:approval");
+        const nodeId = NodeId.make("node:approval");
+        const shared = {
+          threadId,
+          runId: targetRunId,
+          nodeId,
+          providerThreadId: providerTurns[0]!.providerThreadId,
+          providerTurnId: providerTurns[0]!.id,
+          nativeItemRef: null,
+          status: "waiting",
+          startedAt: now,
+          completedAt: null,
+        } as const;
+        yield* (yield* EventSink.EventSinkV2).write({
+          events: [
+            {
+              id: EventId.make("event:approval-node"),
+              type: "node.updated",
+              threadId,
+              occurredAt: now,
+              payload: {
+                ...shared,
+                id: nodeId,
+                parentNodeId: started[0]!.rootNodeId,
+                rootNodeId: started[0]!.rootNodeId,
+                kind: "approval_request",
+                countsForRun: false,
+                runtimeRequestId: requestId,
+                checkpointScopeId: null,
+              },
+            },
+            {
+              id: EventId.make("event:approval-request"),
+              type: "runtime-request.updated",
+              threadId,
+              occurredAt: now,
+              payload: {
+                id: requestId,
+                nodeId,
+                providerTurnId: shared.providerTurnId,
+                nativeRequestRef: null,
+                kind: "command",
+                status: "pending",
+                responseCapability: {
+                  type: "live",
+                  providerSessionId: providerSessions[0]!.id,
+                },
+                createdAt: now,
+                resolvedAt: null,
+              },
+            },
+            {
+              id: EventId.make("event:approval-item"),
+              type: "turn-item.updated",
+              threadId,
+              occurredAt: now,
+              payload: {
+                ...shared,
+                id: TurnItemId.make("item:approval"),
+                parentItemId: null,
+                ordinal: 50,
+                title: null,
+                updatedAt: now,
+                type: "approval_request",
+                requestId,
+                requestKind: "command",
+                prompt: "npm test",
+              },
+            },
+          ],
+        });
+        const messageId = MessageId.make("message:second");
+        const message = {
+          type: "message.dispatch",
+          origin: { kind: "user" as const },
+          commandId: CommandId.make("second"),
+          threadId,
+          messageId,
+          text: "second",
+          attachments: [],
+          createdBy: sender,
+          creationSource: sender === "user" ? "web" : "mcp",
+        } as const;
+        const sending = Effect.gen(function* () {
+          if (mode === "promote") {
+            yield* orchestrator.dispatch({
+              ...message,
+              dispatchMode: { type: "queue_after_active" },
+            });
+            const queued = (yield* orchestrator.getThreadProjection(threadId)).runs.find(
+              (run) => run.userMessageId === messageId,
+            )!;
+            return yield* orchestrator.dispatch({
+              type: "queued-message.promote-to-steer",
+              commandId: CommandId.make("promote"),
+              threadId,
+              queuedRunId: queued.id,
+              targetRunId,
+            });
+          }
+          return yield* orchestrator.dispatch({
+            ...message,
+            dispatchMode:
+              mode === "queue"
+                ? { type: "queue_after_active" }
+                : mode === "restart"
+                  ? { type: "restart_active", targetRunId }
+                  : { type: "steer_active", targetRunId },
+            ...(mode === "auto" ? { deliveryIntent: "auto" as const } : {}),
+          });
+        });
+        const exit = yield* Effect.exit(sending);
+        yield* worker.drain();
+
+        const after = yield* orchestrator.getThreadProjection(threadId);
+        const request = after.runtimeRequests.find((candidate) => candidate.id === requestId);
+        assert.equal(request?.status, expected === "cancelled" ? "cancelled" : "pending");
+        assert.deepEqual(steered, expected === "steered" ? ["second"] : []);
+        assert.equal(interrupted.length, expected === "cancelled" ? 1 : 0);
+        if (expected === "refused") {
+          const error = Exit.isFailure(exit) ? Cause.squash(exit.cause) : undefined;
+          assert.instanceOf(error, Orchestrator.OrchestratorApprovalWaitingError);
+          assert.include(error.message, "run a command: npm test");
+        } else {
+          assert.isTrue(Exit.isSuccess(exit));
+        }
+        const waits = after.runs.find((run) => run.userMessageId === messageId)?.status;
+        assert.equal(waits === "queued", expected === "queued" || mode === "promote");
+      }).pipe(Effect.provide(layer));
+    }),
+  );
+});
 
 // regression: #33454 a steer that restarts a completion wake run left its cohort claimed forever
 const restartCompletionWake = Effect.fn("restartCompletionWake")(function* (

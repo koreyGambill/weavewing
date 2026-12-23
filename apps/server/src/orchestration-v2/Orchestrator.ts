@@ -63,6 +63,7 @@ import {
   type OrchestrationV2RemoteTaskChild,
   type OrchestrationV2ModelSwitch,
   type OrchestrationV2Run,
+  type OrchestrationV2RuntimeRequest,
   isStableForkRun,
   type OrchestrationV2RunAttempt,
   type OrchestrationV2ThreadShell,
@@ -113,6 +114,11 @@ import {
 import { isPlaceholderThreadTitle } from "./placeholderThreadTitle.ts";
 import { combinePullRequestWatchWakes, type PullRequestWatchWake } from "./pullRequestWatch.ts";
 import { recordThreadOpen } from "@weave/shared/paletteSearch";
+import {
+  approvalSummary,
+  steerClosesApprovals,
+  waitingApprovals,
+} from "@weave/shared/waitingApprovals";
 import { ServerEnvironmentIdentity } from "../environment/ServerEnvironment.ts";
 import {
   backgroundWorkHoldsCompletion,
@@ -144,6 +150,7 @@ import {
   goalCommandStopsActiveRun,
   isActiveRun,
   isNativeMaintenanceCommand,
+  providerTurnCapabilities,
   resolveMessageDispatchIntent,
 } from "./CommandPolicy.ts";
 import { incomingCardSummarySource, messageSummarySourceHash } from "./incomingCardSummary.ts";
@@ -370,6 +377,23 @@ export class OrchestratorThreadAboveModeLimitError extends Schema.TaggedError<Or
   }
 }
 
+/** Delivering the message now would close approvals the user has not answered. */
+export class OrchestratorApprovalWaitingError extends Schema.TaggedError<OrchestratorApprovalWaitingError>()(
+  "OrchestratorApprovalWaitingError",
+  {
+    commandId: CommandId,
+    threadId: ThreadId,
+    /** What the first approval asks for, such as "run a command: npm test". */
+    action: Schema.String,
+    count: Schema.Int,
+  },
+) {
+  override get message(): string {
+    const others = this.count - 1;
+    return `The agent is waiting for the user to let it ${this.action}${others === 0 ? "" : ` (and ${others} more)`}. Sending this now would decline that. Nothing was sent or declined.`;
+  }
+}
+
 export class OrchestratorProviderSelectionBusyError extends Schema.TaggedError<OrchestratorProviderSelectionBusyError>()(
   "OrchestratorProviderSelectionBusyError",
   { commandId: CommandId, threadId: ThreadId },
@@ -502,6 +526,7 @@ export const OrchestratorV2Error = Schema.Union([
   OrchestratorIdleCheckinSkippedError,
   OrchestratorAdvisorySkippedError,
   OrchestratorThreadAboveModeLimitError,
+  OrchestratorApprovalWaitingError,
   OrchestratorProviderSelectionBusyError,
   OrchestratorRuntimeModeAboveCeilingError,
   OrchestratorWorkspaceSelectionRejectedError,
@@ -8800,6 +8825,26 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     };
   });
 
+  /** Refuses a delivery that would close waiting approvals, naming the first. */
+  const refuseClosingApprovals = Effect.fn("Orchestrator.refuseClosingApprovals")(function* (
+    command: Pick<OrchestrationV2Command, "commandId"> & { readonly threadId: ThreadId },
+    approvals: ReadonlyArray<OrchestrationV2RuntimeRequest>,
+  ) {
+    const { item } = yield* projectionStore
+      .getRuntimeResponseContext(command.threadId, approvals[0]!.id)
+      .pipe(
+        Effect.mapError(
+          (cause) => new OrchestratorProjectionError({ threadId: command.threadId, cause }),
+        ),
+      );
+    return yield* new OrchestratorApprovalWaitingError({
+      commandId: command.commandId,
+      threadId: command.threadId,
+      action: approvalSummary(item?.type === "approval_request" ? item : undefined),
+      count: approvals.length,
+    });
+  });
+
   const dispatchMessage = Effect.fn("Orchestrator.dispatchMessage")(function* (
     command: Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
@@ -9369,6 +9414,32 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         dispatchMode = { type: "queue_after_active" };
       }
     }
+    // Only the user may close an approval, and their client declines it before it sends. What
+    // still waits here is an approval the sender does not know of, so the message waits too. A
+    // restart is how the user stops the turn, approvals included.
+    if (dispatchMode.type === "steer_active" || dispatchMode.type === "restart_active") {
+      const targetRunId = dispatchMode.targetRunId;
+      const target = projection.runs.find((run) => run.id === targetRunId);
+      const approvals = waitingApprovals(projection.runtimeRequests);
+      const sentByUser = command.createdBy === "user";
+      if (
+        approvals.length > 0 &&
+        target !== undefined &&
+        (dispatchMode.type === "restart_active"
+          ? !sentByUser || command.deliveryIntent === "auto"
+          : (command.modelSelection !== undefined &&
+              !modelSelectionsEqual(target.modelSelection, command.modelSelection)) ||
+            steerClosesApprovals(providerTurnCapabilities(projection, target), {
+              hasAttachments: command.attachments.length > 0,
+            }))
+      ) {
+        if (!sentByUser && command.deliveryIntent !== "auto") {
+          return yield* refuseClosingApprovals(command, approvals);
+        }
+        dispatchMode = { type: "queue_after_active" };
+      }
+    }
+
     // Native goal commands must not steer an existing turn.
     const parsedGoalCommand = parseGoalCommand(command);
     const goalCommand =
@@ -14288,6 +14359,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
       return;
     }
+    const approvals = waitingApprovals(projection.runtimeRequests);
+    if (
+      approvals.length > 0 &&
+      target !== undefined &&
+      (!modelSelectionsEqual(target.modelSelection, modelSelection) ||
+        steerClosesApprovals(providerTurnCapabilities(projection, target), {
+          hasAttachments: queuedMessage.attachments.length > 0,
+        }))
+    ) {
+      return yield* refuseClosingApprovals(command, approvals);
+    }
     yield* emitEvent({
       type: "run.updated",
       threadId: command.threadId,
@@ -19204,6 +19286,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           // Refusals depend on modes the user can change; a recorded rejection would block the retry.
           if (
             cause._tag === "OrchestratorThreadAboveModeLimitError" ||
+            cause._tag === "OrchestratorApprovalWaitingError" ||
             cause._tag === "OrchestratorRuntimeModeAboveCeilingError" ||
             cause._tag === "OrchestratorIdleCheckinSkippedError" ||
             cause._tag === "OrchestratorAdvisorySkippedError"
