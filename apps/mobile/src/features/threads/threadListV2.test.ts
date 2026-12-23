@@ -235,7 +235,7 @@ describe("working thread glyph", () => {
   it("keeps a queued or waiting turn apart from one that runs", () => {
     const status = (next: "running" | "queued" | "waiting" | "idle") =>
       resolveThreadListV2Status({
-        ...makeThread({ id: ThreadId.make("turn") }),
+        ...makeThread({ id: ThreadId.make("turn"), title: "Turn" }),
         runtime: { status: next } as never,
       });
     expect(status("running")).toBe("working");
