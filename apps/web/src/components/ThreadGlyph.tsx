@@ -6,7 +6,7 @@ import { resolveThreadGlyph } from "@weave/client-runtime/thread-glyphs";
 const ORBIT_MS = 2400;
 // Redrawing the page costs the same for one ember as for all, so every ember moves on the same
 // frames, and no more often than this whatever the display's refresh rate.
-const UPDATES_PER_SECOND = 60;
+const UPDATES_PER_SECOND = 30;
 const easing = `steps(${(ORBIT_MS / 2000) * UPDATES_PER_SECOND})`;
 const ORBIT = [
   { transform: "rotate(0deg) scale(0.9)", opacity: 0.4, easing },
