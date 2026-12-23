@@ -31,6 +31,7 @@ import {
   type SidebarArcSummaryPart,
   type SidebarNeed,
   orderArcSymbols,
+  PAUSED,
   sidebarEntryThreads,
   type SidebarArcSymbol,
   sidebarThreadNeed,
@@ -84,10 +85,10 @@ export function SidebarNeedLine({
   );
 }
 
-/** Marks a closed heading that needs the user while its words and symbols are switched off. */
+/** Marks a closed heading that needs the user where no symbol does. Words can wrap out of sight. */
 function NeedDot() {
   return (
-    <span className="flex h-5 shrink-0 items-center">
+    <span className="ms-1 flex h-5 shrink-0 items-center">
       <span aria-hidden className="size-1.5 rounded-full bg-warning" />
       <span className="sr-only">Needs you</span>
     </span>
@@ -168,6 +169,8 @@ function SymbolGlyph({ thread, state }: SidebarArcSymbol<Thread>) {
 
 const SYMBOLS_SHOWN = 4;
 const SYMBOLS_SHOWN_NARROW = 3;
+/** Beside the name, which matters more. */
+const SYMBOLS_SHOWN_COMPACT = 2;
 const SYMBOLS_SHOWN_FOLDER = 6;
 
 function SymbolButton({
@@ -322,6 +325,8 @@ export const SidebarArcHeading = memo(function SidebarArcHeading(
   const parts = fields.summary ? everyPart : [];
   // Beside symbols, which show who works and who finished, the words say the rest.
   const words = parts.filter(({ tone }) => tone === "need" || tone === "quiet");
+  // On the name's own line, words about rows that are in sight would only cut the name short.
+  const [beside] = collapsed ? parts : parts.filter(({ text }) => text === PAUSED);
   const holdsOpenThread = props.openThreadOutline !== undefined;
   const urgent = collapsed ? own.urgent : null;
   // Open, the rows below carry the same symbols, and the words have the line to themselves.
@@ -378,10 +383,12 @@ export const SidebarArcHeading = memo(function SidebarArcHeading(
               <span className="min-w-0 truncate text-sm leading-5 font-semibold tracking-tight text-sidebar-foreground">
                 {arc.group.name}
               </span>
+              {urgent && symbols.length === 0 ? <NeedDot /> : null}
               <ChevronDownIcon
                 aria-hidden
                 className={cn(
-                  "ms-1 mt-1 size-3 shrink-0 text-sidebar-muted-foreground transition-transform motion-reduce:transition-none group-hover/arc:text-sidebar-foreground",
+                  // The ring and the line already show what is open, so the name keeps this room.
+                  "ms-1 mt-1 hidden size-3 shrink-0 text-sidebar-foreground transition-transform motion-reduce:transition-none group-focus-within/arc:block group-hover/arc:block pointer-coarse:block",
                   collapsed && "-rotate-90",
                 )}
               />
@@ -413,23 +420,20 @@ export const SidebarArcHeading = memo(function SidebarArcHeading(
             />
           ) : null}
         </div>
-        {compact && (symbols.length > 0 || parts[0]) ? (
+        {compact && (symbols.length > 0 || beside) ? (
           <span className="flex shrink-0 @max-[13rem]/thread-list:basis-full @max-[13rem]/thread-list:ps-6">
             {symbols.length > 0 ? (
               <ArcSymbols
                 symbols={symbols}
-                shown={SYMBOLS_SHOWN_NARROW}
+                shown={SYMBOLS_SHOWN_COMPACT}
                 onOpenThread={onOpenThread}
               />
-            ) : parts[0] ? (
-              <span className={cn("text-xs leading-5", SUMMARY_CLASS_NAME[parts[0].tone])}>
-                {parts[0].text}
+            ) : beside ? (
+              <span className={cn("text-xs leading-5", SUMMARY_CLASS_NAME[beside.tone])}>
+                {beside.text}
               </span>
             ) : null}
           </span>
-        ) : null}
-        {urgent && !fields.closedNeed && symbols.length === 0 && parts.length === 0 ? (
-          <NeedDot />
         ) : null}
       </div>
     </li>
@@ -437,6 +441,8 @@ export const SidebarArcHeading = memo(function SidebarArcHeading(
 });
 
 export interface SidebarArcLinkGroup {
+  /** The arc the rows are in, as two can share a name, or the section. */
+  readonly id: string;
   /** Where the full rows are: another arc's name, or a section. */
   readonly place: string;
   readonly threads: readonly Thread[];
@@ -472,8 +478,8 @@ export const SidebarArcLinks = memo(function SidebarArcLinks({
         "after:-top-1.5",
       )}
     >
-      {groups.map(({ place, threads, onGoToPlace }) => (
-        <span key={place} className="flex max-w-full min-w-0 items-center gap-1.5">
+      {groups.map(({ id, place, threads, onGoToPlace }) => (
+        <span key={id} className="flex max-w-full min-w-0 items-center gap-1.5">
           <span className="-ms-0.5 flex shrink-0 flex-wrap items-center gap-1">
             {orderArcSymbols(symbols.filter(({ thread }) => threads.includes(thread))).map(
               (symbol) => (
@@ -633,9 +639,7 @@ export const SidebarAreaHeading = memo(function SidebarAreaHeading(
             <span className="flex max-w-full min-w-0 items-center gap-1.5 px-1">
               <SidebarFolderMark open={!collapsed} />
               <span className="min-w-0 truncate">{name}</span>
-              {urgent && symbols.length === 0 && status === null && !fields.closedNeed ? (
-                <NeedDot />
-              ) : null}
+              {urgent && symbols.length === 0 ? <NeedDot /> : null}
               <ChevronDownIcon
                 aria-hidden
                 className={cn("size-3 shrink-0", collapsed && "-rotate-90")}

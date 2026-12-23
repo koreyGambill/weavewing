@@ -38,8 +38,10 @@ export function createSidebarEdgeScroll() {
     frame = 0;
     if (drag === null || y === null) return;
     const speed = sidebarEdgeScrollSpeed(drag.viewport.getBoundingClientRect(), drag.startY, y);
-    if (speed === 0) return;
-    const before = drag.viewport.scrollTop;
+    const { scrollTop: before, clientHeight, scrollHeight } = drag.viewport;
+    // At the end it waits for the pointer to move, or for the list to grow.
+    const ended = speed < 0 ? before <= 0 : before + clientHeight >= scrollHeight - 1;
+    if (speed === 0 || ended) return;
     const elapsed = previous === null ? 0 : Math.min(now - previous, LONGEST_FRAME_MS);
     drag.viewport.scrollTop = before + (speed * elapsed) / 1000;
     previous = now;

@@ -39,6 +39,8 @@ export function sidebarFolderRowId(projectKey: string) {
  */
 export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHeader(props: {
   rowId: string;
+  /** The tree row of the folder it is in. */
+  navigationParent?: string | undefined;
   className?: string | undefined;
   group: SidebarProjectSnapshot;
   collapsed: boolean;
@@ -119,6 +121,7 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
         type="button"
         ref={(row) => (row === null ? undefined : props.revealOpenThread?.(row))}
         data-sidebar-row={rowId}
+        data-sidebar-parent={props.navigationParent}
         aria-expanded={!collapsed}
         aria-current={holdsOpenThread || undefined}
         data-workspace-focus-default={holdsOpenThread ? "" : undefined}

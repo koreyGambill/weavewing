@@ -160,6 +160,10 @@ import { useLocalStorage } from "../hooks/useLocalStorage";
 import { updateSidebarSetting, useSidebarList } from "../hooks/useSidebarList";
 import {
   layoutSidebarArcs,
+  planSidebarFiling,
+  projectionsAfter,
+  type SidebarGroupChange,
+  sidebarRowPlaces,
   moveSidebarEntries,
   placeShownEntries,
   resolveSidebarEntryDrop,
@@ -222,6 +226,7 @@ import {
   deriveEnvironmentHomeDirectory,
   isScratchProject,
 } from "@weave/client-runtime/state/projects";
+import { observeResize } from "~/lib/observeResize";
 import { cn } from "~/lib/utils";
 import { ProjectEnvironmentBadge } from "./ProjectEnvironmentBadge";
 import { SidebarFilterPills } from "./sidebar/SidebarFilterPills";
@@ -685,15 +690,12 @@ function belowEntriesDrop(
   };
 }
 
-/** A thread a drop moves, with the forks that go along. */
 interface MovingThread {
   readonly key: string;
-  readonly family: readonly string[];
   /** Dragged without its parent, beside which it otherwise stays. */
   readonly fork: boolean;
   /** The rows it was dragged from; null for one from Pinned, Snoozed or Settled. */
   readonly containerId: string | null;
-  readonly folderId: string | null;
 }
 
 /** Rows that share a heading: an arc's, a section's, or a folder's own. */
@@ -715,6 +717,9 @@ const threadFamilies = (threads: readonly EnvironmentThreadShell[]) =>
     },
     [],
   );
+/** Under an arc a fork is a row like any other. */
+const containerFamilies = (id: string, threads: readonly EnvironmentThreadShell[]) =>
+  id.startsWith("arc:") ? threads.map((thread) => [thread]) : threadFamilies(threads);
 
 const foldThreads = (collapsed: boolean, all: readonly EnvironmentThreadShell[]) => ({
   collapsed,
@@ -1035,11 +1040,7 @@ function useSidebarThreads(input: {
   const dragArrangement: SidebarThreadGroupArrangement = {
     groups: containers.map(({ id, collapsed, threads }) => ({
       group: { id, name: "", collapsed, threadKeys: [] },
-      // Under an arc a fork is a row like any other.
-      families: (id.startsWith("arc:")
-        ? threads.map((thread) => [thread])
-        : threadFamilies(threads)
-      ).map((family) => family.map(threadShellKey)),
+      families: containerFamilies(id, threads).map((family) => family.map(threadShellKey)),
     })),
     ungrouped: [],
     ungroupedAt: 0,
@@ -1088,6 +1089,24 @@ function useSidebarThreads(input: {
     snoozedShelfExpanded,
     toggleSnoozedShelf: () => setSnoozedShelfExpanded((value) => !value),
     layout,
+    /** Where rows are after a change, with one dragged from a shelf back among the active. */
+    placesAfter: (change: SidebarGroupChange | null, draggedKey: string) => {
+      const isDragged = (thread: EnvironmentThreadShell) => threadShellKey(thread) === draggedKey;
+      const back = activeThreads.some(isDragged) ? [] : threads.filter(isDragged);
+      if (change === null && back.length === 0) return sidebarRowPlaces(layout);
+      const { projections } = input.layout;
+      return sidebarRowPlaces(
+        layoutSidebarArcs({
+          ...input.layout,
+          projections: change === null ? projections : projectionsAfter(projections, change),
+          order: threadOrder,
+          threads: [...activeThreads, ...back],
+          listedElsewhere: [...pinnedThreads, ...snoozedThreads].filter(
+            (thread) => !isDragged(thread),
+          ),
+        }),
+      );
+    },
     looseBody,
     folderBodies,
     containers,
@@ -2019,6 +2038,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     snoozedShelfExpanded,
     toggleSnoozedShelf,
     layout: listLayout,
+    placesAfter,
     looseBody,
     folderBodies,
     containers,
@@ -2320,6 +2340,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const endHeadingDrag = useStableCallback(() => {
     draggedHeadingRef.current = null;
     setIsDraggingHeading(false);
+    groupDropStore.setPointerY(null);
     groupDropStore.setGeometry(null);
     groupDropStore.set(null);
   });
@@ -2375,6 +2396,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   };
   const updateHeadingDrop = useStableCallback((y: number) => {
     const id = draggedHeadingRef.current;
+    groupDropStore.setPointerY(y);
     if (id !== null) groupDropStore.set(headingDropAt(id, y));
   });
   const startHeadingDrag = useStableCallback((id: string, event: DragEvent) => {
@@ -2396,12 +2418,15 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     },
     onDragLeave: (event: DragEvent) => {
       if (draggedHeadingRef.current === null) return;
-      if (!event.currentTarget.contains(event.relatedTarget as Node | null))
-        groupDropStore.set(null);
+      if (event.currentTarget.contains(event.relatedTarget as Node | null)) return;
+      groupDropStore.set(null);
+      groupDropStore.setPointerY(null);
     },
     onDrop: (event: DragEvent) => {
       if (draggedHeadingRef.current === null) return;
       event.preventDefault();
+      groupDropStore.setGeometry(null);
+      updateHeadingDrop(event.clientY);
       const drop = groupDropStore.get();
       endHeadingDrag();
       if (drop !== null) void commitDrop(drop.plan);
@@ -2565,75 +2590,70 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const canBeMainArc = useStableCallback((threadKey: string, arcId: string) =>
     mainArcChoices(threadKey).some(({ id }) => id === arcId),
   );
-  /** What moves threads to a folder; null unless every one of them can go. */
-  const folderChange = (moving: readonly MovingThread[], toId: string | null) => {
+  /** What takes threads out of their folders and puts them in this one; null unless all can go. */
+  const fileThreads = (keys: readonly string[], toId: string | null) => {
+    const environmentId = parseScopedThreadKey(keys[0]!)?.environmentId;
     const to = plainFolder(toId);
-    const environmentId = parseScopedThreadKey(moving[0]?.key ?? "")?.environmentId;
     if (
       environmentId === undefined ||
       !serverGroups.writable.has(environmentId) ||
       (to !== null && to.homeProject.environmentId !== environmentId)
     )
       return null;
-    const commands: GroupCommand[] = [];
-    for (const { key, family, folderId } of moving) {
-      const from = plainFolder(folderId);
-      const before = commands.length;
-      for (const member of family) {
-        const ref = parseScopedThreadKey(member);
-        if (ref?.environmentId !== environmentId) continue;
-        const { threadId } = ref;
-        // A fork filed in the same folder goes along; one filed elsewhere stays there.
-        const leaves = from !== null && isInFolder(member, from);
-        if (leaves) commands.push({ type: "membership.remove", groupId: from.id, threadId });
-        if (to !== null && (leaves || member === key))
-          commands.push({ type: "membership.add", groupId: to.id, threadId });
-      }
-      if (commands.length === before) return null;
-    }
+    const commands = keys.flatMap((key): GroupCommand[] => {
+      const ref = parseScopedThreadKey(key);
+      if (ref?.environmentId !== environmentId) return [];
+      const { threadId } = ref;
+      const from = plainGroups.filter((folder) => isInFolder(key, folder));
+      return [
+        ...from.flatMap(({ id }) =>
+          id === toId ? [] : [{ type: "membership.remove" as const, groupId: id, threadId }],
+        ),
+        ...(to === null || from.includes(to)
+          ? []
+          : [{ type: "membership.add" as const, groupId: to.id, threadId }]),
+      ];
+    });
     return { environmentId, commands };
   };
-  /** Whether an arc would list the thread in that folder, wherever it is dropped. */
-  const joinsArc = (threadKey: string, folderId: string | null) =>
-    list.group === "arcs" &&
-    groupRecords.some(
-      (group) =>
-        group.kind === "initiative" &&
-        group.status !== "done" &&
-        group.status !== "dropped" &&
-        (folderId === null || group.parentId === folderId) &&
-        isInFolder(threadKey, group),
+  const planFiling = (draggedKey: string, keys: readonly string[], toId: string | null) =>
+    groupDropStore.filing(toId, () =>
+      planSidebarFiling({
+        keys,
+        toId,
+        threads,
+        file: fileThreads,
+        placesAfter: (change) => placesAfter(change, draggedKey),
+      }),
     );
-  /** The dragged thread, or the whole selection when it is part of it, in the order shown. */
-  const movingThreads = (draggedKey: string): MovingThread[] => {
-    if (sectionByThreadKey.get(draggedKey) !== "active") {
-      const folderId = plainGroups.find((folder) => isInFolder(draggedKey, folder))?.id ?? null;
-      return [{ key: draggedKey, family: [draggedKey], fork: false, containerId: null, folderId }];
-    }
+  /**
+   * The dragged thread, or the whole selection when it is part of it, in the order shown. A
+   * selection moves whole or not at all, so it is null for one with a row from another section.
+   */
+  const movingThreads = (draggedKey: string): MovingThread[] | null => {
+    if (sectionByThreadKey.get(draggedKey) !== "active")
+      return [{ key: draggedKey, fork: false, containerId: null }];
     const { selectedThreadKeys } = useThreadSelectionStore.getState();
     const selected = selectedThreadKeys.has(draggedKey)
       ? selectedThreadKeys
       : new Set([draggedKey]);
+    if ([...selected].some((key) => (sectionByThreadKey.get(key) ?? "active") !== "active"))
+      return null;
     const source = draggedGroupIdRef.current;
     const seen = new Set<string>();
-    return dragArrangement.groups.flatMap(({ group, families }) =>
-      families.flatMap((family) =>
-        family.flatMap((key, index): MovingThread[] => {
-          const elsewhere = key === draggedKey && source !== null && group.id !== source;
-          const withParent = index > 0 && selected.has(family[0]!);
-          if (!selected.has(key) || elsewhere || withParent || seen.has(key)) return [];
+    return containers.flatMap(({ id, threads, hiddenThreads }) =>
+      containerFamilies(id, [...threads, ...hiddenThreads]).flatMap((family) => {
+        const [head, ...others] = family.map(threadShellKey);
+        return [head!, ...others].flatMap((key): MovingThread[] => {
+          const fork = key !== head;
+          const elsewhere = key === draggedKey && source !== null && id !== source;
+          // A selected fork goes along with its selected parent.
+          if (!selected.has(key) || elsewhere || (fork && selected.has(head!)) || seen.has(key))
+            return [];
           seen.add(key);
-          return [
-            {
-              key,
-              family: index === 0 ? family : [key],
-              fork: index > 0,
-              containerId: group.id,
-              folderId: containers.find(({ id }) => id === group.id)?.folderId ?? null,
-            },
-          ];
-        }),
-      ),
+          return [{ key, fork, containerId: id }];
+        });
+      }),
     );
   };
   const commitFolderRename = useStableCallback((folderId: string, name: string) => {
@@ -3372,25 +3392,30 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   ): SidebarGroupDropState | null => {
     const places = dropPlaces(list);
     const moving = movingThreads(draggedKey);
-    if (moving.length === 0 || listY < geometry.activeTop || listY >= places.bottom) return null;
+    if (moving === null || moving.length === 0) return null;
+    if (listY < geometry.activeTop || listY >= places.bottom) return null;
     const keys = moving.map(({ key }) => key);
-    const dropIn = (
-      folderId: string | null,
-      mark: Pick<SidebarGroupDropState, "top" | "nested" | "regions">,
-      save: SidebarDropPlan["save"],
-    ) => {
-      const leaving = moving.filter((thread) => thread.folderId !== folderId);
-      const move = leaving.length === 0 ? null : folderChange(leaving, folderId);
-      return leaving.length > 0 && move === null ? null : { ...mark, plan: { move, save } };
+    const chooseFolder = (toId: string | null) => {
+      const filing = planFiling(draggedKey, keys, toId);
+      if (filing === null || filing.change === null) return null;
+      const save = threadOrder === "fixed" ? () => unplaceThreads(keys) : null;
+      return { ...folderMark(places, filing.folderId), plan: { move: filing.change, save } };
     };
-    const chooseFolder = (folderId: string | null) =>
-      moving.every((thread) => thread.folderId === folderId)
-        ? null
-        : dropIn(
-            folderId,
-            folderMark(places, folderId),
-            threadOrder === "fixed" ? () => unplaceThreads(keys) : null,
-          );
+    // Only a row that would be among the threads no arc lists has a place of its own there.
+    const placeIn = (
+      toId: string | null,
+      mark: Pick<SidebarGroupDropState, "top" | "nested" | "regions">,
+      save: () => void,
+    ) => {
+      const filing = arcView ? planFiling(draggedKey, keys, toId) : null;
+      const takesPlace =
+        filing?.folderId === toId &&
+        keys.every((key) => {
+          const place = filing.places.get(key);
+          return place?.arcId === null && !place.follows;
+        });
+      return takesPlace ? { ...mark, plan: { move: filing.change, save } } : chooseFolder(toId);
+    };
     // Recency decides the place, so a drop only chooses the folder.
     if (threadOrder !== "fixed") {
       const folderId = folderAt(places, listY);
@@ -3419,19 +3444,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         : resolveSidebarFolderDrop(dragArrangement, draggedKey, hit, over);
       const line = target && lineAbove(target.beforeKey);
       const families = dragArrangement.groups.find(({ group }) => group.id === over)?.families;
-      return target && line && families
-        ? dropIn(moving[0]!.folderId, line, () => placeThreads(families, keys, target.beforeKey))
-        : null;
+      if (!target || !line || !families) return null;
+      const save = () => placeThreads(families, keys, target.beforeKey);
+      return { ...line, plan: { move: null, save } };
     }
 
-    // An arc keeps its own rows, and a fork stays beside its parent.
-    const takesPlace = (folderId: string | null) =>
-      arcView &&
-      moving.every((thread) =>
-        thread.containerId !== null && thread.folderId === folderId
-          ? !thread.fork && !thread.containerId.startsWith("arc:")
-          : !joinsArc(thread.key, folderId),
-      );
     const container = readContainer(over);
     const isBelow = container !== undefined && over === folderDropId(container.folderId);
     if (arcView && !(isBelow && (hit.kind === "thread" || over === LOOSE_THREADS_ID))) {
@@ -3444,9 +3461,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       // Beside a thread below the arcs, it joins the threads there.
       if (drop && beside && !levelIds(drop.folderId).below.includes(beside.id)) {
         const { folderId, top } = drop;
-        if (!takesPlace(folderId)) return chooseFolder(folderId);
         const closed = folderId !== null && collapsedArcIds.includes(folderId);
-        return dropIn(
+        return placeIn(
           folderId,
           closed ? folderMark(places, folderId) : { top, nested: isNested(folderId) },
           () => placeEntries(keys, folderId, beside),
@@ -3455,13 +3471,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     }
     if (container === undefined) return null;
     const { folderId } = container;
-    if (isBelow && takesPlace(folderId)) {
+    if (isBelow) {
       const target = belowEntriesDrop(dragArrangement, hit);
       const line = target && lineAbove(target.beforeKey);
       const families = familiesBelow(folderId);
       // An empty or closed folder shows no row to land beside.
       if (target && line && !(onFolder && target.beforeKey === null)) {
-        return dropIn(folderId, line, () => {
+        return placeIn(folderId, line, () => {
           unplaceThreads(keys);
           placeThreads(families, keys, target.beforeKey);
         });
@@ -3498,6 +3514,15 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     if (y !== null) updateGroupDrop(y);
   });
   const isDraggingThread = dragState !== null;
+  // A row can grow or shrink while the drag is held, which moves the ones below it.
+  const followListResize = useStableCallback(() => {
+    groupDropStore.setGeometry(null);
+    const y = groupDropStore.pointerY();
+    if (y === null) return;
+    if (isDraggingThread) updateGroupDrop(y);
+    else updateHeadingDrop(y);
+    edgeScroll.move(y);
+  });
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- a wheel scroll moves rows under a still pointer, so a group drag recomputes its drop on scroll too
   useEffect(() => {
     if (!isDraggingThread) return;
@@ -3527,7 +3552,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     return true;
   };
   const dropThreadContextDrag = (point: { x: number; y: number }) => {
-    if (!pointerOutsideThreadList(point)) return false;
+    if (!pointerOutsideThreadList(point)) {
+      groupDropStore.setGeometry(null);
+      updateGroupDrop(point.y);
+      return false;
+    }
     restoreDragScroll();
     dropThreadContext(point, contextDragThreads());
     return true;
@@ -3782,6 +3811,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     previousShelfExpansionKeyRef.current = shelfExpansionKey;
     listMotionRef.current?.update(listMotionPass.animate && shelvesUnchanged);
   }, [listMotionPass, shelfExpansionKey, groupDropStore, followGroupDropOnScroll]);
+  // The list itself can keep its height, as it fills the sidebar, so this watches its rows.
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- measures the drop places again when a row changes height during a drag
+  useEffect(() => {
+    const list = threadListRef.current;
+    if (list === null || !(isDraggingThread || isDraggingHeading)) return;
+    return observeResize([...list.children], followListResize);
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- Another layout has other rows to watch.
+  }, [followListResize, isDraggingHeading, isDraggingThread, listMotionLayoutKey, threadListRef]);
   const sortableIds = sidebarListItems.map(sidebarListItemId);
   const handleThreadDragEnd = (event: DragEndEvent) => {
     const eventThreadKey: unknown = event.active.data.current?.threadKey;
@@ -4346,57 +4383,57 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         const removals = availableGroups.filter((group) => membershipIds.has(group.id));
         const mainArcId = listLayout.homes.get(threadKey);
         const mainArcs = mainArcId === undefined ? [] : mainArcChoices(threadKey);
+        const actions = buildThreadActionMenuItems({
+          canHandoffThread:
+            thread.archivedAt === null && readCanHandoffThread(threadRef.environmentId),
+          canSettleDelegates:
+            readCanSettleDelegates(threadRef.environmentId) && canHaveDelegates(thread),
+          canOperate: readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope),
+          branch: thread.branch ?? null,
+          canOpenInWorkmap: canOpenThreadInWorkmap(thread),
+          // An archived project is not a filter choice.
+          projectFilter:
+            threadProjectGroup && !threadProjectGroup.archived
+              ? {
+                  label: threadProjectGroup.displayName,
+                  isActive: projectScopeKeys.includes(threadProjectGroup.projectKey),
+                }
+              : null,
+          isPinned,
+          isSettled,
+          autoSettleEnabled: thread.autoSettleDisabledAt == null,
+          isSnoozed,
+          canSnoozeNow: canSnooze(thread, { now: new Date().toISOString() }),
+          isRegeneratingTitle,
+          isRunning: !threadRuntimeCanArchive(thread.runtime),
+          canChangeFolder: true,
+          order:
+            sectionByThreadKeyRef.current.get(threadKey) !== "active" || threadOrder !== "fixed"
+              ? null
+              : {
+                  canMoveUp: threadStep(threadKey, -1, groupRow) !== null,
+                  canMoveDown: threadStep(threadKey, 1, groupRow) !== null,
+                },
+          supports: {
+            settlement: configLoaded,
+            autoSettleOptOut: supportsAutoSettleOptOut,
+            snooze: configLoaded,
+            pinning: configLoaded,
+            titleRegeneration: configLoaded,
+          },
+          snoozePresets,
+        });
+        // Archive and Delete stay last.
+        const ending = actions.findIndex(({ id }) => id === "archive");
         const clicked = await settlePromise(() =>
           api.contextMenu.show(
             [
-              ...buildThreadActionMenuItems({
-                canHandoffThread:
-                  thread.archivedAt === null && readCanHandoffThread(threadRef.environmentId),
-                canSettleDelegates:
-                  readCanSettleDelegates(threadRef.environmentId) && canHaveDelegates(thread),
-                canOperate: readEnvironmentScope(
-                  threadRef.environmentId,
-                  AuthOrchestrationOperateScope,
-                ),
-                branch: thread.branch ?? null,
-                canOpenInWorkmap: canOpenThreadInWorkmap(thread),
-                // An archived project is not a filter choice.
-                projectFilter:
-                  threadProjectGroup && !threadProjectGroup.archived
-                    ? {
-                        label: threadProjectGroup.displayName,
-                        isActive: projectScopeKeys.includes(threadProjectGroup.projectKey),
-                      }
-                    : null,
-                isPinned,
-                isSettled,
-                autoSettleEnabled: thread.autoSettleDisabledAt == null,
-                isSnoozed,
-                canSnoozeNow: canSnooze(thread, { now: new Date().toISOString() }),
-                isRegeneratingTitle,
-                isRunning: !threadRuntimeCanArchive(thread.runtime),
-                canChangeFolder: true,
-                order:
-                  sectionByThreadKeyRef.current.get(threadKey) !== "active" ||
-                  threadOrder !== "fixed"
-                    ? null
-                    : {
-                        canMoveUp: threadStep(threadKey, -1, groupRow) !== null,
-                        canMoveDown: threadStep(threadKey, 1, groupRow) !== null,
-                      },
-                supports: {
-                  settlement: configLoaded,
-                  autoSettleOptOut: supportsAutoSettleOptOut,
-                  snooze: configLoaded,
-                  pinning: configLoaded,
-                  titleRegeneration: configLoaded,
-                },
-                snoozePresets,
-              }),
+              ...actions.slice(0, ending),
               ...(mainArcs.length > 1
                 ? ([
                     {
                       id: "main-arc",
+                      separatorBefore: true,
                       label: "Main arc",
                       children: mainArcs.map((arc) => ({
                         id: `main-arc:${arc.id}` as const,
@@ -4410,6 +4447,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 ? ([
                     {
                       id: "group-add",
+                      separatorBefore: mainArcs.length <= 1,
                       label: "Add to arc or thread folder…",
                       children: [
                         ...additions.map((group) => ({
@@ -4438,6 +4476,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                     },
                   ] as const)
                 : []),
+              ...actions.slice(ending),
             ],
             position,
           ),
@@ -5661,9 +5700,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               : section === "snoozed"
                                 ? "Snoozed"
                                 : "Pinned");
-                          links.set(place, {
+                          const id = home?.id ?? place;
+                          links.set(id, {
+                            id,
                             place,
-                            threads: [...(links.get(place)?.threads ?? []), thread],
+                            threads: [...(links.get(id)?.threads ?? []), thread],
                             onGoToPlace: home ? () => goToArc(home.id) : undefined,
                           });
                         }
@@ -5787,6 +5828,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             <SidebarProjectFolderHeader
                               key={`section:${section.id}`}
                               rowId={section.id}
+                              navigationParent={folderRow}
                               className={heading}
                               group={section.group}
                               collapsed={section.collapsed}

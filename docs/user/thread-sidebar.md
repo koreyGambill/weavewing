@@ -63,6 +63,8 @@ its own folder, or else in the folder of its arc.
 The ring before an arc's name closes as its goals get done, and is dotted while it has none.
 
 Drag a thread, an arc or a folder into a folder to move it there, and out of the folder to remove it.
+A thread that is in a folder only because its arc is there stays with its arc. Selected threads move
+together, or not at all.
 A thick edge runs beside everything in a folder, and a thinner colored line beside what an arc lists.
 A folder that already holds another cannot go into one.
 **Move to folder…** in an arc's or folder's menu does the same, and **No folder** there takes it

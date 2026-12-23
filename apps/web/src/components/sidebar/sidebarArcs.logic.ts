@@ -4,7 +4,7 @@ import { initiativeGoalTree } from "@weave/client-runtime/goals";
 import type { EnvironmentThreadShell } from "@weave/client-runtime/state/models";
 import { groupSidebarThreadFamilies } from "@weave/client-runtime/state/sidebar-grouping";
 import { threadWaitingAttention } from "@weave/client-runtime/waiting-attention";
-import type { Group, GroupProjection } from "@weave/contracts";
+import type { EnvironmentId, Group, GroupCommand, GroupMembership } from "@weave/contracts";
 
 import type { SidebarThreadStatus } from "../Sidebar.logic";
 
@@ -83,6 +83,14 @@ export interface SidebarArcLayout<T> {
   readonly loose: readonly T[];
 }
 
+/** What the layout reads of a server's groups. */
+export interface SidebarProjection {
+  readonly groups: readonly Group[];
+  readonly memberships: ReadonlyArray<
+    Pick<GroupMembership, "groupId" | "relation" | "thread" | "order">
+  >;
+}
+
 const threadKeyOf = (thread: Pick<SidebarArcThread, "id" | "environmentId">) =>
   scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
 
@@ -147,7 +155,7 @@ function orderSidebarEntries<E extends Sortable>(
  * moves to another heading as it runs.
  */
 export function layoutSidebarArcs<T extends SidebarArcThread>(input: {
-  readonly projections: Iterable<GroupProjection>;
+  readonly projections: Iterable<SidebarProjection>;
   readonly threads: readonly T[];
   /** Threads another section lists, such as Pinned, which can still lead an arc. */
   readonly listedElsewhere: readonly T[];
@@ -406,6 +414,127 @@ export function layoutSidebarArcs<T extends SidebarArcThread>(input: {
   };
 }
 
+/** The groups as they will be once the server has filed threads in folders, or taken them out. */
+export const projectionsAfter = (
+  projections: readonly SidebarProjection[],
+  { environmentId, commands }: SidebarGroupChange,
+): SidebarProjection[] =>
+  commands.reduce<SidebarProjection[]>(
+    (current, command) => {
+      if (command.type !== "membership.add" && command.type !== "membership.remove") return current;
+      const { groupId } = command;
+      const thread = { environmentId, threadId: command.threadId };
+      return current.map((projection) => {
+        if (!projection.groups.some(({ id }) => id === groupId)) return projection;
+        const others = projection.memberships.filter(
+          (member) =>
+            member.groupId !== groupId ||
+            member.relation !== "member" ||
+            scopedThreadKey(member.thread) !== scopedThreadKey(thread),
+        );
+        const added = { groupId, thread, relation: "member" as const, order: others.length };
+        return {
+          ...projection,
+          memberships: command.type === "membership.add" ? [...others, added] : others,
+        };
+      });
+    },
+    [...projections],
+  );
+
+export interface SidebarGroupChange {
+  readonly environmentId: EnvironmentId;
+  readonly commands: readonly GroupCommand[];
+}
+
+export interface SidebarRowPlace {
+  readonly folderId: string | null;
+  /** The arc that lists it, or null among the threads no arc lists. */
+  readonly arcId: string | null;
+  /** Whether it is a fork listed with its parent, which decides its place. */
+  readonly follows: boolean;
+}
+
+/** Where each row is, by thread key. Asked of the layout after a change, it is where a drop lands. */
+export function sidebarRowPlaces<T extends SidebarArcThread>(
+  layout: SidebarArcLayout<T>,
+): Map<string, SidebarRowPlace> {
+  const places = new Map<string, SidebarRowPlace>();
+  const plain = (threads: readonly T[], folderId: string | null) => {
+    for (const { thread, depth } of groupSidebarThreadFamilies(threads))
+      places.set(threadKeyOf(thread), { folderId, arcId: null, follows: depth > 0 });
+  };
+  const visit = (entries: ReadonlyArray<SidebarEntry<T>>, folderId: string | null) => {
+    for (const entry of entries) {
+      if (entry.kind === "thread") plain([entry.thread, ...entry.forks], folderId);
+      else if (entry.kind === "arc") {
+        for (const thread of entry.threads)
+          places.set(threadKeyOf(thread), { folderId, arcId: entry.id, follows: false });
+      } else {
+        visit(entry.entries, entry.id);
+        plain(entry.threads, entry.id);
+      }
+    }
+  };
+  visit(layout.entries, null);
+  plain(layout.loose, null);
+  return places;
+}
+
+export interface SidebarFiling {
+  /** Null where every row stays in its folder. */
+  readonly change: SidebarGroupChange | null;
+  readonly folderId: string | null;
+  readonly places: ReadonlyMap<string, SidebarRowPlace>;
+}
+
+/**
+ * What files threads in a folder, or in none, and where their rows then are. The layout answers
+ * that, so a drop shows and does the same thing. Null where they would not all end up together.
+ */
+export function planSidebarFiling(input: {
+  readonly keys: readonly string[];
+  readonly toId: string | null;
+  readonly threads: readonly SidebarArcThread[];
+  /** The commands that leave a thread in this folder alone; null where the user may not. */
+  readonly file: (keys: readonly string[], toId: string | null) => SidebarGroupChange | null;
+  readonly placesAfter: (change: SidebarGroupChange | null) => ReadonlyMap<string, SidebarRowPlace>;
+}): SidebarFiling | null {
+  const { keys, toId, file, placesAfter } = input;
+  const before = placesAfter(null);
+  const leaving = keys.filter((key) => before.get(key)?.folderId !== toId);
+  let change = leaving.length === 0 ? null : file(leaving, toId);
+  if (leaving.length > 0 && change === null) return null;
+  let places = change === null ? before : placesAfter(change);
+  // A fork beside its parent goes along, also where it is filed by itself or the arc holds it.
+  const forks = input.threads.filter(({ lineage }) => lineage.relationshipToParent === "fork");
+  const isBeside = (key: string, other: string) =>
+    before.get(key)?.folderId === before.get(other)?.folderId &&
+    before.get(key)?.arcId === before.get(other)?.arcId;
+  const moved = new Set(leaving);
+  for (const parent of moved) {
+    for (const { id, environmentId, lineage } of forks) {
+      const key = threadKeyOf({ id, environmentId });
+      const from = threadKeyOf({ id: lineage.parentThreadId!, environmentId });
+      if (from === parent && isBeside(key, parent)) moved.add(key);
+    }
+  }
+  const left = [...moved].filter(
+    (key) =>
+      !leaving.includes(key) && places.get(key)?.folderId !== places.get(leaving[0]!)?.folderId,
+  );
+  if (left.length > 0) {
+    change = file([...leaving, ...left], toId);
+    if (change === null) return null;
+    places = placesAfter(change);
+  }
+  const folderId = places.get(keys[0]!)?.folderId;
+  if (folderId === undefined || keys.some((key) => places.get(key)?.folderId !== folderId))
+    return null;
+  const stays = keys.every((key) => before.get(key)?.folderId === folderId);
+  return { change: stays ? null : change, folderId, places };
+}
+
 /**
  * Gives what a section shows a place in the hand order where it has none, beside what it shows
  * next to. What is placed never moves, so a filtered list cannot disturb the threads it hides.
@@ -571,6 +700,8 @@ export interface SidebarArcSummaryPart {
   readonly text: string;
 }
 
+export const PAUSED = "Paused";
+
 /** How an arc's work is going, most pressing first; empty when there is nothing to say. */
 export function sidebarArcSummary(facts: SidebarArcFacts): SidebarArcSummaryPart[] {
   const { needsYou, working, finished, goals, paused } = facts;
@@ -580,7 +711,7 @@ export function sidebarArcSummary(facts: SidebarArcFacts): SidebarArcSummaryPart
   }
   if (working > 0) parts.push({ tone: "working", text: `${working} working` });
   if (finished > 0) parts.push({ tone: "finished", text: `${finished} finished` });
-  if (paused) parts.push({ tone: "quiet", text: "Paused" });
+  if (paused) parts.push({ tone: "quiet", text: PAUSED });
   if (goals.total > 0) {
     parts.push({
       tone: "quiet",

@@ -1,5 +1,4 @@
 import type { EnvironmentThreadShell } from "@weave/client-runtime/state/models";
-import type { EnvironmentId, GroupCommand } from "@weave/contracts";
 import { scopedThreadKey, scopeThreadRef } from "@weave/client-runtime/environment";
 import { ChevronDownIcon } from "lucide-react";
 import { memo, useSyncExternalStore } from "react";
@@ -8,7 +7,7 @@ import { cn } from "~/lib/utils";
 import { useUiStateStore } from "../../uiStateStore";
 import { resolveSidebarFolderDot, resolveThreadLastVisitedAt } from "../Sidebar.logic";
 import type { SidebarDropVerb } from "../Sidebar.logic";
-import type { SidebarDropBlock } from "./sidebarArcs.logic";
+import type { SidebarDropBlock, SidebarFiling, SidebarGroupChange } from "./sidebarArcs.logic";
 import { useNeeds } from "./SidebarArcs";
 import type { SidebarGroupHitRow, SidebarShelfHit } from "./sidebarThreadGroups.logic";
 import { activeThreadBorder } from "./sidebarRowStyles";
@@ -165,10 +164,7 @@ export interface SidebarDropPlaces {
 
 /** Everything a drop writes, worked out while the mark that announces it is drawn. */
 export interface SidebarDropPlan {
-  readonly move: {
-    readonly environmentId: EnvironmentId;
-    readonly commands: readonly GroupCommand[];
-  } | null;
+  readonly move: SidebarGroupChange | null;
   /** Saves the place, once the server has accepted the move. */
   readonly save: (() => void) | null;
 }
@@ -188,6 +184,7 @@ export function createSidebarGroupDropStore() {
   let shelf: SidebarShelfDrop | null = null;
   let geometry: SidebarGroupGeometry | null = null;
   let places: SidebarDropPlaces | null = null;
+  const filings = new Map<string | null, SidebarFiling | null>();
   let pointerY: number | null = null;
   const listeners = new Set<() => void>();
   return {
@@ -217,7 +214,17 @@ export function createSidebarGroupDropStore() {
     /** Null when rows moved, which makes every measurement stale. */
     setGeometry(next: SidebarGroupGeometry | null) {
       geometry = next;
-      if (next === null) places = null;
+      if (next !== null) return;
+      places = null;
+      filings.clear();
+    },
+    /** Where the dragged threads land for each folder, worked out once until something moves. */
+    filing(folderId: string | null, plan: () => SidebarFiling | null) {
+      const known = filings.get(folderId);
+      if (known !== undefined) return known;
+      const filing = plan();
+      filings.set(folderId, filing);
+      return filing;
     },
     /** Measured when a drag first needs it. */
     places: () => places,
