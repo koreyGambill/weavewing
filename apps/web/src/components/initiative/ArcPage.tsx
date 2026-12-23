@@ -7,7 +7,7 @@ import type { EnvironmentId, Group, GroupId } from "@weave/contracts";
 import { useRouter } from "@tanstack/react-router";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { ChevronLeftIcon } from "lucide-react";
-import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { flushSync } from "react-dom";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { observeResize } from "../../lib/observeResize";
@@ -115,8 +115,8 @@ function ArcPanes({
   const router = useRouter();
   const [search, setSearch] = useState("");
   const [finishedShown, setFinishedShown] = useState<ReadonlySet<string>>(new Set());
-  /** One side shows at a time. */
-  const [narrow, setNarrow] = useState(false);
+  /** One side shows at a time; null until the page is measured. */
+  const [narrow, setNarrow] = useState<boolean | null>(null);
   const [folds, setFolds] = useState<ReadonlyMap<string, boolean>>(new Map());
   /** The arc last unfolded because it was chosen. */
   const [arrived, setArrived] = useState<string>();
@@ -161,7 +161,10 @@ function ArcPanes({
     ...matches.filter(({ section }) => section.closed),
   ];
   const isOpen = (key: string) => query !== "" || folds.get(key) === true;
-  const digests = narrow && !detail;
+  // A search lists what it finds and sums up nothing, or each arc it opens would read its history.
+  const digests = narrow === true && !detail && query === "";
+  /** Whether its side shows; the form that adds a goal opens over the list too. */
+  const summed = detail || narrow === false || addsGoal;
   const selectedIn = (key: string) => (key === chosen?.key ? (chosenGoal?.goal.id ?? "arc") : null);
   function hasRow(row: string) {
     const view = listed.find(({ section }) => row.startsWith(section.key));
@@ -227,8 +230,8 @@ function ArcPanes({
   });
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- Back and Forward can hide the side that has focus
   useLayoutEffect(followSide, [detail, followSide]);
-  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- measures the page, which its panel, tile or window can resize
-  useEffect(() => {
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- measures the page before it is painted, which its panel, tile or window can resize
+  useLayoutEffect(() => {
     const page = root.current;
     if (!page) return;
     const measure = () => {
@@ -472,7 +475,7 @@ function ArcPanes({
                 />
               }
             />
-          ) : chosen ? (
+          ) : chosen && !summed ? null : chosen ? (
             <>
               {chosenGoalId !== null && (
                 <p role="status" className="pb-4 text-sm text-muted-foreground">

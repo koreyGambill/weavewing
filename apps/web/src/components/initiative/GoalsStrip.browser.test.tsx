@@ -608,6 +608,7 @@ const setup = Effect.fnUntraced(function* (
           memberships = memberships.filter(
             (link) => link.groupId !== command.groupId || link.thread.threadId !== command.threadId,
           );
+        const unchanged = new Set(groups);
         groups = groups.map((record) => {
           if (record.id !== command.groupId) return record;
           switch (command.type) {
@@ -689,6 +690,13 @@ const setup = Effect.fnUntraced(function* (
               return record;
           }
         });
+        // As the server does, so that a reader can tell which group changed.
+        const updatedAt = DateTime.formatIso(
+          DateTime.makeUnsafe(Date.parse(timestamp) + sequenceBump()),
+        );
+        groups = groups.map((record) =>
+          unchanged.has(record) ? record : { ...record, updatedAt },
+        );
       }
       const sequence = previous.sequence + 1;
       yield* SubscriptionRef.set(live, { sequence, groups, memberships });
@@ -1898,6 +1906,55 @@ it.effect("opens a moved goal in its new arc, and does not wait for a removed co
   }),
 );
 
+it.effect("reads the history only of arcs it sums up, and again only when they change", () =>
+  Effect.gen(function* () {
+    const fixture = yield* Effect.acquireDisposable(setup({ catalogue: true, secondLead: true }));
+    yield* Effect.acquireDisposable(Effect.promise(() => openApp(fixture.pageUrl)));
+    const named = (name: string) => fixture.groups.find((group) => group.name === name)!;
+    /** The arcs whose history was read since the last look, in order. */
+    const read = () => {
+      const names = fixture.loadHistory.mock.calls.map(
+        ([{ initiativeId }]) => fixture.groups.find(({ id }) => id === initiativeId)!.name,
+      );
+      fixture.loadHistory.mockClear();
+      return names;
+    };
+    const block = (goal: string) =>
+      fixture
+        .dispatchGroup({
+          commands: [
+            { type: "group.set-status", groupId: named(goal).id, status: "blocked", reason: goal },
+          ],
+        } as never)
+        .pipe(Effect.orDie);
+    yield* Effect.promise(async () => {
+      await expect.element(arcRow("Related work")).toBeVisible();
+      await expect.poll(() => arcLines()[1]).toContain("Added: First goal");
+      expect(new Set(read())).toEqual(new Set(["Improve navigation"]));
+      // It finds a goal in each of the four arcs and unfolds them all.
+      const search = arcPage().getByRole("searchbox", { name: "Search arcs and goals" });
+      await search.fill("o");
+      for (const goal of ["Other goal", "Third goal", "Review the draft", "Choose a date"])
+        await expect.element(arcRow(goal)).toBeVisible();
+      await search.fill("");
+      await expect.element(arcRow("Third goal")).not.toBeInTheDocument();
+      await expect.poll(() => arcLines()[1]).toContain("Added: First goal");
+      expect(read()).toEqual(["Improve navigation"]);
+    });
+    yield* block("Third goal");
+    yield* Effect.promise(async () => {
+      await expect.element(arcRow("Related work")).toHaveAccessibleName(/\b1 blocked\b/);
+    });
+    yield* block("First goal");
+    yield* Effect.promise(async () => {
+      await expect.poll(() => fixture.loadHistory.mock.calls.length).toBeGreaterThan(0);
+      await expect.element(arcRow("First goal")).toHaveAccessibleDescription("First goal");
+      // One read, for the second change: the first was in another arc.
+      expect(read()).toEqual(["Improve navigation"]);
+    });
+  }),
+);
+
 it.effect("redraws only the arc that a goal changed in", () =>
   Effect.gen(function* () {
     const fixture = yield* Effect.acquireDisposable(setup({ catalogue: true, secondLead: true }));
@@ -2474,24 +2531,24 @@ it.effect(
       yield* Effect.acquireDisposable(Effect.promise(() => openApp(fixture.pageUrl)));
       yield* Effect.promise(async () => {
         await openArcSummary();
-        await expect.poll(() => fixture.ticketStates.mock.calls.length).toBeGreaterThan(0);
-        expect(page.getByRole("status").filter({ hasText: "Close this arc?" }).query()).toBeNull();
+        await expect.element(page.getByText("Latest changes")).toBeVisible();
       });
       fixture.doneTickets.add("BW-2");
       yield* fixture.bump;
       yield* Effect.promise(async () => {
-        const reads = fixture.ticketStates.mock.calls.length;
-        await expect.poll(() => fixture.ticketStates.mock.calls.length).toBeGreaterThan(reads);
-        expect(page.getByRole("status").filter({ hasText: "Close this arc?" }).query()).toBeNull();
+        const summary = arcPage().getByRole("button", { name: "Improve navigation", exact: true });
         for (const [goal, action] of [
           ["First goal", "Mark done"],
           ["Other goal", "Drop"],
         ] as const) {
           await page.getByRole("button", { name: "All arcs" }).click();
           await arcRow(goal).click();
+          // The tracker is asked only once every goal is finished, as the offer needs that first.
+          expect(fixture.ticketStates).not.toHaveBeenCalled();
           await goalAction(goal, action);
+          await summary.click();
+          await expect.element(arcHeading("Improve navigation")).toBeVisible();
         }
-        await arcPage().getByRole("button", { name: "Improve navigation", exact: true }).click();
         const banner = page.getByRole("status").filter({ hasText: "Close this arc?" });
         await expect
           .element(banner.getByText("All 2 linked tickets are done. Close this arc?"))
