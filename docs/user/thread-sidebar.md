@@ -63,7 +63,7 @@ its own folder, or else in the folder of its arc.
 An arc is always one line: its name in color, with no symbol before it, so a symbol there always means
 a thread. At the end of the line, a ring closes as the arc's goals get done, and is dotted while it
 has none. Before the ring, a mark shows when something in the arc needs you or is blocked, with a
-number when it is more than one thing. A closed arc also shows its threads' symbols where its name
+number when it is more than one question or goal. A closed arc also shows its threads' symbols where its name
 leaves room. Point at the arc to read its progress, what is asked and why something is blocked.
 
 Drag a thread, an arc or a folder into a folder to move it there, and out of the folder to remove it.
@@ -103,8 +103,10 @@ says why. A closed folder shows the threads in it as symbols, each with its mark
 things in it need you. Turn on **A folder's question** under Fields to read the question there too, and
 choose it to open the thread.
 
-An arc counts each thing that needs you once: a goal, even one without a thread, or a thread that asks
-for something no such goal covers. The goals panel and Workmap show the same count. When threads that need you are scrolled out of view, a strip at
+An arc counts every question it waits on, so a goal with three questions counts three. An approval, a
+task for you and a thread that failed each count one, and so does a goal that is marked as needing you
+without a question. A question counts in the arc it is about. The goals panel, the arc page and Workmap
+show the same number. When threads that need you are scrolled out of view, a strip at
 the edge of the list counts them; choose it to go to the nearest one.
 
 ### Filter the list
@@ -479,24 +481,31 @@ checks** to inspect its history or restore it.
 An arc is an outcome with any number of threads. One agent can carry several arcs, and a thread
 needs no arc.
 
-**Work → Arc** lists every arc. Choose one to unfold its unfinished goals and read how it is going;
-choose it again to fold it. Goals keep their recorded order when their status changes, and the
-finished ones wait behind a line that counts them. A goal that needs you shows its question under its
-name, with a count of any others, and a blocked or paused one shows why. A folded arc shows only
-marks, with a number where several goals share one. Search looks through all arcs and goals.
+**Work → Arc** lists every arc under the same heading as in the sidebar. Choose one to unfold its
+unfinished goals and read how it is going. Choose it again to fold it. Goals keep their recorded order
+when their status changes, and the finished ones wait behind a line that counts them. A goal that needs
+you shows its question under its name, with a count of any others. A blocked or paused goal shows why,
+and one with a failed check names the check in red.
 
-Beside the list, an arc shows its aim, how many goals are done and the last five changes. A question
-about the arc itself, which belongs to no goal, shows there too. **More** holds its threads,
-decisions, documents, tracker links, related arcs and history, and you add goals beside it. Choose a
-goal to open it instead.
+A question stays in the list until it is answered, also on a finished goal and in a closed arc. A plus
+sign after an arc's number means that there may be more, because a thread there cannot be read.
+Closing an arc that has unfinished goals or open questions says how many and asks first.
+
+Beside the list, an arc shows its aim, how many goals are done and the last five changes. What is asked
+for the arc itself or by one of its threads, and belongs to no goal, shows there too. **More** holds its
+threads, decisions, documents, tracker links, related arcs and history, and you add goals beside it.
+Choose a goal to open it instead. **Answer** opens the question in its thread, next to the message box,
+and your browser's Back button returns to the goal.
 
 In a narrow panel, a small window or a phone's browser, the list and what you choose are separate
-screens. There, choosing an arc only unfolds it, and **About this arc** opens its summary. **All
-arcs** and your browser's Back button return to the list. In a wide view, Back returns to what you
-last opened. Weavewing remembers the open arc and goal when you reload.
+screens. There, an open arc sums itself up in a few lines above its goals. Choose those lines for the
+full summary. **All arcs** and Back return to the list. In a wide view, Back returns to what you last
+opened. A tile keeps its own place, so Back changes only the side panel. Weavewing remembers the open
+arc and goal when you reload.
 
-With the keyboard, use the up and down arrow keys to move through the list, right and left to unfold
-and fold, Enter to open and Escape to return to the list.
+Search looks through all arcs and goals. Press Enter or the down arrow to go to the first result, and
+Escape to clear the search. In the list, use the up and down arrow keys to move, right and left to
+unfold and fold, Enter to open and Escape to return to the list.
 
 When you are connected to several computers, each arc names its own. Arcs on a computer that is
 offline are not listed, and an open one says that it shows once the computer is back.

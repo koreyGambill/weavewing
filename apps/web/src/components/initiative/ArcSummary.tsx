@@ -332,7 +332,7 @@ function ArcControls({
     void mutation.change({ type: "group.set-status", groupId: initiative.id, status: next });
   };
   return (
-    <div className="flex min-h-7 shrink-0 items-center gap-1 @max-lg/detail:order-last @max-lg/detail:w-full @max-lg/detail:ps-4.5">
+    <div className="flex min-h-7 shrink-0 items-center gap-1 @max-lg/detail:order-last @max-lg/detail:w-full @max-lg/detail:-ms-2">
       {(!canEdit || status === "done") && (
         <Badge variant="outline" size="sm">
           {statuses.find(({ value }) => value === status)?.label ?? "Dropped"}
