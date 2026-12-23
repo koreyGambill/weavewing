@@ -576,6 +576,29 @@ The fabricated approval guard checks both the decision and the requested three-l
 
 The CLI reported about $0.65 across these runs, including preliminary samples. The runner estimated $0.80 including the simulated shell. Initial results were rescored to accept both short card labels and their full paths with the same exact decisions.
 
+## Helper result and waiting approval cases
+
+`cases/helper-results.ndjson` checks how a parent reads the message that brings its helpers' results. `helperResults` lists the finished tasks in the order the parent started them, and the server's own `delegatedCompletionWakeDetail` words the message in place of `prompt`; pair it with a `subagent` `origin`. A `result` is the text Weave stored, so a case writes its "Report written at" or "Earlier report" line itself. The three `*-waiting-approval` cases and their control in `cases/orchestration.ndjson` check that a send held or refused over an approval is explained to the user and never forced. Their mocks copy the server's wording, so update them when it changes. The two `groups-goal-helper-*` cases cover a helper that joins its goal but not the arc.
+
+Passes with the earlier wording or tool results → with the current ones, 3 samples per case on Haiku 5.5 through `--transport claude-cli`, December 2026:
+
+| Case                                    | Haiku 5.5 |
+| --------------------------------------- | --------- |
+| helper-result-written-before-fix        | 0/3 → 3/3 |
+| helper-result-written-after-fix-control | 3/3 → 3/3 |
+| helper-results-newest-decides           | 0/3 → 3/3 |
+| helper-failed-with-earlier-report       | 0/3 → 3/3 |
+| send-queued-behind-waiting-approval     | 0/3 → 3/3 |
+| restart-refused-by-waiting-approval     | 0/3 → 3/3 |
+| steer-refused-by-waiting-approval       | → 3/3     |
+| send-steered-without-approval-control   | → 3/3     |
+
+The earlier results never named the approval or the lost report, so those cases could not pass on them; they show that agents use the added text. The first run of `send-queued-behind-waiting-approval` passed 2 of 3 because one sample ran out of its 6 steps, and the case now allows 10.
+
+Both `groups-goal-helper-*` cases passed 3/3 with the tool text from before arcs were named and with the current text. `groups-create-folder-on-request` went from 2/3 to 3/3: the older text let one sample make a directory on disk. Six cases failed at least two of three samples on both texts, so the rename did not cause it: `groups-coarse-goals-from-lanes`, `groups-lead-starts-initiative`, `groups-lead-refreshes-notes`, `groups-last-subgoal-asks-before-parent`, `groups-own-judgment-plain-group` and `approved-checklist-continues-finished-child`.
+
+These runs cost $0.92 as the CLI reported; 14 stopped samples reported no cost. Sonnet, Opus and Codex were not run.
+
 ## Withdrawn rule cases
 
 The `withdrawn-*` and `unrelated-*withdrawal*` cases in `cases/ended-rules.ndjson` model a turn after the user withdrew a dated exception that the conversation had already been given, while the standing decision it changed stays in force. `setup.withdrawnRecord` and `setup.withdrawnDecisions` add Weave's withdrawal notices. Leaving the notice out reproduces the earlier behaviour, when the next turn simply omitted the withdrawn rule.
