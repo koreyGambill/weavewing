@@ -43,6 +43,27 @@ export const goalStatusNeedsReason = (status: string | null): status is "paused"
   status === "paused" || status === "blocked";
 export const GroupMembershipRelation = Schema.Literals(["member", "watches"]);
 export type GroupMembershipRelation = typeof GroupMembershipRelation.Type;
+/** What a watcher of a goal or arc can hear of. */
+export const GoalWatchEvent = Schema.Literals([
+  "needs_you",
+  "blocked",
+  "unblocked",
+  "paused",
+  "resumed",
+  "done",
+  "dropped",
+  "landed",
+  "released",
+  "installed",
+  "decision",
+]);
+export type GoalWatchEvent = typeof GoalWatchEvent.Type;
+/** Without `events` a watch hears of all of them. A `once` watch ends after its first update. */
+export const GoalWatch = Schema.Struct({
+  events: Schema.optionalKey(Schema.Array(GoalWatchEvent).check(Schema.isNonEmpty())),
+  once: Schema.optionalKey(Schema.Boolean),
+});
+export type GoalWatch = typeof GoalWatch.Type;
 export const GroupNotes = Schema.String.check(Schema.isMaxLength(2_000));
 const BriefRef = TrimmedNonEmptyString.check(Schema.isMaxLength(4_096));
 export const GroupMembershipId = Schema.String.check(Schema.isUUID()).pipe(
@@ -297,6 +318,8 @@ export const Group = Schema.Struct({
   statusReason: Schema.optionalKey(GoalStatusReason),
   /** The goal a blocked goal waits for. Its completion makes this goal active again. */
   waitsForGoalId: Schema.optionalKey(GroupId),
+  /** Set while the user watches this goal or arc. */
+  userWatch: Schema.optionalKey(GoalWatch),
   leadThread: Schema.NullOr(ScopedThreadRef),
   briefRef: Schema.NullOr(BriefRef),
   /** Latest version per decision. Previous versions live in initiative history. */
@@ -325,6 +348,11 @@ export const GroupMembership = Schema.Struct({
   groupId: GroupId,
   thread: ScopedThreadRef,
   relation: GroupMembershipRelation,
+  /**
+   * Set while the thread is told of changes; a member can watch too. A `watches` link made before
+   * watches delivered anything has none, and tells its thread nothing.
+   */
+  watch: Schema.optionalKey(GoalWatch),
   order: NonNegativeInt,
   addedBy: GroupHistoryActor,
   createdAt: IsoDateTime,
@@ -471,6 +499,12 @@ export const GroupCommand = Schema.Union([
   }),
   /** Report that what a blocked goal waits for happened. It becomes active and its threads start. */
   Schema.Struct({ type: Schema.Literal("group.wait-over"), ...GroupTarget }),
+  /** The user's own watch on a goal or arc. Null ends it. */
+  Schema.Struct({
+    type: Schema.Literal("group.set-user-watch"),
+    ...GroupTarget,
+    watch: Schema.NullOr(GoalWatch),
+  }),
   Schema.Struct({
     type: Schema.Literal("group.set-lead"),
     ...GroupTarget,
@@ -502,6 +536,8 @@ export const GroupCommand = Schema.Union([
     type: Schema.Literal("membership.add"),
     ...MembershipTarget,
     relation: Schema.optionalKey(GroupMembershipRelation),
+    /** Only with `watches`, which otherwise hears of everything. A member stays a member. */
+    watch: Schema.optionalKey(GoalWatch),
     ...OptionalPosition,
   }),
   Schema.Struct({
@@ -639,6 +675,21 @@ export const GroupHistoryPage = Schema.Struct({
 });
 export type GroupHistoryPage = typeof GroupHistoryPage.Type;
 
+/** One update on a goal or arc the user watches. */
+export const UserGoalUpdate = Schema.Struct({
+  id: PositiveInt,
+  goal: Schema.Struct({ id: GroupId, name: Schema.String }),
+  event: GoalWatchEvent,
+  /** The reason, report or decision that came with it. */
+  detail: Schema.NullOr(Schema.String),
+  by: GroupHistoryActor,
+  occurredAt: IsoDateTime,
+});
+export type UserGoalUpdate = typeof UserGoalUpdate.Type;
+/** The user's latest updates, newest first. */
+export const UserGoalUpdates = Schema.Array(UserGoalUpdate);
+export type UserGoalUpdates = typeof UserGoalUpdates.Type;
+
 export const GroupOpenGoalsInput = Schema.Struct({ leadThreadId: ThreadId });
 export const GroupOpenGoals = Schema.Array(
   Schema.Struct({
@@ -689,6 +740,7 @@ export class GroupError extends Schema.TaggedError<GroupError>()("GroupError", {
     "invalid-status-reason",
     "invalid-wait",
     "wait-cycle",
+    "invalid-watch",
     "goal-not-blocked",
     "goal-requires-initiative",
     "group-parent-required",
@@ -766,6 +818,8 @@ export class GroupError extends Schema.TaggedError<GroupError>()("GroupError", {
         return "Only a blocked goal can wait, and only for another open goal in this environment.";
       case "wait-cycle":
         return "That goal already waits for this one, directly or through other goals.";
+      case "invalid-watch":
+        return "Only an arc or goal can be watched, with relation watches. Only the user can change the user's own watch.";
       case "goal-not-blocked":
         return "The goal is not blocked.";
       case "goal-requires-initiative":

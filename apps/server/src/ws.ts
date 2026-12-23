@@ -2115,6 +2115,7 @@ export const layerWsRpc = (
         [WS_METHODS.groupsDispatch]: (input) => groups.dispatch(input),
         [WS_METHODS.groupsImport]: (input) => groups.importGroups(input),
         [WS_METHODS.groupsSubscribe]: () => groups.subscribe(),
+        [WS_METHODS.groupsSubscribeUserUpdates]: () => groups.subscribeUserUpdates(),
         [WS_METHODS.groupsHistory]: (input) => groups.history(input),
         [WS_METHODS.groupsOpenGoals]: ({ leadThreadId }) => groups.openGoals(leadThreadId),
         [WS_METHODS.groupsTicketStates]: ({ initiativeId }) => groups.ticketStates(initiativeId),

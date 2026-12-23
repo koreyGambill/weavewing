@@ -48,7 +48,6 @@ function goal(
     },
     helpers: (options.helpers ?? []).map((helper) => ({
       title: "Helper",
-      relation: "member",
       activity: "finished",
       at: hoursAgo(1),
       ...helper,
@@ -273,14 +272,6 @@ describe("renderGoalCurationContext", () => {
     const helpers = changes.split("\n").find((line) => line.startsWith("  helpers:"))!;
     expect(helpers.match(/"H\d"/g)).toHaveLength(4);
     expect(helpers).toContain("2 more");
-  });
-
-  it("labels watched threads apart from helpers", () => {
-    const { changes } = renderGoalCurationContext(
-      [goal(1, { helpers: [{ title: "Upstream fix", relation: "watches" }] })],
-      turn,
-    );
-    expect(changes).toContain('watched "Upstream fix" finished 1h ago');
   });
 
   it("tells the lead to leave goals alone when the user rules out changes", () => {

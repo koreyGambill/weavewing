@@ -13,6 +13,7 @@ import {
   type EnvironmentId,
   type GoalDecision,
   type GoalDecisionId,
+  type GoalWatch,
   type Group,
   type GroupCommand,
   type GroupDocumentSource,
@@ -194,6 +195,7 @@ export class GroupDecision {
     const {
       statusReason,
       waitsForGoalId,
+      userWatch,
       decisions,
       checks,
       sourceCheckSnapshots,
@@ -208,6 +210,7 @@ export class GroupDecision {
         ? { sourceCheckSnapshots }
         : {}),
       ...(next.kind !== "group" && documentLinks !== undefined ? { documentLinks } : {}),
+      ...(next.kind !== "group" && userWatch !== undefined ? { userWatch } : {}),
       ...(next.kind === "goal" && next.status === "blocked" && waitsForGoalId !== undefined
         ? { waitsForGoalId }
         : {}),
@@ -343,8 +346,14 @@ export class GroupDecision {
     addedBy: GroupMembershipActor,
     order?: number,
     relation: GroupMembershipRelation = "member",
+    watch?: GoalWatch,
   ) {
-    if (this.members(groupId).some((member) => sameThread(member.thread, thread))) return;
+    const existing = this.members(groupId).find((member) => sameThread(member.thread, thread));
+    if (existing !== undefined) {
+      if (watch !== undefined && !NodeUtil.isDeepStrictEqual(existing.watch, watch))
+        this.memberships.set(existing.id, { ...existing, watch, updatedAt: this.now });
+      return;
+    }
     this.placeMembers(
       groupId,
       {
@@ -352,6 +361,7 @@ export class GroupDecision {
         groupId,
         thread,
         relation,
+        ...(watch === undefined ? {} : { watch }),
         order: 0,
         addedBy,
         createdAt: this.now,
@@ -374,6 +384,24 @@ export class GroupDecision {
     this.placeMembers(group.id);
     if (sameThread(group.leadThread, member.thread)) {
       this.groups.set(group.id, { ...group, leadThread: null, updatedAt: this.now });
+    }
+  }
+
+  /** Ends a thread's watch, or the user's when `thread` is null. A member stays a member. */
+  endWatch(groupId: GroupId, thread: ScopedThreadRef | null) {
+    const group = this.groups.get(groupId);
+    if (group === undefined) return;
+    if (thread === null) {
+      const { userWatch: _userWatch, ...rest } = group;
+      this.groups.set(groupId, { ...rest, updatedAt: this.now });
+      return;
+    }
+    const member = this.members(groupId).find((candidate) => sameThread(candidate.thread, thread));
+    if (member?.watch === undefined) return;
+    if (member.relation === "watches") this.removeMember(group, member);
+    else {
+      const { watch: _watch, ...rest } = member;
+      this.memberships.set(member.id, { ...rest, updatedAt: this.now });
     }
   }
 
@@ -892,6 +920,14 @@ export class GroupDecision {
         this.reportedWaits.set(current.id, current);
         update({ status: "active", statusChangedAt: this.now });
         break;
+      case "group.set-user-watch":
+        if (current.kind === "group" || context.actor.kind !== "user")
+          return new GroupError({ reason: "invalid-watch" });
+        if (command.watch === null) {
+          if (current.userWatch !== undefined) this.endWatch(current.id, null);
+        } else if (!NodeUtil.isDeepStrictEqual(current.userWatch, command.watch))
+          update({ userWatch: command.watch });
+        break;
       case "group.set-lead": {
         if (current.kind === "goal") return new GroupError({ reason: "goal-uses-initiative-lead" });
         if (command.threadId === null) {
@@ -974,6 +1010,7 @@ export class GroupDecision {
           const {
             statusReason: _reason,
             waitsForGoalId: _waitsForGoalId,
+            userWatch: _userWatch,
             decisions: _decisions,
             checks: _checks,
             sourceCheckSnapshots: _snapshots,
@@ -1005,6 +1042,9 @@ export class GroupDecision {
         if (command.type === "membership.add") {
           if (!context.threads.has(thread.threadId))
             return new GroupError({ reason: "thread-not-found" });
+          const watches = command.relation === "watches" && current.kind !== "group";
+          if (command.watch !== undefined && !watches)
+            return new GroupError({ reason: "invalid-watch" });
           this.addMember(
             current.id,
             thread,
@@ -1012,6 +1052,7 @@ export class GroupDecision {
             context.actor,
             command.order,
             command.relation,
+            watches ? (command.watch ?? {}) : undefined,
           );
           break;
         }
@@ -1021,10 +1062,16 @@ export class GroupDecision {
         }
         if (member === undefined) return new GroupError({ reason: "membership-not-found" });
         if (command.type === "membership.set-relation") {
-          if (member.relation !== command.relation) {
+          const { watch: previous, ...rest } = member;
+          const watch =
+            command.relation === "watches" && current.kind !== "group"
+              ? (previous ?? {})
+              : undefined;
+          if (member.relation !== command.relation || watch !== previous) {
             this.memberships.set(member.id, {
-              ...member,
+              ...rest,
               relation: command.relation,
+              ...(watch === undefined ? {} : { watch }),
               updatedAt: this.now,
             });
           }

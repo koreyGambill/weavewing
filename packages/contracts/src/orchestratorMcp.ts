@@ -17,6 +17,7 @@ import {
   GroupHistoryPage,
   GroupId,
   GroupMembership,
+  GoalWatchEvent,
   GroupMembershipRelation,
   GroupName,
   GroupNotes,
@@ -744,7 +745,7 @@ const GoalNotes = GroupNotes.annotate({
   description: "Brief plain-language status. Omit ticket keys and branch names.",
 });
 const GoalThreadRelation = GroupMembershipRelation.annotate({
-  description: "A member helps. Watches follows a thread working independently of the goal.",
+  description: "A member works on it. A thread that watches is woken when it changes.",
 });
 
 const InitiativeName = GroupName.annotate({
@@ -762,6 +763,14 @@ export const OrchestratorMcpThreadGroupUpdateInput = Schema.Union([
     ...ThreadGroupUpdateFields,
     action: Schema.Literal("add"),
     relation: Schema.optionalKey(GoalThreadRelation),
+    events: Schema.optionalKey(
+      Schema.Array(GoalWatchEvent).check(Schema.isNonEmpty()).annotate({
+        description: "Only with watches: wake for these alone. Omit to hear of all of them.",
+      }),
+    ),
+    once: Schema.optionalKey(
+      Schema.Boolean.annotate({ description: "Only with watches: end after the first update." }),
+    ),
   }),
   Schema.Struct({
     ...ThreadGroupUpdateFields,

@@ -17,6 +17,7 @@ import {
   type RunId,
   type ScopedThreadRef,
   type ThreadId,
+  type UserGoalUpdates,
 } from "@weave/contracts";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -38,7 +39,7 @@ import {
 import { TicketTracker } from "../../ticketTracker/TicketTracker.ts";
 import { questionTargetIsInactive } from "../../waitingItems/waitingContext.ts";
 import { EventSinkV2 } from "../EventSink.ts";
-import { recordWaitOutcomes } from "./GoalUpdates.ts";
+import { readUserUpdates, recordGoalUpdates } from "./GoalUpdates.ts";
 import { changesLead, GroupDecision, reorganizesGroups } from "./GroupDecision.ts";
 import {
   initiativeLeadPredicate,
@@ -130,6 +131,8 @@ export class GroupService extends Context.Service<
     readonly ticketStates: (initiativeId: GroupId) => Effect.Effect<GroupTicketStates, GroupError>;
     readonly validateGoalAssignment: (goalId: GroupId) => Effect.Effect<void, GroupError>;
     readonly subscribe: () => Stream.Stream<GroupProjection, GroupError>;
+    /** The latest updates on what the user watches, again whenever one is delivered. */
+    readonly subscribeUserUpdates: () => Stream.Stream<UserGoalUpdates, GroupError>;
   }
 >()("weave/orchestration-v2/groups/GroupService") {}
 
@@ -306,19 +309,29 @@ const make = Effect.gen(function* () {
               }
               const entry = { goalId: groupId, completionSequence, report };
               yield* validateGoalEvidence(sql, initiativeId, entry, environmentId);
-              return {
-                committed: true,
-                sequence: yield* recordGroupChange(sql, {
-                  type: "groups.dispatched",
-                  command: { id: commandId, requestDigest },
-                  before,
-                  after: before,
-                  now: DateTime.formatIso(yield* DateTime.now),
-                  actor: input.actor,
-                  evidence: { initiativeId, entry },
-                  ...recording,
-                }),
-              };
+              const now = DateTime.formatIso(yield* DateTime.now);
+              const sequence = yield* recordGroupChange(sql, {
+                type: "groups.dispatched",
+                command: { id: commandId, requestDigest },
+                before,
+                after: before,
+                now,
+                actor: input.actor,
+                evidence: { initiativeId, entry },
+                ...recording,
+              });
+              yield* recordGoalUpdates(sql, {
+                outcomes: [],
+                before,
+                after: before,
+                evidence: entry,
+                sequence,
+                now,
+                actor: input.actor,
+                environmentId,
+                ...(recordingRunId === undefined ? {} : { runId: recordingRunId }),
+              });
+              return { committed: true, sequence };
             }
           }
           const priorLeads = new Map(before.groups.map((group) => [group.id, group.leadThread]));
@@ -473,14 +486,18 @@ const make = Effect.gen(function* () {
             ...recording,
             ...(checkReporting === undefined ? {} : { checkReporting }),
           });
-          yield* recordWaitOutcomes(sql, {
-            outcomes: waitOutcomes,
-            after,
-            sequence,
-            now,
-            actor,
-            environmentId,
-          });
+          // Imported goals bring their history with them; it is not news here.
+          if (input.type === "dispatch")
+            yield* recordGoalUpdates(sql, {
+              outcomes: waitOutcomes,
+              before,
+              after,
+              sequence,
+              now,
+              actor,
+              environmentId,
+              ...(recordingRunId === undefined ? {} : { runId: recordingRunId }),
+            });
           return {
             committed: true,
             ...(checkReporting === undefined ? {} : { checkReporting }),
@@ -574,6 +591,17 @@ const make = Effect.gen(function* () {
     importGroups: Effect.fn("GroupService.importGroups")((request: GroupImportInput) =>
       commit({ type: "import", request }),
     ),
+    subscribeUserUpdates: () =>
+      Stream.unwrap(
+        Effect.gen(function* () {
+          const read = readUserUpdates(sql).pipe(Effect.mapError(storageError));
+          const subscription = yield* sink.subscribeGroupChanges;
+          return Stream.concat(
+            Stream.fromEffect(read),
+            Stream.fromSubscription(subscription).pipe(Stream.mapEffect(() => read)),
+          ).pipe(Stream.changesWith((left, right) => left[0]?.id === right[0]?.id));
+        }),
+      ),
     subscribe: () =>
       Stream.unwrap(
         Effect.gen(function* () {

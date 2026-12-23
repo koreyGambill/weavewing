@@ -983,6 +983,8 @@ describe("orchestrator MCP toolkit", () => {
             action: "add",
             groupId: goalId,
             relation: "watches",
+            events: ["installed"],
+            once: true,
           });
           expect(watched.isError).not.toBe(true);
           const subgoalId = resumeSubgoalId;
@@ -1032,7 +1034,12 @@ describe("orchestrator MCP toolkit", () => {
               { id: subgoalId, parentId: goalId, kind: "goal" },
             ],
             openGoals: [
-              { goal: { id: goalId, status: null }, memberships: [{ relation: "watches" }] },
+              {
+                goal: { id: goalId, status: null },
+                memberships: [
+                  { relation: "watches", watch: { events: ["installed"], once: true } },
+                ],
+              },
               { goal: { id: subgoalId, parentId: goalId }, memberships: [] },
             ],
           });

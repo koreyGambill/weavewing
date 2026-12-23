@@ -1,15 +1,10 @@
-import {
-  withoutInvisibleCharacters,
-  type Group,
-  type GroupMembershipRelation,
-} from "@weave/contracts";
+import { withoutInvisibleCharacters, type Group } from "@weave/contracts";
 
 /** What a goal's member thread last did, from its latest run. */
 export type HelperActivity = "running" | "waiting" | "finished" | "stopped" | "idle";
 
 export interface GoalHelper {
   readonly title: string;
-  readonly relation: GroupMembershipRelation;
   readonly activity: HelperActivity;
   /** When the latest run ended, or started while it is still going. Null with no run. */
   readonly at: string | null;
@@ -177,9 +172,8 @@ function age(at: number | null, now: number): string {
 }
 
 function helperLine(helper: GoalHelper, now: number): string {
-  const watch = helper.relation === "watches" ? "watched " : "";
   const at = helper.at === null ? null : Date.parse(helper.at);
-  return `${watch}${quote(helper.title, MAX_NAME_CHARS)} ${helper.activity}${age(at, now)}`;
+  return `${quote(helper.title, MAX_NAME_CHARS)} ${helper.activity}${age(at, now)}`;
 }
 
 function helperSummary(helpers: ReadonlyArray<GoalHelper>): string {
@@ -257,10 +251,7 @@ function renderGoals(entries: ReadonlyArray<Entry>, now: number, instruction: st
       const curated = lastCurated(entry);
       freshReport = entry.helpers.some(
         (helper) =>
-          helper.relation === "member" &&
-          helper.activity === "finished" &&
-          helper.at !== null &&
-          Date.parse(helper.at) > curated,
+          helper.activity === "finished" && helper.at !== null && Date.parse(helper.at) > curated,
       );
     }
     hasFreshFinishedMember ||= freshReport;

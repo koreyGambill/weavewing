@@ -4882,6 +4882,14 @@ const make = Effect.gen(function* () {
                 groupId,
                 threadId,
                 ...(input.relation === undefined ? {} : { relation: input.relation }),
+                ...(input.events === undefined && input.once === undefined
+                  ? {}
+                  : {
+                      watch: {
+                        ...(input.events === undefined ? {} : { events: input.events }),
+                        ...(input.once === undefined ? {} : { once: input.once }),
+                      },
+                    }),
               });
               break;
             case "set_relation":

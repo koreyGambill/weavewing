@@ -39,6 +39,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.groupsDispatch]: AuthOrchestrationOperateScope,
   [WS_METHODS.groupsImport]: AuthOrchestrationOperateScope,
   [WS_METHODS.groupsSubscribe]: AuthOrchestrationReadScope,
+  [WS_METHODS.groupsSubscribeUserUpdates]: AuthOrchestrationReadScope,
   [WS_METHODS.groupsHistory]: AuthOrchestrationReadScope,
   [WS_METHODS.groupsOpenGoals]: AuthOrchestrationReadScope,
   [WS_METHODS.groupsTicketStates]: AuthOrchestrationReadScope,

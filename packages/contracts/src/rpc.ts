@@ -17,6 +17,7 @@ import {
   GroupOpenGoalsInput,
   GroupTicketStates,
   GroupTicketStatesInput,
+  UserGoalUpdates,
   GroupOpenGoals,
   GroupImportInput,
   GroupProjection,
@@ -739,6 +740,7 @@ export const WS_METHODS = {
   groupsDispatch: "groups.dispatch",
   groupsImport: "groups.import",
   groupsSubscribe: "groups.subscribe",
+  groupsSubscribeUserUpdates: "groups.subscribeUserUpdates",
   groupsHistory: "groups.history",
   groupsOpenGoals: "groups.openGoals",
   groupsTicketStates: "groups.ticketStates",
@@ -2178,6 +2180,13 @@ const WsGroupsSubscribeRpc = Rpc.make(WS_METHODS.groupsSubscribe, {
   stream: true,
 });
 
+const WsGroupsSubscribeUserUpdatesRpc = Rpc.make(WS_METHODS.groupsSubscribeUserUpdates, {
+  payload: Schema.Struct({}),
+  success: UserGoalUpdates,
+  error: Schema.Union([GroupError, EnvironmentAuthorizationError]),
+  stream: true,
+});
+
 const WsThreadListReadRpc = Rpc.make(WS_METHODS.threadListRead, {
   payload: ThreadListReadInput,
   success: Schema.Array(ThreadListEntry),
@@ -3420,6 +3429,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsGroupsAttachExternalDocumentRpc,
   WsGroupsImportRpc,
   WsGroupsSubscribeRpc,
+  WsGroupsSubscribeUserUpdatesRpc,
   WsGroupsHistoryRpc,
   WsGroupsOpenGoalsRpc,
   WsGroupsTicketStatesRpc,

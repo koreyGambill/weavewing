@@ -1,4 +1,4 @@
-import { CommandId, MessageId, type OrchestrationV2Run, type ThreadId } from "@weave/contracts";
+import { CommandId, type OrchestrationV2Run, type ThreadId } from "@weave/contracts";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -7,18 +7,34 @@ import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import type * as Scope from "effect/Scope";
+import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 
+import { ServerEnvironmentIdentity } from "../../environment/ServerEnvironment.ts";
 import { forkParked } from "../../serverActivation.ts";
 import { EventSinkV2 } from "../EventSink.ts";
 import { OrchestratorV2 } from "../Orchestrator.ts";
 import { isTerminalRunStatus, ThreadManagementService } from "../ThreadManagementService.ts";
-import { currentUpdates, readPendingUpdates, renderGoalUpdates } from "./GoalUpdates.ts";
+import { GroupDecision } from "./GroupDecision.ts";
+import { GroupService } from "./GroupService.ts";
+import { readGroupProjection, recordGroupChange } from "./GroupStore.ts";
+import {
+  currentUpdates,
+  endedWatches,
+  goalUpdateMessageId,
+  messageChain,
+  readPendingUpdates,
+  renderGoalUpdates,
+  updatesBehindRun,
+  type PendingGoalUpdate,
+} from "./GoalUpdates.ts";
 
 /** Changes this close together reach a thread as one message, and one undone in it as none. */
 export const GOAL_UPDATE_WINDOW_MS = 15_000;
+const encodeNumbers = Schema.encodeEffect(Schema.fromJsonString(Schema.Array(Schema.Number)));
+const encodeStrings = Schema.encodeEffect(Schema.fromJsonString(Schema.Array(Schema.String)));
 const RETRY_MS = 60_000;
 /** A message that still cannot be sent after this long is given up. */
 const GIVE_UP_MS = 60 * 60_000;
@@ -49,6 +65,8 @@ const make = Effect.gen(function* () {
   const sink = yield* EventSinkV2;
   const engine = yield* OrchestratorV2;
   const threads = yield* ThreadManagementService;
+  const groups = yield* GroupService;
+  const identity = yield* ServerEnvironmentIdentity;
   const random = yield* SecureRandom.SecureRandom;
   const sweeps = yield* Semaphore.make(1);
   /** Threads owed an update that are in a turn. The end of a run sweeps only for these. */
@@ -61,36 +79,94 @@ const make = Effect.gen(function* () {
     return rows.some(({ status }) => !isTerminalRunStatus(status));
   });
 
-  /** Commits the message before sending it, so a restart sends that same message, once. */
-  const claim = Effect.fn("GoalUpdateDelivery.claim")(function* (threadId: ThreadId) {
+  /**
+   * Marks everything a recipient is owed as handled and ends the watches it finishes, in one
+   * commit. For a thread that includes the message, so a restart sends that same message, once.
+   */
+  const claim = Effect.fn("GoalUpdateDelivery.claim")(function* (threadId: ThreadId | null) {
     const deliveryId = yield* random.uuidV4();
-    const createdAt = DateTime.formatIso(yield* DateTime.now);
-    return yield* sql.withTransaction(
-      Effect.gen(function* () {
-        const pending = yield* readPendingUpdates(sql, threadId);
-        const updates = yield* currentUpdates(sql, pending);
-        const through = pending.at(-1)?.id ?? 0;
-        if (updates.length === 0) {
-          yield* sql`DELETE FROM orchestration_goal_updates
-            WHERE thread_id = ${threadId} AND delivery_id IS NULL AND update_id <= ${through}`;
-          return undefined;
-        }
-        const message = renderGoalUpdates(updates);
-        yield* sql`UPDATE orchestration_goal_updates SET delivery_id = ${deliveryId}
-          WHERE thread_id = ${threadId} AND delivery_id IS NULL AND update_id <= ${through}`;
-        yield* sql`
-          INSERT INTO orchestration_goal_update_deliveries
-            (delivery_id, thread_id, created_at, text, summary)
-          VALUES (${deliveryId}, ${threadId}, ${createdAt}, ${message.text}, ${message.summary})
-        `;
-        return {
-          delivery_id: deliveryId,
-          thread_id: threadId,
-          created_at: createdAt,
-          ...message,
-        } satisfies Delivery;
-      }),
+    const environmentId = yield* identity.getEnvironmentId;
+    let claimed: Delivery | "held" | undefined;
+    yield* groups.withGroupMutationLock(
+      sink.commitGroupChange(
+        Effect.gen(function* () {
+          const now = DateTime.formatIso(yield* DateTime.now);
+          const before = yield* readGroupProjection(sql);
+          const pending = yield* readPendingUpdates(sql, threadId);
+          const current = currentUpdates(pending, before, threadId);
+          const updates = current.filter(({ update }) => update.kind !== "change" || !update.own);
+          if (threadId !== null && updates.length > 0 && !(yield* mayStart(threadId, updates))) {
+            claimed = "held";
+            return { committed: false, sequence: before.sequence };
+          }
+
+          const through = pending.at(-1)?.id ?? 0;
+          if (threadId === null) {
+            const ids = yield* encodeNumbers(updates.map(({ id }) => id));
+            yield* sql`DELETE FROM orchestration_user_goal_updates
+              WHERE delivered_at IS NULL AND update_id <= ${through}
+                AND update_id NOT IN (SELECT value FROM json_each(${ids}))`;
+            yield* sql`UPDATE orchestration_user_goal_updates SET delivered_at = ${now}
+              WHERE delivered_at IS NULL AND update_id <= ${through}`;
+          } else if (updates.length === 0) {
+            yield* sql`DELETE FROM orchestration_goal_updates
+              WHERE thread_id = ${threadId} AND delivery_id IS NULL AND update_id <= ${through}`;
+          } else {
+            const message = renderGoalUpdates(updates.map(({ update }) => update));
+            const chain = yield* encodeStrings(messageChain(threadId, updates));
+            yield* sql`UPDATE orchestration_goal_updates SET delivery_id = ${deliveryId}
+              WHERE thread_id = ${threadId} AND delivery_id IS NULL AND update_id <= ${through}`;
+            yield* sql`
+              INSERT INTO orchestration_goal_update_deliveries
+                (delivery_id, thread_id, created_at, text, summary, chain_json)
+              VALUES (${deliveryId}, ${threadId}, ${now}, ${message.text}, ${message.summary},
+                ${chain})
+            `;
+            claimed = {
+              delivery_id: deliveryId,
+              thread_id: threadId,
+              created_at: now,
+              ...message,
+            };
+          }
+
+          const decision = new GroupDecision(before, now);
+          for (const { group } of endedWatches(current))
+            decision.endWatch(group.id, threadId === null ? null : { environmentId, threadId });
+          const sequence = yield* recordGroupChange(sql, {
+            type: "watches.ended",
+            before,
+            after: decision.snapshot(),
+            now,
+            actor: { kind: "system" },
+          });
+          // The user's updates have no sequence of their own; the commit announces them.
+          return {
+            committed: sequence !== before.sequence || (threadId === null && updates.length > 0),
+            sequence,
+          };
+        }),
+      ),
     );
+    return claimed;
+  });
+
+  /**
+   * Held updates start nothing by themselves. They go out with an update that may start the thread,
+   * or once a turn that no update led to has run since.
+   */
+  const mayStart = Effect.fn("GoalUpdateDelivery.mayStart")(function* (
+    threadId: ThreadId,
+    updates: ReadonlyArray<PendingGoalUpdate>,
+  ) {
+    if (updates.some(({ held }) => held === 0)) return true;
+    const [latest] = yield* sql<{ readonly requested_at: string }>`
+      SELECT requested_at FROM orchestration_v2_projection_runs
+      WHERE thread_id = ${threadId} ORDER BY ordinal DESC LIMIT 1
+    `;
+    const since = updates.at(-1)!.occurredAt;
+    if (latest === undefined || Date.parse(latest.requested_at) <= Date.parse(since)) return false;
+    return (yield* updatesBehindRun(sql, threadId)).length === 0;
   });
 
   const settle = Effect.fn("GoalUpdateDelivery.settle")(function* (deliveryId: string) {
@@ -113,7 +189,7 @@ const make = Effect.gen(function* () {
           projectId: shell.projectId,
           threadId: delivery.thread_id,
           commandId,
-          messageId: MessageId.make(`message:goal-update:${delivery.delivery_id}`),
+          messageId: goalUpdateMessageId(delivery.delivery_id),
           origin: { kind: "system", event: "goal update" },
           text: delivery.text,
           notification: {
@@ -175,7 +251,19 @@ const make = Effect.gen(function* () {
       if (yield* isBusy(threadId)) continue;
       waitingForTurn.delete(threadId);
       const delivery = yield* claim(threadId);
-      if (delivery !== undefined && !(yield* send(delivery))) dueIn(RETRY_MS);
+      // Held updates wait for a turn too.
+      if (delivery === "held") waitingForTurn.add(threadId);
+      else if (delivery !== undefined && !(yield* send(delivery))) dueIn(RETRY_MS);
+    }
+
+    const [user] = yield* sql<{ readonly since: string | null }>`
+      SELECT MIN(occurred_at) AS since FROM orchestration_user_goal_updates
+      WHERE delivered_at IS NULL
+    `;
+    if (user?.since != null) {
+      const wait = Date.parse(user.since) + GOAL_UPDATE_WINDOW_MS - now;
+      if (wait > 0) dueIn(wait);
+      else yield* claim(null);
     }
     return next;
   });

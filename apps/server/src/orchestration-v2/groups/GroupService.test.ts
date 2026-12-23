@@ -1918,9 +1918,10 @@ it.effect("lists a goal as changed when a member helper finishes after the last 
         },
       ],
     });
-    const watcher = yield* changes(groups, false);
-    assert.include(watcher, "finished");
-    assert.notInclude(watcher, "record_check");
+    // A watcher hears of the goal; what the watcher does is no news to the lead.
+    const watched = yield* changes(groups, false);
+    assert.notInclude(watched, "finished");
+    assert.notInclude(watched, "record_check");
 
     yield* groups.dispatch({
       commandId: CommandId.make("restore-member-and-withdraw-check"),

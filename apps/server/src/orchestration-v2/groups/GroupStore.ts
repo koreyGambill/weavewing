@@ -11,7 +11,6 @@ import {
   GroupMembership,
   type GroupMembershipActor,
   GroupMembershipId,
-  GroupMembershipRelation,
   GroupProjection,
   GroupTrackerLinkId,
   IsoDateTime,
@@ -409,7 +408,6 @@ const decodeGoalInventory = Schema.decodeUnknownEffect(
         helpers: Schema.Array(
           Schema.Struct({
             title: Schema.String,
-            relation: GroupMembershipRelation,
             status: Schema.NullOr(Schema.String),
             requestedAt: Schema.NullOr(Schema.String),
             completedAt: Schema.NullOr(Schema.String),
@@ -546,7 +544,6 @@ export const readGoalInventory = Effect.fn("GroupStore.readGoalInventory")(funct
       'helpers', json((
         SELECT json_group_array(json_object(
           'title', thread.title,
-          'relation', json_extract(membership.payload_json, '$.relation'),
           'status', run.status,
           'requestedAt', run.requested_at,
           'completedAt', run.completed_at,
@@ -577,6 +574,7 @@ export const readGoalInventory = Effect.fn("GroupStore.readGoalInventory")(funct
         LEFT JOIN orchestration_v2_projection_runs AS run
           ON run.run_id = ${presentedShellRunId(sql, sql`thread.thread_id`)}
         WHERE membership.group_id = goal.group_id
+          AND json_extract(membership.payload_json, '$.relation') = 'member'
           AND membership.thread_environment_id = ${lead.environmentId}
           AND membership.thread_id <> ${lead.threadId}
       ))
@@ -607,7 +605,6 @@ export const readGoalInventory = Effect.fn("GroupStore.readGoalInventory")(funct
           const activity = helper.pendingSince === null ? helperActivity(helper.status) : "waiting";
           return {
             title: helper.title,
-            relation: helper.relation,
             activity,
             at:
               activity === "waiting"
@@ -792,7 +789,8 @@ export const recordGroupChange = Effect.fn("GroupStore.recordChange")(function* 
       | "groups.dispatched"
       | "groups.imported"
       | "memberships.inherited"
-      | "memberships.thread-deleted";
+      | "memberships.thread-deleted"
+      | "watches.ended";
     readonly command?: { readonly id: CommandId; readonly requestDigest: string };
     readonly before: GroupProjection;
     readonly after: Pick<GroupProjection, "groups" | "memberships">;
