@@ -282,10 +282,14 @@ the main checkout's env files that a clean clone must not contain.
 `sparkwing run gate --help` and `sparkwing run suite --help` list their arguments.
 
 `sparkwing run confirm-main` confirms `origin/main` and gates nothing. It fetches `origin/main` and
-stops when a receipt from `suite --full` already records that commit or tree (pass `-- --force` to
-run anyway). Otherwise it runs `suite --full` as batch work in a fresh checkout of `origin/main`
-that Sparkwing makes, which installs itself, and appends any failing files to the known-failures
-list. Only a `suite --full` run in a checkout Sparkwing made for a branch writes a receipt; a run
+stops when a receipt from `suite --full` records every suite passing on that commit or tree (pass
+`-- --force` to run anyway). Otherwise it runs `suite --full` as batch work in a fresh checkout of
+`origin/main` that Sparkwing makes, which installs itself, and fails unless every suite passes. It
+appends the failing files to the known-failures list. Files that did not fail in the previous
+completed run also go to the `weavewing-nightly` channel of the Feed, in one post with the landings
+since that run, through `weavewing channel post` on the same machine. If the post fails, for example
+because Weavewing is not running, the next run posts them again. A run that stops on an error, such as
+a failed fetch, tries once more an hour later and says main is not confirmed. Only a `suite --full` run in a checkout Sparkwing made for a branch writes a receipt; a run
 on `--worktree` reports but confirms nothing, because ignored files there can change a result. Never
 set `install` as a default argument in `.sparkwing/sparkwing.yaml`: it lets `suite` install into its
 own checkout, so only the run that asks for it should pass it. The
