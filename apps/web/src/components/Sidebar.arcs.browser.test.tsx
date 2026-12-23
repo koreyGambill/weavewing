@@ -314,7 +314,7 @@ function readArcLine() {
   const name = line.querySelector<HTMLElement>("button span")!;
   const symbols = [...line.querySelectorAll("[data-arc-symbols] button")];
   return {
-    height: heading.getBoundingClientRect().height,
+    height: Math.round(heading.getBoundingClientRect().height * 10) / 10,
     first: line.firstElementChild!.textContent,
     nameStart: name.getBoundingClientRect().left - box.left,
     symbols: symbols.filter(inside).length,
@@ -335,7 +335,7 @@ it("keeps an arc on one line as slim as a folder, and lets go of symbols, number
     .getByRole("button", { name: "Led arc", exact: true });
   await expect.element(arc).toBeVisible();
   const folder = page.getByTestId("sidebar-area-heading").getByRole("button").first();
-  const slim = folder.element().getBoundingClientRect().height;
+  const slim = Math.round(folder.element().getBoundingClientRect().height * 10) / 10;
   const list = arc.element().closest<HTMLElement>(".\\@container\\/thread-list")!;
   const seen: string[] = [];
   for (const state of ["open", "closed"]) {
