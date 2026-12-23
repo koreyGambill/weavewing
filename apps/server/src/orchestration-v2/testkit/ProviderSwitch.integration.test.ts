@@ -5481,11 +5481,8 @@ describe("orchestration v2 provider switching", () => {
                 (item) => item.type === "user_message" && item.text === "x".repeat(40_000),
               )!;
               const delivery = retried.contextHandoffs.at(-1)!.delivery!;
-              assert.include(delivery.omittedItemIds ?? [], missedRequest.id);
-              assert.notInclude(
-                deliveredItemIds(retried.contextHandoffs.at(-1)!),
-                missedRequest.id,
-              );
+              assert.notInclude(delivery.omittedItemIds ?? [], missedRequest.id);
+              assert.include(deliveredItemIds(retried.contextHandoffs.at(-1)!), missedRequest.id);
             } else assert.include(delta, "First target request");
             assert.notInclude(delta, "Original request with constraints");
             assert.notInclude(delta, "Original partial work");
