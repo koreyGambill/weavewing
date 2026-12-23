@@ -7,7 +7,11 @@ import {
 import { type ClientSettings, SidebarList, SidebarSavedViews } from "@weave/contracts/settings";
 import * as Schema from "effect/Schema";
 
-import { SIDEBAR_FIELDS, type SidebarFieldId } from "../components/sidebar/sidebarFields";
+import {
+  DEFAULT_SIDEBAR_LIST,
+  SIDEBAR_FIELDS,
+  type SidebarFieldId,
+} from "../components/sidebar/sidebarFields";
 import {
   isDefaultSidebarRowLayout,
   sidebarRowDetailsLineEnabled,
@@ -32,7 +36,10 @@ function kept<T, E>(key: string, schema: Schema.Codec<T, E>): T | undefined {
 }
 
 /** The list a user of the older sidebar switches had; undefined if they never changed one. */
-function listFromOlderSwitches(settings: ClientSettings): SidebarList | undefined {
+function listFromOlderSwitches(
+  settings: ClientSettings,
+  handOrdered: boolean,
+): SidebarList | undefined {
   const group = kept(GROUP_BY_KEY, SidebarGroupBy);
   const order = kept(ORDER_KEY, Schema.Literals(["recency", "fixed"]));
   const numbers = kept(NUMBERS_KEY, Schema.Boolean);
@@ -50,7 +57,8 @@ function listFromOlderSwitches(settings: ClientSettings): SidebarList | undefine
     settings.sidebarThreadSmallText ||
     settings.sidebarThreadTitleWrap ||
     settings.sidebarThreadHideLabels;
-  if (!customized) return undefined;
+  // Fixed was the old default, so dragging threads into an order saved no choice of it.
+  if (!customized) return handOrdered ? { ...DEFAULT_SIDEBAR_LIST, order: "fixed" } : undefined;
 
   const list = group ?? (settings.boringSidebarEnabled ? "project" : "named");
   const density = dense ? "compact" : "detailed";
@@ -104,7 +112,7 @@ export function carryOverSidebar(settings: ClientSettings): ClientSettings {
     sidebarList:
       settings.sidebarList ??
       kept("weave:sidebar:list", SidebarList) ??
-      listFromOlderSwitches(settings),
+      listFromOlderSwitches(settings, (groups?.fixedUngroupedOrder.length ?? 0) > 0),
     sidebarSavedViews:
       settings.sidebarSavedViews ?? kept("weave:sidebar:saved-views", SidebarSavedViews),
     sidebarThreadOrder: settings.sidebarThreadOrder ?? groups?.fixedUngroupedOrder,

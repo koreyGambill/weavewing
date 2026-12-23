@@ -16,6 +16,7 @@ import { useEffect, useRef } from "react";
 import { randomUUID } from "~/lib/utils";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { LEGACY_THREAD_GROUPS_KEY } from "../../hooks/carryOverSidebar";
+import { updateSidebarSetting } from "../../hooks/useSidebarList";
 import {
   groupEnvironment,
   groupProjectionsAtom,
@@ -121,6 +122,16 @@ export function useServerThreadGroups(projects: readonly EnvironmentProject[]) {
           return;
         }
         localStorage.setItem(key, "done");
+        // An imported folder has a new id, so a closed one is closed again under it.
+        const closed = new Set(
+          legacy.groups.filter(({ collapsed }) => collapsed).map(({ name }) => name.trim()),
+        );
+        const closedIds = input.groups.flatMap(({ groupId, name }) =>
+          closed.has(name) ? [groupId] : [],
+        );
+        if (closedIds.length > 0) {
+          updateSidebarSetting("sidebarClosedArcs", (current = []) => [...current, ...closedIds]);
+        }
       });
     }
   }, [importable, legacy.groups, projects, projections, runImport]);

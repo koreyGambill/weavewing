@@ -583,13 +583,41 @@ export const SidebarViewContent = Schema.Struct({
 });
 export type SidebarViewContent = typeof SidebarViewContent.Type;
 
-export const SidebarSavedViews = Schema.Struct({
-  views: Schema.Array(
-    Schema.Struct({ id: Schema.String, name: Schema.String, content: SidebarViewContent }),
-  ),
-  /** The view last applied, which later changes are measured against. */
-  appliedId: Schema.NullOr(Schema.String),
+const SidebarSavedView = Schema.Struct({
+  id: Schema.String,
+  name: Schema.String,
+  content: SidebarViewContent,
 });
+const decodeSidebarSavedView = Schema.decodeUnknownOption(SidebarSavedView);
+const isReadableSidebarView = (view: unknown): view is typeof SidebarSavedView.Encoded =>
+  Option.isSome(decodeSidebarSavedView(view));
+/** One view this version cannot read is left out, and the rest stay. */
+export const SidebarSavedViews = Schema.Struct({
+  views: Schema.Array(Schema.Unknown),
+  appliedId: Schema.NullOr(Schema.String),
+}).pipe(
+  Schema.decodeTo(
+    Schema.Struct({
+      views: Schema.Array(SidebarSavedView),
+      /** The view last applied, which later changes are measured against. */
+      appliedId: Schema.NullOr(Schema.String),
+    }),
+    SchemaTransformation.transform<
+      {
+        readonly views: ReadonlyArray<typeof SidebarSavedView.Encoded>;
+        readonly appliedId: string | null;
+      },
+      { readonly views: ReadonlyArray<unknown>; readonly appliedId: string | null }
+    >({
+      decode: ({ views, appliedId }) => {
+        const readable = views.filter(isReadableSidebarView);
+        const applied = readable.some(({ id }) => id === appliedId);
+        return { views: readable, appliedId: applied ? appliedId : null };
+      },
+      encode: (saved) => saved,
+    }),
+  ),
+);
 export type SidebarSavedViews = typeof SidebarSavedViews.Type;
 
 const SidebarIds = Schema.Array(Schema.String);

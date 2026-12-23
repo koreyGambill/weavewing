@@ -413,6 +413,31 @@ describe("ClientSettings notifications", () => {
   });
 });
 
+it("keeps the saved sidebar views it can read", () => {
+  const content = {
+    group: "arcs",
+    folders: true,
+    density: "compact",
+    order: "recency",
+    fields: {},
+    filters: {
+      projects: [],
+      computers: [],
+      automation: "show",
+      remoteSubagents: "show",
+      label: null,
+      arc: null,
+    },
+  };
+  const good = { id: "good", name: "Good", content };
+  const newer = { id: "newer", name: "Newer", content: { ...content, group: "planet" } };
+  const views = [good, newer];
+  const read = (appliedId: string) =>
+    decodeClientSettings({ sidebarSavedViews: { views, appliedId } }).sidebarSavedViews;
+  expect(read("good")).toEqual({ views: [good], appliedId: "good" });
+  expect(read("newer")).toEqual({ views: [good], appliedId: null });
+});
+
 describe("ClientSettings quit confirmation", () => {
   it.each([
     [true, "hold"],

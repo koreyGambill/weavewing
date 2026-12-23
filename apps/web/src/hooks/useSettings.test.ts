@@ -208,6 +208,25 @@ describe("the sidebar an older version saved", () => {
     expect((await load({}, { "group-by": groupBy })).sidebarList).toMatchObject(list);
   });
 
+  // Fixed was the old default, so a hand order is the only trace that the user ordered threads.
+  it("keeps a hand order Fixed where the order was never chosen", async () => {
+    const browser = {
+      "group-presentation:v1": {
+        groups: [],
+        ungroupedOrder: [],
+        ungroupedCollapsed: false,
+        fixedUngroupedOrder: ["two", "one"],
+      },
+    };
+    expect(await load({}, browser)).toMatchObject({
+      sidebarList: { order: "fixed" },
+      sidebarThreadOrder: ["two", "one"],
+    });
+    __resetClientSettingsPersistenceForTests();
+    const chosen = await load({}, { ...browser, "thread-order": "recency" });
+    expect(chosen.sidebarList?.order).toBe("recency");
+  });
+
   it("saves no list when nothing was customized", async () => {
     const { sidebarList } = await load({ sidebarThreadDenseRows: false }, { "dense-rows": false });
     expect(sidebarList).toBeUndefined();
