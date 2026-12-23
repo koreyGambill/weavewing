@@ -1,6 +1,7 @@
 import {
   EnvironmentId,
   GroupId,
+  GoalCheckId,
   GoalDecisionId,
   ProjectId,
   ThreadId,
@@ -11,7 +12,11 @@ import { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { describe, expect, it, vi } from "vite-plus/test";
 
-const harness = vi.hoisted(() => ({ cardsOn: [] as Array<string>, threads: [] as Array<unknown> }));
+const harness = vi.hoisted(() => ({
+  cardsOn: [] as Array<string>,
+  threads: [] as Array<unknown>,
+  questions: undefined as Array<unknown> | undefined,
+}));
 
 vi.mock("react-native", () => ({
   View: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
@@ -39,6 +44,11 @@ vi.mock("../../../state/entities", () => ({
 vi.mock("../../../state/groups", () => ({
   useGroupProjection: () => null,
   useLiveShellEnvironments: () => new Set(["env-1"]),
+}));
+vi.mock("../../../state/thread-questions", () => ({
+  useThreadQuestionsWorkspace: (ref: unknown) => ({
+    workspace: ref && harness.questions ? { questions: harness.questions } : null,
+  }),
 }));
 vi.mock("../../../state/waiting-scopes", () => ({ waitingCardsEnvironmentIdsAtom: {} }));
 vi.mock("../useDismissThenOpenThread", () => ({
@@ -100,8 +110,8 @@ harness.threads = [
   },
 ];
 
-function render(decisions?: Group["decisions"]) {
-  const shown = decisions ? { ...goal, decisions } : goal;
+function render(over: Partial<Group> = {}) {
+  const shown = { ...goal, ...over };
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   const container = document.createElement("div");
   const root = createRoot(container);
@@ -126,11 +136,17 @@ function render(decisions?: Group["decisions"]) {
         .find((button) => button.textContent?.startsWith("Write notes"))!
         .click(),
     );
-  return { count, expandGoal, unmount: () => act(() => root.unmount()) };
+  const press = (text: string) =>
+    act(() =>
+      [...container.querySelectorAll("button")]
+        .find((button) => button.textContent?.startsWith(text))!
+        .click(),
+    );
+  return { count, expandGoal, press, unmount: () => act(() => root.unmount()) };
 }
 
 describe("MobileGoalsSheet", () => {
-  it("shows current decisions with their reasons in the expanded goal", () => {
+  it("keeps current decisions with their reasons under More", () => {
     const record = {
       id: GoalDecisionId.make("10000000-0000-4000-8000-000000000001"),
       kind: "product",
@@ -142,18 +158,22 @@ describe("MobileGoalsSheet", () => {
       version: 2,
       withdrawn: false,
     } as const;
-    const sheet = render([
-      record,
-      {
-        ...record,
-        id: GoalDecisionId.make("10000000-0000-4000-8000-000000000002"),
-        choice: "Allow everyone",
-        withdrawn: true,
-      },
-    ]);
+    const sheet = render({
+      decisions: [
+        record,
+        {
+          ...record,
+          id: GoalDecisionId.make("10000000-0000-4000-8000-000000000002"),
+          choice: "Allow everyone",
+          withdrawn: true,
+        },
+      ],
+    });
     try {
       expect(sheet.count(record.choice)).toBe(0);
       sheet.expandGoal();
+      expect(sheet.count(record.choice)).toBe(0);
+      sheet.press("More");
       expect(sheet.count(record.choice)).toBe(1);
       expect(sheet.count(record.rationale)).toBe(1);
       expect(sheet.count("Allow everyone")).toBe(0);
@@ -170,6 +190,8 @@ describe("MobileGoalsSheet", () => {
       expect(sheet.count("F1 Launch email")).toBe(1);
       expect(sheet.count("F2 Notes draft")).toBe(0);
       sheet.expandGoal();
+      expect(sheet.count("1 passage flagged for you")).toBe(1);
+      sheet.press("More");
       expect(sheet.count("F1 Launch email")).toBe(1);
       expect(sheet.count("F2 Notes draft")).toBe(1);
     } finally {
@@ -185,6 +207,60 @@ describe("MobileGoalsSheet", () => {
       expect(sheet.count("Launch email")).toBe(0);
       expect(sheet.count("Notes draft")).toBe(0);
     } finally {
+      sheet.unmount();
+    }
+  });
+
+  it("answers with the full question, the proof still missing and one line for the rest", () => {
+    harness.cardsOn = [environmentId];
+    const writer = harness.threads[0] as { waiting: Array<unknown>; waitingCounts: object };
+    const { waiting, waitingCounts } = writer;
+    const title = "Which day should the launch email go…";
+    writer.waiting = [
+      { kind: "question", ref: "Q1", key: "q-1", title, state: "open", targetGroupId: goalId },
+    ];
+    writer.waitingCounts = { question: 1, task: 0 };
+    harness.threads = [writer];
+    const check = {
+      kind: "test",
+      version: 1,
+      recordedBy: { kind: "user" },
+      recordedAt: at,
+      withdrawn: false,
+    } as const;
+    const sheet = render({
+      notes: "The draft is written and reviewed. Then more.",
+      notesEditedAt: at,
+      checks: [
+        { ...check, id: GoalCheckId.make(goalId), title: "Links work", status: "passed" },
+        { ...check, id: GoalCheckId.make(initiativeId), title: "Sent a test", status: "pending" },
+      ],
+    });
+    try {
+      sheet.expandGoal();
+      expect(sheet.count(title)).toBe(1);
+      expect(sheet.count("The draft is written and reviewed.")).toBe(1);
+      expect(sheet.count("Then more.")).toBe(0);
+      expect(sheet.count("1 of 2 checks passed")).toBe(1);
+      expect(sheet.count("Sent a test")).toBe(1);
+      expect(sheet.count("Links work")).toBe(0);
+      harness.questions = [
+        {
+          id: "q-1",
+          prompt: "Which day should the launch email go out?",
+          options: [{ id: "a", label: "Tuesday", description: "" }],
+          recommendedOptionIds: ["a"],
+        },
+      ];
+      sheet.press("Show all 2 checks");
+      expect(sheet.count("Links work")).toBe(1);
+      sheet.expandGoal();
+      sheet.expandGoal();
+      expect(sheet.count("Which day should the launch email go out?")).toBe(1);
+      expect(sheet.count("Suggested: Tuesday")).toBe(1);
+    } finally {
+      Object.assign(writer, { waiting, waitingCounts });
+      harness.questions = undefined;
       sheet.unmount();
     }
   });

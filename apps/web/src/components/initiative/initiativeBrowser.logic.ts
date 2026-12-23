@@ -37,7 +37,7 @@ export function initiativeSections<T extends Parameters<typeof initiativeGoals>[
       const relations = [linked.get(initiative.id), ...rows.map(({ goal }) => linked.get(goal.id))];
       const relation =
         thread !== null && sameThread(initiative.leadThread, thread)
-          ? "Lead here"
+          ? "This thread"
           : relations.includes("member")
             ? "Linked"
             : relations.includes("watches")

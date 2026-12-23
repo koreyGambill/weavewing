@@ -221,7 +221,6 @@ export function GoalDecisions({
     decision: GoalDecisionInput;
   } | null>(null);
   const records = goal.decisions ?? [];
-  const activeCount = records.filter((record) => !record.withdrawn).length;
   const latest = records.find((record) => record.id === draft?.id);
   const latestVersion = latest?.version ?? 0;
   const stale = draft !== null && latestVersion !== draft.version;
@@ -245,11 +244,8 @@ export function GoalDecisions({
   if (records.length === 0 && !canAdd && !draft) return null;
 
   return (
-    <details className="text-xs">
-      <summary className="w-fit cursor-pointer text-muted-foreground">
-        Decisions{activeCount > 0 && ` (${activeCount})`}
-      </summary>
-      <div className="space-y-2 py-2">
+    <section aria-label="Decisions" className="text-xs">
+      <div className="space-y-2">
         <ul className="divide-y divide-border empty:hidden">
           {records.map((record) => (
             <li key={record.id} className="space-y-1 py-2 wrap-anywhere">
@@ -415,6 +411,6 @@ export function GoalDecisions({
         )}
         {mutation.error && <p role="alert">{mutation.error}</p>}
       </div>
-    </details>
+    </section>
   );
 }

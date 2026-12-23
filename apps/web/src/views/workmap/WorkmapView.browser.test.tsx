@@ -417,7 +417,7 @@ it("maps goal members and their latest runs, and filters initiatives by project"
   // decides the dot once.
   await expect.element(blocked.getByText("Blocked: Waiting on crash logs")).toBeVisible();
   await expect
-    .element(blocked.getByRole("button", { name: "Q3 Which crash logs should I collect?" }))
+    .element(blocked.getByRole("button", { name: "Answer: Which crash logs should I collect?" }))
     .toBeVisible();
   const finished = release.getByText(done.name, { exact: true });
   expect(finished.elements()).toHaveLength(0);
@@ -509,7 +509,7 @@ it("follows legacy Workmap and question links", async () => {
   // The tagged question opens its own row in its thread's Waiting.
   const artifacts = screen.getByRole("region", { name: "Build artifacts" });
   artifacts
-    .getByRole("button", { name: "Q1 Which runner builds the artifacts?" })
+    .getByRole("button", { name: "Answer: Which runner builds the artifacts?" })
     .element()
     .focus();
   await userEvent.keyboard("{Enter}");

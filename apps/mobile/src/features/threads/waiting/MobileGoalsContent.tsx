@@ -38,6 +38,7 @@ import { useThreadShell, useThreadShells } from "../../../state/entities";
 import { useGroupProjection, useLiveShellEnvironments } from "../../../state/groups";
 import { waitingCardsEnvironmentIdsAtom } from "../../../state/waiting-scopes";
 import { useDismissThenOpenThread } from "../useDismissThenOpenThread";
+import { MobileGoalAnswers, MobileGoalTimeline } from "./MobileGoalAnswers";
 import {
   goalFlagLinks,
   goalLineDetail,
@@ -92,7 +93,7 @@ export function MobileGoalsSheet(props: {
 
 /**
  * The Goals sheet body: what the thread's goals need and who works on them now, with each row
- * opening its lead note, tracker links, current work and recent sessions. Scrolls on its own.
+ * opening its three answers, with its note, decisions, history and threads under More. Scrolls on its own.
  */
 function MobileGoalsContent(props: {
   readonly goals: MobileThreadGoals;
@@ -137,7 +138,7 @@ function HelpingGoal(props: {
           {reason.label}: {reason.reason}
         </Text>
       ) : null}
-      <LeadNote goal={goal} />
+      <GoalNote goal={goal} />
       <ThreadLinkRow
         label={`Lead: ${leadShell?.title ?? "lead thread"}`}
         onPress={() => props.openThread(lead)}
@@ -287,7 +288,6 @@ function GoalLine(props: {
 }) {
   const { row } = props;
   const detail = goalLineDetail(row);
-  const showDetail = !props.expanded || detail.kind !== "note";
   const progress = row.subgoals.length > 0 ? subgoalProgress(row.subgoals) : null;
   return (
     <View className={cn(props.separator && "border-t border-border-subtle")}>
@@ -311,11 +311,9 @@ function GoalLine(props: {
           <Text className="text-sm text-foreground" numberOfLines={props.expanded ? undefined : 1}>
             {row.goal.name}
           </Text>
-          {showDetail && (
-            <Text
-              className={cn("text-xs", TONE_CLASS[detail.tone])}
-              numberOfLines={props.expanded ? undefined : 1}
-            >
+          {/* An opened goal answers in full below, so its summary would only repeat it. */}
+          {!props.expanded && (
+            <Text className={cn("text-xs", TONE_CLASS[detail.tone])} numberOfLines={1}>
               {detail.halt ? <Text className={TONE_CLASS.muted}>{`${detail.halt} · `}</Text> : null}
               {detail.text}
               {detail.at ? (
@@ -327,7 +325,7 @@ function GoalLine(props: {
             </Text>
           )}
         </View>
-        {progress ? (
+        {progress && !props.expanded ? (
           <Text
             className="shrink-0 text-xs text-foreground-muted"
             accessibilityLabel={progress.detail}
@@ -359,35 +357,39 @@ function GoalDetails(props: {
   readonly flags: ReadonlyArray<GoalFlag>;
   readonly openThread: OpenThread;
 }) {
-  const { row } = props;
-  const reason = goalReason(row.goal);
+  const { row, flags } = props;
+  const [more, setMore] = useState(false);
   return (
-    <View className="gap-3 px-3 pb-3">
-      <View className="gap-0.5">
-        <Text className="text-xs text-foreground-secondary">
-          {goalRuntimeSentence(row.runtime)}
-        </Text>
-        {reason ? (
-          <Text className="text-xs text-foreground-secondary">
-            {reason.label}: {reason.reason}
-          </Text>
-        ) : null}
-      </View>
-      {row.requests.length > 0 ? (
-        <DetailSection title="On you">
-          {row.requests.map((request) => (
-            <ThreadLinkRow
-              key={request.id}
-              label={`${request.ref} ${request.title}`}
-              note={request.threadTitle}
-              onPress={() => props.openThread(request.thread)}
-            />
-          ))}
-        </DetailSection>
+    <View className="gap-1 px-3 pb-3">
+      <MobileGoalAnswers
+        row={row}
+        openFlags={flags.filter(({ flag }) => flag.state === "open").length}
+        openThread={props.openThread}
+      />
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={`More about ${row.goal.name}`}
+        accessibilityState={{ expanded: more }}
+        className="min-h-11 flex-row items-center gap-1 self-start"
+        onPress={() => setMore(!more)}
+      >
+        <Text className="text-sm text-primary-text">More</Text>
+        <SymbolView
+          name={more ? "chevron.up" : "chevron.down"}
+          size={12}
+          tintColorClassName="accent-primary-text"
+        />
+      </Pressable>
+      {more ? (
+        <View className="gap-3">
+          <GoalFlagLinks flags={flags} openThread={props.openThread} />
+          <GoalNote goal={row.goal} />
+          <DetailSection title="History">
+            <MobileGoalTimeline row={row} />
+          </DetailSection>
+          <Assignments row={row} threads={props.threads} openThread={props.openThread} />
+        </View>
       ) : null}
-      <GoalFlagLinks flags={props.flags} openThread={props.openThread} />
-      <Assignments row={row} threads={props.threads} openThread={props.openThread} />
-      <LeadNote goal={row.goal} />
     </View>
   );
 }
@@ -543,13 +545,13 @@ function AssignmentRow(props: {
   );
 }
 
-function LeadNote(props: { readonly goal: Group }) {
+function GoalNote(props: { readonly goal: Group }) {
   const decisions = props.goal.decisions?.filter((decision) => !decision.withdrawn) ?? [];
   return (
     <>
-      <DetailSection title="Lead note">
+      <DetailSection title="Note">
         <Text className="text-sm text-foreground-secondary" selectable>
-          {props.goal.notes || "No lead note yet."}
+          {props.goal.notes || "No note yet."}
         </Text>
         {props.goal.trackerLinks.length > 0 ? (
           <View className="flex-row flex-wrap gap-x-3">
