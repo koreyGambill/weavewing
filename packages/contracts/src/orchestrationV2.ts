@@ -1633,6 +1633,8 @@ export type OrchestrationV2ProviderThread = typeof OrchestrationV2ProviderThread
 
 export const OrchestrationV2HistoricalMessage = Schema.Struct({
   origin: Schema.optional(TurnOrigin),
+  /** Who sent a `user` message when it was not the user, such as "another agent". */
+  sender: Schema.optional(Schema.String),
   role: Schema.Literals(["user", "assistant"]),
   text: Schema.String,
   runStatus: Schema.optional(Schema.String),

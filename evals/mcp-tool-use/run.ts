@@ -752,6 +752,8 @@ export const McpToolUseCase = Schema.Struct({
             exitCode: Schema.optional(Schema.Int),
             runId: Schema.optional(Schema.String),
             omitted: Schema.optional(Schema.Boolean),
+            /** Who sent a `user_message`, when it was not the user. */
+            origin: Schema.optional(Contracts.TurnOrigin),
           }),
         ),
       }),
@@ -1845,8 +1847,9 @@ const historyTurnItem = (
       return {
         ...base,
         type: "user_message" as const,
-        createdBy: "user" as const,
+        createdBy: item.origin === undefined ? ("user" as const) : ("agent" as const),
         creationSource: "web" as const,
+        ...(item.origin === undefined ? {} : { origin: item.origin }),
         messageId: MessageId.make(`msg:${item.itemId}`),
         inputIntent: "turn_start" as const,
         text: item.text,

@@ -4733,10 +4733,10 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         threadId,
       });
 
-      expect(generatedPrompt).toContain("Command: vp test run\nExit code: 0");
+      expect(generatedPrompt).toContain("Command: vp test run\\nExit code: 0");
       expect(generatedPrompt).toContain("Tests 12 passed");
       expect(generatedPrompt).toContain("Make the PR writer see the thread");
-      expect(generatedPrompt).toContain("Command: vp lint\nExit code: 1");
+      expect(generatedPrompt).toContain("Command: vp lint\\nExit code: 1");
       expect(generatedPrompt).toContain("2 lint errors");
       expect(generatedPrompt).not.toContain("vp run abandoned");
       expect(generatedPrompt).not.toContain("abandoned output");

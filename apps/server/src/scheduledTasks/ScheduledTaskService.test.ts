@@ -1930,3 +1930,55 @@ it.effect("idle check-ins persist their cadence, skip busy ticks, and pause with
     }).pipe(Effect.provide(layer));
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
+
+it.effect("stops counting a schedule's prompt as the user's once an agent rewrites it", () =>
+  Effect.gen(function* () {
+    const service = yield* ScheduledTaskService.ScheduledTaskService;
+    const input = {
+      id: ScheduledTaskId.make("task:rewritten"),
+      title: "Nightly sweep",
+      prompt: "Sweep the retry queue.",
+      enabled: false,
+      schedule: { type: "interval" as const, everyMs: 60_000 },
+      projectId: ProjectId.make("project:test"),
+      threadId: null,
+      workspaceStrategy: { type: "root" as const },
+      modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+      runtimeMode: "full-access" as const,
+      interactionMode: "default" as const,
+    };
+    const writer = service.list().pipe(Effect.map(({ tasks }) => tasks[0]?.createdBy));
+    yield* service.upsert(input);
+    yield* service.upsert({ ...input, title: "Sweep", createdBy: "agent" });
+    assert.equal(yield* writer, "user");
+    yield* service.upsert({ ...input, prompt: "Deploy.", createdBy: "agent" });
+    assert.equal(yield* writer, "agent");
+    yield* service.upsert({ ...input, prompt: "Deploy.", enabled: true });
+    assert.equal(yield* writer, "agent");
+  }).pipe(
+    Effect.provide(
+      ScheduledTaskService.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            ManagedPolicy.layerTest(),
+            ServerSettings.layerTest(),
+            Layer.mock(ThreadLaunchService.ThreadLaunchService)({}),
+            Layer.mock(ThreadManagementService.ThreadManagementService)({
+              streamDomainEvents: Stream.empty,
+              streamDomainEventsFrom: () => Stream.empty,
+              latestDomainEventSequence: Effect.succeed(0),
+            }),
+            Layer.mock(SecretRequests.SecretRequests)({}),
+            Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+              namedProjectsRoot: "/projects",
+              isScratchProject: () => Effect.succeed(false),
+            }),
+            NodeCrypto.layer,
+            Scheduler.layer,
+          ),
+        ),
+      ),
+    ),
+    Effect.provide(SqlitePersistence.layerMemory),
+  ),
+);

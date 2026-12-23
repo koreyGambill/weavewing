@@ -112,9 +112,12 @@ explicit override (`contextCarryExplicit: true` or non-`whole`) and otherwise pr
 pending record's stored `history.carry`. Without any carry record, delivery keeps messages first so
 fork, merge-back, rewind-summary and side-chat records deliver as they did before carries existed:
 
+Every delivered item is a heading that names its sender, then its text as one `quotedText` line,
+the format the chat replay after a compaction uses, so no item can pass for a message from the user.
+
 - `messages` uses `selectHistory`: the latest request, the latest answer and the first request,
-  then conversation newest first, then tool output newest first. It omits items rather than
-  failing, but like every carry it fails with `ContextHandoffBudgetError`, and a generic error row,
+  then the user's newest messages up to a quarter of the budget, then conversation newest first,
+  then tool output newest first. It omits items rather than failing, but like every carry it fails with `ContextHandoffBudgetError`, and a generic error row,
   when the coverage envelope alone exceeds the budget.
 - `recent` uses `selectRecentHistory` within the smaller of the budget and its `tokens`: the newest
   unbroken stretch of items, so nothing inside it is missing, and every older item is omitted.

@@ -8,6 +8,7 @@ import {
   estimateTextTokens,
   historyResponseItems,
 } from "@weave/provider-core/server/handoffBudget";
+import { quotedText } from "@weave/provider-core/server/quotedText";
 import { assert, describe, it } from "@effect/vitest";
 import {
   CommandId,
@@ -1207,7 +1208,7 @@ describe("context carry on a provider switch", () => {
     projection.runs.filter((run) => run.status !== "queued").at(-1)!;
   // Each run contributes its request and then its answer, oldest first.
   const historyMarkers = [1, 2, 3, 4, 5, 6].flatMap((run) => [
-    `Request ${run}\n`,
+    quotedText(`Request ${run}`),
     `ANSWER-${run} `,
   ]);
   const assertCountsMatchDelivery = (projection: OrchestrationV2ThreadProjection) => {
@@ -1248,7 +1249,7 @@ describe("context carry on a provider switch", () => {
         assert.equal(switched.providerInstanceId, CODEX_MODEL_SELECTION.instanceId);
         assert.lengthOf(result.codexTurns, 1);
         const text = result.codexTurns[0]!.text;
-        for (const kept of ["Context handoff", "Request 1\n", "ANSWER-6 ", "Switch 1"])
+        for (const kept of ["Context handoff", quotedText("Request 1"), "ANSWER-6 ", "Switch 1"])
           assert.include(text, kept);
         const { record, carry } = handoffOf(result.projection);
         assert.deepInclude(carry, { mode: "whole", fellBack: true });
@@ -2123,7 +2124,7 @@ describe("context carry on a provider switch", () => {
           assert.include(text, "Selected the newest");
         } else {
           // Messages first never fails for size; it keeps the first request and the newest answer.
-          assert.include(text, "Request 1\n");
+          assert.include(text, quotedText("Request 1"));
           assert.isAbove(delivered.omittedItems ?? 0, 0);
         }
       }),
@@ -2171,7 +2172,7 @@ describe("context carry on a provider switch", () => {
       const carry = assertCountsMatchDelivery(result.projection);
       assert.equal(carry.mode, "recent");
       assert.isAbove(carry.omittedItems ?? 0, 0);
-      assert.notInclude(result.codexTurns[0]!.text, "Request 1\n");
+      assert.notInclude(result.codexTurns[0]!.text, quotedText("Request 1"));
     }),
   );
 
@@ -3832,7 +3833,7 @@ describe("context carry on a provider switch", () => {
       assert.equal(switched.status, "completed");
       assert.lengthOf(result.codexTurns, 1);
       const text = result.codexTurns[0]!.text;
-      for (const kept of ["Context handoff", "Request 1\n", "ANSWER-6 ", "Switch 1"]) {
+      for (const kept of ["Context handoff", quotedText("Request 1"), "ANSWER-6 ", "Switch 1"]) {
         assert.include(text, kept);
       }
       const { record, carry } = handoffOf(result.projection);
@@ -10691,7 +10692,10 @@ describe("orchestration v2 provider switching", () => {
           yield* sendTo(root, "over to codex", { modelSelection: CODEX_MODEL_SELECTION });
           const switched = (yield* Ref.get(capturedTurns)).at(-1)!;
           assert.equal(switched.driver, CODEX_DRIVER);
-          assert.include(switched.text, `Context rewind: summary of 1 turn\n\n${SUMMARY}`);
+          assert.include(
+            switched.text,
+            quotedText(`Context rewind: summary of 1 turn\n\n${SUMMARY}`),
+          );
           assert.notInclude(switched.text, "move this later turn");
           // The continued Claude conversation has not seen it yet.
           assert.isTrue(yield* pendingSummary());

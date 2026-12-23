@@ -1,6 +1,29 @@
-import type { EnvironmentId, TurnOrigin } from "@weave/contracts";
+import type {
+  EnvironmentId,
+  OrchestrationV2ConversationMessage,
+  TurnOrigin,
+} from "@weave/contracts";
 import { numberedTurnOrigins } from "@weave/shared/messageReactions";
 import { quotedAttribute } from "./quotedText.ts";
+
+export type SentMessage = Pick<
+  OrchestrationV2ConversationMessage,
+  "createdBy" | "origin" | "senderThreadId" | "linkedSender" | "scheduledTaskId"
+>;
+
+/** Who sent a message, worded for the heading above its text, or null for the user. */
+export function messageSender(message: SentMessage): string | null {
+  const kind = message.origin?.kind ?? "user";
+  if (kind === "scheduled-task" || message.scheduledTaskId !== undefined) return "a scheduled task";
+  if (kind === "wake") return "a scheduled wake";
+  if (kind === "system") return "Weavewing";
+  return kind !== "user" ||
+    message.createdBy !== "user" ||
+    message.senderThreadId !== undefined ||
+    message.linkedSender !== undefined
+    ? "another agent"
+    : null;
+}
 
 /** Bounds a parent title, which another agent chose, so it cannot crowd the message it labels. */
 const PARENT_TITLE_MAX_LENGTH = 120;

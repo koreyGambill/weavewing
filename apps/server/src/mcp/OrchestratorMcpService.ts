@@ -3250,7 +3250,7 @@ const make = Effect.gen(function* () {
                   modelSelection,
                 ),
               }),
-          createdBy: existing.createdBy,
+          createdBy: "agent",
           creationSource: existing.creationSource,
         };
         const { task } = yield* scheduledTasks

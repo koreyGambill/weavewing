@@ -16,7 +16,11 @@ import {
 import type * as ProviderAdapter from "@weave/provider-core/server/ProviderAdapter";
 import { ContextHandoffBudgetError } from "@weave/provider-core/server/failure";
 import { quotedText } from "@weave/provider-core/server/quotedText";
-import { renderTurnOriginText } from "@weave/provider-core/server/turnOriginText";
+import {
+  messageSender,
+  renderTurnOriginText,
+  type SentMessage,
+} from "@weave/provider-core/server/turnOriginText";
 import { numberedTurnOrigins } from "@weave/shared/messageReactions";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
@@ -34,29 +38,13 @@ import { sampleSwitchSources } from "./ProviderSwitchSources.ts";
 
 const USER_HEADING = "User message:";
 
-type SentMessage = Pick<
-  OrchestrationV2ConversationMessage,
-  "createdBy" | "origin" | "senderThreadId" | "linkedSender" | "scheduledTaskId"
->;
-
 /** Names who sent a message, for the line right above its text. */
 function messageHeading(message: SentMessage): string {
-  const kind = message.origin?.kind ?? "user";
-  if (kind === "scheduled-task" || message.scheduledTaskId !== undefined)
-    return "Message from a scheduled task, not the user:";
-  if (kind === "wake") return "Message from a scheduled wake, not the user:";
-  if (kind === "system") return "Message from Weavewing, not the user:";
-  if (
-    kind !== "user" ||
-    message.createdBy !== "user" ||
-    message.senderThreadId !== undefined ||
-    message.linkedSender !== undefined
-  )
-    return "Message from another agent, not the user:";
-  return USER_HEADING;
+  const sender = messageSender(message);
+  return sender === null ? USER_HEADING : `Message from ${sender}, not the user:`;
 }
 
-const isFromUser = (message: SentMessage) => messageHeading(message) === USER_HEADING;
+const isFromUser = (message: SentMessage) => messageSender(message) === null;
 
 /** A schedule the user made carries a prompt they wrote; an agent's own schedule does not. */
 const isUsersSchedule = (message: SentMessage) =>
