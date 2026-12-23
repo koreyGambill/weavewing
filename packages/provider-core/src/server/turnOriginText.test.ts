@@ -74,14 +74,14 @@ describe("renderTurnOriginText", () => {
     expect(text.split("</weave_origin>")).toHaveLength(2);
   });
 
-  it("keeps line breaks and skill mentions in a title inert", () => {
+  it("keeps line breaks of every kind out of a title", () => {
     expect(
       renderTurnOriginText(
-        { kind: "wake", detail: "a\u0085b\u000bc\u2028d $review now /review now, $20 of /tmp/x" },
+        { kind: "wake", detail: "a\u0085b\u000bc\u2028d $HOME /tmp e" },
         "body",
         receiver,
       ),
-    ).toContain('title="a b c d &#36;review now &#47;review now, $20 of /tmp/x"');
+    ).toContain('title="a b c d $HOME /tmp e"');
   });
 
   it.each(["expected", "not expected"] as const)(

@@ -3025,7 +3025,7 @@ it.effect("steers a promoted scheduled delivery with the thread's current select
         yield* worker.drain();
 
         const projection = yield* orchestrator.getThreadProjection(threadId);
-        assert.deepEqual(steered, ['Message from a scheduled task, not the user:\n"scheduled"']);
+        assert.deepEqual(steered, ["Message from a scheduled task, not the user:\nscheduled"]);
         assert.deepEqual(projection.thread.modelSelection, composerSelection);
       }).pipe(Effect.provide(layer));
     }),

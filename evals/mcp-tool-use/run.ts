@@ -2123,7 +2123,10 @@ export const buildMessages = (sample: Sample) => {
       ? (testCase.origin.environmentId ?? null)
       : null;
   const sent = {
-    createdBy: testCase.origin === undefined ? ("user" as const) : ("agent" as const),
+    createdBy:
+      testCase.origin === undefined || testCase.origin.kind === "scheduled-task"
+        ? ("user" as const)
+        : ("agent" as const),
     origin: testCase.origin,
     text: sentText,
     attachments: [],

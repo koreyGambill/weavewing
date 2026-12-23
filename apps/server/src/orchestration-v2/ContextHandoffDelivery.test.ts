@@ -35,6 +35,13 @@ it.each([
     opensThread: true,
     sent: quotedReport,
   },
+  {
+    name: "a reply that opens the thread",
+    message: { ...peer, origin: { ...peer.origin, event: "reply" as const } },
+    text: report,
+    opensThread: true,
+    sent: quotedReport,
+  },
   // Providers read skills and commands only from unquoted first words.
   {
     name: "an assignment",
@@ -47,6 +54,21 @@ it.each([
   { name: "a command", message: peer, text: "/compact", opensThread: false, sent: "/compact" },
 ])("sends a lone message from $name", ({ message, text, opensThread, sent }) => {
   expect(loneMessageText(message, text, opensThread)).toBe(sent);
+});
+
+it.each(["user", "agent"] as const)("batches a schedule the %s made", (createdBy) => {
+  const text = renderInputMessages(
+    [
+      { ...user, text: "Fix it." },
+      { ...schedule, createdBy, text: report },
+    ],
+    environmentId,
+  );
+  expect(
+    text.endsWith(
+      `\n\nMessage from a scheduled task, not the user:\n${createdBy === "user" ? report : quotedReport}`,
+    ),
+  ).toBe(true);
 });
 
 it("joins several messages from the user exactly as written", () => {

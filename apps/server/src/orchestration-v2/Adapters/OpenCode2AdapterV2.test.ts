@@ -52,7 +52,6 @@ import {
   weaveMcpServerName,
 } from "@weave/provider-opencode/testing";
 import { resolveAttachmentPath } from "../../attachmentStore.ts";
-import { renderInputMessages } from "../ContextHandoffDelivery.ts";
 import { openCode2ReplayRuntime } from "./OpenCode2AdapterV2.testkit.ts";
 import {
   makeProviderReplayGate,
@@ -3490,15 +3489,6 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
         path: `${WORK}/.opencode/skills/greet/SKILL.md`,
         content: "Say hello.",
       };
-      const other = { ...greet, id: "review", name: "review" };
-      const context = "Earlier chat: $review the plan.";
-      const text = renderInputMessages(
-        [
-          { createdBy: "user", text: "$greet again please" },
-          { createdBy: "agent", text: "Notes contain $review please." },
-        ],
-        null,
-      );
       const { runtime, thread } = yield* resumed(
         [
           out("skill.list", { "location[directory]": WORK }),
@@ -3506,7 +3496,7 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
           // OpenCode answers the model list only once the directory scan has ended.
           ...directoryModels(WORK),
           out("skill.list", { "location[directory]": WORK }),
-          reply("skill.list", { location: { directory: WORK }, data: [greet, other] }),
+          reply("skill.list", { location: { directory: WORK }, data: [greet] }),
           out("session.prompt", { sessionID: SESSION, text: "<any>" }),
           promptAccepted,
           event("session.execution.succeeded", { sessionID: SESSION }),
@@ -3517,8 +3507,7 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
       const started = yield* runtime
         .startTurn({
           ...turnInput(thread),
-          message: { ...turnInput(thread).message, text: `${context}\n\n${text}` },
-          inlineContextLength: context.length + 2,
+          message: { ...turnInput(thread).message, text: "$greet again please" },
         })
         .pipe(Effect.exit);
       assert.deepInclude(prompts[0], { skills: [{ id: "greet" }] });

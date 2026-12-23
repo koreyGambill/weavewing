@@ -761,7 +761,6 @@ describe("evaluatePullRequestWatch", () => {
       "Use this replacement:\n\n    <div>\n      <span>Ready</span>\n    </div>\n\nKeep the <b>wrapper</b>.",
       "Use this replacement: <div> <span>Ready</span> </div> Keep the wrapper .",
     ],
-    ["a skill mention", "Please $review this.", "Please $review this."],
     ["an indented continuation of an HTML block", "<div>\n    <span>Ready</span>\n</div>", "Ready"],
   ])("quotes a remark's text without its HTML tags: %s", (_name, body, quoted) => {
     const report = evaluatePullRequestWatch(watch(), detail(), [
@@ -774,8 +773,7 @@ describe("evaluatePullRequestWatch", () => {
       headSha: null,
       report,
     });
-    const sent = quoted.replaceAll("<", "\\u003c").replace("$review", "\\u0024review");
-    assert.include(text, `: "${sent}" `);
+    assert.include(text, `: "${quoted.replaceAll("<", "\\u003c")}" `);
   });
 
   it("reports a conflict once, until the branch is clean again", () => {

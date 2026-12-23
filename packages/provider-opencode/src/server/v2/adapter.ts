@@ -4810,10 +4810,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           return yield* client.session.command({ sessionID, ...command }).pipe(Effect.asVoid);
         }
       }
-      // Mentions in inline handoff history are history, not this turn's skill.
-      const mentions = skillMentions(
-        turnInput.message.text.slice(turnInput.inlineContextLength ?? 0),
-      );
+      const mentions = skillMentions(text);
       const skills = mentions.length === 0 ? [] : yield* skillsMentioned(location, mentions);
       const files = yield* promptFiles(turnInput.message.attachments);
       const messageText = turnInput.resume ? "" : yield* promptText(turnInput);

@@ -58,15 +58,20 @@ function messageHeading(message: SentMessage): string {
 
 const isFromUser = (message: SentMessage) => messageHeading(message) === USER_HEADING;
 
+/** A schedule the user made carries a prompt they wrote; an agent's own schedule does not. */
+const isUsersSchedule = (message: SentMessage) =>
+  (message.origin?.kind === "scheduled-task" || message.scheduledTaskId !== undefined) &&
+  message.createdBy === "user";
+
 /**
- * A message as a running turn or a batch carries it. The user's words stay as they wrote them.
- * Anyone else is named in a heading outside a quoted value, so no line of theirs can pass for a
- * heading or for the user.
+ * A message as a running turn or a batch carries it. The user's words stay as they wrote them, and
+ * so does the prompt of a schedule they made, whose skills work only unquoted. Anyone else is named
+ * in a heading outside a quoted value, so no line of theirs can pass for a heading or for the user.
  */
 export const steeredMessageText = (message: SentMessage, text: string): string =>
   isFromUser(message) || isCompactionCommandMessage({ role: "user", text })
     ? text
-    : `${messageHeading(message)}\n${quotedText(text)}`;
+    : `${messageHeading(message)}\n${isUsersSchedule(message) ? text : quotedText(text)}`;
 
 /**
  * The text of a message that starts a turn by itself. Another agent's words are quoted, except the
@@ -78,8 +83,10 @@ export function loneMessageText(
   text: string,
   opensThread: boolean,
 ): string {
-  const kind = message.origin?.kind;
-  const fromAgent = kind === "subagent" || (kind === "thread" && !opensThread);
+  const { origin } = message;
+  const fromAgent =
+    origin?.kind === "subagent" ||
+    (origin?.kind === "thread" && !(opensThread && origin.event === "message"));
   const command =
     isCompactionCommandMessage({ role: "user", text, attachments: message.attachments }) ||
     parseGoalCommand({ text, attachments: message.attachments }) !== null;

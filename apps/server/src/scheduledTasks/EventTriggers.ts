@@ -112,7 +112,7 @@ export function factFromDomainEvent(event: OrchestrationV2DomainEvent): EventFac
         key: `created:${thread.id}`,
         threadId: thread.id,
         thread: context,
-        detail: `Thread ${quotedText(thread.title)} (${thread.id}) was created.`,
+        detail: `Thread "${thread.title}" (${thread.id}) was created.`,
         occurredAt,
       }
     : {
@@ -121,7 +121,7 @@ export function factFromDomainEvent(event: OrchestrationV2DomainEvent): EventFac
         key: `settled:${thread.id}:${thread.settledAt === null ? occurredAt : iso(thread.settledAt)}`,
         threadId: thread.id,
         thread: context,
-        detail: `Thread ${quotedText(thread.title)} (${thread.id}) settled.`,
+        detail: `Thread "${thread.title}" (${thread.id}) settled.`,
         occurredAt,
       };
 }
@@ -233,7 +233,7 @@ export function channelPostsPromptSuffix(posts: ReadonlyArray<ListedPost>, count
 function eventPromptSuffix(event: typeof StoredEvent.Type, count: number) {
   if (event.posts !== undefined) return channelPostsPromptSuffix(event.posts, count);
   const coalesced = count > 1 ? ` ${count - 1} earlier event(s) were coalesced into this run.` : "";
-  return `\n\nTriggered by: ${event.detail} (${event.occurredAt}).${coalesced}`;
+  return `\n\nTriggered by: ${quotedText(event.detail)} (${event.occurredAt}).${coalesced}`;
 }
 
 /** The thread's project and its ancestor chain, the thread itself first. */
