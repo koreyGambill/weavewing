@@ -69,8 +69,11 @@ const commandsFor = (input: OrchestratorMcpThreadGroupUpdateInput): ReadonlyArra
           groupId,
           status: input.status,
           ...(input.reason === undefined ? {} : { reason: input.reason }),
+          ...(input.waitsForGoalId === undefined ? {} : { waitsForGoalId: input.waitsForGoalId }),
         },
       ];
+    case "wait_over":
+      return [{ type: "group.wait-over", groupId }];
     case "add":
       return [{ type: "membership.add", groupId, threadId: input.threadId ?? caller }];
     case "remove":
