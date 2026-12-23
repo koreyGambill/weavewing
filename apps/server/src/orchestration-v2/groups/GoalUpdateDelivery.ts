@@ -289,20 +289,17 @@ const make = Effect.gen(function* () {
     return until;
   });
 
-  /** When each watch on a closed goal or arc ends, except one that still has an update to give. */
-  const closedWatches = sql<{ readonly id: string; readonly closed_at: string }>`
-    SELECT json_extract(member.payload_json, '$.watch.id') AS id,
+  const closedWatches = sql<{
+    readonly thread_id: ThreadId;
+    readonly id: string;
+    readonly closed_at: string;
+  }>`
+    SELECT member.thread_id, json_extract(member.payload_json, '$.watch.id') AS id,
       json_extract(closed.payload_json, '$.statusChangedAt') AS closed_at
     FROM orchestration_group_membership_projection AS member
     JOIN orchestration_group_projection AS closed USING (group_id)
     WHERE json_extract(member.payload_json, '$.watch.id') IS NOT NULL
       AND json_extract(closed.payload_json, '$.status') IN ('done', 'dropped')
-      AND NOT EXISTS (
-        SELECT 1 FROM orchestration_goal_updates AS owed,
-          json_each(owed.payload_json, '$.watches') AS watch
-        WHERE owed.delivery_id IS NULL AND owed.thread_id = member.thread_id
-          AND json_extract(watch.value, '$.id') = json_extract(member.payload_json, '$.watch.id')
-      )
   `;
 
   const sweepOnce = Effect.gen(function* () {
@@ -384,7 +381,20 @@ const make = Effect.gen(function* () {
     const expired = (yield* closedWatches).filter(({ closed_at: closedAt }) =>
       isDue(Date.parse(closedAt) + WATCH_AFTER_CLOSE_MS),
     );
-    if (expired.length > 0) yield* endWatches(Effect.succeed(expired.map(({ id }) => id)));
+    if (expired.length > 0) {
+      const projection = yield* readGroupProjection(sql);
+      const ended = yield* Effect.filter(expired, ({ thread_id: threadId, id }) =>
+        // A watch that still has true news to give ends once that is delivered.
+        Effect.map(
+          readGoalUpdates(sql, threadId),
+          (pending) =>
+            !currentUpdates(pending, projection).some(({ update }) =>
+              update.watches.some((watch) => watch.id === id),
+            ),
+        ),
+      );
+      if (ended.length > 0) yield* endWatches(Effect.succeed(ended.map(({ id }) => id)));
+    }
     return next;
   });
   const sweep = sweepOnce.pipe(

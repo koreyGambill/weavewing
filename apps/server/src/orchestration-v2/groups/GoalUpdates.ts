@@ -312,7 +312,8 @@ const waitIsOver = ({ how }: EndedWait) => how === "done" || how === "reported";
 
 /**
  * Keeps the updates that are still true, each with only the wait and the watches it still answers.
- * A status that returned to where the news began is no news, and several changes leave the last.
+ * A status that returned to where the news began is no news, and several changes leave the last. The
+ * news of each watch begins with the first change it asked for, so one set later starts later.
  */
 export function currentUpdates(
   pending: ReadonlyArray<StoredGoalUpdate>,
@@ -320,8 +321,8 @@ export function currentUpdates(
 ): ReadonlyArray<StoredGoalUpdate> {
   const current = new Map(groups.map((group) => [group.id, group]));
   const live = new Set(memberships.map(({ watch }) => watch?.id));
-  const first = new Map<GroupId, WatchedStatus>();
-  const latest = new Map<GroupId, number>();
+  const first = new Map<string, WatchedStatus>();
+  const latest = new Map<string, number>();
   const answered = pending.map(({ id, update }) => {
     const goal = current.get(update.goal.id);
     const now = watchedStatus(goal);
@@ -334,19 +335,23 @@ export function currentUpdates(
     const watches = update.watches.filter(
       (watch) => live.has(watch.id) || !current.has(watch.group.id),
     );
-    if (update.status !== null) {
-      const before = first.get(update.goal.id) ?? update.status.before;
-      first.set(update.goal.id, before);
-      if (watches.length > 0 && update.status.after === now && now !== before)
-        latest.set(update.goal.id, id);
-    }
+    if (update.status !== null)
+      for (const watch of watches) {
+        const key = `${watch.id}:${update.goal.id}`;
+        const before = first.get(key) ?? update.status.before;
+        first.set(key, before);
+        if (update.status.after === now && now !== before) latest.set(key, id);
+      }
     return { id, update: { ...update, wait, watches } };
   });
-  return answered.filter(
-    ({ id, update }) =>
-      update.wait !== null ||
-      (update.watches.length > 0 && (update.status === null || latest.get(update.goal.id) === id)),
-  );
+  return answered.flatMap(({ id, update }) => {
+    // An ended wait is shown either way, and so answers every watch that asked for it.
+    if (update.wait !== null) return [{ id, update }];
+    const watches = update.watches.filter(
+      (watch) => update.status === null || latest.get(`${watch.id}:${update.goal.id}`) === id,
+    );
+    return watches.length === 0 ? [] : [{ id, update: { ...update, watches } }];
+  });
 }
 
 /** The watches these updates finish. */

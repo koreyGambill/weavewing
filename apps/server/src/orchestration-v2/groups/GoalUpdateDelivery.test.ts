@@ -1044,6 +1044,42 @@ it.effect(
     }).pipe(Effect.provide(layer)),
 );
 
+it.effect("a watch hears its first change even when that undoes one from before it was set", () =>
+  Effect.gen(function* () {
+    yield* setup;
+    yield* change([block(exporter)]);
+    yield* change([{ type: "group.wait-over", groupId: exporter }]);
+    yield* change([watch(exporter, worker, { events: ["blocked"], once: true })]);
+    yield* change([block(exporter)]);
+    yield* deliver;
+    const [text, ...more] = yield* messages(worker);
+    assert.deepEqual(more, []);
+    assert.include(text, `- "Exporter" (${exporter}) in arc "Q1": blocked`);
+    assert.include(text, 'Your watch on "Exporter" has ended.');
+    assert.deepEqual(yield* watching(worker), []);
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("news that is no longer true does not keep the watch of a closed goal", () =>
+  Effect.gen(function* () {
+    yield* setup;
+    const engine = yield* OrchestratorV2;
+    const delivery = yield* GoalUpdateDelivery.GoalUpdateDelivery;
+    yield* change([watch(schema, other, { events: ["blocked", "installed"] })]);
+    yield* engine.dispatch({
+      type: "thread.snooze",
+      commandId: CommandId.make("snooze-outdated"),
+      threadId: other,
+      snoozedUntil: DateTime.formatIso(DateTime.add(yield* DateTime.now, { days: 20 })),
+    });
+    yield* change([block(schema)]);
+    yield* change([setStatus(schema, "done")]);
+    yield* TestClock.adjust("8 days");
+    yield* delivery.sweep;
+    assert.deepEqual(yield* watching(other), []);
+  }).pipe(Effect.provide(layer)),
+);
+
 it.effect("a wait that was replaced before delivery is not reported", () =>
   Effect.gen(function* () {
     yield* setup;
