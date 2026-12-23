@@ -1606,7 +1606,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
           <div
             className={cn(
               // What does not fit wraps out of sight whole.
-              "flex h-4 min-w-0 flex-wrap items-center gap-x-1.5 gap-y-2 overflow-hidden text-xs text-sidebar-muted-foreground empty:hidden",
+              "flex h-4 min-w-0 flex-wrap items-center whitespace-nowrap gap-x-1.5 gap-y-2 overflow-hidden text-xs text-sidebar-muted-foreground empty:hidden",
               textIndent,
             )}
           >

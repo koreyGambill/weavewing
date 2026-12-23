@@ -635,8 +635,11 @@ export function SidebarAreaEnd() {
  */
 export function SidebarHiddenNeeds({
   listRef,
+  dragging,
   onReveal,
 }: {
+  /** The strips cover drop places at the edges, so they step aside. */
+  dragging: boolean;
   listRef: RefObject<HTMLElement | null>;
   /** Opens whatever closes the thread in, then shows its row. */
   onReveal: (threadKey: string) => void;
@@ -687,7 +690,7 @@ export function SidebarHiddenNeeds({
   return (
     <>
       {(["above", "below"] as const).map((side) =>
-        hidden[side] === 0 ? null : (
+        dragging || hidden[side] === 0 ? null : (
           <div
             key={side}
             className={cn(

@@ -32,7 +32,6 @@ import {
   DndContext,
   useSensor,
   useSensors,
-  type AutoScrollOptions,
   type CollisionDetection,
   type Active,
   type DragEndEvent,
@@ -355,6 +354,7 @@ import {
   type SidebarGroupGeometry,
   type SidebarShelfDrop,
 } from "./sidebar/SidebarThreadGroupHeader";
+import { createSidebarEdgeScroll } from "./sidebar/sidebarEdgeScroll";
 import {
   EMPTY_SIDEBAR_THREAD_GROUPS,
   placeSidebarFolderThreads,
@@ -500,6 +500,8 @@ const placedDropId = (threadKey: string) => `placed:${threadKey}`;
 const folderDropId = (folderId: string | null) =>
   folderId === null ? LOOSE_THREADS_ID : `in-folder:${folderId}`;
 
+const activatorY = ({ activatorEvent }: DragStartEvent) =>
+  activatorEvent instanceof PointerEvent ? activatorEvent.clientY : 0;
 const draggedTitle = (active: Active) => {
   const title: unknown = active.data.current?.title;
   return typeof title === "string" ? title : "the thread";
@@ -1397,9 +1399,6 @@ function checkThreadOperations(
 
 const SIDEBAR_DRAG_DISTANCE = 6;
 
-// dnd-kit's 20% edge zone at full speed runs the list away while the pointer rests near the bottom.
-const SIDEBAR_AUTO_SCROLL: AutoScrollOptions = { threshold: { x: 0, y: 0.05 }, acceleration: 3 };
-
 const SIDEBAR_DRAG_LABEL_HEIGHT = 24;
 
 const threadSearchResultId = (index: number) => `sidebar-thread-search-result-${index}`;
@@ -2264,6 +2263,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           beforeKey,
         ).ungroupedOrder,
     );
+  const plainFolder = (folderId: string | null) =>
+    plainGroups.find((group) => group.id === folderId) ?? null;
   /** Whether the user may move an arc to a folder on the arc's own server. */
   const canMoveArc = (arc: Group, folderId: string | null) => {
     const { environmentId } = arc.homeProject;
@@ -2307,18 +2308,33 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     const regions = places.regions.get(folderId);
     return { top: regions?.[0]?.top ?? 0, regions };
   };
+  const [edgeScroll] = useState(createSidebarEdgeScroll);
+  const listViewport = () =>
+    threadListRef.current?.closest('[data-slot="scroll-area-viewport"]') ?? null;
   const draggedHeadingRef = useRef<string | null>(null);
+  const [isDraggingHeading, setIsDraggingHeading] = useState(false);
   const endHeadingDrag = useStableCallback(() => {
     draggedHeadingRef.current = null;
+    setIsDraggingHeading(false);
     groupDropStore.setGeometry(null);
     groupDropStore.set(null);
   });
-  const startHeadingDrag = useStableCallback((id: string, event: DragEvent) => {
-    draggedHeadingRef.current = id;
-    groupDropStore.setGeometry(null);
-    event.dataTransfer.effectAllowed = "move";
-    event.dataTransfer.setData(ARC_DRAG_TYPE, id);
+  // The pointer can leave the list at the top or bottom, and the list still has to scroll.
+  const scrollForHeading = useStableCallback((event: globalThis.DragEvent) => {
+    const bounds = listViewport()?.getBoundingClientRect();
+    const beside =
+      bounds === undefined || event.clientX < bounds.left || event.clientX > bounds.right;
+    edgeScroll.move(beside ? null : event.clientY);
   });
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- follows a native drag over the whole document while it lasts
+  useEffect(() => {
+    if (!isDraggingHeading) return;
+    document.addEventListener("dragover", scrollForHeading);
+    return () => {
+      document.removeEventListener("dragover", scrollForHeading);
+      edgeScroll.stop();
+    };
+  }, [edgeScroll, isDraggingHeading, scrollForHeading]);
   const headingDropAt = (id: string, y: number): SidebarGroupDropState | null => {
     const list = threadListRef.current;
     const group = groupRecordsById.get(id);
@@ -2349,15 +2365,26 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       plan: { move: moveTo(folderId), save: () => placeEntries([id], folderId, beside) },
     };
   };
+  const updateHeadingDrop = useStableCallback((y: number) => {
+    const id = draggedHeadingRef.current;
+    if (id !== null) groupDropStore.set(headingDropAt(id, y));
+  });
+  const startHeadingDrag = useStableCallback((id: string, event: DragEvent) => {
+    draggedHeadingRef.current = id;
+    groupDropStore.setGeometry(null);
+    event.dataTransfer.effectAllowed = "move";
+    event.dataTransfer.setData(ARC_DRAG_TYPE, id);
+    setIsDraggingHeading(true);
+    const viewport = listViewport();
+    if (viewport) edgeScroll.start(viewport, event.clientY, updateHeadingDrop);
+  });
   // An arc or folder can be dropped anywhere in the list, not only on a heading.
   const headingDropTarget = {
     onDragOver: (event: DragEvent) => {
-      const id = draggedHeadingRef.current;
-      if (id === null) return;
+      if (draggedHeadingRef.current === null) return;
       event.preventDefault();
-      const drop = headingDropAt(id, event.clientY);
-      event.dataTransfer.dropEffect = drop === null ? "none" : "move";
-      groupDropStore.set(drop);
+      updateHeadingDrop(event.clientY);
+      event.dataTransfer.dropEffect = groupDropStore.get() === null ? "none" : "move";
     },
     onDragLeave: (event: DragEvent) => {
       if (draggedHeadingRef.current === null) return;
@@ -2510,8 +2537,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       ? () => placeEntries([threadKey], container?.folderId ?? null, { id: last, side: "after" })
       : null;
   };
-  const plainFolder = (folderId: string | null) =>
-    plainGroups.find((group) => group.id === folderId) ?? null;
   /** The folder a thread was put in, rather than one it shows in because its arc is there. */
   const isInFolder = (threadKey: string, folder: Group) =>
     serverGroups.projections
@@ -3204,6 +3229,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     contextDragKeyRef.current = null;
     draggedGroupIdRef.current = null;
     dragScrollRef.current = null;
+    edgeScroll.stop();
     endThreadContextDrag();
     if (started) {
       listMotionRef.current?.release();
@@ -3461,11 +3487,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     if (!contextDrag) {
       endThreadContextDrag();
       updateGroupDrop(point.y);
+      if (searchResultsListRef.current === null) edgeScroll.move(point.y);
       return false;
     }
     groupDropStore.set(null);
     groupDropStore.setShelf(null);
     groupDropStore.setPointerY(null);
+    edgeScroll.move(null);
     restoreDragScroll();
     const threads = contextDragThreads();
     const threadRef = parseScopedThreadKey(contextDragKeyRef.current ?? "");
@@ -3617,6 +3645,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     const list = threadListRef.current;
     const viewport = list?.closest('[data-slot="scroll-area-viewport"]');
     dragScrollRef.current = viewport ? { viewport, top: viewport.scrollTop } : null;
+    // Scrolling moves the rows, which already works the drop out again.
+    if (viewport) edgeScroll.start(viewport, activatorY(event), () => undefined);
     const header = list?.querySelector<HTMLElement>('[data-testid="sidebar-pinned-header"]');
     if (list && header) {
       const listRect = list.getBoundingClientRect();
@@ -5352,7 +5382,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             >
               <DndContext
                 sensors={dndSensors}
-                autoScroll={SIDEBAR_AUTO_SCROLL}
+                // The list scrolls itself, the same way for threads, arcs and folders.
+                autoScroll={false}
                 collisionDetection={NO_COLLISIONS}
                 modifiers={dndModifiers}
                 accessibility={DRAG_ACCESSIBILITY}
@@ -5365,7 +5396,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 }}
               >
                 <SortableContext items={sortableIds} strategy={NO_SORTING}>
-                  <SidebarHiddenNeeds listRef={threadListRef} onReveal={revealThreadRow} />
+                  <SidebarHiddenNeeds
+                    listRef={threadListRef}
+                    dragging={dragState !== null || isDraggingHeading}
+                    onReveal={revealThreadRow}
+                  />
                   <ul
                     {...headingDropTarget}
                     ref={attachTreeRef}
