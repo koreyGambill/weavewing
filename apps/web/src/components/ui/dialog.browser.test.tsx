@@ -1,10 +1,10 @@
 import { createRef } from "react";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { requestConfirmDialog, resetConfirmDialogForTests } from "~/confirmDialog";
-import { act, render } from "../../../test/render";
+import { act, fakeTimers, render } from "../../../test/render";
 import { ConfirmDialogHost } from "../ConfirmDialogHost";
 import { Button } from "./button";
 import {
@@ -54,6 +54,29 @@ describe("dialog initial focus", () => {
       await expect(confirmation).resolves.toBe(false);
     },
   );
+
+  it("ignores Confirm until a delayed confirmation has been open long enough", async () => {
+    resetConfirmDialogForTests();
+    await using _screen = await render(<ConfirmDialogHost />);
+    using _timers = fakeTimers();
+    const settled = vi.fn();
+    await act(() => {
+      void requestConfirmDialog("Connect elsewhere?", { confirmDelayMs: 700 })?.then(settled);
+    });
+    const confirm = page.getByRole("button", { name: "Confirm", exact: true });
+    const click = () => act(() => (confirm.element() as HTMLButtonElement).click());
+
+    // No polling assertion until the delay ends: each poll also advances the fake clock.
+    await click();
+    await act(() => vi.advanceTimersByTime(699));
+    await click();
+    expect(settled).not.toHaveBeenCalled();
+    expect(document.activeElement?.textContent).toBe("Cancel");
+
+    await act(() => vi.advanceTimersByTime(1));
+    await click();
+    expect(settled).toHaveBeenCalledExactlyOnceWith(true);
+  });
 
   it("focuses the dialog action and keeps the caller's popup ref", async () => {
     const popup = createRef<HTMLDivElement>();

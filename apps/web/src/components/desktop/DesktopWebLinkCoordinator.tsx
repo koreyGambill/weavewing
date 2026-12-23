@@ -4,7 +4,7 @@ import {
   squashAtomCommandFailure,
 } from "@weave/client-runtime/state/runtime";
 import { ConnectionTransientError } from "@weave/client-runtime/connection";
-import type { EnvironmentId, ScopedThreadRef } from "@weave/contracts";
+import type { ConfirmDialogOptions, EnvironmentId, ScopedThreadRef } from "@weave/contracts";
 import { sourceControlClients } from "@weave/client-runtime/source-control-clients";
 import { isLocalLoopbackHost } from "@weave/shared/hostClassification";
 import { promptLinkAppPath } from "@weave/shared/promptLinks";
@@ -42,6 +42,8 @@ import { allReachableShellsLiveAtom } from "../../state/shell";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useAtomQueryRunner } from "../../state/use-atom-query-runner";
 import { stackedThreadToast, toastManager } from "../ui/toast";
+
+const TAILCAT_CONFIRM_DELAY_MS = 700;
 
 const isConnectionTransientError = Schema.is(ConnectionTransientError);
 /** The direct address failed before the code was sent, leaving only the link's tailcat address. */
@@ -146,9 +148,10 @@ export function DesktopWebLinkCoordinator() {
     const { credential, tailcatAddress } = target;
     // The origin keeps the scheme visible, so a plain HTTP backend is not mistaken for HTTPS.
     const { origin, hostname } = new URL(target.httpBaseUrl);
-    const confirm = async (address: string, note = "") =>
+    const confirm = async (address: string, note = "", options?: ConfirmDialogOptions) =>
       (await requestConfirmDialog(
         `Connect ${describeThisWindow()} to ${address}?\n${note}The link's code works once and is used only if you confirm. To connect a different window, cancel and paste the link there, under Settings > Environments.`,
+        options,
       )) ?? false;
     const viaTailcat = (address: string) =>
       connectPairingEnvironment({ pairingUrl: buildTailcatPairingUrl(credential, address) });
@@ -166,7 +169,11 @@ export function DesktopWebLinkCoordinator() {
       result = await connectPairingEnvironment({ pairingUrl, askBeforeTailcat: true });
       if (result._tag === "Failure" && isTailcatOffer(squashAtomCommandFailure(result))) {
         const offer = `${origin} did not answer as a Weavewing server. The Tailcat address can be a different computer. `;
-        if (!(await confirm(`Tailcat address ${tailcatAddress}`, offer))) return;
+        // This can open under the pointer that just confirmed the first question.
+        const confirmed = await confirm(`Tailcat address ${tailcatAddress}`, offer, {
+          confirmDelayMs: TAILCAT_CONFIRM_DELAY_MS,
+        });
+        if (!confirmed) return;
         result = await viaTailcat(tailcatAddress);
       }
     }

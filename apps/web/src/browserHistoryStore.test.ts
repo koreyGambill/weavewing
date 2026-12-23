@@ -93,6 +93,9 @@ describe("normalizeHistoryUrl", () => {
     expect(normalizeHistoryUrl("http://localhost:3773/pair#token=ABC123&tailcat=tcHost")).toBe(
       "http://localhost:3773/pair",
     );
+    expect(normalizeHistoryUrl("http://localhost:3773/pair#tailcat=tcHost")).toBe(
+      "http://localhost:3773/pair",
+    );
     for (const path of ["pair", "pair/", ""]) {
       for (const code of ["#token=ABC123", "?token=ABC123"]) {
         expect(normalizeHistoryUrl(`http://localhost:3773/${path}${code}`)).toBe(

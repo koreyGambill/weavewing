@@ -15,7 +15,7 @@ const state = vi.hoisted(() => ({
   openLink: vi.fn(async () => undefined),
   navigate: vi.fn(async (): Promise<void> => undefined),
   openScratchProject: vi.fn(async () => null),
-  confirm: vi.fn(async (_message: string) => true),
+  confirm: vi.fn(async (_message: string, _options?: { confirmDelayMs?: number }) => true),
   connectPairing: vi.fn(async (_input: { pairingUrl: string }) => ({ _tag: "Success" })),
   localEnvironmentDisabled: false,
 }));
@@ -297,6 +297,7 @@ it("adds the backend from a pairing link after the user confirms its host", asyn
   // The app that received the link is named, because it may not be the window the person meant.
   expect(state.confirm).toHaveBeenCalledExactlyOnceWith(
     expect.stringMatching(/^Connect the .+ desktop app to https:\/\/vps\.example\.com\?\n/),
+    undefined,
   );
   expect(state.navigate).not.toHaveBeenCalled();
 });
@@ -349,6 +350,10 @@ it.each([
     expect(questions[index]?.split("\n")[0]).toMatch(new RegExp(` to ${address}\\?$`));
     expect(questions[index]).toContain("tcOther");
   });
+  // Only a question that follows another one could take a click meant for it.
+  expect(state.confirm.mock.calls.map(([, options]) => options?.confirmDelayMs)).toEqual(
+    direct ? [undefined, 700, undefined] : [undefined, undefined],
+  );
   expect(state.connectPairing.mock.calls.slice(0, -1)).toEqual(
     direct ? [[{ pairingUrl: link, askBeforeTailcat: true }]] : [],
   );

@@ -73,7 +73,8 @@ export function normalizeHistoryUrl(raw: string): string | null {
     return null;
   }
   parsed.username = parsed.password = "";
-  if (getPairingTokenFromUrl(parsed) !== null) parsed = stripPairingTokenFromUrl(parsed);
+  if (/^\/pair\/?$/.test(parsed.pathname) || getPairingTokenFromUrl(parsed) !== null)
+    parsed = stripPairingTokenFromUrl(parsed);
   return parsed.href.length > BROWSER_HISTORY_MAX_URL_LENGTH ? null : parsed.href;
 }
 
