@@ -1,8 +1,9 @@
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useState } from "react";
 import { flushSync } from "react-dom";
 
 import { useComposerDraftStore } from "../composerDraftStore";
 import { runAfterPaint } from "../lib/runAfterPaint";
+import { threadHandoffStore } from "../threadHandoff";
 import { threadRouteTargetKey, type ThreadRouteTarget } from "../threadRoutes";
 
 /**
@@ -32,6 +33,17 @@ export function useOpenedThreadTarget(target: ThreadRouteTarget | null) {
     // Flushed here, or updates queued since the click would render first.
     return runAfterPaint(() => flushSync(() => setOpened(target)));
   }, [opening, target]);
+
+  const presentedKey = opening ? threadRouteTargetKey(opened) : targetKey;
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- publishes which conversation is committed to window listeners and notifications before any input arrives
+  useLayoutEffect(() => {
+    threadHandoffStore.setState({ presentedKey, opening });
+  }, [presentedKey, opening]);
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- leaving the chat routes leaves no conversation on screen
+  useLayoutEffect(
+    () => () => threadHandoffStore.setState({ presentedKey: null, opening: false }),
+    [],
+  );
 
   return { openedTarget: opening ? opened : target, openingRef: opening ? targetRef : null };
 }

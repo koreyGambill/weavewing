@@ -9,6 +9,7 @@ import { isTerminalFocused } from "../lib/terminalFocus";
 import { isModelPickerOpen } from "../modelPickerVisibility";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { primaryServerKeybindingsAtom } from "../state/server";
+import { isGatedMenuAction } from "./threadHandoffGate";
 
 /** Return `false` to let the next scope handle the event. */
 export type CommandHandler = (event: KeyboardEvent) => boolean | void;
@@ -199,7 +200,7 @@ export function hasMenuAction(action: string): boolean {
 
 export function dispatchMenuAction(action: string): void {
   const handlers = menuActionHandlers.get(action);
-  if (!handlers) return;
+  if (!handlers || isGatedMenuAction(action)) return;
   for (let index = handlers.length - 1; index >= 0; index -= 1) {
     if (handlers[index]?.() !== false) return;
   }

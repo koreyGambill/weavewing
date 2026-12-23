@@ -11,6 +11,8 @@ import {
   NodeId,
   ProviderDriverKind,
   ProviderInstanceId,
+  ProviderSessionId,
+  RuntimeRequestId,
   type OrchestrationV2Subagent,
   type ScopedThreadRef,
   type ThreadQuestion,
@@ -78,9 +80,11 @@ import {
   installFakeEnvironment,
   acknowledgePendingCommand,
   rejectPendingCommand,
+  runningRun,
   threadWithHistory,
   threadWithQuestion,
   setFakeServerSettings,
+  userItem,
   type FakeDriver,
   type FakeThread,
 } from "../../test/fakeEnvironment";
@@ -3272,4 +3276,112 @@ it("uses the remembered base and whitespace-filtered Diff counts beside the bran
   expect(
     selectThreadDiffPanelSelection(useDiffPanelStore.getState().byThreadKey, threadRef),
   ).toEqual({ kind: "branch", baseRef: "origin/stable" });
+});
+
+it("lets no input reach either thread while one is opening over the other", async () => {
+  const history = threadWithHistory("outgoing", 1);
+  const waiting = runningRun(history.id, "outgoing-live", 2, "outgoing-live-user");
+  const requestId = RuntimeRequestId.make("outgoing-approval");
+  const outgoing: FakeThread = {
+    ...history,
+    runs: [...history.runs, waiting],
+    shell: { status: "running", activeRunId: waiting.id },
+    items: [
+      ...history.items,
+      userItem(history.id, waiting.id, "outgoing-live-user", 2, "Run the build."),
+      {
+        ...assistantItem(history.id, waiting.id, "outgoing-approval-item", 3, ""),
+        status: "waiting",
+        type: "approval_request",
+        requestId,
+        requestKind: "command",
+        prompt: "vp run build",
+      } as never,
+    ],
+    runtimeRequests: [
+      {
+        id: requestId,
+        nodeId: NodeId.make("outgoing-node"),
+        providerTurnId: null,
+        nativeRequestRef: null,
+        kind: "command",
+        status: "pending",
+        responseCapability: {
+          type: "live",
+          providerSessionId: ProviderSessionId.make("outgoing-session"),
+        },
+        createdAt: history.runs[0]!.requestedAt,
+        resolvedAt: null,
+      },
+    ],
+  };
+  const incoming = threadWithHistory("incoming", 1);
+  using _environment = installFakeEnvironment([outgoing, incoming], {
+    acceptCommands: true,
+    threadStop: true,
+    keybindings: compileResolvedKeybindingsConfig([
+      { key: "ctrl+shift+x", command: "thread.stop" },
+    ]),
+  });
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${outgoing.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, { router: false });
+  const approve = page.getByRole("button", { name: "Approve", exact: true });
+  await expect.element(approve).toBeVisible();
+  const approveButton = approve.element() as HTMLElement;
+  const outgoingEditor = page.getByTestId("composer-editor").element() as HTMLElement;
+  await userEvent.click(outgoingEditor);
+  const sent = () =>
+    dispatchedCommands().filter((command) => !command.type.startsWith("thread.visit"));
+  const before = sent().length;
+  const drafts = () => JSON.stringify(useComposerDraftStore.getState().draftsByThreadKey);
+  const draftsBefore = drafts();
+  const paste = (target: EventTarget) => {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData("text/plain", "pasted");
+    target.dispatchEvent(
+      new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }),
+    );
+  };
+
+  // Holds the step that mounts the next conversation, so the cover stays up.
+  const held: Array<() => unknown> = [];
+  using _hold = vi.spyOn(scheduler, "postTask").mockImplementation((callback) => {
+    held.push(callback as () => unknown);
+    return new Promise(() => {});
+  });
+  const open = (threadId: ThreadId) =>
+    act(() =>
+      router.navigate({
+        to: "/$environmentId/$threadId",
+        params: { environmentId: ENVIRONMENT_ID, threadId },
+      }),
+    );
+  await open(incoming.id);
+  await expect.element(page.getByText("Opening Thread incoming")).toBeInTheDocument();
+  await vi.waitFor(() => expect(held).toHaveLength(1));
+
+  expect(outgoingEditor.closest("[inert]")).not.toBeNull();
+  expect(outgoingEditor.contains(document.activeElement)).toBe(false);
+  await userEvent.keyboard("{Control>}{Shift>}x{/Shift}{/Control}");
+  await userEvent.keyboard("typed{Enter}");
+  paste(document.body);
+  paste(outgoingEditor);
+  approveButton.click();
+  expect(sent().slice(before)).toEqual([]);
+  expect(drafts()).toBe(draftsBefore);
+
+  // Back on the thread that never left, the same keys and button work again.
+  await open(outgoing.id);
+  await expect.element(page.getByText("Opening Thread incoming")).not.toBeInTheDocument();
+  await userEvent.keyboard("typed");
+  await expect.element(page.getByTestId("composer-editor")).toHaveTextContent("typed");
+  await userEvent.click(approve);
+  await vi.waitFor(() => expect(sent().slice(before).length).toBeGreaterThan(0));
 });

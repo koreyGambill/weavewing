@@ -150,6 +150,7 @@ vi.mock(import("../state/server"), async (original) => {
   };
 });
 
+import { threadHandoffStore } from "../threadHandoff";
 import { startThreadNotifications } from "./ThreadNotificationCoordinator";
 
 let registry: AtomRegistry.AtomRegistry;
@@ -575,6 +576,34 @@ it("opening a thread or removing its environment closes only its in-app toasts, 
   state.inApp = false;
   app.changeSettings();
   expect(state.closeToast.mock.calls.slice(3)).toEqual([["one-other"]]);
+});
+
+it("keeps a thread's toast until its conversation is really shown", async () => {
+  await using app = setup();
+  using _handoff = {
+    [Symbol.dispose]: () => threadHandoffStore.setState({ presentedKey: null, opening: false }),
+  };
+  state.inApp = true;
+  focused = true;
+  state.toast.mockReturnValueOnce("one-completed");
+  app.start();
+  state.shells.set(
+    "one",
+    shell({
+      latestTurn: { turnId: "turn", state: "completed", completedAt: "2026-09-13T07:01:00Z" },
+    }),
+  );
+
+  threadHandoffStore.setState({ presentedKey: "one:previous", opening: true });
+  app.openThread("one", "thread");
+  app.openThread("one", "next");
+  threadHandoffStore.setState({ presentedKey: "one:next", opening: false });
+  expect(state.closeToast).not.toHaveBeenCalled();
+
+  threadHandoffStore.setState({ opening: true });
+  app.openThread("one", "thread");
+  threadHandoffStore.setState({ presentedKey: "one:thread", opening: false });
+  expect(state.closeToast.mock.calls).toEqual([["one-completed"]]);
 });
 
 it("delivers eligible channel notifications and routes the click to the exact post", async () => {

@@ -9,14 +9,26 @@ export const WorkspaceStripControlsHost = createContext<HTMLElement | null>(null
 /** False while a maximized side panel covers the workspace behind it, so views there stop polling. */
 export const WorkspaceContentVisible = createContext(true);
 
+/** True inside a conversation that another thread is replacing; its portaled controls go inert too. */
+export const OutgoingConversation = createContext(false);
+
 export function WorkspaceStripControls({ children }: { children: ReactNode }) {
   const host = useContext(WorkspaceStripControlsHost);
-  return host ? createPortal(children, host) : null;
+  const outgoing = useContext(OutgoingConversation);
+  return host
+    ? createPortal(
+        <div className="contents" inert={outgoing}>
+          {children}
+        </div>,
+        host,
+      )
+    : null;
 }
 
 export function WorkspaceTitlebar({ children }: { children: ReactNode }) {
   const sourceId = useId();
   const host = useContext(WorkspaceTitlebarHost);
+  const outgoing = useContext(OutgoingConversation);
   const [bounds, setBounds] = useState({ left: 0, width: 0 });
   const [measure] = useState(() => (node: HTMLDivElement | null) => {
     if (!node) return;
@@ -41,7 +53,12 @@ export function WorkspaceTitlebar({ children }: { children: ReactNode }) {
         className="h-[var(--workspace-topbar-height)] shrink-0"
       />
       {createPortal(
-        <div data-workspace-focus-owner={sourceId} className="absolute top-0" style={bounds}>
+        <div
+          data-workspace-focus-owner={sourceId}
+          className="absolute top-0"
+          style={bounds}
+          inert={outgoing}
+        >
           {children}
         </div>,
         host,

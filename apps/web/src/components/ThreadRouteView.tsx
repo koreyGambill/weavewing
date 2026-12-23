@@ -5,12 +5,13 @@ import { visibilityParentKey } from "@weave/client-runtime/state/threads";
 import type { ScopedThreadRef } from "@weave/contracts";
 import * as Option from "effect/Option";
 import { Navigate, useNavigate } from "@tanstack/react-router";
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import ChatView from "./ChatView";
 import { BackgroundThreadContext } from "./chat/backgroundThread";
 import { OpeningThreadCover } from "./chat/OpeningThreadCover";
 import { SidebarInset } from "./ui/sidebar";
+import { OutgoingConversation } from "./WorkspaceTitlebar";
 import {
   PanelAnimationSuppressionProvider,
   useHeldPanelAnimationSuppression,
@@ -171,6 +172,24 @@ export function ThreadRouteView({
     target,
   ]);
 
+  const outgoingRef = useRef<HTMLDivElement>(null);
+  const opening = openingRef !== null;
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- moves DOM focus from the outgoing conversation to the chosen row, and back when the choice is undone before anything mounted
+  useLayoutEffect(() => {
+    const focused = document.activeElement;
+    if (!opening || !(focused instanceof HTMLElement) || !outgoingRef.current?.contains(focused)) {
+      return;
+    }
+    const row = document.querySelector<HTMLElement>('[data-sidebar-row][aria-current="page"]');
+    if (row) row.focus({ preventScroll: true });
+    else focused.blur();
+    return () => {
+      if (focused.isConnected && document.activeElement === (row ?? document.body)) {
+        queueMicrotask(() => focused.isConnected && focused.focus({ preventScroll: true }));
+      }
+    };
+  }, [opening]);
+
   let view: React.ReactNode = null;
   let redirect: React.ReactNode = null;
   if (target.kind === "draft") {
@@ -246,9 +265,13 @@ export function ThreadRouteView({
       className="h-svh min-h-0 overflow-hidden overscroll-y-none md:h-dvh"
       inert={inert}
     >
-      <PanelAnimationSuppressionProvider value={panelAnimationsSuppressed}>
-        <BackgroundThreadContext value={background}>{view}</BackgroundThreadContext>
-      </PanelAnimationSuppressionProvider>
+      <div ref={outgoingRef} className="contents" inert={openingRef !== null}>
+        <OutgoingConversation value={openingRef !== null}>
+          <PanelAnimationSuppressionProvider value={panelAnimationsSuppressed}>
+            <BackgroundThreadContext value={background}>{view}</BackgroundThreadContext>
+          </PanelAnimationSuppressionProvider>
+        </OutgoingConversation>
+      </div>
       {background || openingRef ? null : redirect}
       {/* Always mounted: a sibling that comes and goes makes Chromium restyle the whole view. */}
       <div className="contents">
