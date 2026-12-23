@@ -720,8 +720,8 @@ describe.skipIf(!linuxX64)("installer cache provenance", () => {
         launcherScript(NodePath.join(home, "runtime/weavewing-versions/1.2.3/weave")),
       );
       expect(
-        NodeChildProcess.execFileSync(NodePath.join(bin, "weave"), { encoding: "utf8" }).trim(),
-      ).toBe("weave v1.2.3");
+        NodeChildProcess.execFileSync(NodePath.join(bin, "t3"), { encoding: "utf8" }).trim(),
+      ).toBe("t3 v1.2.3");
     } finally {
       server.closeAllConnections();
       await new Promise<void>((resolve) => server.close(() => resolve()));
