@@ -19,7 +19,11 @@ import { serializeAssistantCitation } from "@weave/shared/assistantCitations";
 import { formatComposerContextReference } from "@weave/shared/composerContextReferences";
 import * as DateTime from "effect/DateTime";
 
-import { chatReplayCost, selectChatReplay } from "./chatReplaySelection.ts";
+import {
+  chatReplayCost,
+  renderChatReplayMessages,
+  selectChatReplay,
+} from "./chatReplaySelection.ts";
 
 const now = DateTime.makeUnsafe("2026-12-17T00:00:00Z");
 const threadId = ThreadId.make("thread:replay");
@@ -259,7 +263,10 @@ describe("selectChatReplay", () => {
       ),
     );
     for (const selection of [chronological, userFirst]) {
-      assert.strictEqual(selection.costTokens, chatReplayCost(selection.messages, context));
+      assert.strictEqual(
+        selection.costTokens,
+        chatReplayCost(selection.messages, context, selection.gap),
+      );
       assert.isAtMost(selection.costTokens, budget);
       assert.deepStrictEqual(
         selection.messages.map((message) => message.itemId),
@@ -282,28 +289,36 @@ describe("selectChatReplay", () => {
     const tight = select(items, 2_000, "user_first");
     const roomy = select(items, 40_000, "user_first");
 
-    assert.isFalse(texts(tight).includes("user: yes"));
-    assert.deepStrictEqual(
-      tight.omitted.map((entry) => entry.reason),
-      ["too_long", "too_long"],
-    );
+    // The question keeps its end, where it asks, so the answer to it is never lost.
+    assert.isTrue(tight.messages[0]!.text.endsWith("Should I delete production data?"));
+    assert.isDefined(tight.messages[0]!.shortened);
+    assert.strictEqual(texts(tight)[1], "user: yes");
+    assert.deepStrictEqual(tight.omitted, []);
     assert.deepStrictEqual(texts(roomy).slice(0, 2), [`assistant: ${longQuestion}`, "user: yes"]);
   });
 
   describe.each(["chronological", "user_first"] as const)("%s priority", (priority) => {
     const question = `${"Context. ".repeat(4_000)}Should I also delete docs/v2?`;
 
-    it("keeps only newer eligible chat when a withdrawal falls outside the token budget", () => {
+    it("shortens a withdrawal that is too long, and keeps nothing older when even that cannot fit", () => {
       const restatement = assistant(1, 1, "I can remove the shortcut.");
       const beforeWithdrawal = [user(1, 0, "Remove the shortcut."), restatement];
       const withdrawal = user(2, 0, `Keep the shortcut. ${"It is still in use. ".repeat(200)}`);
       const afterWithdrawal = [user(3, 0, "Keep the toolbar too."), assistant(3, 1, "Understood.")];
       const budget = select([withdrawal, afterWithdrawal[0]!], 5_000, priority).costTokens - 1;
 
-      assert.deepStrictEqual(
-        texts(select([...beforeWithdrawal, withdrawal, ...afterWithdrawal], budget, priority)),
-        ["user: Keep the toolbar too.", "assistant: Understood."],
+      const crowded = select(
+        [...beforeWithdrawal, withdrawal, ...afterWithdrawal],
+        budget,
+        priority,
       );
+      const shortened = crowded.messages.filter((message) => message.shortened !== undefined);
+      assert.deepStrictEqual(
+        shortened.map((message) => message.itemId),
+        [withdrawal.id],
+      );
+      assert.isTrue(shortened[0]!.text.startsWith("Keep the shortcut."));
+      assert.isAtMost(crowded.costTokens, budget);
       const recent = [user(3, 0, "Keep the toolbar too."), user(4, 0, "Update the menu.")];
       const olderWouldFit = select([...beforeWithdrawal, ...recent], 5_000, priority);
       assert.include(texts(olderWouldFit), "user: Remove the shortcut.");
@@ -350,9 +365,53 @@ describe("selectChatReplay", () => {
       assert.include(exact.messages[0]!.text, JSON.stringify(quote));
       assert.include(exact.messages[0]!.text, JSON.stringify(comment));
       assert.strictEqual(exact.messages[1]!.text, correction);
-      assert.deepStrictEqual(texts(select(crowded, both.costTokens - 1, priority)), [
-        `user: ${correction}`,
-      ]);
+      const tight = select(crowded, both.costTokens - 1, priority).messages;
+      assert.strictEqual(tight.at(-1)!.text, correction);
+      assert.isTrue(tight.slice(0, -1).every((message) => message.shortened !== undefined));
+    });
+
+    it("replays the beginning and end of a newest message that is too long", () => {
+      const stop = `STOP do not deploy. ${"w ".repeat(20_000)}Wait for my word.`;
+      const items = [
+        user(1, 0, "Yes, deploy it."),
+        assistant(1, 1, "Deploying."),
+        user(2, 0, stop),
+        assistant(2, 1, "Stopped."),
+      ];
+      for (const budget of [2_000, 5_000, 10_000]) {
+        const selection = select(items, budget, priority);
+        const kept = selection.messages.find((message) => message.itemId === items[2]!.id)!;
+        const missing = stop.length - kept.text.length;
+        assert.strictEqual(kept.shortened?.chars, missing);
+        assert.match(
+          renderChatReplayMessages(selection.messages, selection.gap),
+          new RegExp(
+            `"STOP do not deploy\\. [w ]+"\n\\[${missing} characters missing here\\]\n"[w ]+Wait for my word\\."`,
+          ),
+        );
+        assert.isAtMost(selection.costTokens, budget);
+      }
+    });
+
+    it("never keeps an older message from the user across a gap, and says how many are missing", () => {
+      const items = Array.from({ length: 40 }, (_, index) =>
+        user(index + 1, 0, `Request ${index} ${"w ".repeat(index % 7 === 0 ? 3_000 : 90)}`),
+      );
+      for (let budget = 300; budget < 6_000; budget += 211) {
+        const selection = select(items, budget, priority);
+        const kept = selection.messages.length;
+        assert.isAbove(kept, 0, `${budget}`);
+        assert.deepStrictEqual(
+          selection.messages.map((message) => message.itemId),
+          items.slice(-kept).map((item) => item.id),
+        );
+        assert.isTrue(
+          renderChatReplayMessages(selection.messages, selection.gap).startsWith(
+            `\n[${40 - kept} earlier message${40 - kept === 1 ? "" : "s"} from the user missing here]\nUser `,
+          ),
+        );
+        assert.isAtMost(selection.costTokens, budget);
+      }
     });
 
     it("keeps a follow-up reversal with the intervening instruction in order", () => {
@@ -400,7 +459,10 @@ describe("selectChatReplay", () => {
       "Do not proceed with either.",
     ])("keeps the context-dependent reply %s with its question", (reply) => {
       const items = [assistant(1, 1, question), user(2, 0, reply)];
-      assert.deepStrictEqual(texts(select(items, 2_000, priority)), []);
+      const [asked, answered] = select(items, 2_000, priority).messages;
+      assert.isDefined(asked!.shortened);
+      assert.isTrue(asked!.text.endsWith("Should I also delete docs/v2?"));
+      assert.strictEqual(answered!.text, reply);
       assert.deepStrictEqual(texts(select(items, 40_000, priority)), [
         `assistant: ${question}`,
         `user: ${reply}`,
@@ -410,7 +472,7 @@ describe("selectChatReplay", () => {
     it("groups a bare yes with a stored question ending in whitespace", () => {
       const storedQuestion = `${question}\n`;
       const items = [assistant(1, 1, storedQuestion), user(2, 0, "yes")];
-      assert.deepStrictEqual(texts(select(items, 2_000, priority)), []);
+      assert.strictEqual(texts(select(items, 2_000, priority)).at(-1), "user: yes");
       assert.deepStrictEqual(texts(select(items, 40_000, priority)), [
         `assistant: ${storedQuestion}`,
         "user: yes",

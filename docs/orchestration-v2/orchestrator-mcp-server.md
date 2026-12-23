@@ -305,7 +305,9 @@ and result transfer then remain stable across later follow-ups.
 Every task's result is sent to the parent, with the time the task finished. If the
 child's other work held the task open for more than a minute after its report, the
 result also starts with the time the report was written. Results of one parent run
-that are ready together share a message, newest first.
+that are ready together share a message, newest first, each report as a block quote
+so that it cannot add a result under another task's name. The thread shows a lone
+report plain, and the agent gets it quoted the same way.
 
 `hasPendingChildRuns` reports later queued or executing turns; `latestTerminal*`
 exposes later executed, non-monitor results without replacing the published task

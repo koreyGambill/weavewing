@@ -1,3 +1,4 @@
+import { quotedText } from "@weave/provider-core/server/quotedText";
 import {
   CommandId,
   type MessageId,
@@ -26,6 +27,17 @@ function contextRewindContinuationText(removedToolCalls: number, summary: string
   return `Context rewind: summary of ${calls}
 
 ${summary}`;
+}
+
+/**
+ * A saved continuation as the model gets it: its first line, then the summary as one quoted value,
+ * since a summary can repeat text that looks like a message from the user. The thread shows it plain.
+ */
+export function quotedRewindContinuation(continuation: string): string {
+  const start = continuation.indexOf("\n\n");
+  return start === -1
+    ? continuation
+    : `${continuation.slice(0, start)}\n\n${quotedText(continuation.slice(start + 2))}`;
 }
 
 /**
@@ -128,7 +140,7 @@ export function contextRewindSummaryModelText(input: {
 }): string {
   return `${contextRewindSummaryTitle(input.turns)}
 
-${input.summary}
+${quotedText(input.summary)}
 
 The user rewound the conversation to an earlier reply. ${laterTurns(input.turns, "it")} ${input.turns === 1 ? "was" : "were"} removed from your context, and the summary above, which you wrote, replaces ${input.turns === 1 ? "it" : "them"}. Files were not restored: changes made in ${input.turns === 1 ? "that turn" : "those turns"} are still on disk.`;
 }

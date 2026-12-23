@@ -1633,6 +1633,12 @@ export type OrchestrationV2ProviderThread = typeof OrchestrationV2ProviderThread
 
 export const OrchestrationV2HistoricalMessage = Schema.Struct({
   origin: Schema.optional(TurnOrigin),
+  /** Who sent a `user` message when it was not the user, such as "another agent". */
+  sender: Schema.optional(Schema.String),
+  /** A handoff left `chars` characters out of the middle of `text`, at offset `at`. */
+  shortened: Schema.optional(Schema.Struct({ at: Schema.Number, chars: Schema.Number })),
+  /** How many later messages from the user a handoff left out right after this one. */
+  missingUserMessagesAfter: Schema.optional(Schema.Number),
   role: Schema.Literals(["user", "assistant"]),
   text: Schema.String,
   runStatus: Schema.optional(Schema.String),

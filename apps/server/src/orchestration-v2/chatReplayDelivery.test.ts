@@ -106,6 +106,7 @@ const replay = (input: {
   readonly runs?: ReadonlyArray<ReturnType<typeof run>>;
   readonly budgetTokens?: number;
   readonly maxInlineChars?: number;
+  readonly hasEarlier?: boolean;
   readonly current?: number;
   readonly fromRunOrdinal?: number;
 }) =>
@@ -117,6 +118,7 @@ const replay = (input: {
     compactedAt: at(10),
     budgetTokens: input.budgetTokens ?? 5_000,
     ...(input.maxInlineChars === undefined ? {} : { maxInlineChars: input.maxInlineChars }),
+    ...(input.hasEarlier === undefined ? {} : { hasEarlier: input.hasEarlier }),
     priority: "chronological",
   });
 
@@ -164,7 +166,9 @@ describe("chatReplayForTurn", () => {
   });
 
   it("fits the two recent prompts at the rendered character cap", () => {
-    const first = row(item(1, 1, 1, { type: "user_message", text: "Hold the amber card." }));
+    const first = row(
+      item(1, 1, 1, { type: "user_message", text: "Hold the amber card until I say so." }),
+    );
     const latest = row(item(2, 2, 3, { type: "user_message", text: "Include the blue card." }));
     const report = row(
       item(2, 1, 2, { type: "assistant_message", text: "Report. ".repeat(1_000) }),
@@ -182,6 +186,24 @@ describe("chatReplayForTurn", () => {
     assert.deepStrictEqual(
       short?.selection.messages.map(({ itemId }) => itemId),
       [latest.item.id],
+    );
+    assert.include(short!.context, "\n[1 earlier message from the user missing here]\nUser ");
+    assert.isAtMost(short!.context.length, cap - 1);
+  });
+
+  it("shortens a newest message that passes the character cap, and counts what it never read", () => {
+    const rows = [
+      row(item(1, 1, 1, { type: "user_message", text: `Older ${"w ".repeat(4_000)}` })),
+      row(item(2, 1, 3, { type: "user_message", text: `STOP ${"w ".repeat(4_000)}now` })),
+    ];
+    const short = row(item(2, 1, 3, { type: "user_message", text: "STOP" }));
+    const cap = replay({ rows: [short] })!.context.length + 370;
+    const result = replay({ rows, maxInlineChars: cap, hasEarlier: true });
+    assert.isAtMost(result!.context.length, cap);
+    assert.match(result!.context, /"STOP [w ]+"\n\[\d+ characters missing here\]\n"[w ]+now"/);
+    assert.include(
+      result!.context,
+      "\n[at least 1 earlier message from the user missing here]\nUser ",
     );
   });
 

@@ -1804,14 +1804,14 @@ it.effect("a side chat opened during the parent's first turn starts from a diges
     assert.include(handoff!.summaryText, "You are in a side chat beside the main thread.");
     // Inherited rows come first, so the cap truncates them first.
     assert.isAbove(
-      handoff!.summaryText.indexOf("- User: PARENT_IMPORTED_MARKER"),
-      handoff!.summaryText.indexOf("- User: GRANDPARENT_MARKER"),
+      handoff!.summaryText.indexOf('- User: "PARENT_IMPORTED_MARKER'),
+      handoff!.summaryText.indexOf('- User: "GRANDPARENT_MARKER'),
     );
-    assert.include(handoff!.summaryText, "- User: GRANDPARENT_MARKER");
+    assert.include(handoff!.summaryText, '- User: "GRANDPARENT_MARKER');
     assert.notInclude(handoff!.summaryText, "PARENT_ROLLED_BACK_MARKER");
     assert.notInclude(handoff!.summaryText, "PARENT_QUEUED_MARKER");
-    assert.include(handoff!.summaryText, "- User: PARENT_IMPORTED_MARKER");
-    assert.include(handoff!.summaryText, "- User: PARENT_RUNNING_MARKER");
+    assert.include(handoff!.summaryText, '- User: "PARENT_IMPORTED_MARKER');
+    assert.include(handoff!.summaryText, '- User: "PARENT_RUNNING_MARKER');
     assert.include(handoff!.summaryText, `weave_thread_read on thread ${parentId}`);
     assert.equal(
       started.messages.find((message) => message.role === "user")?.text,

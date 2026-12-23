@@ -162,8 +162,8 @@ function forkDeltaSummary(input: {
     "Covered fork runs: 1-1",
     "",
     "Fork delta:",
-    `- User: ${compactExpectedText(input.forkUserText)}`,
-    `- Assistant: ${compactExpectedText(input.forkAssistantText)}`,
+    `- User: ${quotedText(compactExpectedText(input.forkUserText))}`,
+    `- Assistant: ${quotedText(compactExpectedText(input.forkAssistantText))}`,
     "- Checkpoint: 0 files",
   ].join("\n");
 }

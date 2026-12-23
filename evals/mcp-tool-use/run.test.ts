@@ -5769,7 +5769,7 @@ const contextHandoffCases = () =>
 
 it("builds context-handoff cases with real handoffCoverage and renderHistory inline context", () => {
   const cases = contextHandoffCases();
-  assert.equal(new Set(cases.map((entry) => entry.id)).size, 3);
+  assert.equal(new Set(cases.map((entry) => entry.id)).size, cases.length);
   const base = buildBase(template, { model: "claude-haiku-5-5", keepUserInstructions: false });
   const recover = cases.find((entry) => entry.id === "context-handoff-recover-omitted-item")!;
   const built = buildMessages(makeSample(recover, base));

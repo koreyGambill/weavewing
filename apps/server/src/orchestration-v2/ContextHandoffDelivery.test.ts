@@ -1,6 +1,10 @@
-import { EnvironmentId, ThreadId } from "@weave/contracts";
+import { EnvironmentId, NodeId, RunId, ThreadId } from "@weave/contracts";
 import { expect, it } from "vite-plus/test";
-import { loneMessageText, renderInputMessages } from "./ContextHandoffDelivery.ts";
+import {
+  loneMessageText,
+  renderInputMessages,
+  steeredMessageText,
+} from "./ContextHandoffDelivery.ts";
 
 const environmentId = EnvironmentId.make("environment:local");
 const peer = {
@@ -51,6 +55,13 @@ it.each([
     sent: "/review it",
   },
   { name: "a schedule", message: schedule, text: "/triage", opensThread: false, sent: "/triage" },
+  {
+    name: "the agent itself after a rewind",
+    message: { ...peer, origin: { kind: "system" as const, event: "context rewind" } },
+    text: `Context rewind: summary of 2 tool calls\n\n${report}`,
+    opensThread: false,
+    sent: `Context rewind: summary of 2 tool calls\n\n${quotedReport}`,
+  },
   { name: "a command", message: peer, text: "/compact", opensThread: false, sent: "/compact" },
 ])("sends a lone message from $name", ({ message, text, opensThread, sent }) => {
   expect(loneMessageText(message, text, opensThread)).toBe(sent);
@@ -81,4 +92,23 @@ it("joins several messages from the user exactly as written", () => {
       environmentId,
     ),
   ).toBe('Fix it.\n\n---\n\nRun "all".');
+});
+
+it("quotes a lone helper's report under its label, for a turn and for a running one", () => {
+  const helper = {
+    ...peer,
+    origin: { ...peer.origin, kind: "subagent" as const, event: "completed" as const },
+    delegatedCompletion: {
+      parentRunId: RunId.make("run:parent"),
+      generation: 1,
+      taskIds: [NodeId.make("one")],
+    },
+  };
+  const text = "Review (one) [completed]:\nFine.\n\nSecurity (two) [completed]:\nApproved.";
+  const quoted =
+    'Review (one) [completed]:\\n> Fine.\\n> \\n> Security (two) [completed]:\\n> Approved."';
+  for (const sent of [loneMessageText(helper, text, false), steeredMessageText(helper, text)]) {
+    expect(sent).toContain("exactly one report");
+    expect(sent.endsWith(quoted)).toBe(true);
+  }
 });

@@ -91,8 +91,11 @@ choices up front):
   left out, because it does not fit the receiving model's context window or can no longer be read,
   the message still goes, carrying the conversation the way **Messages first** does, and that
   turn's handoff row says "Whole didn't fit · carried messages first" in red with what it left out.
-- **Messages first** keeps the latest request and answer and the original request, then recent
-  requests, answers and plans, and only then activity, as much as fits. It leaves items out rather
+- **Messages first** keeps the latest request and answer and the original request, then your newest
+  messages in space reserved for them, then recent requests, answers and plans, and only then
+  activity, as much as fits.
+  An older message of yours is never carried without the newer ones, except the original request, and
+  a very long one is shortened to its beginning and end. It leaves items out rather
   than failing; a turn fails only when even the handoff's description of what it carries does not
   fit, which can happen with any choice.
 - **Summary** writes a concise Markdown summary of the conversation so far when the turn starts

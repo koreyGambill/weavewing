@@ -1131,6 +1131,7 @@ export const layer = Layer.effect(
           runtime_mode = excluded.runtime_mode,
           interaction_mode = excluded.interaction_mode,
           grant_json = excluded.grant_json,
+          created_by = excluded.created_by,
           creation_source = excluded.creation_source,
           updated_at = excluded.updated_at,
           -- Keep a next_run_at that a finishing run moved during this save, unless
@@ -2925,7 +2926,11 @@ export const layer = Layer.effect(
         ...(review === null ? {} : { agent: review }),
         runtimeMode: input.runtimeMode,
         interactionMode: input.interactionMode,
-        createdBy: existingTask?.createdBy ?? input.createdBy ?? "user",
+        // The prompt runs as the words of whoever wrote it last.
+        createdBy:
+          existingTask !== null && input.prompt === existingTask.prompt
+            ? existingTask.createdBy
+            : (input.createdBy ?? "user"),
         creationSource: input.creationSource ?? "web",
         createdAt: existingTask?.createdAt ?? iso(now),
         updatedAt: iso(now),
