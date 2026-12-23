@@ -28,6 +28,10 @@ const GithubContentEntries = Schema.Array(
 );
 type GithubContentEntry = (typeof GithubContentEntries.Type)[number];
 
+// Vitest reads a cached module's inline source map with a regex that can throw "Maximum call stack
+// size exceeded" above about 4.19M base64 characters, so no single schema file may grow that large.
+const SCHEMA_PART_COUNT = 5;
+
 const JsonSchemaDocument = Schema.StructWithRest(
   Schema.Struct({
     definitions: Schema.optionalKey(Schema.Record(Schema.String, Schema.Json)),
@@ -290,6 +294,25 @@ function collectSchemaEntries(
   }
 
   return entries;
+}
+
+// Definitions only reference others from the same upstream schema file (`Export__Definition`), so
+// keeping each file's definitions together lets the parts stand alone.
+function splitSchemaEntries(
+  entries: ReadonlyMap<string, string>,
+): ReadonlyArray<ReadonlyArray<string>> {
+  const groups = Map.groupBy(entries, ([name]) => name.split("__", 1)[0]!);
+  const totalLength = [...entries.values()].reduce((total, code) => total + code.length, 0);
+  const parts = Array.from({ length: SCHEMA_PART_COUNT }, (): Array<string> => []);
+  let offset = 0;
+  for (const group of groups.values()) {
+    const part = parts[Math.floor((offset / totalLength) * SCHEMA_PART_COUNT)]!;
+    for (const [, code] of group) {
+      part.push(code);
+      offset += code.length;
+    }
+  }
+  return parts;
 }
 
 function normalizeNullableTypes(value: Schema.Json): Schema.Json {
@@ -790,11 +813,20 @@ const generateFiles = Effect.fn("generateFiles")(function* () {
     "",
   ];
 
+  const schemaParts = splitSchemaEntries(generatedEntries).map((entries, index) => ({
+    fileName: `schema-${index + 1}.gen.ts`,
+    output: [
+      ...prelude,
+      'import * as Schema from "effect/Schema";',
+      "",
+      entries.join("\n\n"),
+      "",
+    ].join("\n"),
+  }));
+
   const schemaOutput = [
     ...prelude,
-    'import * as Schema from "effect/Schema";',
-    "",
-    [...generatedEntries.values()].join("\n\n"),
+    ...schemaParts.map(({ fileName }) => `export * from "./${fileName}";`),
     "",
   ].join("\n");
 
@@ -896,6 +928,10 @@ const generateFiles = Effect.fn("generateFiles")(function* () {
   const fs = yield* FileSystem.FileSystem;
   const { generatedDir, metaOutputPath, namespacesOutputPath, schemaOutputPath } =
     yield* getGeneratedPaths();
+  const path = yield* Path.Path;
+  for (const { fileName, output } of schemaParts) {
+    yield* fs.writeFileString(path.join(generatedDir, fileName), output);
+  }
   yield* fs.writeFileString(schemaOutputPath, schemaOutput);
   yield* fs.writeFileString(metaOutputPath, metaOutput);
   yield* fs.writeFileString(namespacesOutputPath, namespacesOutput);
