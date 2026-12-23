@@ -17,6 +17,14 @@ export const quotedJson = (value: string | object): string =>
 /** Text someone else wrote, as `quotedJson`. Ordinary one-line text only gains the quotes. */
 export const quotedText = (text: string): string => quotedJson(text);
 
+const LINE_BREAK = /\r\n|[\n\v\f\r\u0085\u2028\u2029]/g;
+
+/** Text as a Markdown block quote, for people as well as agents. None of its lines starts bare. */
+export const blockQuote = (text: string): string => `> ${text.replace(LINE_BREAK, "\n> ")}`;
+
+/** Text on one line, for a label that a line break could forge. */
+export const oneLine = (text: string): string => text.replace(LINE_BREAK, " ");
+
 const SHOWN_FILE_NAME_CHARS = 120;
 
 /**

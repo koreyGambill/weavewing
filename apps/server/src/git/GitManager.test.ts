@@ -4572,7 +4572,10 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
     }),
   );
 
-  it.effect("create_pr sends bounded checks to the model and omits rolled-back runs", () =>
+  it.effect.each([
+    ["create_pr sends bounded checks to the model and omits rolled-back runs", false],
+    ["create_pr keeps the newest messages of a long thread", true],
+  ] as const)("%s", ([, long]) =>
     Effect.gen(function* () {
       const repoDir = yield* makeTempDir("weave-git-manager-");
       yield* initRepo(repoDir);
@@ -4712,6 +4715,27 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
               output: "abandoned output",
               exitCode: 0,
             },
+            ...(long
+              ? [
+                  ...Array.from({ length: 60 }, (_, index) => ({
+                    ...itemBase(10 + index, completedRun.id),
+                    type: "assistant_message" as const,
+                    messageId: MessageId.make(`message:pr-thread-context:answer:${index}`),
+                    text: `Step ${index} ${"done ".repeat(150)}`,
+                    streaming: false,
+                  })),
+                  {
+                    ...itemBase(90, completedRun.id),
+                    type: "user_message" as const,
+                    messageId: MessageId.make("message:pr-thread-context:latest"),
+                    createdBy: "user" as const,
+                    creationSource: "web" as const,
+                    inputIntent: "turn_start" as const,
+                    text: "Mention the migration in the description",
+                    attachments: [],
+                  },
+                ]
+              : []),
           ];
           for (const payload of items) {
             yield* store.apply({
@@ -4733,6 +4757,11 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         threadId,
       });
 
+      expect(Buffer.byteLength(generatedThreadContext ?? "")).toBeLessThanOrEqual(20_000);
+      if (long) {
+        expect(generatedPrompt).toContain('"Mention the migration in the description"');
+        return;
+      }
       expect(generatedPrompt).toContain("Command: vp test run\\nExit code: 0");
       expect(generatedPrompt).toContain("Tests 12 passed");
       expect(generatedPrompt).toContain("Make the PR writer see the thread");
@@ -4740,7 +4769,6 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       expect(generatedPrompt).toContain("2 lint errors");
       expect(generatedPrompt).not.toContain("vp run abandoned");
       expect(generatedPrompt).not.toContain("abandoned output");
-      expect(Buffer.byteLength(generatedThreadContext ?? "")).toBeLessThanOrEqual(16_000);
     }),
   );
 

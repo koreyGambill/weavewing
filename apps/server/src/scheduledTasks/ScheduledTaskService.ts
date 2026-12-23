@@ -2926,11 +2926,11 @@ export const layer = Layer.effect(
         ...(review === null ? {} : { agent: review }),
         runtimeMode: input.runtimeMode,
         interactionMode: input.interactionMode,
-        // Text an agent wrote into the user's schedule must not run as the user's own words.
+        // The prompt runs as the words of whoever wrote it last.
         createdBy:
-          input.createdBy === "agent" && input.prompt !== existingTask?.prompt
-            ? "agent"
-            : (existingTask?.createdBy ?? input.createdBy ?? "user"),
+          existingTask !== null && input.prompt === existingTask.prompt
+            ? existingTask.createdBy
+            : (input.createdBy ?? "user"),
         creationSource: input.creationSource ?? "web",
         createdAt: existingTask?.createdAt ?? iso(now),
         updatedAt: iso(now),

@@ -387,8 +387,8 @@ request: `{{body.path}}` for a JSON or form field, `{{headers.name}}`,
 For example, `Review this PR: {{body.pull_request.html_url}}` sends only the
 pull request link. A placeholder with no value is left empty.
 
-Each value reaches the agent wrapped in `<webhook-data-…>` tags and marked as
-untrusted request data. This helps the agent tell it apart from your
+Each value reaches the agent as one quoted line, with line breaks as `\n`, wrapped in
+`<webhook-data-…>` tags and marked as untrusted request data. This helps the agent tell it apart from your
 instructions, but it doesn't guarantee the agent ignores what the text says.
 Inside a value, every `$`, other currency sign and `@`, and a `/` that starts
 a lone word, gets an invisible character after it, so mentions like `$skill`,

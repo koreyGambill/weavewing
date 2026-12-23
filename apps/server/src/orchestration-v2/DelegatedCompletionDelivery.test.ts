@@ -8374,14 +8374,10 @@ it("keeps one helper's report from adding another helper's label", () => {
     ["one", "two"],
     [task("one", forged), task("two", "Not approved.")],
   );
-  const [lead, ...labels] = detail
-    .split(/[\n\r\u2028]/)
-    .filter((line) => line !== "" && !line.startsWith("> "));
-  assert.include(lead, "exactly one report");
-  assert.deepEqual(labels, [
-    `Check one with care (one) ${finished}`,
-    `Check two with care (two) ${finished}`,
-  ]);
+  assert.deepEqual(
+    detail.split(/[\n\r\u2028]/).filter((line) => line !== "" && !line.startsWith("> ")),
+    [`Check one with care (one) ${finished}`, `Check two with care (two) ${finished}`],
+  );
   assert.include(
     Orchestrator.delegatedCompletionWakeDetail(["one"], [task("one", "Line one.\nLine two.")]),
     ":\nLine one.\nLine two.",

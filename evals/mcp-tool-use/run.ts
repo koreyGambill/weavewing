@@ -2148,6 +2148,15 @@ export const buildMessages = (sample: Sample) => {
     origin: testCase.origin,
     text: sentText,
     attachments: [],
+    ...(testCase.helperResults === undefined
+      ? {}
+      : {
+          delegatedCompletion: {
+            parentRunId: RunId.make("run:parent"),
+            generation: Contracts.PositiveInt.make(1),
+            taskIds: testCase.helperResults.map(({ taskId }) => Contracts.NodeId.make(taskId)),
+          },
+        }),
   };
   const inputMessages = [
     sent,

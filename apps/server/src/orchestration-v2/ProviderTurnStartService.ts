@@ -3003,7 +3003,7 @@ export const layer: Layer.Layer<
           readonly priorOmittedIds: ReadonlySet<string>;
           readonly unlistedOmissions: number;
           readonly coveredItems: number;
-        }): Effect.fn.Return<string | null> {
+        }): Effect.fn.Return<{ readonly text: string; readonly writer: string } | null> {
           const latestSwitch = summaryInput.switchHandoffs.at(-1);
           if (latestSwitch !== undefined) {
             yield* writeHandoffCarryRow(
@@ -3116,7 +3116,11 @@ export const layer: Layer.Layer<
                         ).pipe(Effect.as(null)),
                   ),
                 );
-              if (nativeSummary !== null) return nativeSummary;
+              if (nativeSummary !== null)
+                return {
+                  text: nativeSummary,
+                  writer: `the previous agent (${nativeBoundary.sourceDriver})`,
+                };
             }
           }
           if (
@@ -3153,7 +3157,10 @@ export const layer: Layer.Layer<
               modelSelection: summaryModelSelection,
             })
             .pipe(
-              Effect.map(({ summary }) => summary.trim() || null),
+              Effect.map(({ summary }) => {
+                const text = summary.trim();
+                return text === "" ? null : { text, writer: "a model Weavewing asked" };
+              }),
               Effect.catchCause((cause) =>
                 Cause.hasInterruptsOnly(cause)
                   ? Effect.interrupt

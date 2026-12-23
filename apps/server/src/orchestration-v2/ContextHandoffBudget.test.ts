@@ -262,6 +262,81 @@ describe("handoff budget", () => {
     assert.isAtMost(historyCost(kept.messages, kept.context), 12_000);
   });
 
+  describe("messages from the user", () => {
+    const report = (id: string, chars: number): OrchestrationV2HistoricalMessage => ({
+      ...message(id, "user", "w ".repeat(chars / 2)),
+      sender: "another agent",
+    });
+    const stopText = `STOP do not deploy ${"w ".repeat(13_000)}until I say so`;
+    const history = (reports: number, answerChars = 20) => [
+      message("first", "user", "First task"),
+      message("yes", "user", "Yes, deploy it"),
+      ...Array.from({ length: 12 }, (_, i) =>
+        message(`old:${i}`, "user", `Old ${i} ${"w ".repeat(950)}`),
+      ),
+      message("stop", "user", stopText),
+      ...Array.from({ length: reports }, (_, i) => report(`report:${i}`, 14_000)),
+      message("answer", "assistant", "a ".repeat(answerChars / 2)),
+      message("latest", "user", "What is next?"),
+    ];
+    const select = (messages: ReadonlyArray<OrchestrationV2HistoricalMessage>, budget = 32_000) =>
+      selectHistory({ messages, coverage: "Recover history", budget });
+
+    it.each([
+      { name: "four reports", messages: history(4) },
+      { name: "five reports", messages: history(5) },
+      { name: "a long answer", messages: history(1, 60_000) },
+    ])("shortens a long correction instead of dropping it, with $name", ({ messages }) => {
+      const selected = select(messages);
+      const stop = selected.messages.find((item) => item.itemId === "stop")!;
+      const rendered = renderHistory(selected.messages, selected.context);
+      const missing = stopText.length - stop.text.length;
+      assert.isAbove(missing, 0);
+      assert.match(
+        rendered,
+        new RegExp(
+          `\n"STOP do not deploy [w ]+"\n\\[${missing} characters missing here\\]\n"[w ]+until I say so"\n`,
+        ),
+      );
+      assert.include(selected.context, "shortened where marked: ");
+      assert.isAtMost(historyCost(selected.messages, selected.context), 32_000);
+      const kept = new Set<string>(selected.messages.map((item) => item.itemId));
+      const missingLater = messages.filter(
+        (item) => item.role === "user" && item.sender === undefined && !kept.has(item.itemId),
+      ).length;
+      if (missingLater > 0) assert.isFalse(kept.has("yes"));
+    });
+
+    it("never keeps an older one across a gap, whatever the budget", () => {
+      for (let budget = 700; budget < 40_000; budget += 137) {
+        const messages = history(4);
+        const selected = select(messages, budget);
+        const kept = new Set<string>(selected.messages.map((item) => item.itemId));
+        const fromUser = messages.filter(
+          (item) => item.role === "user" && item.sender === undefined && item.itemId !== "first",
+        );
+        const gap = fromUser.findLastIndex((item) => !kept.has(item.itemId));
+        if (gap === -1) continue;
+        assert.isFalse(
+          fromUser.slice(0, gap).some((item) => kept.has(item.itemId)),
+          `${budget}`,
+        );
+        if (kept.has("first"))
+          assert.include(
+            renderHistory(selected.messages, selected.context),
+            `"First task"\n[${gap + 1} later message${gap === 0 ? "" : "s"} from the user missing here]\n`,
+          );
+        assert.isAtMost(historyCost(selected.messages, selected.context), budget);
+      }
+    });
+
+    it("shortens without splitting a character", () => {
+      const selected = select([message("emoji", "user", "🧪".repeat(9_000))], 4_000);
+      assert.isTrue(selected.messages[0]?.text.isWellFormed());
+      assert.equal(selected.shortenedItems, 1);
+    });
+  });
+
   it("points history recovery at the omitted items instead of a read from the thread's start", () => {
     const omitted = message("item:omitted", "assistant", "o".repeat(4_000));
     const selected = selectHistory({
@@ -271,7 +346,7 @@ describe("handoff budget", () => {
         ...Array.from({ length: 3 }, (_, i) => message(`item:recent-${i}`, "assistant", "recent")),
       ],
       coverage: handoffCoverage({ threadId, coveredRunOrdinals: { from: 1, to: 46 }, items: [] }),
-      budget: 1_000,
+      budget: 1_100,
     });
     assert.deepEqual(selected.omittedItemIds, [omitted.itemId]);
     assert.include(selected.context, omitted.itemId);
@@ -883,7 +958,7 @@ describe("handoff delivery", () => {
   ])("records omitted recovery coverage separately from $label text", ({ native }) =>
     Effect.gen(function* () {
       const omittedBeforeDelivery = TurnItemId.make("item:omitted-during-preparation");
-      const oversized = message("item:oversized", "user", "x".repeat(60_000));
+      const oversized = message("item:oversized", "assistant", "x".repeat(60_000));
       let durable: OrchestrationV2ContextHandoff = {
         ...handoff,
         history: {
@@ -1474,7 +1549,8 @@ describe("handoff delivery", () => {
           ContextHandoffService.readHandoffSources(storeOf(sample), null, sources),
         alreadyDeliveredItemIds: new Set(),
         carry: { mode: "summary" },
-        summarize: () => Effect.succeed(summaryMarkdown),
+        summarize: () =>
+          Effect.succeed({ text: summaryMarkdown, writer: "the previous agent (codex)" }),
         ...(native
           ? {
               inject: (history) =>
@@ -1498,10 +1574,10 @@ describe("handoff delivery", () => {
         assert.equal(delivery.context, "");
         assert.lengthOf(injected, 1);
         assert.deepEqual(injected[0]!.messages, []);
-        assert.include(injected[0]!.context, summaryMarkdown);
+        assert.include(injected[0]!.context, quotedText(summaryMarkdown));
         assert.include(injected[0]!.context, "weave_thread_read");
       } else {
-        assert.include(delivery.context, summaryMarkdown);
+        assert.include(delivery.context, quotedText(summaryMarkdown));
         assert.include(delivery.context, "weave_thread_read");
         assert.notInclude(delivery.context, "ASK-0 ");
       }
@@ -1515,7 +1591,7 @@ describe("handoff delivery", () => {
       assert.isUndefined(reported[0]!.fellBack);
       const settled = persisted.at(-1)!;
       assert.equal(settled.delivery?.status, native ? "injected" : "inline");
-      assert.include(settled.summaryText, summaryMarkdown);
+      assert.include(settled.summaryText, quotedText(summaryMarkdown));
       assert.deepEqual(deliveredItemIds(settled), []);
       assert.lengthOf(settled.delivery?.omittedItemIds ?? [], 6);
     }).pipe(Effect.provide(ContextHandoffService.layer.pipe(Layer.provide(IdAllocator.layer)))),
@@ -1552,7 +1628,8 @@ describe("handoff delivery", () => {
           ContextHandoffService.readHandoffSources(storeOf(sample), null, sources),
         alreadyDeliveredItemIds: new Set(),
         carry: { mode: "summary" },
-        summarize: () => Effect.succeed(summary),
+        summarize: () =>
+          Effect.succeed(summary === null ? null : { text: summary, writer: "a model" }),
         persist: () => Effect.void,
         reportCarry: (_handoff, carry) =>
           Effect.sync(() => {
@@ -1606,7 +1683,7 @@ describe("handoff delivery", () => {
         summarize: () =>
           Effect.sync(() => {
             summarizeCalls++;
-            return "Should not be called";
+            return { text: "Should not be called", writer: "a model" };
           }),
         persist: () => Effect.void,
       });
@@ -1661,7 +1738,8 @@ describe("handoff delivery", () => {
           // Overlapping item already delivered in an earlier turn must not leak into deliveredItemIds.
           alreadyDeliveredItemIds: new Set([firstSlice[0]!.id]),
           carry: { mode: "summary" },
-          summarize: () => Effect.succeed(summaryMarkdown),
+          summarize: () =>
+            Effect.succeed({ text: summaryMarkdown, writer: "the previous agent (codex)" }),
           persist: (value) =>
             Effect.sync(() => {
               settledById.set(value.id, value);
@@ -1673,7 +1751,10 @@ describe("handoff delivery", () => {
         assert.deepEqual(deliveredItemIds(settledFirst), []);
         assert.deepEqual(deliveredItemIds(settledSecond), []);
         assert.equal(settledFirst.summaryText, "");
-        assert.include(settledSecond.summaryText, summaryMarkdown);
+        assert.include(
+          settledSecond.summaryText,
+          `[Summary written by the previous agent (codex), not the user]\n${quotedText(summaryMarkdown)}`,
+        );
         const occupancy = yield* deliveredHandoffOccupancy({
           settledHandoffs: [settledFirst, settledSecond],
           readSources: (sources) =>
@@ -2091,7 +2172,8 @@ describe("handoff delivery", () => {
           readSources: (sources) =>
             ContextHandoffService.readHandoffSources(storeOf(sample), null, sources),
           alreadyDeliveredItemIds: new Set(),
-          summarize: () => Effect.succeed("## Summary\n\n- Kept work."),
+          summarize: () =>
+            Effect.succeed({ text: "## Summary\n\n- Kept work.", writer: "a model" }),
           isActive: () => Effect.fail("projection-read-failed" as const),
           inject: () =>
             Effect.sync(() => {

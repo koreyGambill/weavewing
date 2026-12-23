@@ -2227,7 +2227,7 @@ describe("context carry on a provider switch", () => {
       assert.equal(switched.status, "completed");
       assert.lengthOf(result.codexTurns, 1);
       const text = result.codexTurns[0]!.text;
-      assert.include(text, summaryMarkdown);
+      assert.include(text, quotedText(summaryMarkdown));
       assert.include(text, "weave_thread_read");
       assert.include(text, "Switch 1");
       assert.notInclude(text, "ANSWER-1 ");
@@ -2254,7 +2254,7 @@ describe("context carry on a provider switch", () => {
       });
       assert.isAbove(carry!.estimatedTokens ?? 0, 0);
       assert.isUndefined(carry!.fellBack);
-      assert.include(record.summaryText, summaryMarkdown);
+      assert.include(record.summaryText, quotedText(summaryMarkdown));
       assert.deepEqual(deliveredItemIds(record), []);
     }),
   );
@@ -2361,7 +2361,7 @@ describe("context carry on a provider switch", () => {
           assert.deepEqual(cwds, [originalCwd]);
           const turns = yield* Ref.get(capturedTurns);
           assert.lengthOf(turns, 2);
-          assert.include(turns[1]!.text, summaryMarkdown);
+          assert.include(turns[1]!.text, quotedText(summaryMarkdown));
           const handoffRow = projection.turnItems.find(
             (item) => item.type === "handoff" && item.runId === latestRunOf(projection).id,
           );
@@ -2501,7 +2501,7 @@ describe("context carry on a provider switch", () => {
           assert.isUndefined(projection.thread.pendingContextCarry);
           const turns = yield* Ref.get(capturedTurns);
           assert.lengthOf(turns, 1);
-          assert.include(turns[0]!.text, summaryMarkdown);
+          assert.include(turns[0]!.text, quotedText(summaryMarkdown));
           const handoffRow = projection.turnItems.find(
             (item) => item.type === "handoff" && item.runId === latestRunOf(projection).id,
           );
@@ -2665,7 +2665,7 @@ describe("context carry on a provider switch", () => {
 
           const turns = yield* Ref.get(capturedTurns);
           assert.lengthOf(turns, 2);
-          assert.include(turns[0]!.text, summaryMarkdown);
+          assert.include(turns[0]!.text, quotedText(summaryMarkdown));
           assert.notInclude(turns[0]!.text, "VERBATIM_IMPORTED_SECRET_PROMPT");
           assert.notInclude(turns[1]!.text, summaryMarkdown);
           assert.include(turns[1]!.text, "VERBATIM_IMPORTED_SECRET_PROMPT");
@@ -3095,7 +3095,7 @@ describe("context carry on a provider switch", () => {
 
           const turns = yield* Ref.get(capturedTurns);
           assert.lengthOf(turns, 3);
-          assert.include(turns[0]!.text, summaryMarkdown);
+          assert.include(turns[0]!.text, quotedText(summaryMarkdown));
           assert.notInclude(turns[0]!.text, "ORIGINAL_RETRY_USER_TEXT");
           assert.notInclude(turns[1]!.text, summaryMarkdown);
           assert.include(turns[1]!.text, "ORIGINAL_RETRY_USER_TEXT");
@@ -3299,11 +3299,11 @@ describe("context carry on a provider switch", () => {
           const turns = yield* Ref.get(capturedTurns);
           assert.lengthOf(turns, 3);
           // Turn 0: follow-up after failed /compact -> delivered Summary!
-          assert.include(turns[0]!.text, summaryMarkdown);
+          assert.include(turns[0]!.text, quotedText(summaryMarkdown));
           // Turn 1: /goal itself -> deferred inline context.
           assert.equal(turns[1]!.text, "/goal keep tests passing");
           // Turn 2: follow-up after /goal -> delivered Summary!
-          assert.include(turns[2]!.text, summaryMarkdown);
+          assert.include(turns[2]!.text, quotedText(summaryMarkdown));
         }).pipe(
           Effect.provide(
             ProviderReplayHarness.layerWithRegistry(
@@ -3538,12 +3538,12 @@ describe("context carry on a provider switch", () => {
           // Turn 0: /goal on folderThreadId
           assert.equal(turns[0]!.text, "/goal ship stage 3");
           // Turn 1: folder-B follow-up with implicit whole -> preserved Summary!
-          assert.include(turns[1]!.text, summaryMarkdown);
+          assert.include(turns[1]!.text, quotedText(summaryMarkdown));
           assert.notInclude(turns[1]!.text, "IMPORTED_WORK_BEFORE_GOAL");
           // Turn 2: /goal on failThreadId
           assert.equal(turns[2]!.text, "/goal stay resilient");
           // Turn 3: retry after failed same-folder follow-up -> preserved Summary!
-          assert.include(turns[3]!.text, summaryMarkdown);
+          assert.include(turns[3]!.text, quotedText(summaryMarkdown));
           assert.notInclude(turns[3]!.text, "IMPORTED_WORK_BEFORE_GOAL");
         }).pipe(
           Effect.provide(
@@ -3720,7 +3720,7 @@ describe("context carry on a provider switch", () => {
           assert.equal(scope?.cwd, folderB);
           const turns = yield* Ref.get(capturedTurns);
           assert.lengthOf(turns, 1);
-          assert.include(turns[0]!.text, summaryMarkdown);
+          assert.include(turns[0]!.text, quotedText(summaryMarkdown));
         }).pipe(
           Effect.provide(
             ProviderReplayHarness.layerWithRegistry(
@@ -4122,7 +4122,7 @@ describe("context carry on a provider switch", () => {
             (turn) => turn.driver === CODEX_DRIVER,
           );
           assert.lengthOf(codexTurns, 2);
-          assert.include(codexTurns[1]!.text, summaryMarkdown);
+          assert.include(codexTurns[1]!.text, quotedText(summaryMarkdown));
           const afterFollowup = yield* orchestrator.getThreadProjection(carryThreadId);
           const followupRun = latestRunOf(afterFollowup);
           const followupRow = afterFollowup.turnItems.find(
@@ -4273,7 +4273,7 @@ describe("context carry on a provider switch", () => {
           );
           assert.lengthOf(claudeTurns, 2);
           assert.equal(claudeTurns[0]!.text, "/goal all tests pass");
-          assert.include(claudeTurns[1]!.text, summaryMarkdown);
+          assert.include(claudeTurns[1]!.text, quotedText(summaryMarkdown));
           const afterFollowup = yield* orchestrator.getThreadProjection(carryThreadId);
           const followupRun = latestRunOf(afterFollowup);
           const followupRow = afterFollowup.turnItems.find(
@@ -4460,7 +4460,7 @@ describe("context carry on a provider switch", () => {
           );
           assert.lengthOf(claudeTurns, 1);
           assert.equal(claudeTurns[0]!.runtimeMode, "approval-required");
-          assert.include(claudeTurns[0]!.text, summaryMarkdown);
+          assert.include(claudeTurns[0]!.text, quotedText(summaryMarkdown));
           assert.include(claudeTurns[0]!.text, "Switch to Claude with summary carry");
           assert.notInclude(claudeTurns[0]!.text, "VERBATIM-HISTORY-SECRET-TOKEN");
         }).pipe(

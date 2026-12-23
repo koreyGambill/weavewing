@@ -1931,7 +1931,7 @@ it.effect("idle check-ins persist their cadence, skip busy ticks, and pause with
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
-it.effect("stops counting a schedule's prompt as the user's once an agent rewrites it", () =>
+it.effect("counts a schedule's prompt as written by whoever changed it last", () =>
   Effect.gen(function* () {
     const service = yield* ScheduledTaskService.ScheduledTaskService;
     const input = {
@@ -1955,6 +1955,8 @@ it.effect("stops counting a schedule's prompt as the user's once an agent rewrit
     assert.equal(yield* writer, "agent");
     yield* service.upsert({ ...input, prompt: "Deploy.", enabled: true });
     assert.equal(yield* writer, "agent");
+    yield* service.upsert({ ...input, prompt: "Deploy to staging." });
+    assert.equal(yield* writer, "user");
   }).pipe(
     Effect.provide(
       ScheduledTaskService.layer.pipe(
