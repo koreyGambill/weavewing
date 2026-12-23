@@ -114,10 +114,18 @@ export async function render(
   return screen;
 }
 
+// Long enough for clean-up that schedules more clean-up, short of any frame-based work.
+const FAKE_CLOCK_DRAIN_MS = 10;
+
 /** Fake timers for one test: `using _timers = fakeTimers()`. */
 export function fakeTimers(config?: Parameters<typeof vi.useFakeTimers>[0]): Disposable {
   vi.useFakeTimers(config);
-  const restore = () => void vi.useRealTimers();
+  const restore = () => {
+    // The app-wide atom registry frees and reruns queries from a zero-delay timeout, and waits for
+    // it to fire. Dropping one with the fake clock would stall the registry for every later test.
+    if (vi.isFakeTimers()) vi.advanceTimersByTime(FAKE_CLOCK_DRAIN_MS);
+    vi.useRealTimers();
+  };
   // A timed-out test never reaches its `using` cleanup, and fake timers would hang the next test.
   onTestFinished(restore);
   return { [Symbol.dispose]: restore };
