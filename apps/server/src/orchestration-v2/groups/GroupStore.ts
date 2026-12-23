@@ -9,6 +9,7 @@ import {
   GroupOpenGoals,
   GroupId,
   GroupMembership,
+  type GroupMembershipActor,
   GroupMembershipId,
   GroupMembershipRelation,
   GroupProjection,
@@ -843,13 +844,19 @@ export const recordGroupChange = Effect.fn("GroupStore.recordChange")(function* 
   return row!.sequence;
 });
 
-/** An explicit group start or a goal assigned by a delegating thread. */
+/** An explicit group start, a goal assigned by a delegating thread, or the initiative of a fork. */
 export type GroupCreationMembership = { readonly environmentId: EnvironmentId } & (
   | GroupThreadSource
   | { readonly goalId: GroupId; readonly parentThreadId: ScopedThreadRef["threadId"] }
+  | { readonly forkInitiativeId: GroupId }
 );
 
-/** Decide membership changes at the commit point, where group and thread writes serialize. */
+/**
+ * Decide membership changes at the commit point, where group and thread writes serialize. A helper
+ * with a goal joins only that goal, because membership of the initiative also lets it change the
+ * initiative's documents. Any other thread started from a parent joins one initiative at most, and
+ * only one its parent is a full member of, so it never gains access its parent lacks.
+ */
 export const recordThreadGroupChanges = Effect.fn("GroupStore.recordThreadChanges")(function* (
   sql: SqlClient.SqlClient,
   event: OrchestrationV2DomainEvent,
@@ -860,6 +867,7 @@ export const recordThreadGroupChanges = Effect.fn("GroupStore.recordThreadChange
   const created = event.type === "thread.created";
   const source = creation !== undefined && "groupId" in creation ? creation : undefined;
   const assignment = creation !== undefined && "goalId" in creation ? creation : undefined;
+  const fork = creation !== undefined && "forkInitiativeId" in creation ? creation : undefined;
   // Rewind archives are internal copies of a transcript, invisible as new work.
   const parentId =
     created && event.payload.lineage.contextArchive === undefined
@@ -890,33 +898,49 @@ export const recordThreadGroupChanges = Effect.fn("GroupStore.recordThreadChange
       `;
       if (rows.length === 0) return yield* new GroupError({ reason: "thread-not-found" });
     }
-    const goals = new Set(
-      before.groups.filter((group) => group.kind === "goal").map((group) => group.id),
-    );
-    for (const membership of before.memberships) {
-      if (
-        goals.has(membership.groupId) ||
-        membership.thread.threadId !== parentId ||
-        membership.thread.environmentId !== environmentId
-      )
-        continue;
+    const thread = { environmentId, threadId: event.threadId };
+    const join = (groupId: GroupId, addedBy: GroupMembershipActor) =>
       decision.addMember(
-        membership.groupId,
-        { ...membership.thread, threadId: event.threadId },
+        groupId,
+        thread,
         GroupMembershipId.make(SecureRandom.uuidV4Unsafe()),
-        { kind: "thread", ...membership.thread },
+        addedBy,
       );
-    }
     if (assignment !== undefined) {
-      const { environmentId, parentThreadId, goalId } = assignment;
-      yield* requireOpenGoal(sql, goalId);
-      actor = { kind: "thread", environmentId, threadId: parentThreadId };
-      decision.addMember(
-        goalId,
-        { environmentId, threadId: event.threadId },
-        GroupMembershipId.make(SecureRandom.uuidV4Unsafe()),
-        actor,
+      yield* requireOpenGoal(sql, assignment.goalId);
+      const delegator = {
+        kind: "thread" as const,
+        environmentId,
+        threadId: assignment.parentThreadId,
+      };
+      actor = delegator;
+      join(assignment.goalId, delegator);
+    } else if (parentId !== null) {
+      const parent = { environmentId, threadId: parentId };
+      const addedBy = { kind: "thread" as const, ...parent };
+      const parentGroupIds = new Set(
+        before.memberships.flatMap(({ groupId, relation, thread: member }) =>
+          relation === "member" &&
+          member.threadId === parentId &&
+          member.environmentId === environmentId
+            ? [groupId]
+            : [],
+        ),
       );
+      const parentGroups = before.groups.filter(({ id }) => parentGroupIds.has(id));
+      const named = before.groups.find(({ id }) => id === source?.groupId);
+      if (named === undefined || named.kind === "group") {
+        const initiatives = parentGroups.filter(({ kind }) => kind === "initiative");
+        const open = initiatives.filter(({ status }) => status !== "done" && status !== "dropped");
+        const initiative =
+          initiatives.find(({ id }) => id === fork?.forkInitiativeId) ??
+          (open.length === 1 ? open[0] : undefined);
+        if (initiative !== undefined) join(initiative.id, addedBy);
+      }
+      // Plain groups are the user's sidebar folders, where a fork is listed beside its source.
+      if (event.payload.lineage.relationshipToParent !== "subagent") {
+        for (const { id, kind } of parentGroups) if (kind === "group") join(id, addedBy);
+      }
     }
     if (source !== undefined) {
       actor =
@@ -927,13 +951,7 @@ export const recordThreadGroupChanges = Effect.fn("GroupStore.recordThreadChange
               environmentId: source.environmentId,
               threadId: source.parentThreadId,
             };
-      const thread = { environmentId: source.environmentId, threadId: event.threadId };
-      decision.addMember(
-        source.groupId,
-        thread,
-        GroupMembershipId.make(SecureRandom.uuidV4Unsafe()),
-        actor,
-      );
+      join(source.groupId, actor);
       // A user's first top-level thread in an initiative without a lead becomes its lead.
       if (
         parentId === null &&

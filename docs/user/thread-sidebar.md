@@ -432,6 +432,11 @@ lists goals across arcs with the most recently updated first. Choose
 **This thread** to limit the list to arcs this thread leads, belongs to
 or watches. **Working** shows current activity and **Finished** shows closed work.
 
+A helper given a goal joins that goal, and its arc shows it there. A helper without a goal joins
+its parent's arc when the parent is in only one open arc, and otherwise none. A fork does the same,
+except that forking on web or desktop uses the thread's main arc. You can add a thread to an arc
+yourself at any time.
+
 Ask an agent to reorganize this for you. It can rename or close an arc, move a
 goal and its subgoals to another arc, and create a folder to put arcs under.
 Checks, decisions, documents and helpers move with a goal. Its earlier history, including
