@@ -341,3 +341,55 @@ it("reorders Ungrouped under Fixed order without the grant group edits need", as
   );
   expect(groupCommands).not.toHaveBeenCalled();
 });
+
+async function choose(name: string) {
+  await page.getByRole("button", { name, exact: true }).click();
+}
+
+it("keeps the hand order while Recency is on", async () => {
+  await using stack = new AsyncDisposableStack();
+  const { threads, byTitle } = await setup(stack, { group: "none", order: "fixed" });
+  await using _sidebar = await mountSidebar(stack, threads);
+  const before = shownOrder(threads);
+  await dragAbove(byTitle(before.at(-1)), byTitle(before[0]));
+  const byHand = [before.at(-1), ...before.slice(0, -1)];
+  await vi.waitFor(() => expect(shownOrder(threads)).toEqual(byHand));
+
+  await choose("Thread list options");
+  await choose("Recency");
+  await vi.waitFor(() => expect(shownOrder(threads)).not.toEqual(byHand));
+  await choose("Fixed");
+  await vi.waitFor(() => expect(shownOrder(threads)).toEqual(byHand));
+});
+
+it("keeps the places of threads a filter hides when new threads are sent elsewhere", async () => {
+  await using stack = new AsyncDisposableStack();
+  const filterKey = "weave:sidebar:label-filter";
+  stack.defer(() => localStorage.removeItem(filterKey));
+  const { threads, byTitle } = await setup(stack, {
+    group: "none",
+    order: "fixed",
+    tags: [["api"], ["api"], ["web"]],
+  });
+  let byHand: string[];
+  {
+    await using _sidebar = await mountSidebar(stack, threads);
+    const before = shownOrder(threads);
+    await dragAbove(byTitle(before.at(-1)), byTitle(before[0]));
+    byHand = [before.at(-1)!, ...before.slice(0, -1)];
+    await vi.waitFor(() => expect(shownOrder(threads)).toEqual(byHand));
+  }
+  localStorage.setItem(filterKey, JSON.stringify("web"));
+  {
+    await using _filtered = await mountSidebar(
+      stack,
+      threads.filter((thread) => thread.title === byHand[0]),
+    );
+    expect(shownOrder(threads)).toEqual([byHand[0]]);
+    await choose("Thread list options");
+    await choose("Top");
+  }
+  localStorage.removeItem(filterKey);
+  await using _again = await mountSidebar(stack, threads);
+  expect(shownOrder(threads)).toEqual(byHand);
+});
