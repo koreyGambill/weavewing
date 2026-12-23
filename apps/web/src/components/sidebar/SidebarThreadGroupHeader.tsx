@@ -1,4 +1,5 @@
 import type { EnvironmentThreadShell } from "@weave/client-runtime/state/models";
+import type { EnvironmentId, GroupCommand } from "@weave/contracts";
 import { scopedThreadKey, scopeThreadRef } from "@weave/client-runtime/environment";
 import { ChevronDownIcon } from "lucide-react";
 import { memo, useSyncExternalStore } from "react";
@@ -8,11 +9,8 @@ import { useUiStateStore } from "../../uiStateStore";
 import { resolveSidebarFolderDot, resolveThreadLastVisitedAt } from "../Sidebar.logic";
 import type { SidebarDropVerb } from "../Sidebar.logic";
 import type { SidebarDropBlock } from "./sidebarArcs.logic";
-import type {
-  SidebarGroupDropTarget,
-  SidebarGroupHitRow,
-  SidebarShelfHit,
-} from "./sidebarThreadGroups.logic";
+import { useNeeds } from "./SidebarArcs";
+import type { SidebarGroupHitRow, SidebarShelfHit } from "./sidebarThreadGroups.logic";
 import { activeThreadBorder } from "./sidebarRowStyles";
 import { ThreadLabelDot } from "./threadLabelAccent";
 
@@ -59,6 +57,7 @@ export const SidebarThreadGroupHeader = memo(function SidebarThreadGroupHeader(p
   navigationParent?: string | undefined;
   collapsed: boolean;
   hiddenThreads: readonly EnvironmentThreadShell[];
+  waitingCards: ReadonlySet<string>;
   /** Set while the closed group hides the open thread, so the header carries its selection. */
   openThreadOutline?: "green" | "yellow" | undefined;
   revealOpenThread?: ((row: HTMLElement) => (() => void) | undefined) | undefined;
@@ -68,7 +67,9 @@ export const SidebarThreadGroupHeader = memo(function SidebarThreadGroupHeader(p
   const holdsOpenThread = props.openThreadOutline !== undefined;
   const rowId = sidebarThreadGroupRowId(groupId);
   const localLastVisitedAtById = useUiStateStore((state) => state.threadLastVisitedAtById);
-  const dot = collapsed
+  // The rows' own reading of what needs the user, which also counts waiting cards.
+  const { needKeys } = useNeeds(hiddenThreads, props.waitingCards);
+  const statusDot = collapsed
     ? resolveSidebarFolderDot(
         hiddenThreads.map((thread) => ({
           ...thread,
@@ -81,10 +82,12 @@ export const SidebarThreadGroupHeader = memo(function SidebarThreadGroupHeader(p
         })),
       )
     : null;
+  const dot = needKeys.length > 0 && statusDot !== "failed" ? "attention" : statusDot;
   return (
     <li
       data-sidebar-group-header={groupId}
       data-testid="sidebar-thread-group"
+      data-sidebar-needs={needKeys.length > 0 ? JSON.stringify(needKeys) : undefined}
       className={cn(
         "relative mt-2 list-none first:mt-0 @max-[15rem]/thread-list:mt-1 @max-[15rem]/thread-list:first:mt-0",
         props.className,
@@ -160,11 +163,21 @@ export interface SidebarDropPlaces {
   readonly bottom: number;
 }
 
+/** Everything a drop writes, worked out while the mark that announces it is drawn. */
+export interface SidebarDropPlan {
+  readonly move: {
+    readonly environmentId: EnvironmentId;
+    readonly commands: readonly GroupCommand[];
+  } | null;
+  /** Saves the place, once the server has accepted the move. */
+  readonly save: (() => void) | null;
+}
+
 export interface SidebarGroupDropState {
   readonly top: number;
   /** Set to highlight these instead of drawing a line at `top`. */
   readonly regions?: readonly SidebarDropRegion[] | undefined;
-  readonly target: SidebarGroupDropTarget;
+  readonly plan: SidebarDropPlan;
 }
 
 /** Holds the live drop target outside React state, so a drag re-renders only the indicator. */
@@ -178,21 +191,9 @@ export function createSidebarGroupDropStore() {
   return {
     get: () => current,
     set(next: SidebarGroupDropState | null) {
-      if (
-        next === current ||
-        (next !== null &&
-          current !== null &&
-          next.top === current.top &&
-          next.regions === current.regions &&
-          next.target.groupId === current.target.groupId &&
-          next.target.beforeKey === current.target.beforeKey &&
-          next.target.placed === current.target.placed &&
-          next.target.beside?.id === current.target.beside?.id &&
-          next.target.beside?.side === current.target.beside?.side)
-      ) {
-        return;
-      }
+      const moved = next?.top !== current?.top || next?.regions !== current?.regions;
       current = next;
+      if (!moved) return;
       for (const listener of listeners) listener();
     },
     /** The Pinned or Settled drop under the pointer; only the held row and shelf header read it. */

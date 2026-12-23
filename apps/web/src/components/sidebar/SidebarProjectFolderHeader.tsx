@@ -6,6 +6,7 @@ import { type DragEvent, memo } from "react";
 import { cn } from "~/lib/utils";
 import type { SidebarProjectSnapshot } from "../../sidebarProjectGrouping";
 import { useUiStateStore } from "../../uiStateStore";
+import { useNeeds } from "./SidebarArcs";
 import { isProjectFolderDrag } from "./sidebarFolderDrag";
 import { resolveSidebarFolderDot, resolveThreadLastVisitedAt } from "../Sidebar.logic";
 import { ProjectFavicon } from "../ProjectFavicon";
@@ -42,6 +43,7 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
   group: SidebarProjectSnapshot;
   collapsed: boolean;
   hiddenThreads: readonly EnvironmentThreadShell[];
+  waitingCards: ReadonlySet<string>;
   /** Set while the closed folder hides the open thread, so the header carries its selection. */
   openThreadOutline?: "green" | "yellow" | undefined;
   revealOpenThread?: ((row: HTMLElement) => (() => void) | undefined) | undefined;
@@ -66,7 +68,9 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
     return event.clientY < bounds.top + bounds.height / 2 ? "before" : "after";
   };
   const localLastVisitedAtById = useUiStateStore((state) => state.threadLastVisitedAtById);
-  const dot = collapsed
+  // The rows' own reading of what needs the user, which also counts waiting cards.
+  const { needKeys } = useNeeds(hiddenThreads, props.waitingCards);
+  const statusDot = collapsed
     ? resolveSidebarFolderDot(
         hiddenThreads.map((thread) => ({
           ...thread,
@@ -79,9 +83,11 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
         })),
       )
     : null;
+  const dot = needKeys.length > 0 && statusDot !== "failed" ? "attention" : statusDot;
   return (
     <li
       data-testid="sidebar-project-folder"
+      data-sidebar-needs={needKeys.length > 0 ? JSON.stringify(needKeys) : undefined}
       data-sidebar-group-header={rowId}
       className={cn("group/project-folder relative mt-2 list-none first:mt-0", props.className)}
       {...(reorder === null

@@ -10,6 +10,7 @@ import {
 } from "@weave/contracts";
 import { DEFAULT_CLIENT_SETTINGS, type SidebarList } from "@weave/contracts/settings";
 import type * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
@@ -18,7 +19,8 @@ import "~/components/ChatView";
 // The drop indicator is positioned from measured layout, which needs the app's styles.
 import "~/index.css";
 import { DEFAULT_SIDEBAR_LIST } from "~/components/sidebar/sidebarFields";
-import { __setClientSettingsForTests } from "~/hooks/useSettings";
+import { __setClientSettingsForTests, getClientSettings } from "~/hooks/useSettings";
+import { updateSidebarSetting } from "~/hooks/useSidebarList";
 import { randomUUID } from "~/lib/utils";
 import { getRouter } from "~/router";
 import {
@@ -104,7 +106,11 @@ async function dragAbove(source: FakeThread, target: FakeThread) {
   );
 }
 
-async function dragRowAbove(source: () => HTMLElement, target: () => HTMLElement) {
+async function dragRowAbove(
+  source: () => HTMLElement,
+  target: () => HTMLElement,
+  beforeRelease?: () => void,
+) {
   // The shift guard ignores presses on rows that moved in the last 500ms; rows that settled after
   // the clock was frozen would count as just moved.
   vi.mocked(performance.now).mockReturnValue(performance.now() + 1e9);
@@ -119,7 +125,9 @@ async function dragRowAbove(source: () => HTMLElement, target: () => HTMLElement
     const y = from.y + 20 + (targetY() - from.y - 20) * step;
     await act(() => document.dispatchEvent(pointer("pointermove", x, y)));
   }
-  await act(() => document.dispatchEvent(pointer("pointerup", x, targetY())));
+  const releaseY = targetY();
+  if (beforeRelease) await act(beforeRelease);
+  await act(() => document.dispatchEvent(pointer("pointerup", x, releaseY)));
 }
 
 async function mountSidebar(stack: AsyncDisposableStack, threads: readonly FakeThread[]) {
@@ -147,6 +155,10 @@ interface Fixture {
   readonly tags?: ReadonlyArray<readonly string[]>;
   /** Leaves out the operate grant, which group edits need. */
   readonly readOnly?: boolean;
+  /** Pins the thread outside the folder. */
+  readonly pinnedOutside?: boolean;
+  /** Makes the server refuse group edits. */
+  readonly refusesGroupEdits?: boolean;
 }
 
 async function setup(stack: AsyncDisposableStack, fixture: Fixture) {
@@ -163,7 +175,12 @@ async function setup(stack: AsyncDisposableStack, fixture: Fixture) {
     const tagged: FakeThread = { ...thread, shell: { tags: [...tags] } };
     return tagged;
   });
-  const outside = threadWithHistory("delta", 1);
+  const outside: FakeThread = {
+    ...threadWithHistory("delta", 1),
+    ...(fixture.pinnedOutside
+      ? { shell: { pinnedAt: DateTime.makeUnsafe("2026-01-01T00:00:00.000Z") } }
+      : {}),
+  };
   const now = IsoDateTime.make("2026-01-01T00:00:00.000Z");
   const groupId = GroupId.make("5b0d4f0e-2f63-4d8e-9a55-1b2f3c4d5e6f");
   const snapshot: GroupProjection = fixture.inFolder
@@ -216,6 +233,7 @@ async function setup(stack: AsyncDisposableStack, fixture: Fixture) {
         importGroups: () => snapshot,
         dispatch: ({ commands }) => {
           groupCommands(commands);
+          if (fixture.refusesGroupEdits) throw new Error("Refused");
           return snapshot;
         },
       },
@@ -235,7 +253,7 @@ async function setup(stack: AsyncDisposableStack, fixture: Fixture) {
     document.dispatchEvent(pointer("pointerup", -100, 100));
   });
   const byTitle = (title: string | undefined) => threads.find((thread) => thread.title === title)!;
-  return { threads, byTitle, groupCommands };
+  return { threads, outside, groupId, byTitle, groupCommands };
 }
 
 it.each(
@@ -393,3 +411,72 @@ it("keeps the places of threads a filter hides when new threads are sent elsewhe
   await using _again = await mountSidebar(stack, threads);
   expect(shownOrder(threads)).toEqual(byHand);
 });
+
+const placedBy = (threads: readonly FakeThread[]) => {
+  const keys = new Map(threads.map((thread) => [keyOf(thread), thread.title] as const));
+  return (getClientSettings().sidebarThreadOrder ?? []).flatMap((key) => keys.get(key) ?? []);
+};
+
+it("puts a pinned thread in the folder and place it is dropped on", async () => {
+  await using stack = new AsyncDisposableStack();
+  const { threads, outside, groupId, groupCommands } = await setup(stack, {
+    group: "arcs",
+    order: "fixed",
+    inFolder: true,
+    pinnedOutside: true,
+  });
+  await using _sidebar = await mountSidebar(stack, [...threads, outside]);
+  await dragAbove(outside, threads[1]!);
+  await vi.waitFor(() =>
+    expect(groupCommands).toHaveBeenLastCalledWith([
+      { type: "membership.add", groupId, threadId: outside.id },
+    ]),
+  );
+  expect(threadCommands()).toContainEqual(
+    expect.objectContaining({ type: "thread.unpin", threadId: outside.id }),
+  );
+  await vi.waitFor(() =>
+    expect(placedBy([...threads, outside])).toEqual(
+      ["alpha", "delta", "bravo", "charlie"].map((name) => `Thread ${name}`),
+    ),
+  );
+});
+
+it("changes no order when the server refuses the move to a folder", async () => {
+  await using stack = new AsyncDisposableStack();
+  const { threads, outside, groupCommands } = await setup(stack, {
+    group: "arcs",
+    order: "fixed",
+    inFolder: true,
+    refusesGroupEdits: true,
+  });
+  await using _sidebar = await mountSidebar(stack, [...threads, outside]);
+  await dragAbove(outside, threads[1]!);
+  await expect.element(page.getByText("Could not update the folder or arc")).toBeVisible();
+  expect(groupCommands).toHaveBeenCalledTimes(1);
+  expect(getClientSettings().sidebarThreadOrder).toBeUndefined();
+  expect(getClientSettings().sidebarArcOrder).toBeUndefined();
+});
+
+it.each(["target", "source"] as const)(
+  "changes nothing when the %s closes under a drag",
+  async (closes) => {
+    await using stack = new AsyncDisposableStack();
+    const { threads, outside, groupId, groupCommands } = await setup(stack, {
+      group: "arcs",
+      order: "fixed",
+      inFolder: true,
+    });
+    await using _sidebar = await mountSidebar(stack, [...threads, outside]);
+    const [moved, over] = closes === "target" ? [outside, threads[2]!] : [threads[2]!, threads[0]!];
+    await dragRowAbove(
+      () => rowOf(moved)!,
+      () => rowOf(over)!,
+      () => updateSidebarSetting("sidebarClosedArcs", () => [groupId]),
+    );
+    await vi.waitFor(() => expect(rowOf(threads[0]!)).toBeNull());
+    expect(groupCommands).not.toHaveBeenCalled();
+    expect(getClientSettings().sidebarThreadOrder).toBeUndefined();
+    expect(getClientSettings().sidebarArcOrder).toBeUndefined();
+  },
+);

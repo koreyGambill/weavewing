@@ -271,6 +271,38 @@ describe("which folder a thread is in", () => {
   });
 });
 
+describe("moving a thread to another folder", () => {
+  const groups = [
+    { id: "from", kind: "group" as const },
+    { id: "to", kind: "group" as const, members: ["parent"] },
+    { id: "elsewhere", kind: "group" as const, members: ["filed"] },
+    { id: "chosen", parentId: "from", members: ["parent", "other"] },
+  ];
+  const fork = (id: string) =>
+    thread(id, 5, {
+      lineage: {
+        parentThreadId: ThreadId.make("parent"),
+        relationshipToParent: "fork",
+        rootThreadId: ThreadId.make("parent"),
+      },
+    } as Partial<SidebarArcThread>);
+  const threads = [thread("parent", 1), thread("other", 2), fork("fork"), fork("filed")];
+
+  it("wins over an arc the user chose in the old folder", () => {
+    const chosenArcs = { [`${environmentId}:parent`]: "chosen" };
+    const { entries } = layout(groups, threads, { chosenArcs });
+    expect(entries).toContainEqual(["to", [], ["parent", "fork"]]);
+    expect(entries).toContainEqual(["from", [["chosen", ["other"]]], []]);
+  });
+
+  it("takes its forks along, except one filed on its own", () => {
+    const { entries, loose } = layout(groups, threads);
+    expect(entries).toContainEqual(["to", [], ["parent", "fork"]]);
+    expect(entries).toContainEqual(["elsewhere", [], ["filed"]]);
+    expect(loose).toEqual([]);
+  });
+});
+
 describe("threads placed among the arcs", () => {
   const groups = [
     { id: "folder", kind: "group" as const, members: ["in", "in2"] },

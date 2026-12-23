@@ -106,7 +106,8 @@ function useThreadStates(threads: readonly Thread[], waitingCards: ReadonlySet<s
   });
 }
 
-function useNeeds(threads: readonly Thread[], waitingCards: ReadonlySet<string>) {
+/** What the user has to do among these threads, read the way their rows read it. */
+export function useNeeds(threads: readonly Thread[], waitingCards: ReadonlySet<string>) {
   const states = useThreadStates(threads, waitingCards);
   const needs = states.flatMap(({ of, need }) => (need === null ? [] : [{ of, need }]));
   return {
@@ -265,8 +266,8 @@ export const SidebarArcHeading = memo(function SidebarArcHeading(
   props: HeadingProps & {
     arc: SidebarArc<Thread>;
     compact: boolean;
-    /** Part of an open group. */
-    inArea: boolean;
+    /** The tree row of the open folder it is in. */
+    parentRow: string | undefined;
     fields: SidebarFields;
     onOpenThread: (thread: Thread) => void;
     onContextMenu: (arc: SidebarArc<Thread>, position: { x: number; y: number }) => void;
@@ -299,7 +300,8 @@ export const SidebarArcHeading = memo(function SidebarArcHeading(
         "relative list-none first:mt-0",
         // Nothing indents its rows, so space above sets a heading apart.
         compact ? "mt-2" : "mt-3",
-        props.inArea && sidebarAreaPart(compact ? "before:-top-2.5" : "before:-top-3.5"),
+        props.parentRow !== undefined &&
+          sidebarAreaPart(compact ? "before:-top-2.5" : "before:-top-3.5"),
       )}
       {...dragProps(arc.id, props.drag)}
     >
@@ -329,6 +331,7 @@ export const SidebarArcHeading = memo(function SidebarArcHeading(
                   type="button"
                   ref={(row) => (row === null ? undefined : props.revealOpenThread?.(row))}
                   data-sidebar-row={`group:${arc.id}`}
+                  data-sidebar-parent={props.parentRow}
                   aria-expanded={!collapsed}
                   aria-current={holdsOpenThread || undefined}
                   onClick={() => props.onToggle(arc.id)}
@@ -550,6 +553,7 @@ export const SidebarAreaHeading = memo(function SidebarAreaHeading(
           aria-expanded={!collapsed}
           aria-current={props.openThreadOutline !== undefined || undefined}
           aria-label={area.name}
+          aria-description={urgent ? `Needs you: ${urgent.need.text}` : undefined}
           onClick={() => props.onToggle(area.id)}
           onContextMenu={(event: MouseEvent) => {
             if (!onContextMenu) return;

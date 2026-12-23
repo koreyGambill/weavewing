@@ -1,5 +1,6 @@
 import appCss from "../index.css?inline";
 import { useSensor } from "@dnd-kit/core";
+import type { Atom } from "effect/reactivity";
 import {
   BearerConnectionTarget,
   type EnvironmentServerConfig,
@@ -50,6 +51,7 @@ import { THREAD_SIDEBAR_MIN_WIDTH } from "./threadSidebarWidth";
 import { useThreadRunningTerminalIds } from "../state/terminalSessions";
 import { SortableThreadRow } from "./sidebar/SidebarThreadRow";
 import { groupProjectionsAtom } from "../state/groups";
+import { waitingCardsEnvironmentIdsAtom } from "../state/threadQuestions";
 import { Sidebar as SidebarFrame, SidebarProvider } from "./ui/sidebar";
 
 vi.mock(import("../state/olderSettledShelf"), async (original) => {
@@ -856,6 +858,115 @@ describe("sidebar thread rename", () => {
 
       await expect.element(input).not.toBeInTheDocument();
       expect(updateMetadata).not.toHaveBeenCalled();
+    },
+  );
+});
+
+it.each(["computer", "project"] as const)(
+  "says on a closed %s heading that a thread in it waits for the user",
+  async (group) => {
+    const activeProject = project("active");
+    // Only the card says so; the thread's own status is quiet.
+    const waiting: EnvironmentThreadShell = {
+      ...threadShell(activeProject.id, 0),
+      waiting: [
+        {
+          kind: "question",
+          ref: "Q1",
+          key: "Q1",
+          title: "Pick a color",
+          state: "open",
+          since: "2026-01-01T00:00:00.000Z",
+        },
+      ],
+    } as unknown as EnvironmentThreadShell;
+    vi.mocked(useProjects).mockReturnValue([activeProject]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([waiting]);
+    vi.mocked(useThreadRouteTarget).mockReturnValue(null);
+    using restore = new DisposableStack();
+    const previousSettings = getClientSettings();
+    restore.defer(() => __setClientSettingsForTests(previousSettings));
+    restore.defer(() => localStorage.removeItem("weave:sidebar:group-by-collapsed"));
+    const cards = waitingCardsEnvironmentIdsAtom as Atom.Writable<ReadonlyArray<EnvironmentId>>;
+    appAtomRegistry.set(cards, [activeProject.environmentId]);
+    restore.defer(() => appAtomRegistry.set(cards, []));
+    __setClientSettingsForTests({
+      ...previousSettings,
+      sidebarList: { ...DEFAULT_SIDEBAR_LIST, group },
+    });
+    await using screen = await render(
+      <AppAtomRegistryProvider>
+        <SidebarProvider>
+          <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+        </SidebarProvider>
+      </AppAtomRegistryProvider>,
+    );
+    const row = screen.getByRole("button", { name: /^Thread 0/ });
+    await expect.element(row).toBeVisible();
+    const heading = screen.container.querySelector("li[data-sidebar-group-header] > button")!;
+    expect(heading.textContent).not.toContain("needs you");
+    await act(() => (heading as HTMLElement).click());
+    await expect.element(row).not.toBeInTheDocument();
+    expect(heading.textContent).toContain("needs you");
+    // The strip that counts needs out of view reads this mark.
+    expect(heading.parentElement!.dataset.sidebarNeeds).toContain("thread-0");
+    await act(() => (heading as HTMLElement).click());
+  },
+);
+
+describe("the open thread in a shelf", () => {
+  const activeProject = project("active");
+  const parked = (state: "settled" | "snoozed", index: number) =>
+    makeThreadFixture({
+      environmentId: activeProject.environmentId,
+      projectId: activeProject.id,
+      id: ThreadId.make(`${state}-${index}`),
+      title: `Parked ${state} ${index}`,
+      ...(state === "settled"
+        ? { settledOverride: "settled", settledAt: "2026-01-01T00:00:00.000Z" }
+        : { snoozedAt: "2026-01-01T00:00:00.000Z", snoozedUntil: "2999-01-01T00:00:00.000Z" }),
+    });
+
+  it.each(["settled", "snoozed"] as const)(
+    "stays visible while %s is closed, and past its first page",
+    async (state) => {
+      const threads = Array.from({ length: 40 }, (_, index) => parked(state, index));
+      const open = threads[39]!;
+      vi.mocked(useProjects).mockReturnValue([activeProject]);
+      vi.mocked(useQuietThreadShells).mockReturnValue(threads);
+      vi.mocked(useThreadRouteTarget).mockReturnValue({
+        kind: "server",
+        threadRef: { environmentId: activeProject.environmentId, threadId: open.id },
+      });
+      vi.mocked(useServerConfigs).mockReturnValue(
+        new Map([
+          [
+            activeProject.environmentId,
+            {
+              scratchWorkspaceRoot: null,
+              shellThreadFamilies: false,
+            } as unknown as EnvironmentServerConfig,
+          ],
+        ]),
+      );
+      await using screen = await render(
+        <SidebarProvider>
+          <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+        </SidebarProvider>,
+      );
+      const rows = () =>
+        [...screen.container.querySelectorAll("[data-thread-item]")].map((row) =>
+          row.getAttribute("data-thread-item"),
+        );
+      const shelf = screen.container.querySelector<HTMLElement>(
+        `[data-sidebar-row="shelf:${state}"]`,
+      )!;
+      if (shelf.getAttribute("aria-expanded") === "true") await act(() => shelf.click());
+      expect(rows()).toEqual([expect.stringContaining(open.id)]);
+      await act(() => shelf.click());
+      expect(rows().length).toBeGreaterThan(1);
+      expect(rows()).toContainEqual(expect.stringContaining(open.id));
+      await act(() => shelf.click());
     },
   );
 });

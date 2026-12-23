@@ -237,7 +237,7 @@ export function layoutSidebarArcs<T extends SidebarArcThread>(input: {
         ? place(parentKey, new Set([...trail, key]))
         : undefined;
     const arc =
-      every.find(({ id }) => id === input.chosenArcs[key]) ??
+      joined.find(({ id }) => id === input.chosenArcs[key]) ??
       led ??
       joined.find(({ id }) => id === parentHome) ??
       joined.find((candidate) => {
@@ -357,9 +357,17 @@ export function layoutSidebarArcs<T extends SidebarArcThread>(input: {
     ];
   });
 
-  const folderOf = (key: string) => {
+  const folderOf = (key: string, seen: ReadonlySet<string> = new Set()): string | null => {
     const arc = arcs.find(({ id }) => id === home.get(key));
-    return ownFolder(key) ?? (arc === undefined ? null : areaOf(arc));
+    const folder = ownFolder(key) ?? (arc === undefined ? null : areaOf(arc));
+    if (folder !== null || arc !== undefined || seen.has(key)) return folder;
+    // A fork the user never filed goes where its parent is.
+    const thread = byKey.get(key);
+    const { parentThreadId = null, relationshipToParent } = thread?.lineage ?? {};
+    if (thread === undefined || parentThreadId === null || relationshipToParent !== "fork")
+      return null;
+    const parent = threadKeyOf({ environmentId: thread.environmentId, id: parentThreadId });
+    return here.has(parent) ? folderOf(parent, new Set([...seen, key])) : null;
   };
   const unplaced = input.threads.filter((thread) => !input.byArc || !home.has(threadKeyOf(thread)));
   const areas = folders.flatMap((group): SidebarArcArea<T>[] => {
