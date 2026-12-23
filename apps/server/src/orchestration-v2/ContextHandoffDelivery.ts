@@ -35,6 +35,7 @@ import {
   selectHistory,
   selectRecentHistory,
 } from "@weave/provider-core/server/handoffBudget";
+import { isContextRewindContinuation, quotedRewindContinuation } from "./contextRewind.ts";
 import { sampleSwitchSources } from "./ProviderSwitchSources.ts";
 
 const USER_HEADING = "User message:";
@@ -75,6 +76,7 @@ export function loneMessageText(
   opensThread: boolean,
 ): string {
   const { origin } = message;
+  if (isContextRewindContinuation(origin)) return quotedRewindContinuation(text);
   const fromAgent =
     origin?.kind === "subagent" ||
     (origin?.kind === "thread" && !(opensThread && origin.event === "message"));

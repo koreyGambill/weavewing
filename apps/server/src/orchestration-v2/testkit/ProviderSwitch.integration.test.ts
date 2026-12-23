@@ -10522,7 +10522,10 @@ describe("orchestration v2 provider switching", () => {
               yield* sendTo(root, "continue from the prefix");
               const next = (yield* Ref.get(capturedTurns)).at(-1)!;
               assert.equal(next.providerThreadId, main.thread.activeProviderThreadId);
-              assert.include(next.text, `Context rewind: summary of 1 turn\n\n${SUMMARY}`);
+              assert.include(
+                next.text,
+                `Context rewind: summary of 1 turn\n\n${quotedText(SUMMARY)}\n\n`,
+              );
               assert.include(next.text, "The turn after it was removed from your context");
               assert.include(next.text, "Files were not restored");
               assert.include(next.text, "continue from the prefix");

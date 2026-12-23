@@ -55,6 +55,13 @@ it.each([
     sent: "/review it",
   },
   { name: "a schedule", message: schedule, text: "/triage", opensThread: false, sent: "/triage" },
+  {
+    name: "the agent itself after a rewind",
+    message: { ...peer, origin: { kind: "system" as const, event: "context rewind" } },
+    text: `Context rewind: summary of 2 tool calls\n\n${report}`,
+    opensThread: false,
+    sent: `Context rewind: summary of 2 tool calls\n\n${quotedReport}`,
+  },
   { name: "a command", message: peer, text: "/compact", opensThread: false, sent: "/compact" },
 ])("sends a lone message from $name", ({ message, text, opensThread, sent }) => {
   expect(loneMessageText(message, text, opensThread)).toBe(sent);
