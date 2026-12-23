@@ -11,6 +11,7 @@ import {
 import * as Schema from "effect/Schema";
 import { safeDecodeURIComponent } from "@weave/shared/markdownLinks";
 import type { EnvironmentThreadShell } from "@weave/client-runtime/state/models";
+import { goalsAsks } from "@weave/client-runtime/goal-brief";
 import { openInitiative } from "./openInitiative";
 import { AsyncResult, Atom } from "effect/reactivity";
 import {
@@ -19,6 +20,7 @@ import {
   FlagIcon,
   MessageCircleQuestionIcon,
   MoreHorizontalIcon,
+  ShieldQuestionIcon,
 } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import { cn } from "../../lib/utils";
@@ -44,6 +46,7 @@ import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../
 import { Textarea } from "../ui/textarea";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { GoalHistory } from "./GoalHistory";
+import { useOpenAsk } from "./GoalAnswers";
 import { GoalEditor } from "./GoalRows";
 import { ThreadLink } from "./GoalAssignments";
 import { GoalList } from "./GoalsStrip";
@@ -55,6 +58,7 @@ import { InitiativeTrackerLinks } from "./InitiativeTrackerLinks";
 import { GoalFlagList } from "../flags/GoalFlagList";
 import {
   canLeadInitiative,
+  goalFinished,
   goalLinkedThreads,
   initiativeGoals,
   initiativeRequests,
@@ -321,6 +325,12 @@ function InitiativeContent({
     scope,
   );
   const openRequest = useOpenGoalRequest();
+  const openAsk = useOpenAsk();
+  // Approvals and input the goals' threads stop on, as each goal lists them under You.
+  const stops = goalFinished(initiative.status)
+    ? []
+    : goalsAsks(goals, { threads, live: scope.live }).filter(({ kind }) => kind !== "question");
+  const needed = stops.length + questions.length;
   const related = relatedInitiatives(projection, initiative);
   const chips = initiativeProjects(
     initiative,
@@ -526,17 +536,13 @@ function InitiativeContent({
                 </p>
               )}
             </Block>
-            <Block
-              title="Needs you"
-              count={incomplete ? `${questions.length}+` : questions.length}
-              className="order-2"
-            >
+            <Block title="Needs you" count={incomplete ? `${needed}+` : needed} className="order-2">
               {incomplete && (
                 <p className="text-xs text-muted-foreground">
                   Some threads here can't be checked, so this may be incomplete.
                 </p>
               )}
-              {questions.length === 0 ? (
+              {needed === 0 ? (
                 <p className="text-sm text-muted-foreground">
                   {incomplete
                     ? "No tagged question found in the threads that can be checked."
@@ -544,6 +550,28 @@ function InitiativeContent({
                 </p>
               ) : (
                 <ul>
+                  {stops.map((stop) => (
+                    <li key={stop.id} className="border-t border-border first:border-t-0">
+                      <button
+                        type="button"
+                        className="flex w-full gap-2 py-1.5 text-left text-sm hover:bg-accent/40"
+                        onClick={() => openAsk(stop)}
+                      >
+                        <ShieldQuestionIcon
+                          aria-hidden
+                          className="mt-0.5 size-3.5 shrink-0 text-warning-foreground"
+                        />
+                        <span className="min-w-0 flex-1">
+                          <span className="block break-words">{stop.text}</span>
+                          {stop.at && (
+                            <span className="block text-xs text-muted-foreground">
+                              <RelativeTime timestamp={stop.at} />
+                            </span>
+                          )}
+                        </span>
+                      </button>
+                    </li>
+                  ))}
                   {questions.map((question) => (
                     <li key={question.id} className="border-t border-border first:border-t-0">
                       <button

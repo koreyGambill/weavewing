@@ -4,12 +4,15 @@ import {
   AuthOrchestrationReadScope,
   AuthStandardClientScopes,
   EnvironmentId,
+  GoalCheckId,
   GoalDecisionId,
   GroupId,
   GroupError,
   GroupMembershipId,
   MessageId,
+  NodeId,
   RunId,
+  RuntimeRequestId,
   ThreadId,
   WS_METHODS,
   type AuthEnvironmentScope,
@@ -58,6 +61,7 @@ import {
   setFakeServerSettings,
   threadWithHistory,
   type FakeDriver,
+  type FakeThread,
 } from "../../../test/fakeEnvironment";
 import { act, render } from "../../../test/render";
 import { useSideToolPreferences } from "../SideToolFrame";
@@ -139,6 +143,13 @@ const setup = Effect.fnUntraced(function* (
      * first turn, citing Q3 and the helper's first message as its source.
      */
     decisionSource?: boolean;
+    /**
+     * Links the lead's working subagent to First goal, whose own subagent waits for approval, and
+     * marks one of First goal's checks as in progress.
+     */
+    approval?: boolean;
+    /** Leaves First goal one decision, which was withdrawn. */
+    withdrawn?: boolean;
   } = {},
 ) {
   const previous = getClientSettings();
@@ -217,6 +228,39 @@ const setup = Effect.fnUntraced(function* (
         )
       : {}),
   };
+  const requestId = RuntimeRequestId.make("deploy-request");
+  const coordinator = {
+    ...threadWithHistory("coordinator", 1),
+    title: "Coordinator",
+    subagentOf: lead.id,
+    shell: { status: "running" as const },
+  };
+  const deployer: FakeThread = {
+    ...threadWithHistory("deployer", 1),
+    title: "Deployer",
+    subagentOf: coordinator.id,
+    shell: {
+      pendingRuntimeRequest: {
+        id: requestId,
+        kind: "command",
+        createdAt: DateTime.makeUnsafe(timestamp),
+      },
+    },
+    runtimeRequests: [
+      {
+        id: requestId,
+        nodeId: NodeId.make("deployer-node"),
+        providerTurnId: null,
+        nativeRequestRef: null,
+        kind: "command",
+        status: "pending",
+        responseCapability: { type: "not_resumable", reason: "Its run ended" },
+        createdAt: DateTime.makeUnsafe(timestamp),
+        resolvedAt: null,
+      },
+    ],
+  };
+  const asking = options.approval ? [coordinator, deployer] : [];
   const workers = (options.assigned ?? []).map(({ status, startedAt }, index) => ({
     ...threadWithHistory(`worker-${index}`, 1),
     title: `Worker ${index}`,
@@ -305,6 +349,46 @@ const setup = Effect.fnUntraced(function* (
         ? { addedBy: { kind: "thread" as const, environmentId: ENVIRONMENT_ID, threadId: lead.id } }
         : {}),
     });
+  if (options.approval) {
+    initial.memberships.push({
+      ...initial.memberships[1]!,
+      id: GroupMembershipId.make(randomUUID()),
+      groupId: firstId,
+      thread: { environmentId: ENVIRONMENT_ID, threadId: coordinator.id },
+    });
+    initial.groups[2] = {
+      ...initial.groups[2]!,
+      checks: [
+        {
+          id: GoalCheckId.make(randomUUID()),
+          title: "Checked on a phone",
+          kind: "verification",
+          status: "running",
+          version: 1,
+          recordedBy: { kind: "user" },
+          recordedAt: timestamp,
+          withdrawn: false,
+        },
+      ],
+    };
+  }
+  if (options.withdrawn)
+    initial.groups[1] = {
+      ...initial.groups[1]!,
+      decisions: [
+        {
+          id: GoalDecisionId.make(randomUUID()),
+          version: 2,
+          kind: "product",
+          choice: "Ship on Friday",
+          rationale: "The release train leaves then.",
+          decidedBy: "user",
+          recordedBy: { kind: "user" },
+          recordedAt: timestamp,
+          withdrawn: true,
+        },
+      ],
+    };
   if (options.wider) {
     const relatedId = GroupId.make(randomUUID());
     initial.groups.push({
@@ -428,7 +512,7 @@ const setup = Effect.fnUntraced(function* (
   let statusChanges = 0;
   const sequenceBump = () => ++statusChanges * 1000;
   const environment = installFakeEnvironment(
-    [lead, helper, ...workers],
+    [lead, helper, ...workers, ...asking],
     options.scopes ? { scopes: options.scopes } : {},
   );
   const subscription = answerRpc(WS_METHODS.groupsSubscribe, subscribe);
@@ -868,8 +952,9 @@ it.effect(
         await page.getByRole("option", { name: "Helper thread", exact: true }).click();
         await dialog.getByRole("button", { name: "Link thread" }).click();
         await openMore("Renamed goal", "Threads", strip);
+        const linked = strip.getByRole("region", { name: "Goal threads" });
         await expect
-          .element(strip.getByRole("link", { name: "Helper thread", exact: true }))
+          .element(linked.getByRole("link", { name: "Helper thread", exact: true }))
           .toBeVisible();
         await goalAction("Renamed goal", "Link thread");
         await expect.element(dialog.getByRole("button", { name: "Link thread" })).toBeDisabled();
@@ -879,7 +964,7 @@ it.effect(
         await userEvent.keyboard("{Escape}");
         await strip.getByRole("button", { name: "Unlink Helper thread" }).click();
         await expect
-          .element(strip.getByRole("link", { name: "Helper thread", exact: true }))
+          .element(linked.getByRole("link", { name: "Helper thread", exact: true }))
           .not.toBeInTheDocument();
         expect(fixture.commands.map(({ type }) => type)).toEqual([
           "group.set-status",
@@ -956,7 +1041,7 @@ it.effect("lists each led initiative's goals one line each and opens a goal's no
       expect(first.parentElement!.textContent!.split("The first draft is ready.")).toHaveLength(2);
       await goalLine("First goal").click();
       const other = goalLine("Other goal");
-      expect(other.element().parentElement!.textContent).toContain("No session linked");
+      expect(other.element().parentElement!.textContent).toContain("No thread linked");
       // With nothing recorded, one muted line says so instead of three empty answers.
       const blank = strip.getByText("No note, checks or questions yet", { exact: true });
       await expect.element(blank).not.toBeInTheDocument();
@@ -1428,11 +1513,12 @@ it.effect("shows a goal’s recorded changes on its full card without opening an
     yield* Effect.promise(async () => {
       await using _app = await openApp(fixture.pageUrl);
       const card = page.getByRole("article", { name: "First goal", exact: true });
+      // Nothing reads the history until it is asked for.
+      expect(fixture.loadHistory).not.toHaveBeenCalled();
       await openMore("First goal", "History", card);
       await expect.element(card.getByRole("list", { name: "Timeline" })).toBeVisible();
       const toggle = card.getByRole("button", { name: "Every change", exact: true });
       await expect.element(toggle).toBeVisible();
-      expect(fixture.loadHistory).not.toHaveBeenCalled();
       await toggle.click();
       const history = card.getByRole("region", { name: "Every change" });
       await expect.element(history.getByText("A user", { exact: true })).toBeVisible();
@@ -1643,10 +1729,11 @@ it.effect("recovers the completion note from older history in Arc and Goals", ()
     using fixture = yield* setup({ completed: true });
     yield* Effect.promise(async () => {
       await using app = await openApp(fixture.pageUrl);
+      // Nothing reads the history until it is asked for.
+      expect(fixture.loadHistory).not.toHaveBeenCalled();
       await openMore("First goal", "History");
       const disclosure = page.getByRole("button", { name: "Completion report", exact: true });
       await expect.element(disclosure).toBeVisible();
-      expect(fixture.loadHistory).not.toHaveBeenCalled();
       await disclosure.click();
 
       const report = page.getByRole("region", { name: "Completion report" });
@@ -2043,6 +2130,62 @@ it.effect("keeps a tagged goal's name selectable apart from its summary on a nar
   }),
 );
 
+it.effect("counts, lists first and opens the exact approval a helper's helper waits on", () =>
+  Effect.gen(function* () {
+    using fixture = yield* setup({ approval: true, requests: true });
+    yield* Effect.promise(async () => {
+      {
+        await using _app = await openApp(fixture.pageUrl);
+        const needsYou = page.getByRole("region", { name: "Needs you" });
+        await expect.element(needsYou.getByText("Deployer wants your approval")).toBeVisible();
+        // Two tagged questions and the approval.
+        await expect.element(needsYou.getByText("3", { exact: true })).toBeVisible();
+      }
+      await using app = await openApp(`/${ENVIRONMENT_ID}/${fixture.lead.id}`);
+      const strip = page.getByRole("region", { name: "Arc goals" });
+      await goalsButton().click();
+      await expect.element(strip.getByText("2 on you", { exact: true })).toBeVisible();
+      await goalLine("Other goal").click();
+      // A check marked in progress stays still while no thread works on its goal.
+      await expect.element(strip.getByRole("img", { name: "In progress" })).toBeVisible();
+      await goalLine("First goal").click();
+      const actions = strip.getByRole("button", { name: /^(Review|Answer): / });
+      await expect.poll(() => actions.elements().length).toBe(2);
+      expect(actions.elements()[0]!.getAttribute("aria-label")).toBe(
+        "Review: Deployer wants your approval",
+      );
+      await actions.first().click();
+      await expect
+        .poll(() => document.activeElement?.id, { timeout: 5000 })
+        .toBe("pending-approval-deploy-request");
+      expect(app.appRouter.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${fixture.lead.id}`);
+    });
+  }),
+);
+
+it.effect("closes More, not the panel around it, on Escape, and keeps withdrawn decisions", () =>
+  Effect.gen(function* () {
+    using fixture = yield* setup({
+      withdrawn: true,
+      scopes: [AuthOrchestrationReadScope],
+    });
+    yield* Effect.promise(async () => {
+      await using _app = await openApp(
+        `/${ENVIRONMENT_ID}/${fixture.lead.id}?focusGoal=${fixture.firstId}`,
+      );
+      const strip = page.getByRole("region", { name: "Arc goals" });
+      await openMore("First goal", "Decisions", strip);
+      await expect.element(strip.getByText("Ship on Friday")).toBeVisible();
+      await userEvent.keyboard("{Escape}");
+      await expect.element(strip.getByText("Ship on Friday")).not.toBeInTheDocument();
+      const more = strip.getByRole("button", { name: "More about First goal", exact: true });
+      await expect.element(more).toHaveFocus();
+      await userEvent.keyboard("{Escape}");
+      await expect.element(strip).not.toBeInTheDocument();
+    });
+  }),
+);
+
 const emptyWorkspace = {
   revision: 1,
   items: [],
@@ -2195,13 +2338,13 @@ it.effect(
               command.status === "done",
           );
         await expect.element(goalLine("Sub B")).toBeVisible();
-        await expect.element(strip.getByText("No checks yet · 1 of 2 parts")).toBeVisible();
+        await expect.element(strip.getByText("No checks yet · 1 of 2 parts done")).toBeVisible();
         await expect.element(strip.getByText("3 open goals", { exact: true })).toBeVisible();
         await expect.element(offer).not.toBeInTheDocument();
 
         await stripGoalAction("Sub B", "Mark done");
         await expect
-          .element(offer.getByText("Both subgoals are done. Finish First goal too?"))
+          .element(offer.getByText("Both parts are done. Finish First goal too?"))
           .toBeVisible();
         expect(finishCommands()).toEqual([]);
         await expect.element(goalLine("First goal")).toBeVisible();
@@ -2215,22 +2358,22 @@ it.effect(
         // Reopening a subgoal withdraws the offer; settling it again asks again, naming the drop.
         await strip.getByRole("button", { name: "2 finished goals" }).click();
         await stripGoalAction("Sub B", "Reopen");
-        await expect.element(strip.getByText("1/2 done")).toBeVisible();
+        await expect.element(strip.getByText("1/2 parts")).toBeVisible();
         await expect.element(offer).not.toBeInTheDocument();
         await stripGoalAction("Sub B", "Drop");
         await expect
           .element(
-            offer.getByText("Its subgoals are settled: 1 done, 1 dropped. Finish First goal too?"),
+            offer.getByText("Its parts are settled: 1 done, 1 dropped. Finish First goal too?"),
           )
           .toBeVisible();
         expect(finishCommands()).toEqual([]);
 
         const addSubgoal = async (parent: string, name: string) => {
-          await stripGoalAction(parent, "Add subgoal");
+          await stripGoalAction(parent, "Add part");
           const dialog = page.getByRole("dialog");
           await expect.element(dialog.getByText(`Under ${parent}`)).toBeVisible();
           await dialog.getByRole("textbox", { name: "Name" }).fill(name);
-          await dialog.getByRole("button", { name: "Add subgoal" }).click();
+          await dialog.getByRole("button", { name: "Add part" }).click();
           await expect.element(goalLine(name)).toBeVisible();
         };
         await addSubgoal("First goal", "Sub C");
@@ -2244,12 +2387,12 @@ it.effect(
         );
         // A finished child does not settle the parent while its own subgoal is still open.
         await stripGoalAction("Sub C", "Mark done");
-        await expect.element(strip.getByText("2/4 done · 1 dropped")).toBeVisible();
+        await expect.element(strip.getByText("2/4 parts · 1 dropped")).toBeVisible();
         await expect.element(offer).not.toBeInTheDocument();
         await stripGoalAction("Sub D", "Mark done");
         await expect
           .element(
-            offer.getByText("Its subgoals are settled: 3 done, 1 dropped. Finish First goal too?"),
+            offer.getByText("Its parts are settled: 3 done, 1 dropped. Finish First goal too?"),
           )
           .toBeVisible();
         expect(finishCommands()).toEqual([]);
@@ -2276,11 +2419,11 @@ it.effect(
         const deepest = goalLine("Deepest open subgoal");
         await expect.element(deepest).toBeVisible();
         for (const name of ["First goal", "Level 1", "Level 4"])
-          await expect.element(goalLine(name)).toHaveAccessibleName(/shown for its open subgoals/);
+          await expect.element(goalLine(name)).toHaveAccessibleName(/shown for its open parts/);
         await expect.element(strip.getByText("2 open goals", { exact: true })).toBeVisible();
         // Progress counts every level beneath a goal, so the open deepest subgoal still shows.
-        await expect.element((await goalRow("First goal")).getByText("4/5 done")).toBeVisible();
-        await expect.element((await goalRow("Level 1")).getByText("3/4 done")).toBeVisible();
+        await expect.element((await goalRow("First goal")).getByText("4/5 parts")).toBeVisible();
+        await expect.element((await goalRow("Level 1")).getByText("3/4 parts")).toBeVisible();
         await expect.element(strip.getByRole("status")).not.toBeInTheDocument();
         const stripBox = strip.element().getBoundingClientRect();
         const rowBox = (await goalRow("Deepest open subgoal")).element().getBoundingClientRect();
@@ -2480,7 +2623,7 @@ it.effect(
         await using _app = await openApp(`/${ENVIRONMENT_ID}/${fixture.lead.id}`);
         await goalsButton().click();
         const strip = page.getByRole("region", { name: "Arc goals" });
-        await expect.element(strip.getByText("1 session working", { exact: true })).toBeVisible();
+        await expect.element(strip.getByText("1 thread working", { exact: true })).toBeVisible();
         await expect.element(strip.getByText("2 open goals", { exact: true })).toBeVisible();
         const names = () =>
           [
@@ -2535,7 +2678,7 @@ it.effect(
         const before = moreOffset();
         await openMore("Other goal", "Threads", strip);
         expect(moreOffset()).toBe(before);
-        const sessions = strip.getByRole("region", { name: "Sessions" });
+        const sessions = strip.getByRole("region", { name: "Goal threads" });
         await expect.element(sessions.getByText("Worker 0")).toBeVisible();
         await expect.element(sessions.getByText(/^running · /)).toBeVisible();
         await expect.element(sessions.getByText(/^last run completed · /).first()).toBeVisible();
@@ -2584,7 +2727,7 @@ it.effect(
         await goalAction("Other goal", "Mark done");
         // A finished goal's running helper neither counts in the header nor spins its marker.
         await expect
-          .element(strip.getByText("1 session working", { exact: true }))
+          .element(strip.getByText("1 thread working", { exact: true }))
           .not.toBeInTheDocument();
         await strip.getByRole("button", { name: "1 finished goal" }).click();
         const done = await goalRow("Other goal");

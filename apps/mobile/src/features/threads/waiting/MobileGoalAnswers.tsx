@@ -1,17 +1,23 @@
 import {
   GOAL_ASK_ACTION,
   goalAskDetail,
+  goalAskExcerpt,
   goalBrief,
   goalCheckDetail,
+  goalHiddenAsksLabel,
+  goalLeadingAsks,
   goalLeadingChecks,
   goalProofLabel,
+  goalRevisionLabel,
+  goalTestedElsewhere,
   goalTimeline,
   type GoalAsk,
   type GoalBrief,
 } from "@weave/client-runtime/goal-brief";
 import { assignmentStateLabel } from "@weave/client-runtime/goal-runtime";
 import type { InitiativeGoalRow } from "@weave/client-runtime/goals";
-import type { GoalCheck, ScopedThreadRef } from "@weave/contracts";
+import type { EnvironmentThreadShell } from "@weave/client-runtime/state/models";
+import type { EnvironmentId, GoalCheck, GroupId, ScopedThreadRef } from "@weave/contracts";
 import { useState, type ReactNode } from "react";
 import { Pressable, View } from "react-native";
 
@@ -20,36 +26,41 @@ import { AppText as Text } from "../../../components/ui/AppText";
 import { cn } from "../../../lib/cn";
 import { useNowMinuteMs } from "../../../lib/clock";
 import { tryOpenExternalUrl } from "../../../lib/openExternalUrl";
+import { useGroupHistory, useLiveShellEnvironments } from "../../../state/groups";
 import { useThreadQuestionsWorkspace } from "../../../state/thread-questions";
 
-type OpenThread = (thread: ScopedThreadRef) => void;
+/** Opens a thread, on one of its questions when given. */
+export type OpenGoalThread = (thread: ScopedThreadRef, questionId?: string) => void;
 
 const CHECK_LABEL: Record<GoalCheck["status"], string> = {
   failed: "Failed",
-  running: "Being checked",
+  running: "In progress",
   pending: "Not checked yet",
   passed: "Passed",
   waived: "Waived",
   skipped: "Skipped",
 };
 
-/** Asks listed before the rest fold behind a count. */
-const ASK_LIMIT = 2;
 /** Steps shown before the earlier ones are asked for. */
 const STEP_LIMIT = 6;
 
 /** An opened goal in three answers: what is happening, what it needs from you, what proves it. */
 export function MobileGoalAnswers(props: {
   readonly row: InitiativeGoalRow;
+  readonly threads: readonly EnvironmentThreadShell[];
   readonly openFlags: number;
-  readonly openThread: OpenThread;
+  readonly openThread: OpenGoalThread;
+  /** Opens the goal's More, which holds the whole note. */
+  readonly onOpenMore: () => void;
 }) {
-  const brief = goalBrief(props.row, useNowMinuteMs());
+  const now = useNowMinuteMs();
+  const live = useLiveShellEnvironments();
+  const brief = goalBrief(props.row, { now, threads: props.threads, live });
   if (brief.blank && props.openFlags === 0)
     return <Text className="text-sm text-foreground-muted">No note, checks or questions yet</Text>;
   return (
     <View className="gap-2">
-      <Now brief={brief} openThread={props.openThread} />
+      <Now brief={brief} openThread={props.openThread} onOpenMore={props.onOpenMore} />
       {brief.closed ? null : (
         <You brief={brief} openFlags={props.openFlags} openThread={props.openThread} />
       )}
@@ -93,18 +104,25 @@ function MoreButton(props: {
   );
 }
 
-function Now(props: { readonly brief: GoalBrief; readonly openThread: OpenThread }) {
-  const { now, earlier, threads, closed } = props.brief;
+function Now(props: {
+  readonly brief: GoalBrief;
+  readonly openThread: OpenGoalThread;
+  readonly onOpenMore: () => void;
+}) {
+  const { now, ran, note, threads, closed } = props.brief;
   const [first] = threads;
   return (
     <Answer label={closed ? "Result" : "Now"}>
       {now ? (
-        <Text
-          className={cn("text-sm", now.quiet ? "text-foreground-muted" : "text-foreground")}
-          numberOfLines={5}
-        >
+        <Text className={cn("text-sm", now.quiet ? "text-foreground-muted" : "text-foreground")}>
           {now.text}
           <Age at={now.at} />
+        </Text>
+      ) : null}
+      {note && !note.last ? (
+        <Text className="text-sm text-foreground">
+          {note.text}
+          <Age at={note.at} />
         </Text>
       ) : null}
       {first ? (
@@ -120,52 +138,88 @@ function Now(props: { readonly brief: GoalBrief; readonly openThread: OpenThread
           </Text>
         </Pressable>
       ) : null}
-      {earlier ? (
-        <Text className="text-sm text-foreground-muted" numberOfLines={3}>
+      {ran ? (
+        <Pressable
+          accessibilityRole="link"
+          accessibilityHint="Opens the thread"
+          className="min-h-11 justify-center active:bg-subtle"
+          onPress={() => props.openThread(ran.thread)}
+        >
+          <Text className="text-sm text-primary-text">
+            {ran.title}{" "}
+            <Text className={ran.failed ? "text-danger-foreground" : "text-foreground-muted"}>
+              {ran.label}
+            </Text>
+            <Age at={ran.at} />
+          </Text>
+        </Pressable>
+      ) : null}
+      {note?.last ? (
+        <Text className="text-sm text-foreground-muted">
           Last note
-          <Age at={earlier.at} />: {earlier.text}
+          <Age at={note.at} />:{" "}
+          <Text className={note.overtaken ? undefined : "text-foreground"}>{note.text}</Text>
         </Text>
+      ) : null}
+      {note?.partial ? (
+        <MoreButton expanded={false} label="More of this note" onPress={props.onOpenMore} />
       ) : null}
     </Answer>
   );
 }
 
-function Ask(props: { readonly ask: GoalAsk; readonly openThread: OpenThread }) {
+function Ask(props: { readonly ask: GoalAsk; readonly openThread: OpenGoalThread }) {
   const { ask } = props;
   const { workspace } = useThreadQuestionsWorkspace(ask.kind === "question" ? ask.thread : null);
   const { text, suggestion } = goalAskDetail(ask, workspace?.questions);
   const action = GOAL_ASK_ACTION[ask.kind];
+  const [whole, setWhole] = useState(false);
+  const excerpt = goalAskExcerpt(text);
   return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={`${action}: ${text}${suggestion ? `. Suggested: ${suggestion}` : ""}`}
-      accessibilityHint="Opens the thread"
-      className="min-h-11 flex-row items-start gap-3 active:bg-subtle"
-      onPress={() => props.openThread(ask.thread)}
-    >
-      <View className="min-w-0 flex-1">
-        <Text className="font-weave-medium text-sm text-foreground" numberOfLines={5}>
-          {text}
-        </Text>
-        <Text className="text-xs text-foreground-muted">
-          {suggestion ? `Suggested: ${suggestion}` : null}
-          <Age at={ask.at} />
-        </Text>
-      </View>
-      <Text className="shrink-0 text-sm text-warning-foreground">{action}</Text>
-    </Pressable>
+    <View>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={`${action}: ${text}${suggestion ? `. Suggested: ${suggestion}` : ""}`}
+        accessibilityHint={ask.kind === "question" ? "Opens the question" : "Opens the thread"}
+        className="min-h-11 flex-row items-start gap-3 active:bg-subtle"
+        onPress={() =>
+          ask.kind === "question"
+            ? props.openThread(ask.thread, ask.request.questionId)
+            : props.openThread(ask.thread)
+        }
+      >
+        <View className="min-w-0 flex-1">
+          <Text className="font-weave-medium text-sm text-foreground">
+            {excerpt === null || whole ? text : excerpt}
+          </Text>
+          <Text className="text-xs text-foreground-muted">
+            {suggestion ? `Suggested: ${suggestion}` : null}
+            <Age at={ask.at} />
+          </Text>
+        </View>
+        <Text className="shrink-0 text-sm text-warning-foreground">{action}</Text>
+      </Pressable>
+      {excerpt === null ? null : (
+        <MoreButton
+          expanded={whole}
+          label={whole ? "Show less" : "Show the whole question"}
+          onPress={() => setWhole(!whole)}
+        />
+      )}
+    </View>
   );
 }
 
 function You(props: {
   readonly brief: GoalBrief;
   readonly openFlags: number;
-  readonly openThread: OpenThread;
+  readonly openThread: OpenGoalThread;
 }) {
   const { asks, unexplained, unsure } = props.brief;
   const { openFlags } = props;
   const [all, setAll] = useState(false);
-  const hidden = asks.length - ASK_LIMIT;
+  const leading = goalLeadingAsks(asks);
+  const hidden = goalHiddenAsksLabel(asks);
   const quiet = unexplained
     ? "Marked as needing you, without saying why"
     : unsure
@@ -175,13 +229,13 @@ function You(props: {
         : null;
   return (
     <Answer label="You">
-      {(all ? asks : asks.slice(0, ASK_LIMIT)).map((ask) => (
+      {(all ? asks : leading).map((ask) => (
         <Ask key={ask.id} ask={ask} openThread={props.openThread} />
       ))}
-      {hidden > 0 ? (
+      {hidden ? (
         <MoreButton
           expanded={all}
-          label={all ? "Show fewer" : `${hidden} more for you`}
+          label={all ? "Show fewer" : hidden}
           onPress={() => setAll(!all)}
         />
       ) : null}
@@ -201,12 +255,12 @@ function EvidenceLink(props: { readonly check: GoalCheck }) {
   return (
     <Pressable
       accessibilityRole="link"
-      accessibilityLabel={`Open evidence for ${title}`}
+      accessibilityLabel={`See evidence for ${title}`}
       accessibilityHint="Opens in the browser"
       hitSlop={12}
       onPress={() => void tryOpenExternalUrl(url, "markdown-link")}
     >
-      <Text className="text-xs text-primary-text">Open</Text>
+      <Text className="text-xs text-primary-text">See evidence</Text>
     </Pressable>
   );
 }
@@ -214,6 +268,7 @@ function EvidenceLink(props: { readonly check: GoalCheck }) {
 function CheckRow(props: { readonly check: GoalCheck; readonly full: boolean }) {
   const { check } = props;
   const detail = goalCheckDetail(check, props.full);
+  const tested = goalTestedElsewhere(check);
   return (
     <View className="flex-row items-start gap-3">
       <View className="min-w-0 flex-1">
@@ -222,6 +277,8 @@ function CheckRow(props: { readonly check: GoalCheck; readonly full: boolean }) 
           <Text className={check.status === "failed" ? "text-danger-foreground" : undefined}>
             {CHECK_LABEL[check.status]}
           </Text>
+          {check.revision ? ` · ${goalRevisionLabel(check.revision)}` : null}
+          {tested ? ` · tested on ${goalRevisionLabel(tested)}` : null}
           {detail ? ` · ${detail}` : null}
         </Text>
       </View>
@@ -255,9 +312,14 @@ function Proof(props: { readonly row: InitiativeGoalRow; readonly brief: GoalBri
 }
 
 /** What has happened on a goal, newest first, each step with what proves it. */
-export function MobileGoalTimeline(props: { readonly row: InitiativeGoalRow }) {
+export function MobileGoalTimeline(props: {
+  readonly row: InitiativeGoalRow;
+  readonly environmentId: EnvironmentId;
+  readonly initiativeId: GroupId;
+}) {
+  const history = useGroupHistory(props.environmentId, props.initiativeId);
   const [all, setAll] = useState(false);
-  const steps = goalTimeline(props.row);
+  const steps = goalTimeline(props.row, history?.entries);
   const hidden = steps.length - STEP_LIMIT;
   return (
     <View className="gap-2">
@@ -271,6 +333,7 @@ export function MobileGoalTimeline(props: { readonly row: InitiativeGoalRow }) {
                 {proof && tone !== "part" ? (
                   <Text className={tone === "failed" ? "text-danger-foreground" : undefined}>
                     {CHECK_LABEL[proof.status]}
+                    {proof.revision ? ` · ${goalRevisionLabel(proof.revision)}` : ""}
                     {detail ? ` · ${detail}` : ""}
                     {" · "}
                   </Text>

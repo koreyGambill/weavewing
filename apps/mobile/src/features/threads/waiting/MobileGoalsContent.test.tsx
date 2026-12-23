@@ -16,6 +16,7 @@ const harness = vi.hoisted(() => ({
   cardsOn: [] as Array<string>,
   threads: [] as Array<unknown>,
   questions: undefined as Array<unknown> | undefined,
+  opened: [] as Array<unknown>,
 }));
 
 vi.mock("react-native", () => ({
@@ -44,6 +45,7 @@ vi.mock("../../../state/entities", () => ({
 vi.mock("../../../state/groups", () => ({
   useGroupProjection: () => null,
   useLiveShellEnvironments: () => new Set(["env-1"]),
+  useGroupHistory: () => null,
 }));
 vi.mock("../../../state/thread-questions", () => ({
   useThreadQuestionsWorkspace: (ref: unknown) => ({
@@ -52,7 +54,11 @@ vi.mock("../../../state/thread-questions", () => ({
 }));
 vi.mock("../../../state/waiting-scopes", () => ({ waitingCardsEnvironmentIdsAtom: {} }));
 vi.mock("../useDismissThenOpenThread", () => ({
-  useDismissThenOpenThread: () => ({ open: true, onSheetClose: () => {}, openThread: () => {} }),
+  useDismissThenOpenThread: () => ({
+    open: true,
+    onSheetClose: () => {},
+    openThread: (...target: Array<unknown>) => harness.opened.push(target),
+  }),
 }));
 
 import { MobileGoalsSheet } from "./MobileGoalsContent";
@@ -91,6 +97,10 @@ harness.threads = [
     environmentId,
     id: ThreadId.make("writer"),
     title: "Writer",
+    lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: "writer" },
+    delegatedFrom: null,
+    hasPendingApprovals: false,
+    hasPendingUserInput: false,
     archivedAt: null,
     updatedAt: at,
     runtime: {
@@ -232,7 +242,13 @@ describe("MobileGoalsSheet", () => {
       notes: "The draft is written and reviewed. Then more.",
       notesEditedAt: at,
       checks: [
-        { ...check, id: GoalCheckId.make(goalId), title: "Links work", status: "passed" },
+        {
+          ...check,
+          id: GoalCheckId.make(goalId),
+          title: "Links work",
+          status: "passed",
+          revision: "aaaaaaaaaa",
+        },
         { ...check, id: GoalCheckId.make(initiativeId), title: "Sent a test", status: "pending" },
       ],
     });
@@ -254,10 +270,16 @@ describe("MobileGoalsSheet", () => {
       ];
       sheet.press("Show all 2 checks");
       expect(sheet.count("Links work")).toBe(1);
+      expect(sheet.count("Passed · aaaaaaa")).toBe(1);
       sheet.expandGoal();
       sheet.expandGoal();
       expect(sheet.count("Which day should the launch email go out?")).toBe(1);
       expect(sheet.count("Suggested: Tuesday")).toBe(1);
+      harness.opened = [];
+      sheet.press("Which day should");
+      expect(harness.opened).toEqual([
+        [{ environmentId, threadId: ThreadId.make("writer") }, "q-1"],
+      ]);
     } finally {
       Object.assign(writer, { waiting, waitingCounts });
       harness.questions = undefined;

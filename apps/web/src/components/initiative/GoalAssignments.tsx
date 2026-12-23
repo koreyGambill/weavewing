@@ -202,8 +202,7 @@ export function GoalAssignments({ assignments, threads, onUnlink }: GoalAssignme
     </ul>
   );
   return (
-    <section aria-label="Sessions" className="space-y-0.5">
-      <p className="text-2xs font-medium text-muted-foreground">Sessions</p>
+    <section aria-label="Goal threads" className="space-y-0.5">
       {rows(assignments.filter((assignment) => !older.has(assignment)))}
       {older.size > 0 && (
         <>

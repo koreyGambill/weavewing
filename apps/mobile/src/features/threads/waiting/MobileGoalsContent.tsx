@@ -21,6 +21,7 @@ import { goalFlagIndex, goalFlags, type GoalFlag } from "@weave/client-runtime/s
 import type {
   EnvironmentId,
   Group,
+  GroupId,
   GroupProjection,
   GroupTrackerLink,
   ScopedThreadRef,
@@ -38,7 +39,11 @@ import { useThreadShell, useThreadShells } from "../../../state/entities";
 import { useGroupProjection, useLiveShellEnvironments } from "../../../state/groups";
 import { waitingCardsEnvironmentIdsAtom } from "../../../state/waiting-scopes";
 import { useDismissThenOpenThread } from "../useDismissThenOpenThread";
-import { MobileGoalAnswers, MobileGoalTimeline } from "./MobileGoalAnswers";
+import {
+  MobileGoalAnswers,
+  MobileGoalTimeline,
+  type OpenGoalThread as OpenThread,
+} from "./MobileGoalAnswers";
 import {
   goalFlagLinks,
   goalLineDetail,
@@ -116,8 +121,6 @@ function MobileGoalsContent(props: {
   );
 }
 
-type OpenThread = (thread: ScopedThreadRef) => void;
-
 /** A goal's flags, read from the shells the sheet already holds. */
 type FlagsFor = (groupId: string) => ReadonlyArray<GoalFlag>;
 const NO_FLAGS: FlagsFor = () => [];
@@ -165,7 +168,10 @@ function LeadGoals(props: {
     initiative,
     rows: initiativeGoals(projection, environmentId, initiative, threads, scope),
   }));
-  const summary = goalSummaryParts(sections.flatMap(({ rows }) => rows));
+  const summary = goalSummaryParts(
+    sections.flatMap(({ rows }) => rows),
+    { threads, live: scope.live },
+  );
   // Flags show where waiting cards do, as each thread's Collaboration lists them.
   const flagsFor: FlagsFor = scope.questionsOn.includes(environmentId)
     ? (groupId) => goalFlags(goalFlagIndex(threads), environmentId, groupId)
@@ -186,6 +192,7 @@ function LeadGoals(props: {
       {sections.map(({ initiative, rows }) => (
         <InitiativeSection
           key={initiative.id}
+          environmentId={environmentId}
           initiative={initiative}
           rows={rows}
           threads={threads}
@@ -198,6 +205,7 @@ function LeadGoals(props: {
 }
 
 function InitiativeSection(props: {
+  readonly environmentId: EnvironmentId;
   readonly initiative: Group;
   readonly rows: readonly InitiativeGoalRow[];
   readonly threads: readonly EnvironmentThreadShell[];
@@ -227,6 +235,8 @@ function InitiativeSection(props: {
             <GoalLine
               key={row.goal.id}
               row={row}
+              environmentId={props.environmentId}
+              initiativeId={props.initiative.id}
               context={context}
               separator={index > 0}
               expanded={expanded === row.goal.id}
@@ -278,6 +288,8 @@ function GoalDot(props: { readonly row: InitiativeGoalRow }) {
 
 function GoalLine(props: {
   readonly row: InitiativeGoalRow;
+  readonly environmentId: EnvironmentId;
+  readonly initiativeId: GroupId;
   readonly context: boolean;
   readonly separator: boolean;
   readonly expanded: boolean;
@@ -296,7 +308,7 @@ function GoalLine(props: {
         accessibilityState={{ expanded: props.expanded }}
         accessibilityLabel={`${row.goal.name}, ${
           props.context
-            ? "finished, shown for its open subgoals"
+            ? "finished, shown for its open parts"
             : `${goalStatusSentence(row)}, ${goalRuntimeSentence(row.runtime)}`
         }`}
         className={cn(
@@ -342,6 +354,8 @@ function GoalLine(props: {
       {props.expanded ? (
         <GoalDetails
           row={row}
+          environmentId={props.environmentId}
+          initiativeId={props.initiativeId}
           threads={props.threads}
           flags={props.flagsFor(row.goal.id)}
           openThread={props.openThread}
@@ -353,6 +367,8 @@ function GoalLine(props: {
 
 function GoalDetails(props: {
   readonly row: InitiativeGoalRow;
+  readonly environmentId: EnvironmentId;
+  readonly initiativeId: GroupId;
   readonly threads: readonly EnvironmentThreadShell[];
   readonly flags: ReadonlyArray<GoalFlag>;
   readonly openThread: OpenThread;
@@ -363,8 +379,10 @@ function GoalDetails(props: {
     <View className="gap-1 px-3 pb-3">
       <MobileGoalAnswers
         row={row}
+        threads={props.threads}
         openFlags={flags.filter(({ flag }) => flag.state === "open").length}
         openThread={props.openThread}
+        onOpenMore={() => setMore(true)}
       />
       <Pressable
         accessibilityRole="button"
@@ -385,7 +403,11 @@ function GoalDetails(props: {
           <GoalFlagLinks flags={flags} openThread={props.openThread} />
           <GoalNote goal={row.goal} />
           <DetailSection title="History">
-            <MobileGoalTimeline row={row} />
+            <MobileGoalTimeline
+              row={row}
+              environmentId={props.environmentId}
+              initiativeId={props.initiativeId}
+            />
           </DetailSection>
           <Assignments row={row} threads={props.threads} openThread={props.openThread} />
         </View>
@@ -472,7 +494,7 @@ function Assignments(props: {
         <DetailSection title="State unknown">{tiles(unknown)}</DetailSection>
       ) : null}
       {recent.length > 0 ? (
-        <DetailSection title="Recent sessions">
+        <DetailSection title="Recent threads">
           {tiles(recent)}
           {older.length > 0 ? (
             <Pressable
@@ -546,7 +568,9 @@ function AssignmentRow(props: {
 }
 
 function GoalNote(props: { readonly goal: Group }) {
-  const decisions = props.goal.decisions?.filter((decision) => !decision.withdrawn) ?? [];
+  const decisions = (props.goal.decisions ?? [])
+    .filter((decision) => !decision.withdrawn)
+    .sort((a, b) => Date.parse(b.recordedAt) - Date.parse(a.recordedAt));
   return (
     <>
       <DetailSection title="Note">
@@ -571,7 +595,7 @@ function GoalNote(props: { readonly goal: Group }) {
                     decision.kind
                   ]
                 }{" "}
-                · Version {decision.version}
+                · Version {decision.version} · <RelativeTime timestamp={decision.recordedAt} />
               </Text>
               <Text selectable className="font-weave-medium text-sm text-foreground">
                 {decision.choice}

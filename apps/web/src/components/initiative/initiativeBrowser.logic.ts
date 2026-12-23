@@ -63,7 +63,7 @@ export function initiativeSections<T extends Parameters<typeof initiativeGoals>[
                 ? "Queued or waiting"
                 : members.length > 0
                   ? "Idle"
-                  : "No sessions assigned";
+                  : "No threads linked";
       return {
         key: initiativeKey(environmentId, initiative),
         initiative,

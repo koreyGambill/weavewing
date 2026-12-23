@@ -27,6 +27,7 @@ import {
   visibleGoalRows,
   type GoalThread,
 } from "./goals.ts";
+import { goalsAsks } from "./goalBrief.ts";
 import type { GoalRequest } from "./goalRequests.ts";
 import {
   assignmentSections,
@@ -40,6 +41,9 @@ import {
 } from "./goalRuntime.ts";
 
 const open = { status: null };
+/** What waits on the user by question tags alone, with no thread asking for approval. */
+const onYou = (rows: Parameters<typeof goalsAsks>[0]) =>
+  goalsAsks(rows, { threads: [], live: new Set() }).length;
 const environmentId = EnvironmentId.make("env-1");
 const idle: GoalThread = { runtime: null, updatedAt: "2026-12-09T00:00:00.000Z" };
 const asked: GoalRequest = {
@@ -477,7 +481,7 @@ describe("initiative goals", () => {
     });
 
     it("says unknown or nothing linked rather than inventing activity", () => {
-      expect(nowOf([])).toMatchObject({ kind: "unknown", text: "Session state unknown" });
+      expect(nowOf([])).toMatchObject({ kind: "unknown", text: "Thread state unknown" });
       expect(
         goalNow(
           initiativeGoals(
@@ -488,7 +492,7 @@ describe("initiative goals", () => {
             scope,
           )[0]!,
         ),
-      ).toEqual({ kind: "idle", text: "No session linked", at: null, live: false });
+      ).toEqual({ kind: "idle", text: "No thread linked", at: null, live: false });
     });
 
     it("says done only from the goal's recorded status", () => {
@@ -562,7 +566,8 @@ describe("initiative goals", () => {
       [finished, both],
       scope,
     );
-    expect(goalStripCounts(rows)).toMatchObject({ onYou: 1, marked: 0, incomplete: false });
+    expect(goalStripCounts(rows)).toMatchObject({ marked: 0, incomplete: false });
+    expect(onYou(rows)).toBe(1);
     const unread = initiativeGoals(
       { ...projection, groups: [initiative, marked] },
       environmentId,
@@ -570,7 +575,8 @@ describe("initiative goals", () => {
       [],
       scope,
     );
-    expect(goalStripCounts(unread)).toMatchObject({ onYou: 0, marked: 1, incomplete: true });
+    expect(goalStripCounts(unread)).toMatchObject({ marked: 1, incomplete: true });
+    expect(onYou(unread)).toBe(0);
     expect(goalStripCounts(unread).recorded).toEqual([]);
   });
 
@@ -630,7 +636,7 @@ describe("initiative goals", () => {
     const rows = initiativeGoals(closed, environmentId, initiative, threads, scope);
     expect(rows[0]?.status.kind).toBe("done");
     expect(rows[0]?.requests).toEqual([]);
-    expect(goalStripCounts(rows).onYou).toBe(0);
+    expect(onYou(rows)).toBe(0);
     expect(initiativeRequests(closed, environmentId, initiative, threads, scope).requests).toEqual(
       [],
     );
@@ -669,7 +675,7 @@ describe("initiative goals", () => {
         questionId: "key-Q1",
       }),
     ]);
-    expect(goalStripCounts(rows).onYou).toBe(1);
+    expect(onYou(rows)).toBe(1);
     expect(
       initiativeRequests(nested, environmentId, initiative, [asker], scope)
         .requests.map((request) => request.ref)
@@ -701,7 +707,8 @@ describe("initiative goals", () => {
     const rows = initiativeGoals(projection, environmentId, initiative, [finished, tagged], off);
     expect(rows[0]?.requests).toEqual([]);
     expect(rows[0]?.unreadable).toBe("questions off");
-    expect(goalStripCounts(rows)).toMatchObject({ onYou: 0, incomplete: true });
+    expect(goalStripCounts(rows)).toMatchObject({ incomplete: true });
+    expect(onYou(rows)).toBe(0);
     expect(
       initiativeRequests(projection, environmentId, initiative, [finished, tagged], off),
     ).toEqual({ requests: [], incomplete: true });
@@ -931,18 +938,18 @@ describe("nested goals", () => {
       done: 1,
       dropped: 1,
       total: 3,
-      label: "1/3 done · 1 dropped",
-      detail: "1 of 3 subgoals done, 1 dropped, 1 open",
+      label: "1/3 parts · 1 dropped",
+      detail: "1 of 3 parts done, 1 dropped, 1 open",
     });
-    expect(subgoalProgress(goals("done", "done")).label).toBe("2/2 done");
-    expect(subgoalSummary({ done: 2, dropped: 0 })).toBe("Both subgoals are done.");
-    expect(subgoalSummary({ done: 1, dropped: 0 })).toBe("Its subgoal is done.");
-    expect(subgoalSummary({ done: 3, dropped: 0 })).toBe("All 3 subgoals are done.");
+    expect(subgoalProgress(goals("done", "done")).label).toBe("2/2 parts");
+    expect(subgoalSummary({ done: 2, dropped: 0 })).toBe("Both parts are done.");
+    expect(subgoalSummary({ done: 1, dropped: 0 })).toBe("Its part is done.");
+    expect(subgoalSummary({ done: 3, dropped: 0 })).toBe("All 3 parts are done.");
     expect(subgoalSummary({ done: 1, dropped: 2 })).toBe(
-      "Its subgoals are settled: 1 done, 2 dropped.",
+      "Its parts are settled: 1 done, 2 dropped.",
     );
     expect(subgoalSummary({ done: 0, dropped: 2 })).toBe(
-      "Its subgoals are settled: none done, 2 dropped.",
+      "Its parts are settled: none done, 2 dropped.",
     );
   });
 

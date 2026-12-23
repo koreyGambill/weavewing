@@ -1,4 +1,5 @@
 import { prioritizeGoalRows } from "@weave/client-runtime/goal-runtime";
+import { goalsAsks } from "@weave/client-runtime/goal-brief";
 import type { GoalFlag } from "@weave/client-runtime/state/thread-flags";
 import {
   goalFinished,
@@ -46,27 +47,27 @@ export function goalLineDetail(
 }
 
 /**
- * The sheet's one-line summary, most pressing first: questions on you, goals marked needs you,
- * sessions working now, then open goals and the paused or blocked among them. A count that may be
+ * The sheet's one-line summary, most pressing first: what waits on you, goals marked needs you,
+ * threads working now, then open goals and the paused or blocked among them. A count that may be
  * short ends in "+".
  */
 export function goalSummaryParts(
-  rows: Parameters<typeof goalStripCounts>[0],
+  rows: Parameters<typeof goalStripCounts>[0] & Parameters<typeof goalsAsks>[0],
+  context: Parameters<typeof goalsAsks>[1],
 ): ReadonlyArray<{ readonly text: string; readonly tone: GoalSummaryTone }> {
   const counts = goalStripCounts(rows);
+  const onYou = goalsAsks(rows, context).length;
   const parts: { text: string; tone: GoalSummaryTone }[] = [];
-  if (counts.onYou > 0 || counts.incomplete)
+  if (onYou > 0 || counts.incomplete)
     parts.push({
       text:
-        counts.onYou === 0
-          ? "on you: can't check all"
-          : `${counts.onYou}${counts.incomplete ? "+" : ""} on you`,
+        onYou === 0 ? "on you: can't check all" : `${onYou}${counts.incomplete ? "+" : ""} on you`,
       tone: "warning",
     });
   if (counts.marked > 0) parts.push({ text: `${counts.marked} marked`, tone: "warning" });
   if (counts.working > 0)
     parts.push({
-      text: `${counts.working} ${counts.working === 1 ? "session" : "sessions"} working`,
+      text: `${counts.working} ${counts.working === 1 ? "thread" : "threads"} working`,
       tone: "primary",
     });
   if (counts.open > 0)

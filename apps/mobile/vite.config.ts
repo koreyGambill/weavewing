@@ -9,6 +9,7 @@ const reactTests = [
   "src/features/layout/workspace/workspace-tabs-state.test.ts",
   "src/state/use-thread-pr.demand.test.tsx",
   "src/state/thread-questions.test.tsx",
+  "src/features/threads/questions/requestedThreadQuestion.test.tsx",
   "src/state/thread-lineage.test.tsx",
   "src/features/threads/git/GitBranchesSheet.occupancy.test.tsx",
   "src/features/files/useFileTreeEntries.test.tsx",

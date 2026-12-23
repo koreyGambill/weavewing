@@ -7,6 +7,7 @@ import { useWorktreeSetup } from "./use-worktree-setup";
 import { worktreeSetupAgentStarted } from "@weave/client-runtime/worktree-setup";
 import { AppBar } from "../../components/ui/AppBar";
 import {
+  useIsFocused,
   StackActions,
   useNavigation,
   useNavigationState,
@@ -53,6 +54,10 @@ import { vcsEnvironment } from "../../state/vcs";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { LoadingScreen } from "../../components/LoadingScreen";
 import { scopedThreadKey } from "../../lib/scopedEntities";
+import {
+  clearRequestedThreadQuestion,
+  useRequestedThreadQuestion,
+} from "./questions/requestedThreadQuestion";
 import { beginThreadSubmission } from "../../state/thread-submission";
 import { useDelayedStatus } from "../../lib/useDelayedStatus";
 import { scopeThreadRef } from "@weave/client-runtime/environment";
@@ -504,6 +509,10 @@ function ThreadRouteContent(
     readonly threadKey: string;
     readonly startQuestionId: string | null;
   } | null>(null);
+  const focused = useIsFocused();
+  const requestedQuestion = useRequestedThreadQuestion(
+    selectedThread ? scopedThreadKey(selectedThread.environmentId, selectedThread.id) : null,
+  );
   const rewindRun =
     selectedThread &&
     !isSideChat &&
@@ -1221,6 +1230,11 @@ function ThreadRouteContent(
 
   const serverConfig = routeEnvironmentRuntime?.serverConfig ?? null;
   const waitingThreadKey = scopedThreadKey(selectedThread.environmentId, selectedThread.id);
+  // Only the screen in front answers a request, so a thread open twice shows one sheet.
+  const questionsSheet =
+    focused && requestedQuestion !== null
+      ? { threadKey: waitingThreadKey, startQuestionId: requestedQuestion }
+      : questionsSheetFor;
   const renderThreadRouteBody = () => (
     <>
       <GitActionProgressOverlay
@@ -1303,8 +1317,8 @@ function ThreadRouteContent(
           selectedThreadDetailRef={selectedThreadDetailRef}
           waitingSheetOpen={waitingSheetFor === waitingThreadKey}
           onWaitingSheetOpenChange={(open) => setWaitingSheetFor(open ? waitingThreadKey : null)}
-          questionsSheetOpen={questionsSheetFor?.threadKey === waitingThreadKey}
-          questionsSheetStartId={questionsSheetFor?.startQuestionId ?? null}
+          questionsSheetOpen={questionsSheet?.threadKey === waitingThreadKey}
+          questionsSheetStartId={questionsSheet?.startQuestionId ?? null}
           {...(selectedThreadDetailRef === null
             ? {}
             : {
@@ -1314,7 +1328,10 @@ function ThreadRouteContent(
                     startQuestionId: questionId,
                   }),
               })}
-          onQuestionsSheetClose={() => setQuestionsSheetFor(null)}
+          onQuestionsSheetClose={() => {
+            if (requestedQuestion !== null) clearRequestedThreadQuestion();
+            setQuestionsSheetFor(null);
+          }}
           contentPresentation={contentPresentation}
           screenTone={connectionTone(routeConnectionState)}
           connectionError={routeConnectionError}

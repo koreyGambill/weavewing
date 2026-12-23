@@ -3,6 +3,7 @@ import {
   GoalCheckId,
   GroupId,
   ProjectId,
+  RuntimeRequestId,
   ThreadId,
   type GoalCheck,
   type Group,
@@ -13,12 +14,17 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   goalAskDetail,
+  goalAskExcerpt,
   goalBrief,
+  goalHiddenAsksLabel,
+  goalLeadingAsks,
   goalLeadingChecks,
   goalNoteLead,
   goalProofLabel,
   goalTimeline,
+  goalsAsks,
   type GoalBriefRow,
+  type GoalBriefThread,
 } from "./goalBrief.ts";
 import type { GoalRequest } from "./goalRequests.ts";
 import type { AssignmentState } from "./goalRuntime.ts";
@@ -66,12 +72,45 @@ const thread = (
   state: AssignmentState,
   at: string | null = null,
   relation: "member" | "watches" = "member",
+  startedAt: string | null = null,
 ): GoalBriefRow["assignments"][number] => ({
   relation,
   state,
   at,
   link: { id: title, thread: { environmentId, threadId: ThreadId.make(title) } },
   shell: { title },
+  ...(startedAt === null ? {} : { live: { latestRun: { startedAt } as never } }),
+});
+
+/** A shell as the client lists it: what it asks, and the thread it works for. */
+const shell = (
+  id: string,
+  asks: "approval" | "input" | null,
+  over: { parent?: string; sideChat?: boolean; userOnly?: boolean; minutes?: number } = {},
+): GoalBriefThread => ({
+  environmentId,
+  id: ThreadId.make(id),
+  title: id,
+  lineage: {
+    parentThreadId: over.parent === undefined ? null : ThreadId.make(over.parent),
+    relationshipToParent: over.parent === undefined ? null : "subagent",
+    rootThreadId: ThreadId.make(over.parent ?? id),
+    ...(over.sideChat ? { sideChat: true } : {}),
+  },
+  delegatedFrom: null,
+  hasPendingApprovals: asks === "approval",
+  hasPendingUserInput: asks === "input",
+  source: {
+    pendingRuntimeRequest:
+      asks === null
+        ? null
+        : {
+            id: RuntimeRequestId.make(`request-${id}`),
+            kind: asks === "approval" ? "command" : "user_input",
+            createdAt: DateTime.makeUnsafe(NOW - (over.minutes ?? 5) * 60_000),
+            ...(over.userOnly ? { userOnly: true } : {}),
+          },
+  },
 });
 
 const question: GoalRequest = {
@@ -101,7 +140,13 @@ const row = (over: Partial<GoalBriefRow> & { goal?: Group } = {}): GoalBriefRow 
     ...over,
   };
 };
-const brief = (over?: Parameters<typeof row>[0]) => goalBrief(row(over), NOW);
+const context = (threads: ReadonlyArray<GoalBriefThread> = []) => ({
+  now: NOW,
+  threads,
+  live: new Set([environmentId]),
+});
+const brief = (over?: Parameters<typeof row>[0], threads: ReadonlyArray<GoalBriefThread> = []) =>
+  goalBrief(row(over), context(threads));
 
 describe("goalNoteLead", () => {
   it.each([
@@ -122,29 +167,103 @@ describe("goalNoteLead", () => {
 });
 
 describe("goalBrief", () => {
-  it("shows a note's age only once it is an hour old", () => {
-    const noted = (minutes: number) =>
-      brief({ goal: goal({ notes: "Testing the copy.", notesEditedAt: ago(minutes) }) }).now;
-    expect(noted(20)).toEqual({ text: "Testing the copy.", at: null, quiet: false });
-    expect(noted(90)).toEqual({ text: "Testing the copy.", at: ago(90), quiet: false });
+  const noted = (minutes: number, over: Partial<Group> = {}) =>
+    goal({ notes: "Deployment is ready now.", notesEditedAt: ago(minutes), ...over });
+
+  const running = [thread("Builder", "running", ago(200))];
+
+  it("shows a current note's age only once it is an hour old", () => {
+    const note = (minutes: number) => brief({ goal: noted(minutes), assignments: running }).note;
+    expect(note(20)).toMatchObject({ text: "Deployment is ready now.", at: null, last: false });
+    expect(note(90)).toMatchObject({ at: ago(90), last: false });
   });
 
-  it("mutes a note nobody confirmed for a day while work went on", () => {
-    const goalWithNote = goal({ notes: "Testing the copy.", notesEditedAt: ago(3000) });
-    expect(brief({ goal: goalWithNote, activityAt: ago(10) }).now).toMatchObject({ quiet: true });
-    expect(brief({ goal: goalWithNote, activityAt: ago(4000) }).now).toMatchObject({
-      quiet: false,
+  it("says nothing is running, and dates the last note however new it is", () => {
+    const idle = brief({ goal: noted(4), assignments: [thread("Builder", "idle")] });
+    expect(idle).toMatchObject({
+      active: false,
+      now: { text: "Nothing is running" },
+      note: { at: ago(4), last: true, overtaken: false },
+    });
+    expect(brief({ goal: noted(4), assignments: running })).toMatchObject({
+      active: true,
+      now: null,
+      note: { last: false },
+    });
+    // A queued thread is not running, so nothing may look as if it moves.
+    const queued = brief({ goal: noted(4), assignments: [thread("Builder", "queued", ago(9))] });
+    expect(queued.active).toBe(false);
+  });
+
+  it("calls a note overtaken when nobody confirmed it for a day while work went on", () => {
+    const at = (activityAt: string) =>
+      brief({ goal: noted(3000), activityAt, assignments: [thread("Old", "running", ago(4000))] });
+    expect(at(ago(10)).note).toMatchObject({ last: true, overtaken: true });
+    expect(at(ago(3500)).note).toMatchObject({ last: false, overtaken: false });
+  });
+
+  it("marks a note that says more than its first sentence", () => {
+    const partial = (notes: string) =>
+      brief({ goal: noted(4, { notes }), assignments: running }).note?.partial;
+    expect(partial("Deployment is ready now.")).toBe(false);
+    expect(partial("Deployment is ready now. The old form stays until January.")).toBe(true);
+  });
+
+  it("lets any thread started after the note overtake it, not only the first listed", () => {
+    const old = { text: "Deployment is ready now.", at: ago(30), last: true, overtaken: true };
+    expect(
+      brief({
+        goal: noted(30),
+        assignments: [thread("Older", "running", ago(50)), thread("Newer", "queued", ago(10))],
+      }).note,
+    ).toMatchObject(old);
+    expect(
+      brief({ goal: noted(30), assignments: [thread("Older", "running", ago(50))] }).note?.last,
+    ).toBe(false);
+  });
+
+  it("says a run failed after the note, and never lets the note look current again", () => {
+    const failed = brief({
+      goal: noted(30),
+      assignments: [
+        thread("Tidy up", "completed", ago(2), "member", ago(8)),
+        thread("Deploy", "failed", ago(10), "member", ago(40)),
+      ],
+    });
+    expect(failed.now?.text).toBe("Nothing is running");
+    expect(failed.ran).toMatchObject({
+      title: "Deploy",
+      label: "failed",
+      failed: true,
+      at: ago(10),
+    });
+    expect(failed.note).toMatchObject({ at: ago(30), last: true, overtaken: true });
+  });
+
+  it("keeps a note its own run wrote before finishing, and drops one from before that run", () => {
+    const after = (startedAt: string) =>
+      brief({
+        goal: noted(30),
+        assignments: [thread("Deploy", "completed", ago(28), "member", startedAt)],
+      });
+    expect(after(ago(60))).toMatchObject({ ran: null, note: { overtaken: false } });
+    expect(after(ago(29))).toMatchObject({
+      ran: { label: "completed" },
+      note: { overtaken: true },
     });
   });
 
-  it("lets a thread started after the note speak first, and keeps the note with its age", () => {
-    const noted = goal({ notes: "Testing the copy.", notesEditedAt: ago(30) });
-    const newer = brief({ goal: noted, assignments: [thread("Builder", "running", ago(10))] });
-    expect(newer.now).toBeNull();
-    expect(newer.earlier).toEqual({ text: "Testing the copy.", at: ago(30) });
-    const older = brief({ goal: noted, assignments: [thread("Builder", "running", ago(50))] });
-    expect(older.now).toMatchObject({ text: "Testing the copy." });
-    expect(older.earlier).toBeNull();
+  it("says how a goal was closed, with an older note kept as the last one", () => {
+    const closed = brief({
+      goal: noted(600, { status: "dropped", statusChangedAt: ago(5) }),
+      assignments: [thread("Deploy", "failed", ago(9))],
+    });
+    expect(closed.now).toEqual({ text: "Dropped", at: ago(5), quiet: false });
+    expect(closed.ran).toBeNull();
+    expect(closed.note).toMatchObject({ at: ago(600), last: true });
+    const fresh = brief({ goal: noted(6, { status: "done", statusChangedAt: ago(5) }) });
+    expect(fresh.now?.text).toBe("Finished");
+    expect(fresh.note).toMatchObject({ at: null, last: false });
   });
 
   it("puts running threads first and never counts a watching one", () => {
@@ -161,15 +280,106 @@ describe("goalBrief", () => {
     expect(brief({ assignments: [thread("Queued", "queued")] }).status).toBe("open");
   });
 
-  it("asks for approvals before questions, and for nothing once the goal is closed", () => {
-    const assignments = [thread("Switch", "needs approval"), thread("Copy", "needs input")];
-    const asking = brief({ requests: [question], assignments });
-    expect(asking.asks.map(({ kind }) => kind)).toEqual(["approval", "input", "question"]);
-    expect(asking.status).toBe("needs you");
-    expect(asking.now).toMatchObject({ text: "Waiting on you", quiet: false });
-    const done = brief({ goal: goal({ status: "done" }), assignments });
+  it("puts every approval first, never folds one, and names the request to open", () => {
+    const assignments = [
+      thread("Copy", "needs input", ago(1)),
+      thread("Index", "needs input", ago(2)),
+      thread("Switch", "needs approval", ago(9)),
+      thread("Deploy", "needs approval", ago(8)),
+      thread("Clean", "needs approval", ago(7)),
+    ];
+    const threads = [
+      shell("Copy", "input"),
+      shell("Index", "input"),
+      shell("Switch", "approval", { minutes: 9 }),
+      shell("Deploy", "approval", { minutes: 8 }),
+      shell("Clean", "approval", { minutes: 7 }),
+    ];
+    const { asks, status, now } = brief({ requests: [question], assignments }, threads);
+    expect(asks.map(({ text }) => text)).toEqual([
+      "Switch wants your approval",
+      "Deploy wants your approval",
+      "Clean wants your approval",
+      "Copy wants your input",
+      "Index wants your input",
+      question.title,
+    ]);
+    expect(asks[0]).toMatchObject({ requestId: "request-Switch", thread: { threadId: "Switch" } });
+    expect(goalLeadingAsks(asks)).toHaveLength(3);
+    expect(goalLeadingAsks(asks.slice(3))).toHaveLength(2);
+    expect(status).toBe("needs you");
+    expect(now).toMatchObject({ text: "Waiting on you" });
+    const done = brief({ goal: goal({ status: "done" }), assignments }, threads);
     expect(done.asks).toEqual([]);
-    expect(done.status).toBe("done");
+  });
+
+  it("puts the newest question that stops its thread first, and names what a fold hides", () => {
+    const ask = (id: string, blocking: boolean, minutes: number): GoalRequest => ({
+      ...question,
+      id,
+      title: id,
+      blocking,
+      since: ago(minutes),
+    });
+    const { asks } = brief({
+      requests: [
+        ask("old stop", true, 90),
+        ask("new aside", false, 1),
+        ask("new stop", true, 10),
+        ask("old aside", false, 50),
+      ],
+    });
+    expect(asks.map(({ text }) => text)).toEqual([
+      "new stop",
+      "old stop",
+      "new aside",
+      "old aside",
+    ]);
+    expect(goalHiddenAsksLabel(asks)).toBe("2 more questions");
+    expect(goalHiddenAsksLabel(asks.slice(0, 3))).toBe("1 more question");
+    expect(goalHiddenAsksLabel(asks.slice(0, 2))).toBeNull();
+    const inputs = ["A", "B", "C"].map((id) => thread(id, "needs input", ago(1)));
+    const mixed = brief(
+      { requests: [question], assignments: inputs },
+      ["A", "B", "C"].map((id) => shell(id, "input")),
+    );
+    expect(goalHiddenAsksLabel(mixed.asks)).toBe("2 more requests");
+  });
+
+  it("counts across goals exactly what their lists show, each once", () => {
+    const threads = [shell("Switch", "approval")];
+    const switching = { assignments: [thread("Switch", "needs approval", ago(9))] };
+    const open = [row({ ...switching, requests: [question] }), row(switching)];
+    const closed = row({ ...switching, goal: goal({ status: "done" }) });
+    expect(goalsAsks([...open, closed], context(threads)).map(({ kind }) => kind)).toEqual([
+      "approval",
+      "question",
+    ]);
+  });
+
+  it("finds an approval in a helper of a helper whose working parent alone is linked", () => {
+    const assignments = [thread("Parent", "running", ago(20))];
+    const threads = [
+      shell("Parent", null),
+      shell("Child", null, { parent: "Parent" }),
+      shell("Grandchild", "approval", { parent: "Child" }),
+      shell("Asker", "input", { parent: "Parent" }),
+      shell("Secret", "input", { parent: "Parent", userOnly: true }),
+      shell("Stranger", "approval"),
+    ];
+    const asking = brief({ assignments }, threads);
+    expect(asking.asks).toMatchObject([
+      { kind: "approval", requestId: "request-Grandchild", thread: { threadId: "Grandchild" } },
+      { kind: "input", thread: { threadId: "Secret" } },
+    ]);
+    // Listed once even when the helper is linked too.
+    const both = [...assignments, thread("Grandchild", "needs approval", ago(5))];
+    expect(brief({ assignments: both }, threads).asks).toHaveLength(2);
+    // Known only by what the parent passes up, it still shows.
+    const passed = brief({ assignments: [thread("Parent", "needs approval", ago(5))] });
+    expect(passed.asks).toMatchObject([
+      { text: "A helper of Parent wants your approval", requestId: null },
+    ]);
   });
 
   it("keeps a block's reason while a question also waits", () => {
@@ -197,9 +407,15 @@ describe("goalBrief", () => {
       at: null,
       quiet: true,
     });
-    expect(brief({ assignments: [thread("Past", "completed")] }).now).toMatchObject({
-      text: "Nothing running, and no note yet",
+    expect(brief({ assignments: [thread("Past", "idle")] }).now).toMatchObject({
+      text: "Nothing is running, and there is no note yet",
       quiet: true,
+    });
+    const past = brief({ assignments: [thread("Past", "completed", ago(5))] });
+    expect(past).toMatchObject({
+      now: { text: "Nothing is running" },
+      note: null,
+      ran: { title: "Past" },
     });
   });
 
@@ -213,7 +429,7 @@ describe("goalBrief", () => {
 
 describe("goal proof", () => {
   const label = (shown: Group, subgoals: Group[] = []) =>
-    goalProofLabel(goalBrief(row({ goal: shown, subgoals }), NOW), shown);
+    goalProofLabel(goalBrief(row({ goal: shown, subgoals }), context()), shown);
 
   it("counts only checks that still have to pass", () => {
     expect(label(goal({ checks: [check(1, "passed"), check(2, "failed")] }))).toBe(
@@ -229,13 +445,31 @@ describe("goal proof", () => {
     expect(label(goal({ status: "done" }))).toBe("Finished without checks");
   });
 
+  it("never calls checks on different versions all passed", () => {
+    const at = (n: number, revision: string, over: Partial<GoalCheck> = {}) =>
+      check(n, "passed", { revision, ...over });
+    expect(label(goal({ checks: [at(1, "aaaaaaa"), at(2, "bbbbbbb")] }))).toBe(
+      "2 checks passed, on different versions",
+    );
+    expect(label(goal({ checks: [at(1, "aaaaaaa"), at(2, "aaaaaaa")] }))).toBe(
+      "All 2 checks passed",
+    );
+    expect(
+      label(goal({ checks: [at(1, "aaaaaaa"), check(2, "failed", { revision: "bbbbbbb" })] })),
+    ).toBe("1 of 2 checks passed");
+    const testReport = { attachmentVersion: 1, testedRevision: "ccccccc" } as never;
+    expect(label(goal({ checks: [at(1, "aaaaaaa", { testReport })] }))).toBe(
+      "1 check passed, on different versions",
+    );
+  });
+
   it("never lets a landed part read as the goal being done", () => {
     const landed = goal({ status: "active", checks: [check(1, "passed", { kind: "landing" })] });
     const parent = goal();
     expect(label(parent, [landed, goal({ status: "dropped" })])).toBe(
-      "No checks yet · 0 of 1 parts",
+      "No checks yet · 0 of 1 parts done",
     );
-    expect(goalBrief(row({ goal: landed }), NOW).status).toBe("open");
+    expect(goalBrief(row({ goal: landed }), context()).status).toBe("open");
   });
 
   it("leads with what is unproven on open work and with what passed on finished work", () => {
@@ -246,7 +480,7 @@ describe("goal proof", () => {
       check(4, "failed"),
     ];
     const titles = (shown: Group) =>
-      goalLeadingChecks(goalBrief(row({ goal: shown }), NOW)).map(({ title }) => title);
+      goalLeadingChecks(goalBrief(row({ goal: shown }), context())).map(({ title }) => title);
     expect(titles(goal({ checks }))).toEqual(["Check 4", "Check 3", "Check 2"]);
     expect(
       titles(goal({ status: "done", checks: [check(1, "passed"), check(2, "waived")] })),
@@ -286,6 +520,40 @@ describe("goalTimeline", () => {
     expect(steps[1]!.proof).toBe(landing);
   });
 
+  it("tells when a goal was blocked, paused and resumed, and why", () => {
+    const at = (status: Group["status"], statusReason?: string) =>
+      goal({ status, ...(statusReason === undefined ? {} : { statusReason }) });
+    const change = (sequence: number, minutes: number, before: Group, after: Group) => ({
+      sequence,
+      occurredAt: ago(minutes),
+      changes: [{ entity: "group" as const, before, after }],
+    });
+    const blocked = goal({
+      status: "blocked",
+      statusReason: "The carrier has not approved us",
+      statusChangedAt: ago(10),
+    });
+    const other = { ...at("paused", "Not this goal"), id: GroupId.make(uuid(7)) };
+    const texts = (history: Parameters<typeof goalTimeline>[1]) =>
+      goalTimeline({ goal: blocked, subgoals: [] }, history).map(({ text }) => text);
+    expect(
+      texts([
+        change(5, 10, at("active"), blocked),
+        change(4, 20, at("paused", "Release freeze"), at("active")),
+        change(3, 30, at("active"), at("paused", "Release freeze")),
+        change(2, 40, at(null), at("active")),
+        change(1, 35, at(null), other),
+      ]),
+    ).toEqual([
+      "Blocked: The carrier has not approved us",
+      "Resumed",
+      "Paused: Release freeze",
+      "Added",
+    ]);
+    // Without the history, the latest change is still told.
+    expect(texts([])).toEqual(["Blocked: The carrier has not approved us", "Added"]);
+  });
+
   it("keeps Added last when everything was recorded at once", () => {
     const at = ago(9000);
     const steps = goalTimeline({
@@ -314,6 +582,14 @@ describe("goalAskDetail", () => {
     answeredBy: null,
     replacedBy: null,
   };
+
+  it("cuts only a long question, at a word, so the rest can be asked for", () => {
+    expect(goalAskExcerpt(full.prompt)).toBeNull();
+    const long = "Should we keep the old rounding? ".repeat(12);
+    const start = goalAskExcerpt(long)!;
+    expect(start.length).toBeLessThanOrEqual(221);
+    expect(long.startsWith(`${start.slice(0, -1)} `)).toBe(true);
+  });
 
   it("replaces the shortened title once the thread's questions arrive", () => {
     expect(goalAskDetail(ask, undefined)).toEqual({ text: question.title, suggestion: null });

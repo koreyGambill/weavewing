@@ -116,6 +116,21 @@ export function revealTaskInChat(threadKey: string, ref: string, openChecklist: 
   openChecklist();
 }
 
+const APPROVAL_REVEAL_PREFIX = "approval:";
+
+/** The request a reveal asks the chat to show as its approval card, or null for another kind. */
+export const approvalRevealId = (target: string) =>
+  target.startsWith(APPROVAL_REVEAL_PREFIX) ? target.slice(APPROVAL_REVEAL_PREFIX.length) : null;
+
+export const pendingApprovalElementId = (requestId: string) => `pending-approval-${requestId}`;
+
+/** Scrolls the thread's chat to one waiting approval, once the chat is open. */
+export function revealApprovalInChat(threadKey: string, requestId: string) {
+  requestQuestionReveal(threadKey, `${APPROVAL_REVEAL_PREFIX}${requestId}`, () =>
+    toastManager.add({ type: "info", title: "This approval is no longer waiting" }),
+  );
+}
+
 export function parseAnswerReveal(target: string) {
   const page = /^page:(.+)$/s.exec(target);
   if (page) return { kind: "page", id: page[1]! } as const;

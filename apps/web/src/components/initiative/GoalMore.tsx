@@ -1,5 +1,6 @@
 import { goalCheckDetail, goalTimeline, type GoalStep } from "@weave/client-runtime/goal-brief";
 import type { InitiativeGoalRow } from "@weave/client-runtime/goals";
+import type { EnvironmentId, GroupId } from "@weave/contracts";
 import {
   CheckIcon,
   ChevronDownIcon,
@@ -8,11 +9,14 @@ import {
   MinusIcon,
   XIcon,
 } from "lucide-react";
-import { useId, useState, type ReactNode } from "react";
+import { useAtomValue } from "@effect/atom-react";
+import { useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { cn } from "../../lib/utils";
+import { useEnvironmentQuery } from "../../state/query";
 import { Button } from "../ui/button";
 import { Toggle } from "../ui/toggle";
 import { CheckEvidenceLink, GoalAge } from "./GoalAnswers";
+import { groupHistory } from "./state";
 
 export interface GoalMoreSection {
   readonly key: string;
@@ -43,15 +47,27 @@ export function GoalMore({
   const [last, setLast] = useState(sections[0]?.key ?? null);
   // A section can leave while it shows, such as Threads once the last one is unlinked.
   const current = open === null ? null : (sections.find(({ key }) => key === open) ?? sections[0]);
+  const toggle = useRef<HTMLButtonElement | null>(null);
+  // Escape closes the innermost thing. Leaving a field first keeps what was typed in it.
+  const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
+    if (event.key !== "Escape" || event.defaultPrevented) return;
+    const { target, currentTarget } = event;
+    if (!(target instanceof HTMLElement) || !currentTarget.contains(target)) return;
+    event.preventDefault();
+    if (!target.matches("input, textarea, [contenteditable]")) onOpen(null);
+    toggle.current?.focus();
+  };
   return (
     <div className="min-w-0">
       <div className="-ms-2 flex items-center justify-between gap-2">
         <Button
+          ref={toggle}
           size="xs"
           variant="ghost-muted"
           aria-label={`More about ${goalName}`}
           aria-expanded={open !== null}
           aria-controls={current ? panelId : undefined}
+          onKeyDown={open === null ? undefined : onKeyDown}
           onClick={() => {
             if (current) setLast(current.key);
             onOpen(open === null ? last : null);
@@ -63,7 +79,12 @@ export function GoalMore({
         {actions}
       </div>
       {current && (
-        <section id={panelId} aria-label={`More about ${goalName}`} className="space-y-2 pt-1">
+        <section
+          id={panelId}
+          aria-label={`More about ${goalName}`}
+          className="space-y-2 pt-1"
+          onKeyDown={onKeyDown}
+        >
           <div role="group" aria-label="Sections" className="-ms-2.5 flex flex-wrap gap-0.5">
             {sections.map(({ key, label, count }) => (
               <Toggle
@@ -130,9 +151,21 @@ function Step({ step, last }: { step: GoalStep; last: boolean }) {
 }
 
 /** What has happened on a goal, newest first, each step with what proves it. */
-export function GoalTimeline({ row }: { row: InitiativeGoalRow }) {
+export function GoalTimeline({
+  row,
+  environmentId,
+  initiativeId,
+}: {
+  row: InitiativeGoalRow;
+  environmentId: EnvironmentId;
+  initiativeId: GroupId;
+}) {
+  const canRead = useAtomValue(groupHistory.permissionAtom(environmentId));
+  const { data: history } = useEnvironmentQuery(
+    canRead ? groupHistory({ environmentId, input: { initiativeId, limit: 100 } }) : null,
+  );
   const [all, setAll] = useState(false);
-  const steps = goalTimeline(row);
+  const steps = goalTimeline(row, history?.entries);
   const hidden = steps.length - STEP_LIMIT;
   const shown = all ? steps : steps.slice(0, STEP_LIMIT);
   return (
@@ -146,6 +179,9 @@ export function GoalTimeline({ row }: { row: InitiativeGoalRow }) {
         <Button size="xs" variant="ghost-muted" aria-expanded={all} onClick={() => setAll(!all)}>
           {all ? "Show fewer" : `${hidden} earlier ${hidden === 1 ? "step" : "steps"}`}
         </Button>
+      )}
+      {history?.nextBeforeSequence != null && (
+        <p className="text-muted-foreground">Older status changes are under Every change.</p>
       )}
     </div>
   );

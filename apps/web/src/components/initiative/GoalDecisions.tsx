@@ -17,6 +17,7 @@ import { flagSourceOpening } from "../flags/flagSource.logic";
 import { openWaitingTile } from "../questions/openThreadQuestions";
 import { revealQuestionInChat } from "../questions/questionReveal";
 import { isPlainClick, ThreadOpenLink, useOpenThread } from "../ThreadOpenLink";
+import { RelativeTime } from "../RelativeTime";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
@@ -135,9 +136,12 @@ function DecisionSource({
 export function GoalDecisionRecord({
   record,
   threads,
+  relative = false,
 }: {
   record: GoalDecision;
   threads: ThreadNames;
+  /** Shows its age, as a timeline does, instead of the exact time. */
+  relative?: boolean;
 }) {
   const utc = useSideToolPreferences((state) => state.utc);
   const date = new Date(record.recordedAt);
@@ -150,14 +154,18 @@ export function GoalDecisionRecord({
           <TooltipTrigger
             render={
               <time dateTime={record.recordedAt}>
-                {date.toLocaleString(
-                  undefined,
-                  utc ? { timeZone: "UTC", timeZoneName: "short" } : undefined,
+                {relative ? (
+                  <RelativeTime timestamp={record.recordedAt} />
+                ) : (
+                  date.toLocaleString(
+                    undefined,
+                    utc ? { timeZone: "UTC", timeZoneName: "short" } : undefined,
+                  )
                 )}
               </time>
             }
           />
-          <TooltipPopup>{date.toISOString()}</TooltipPopup>
+          <TooltipPopup>{relative ? date.toLocaleString() : date.toISOString()}</TooltipPopup>
         </Tooltip>
       </p>
       <p className="font-medium whitespace-pre-wrap">{record.choice}</p>
@@ -220,7 +228,9 @@ export function GoalDecisions({
     version: number;
     decision: GoalDecisionInput;
   } | null>(null);
-  const records = goal.decisions ?? [];
+  const records = [...(goal.decisions ?? [])].sort(
+    (a, b) => Date.parse(b.recordedAt) - Date.parse(a.recordedAt),
+  );
   const latest = records.find((record) => record.id === draft?.id);
   const latestVersion = latest?.version ?? 0;
   const stale = draft !== null && latestVersion !== draft.version;
@@ -249,7 +259,7 @@ export function GoalDecisions({
         <ul className="divide-y divide-border empty:hidden">
           {records.map((record) => (
             <li key={record.id} className="space-y-1 py-2 wrap-anywhere">
-              <GoalDecisionRecord record={record} threads={threads} />
+              <GoalDecisionRecord record={record} threads={threads} relative />
               {mutation.allowed && !draft && (
                 <div className="flex gap-1">
                   <Button

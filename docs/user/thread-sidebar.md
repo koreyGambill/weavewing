@@ -432,15 +432,17 @@ lists goals across arcs with the most recently updated first. Choose
 **This thread** to limit the list to arcs this thread leads, belongs to
 or watches. **Working** shows current activity and **Finished** shows closed work.
 
-Open a goal to read three answers. **Now** says what is happening: the first sentence of
-its note, the thread working on it, or why it is paused or blocked. When a thread has started
-since the note was written, the thread comes first and the note shows its age. **You** lists
-what the goal needs from you. Approvals come before questions, because a running thread is
-waiting on them, and each question shows the answer its agent suggests. **Proof** counts the
-checks that have passed and lists what is still unproven, or what proved a finished goal.
-Select the count to see every check. A landed commit counts toward a part of the goal and
-never finishes it. In Workmap, an opened goal shows **Now** and **You** above its checks,
-because you record and edit the checks there.
+Open a goal to read three answers. **Now** says what is happening: the thread working on it
+and the first sentence of its note, or why it is paused or blocked. When nothing is running it
+says so and shows the last note with its age. A run that ended or failed after the note was
+written comes before the note. A finished goal shows how and when it was closed. **You** lists
+what the goal needs from you. Approvals always come first, including those of helpers its threads
+started, and **Review** opens the approval itself. Questions follow, newest first, with any that
+stop their thread ahead of the rest. Each shows the answer its agent suggests. **Proof** counts
+the checks that have passed and lists what is still unproven, or what proved a finished goal. It
+says when the checks ran on different versions. Select the count to see every check. A landed
+commit counts toward a part of the goal and never finishes it. In Workmap, an opened goal shows
+**Now** and **You** above its checks, because you record and edit the checks there.
 
 **More** holds the rest of the goal, one section at a time: the full **Note** with its tickets
 and when it was last confirmed, **History**, **Threads**, **Decisions** and **Documents**.
@@ -453,8 +455,8 @@ Checks, decisions, documents and helpers move with a goal. Its earlier history, 
 evidence for past completions, stays with the arc it left. The history shows which
 thread moved it, and you can ask an agent to move it back. Only you can delete a folder.
 
-Search also checks current goal notes, status reasons, ticket links, assigned
-session titles and current decisions. It skips withdrawn choices and earlier
+Search also checks current goal notes, status reasons, ticket links, linked
+thread titles and current decisions. It skips withdrawn choices and earlier
 versions. Open the goal to inspect its history.
 
 To share a design with the agents working on it, open the arc, or open
@@ -488,8 +490,8 @@ in **Settings → Threads → Design documents**.
 On either platform, attach the saved file separately. Choose **Add document**
 and enter the path shown after saving.
 
-Open a goal and choose **More → History** for a timeline of its finished checks and parts,
-newest first, each with its evidence. Choose **Every change** to see who changed the goal and when.
+Open a goal and choose **More → History** for a timeline of its status changes with their
+reasons, its finished checks and its finished parts, newest first. Choose **Every change** to see who changed the goal and when.
 Open **Change details** to compare notes, assignments or ticket links. Choose
 a thread name to inspect the conversation beside your chat.
 

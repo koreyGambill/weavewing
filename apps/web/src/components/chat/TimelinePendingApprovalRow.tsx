@@ -1,6 +1,7 @@
 import type { ThreadApprovalStatus } from "@weave/client-runtime/state/thread-requests";
 import { memo, use } from "react";
 import { type PendingApproval } from "../../session-logic";
+import { pendingApprovalElementId } from "../questions/questionReveal";
 import { ApprovalCard } from "./ApprovalCard";
 import { useDockedToolClearanceRef } from "../dockedToolClearance";
 import { TimelineRowCtx } from "./timelineRowContext";
@@ -18,7 +19,9 @@ export const TimelinePendingApprovalRow = memo(function TimelinePendingApprovalR
   return (
     <div
       ref={dockedToolClearanceRef}
-      className="docked-tool-clearance py-1"
+      id={pendingApprovalElementId(approval.requestId)}
+      tabIndex={-1}
+      className="docked-tool-clearance py-1 outline-none"
       data-v2-item-type="approval_request"
     >
       <ApprovalCard

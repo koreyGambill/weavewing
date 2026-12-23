@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import { goalBrief } from "@weave/client-runtime/goal-brief";
+import { goalBrief, type GoalBrief } from "@weave/client-runtime/goal-brief";
 import { goalCappedFlagThreads, goalFlags } from "@weave/client-runtime/state/thread-flags";
 import { GroupDocuments } from "./GroupDocuments";
 import { cn, randomUUID } from "../../lib/utils";
@@ -50,7 +50,7 @@ import { GoalDecisions } from "./GoalDecisions";
 import { GoalCompletion } from "./GoalCompletion";
 import { GoalHistory } from "./GoalHistory";
 import { Spinner } from "../ui/spinner";
-import { useGoalMutation } from "./state";
+import { useGoalMutation, useLiveShellEnvironments } from "./state";
 import { GoalReasonDialog, GoalStatusReason } from "./GoalStatusReason";
 
 import { TrackerLink } from "./TrackerLink";
@@ -94,7 +94,7 @@ export function GoalEditor({
       }}
     >
       <DialogContent>
-        <DialogTitle>{goal ? "Edit goal" : parentGoal ? "Add subgoal" : "Add goal"}</DialogTitle>
+        <DialogTitle>{goal ? "Edit goal" : parentGoal ? "Add part" : "Add goal"}</DialogTitle>
         {!goal && parentGoal && (
           <p className="break-words text-sm text-muted-foreground">Under {parentGoal.name}</p>
         )}
@@ -141,7 +141,7 @@ export function GoalEditor({
           {mutation.error && <p role="alert">{mutation.error}</p>}
           <DialogFooter>
             <Button type="submit" disabled={!mutation.allowed || mutation.pending || !name.trim()}>
-              {goal ? "Save" : parentGoal ? "Add subgoal" : "Add goal"}
+              {goal ? "Save" : parentGoal ? "Add part" : "Add goal"}
             </Button>
           </DialogFooter>
         </form>
@@ -324,9 +324,6 @@ export function GoalRow({
   const [editing, setEditing] = useState(false);
   const [linking, setLinking] = useState(false);
   const [reasonFor, setReasonFor] = useState<ReasonStatus | null>(null);
-  const [moreOpen, setMoreOpen] = useState<string | null>(null);
-  const [showChanges, setShowChanges] = useState(false);
-  const flagIndex = useAtomValue(goalFlagIndexAtom);
   const { copyToClipboard } = useCopyToClipboard({
     target: "goal name",
     onCopy: () => toastManager.add({ type: "success", title: "Copied goal name" }),
@@ -404,7 +401,7 @@ export function GoalRow({
               </MenuItem>
               {!closed && (
                 <MenuItem disabled={mutation.pending} onClick={() => setAddingSubgoal(true)}>
-                  Add subgoal
+                  Add part
                 </MenuItem>
               )}
               <MenuItem disabled={mutation.pending} onClick={() => setLinking(true)}>
@@ -548,122 +545,6 @@ export function GoalRow({
       )}
     </div>
   );
-  const decisionCount = goal.decisions?.filter((decision) => !decision.withdrawn).length ?? 0;
-  const documentCount = goal.documentLinks?.length ?? 0;
-  const goalThreadIds = row.assignments.map((assignment) => assignment.link.thread.threadId);
-  const flags = goalFlags(flagIndex, environmentId, groupId);
-  const hasFlags =
-    flags.length > 0 ||
-    goalCappedFlagThreads(flagIndex, environmentId, groupId, goalThreadIds).length > 0;
-  const more: GoalMoreSection[] = [
-    {
-      key: "note",
-      label: "Note",
-      content: (
-        <div className="space-y-2">
-          {goal.notes ? (
-            <p className="max-w-prose whitespace-pre-wrap leading-5 wrap-anywhere select-text">
-              {goal.notes}
-            </p>
-          ) : (
-            <p className="text-muted-foreground">No note yet.</p>
-          )}
-          <TrackerLinks links={goal.trackerLinks} />
-          {confirmation}
-          {reason}
-        </div>
-      ),
-    },
-    ...(hasFlags
-      ? [
-          {
-            key: "flagged",
-            label: "Flagged",
-            count: flags.length,
-            content: <GoalFlagList {...{ environmentId, groupId, goalThreadIds }} />,
-          },
-        ]
-      : []),
-    {
-      key: "history",
-      label: "History",
-      content: (
-        <div className="space-y-1">
-          <GoalTimeline row={row} />
-          <GoalCompletion
-            environmentId={environmentId}
-            initiativeId={initiative.id}
-            {...{ goal, threads }}
-          />
-          <Button
-            size="xs"
-            variant="ghost"
-            aria-expanded={showChanges}
-            onClick={() => setShowChanges(!showChanges)}
-          >
-            Every change
-          </Button>
-          {showChanges && (
-            <section aria-label="Every change">
-              <GoalHistory
-                environmentId={environmentId}
-                initiativeId={initiative.id}
-                goalId={groupId}
-                threads={threads}
-              />
-            </section>
-          )}
-        </div>
-      ),
-    },
-    ...(row.assignments.length > 0
-      ? [
-          {
-            key: "threads",
-            label: "Threads",
-            count: row.assignments.length,
-            content: (
-              <div className="space-y-2">
-                <GoalAssignments
-                  assignments={row.assignments}
-                  threads={threads}
-                  onUnlink={
-                    mutation.allowed
-                      ? {
-                          pending: mutation.pending,
-                          unlink: (threadId) =>
-                            void mutation.change({ type: "membership.remove", groupId, threadId }),
-                        }
-                      : null
-                  }
-                />
-                <GoalDoubtList {...doubts} />
-              </div>
-            ),
-          },
-        ]
-      : []),
-    ...(decisionCount > 0 || mutation.allowed
-      ? [
-          {
-            key: "decisions",
-            label: "Decisions",
-            count: decisionCount,
-            content: <GoalDecisions {...{ goal, environmentId, threads }} />,
-          },
-        ]
-      : []),
-    ...(documentCount > 0 || mutation.allowed
-      ? [
-          {
-            key: "documents",
-            label: "Documents",
-            count: documentCount,
-            content: <GroupDocuments environmentId={environmentId} group={goal} />,
-          },
-        ]
-      : []),
-  ];
   const details = (
     <>
       {mutation.error && <p role="alert">{mutation.error}</p>}
@@ -706,30 +587,15 @@ export function GoalRow({
       )}
     </>
   );
-  const brief = goalBrief(row, now);
-  const opened = (
-    <>
-      <GoalAnswers
-        {...{ row, brief, environmentId }}
-        flagged={{
-          count: flags.filter(({ flag }) => flag.state === "open").length,
-          onRead: () => setMoreOpen("flagged"),
-        }}
-        onClearMark={
-          mutation.allowed && !mutation.pending
-            ? () => void mutation.change({ type: "group.set-status", groupId, status: null })
-            : undefined
-        }
-      />
-      <GoalMore
-        goalName={goal.name}
-        sections={more}
-        open={moreOpen}
-        onOpen={setMoreOpen}
-        actions={menu}
-      />
+  const live = useLiveShellEnvironments();
+  // Only an opened goal works out its answers; a closed row reads none of this.
+  const brief = line && !line.expanded ? null : goalBrief(row, { now, threads, live });
+  const opened = brief && (
+    <OpenedGoal
+      {...{ row, brief, initiative, environmentId, threads, mutation, menu, confirmation, reason }}
+    >
       {details}
-    </>
+    </OpenedGoal>
   );
   const current = goalNow(row);
   if (line) {
@@ -754,7 +620,7 @@ export function GoalRow({
             <TooltipTrigger
               render={<span className="mt-2.5 flex size-3 shrink-0 items-center justify-center" />}
             >
-              {line.expanded ? <GoalStatusMark status={brief.status} /> : <GoalMarker row={row} />}
+              {brief ? <GoalStatusMark status={brief.status} /> : <GoalMarker row={row} />}
             </TooltipTrigger>
             <TooltipPopup>{`Goal: ${goalStatusSentence(row)} · ${goalRuntimeSentence(row.runtime)}`}</TooltipPopup>
           </Tooltip>
@@ -848,7 +714,7 @@ export function GoalRow({
             variant="ghost-muted"
             className="mt-0.5 sm:mt-1"
             aria-expanded={line.expanded}
-            aria-label={`${goal.name}, ${context ? "finished, shown for its open subgoals" : `${goalStatusSentence(row)}, ${goalRuntimeSentence(row.runtime)}`}${halted ? `, ${halted.status}: ${halted.reason}` : ""}`}
+            aria-label={`${goal.name}, ${context ? "finished, shown for its open parts" : `${goalStatusSentence(row)}, ${goalRuntimeSentence(row.runtime)}`}${halted ? `, ${halted.status}: ${halted.reason}` : ""}`}
             onClick={line.onToggle}
           >
             <ChevronDownIcon
@@ -874,7 +740,7 @@ export function GoalRow({
       <div className="flex items-start gap-2">
         <Tooltip>
           <TooltipTrigger render={<span className="flex h-5 shrink-0 items-center" />}>
-            <GoalStatusMark status={brief.status} />
+            {brief && <GoalStatusMark status={brief.status} />}
           </TooltipTrigger>
           <TooltipPopup>{`Goal: ${goalStatusSentence(row)} · ${goalRuntimeSentence(row.runtime)}`}</TooltipPopup>
         </Tooltip>
@@ -885,6 +751,176 @@ export function GoalRow({
         <SubgoalFinishOffer environmentId={environmentId} row={row} />
       </div>
     </article>
+  );
+}
+
+/** An opened goal's answers and everything behind its More, mounted only while it is open. */
+function OpenedGoal({
+  row,
+  brief,
+  initiative,
+  environmentId,
+  threads,
+  mutation,
+  menu,
+  confirmation,
+  reason,
+  children,
+}: {
+  row: InitiativeGoalRow;
+  brief: GoalBrief;
+  initiative: Group;
+  environmentId: EnvironmentId;
+  threads: readonly EnvironmentThreadShell[];
+  mutation: ReturnType<typeof useGoalMutation>;
+  menu: ReactNode;
+  confirmation: ReactNode;
+  reason: ReactNode;
+  children: ReactNode;
+}) {
+  const { goal, links, unavailable, unreadable } = row;
+  const groupId = goal.id;
+  const [moreOpen, setMoreOpen] = useState<string | null>(null);
+  const [showChanges, setShowChanges] = useState(false);
+  const flagIndex = useAtomValue(goalFlagIndexAtom);
+  const decisionCount = goal.decisions?.filter((decision) => !decision.withdrawn).length ?? 0;
+  const documentCount = goal.documentLinks?.length ?? 0;
+  const goalThreadIds = row.assignments.map((assignment) => assignment.link.thread.threadId);
+  const flags = goalFlags(flagIndex, environmentId, groupId);
+  const hasFlags =
+    flags.length > 0 ||
+    goalCappedFlagThreads(flagIndex, environmentId, groupId, goalThreadIds).length > 0;
+  const more: GoalMoreSection[] = [
+    {
+      key: "note",
+      label: "Note",
+      content: (
+        <div className="space-y-2">
+          {goal.notes ? (
+            <p className="max-w-prose whitespace-pre-wrap leading-5 wrap-anywhere select-text">
+              {goal.notes}
+            </p>
+          ) : (
+            <p className="text-muted-foreground">No note yet.</p>
+          )}
+          <TrackerLinks links={goal.trackerLinks} />
+          {confirmation}
+          {reason}
+        </div>
+      ),
+    },
+    ...(hasFlags
+      ? [
+          {
+            key: "flagged",
+            label: "Flagged",
+            count: flags.length,
+            content: <GoalFlagList {...{ environmentId, groupId, goalThreadIds }} />,
+          },
+        ]
+      : []),
+    {
+      key: "history",
+      label: "History",
+      content: (
+        <div className="space-y-1">
+          <GoalTimeline {...{ row, environmentId }} initiativeId={initiative.id} />
+          <GoalCompletion
+            environmentId={environmentId}
+            initiativeId={initiative.id}
+            {...{ goal, threads }}
+          />
+          <Button
+            size="xs"
+            variant="ghost"
+            aria-expanded={showChanges}
+            onClick={() => setShowChanges(!showChanges)}
+          >
+            Every change
+          </Button>
+          {showChanges && (
+            <section aria-label="Every change">
+              <GoalHistory
+                environmentId={environmentId}
+                initiativeId={initiative.id}
+                goalId={groupId}
+                threads={threads}
+              />
+            </section>
+          )}
+        </div>
+      ),
+    },
+    ...(row.assignments.length > 0
+      ? [
+          {
+            key: "threads",
+            label: "Threads",
+            count: row.assignments.length,
+            content: (
+              <div className="space-y-2">
+                <GoalAssignments
+                  assignments={row.assignments}
+                  threads={threads}
+                  onUnlink={
+                    mutation.allowed
+                      ? {
+                          pending: mutation.pending,
+                          unlink: (threadId) =>
+                            void mutation.change({ type: "membership.remove", groupId, threadId }),
+                        }
+                      : null
+                  }
+                />
+                <GoalDoubtList {...{ environmentId, unreadable, unavailable, links }} />
+              </div>
+            ),
+          },
+        ]
+      : []),
+    // Withdrawn decisions stay readable, though the count leaves them out.
+    ...((goal.decisions?.length ?? 0) > 0 || mutation.allowed
+      ? [
+          {
+            key: "decisions",
+            label: "Decisions",
+            count: decisionCount,
+            content: <GoalDecisions {...{ goal, environmentId, threads }} />,
+          },
+        ]
+      : []),
+    ...(documentCount > 0 || mutation.allowed
+      ? [
+          {
+            key: "documents",
+            label: "Documents",
+            count: documentCount,
+            content: <GroupDocuments environmentId={environmentId} group={goal} />,
+          },
+        ]
+      : []),
+  ];
+  return (
+    <>
+      <GoalAnswers
+        {...{ row, brief, environmentId }}
+        flagged={flags.filter(({ flag }) => flag.state === "open").length}
+        onOpenMore={setMoreOpen}
+        onClearMark={
+          mutation.allowed && !mutation.pending
+            ? () => void mutation.change({ type: "group.set-status", groupId, status: null })
+            : undefined
+        }
+      />
+      <GoalMore
+        goalName={goal.name}
+        sections={more}
+        open={moreOpen}
+        onOpen={setMoreOpen}
+        actions={menu}
+      />
+      {children}
+    </>
   );
 }
 
