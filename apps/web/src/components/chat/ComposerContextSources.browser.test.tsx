@@ -50,17 +50,20 @@ vi.mock(import("../../connection/runtime"), async () => {
   ]);
   return { connectionAtomRuntime: Atom.runtime(Layer.empty) as never };
 });
-vi.mock(import("../../state/session"), () => ({
+vi.mock(import("../../state/session"), async (importOriginal) => ({
+  ...(await importOriginal()),
   useEnvironmentScope: () => state.canRead,
 }));
-vi.mock(import("../../state/threads"), () => ({
+vi.mock(import("../../state/threads"), async (importOriginal) => ({
+  ...(await importOriginal()),
   environmentThreadShells: {
     quietThreadShellAtom: () => state.shellAtom!,
     threadShellAtom: () => state.shellAtom!,
     environmentThreadsAtom: () => Atom.make([]),
   } as never,
 }));
-vi.mock(import("../../state/entities"), () => ({
+vi.mock(import("../../state/entities"), async (importOriginal) => ({
+  ...(await importOriginal()),
   useQuietThreadShell: () => useAtomValue(state.shellAtom!) as never,
 }));
 vi.mock(import("@weave/client-runtime/state/runtime"), async (importOriginal) => ({
