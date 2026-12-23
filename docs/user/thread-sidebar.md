@@ -535,8 +535,8 @@ in the goal's menu to change what it is for or its status.
 installs, and what you answered or decided. Weavewing works the phases out from the turns of the goal's
 threads, so nobody sets a current phase, and several can run at once. A review and a test at the same
 time are one phase. The symbols beside a phase are the threads that worked on it. Choose one to open its
-thread. Open a phase to read what came out, who worked on it and for how long, with its pictures, changes
-and documents. When an agent reported no result, the phase shows its thread's title and the start of its
+thread. Open a phase to see each thread that worked on it, with its model, how its own part ended, how
+long it took and what it said. Below are the phase's pictures, changes and documents. When an agent reported no result, the phase shows its thread's title and the start of its
 last message, and claims nothing more. A thread counts for the time it was linked to the goal, and one that helps
 with several goals counts only by the turns that recorded something on this one. **You** marks your own
 answers and decisions. What an agent wrote down about you says **Reported by an agent**. The page starts
@@ -549,8 +549,15 @@ all. The phase's own words stay as they were written. A failed review turns gree
 is left to fix, but a failed test only when it passes. When several agents checked together, one
 agent's pass never hides another's failure. If the goal is done and nobody named a finding, it says **Not recorded as fixed**.
 
-**Evidence** shows every picture from the phases, with the results and the goal's checks. Choose a
-picture to see it large. Weavewing keeps a copy of a picture when an agent in Full access mode reports
+A review lists its new findings first, then what earlier reviews had found. A fix is **checked again**
+only when a reviewer whose turn began after the fix said so. Until then it has a grey tick, because only the agent that made it says that
+it works. A review from before reviewers were asked about this shows only its own findings.
+
+**Evidence** is a timeline of the results and pictures from the phases, newest first, above the goal's
+checks. Nothing leaves it. An agent can name what a piece of evidence shows, such as "Phone screens".
+Newer evidence with that name moves the older piece from **Latest** to **Earlier**, which says when it was
+replaced. Evidence without a name stays under **Latest** until a later turn reports a build that did not fail. Then it moves
+to **Earlier** and says that it is from before the latest build. Choose a picture to see it large. Weavewing keeps a copy of a picture when an agent in Full access mode reports
 it, so it stays after the agent's folder is gone. Other pictures are read from the agent's computer and
 say so when they are no longer there. In Workmap, an opened goal shows **Now** and **You** above its
 checks, because you record and edit the checks there.

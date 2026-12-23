@@ -48,6 +48,7 @@ import {
   readGoal,
   readGoalArc,
   readGroupProjection,
+  mayCheck,
   readHelpedGoals,
   readHighestFinding,
   readOpenGoals,
@@ -59,7 +60,13 @@ import {
   validateGoalEvidence,
 } from "./GroupStore.ts";
 import { renderPhaseReportContext } from "./phaseReportContext.ts";
-import { recordedStages, unfixedFindings, withFindingNumbers } from "./phaseTimeline.ts";
+import {
+  openFindings,
+  recordedStages,
+  withFindingNumbers,
+  withRechecks,
+  workOf,
+} from "./phaseTimeline.ts";
 import {
   renderGoalCurationContext,
   renderGoalStanding,
@@ -396,14 +403,18 @@ const make = Effect.gen(function* () {
               const entry = {
                 ...evidence,
                 report: withFindingNumbers(
-                  files === undefined ? report : { ...report, files },
+                  {
+                    ...(completionSequence === undefined ? withRechecks(report) : report),
+                    ...(files === undefined ? {} : { files }),
+                  },
                   results.filter(
-                    ({ sequence, runId, completion }) =>
+                    ({ sequence, runId, completion, report: earlier }) =>
                       sequence === report.correctsSequence ||
                       (completionSequence === undefined &&
                         !completion &&
                         runId !== null &&
-                        runId === recordingTurn?.runId),
+                        runId === recordingTurn?.runId &&
+                        workOf(earlier, runId) === workOf(report, runId)),
                   ),
                   report.findings?.length ? yield* readHighestFinding(sql, groupId) : 0,
                 ),
@@ -674,9 +685,12 @@ const make = Effect.gen(function* () {
         only !== undefined && goals.length === 1
           ? yield* readPhaseResults(sql, only.arcId, only.id)
           : [];
+      const { unchecked, ...known } = openFindings(results);
+      const checks = unchecked.length > 0 && (yield* mayCheck(sql, threadId));
       return renderPhaseReportContext(goals, {
         leads: goals.some(({ leads }) => leads),
-        unfixed: unfixedFindings(results),
+        ...known,
+        ...(checks ? { unchecked } : {}),
       });
     }, Effect.mapError(storageError)),
     goalStanding: Effect.fn("GroupService.goalStanding")(function* (goal: Group) {

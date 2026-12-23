@@ -3,7 +3,13 @@ import { goalNoteLead, goalProofLabel, type GoalBrief } from "@weave/client-runt
 import { goalReason, type InitiativeGoalRow } from "@weave/client-runtime/goals";
 import { goalCappedFlagThreads, goalFlags } from "@weave/client-runtime/state/thread-flags";
 import type { EnvironmentThreadShell } from "@weave/client-runtime/state/models";
-import { GOAL_PHASE_PAGE, type EnvironmentId, type GoalPhase, type Group } from "@weave/contracts";
+import {
+  GOAL_PHASE_PAGE,
+  type EnvironmentId,
+  type GoalPhase,
+  type GoalPhases,
+  type Group,
+} from "@weave/contracts";
 import { useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { cn } from "../../lib/utils";
 import { useEnvironmentQuery } from "../../state/query";
@@ -11,27 +17,24 @@ import { GoalFlagList } from "../flags/GoalFlagList";
 import { goalFlagIndexAtom } from "../flags/threadFlags-web-state";
 import { Button } from "../ui/button";
 import { Spinner } from "../ui/spinner";
+import { ThreadSymbol } from "../ThreadTitle";
 import { WorkStatusMark, workStatusTextClass } from "../WorkStatusMark";
 import { AnswerRow, GoalAge, GoalChecks, GoalYou, RunningThreads } from "./GoalAnswers";
-import { GoalAssignments } from "./GoalAssignments";
+import { GoalAssignments, ThreadLink } from "./GoalAssignments";
 import { GoalCompletion } from "./GoalCompletion";
 import { GoalDecisions } from "./GoalDecisions";
 import { GoalHistory } from "./GoalHistory";
 import { GoalTimeline } from "./GoalMore";
-import { GoalPhaseList, PhaseDocument, ResultSource } from "./GoalPhaseList";
+import { GoalPhaseList, PhaseDocument } from "./GoalPhaseList";
 import {
+  evidenceTimeline,
   goalSummary,
-  isPicture,
   largerRead,
-  PHASE_LABEL,
   phaseDocuments,
-  phaseFiles,
   phaseLabel,
-  phaseTone,
   pushedOutPhases,
-  reportParts,
 } from "./goalPhases.logic";
-import { GoalPictureGallery } from "./GoalPictureGallery";
+import { GoalEvidenceTimeline } from "./GoalEvidenceTimeline";
 import { GoalDoubtList } from "./GoalRequestList";
 import { GroupDocuments } from "./GroupDocuments";
 import { goalPhasesQuery, type useGoalMutation } from "./state";
@@ -90,7 +93,13 @@ function Now({
             <span className="flex h-5 items-center">
               <WorkStatusMark status="needs you" decorative />
             </span>
-            {stopped.text}
+            <span>
+              <ThreadSymbol
+                thread={stopped.thread}
+                className="me-1 inline-block size-3.5 align-text-bottom"
+              />
+              {stopped.text}
+            </span>
           </p>
         )}
         {reason ??
@@ -111,7 +120,7 @@ function Now({
         )}
         {ran?.failed && (
           <p className="text-destructive-foreground">
-            {ran.title} {ran.label} <GoalAge at={ran.at} />
+            <ThreadLink thread={ran.thread} title={ran.title} /> {ran.label} <GoalAge at={ran.at} />
           </p>
         )}
       </dd>
@@ -151,60 +160,11 @@ function Answers({ phases }: { phases: readonly GoalPhase[] }) {
   );
 }
 
-const RESULT_TONE = {
-  running: "text-info",
-  waiting: "text-warning",
-  you: "text-warning",
-  good: "text-success",
-  bad: "text-destructive",
-  quiet: "text-muted-foreground",
-} as const;
-
-function Results({ phases }: { phases: readonly GoalPhase[] }) {
-  const results = phases.flatMap((phase) =>
-    phase.results.toReversed().map((result) => ({
-      result,
-      contributors: phase.contributors,
-      tone: phaseTone({
-        ...phase,
-        kind: result.report.kind,
-        contributors: [],
-        results: [result],
-        findings: phase.findings.filter(({ number }) =>
-          result.report.findings?.some((finding) => finding.number === number),
-        ),
-      }),
-    })),
-  );
-  if (results.length === 0) return null;
-  return (
-    <ul aria-label="Results">
-      {results.map(({ result, contributors, tone }) => (
-        <li
-          key={`${result.sequence}:${result.at}`}
-          className="flex items-baseline justify-between gap-3 border-b border-border py-2"
-        >
-          <span className="min-w-0 wrap-anywhere">
-            <span
-              className={cn("me-2 inline-block min-w-14 text-xs font-semibold", RESULT_TONE[tone])}
-            >
-              {result.report.name ?? PHASE_LABEL[result.report.kind]}
-            </span>
-            {reportParts(result.report.summary).headline}
-            <ResultSource {...{ result, contributors }} />
-          </span>
-          <GoalAge at={result.at} />
-        </li>
-      ))}
-    </ul>
-  );
-}
-
 function EvidenceTab({
   goal,
   unread,
   earlier,
-  phases,
+  page,
   brief,
   environmentId,
   children,
@@ -213,44 +173,20 @@ function EvidenceTab({
   /** What stands in for phases that could not be read; null once they are. */
   unread: ReactNode;
   earlier: ReactNode;
-  phases: readonly GoalPhase[];
+  page: GoalPhases | null;
   brief: GoalBrief;
   environmentId: EnvironmentId;
   children: ReactNode;
 }) {
-  const [all, setAll] = useState(false);
-  const pictures = [
-    ...new Map(
-      phases
-        .flatMap(phaseFiles)
-        .filter(isPicture)
-        .map((file) => [file.path ?? file.attachmentId, file]),
-    ).values(),
-  ];
-  const shown = all ? pictures : pictures.slice(0, PICTURE_LIMIT);
-  const reported = phases.some(({ results }) => results.length > 0);
+  const timeline = page === null ? null : evidenceTimeline(page);
+  const nothing = timeline !== null && timeline.latest.length + timeline.earlier.length === 0;
   return (
     <div className="space-y-4">
       {unread}
-      {!unread && pictures.length === 0 && !reported && brief.checks.length === 0 && (
+      {nothing && brief.checks.length === 0 && (
         <Quiet>No results recorded in these phases. What the agents wrote is under Phases.</Quiet>
       )}
-      {pictures.length > 0 && (
-        <div className="space-y-2">
-          <GoalPictureGallery files={shown} environmentId={environmentId} />
-          {pictures.length > PICTURE_LIMIT && (
-            <Button
-              size="xs"
-              variant="ghost-muted"
-              aria-expanded={all}
-              onClick={() => setAll(!all)}
-            >
-              {all ? "Show fewer" : `Show all ${pictures.length} pictures`}
-            </Button>
-          )}
-        </div>
-      )}
-      <Results phases={phases} />
+      {timeline && <GoalEvidenceTimeline {...{ timeline, environmentId }} />}
       {earlier}
       {(brief.checks.length > 0 || brief.parts.total > 0) && (
         <div>
@@ -263,7 +199,6 @@ function EvidenceTab({
   );
 }
 
-const PICTURE_LIMIT = 6;
 /** How many earlier phases one press adds. */
 const EARLIER_STEP = 40;
 
@@ -524,7 +459,7 @@ export function GoalPage({
         )}
         {tab === "Evidence" && (
           <EvidenceTab
-            {...{ goal, phases, brief, environmentId, earlier }}
+            {...{ goal, page, brief, environmentId, earlier }}
             unread={page ? null : loading}
           >
             <div className="-ms-2 empty:hidden [&_section]:ps-2">
