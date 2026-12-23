@@ -767,7 +767,7 @@ it("opens the initiative chip over the tools panel and respects the setting and 
     .not.toHaveAttribute("href");
   expect(imported).toHaveBeenCalledTimes(1);
   await expect
-    .element(page.getByRole("link", { name: "Open initiative Also here" }))
+    .element(page.getByRole("button", { name: /^Show only .*Also here$/ }))
     .not.toBeInTheDocument();
   await userEvent.keyboard("{Escape}");
   await act(() => openCommandPalette());

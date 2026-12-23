@@ -1450,7 +1450,7 @@ function OpenCommandPaletteDialog(props: {
         kind: "submenu",
         value: "action:open-initiatives",
         title: "Arcs",
-        searchTerms: ["arc", "initiative", "open", "objective"],
+        searchTerms: ["arc", "initiative", "initiatives", "open", "objective"],
         icon: <FolderIcon className={ITEM_ICON_CLASS} />,
         addonIcon: <FolderIcon className={ADDON_ICON_CLASS} />,
         groups: [
@@ -1479,7 +1479,7 @@ function OpenCommandPaletteDialog(props: {
         kind: "submenu",
         value: "action:done-initiatives",
         title: "Done arcs",
-        searchTerms: ["arc", "initiative", "done", "reopen"],
+        searchTerms: ["arc", "initiative", "initiatives", "done", "reopen"],
         icon: <FolderIcon className={ITEM_ICON_CLASS} />,
         addonIcon: <FolderIcon className={ADDON_ICON_CLASS} />,
         groups: done.map((group) => ({

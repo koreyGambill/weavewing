@@ -1936,14 +1936,14 @@ it.effect(
       yield* Effect.promise(async () => {
         await expect.element(page.getByRole("heading", { name: "First goal" })).toBeVisible();
         await expect.poll(() => fixture.ticketStates.mock.calls.length).toBeGreaterThan(0);
-        expect(page.getByText(/Close this initiative\?/).query()).toBeNull();
+        expect(page.getByRole("status").filter({ hasText: "Close this arc?" }).query()).toBeNull();
       });
       fixture.doneTickets.add("BW-2");
       yield* fixture.bump;
       yield* Effect.promise(async () => {
         const reads = fixture.ticketStates.mock.calls.length;
         await expect.poll(() => fixture.ticketStates.mock.calls.length).toBeGreaterThan(reads);
-        expect(page.getByText(/Close this initiative\?/).query()).toBeNull();
+        expect(page.getByRole("status").filter({ hasText: "Close this arc?" }).query()).toBeNull();
         await goalAction("First goal", "Mark done");
         await goalAction("Other goal", "Drop");
         const banner = page.getByRole("status").filter({ hasText: "Close this arc?" });
