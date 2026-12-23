@@ -12,6 +12,13 @@ export const NO_SANDBOX_SIGNATURE = "No usable sandbox";
 export const sandboxDisabled = (env: Readonly<Record<string, string | undefined>>) =>
   env.WEAVE_SERVER_BROWSER_SANDBOX === "0";
 
+/** Headless Chrome connected to a desktop display can stop drawing, which hangs clicks and screenshots. */
+export const withoutDisplay = ({
+  DISPLAY: _display,
+  WAYLAND_DISPLAY: _waylandDisplay,
+  ...env
+}: Readonly<Record<string, string | undefined>>) => env;
+
 /** Set on Ubuntu 23.10+: unprivileged user namespaces need an AppArmor profile. */
 const USERNS_RESTRICTION = "/proc/sys/kernel/apparmor_restrict_unprivileged_userns";
 export const APPARMOR_PROFILE_PATH = "/etc/apparmor.d/weave-chrome-headless-shell";
