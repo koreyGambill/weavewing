@@ -862,6 +862,47 @@ describe("sidebar thread rename", () => {
   );
 });
 
+it("keeps a row's details on one line while its title wraps", async () => {
+  const activeProject = project("active");
+  const branch = "feature/late-billing-hold-close-the-mid-heartbeat-gap";
+  const thread = {
+    ...threadShell(activeProject.id, 0),
+    title: "Late billing hold: close the mid-heartbeat gap before the next invoice run",
+    branch,
+    tags: ["design", "web"],
+  };
+  vi.mocked(useProjects).mockReturnValue([activeProject]);
+  vi.mocked(useQuietThreadShells).mockReturnValue([thread]);
+  vi.mocked(useThreadRouteTarget).mockReturnValue(null);
+  using restore = new DisposableStack();
+  const previousSettings = getClientSettings();
+  restore.defer(() => __setClientSettingsForTests(previousSettings));
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    sidebarList: {
+      ...DEFAULT_SIDEBAR_LIST,
+      density: "detailed",
+      changes: { compact: {}, detailed: { wrap: true, labels: true, branch: true } },
+    },
+  });
+  await using screen = await render(
+    <AppAtomRegistryProvider>
+      <style>{appCss}</style>
+      <SidebarProvider style={{ "--sidebar-width": "285px" } as React.CSSProperties}>
+        <SidebarFrame collapsible="none">
+          <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+        </SidebarFrame>
+      </SidebarProvider>
+    </AppAtomRegistryProvider>,
+  );
+  const heightOf = (text: string) =>
+    screen.getByText(text, { exact: true }).element().getBoundingClientRect().height;
+  await expect.element(screen.getByText(branch, { exact: true })).toBeVisible();
+  expect(heightOf(thread.title)).toBeGreaterThan(24);
+  expect(heightOf(branch)).toBeLessThan(24);
+  expect(heightOf("design, web")).toBeLessThan(24);
+});
+
 it.each(["computer", "project"] as const)(
   "says on a closed %s heading that a thread in it waits for the user",
   async (group) => {

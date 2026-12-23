@@ -1244,9 +1244,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
   const branchItem = checkoutThread.branch ? (
     <span className="flex min-w-0 flex-1 items-center gap-1.5">
       <ThreadWorktreeIndicator thread={checkoutThread} />
-      <span className={cn("min-w-0 flex-1", fields.wrap ? "wrap-anywhere" : "truncate")}>
-        {checkoutThread.branch}
-      </span>
+      <span className="min-w-0 flex-1 truncate">{checkoutThread.branch}</span>
     </span>
   ) : showsScratchMachine ? (
     <span className="flex min-w-0 flex-1 items-center gap-1.5">
