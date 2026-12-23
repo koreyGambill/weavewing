@@ -442,6 +442,7 @@ const runSequence = (seed: boolean) =>
                               })),
                       })),
                     ),
+                  phaseReportContext: () => Effect.succeed(""),
                   goalCurationContext: (_, { userTurn }) =>
                     Effect.gen(function* () {
                       const current = yield* Ref.get(seededBrief);

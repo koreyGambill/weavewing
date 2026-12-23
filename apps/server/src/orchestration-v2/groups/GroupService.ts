@@ -4,6 +4,7 @@ import {
   GroupImportInput,
   GroupMembershipActor,
   GroupMembershipId,
+  type GoalResultFile,
   type GroupCommand,
   type GroupCommandResult,
   type Group,
@@ -45,15 +46,34 @@ import {
   readGroupHistory,
   readGoalInventory,
   readGoal,
+  readGoalArc,
   readGroupProjection,
+  readHelpedGoals,
+  readHighestFinding,
   readOpenGoals,
+  readPhaseResults,
   readRecordingTurn,
   readThreadAccess,
   recordGroupChange,
   requireOpenGoal,
   validateGoalEvidence,
 } from "./GroupStore.ts";
-import { renderGoalCurationContext, type GoalCurationContext } from "./goalCurationContext.ts";
+import { renderPhaseReportContext } from "./phaseReportContext.ts";
+import { recordedStages, unfixedFindings, withFindingNumbers } from "./phaseTimeline.ts";
+import {
+  renderGoalCurationContext,
+  renderGoalStanding,
+  type GoalCurationContext,
+} from "./goalCurationContext.ts";
+
+/** The arc a goal is in, through any goals above it. */
+function arcOf(groups: ReadonlyArray<Group>, goal: Group) {
+  const byId = new Map(groups.map((group) => [group.id, group]));
+  let group: Group | undefined = goal;
+  while (group?.kind === "goal")
+    group = group.parentId === null ? undefined : byId.get(group.parentId);
+  return group?.kind === "initiative" ? group : undefined;
+}
 
 function completionCheckReporting(
   before: GroupProjection,
@@ -96,19 +116,23 @@ function completionCheckReporting(
   return `Goal ${goalId} was marked done with ${remaining} unresolved ${remaining === 1 ? "check" : "checks"}. Read weave_group_list by goalId and mention any gaps in your reply. Use add_evidence with this completion sequence for later results. Do not reopen the goal solely to report them.`;
 }
 
+type ReportFiles = ReadonlyArray<GoalResultFile>;
+export type KeepFiles = (files: ReportFiles) => Effect.Effect<ReportFiles>;
+
 export class GroupService extends Context.Service<
   GroupService,
   {
     /**
-     * `recordingRunId` names the thread actor's own active run, resolved by the server and never
-     * taken from a client. It stays out of the retry digest, so a retry from a later run of the
-     * same session still matches its first attempt.
+     * The server resolves `recordingRunId`, the actor's active run, never a client. It stays out of
+     * the retry digest, so a retry from a later run still matches. `keepFiles` stores a report's
+     * pictures once nothing refuses it, and is the only way for a stored copy to get into one.
      */
     readonly dispatch: (
       input: GroupDispatchInput,
       actor?: GroupMembershipActor,
       registeredExternalId?: string,
       recordingRunId?: RunId,
+      keepFiles?: KeepFiles,
     ) => Effect.Effect<GroupCommandResult, GroupError>;
     readonly importGroups: (
       input: GroupImportInput,
@@ -127,6 +151,10 @@ export class GroupService extends Context.Service<
       leadThreadId: ThreadId,
       turn: { readonly userTurn: boolean },
     ) => Effect.Effect<GoalCurationContext, GroupError>;
+    /** What asks a thread for this turn's result on the open goals it helps with. */
+    readonly phaseReportContext: (threadId: ThreadId) => Effect.Effect<string, GroupError>;
+    /** A goal's wanted text, status and recorded stages in words that keep the three apart. */
+    readonly goalStanding: (goal: Group) => Effect.Effect<string, GroupError>;
     readonly ticketStates: (initiativeId: GroupId) => Effect.Effect<GroupTicketStates, GroupError>;
     readonly validateGoalAssignment: (goalId: GroupId) => Effect.Effect<void, GroupError>;
     readonly subscribe: () => Stream.Stream<GroupProjection, GroupError>;
@@ -252,15 +280,77 @@ const make = Effect.gen(function* () {
     ).pipe(Effect.mapError(storageError));
   });
 
+  const resultsOf = Effect.fn("GroupService.resultsOf")(function* (goalId: GroupId) {
+    const arc = yield* readGoalArc(sql, goalId);
+    return arc === undefined ? [] : yield* readPhaseResults(sql, arc.id, goalId);
+  }, Effect.mapError(storageError));
+
+  /** Refuses a report that its writer may not make or that does not fit the goal. */
+  const checkEvidence = Effect.fn("GroupService.checkEvidence")(function* (
+    before: GroupProjection,
+    commands: ReadonlyArray<GroupCommand>,
+    command: Extract<GroupCommand, { type: "group.add-evidence" }>,
+    actor: GroupMembershipActor,
+  ) {
+    if (commands.length !== 1) return yield* new GroupError({ reason: "evidence-conflict" });
+    const { groupId, completionSequence, report } = command;
+    const goal = before.groups.find(({ id }) => id === groupId);
+    if (goal?.kind !== "goal" || goal.homeProject.environmentId !== environmentId)
+      return yield* new GroupError({ reason: "group-not-found" });
+    const arc = arcOf(before.groups, goal);
+    const initiativeId = command.initiativeId ?? arc?.id;
+    if (initiativeId === undefined)
+      return yield* new GroupError({ reason: "goal-requires-initiative" });
+    const isActor = (thread: ScopedThreadRef | null | undefined) =>
+      actor.kind === "thread" &&
+      thread?.threadId === actor.threadId &&
+      thread.environmentId === actor.environmentId;
+    if (
+      actor.kind === "thread" &&
+      !isActor(arc?.leadThread) &&
+      !before.memberships.some(
+        (link) => link.groupId === groupId && link.relation === "member" && isActor(link.thread),
+      )
+    )
+      return yield* new GroupError({ reason: "evidence-not-member" });
+    if (
+      report.files?.some(
+        ({ attachmentId, artifactId }) =>
+          attachmentId !== undefined || (artifactId !== undefined && actor.kind !== "thread"),
+      )
+    )
+      return yield* new GroupError({ reason: "evidence-attachment" });
+    const results = yield* readPhaseResults(sql, initiativeId, groupId);
+    const evidence = {
+      goalId: groupId,
+      ...(completionSequence === undefined ? {} : { completionSequence }),
+      report,
+    };
+    yield* validateGoalEvidence(sql, initiativeId, evidence, environmentId, results);
+    return { initiativeId, evidence, results };
+  });
+
   const mutations = yield* Semaphore.make(1);
   const commitGroupChange: typeof sink.commitGroupChange = (change) =>
     mutations.withPermit(sink.commitGroupChange(change));
   const commit = Effect.fn("GroupService.commit")(
-    function* (input: typeof GroupRequest.Type, recordingRunId?: RunId) {
+    function* (input: typeof GroupRequest.Type, recordingRunId?: RunId, keepFiles?: KeepFiles) {
       const requestBytes = new TextEncoder().encode(yield* encodeRequest(input));
       const requestDigest = Hex.encode(yield* digest.digest(Digest.sha256, requestBytes));
       const commandId = input.request.commandId;
       let finished: ReadonlyArray<ChannelEventInput> = [];
+      let files: ReportFiles | undefined;
+      if (input.type === "dispatch" && keepFiles !== undefined) {
+        const { commands } = input.request;
+        const command = commands.find((item) => item.type === "group.add-evidence");
+        const recorded = yield* sql`
+          SELECT 1 FROM orchestration_group_events WHERE command_id = ${commandId}
+        `;
+        if (command?.report.files !== undefined && recorded.length === 0) {
+          yield* checkEvidence(yield* list(), commands, command, input.actor);
+          files = yield* keepFiles(command.report.files);
+        }
+      }
       const result = yield* commitGroupChange(
         Effect.gen(function* () {
           const [receipt] = yield* sql<{
@@ -296,16 +386,28 @@ const make = Effect.gen(function* () {
               (item) => item.type === "group.add-evidence",
             );
             if (command !== undefined) {
-              if (input.request.commands.length !== 1) {
-                return yield* new GroupError({ reason: "evidence-conflict" });
-              }
-              const { groupId, initiativeId, completionSequence, report } = command;
-              const goal = before.groups.find(({ id }) => id === groupId);
-              if (goal?.kind !== "goal" || goal.homeProject.environmentId !== environmentId) {
-                return yield* new GroupError({ reason: "group-not-found" });
-              }
-              const entry = { goalId: groupId, completionSequence, report };
-              yield* validateGoalEvidence(sql, initiativeId, entry, environmentId);
+              const { groupId, completionSequence, report } = command;
+              const { initiativeId, evidence, results } = yield* checkEvidence(
+                before,
+                input.request.commands,
+                command,
+                input.actor,
+              );
+              const entry = {
+                ...evidence,
+                report: withFindingNumbers(
+                  files === undefined ? report : { ...report, files },
+                  results.filter(
+                    ({ sequence, runId, completion }) =>
+                      sequence === report.correctsSequence ||
+                      (completionSequence === undefined &&
+                        !completion &&
+                        runId !== null &&
+                        runId === recordingTurn?.runId),
+                  ),
+                  report.findings?.length ? yield* readHighestFinding(sql, groupId) : 0,
+                ),
+              };
               const now = DateTime.formatIso(yield* DateTime.now);
               const sequence = yield* recordGroupChange(sql, {
                 type: "groups.dispatched",
@@ -563,11 +665,31 @@ const make = Effect.gen(function* () {
       const now = DateTime.toEpochMillis(yield* DateTime.now);
       return renderGoalCurationContext(goals, { now, userTurn: turn.userTurn });
     }),
+    phaseReportContext: Effect.fn("GroupService.phaseReportContext")(function* (
+      threadId: ThreadId,
+    ) {
+      const goals = yield* readHelpedGoals(sql, { environmentId, threadId });
+      const [only] = goals;
+      const results =
+        only !== undefined && goals.length === 1
+          ? yield* readPhaseResults(sql, only.arcId, only.id)
+          : [];
+      return renderPhaseReportContext(goals, {
+        leads: goals.some(({ leads }) => leads),
+        unfixed: unfixedFindings(results),
+      });
+    }, Effect.mapError(storageError)),
+    goalStanding: Effect.fn("GroupService.goalStanding")(function* (goal: Group) {
+      const results = yield* resultsOf(goal.id);
+      const now = DateTime.toEpochMillis(yield* DateTime.now);
+      return renderGoalStanding(goal, recordedStages(goal, results), now);
+    }),
     dispatch: Effect.fn("GroupService.dispatch")(function* (
       request: GroupDispatchInput,
       actor: GroupMembershipActor = userActor,
       registeredExternalId?: string,
       recordingRunId?: RunId,
+      keepFiles?: KeepFiles,
     ) {
       if (
         request.commands.some(
@@ -578,7 +700,7 @@ const make = Effect.gen(function* () {
         )
       )
         return yield* new GroupError({ reason: "document-link-scope" });
-      return yield* commit({ type: "dispatch", request, actor }, recordingRunId);
+      return yield* commit({ type: "dispatch", request, actor }, recordingRunId, keepFiles);
     }),
     importGroups: Effect.fn("GroupService.importGroups")((request: GroupImportInput) =>
       commit({ type: "import", request }),

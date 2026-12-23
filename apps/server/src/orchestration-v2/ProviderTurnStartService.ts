@@ -3781,17 +3781,26 @@ export const layer: Layer.Layer<
           "type" in sandboxPolicy &&
           sandboxPolicy.type === "readOnly"
         );
+      const goalGroups =
+        groups === undefined || !available.lists || !goalWritesAllowed || scheduledInput
+          ? undefined
+          : groups;
+      const phaseReport =
+        goalGroups === undefined
+          ? ""
+          : yield* goalGroups
+              .phaseReportContext(projection.thread.id)
+              .pipe(
+                Effect.catch((error) =>
+                  Effect.logWarning("Could not read the goals a turn helps with", error).pipe(
+                    Effect.as(""),
+                  ),
+                ),
+              );
       const goalContext =
-        groups === undefined ||
-        !available.lists ||
-        !goalWritesAllowed ||
-        isDelegatedAppThread(projection.thread) ||
-        inputMessages.some(
-          (message) =>
-            message.scheduledTaskId !== undefined || message.origin?.kind === "scheduled-task",
-        )
+        goalGroups === undefined || isDelegatedAppThread(projection.thread)
           ? noGoals
-          : yield* groups
+          : yield* goalGroups
               .goalCurationContext(projection.thread.id, {
                 userTurn: inputMessages.some(fromUser),
               })
@@ -4272,6 +4281,7 @@ export const layer: Layer.Layer<
             transferredIdentityDue ? transferredGoalIdentity : "",
             questions,
             deferred || input.resume ? "" : goals,
+            deferred || input.resume ? "" : phaseReport,
             upkeepNote,
             orderStandingGuidance({
               guidance,

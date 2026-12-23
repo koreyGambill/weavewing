@@ -595,6 +595,7 @@ function makeLocalCommandHarness(input: {
   /** The thread's MCP session holds the `questions` capability. */
   readonly questionTools?: boolean;
   readonly goalContext?: { readonly checkpoint: string; readonly changes: string };
+  readonly phaseReport?: string;
   readonly nonUserHistory?: ReadonlyArray<MessageId>;
   readonly replaceNativeConversation?: boolean;
   readonly scheduledHistory?: ReadonlyArray<MessageId>;
@@ -1593,6 +1594,7 @@ function makeLocalCommandHarness(input: {
         ThreadCommandExecutor.layer,
         Layer.mock(GroupService)({
           goalCurationContext,
+          phaseReportContext: () => Effect.succeed(input.phaseReport ?? ""),
           list: () =>
             input.groupListFailure === undefined
               ? Effect.succeed({
@@ -3014,12 +3016,15 @@ effectIt.effect.each([
     const harness = makeLocalCommandHarness({
       text,
       goalContext: { checkpoint: line, changes: "GOAL_CHANGES" },
+      phaseReport: "PHASE_REPORT",
       ...input,
     });
     yield* harness.start;
     const prompt = harness.startTurn.mock.calls[0]?.[0].message.text ?? "";
-    if (input.expected) expect(prompt).toBe(withInlineContext(line, text));
+    if (input.expected) expect(prompt).toBe(withInlineContext(`${line}\n\nPHASE_REPORT`, text));
     else expect(prompt).not.toContain(line);
+    // A helper is asked for its result though it curates no goals; a scheduled run is not.
+    expect(prompt.includes("PHASE_REPORT")).toBe(!input.name.startsWith("a scheduled"));
   }),
 );
 
@@ -3057,6 +3062,7 @@ effectIt.effect.each([
     const harness = makeLocalCommandHarness({
       text: "Continue checkout rollout.",
       goalContext: { checkpoint: "GOAL_CHECKPOINT", changes: "GOAL_CHANGES" },
+      phaseReport: "GOAL_PHASE",
       runtimePolicy: input.runtimePolicy,
     });
     yield* harness.start;

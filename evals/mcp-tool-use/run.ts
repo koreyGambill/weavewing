@@ -97,6 +97,7 @@ import {
   withInlineContext,
 } from "../../apps/server/src/orchestration-v2/ContextHandoffDelivery.ts";
 import { delegatedCompletionWakeDetail } from "../../apps/server/src/orchestration-v2/Orchestrator.ts";
+import { renderPhaseReportContext } from "../../apps/server/src/orchestration-v2/groups/phaseReportContext.ts";
 import { chatReplayForTurn } from "../../apps/server/src/orchestration-v2/chatReplayDelivery.ts";
 import {
   briefUpkeepNote,
@@ -564,6 +565,14 @@ export const McpToolUseCase = Schema.Struct({
      * as a fresh session resuming the thread.
      */
     historicalBrief: Schema.optional(Contracts.ThreadBrief),
+    /** The open goals the thread helps with, whose result Weave asks for this turn. */
+    phaseReport: Schema.optional(
+      Schema.Struct({
+        goals: Schema.Array(Schema.Struct({ id: Contracts.GroupId, name: Schema.String })),
+        leads: Schema.Boolean,
+        unfixed: Schema.Array(Schema.Struct({ number: Schema.Number, text: Schema.String })),
+      }),
+    ),
     briefUpkeep: Schema.optional(
       Schema.Struct({
         percent: Schema.Number,
@@ -645,6 +654,7 @@ export const McpToolUseCase = Schema.Struct({
           parent: Schema.optional(Schema.String),
           /** Someone other than the lead made the goal's latest change. */
           editedBy: Schema.optional(Schema.Literals(["user", "thread", "system"])),
+          purpose: Schema.optional(Schema.String),
           notes: Schema.String,
           curatedHoursAgo: Schema.Number,
           hasChecks: Schema.optional(Schema.Boolean),
@@ -1972,6 +1982,7 @@ const goalContext = (testCase: McpToolUseCase) => {
       goal: {
         id: GroupId.make(goal.id),
         name: goal.name,
+        ...(goal.purpose === undefined ? {} : { purpose: goal.purpose }),
         notes: goal.notes,
         status: goal.status ?? "active",
         reason: goal.reason ?? null,
@@ -2204,6 +2215,9 @@ export const buildMessages = (sample: Sample) => {
       : "",
     renderRestoredQuestions(testCase.setup.restoredQuestions ?? []),
     goalContext(testCase),
+    testCase.setup.phaseReport === undefined
+      ? ""
+      : renderPhaseReportContext(testCase.setup.phaseReport.goals, testCase.setup.phaseReport),
     testCase.setup.briefUpkeep === undefined
       ? ""
       : briefUpkeepNote(testCase.setup.briefUpkeep, testCase.setup.briefUpkeep.snapshot),

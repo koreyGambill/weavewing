@@ -213,13 +213,22 @@ describe("renderGoalCurationContext", () => {
     expect(checkpoint.match(/ \[clipped\]$/gm)).toHaveLength(28);
     expect(checkpoint.match(/ \[omitted\]$/gm)).toHaveLength(31);
     expect(checkpoint).toContain(
-      `- ${goalId(27)} "Goal 27" [active] notes: "${"x".repeat(99)}…" [clipped]\n`,
+      `- ${goalId(27)} "Goal 27" [active] status 2h ago, notes: "${"x".repeat(99)}…" [clipped]\n`,
     );
     expect(checkpoint).toContain(`- ${goalId(28)} "Goal 28" [active] [omitted]\n`);
     expect(checkpoint.match(/weave_group_list/g)).toHaveLength(1);
     expect(checkpoint).toContain("call weave_group_list with that goal's goalId");
     expect(checkpoint).toContain(`- ${goalId(62)} "Goal 62" [active]\n`);
     expect(changes).toContain("notes: none");
+    // What is wanted must never read as what exists.
+    const wanted = "Exports should open in Excel.";
+    const [first] = [goal(1, { outsideEdit: "user" })];
+    expect(
+      renderGoalCurationContext([{ ...first!, goal: { ...first!.goal, purpose: wanted } }], turn)
+        .changes,
+    ).toMatch(
+      /wanted \(not necessarily true yet\): "Exports should open in Excel\." status \d+[mhd] ago, notes: "/,
+    );
     expect(changes).toContain('notes: "full note"');
     expect(checkpoint).not.toContain("hidden");
     expect(changes).not.toMatch(/weave_group_list|hidden/);

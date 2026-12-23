@@ -7414,6 +7414,29 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       return candidates.filter((id) => !retained.has(id));
     });
 
+    /**
+     * Pictures kept with what the thread reported on goals, which no message or item holds. One that
+     * another thread's report shows too stays until that thread is deleted as well.
+     */
+    const goalPictureIds = Effect.fn("ProjectionStore.goalPictureIds")(function* (
+      threadId: ThreadId,
+    ) {
+      const rows = yield* sql<{ id: string }>`
+        SELECT json_extract(file.value, '$.attachmentId') AS id
+        FROM orchestration_group_events AS event
+        JOIN json_each(event.payload_json, '$.evidence.report.files') AS file
+        LEFT JOIN orchestration_v2_projection_threads AS writer
+          ON writer.thread_id = json_extract(event.actor_json, '$.threadId')
+        WHERE instr(event.payload_json, '"attachmentId"') > 0
+          AND json_extract(file.value, '$.attachmentId') IS NOT NULL
+        GROUP BY id
+        HAVING SUM(json_extract(event.actor_json, '$.threadId') IS ${threadId}) > 0
+          AND SUM(json_extract(event.actor_json, '$.threadId') IS NOT ${threadId}
+            AND writer.deleted_at IS NULL) = 0
+      `;
+      return rows.map(({ id }) => id);
+    });
+
     // Deleting a fork also frees what its deleted sources kept only for it.
     const getThreadAttachmentIds: ProjectionStoreV2Shape["getThreadAttachmentIds"] = Effect.fn(
       "ProjectionStore.getThreadAttachmentIds",
@@ -7460,6 +7483,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
               Number.MAX_SAFE_INTEGER,
             )),
             ...released.flat(),
+            ...(yield* goalPictureIds(threadId)),
           ]),
         ];
       },

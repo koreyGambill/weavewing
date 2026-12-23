@@ -5163,6 +5163,7 @@ const handoffGroup = Group.mapFields(
     status,
     statusReason,
     member: Schema.Boolean,
+    purpose: Group.fields.purpose,
     sourceChecks: Group.fields.checks,
     sourceCheckSnapshots: Group.fields.sourceCheckSnapshots,
     decisions: Schema.Array(
