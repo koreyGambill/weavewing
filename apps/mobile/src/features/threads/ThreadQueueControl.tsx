@@ -9,6 +9,7 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@weave/client-runtime/state/runtime";
+import { clearApprovalsForQueuedSteer } from "@weave/client-runtime/state/approval-guard";
 import { resolveUserMessagePresentation } from "@weave/client-runtime/user-message";
 import type { ChatAttachment, EnvironmentId, RunId, ThreadId } from "@weave/contracts";
 import { Atom } from "effect/reactivity";
@@ -40,6 +41,8 @@ import { assetImageSource } from "../../lib/assetImageSource";
 import { beginQueuedRunEdit, useQueuedRunEdit } from "../../state/queued-run-edit";
 import { environmentThreadDetails, threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { appAtomRegistry } from "../../state/atom-registry";
+import { askBeforeDeclining } from "./askBeforeDeclining";
 import {
   REMOVE_QUEUED_MESSAGE_ACCESSIBILITY_LABEL,
   buildCancelQueuedRunCommand,
@@ -141,6 +144,10 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
     openQuestionCount: pendingRequests?.userInputs.length ?? 0,
   });
   const promote = useAtomCommand(threadEnvironment.promoteQueuedRun, "promote queued message");
+  const respondToApproval = useAtomCommand(
+    threadEnvironment.respondToApproval,
+    "decline tool call",
+  );
   const cancel = useAtomCommand(threadEnvironment.cancelQueuedRun, "remove queued message");
   const resume = useAtomCommand(threadEnvironment.resumeThreadQueue, "resume queue");
   const resumeHeldQueue = useAtomCommand(threadEnvironment.resumeThreadQueue, {
@@ -207,14 +214,31 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
     } else if (workflow?.canSendNow) {
       await resume({ ...target, input: { threadId: target.threadId, runId } });
     } else if (workflow?.activeRun && workflow.canPromoteToSteer) {
-      await promote({
-        ...target,
-        input: {
-          threadId: target.threadId,
-          queuedRunId: runId,
-          targetRunId: workflow.activeRun.id,
-        },
-      });
+      const projection = appAtomRegistry.get(
+        environmentThreadDetails.quietThreadAtom(target),
+      )?.projection;
+      if (
+        projection !== undefined &&
+        (await clearApprovalsForQueuedSteer({
+          projection,
+          run: entry.run,
+          ask: askBeforeDeclining,
+          respond: (requestId, decision) =>
+            respondToApproval({
+              ...target,
+              input: { threadId: target.threadId, requestId, decision },
+            }),
+        }))
+      ) {
+        await promote({
+          ...target,
+          input: {
+            threadId: target.threadId,
+            queuedRunId: runId,
+            targetRunId: workflow.activeRun.id,
+          },
+        });
+      }
     }
     busyRef.current = false;
     setBusyRunId(null);

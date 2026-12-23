@@ -61,6 +61,8 @@ import {
 } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { stackedThreadToast, toastManager } from "../ui/toast";
+import { clearApprovalsForQueuedSteer } from "@weave/client-runtime/state/approval-guard";
+import { askBeforeDeclining } from "./ApprovalDeclineDialog";
 import type { ChatComposerHandle } from "./ChatComposer";
 import { fileAttachmentCapabilityBlockReason } from "./composerAttachmentFiles";
 import { composerDraftContentChanged } from "./composerSend.logic";
@@ -249,6 +251,7 @@ export function useQueuedRunEdit(input: {
   } = input;
   const editQueuedRunCommand = useEditQueuedRunCommand();
   const promoteQueuedRun = useAtomCommand(threadEnvironment.promoteQueuedRun);
+  const respondToApproval = useAtomCommand(threadEnvironment.respondToApproval);
   const editKey = scopedThreadKey(routeThreadRef);
   const storedEdit = useAtomValue(queuedRunEdits.atom)[editKey] ?? null;
   const editing = activeThreadId === null ? null : storedEdit;
@@ -394,6 +397,17 @@ export function useQueuedRunEdit(input: {
     ) {
       return;
     }
+    const cleared = await clearApprovalsForQueuedSteer({
+      projection,
+      run: queued.run,
+      ask: askBeforeDeclining,
+      respond: (requestId, decision) =>
+        respondToApproval({
+          environmentId,
+          input: { threadId: edited.threadId, requestId, decision },
+        }),
+    });
+    if (!cleared) return;
     await promoteQueuedRun({
       environmentId,
       input: {

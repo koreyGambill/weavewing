@@ -463,6 +463,10 @@
       "types": "./src/state/pendingUserInput.ts",
       "default": "./src/state/pendingUserInput.ts"
     },
+    "./state/approval-guard": {
+      "types": "./src/state/approvalGuard.ts",
+      "default": "./src/state/approvalGuard.ts"
+    },
     "./state/thread-requests": {
       "types": "./src/state/threadRequests.ts",
       "default": "./src/state/threadRequests.ts"

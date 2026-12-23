@@ -285,6 +285,9 @@ it.effect.each(storageCases)(
       const layerSessions = Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({
         get: () =>
           Effect.succeedSome({
+            providerSession: {
+              capabilities: { turns: { activeSteeringInterruptsTools: false } },
+            },
             interruptTurn: () =>
               Effect.sync(() => {
                 calls.push("interrupt");

@@ -12,6 +12,7 @@ import {
   type OrchestrationV2Run,
   type OrchestrationV2AppThread,
   ProjectId,
+  ProviderDriverKind,
   ProviderInstanceId,
   ProviderThreadId,
   ThreadId,
@@ -201,6 +202,38 @@ it.effect.each(["provider", "mcp"] as const)(
           pinOrderKey: null,
         },
       });
+      // A delegated child settles only once it has reported; a provider's own subagent has no task.
+      if (creationSource === "mcp") {
+        const taskId = NodeId.make("node:subagent-parent");
+        yield* store.apply({
+          id: EventId.make(`event:${taskId}`),
+          type: "subagent.updated",
+          threadId: parentThreadId,
+          nodeId: taskId,
+          occurredAt: childCreatedAt,
+          payload: {
+            id: taskId,
+            threadId: parentThreadId,
+            runId: null,
+            parentNodeId: taskId,
+            origin: "app_owned",
+            createdBy: "agent",
+            driver: ProviderDriverKind.make("claudeAgent"),
+            providerInstanceId: childProviderInstanceId,
+            providerThreadId: null,
+            childThreadId,
+            nativeTaskRef: null,
+            prompt: "Report the outcome",
+            title: null,
+            model: null,
+            status: "completed",
+            result: "Done",
+            startedAt: childCreatedAt,
+            completedAt: childCreatedAt,
+            updatedAt: childCreatedAt,
+          },
+        });
+      }
       const candidates = yield* store.getSettlementCandidates();
       assert.deepEqual(
         candidates.map((candidate) => candidate.id),

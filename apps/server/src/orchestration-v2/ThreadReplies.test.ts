@@ -45,6 +45,8 @@ const run = (id: string, status: OrchestrationV2Run["status"]) =>
 interface World {
   /** What each wait on the target ends with, in order; a wait past the end never ends. */
   readonly waits: Array<{ readonly ends: OrchestrationV2Run }>;
+  /** Holds every wait on the target open until the test completes it. */
+  readonly working?: Deferred.Deferred<void>;
   messageRunId: RunId;
   targetDeleted: boolean;
   /** The target is the sender's delegated task, so its reply comes from a child. */
@@ -110,6 +112,9 @@ const threadsFor = (
       })) as never,
     waitForThread: (input) =>
       Ref.updateAndGet(waited, (runs) => [...runs, input.runId]).pipe(
+        Effect.tap(() =>
+          world.working === undefined ? Effect.void : Deferred.await(world.working),
+        ),
         Effect.flatMap((runs) => {
           const next = world.waits[runs.length - 1];
           return next === undefined
@@ -378,7 +383,10 @@ describe("ThreadReplies", () => {
     }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
   );
 
-  it.effect("finishes a definitively refused send without retrying it after restart", () =>
+  it.effect.each([
+    { code: "capability_denied", message: "Link revoked" },
+    { code: "thread_not_sendable", message: "The agent is waiting for the user" },
+  ] as const)("finishes a send refused as $code without retrying it after restart", (refusal) =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       let calls = 0;
@@ -389,9 +397,7 @@ describe("ThreadReplies", () => {
         peerCall: () =>
           Effect.suspend(() => {
             calls++;
-            return Effect.fail(
-              new OrchestratorMcpFailure({ code: "capability_denied", message: "Link revoked" }),
-            );
+            return Effect.fail(new OrchestratorMcpFailure(refusal));
           }),
       };
       yield* serve(world, (replies) =>
@@ -417,8 +423,10 @@ describe("ThreadReplies", () => {
 
   it.effect("replies once the run that took a moved message ends", () =>
     Effect.gen(function* () {
+      const working = yield* Deferred.make<void>();
       const world: World = {
         waits: [],
+        working,
         messageRunId: RunId.make("run:replies:queued"),
         targetDeleted: false,
       };
@@ -445,6 +453,7 @@ describe("ThreadReplies", () => {
           expect(yield* replies.followCommitted(request.messageId)).toBe(true);
           expect(yield* replies.owes({ threadId: target, to: sender })).toBe(true);
           expect(yield* replies.owes({ threadId: sender, to: target })).toBe(false);
+          yield* Deferred.succeed(working, undefined);
           const reply = yield* Deferred.await(delivered);
           expect(yield* Ref.get(waited)).toEqual([
             RunId.make("run:replies:queued"),
