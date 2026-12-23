@@ -199,7 +199,7 @@ export function threadFamily(root: ScopedThreadRef, { helpers }: ThreadIndex) {
 }
 
 /** Whether a thread in the family was asking for something when its computer went out of reach. */
-export function offlineAsk(
+function offlineAsk(
   family: ReadonlyMap<string, ScopedThreadRef>,
   { shells }: ThreadIndex,
   live: ReadonlySet<EnvironmentId>,
@@ -293,7 +293,7 @@ function goalWorkers(
  * coordinating thread answers a subagent's ordinary question itself, so of those only a card meant
  * for the user counts.
  */
-function goalStops(
+export function goalStops(
   { assignments }: Pick<GoalBriefRow, "assignments">,
   { threads, live }: Pick<GoalBriefContext, "threads" | "live">,
 ): GoalAsk[] {
@@ -351,6 +351,15 @@ function goalStops(
   return [...oldest("approval"), ...oldest("input")];
 }
 
+export const questionAsk = (request: GoalRequest): GoalAsk => ({
+  kind: "question",
+  id: request.id,
+  text: request.title,
+  at: request.since,
+  thread: request.thread,
+  request,
+});
+
 /**
  * What a goal asks of the user, approvals first. A finished goal's threads no longer stop for it,
  * but a question tagged with it waits until it is answered.
@@ -365,14 +374,7 @@ export function goalAsks(
   );
   return [
     ...(goalFinished(row.goal.status) ? [] : goalStops(row, context)),
-    ...questions.map((request): GoalAsk => ({
-      kind: "question",
-      id: request.id,
-      text: request.title,
-      at: request.since,
-      thread: request.thread,
-      request,
-    })),
+    ...questions.map(questionAsk),
   ];
 }
 

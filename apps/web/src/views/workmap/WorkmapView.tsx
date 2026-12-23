@@ -69,6 +69,7 @@ import { initiativeGoals } from "@weave/client-runtime/goals";
 import type { EnvironmentThreadShell } from "@weave/client-runtime/state/models";
 import { groupProjectionsAtom } from "../../state/groups";
 import { threadStandings, useArcAttention } from "../../state/threadStandings";
+import { arcNeedsText } from "../../components/sidebar/sidebarArcs.logic";
 import { useSeenThreads } from "./useSeenThreads";
 import { GoalAnswers } from "../../components/initiative/GoalAnswers";
 import { goalRequestIndex } from "@weave/client-runtime/goal-requests";
@@ -1084,7 +1085,7 @@ function InitiativeRow({
           </span>
           {needsYou > 0 ? (
             <Badge variant="warning" size="sm">
-              {needsYou} {needsYou === 1 ? "needs" : "need"} you
+              {arcNeedsText(needsYou)}
             </Badge>
           ) : null}
           {blocked > 0 ? (

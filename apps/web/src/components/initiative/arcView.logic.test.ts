@@ -12,7 +12,7 @@ import {
   type GroupMembership,
 } from "@weave/contracts";
 import { expect, it } from "vite-plus/test";
-import { arcAskCount, arcView, keepArcViews, listedGoals } from "./arcView.logic";
+import { arcView, keepArcViews, listedGoals } from "./arcView.logic";
 import { closeArcQuestion } from "./closeArc";
 import { initiativeSections } from "./initiativeBrowser.logic";
 
@@ -119,7 +119,8 @@ it("counts what waits in an arc by question, on finished goals and in a closed a
   for (const status of ["active", "done"] as const) {
     const [view] = viewsOf([group(1, null, { status }), ...goals], threads);
     // Two on goal 2, one on the finished goal, one about the arc, and one mark that names nothing.
-    expect(arcAskCount(view!)).toBe(5);
+    // Closing the arc settles the mark, but no question.
+    expect(view!.needsYou).toBe(status === "active" ? 5 : 4);
     expect(view!.own).toHaveLength(1);
     // The finished goal asks, so it does not wait behind the finished ones.
     expect(listed(view!)).toEqual(["Goal 2", "Goal 3", "Goal 4"]);
@@ -183,10 +184,10 @@ it("asks before closing an arc only when something is left, and says how much", 
   const nothing = { goals: 0, asks: 0, unsure: false };
   expect(closeArcQuestion("Labels", nothing)).toBeNull();
   expect(closeArcQuestion("Labels", { goals: 5, asks: 1, unsure: false })).toBe(
-    'Close "Labels"?\n5 goals are not finished, and 1 question waits for you. They stay in the arc, and you can reopen it.',
+    'Close "Labels"?\n5 goals are not finished, and 1 thing needs you. They stay in the arc, and you can reopen it.',
   );
   expect(closeArcQuestion("Labels", { ...nothing, asks: 2, unsure: true })).toContain(
-    "At least 2 questions wait for you.",
+    "At least 2 things need you.",
   );
   expect(closeArcQuestion("Labels", { ...nothing, unsure: true })).toContain(
     "not every thread can be checked",

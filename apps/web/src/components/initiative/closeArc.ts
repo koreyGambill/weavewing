@@ -6,7 +6,7 @@ import { readThreadShells } from "../../state/entities";
 import { groupProjectionsAtom } from "../../state/groups";
 import { liveShellEnvironmentIdsAtom } from "../../state/shell";
 import { waitingCardsEnvironmentIdsAtom } from "../../state/threadQuestions";
-import { arcAskCount, arcView } from "./arcView.logic";
+import { arcView } from "./arcView.logic";
 import { initiativeSections } from "./initiativeBrowser.logic";
 
 const counted = (count: number, one: string, many = `${one}s`) =>
@@ -20,9 +20,9 @@ export function closeArcQuestion(
   const left = [
     goals > 0 ? `${counted(goals, "goal is", "goals are")} not finished` : null,
     asks > 0
-      ? `${unsure ? "at least " : ""}${counted(asks, "question waits", "questions wait")} for you`
+      ? `${unsure ? "at least " : ""}${counted(asks, "thing needs", "things need")} you`
       : unsure
-        ? "some questions may wait for you, because not every thread can be checked"
+        ? "something may need you, because not every thread can be checked"
         : null,
   ].filter((part) => part !== null);
   return left.length === 0
@@ -52,7 +52,7 @@ export async function confirmCloseArc(environmentId: EnvironmentId, groupId: str
   const view = arcView(section, threads, scope);
   const question = closeArcQuestion(initiative.name, {
     goals: section.rows.filter(({ goal }) => !goalFinished(goal.status)).length,
-    asks: arcAskCount(view),
+    asks: view.needsYou,
     unsure: view.unsure,
   });
   return question === null || (await ensureLocalApi().dialogs.confirm(question));

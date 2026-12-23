@@ -12,6 +12,7 @@ import type { EnvironmentThreadShell } from "@weave/client-runtime/state/models"
 import { useId, useState, type ReactNode } from "react";
 import { cn } from "../../lib/utils";
 import { RelativeTime } from "../RelativeTime";
+import { arcNeedsText } from "../sidebar/sidebarArcs.logic";
 import { WorkStatusMark, workStatusTextClass } from "../WorkStatusMark";
 import type { WorkStatus } from "@weave/client-runtime/work-status";
 import { useArcAttention } from "../../state/threadStandings";
@@ -305,12 +306,7 @@ function InitiativeSummary({
             {working > 0 && (
               <span className="font-medium text-info-foreground">{working} working</span>
             )}
-            {needsYou > 0 && (
-              <ArcCount
-                status="needs you"
-                text={`${needsYou} ${needsYou === 1 ? "needs" : "need"} you`}
-              />
-            )}
+            {needsYou > 0 && <ArcCount status="needs you" text={arcNeedsText(needsYou)} />}
             {blocked > 0 && <ArcCount status="blocked" text={`${blocked} blocked`} />}
             {/* At rest because it waits is not idle. */}
             {activity && !(activity === "Idle" && needsYou + blocked > 0) && (

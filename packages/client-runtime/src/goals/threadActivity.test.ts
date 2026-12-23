@@ -164,7 +164,7 @@ describe("what an arc asks for", () => {
     const asking = { hasPendingUserInput: true };
     expect(
       asks(projection, [shell("a", "running", asking), shell("b", "running", asking)]),
-    ).toEqual({ needsYou: [groupId(2), key("b")], blocked: [groupId(3)] });
+    ).toEqual({ needsYou: [`${key("a")}:input`, `${key("b")}:input`], blocked: [groupId(3)] });
   });
 
   it("leaves out what a computer out of reach last asked, its own or passed up", () => {
@@ -183,16 +183,71 @@ describe("what an arc asks for", () => {
         live: new Set(reachable),
         questionsOn: [],
       }).needsYou;
-    expect(needs([home, away])).toEqual([key("a"), key("b")]);
-    expect(needs([home])).toEqual([key("a")]);
+    expect(needs([home, away])).toEqual([
+      `${key("a")}:approval`,
+      `${key("helper", away)}:approval`,
+    ]);
+    expect(needs([home])).toEqual([`${key("a")}:approval`]);
     expect(needs([away])).toEqual([]);
   });
 
-  it("asks nothing once the arc is finished", () => {
-    expect(asks(project([group(1, "done"), group(2, "needs_you")], []))).toEqual({
-      needsYou: [],
-      blocked: [],
+  const question = (id: string, about?: number) => ({
+    kind: "question",
+    ref: id,
+    key: id,
+    title: id,
+    state: "open",
+    ...(about && { targetGroupId: groupId(about) }),
+  });
+  const waiting = (id: string, items: ReturnType<typeof question>[], extra = {}) =>
+    shell(id, null, {
+      waiting: items,
+      waitingCounts: { question: items.length, task: 0 },
+      ...extra,
     });
+  const count = (projection: GroupProjection, threads: EnvironmentThreadShell[]) =>
+    arcAttention(projection, home, projection.groups[0]!, threads, { live, questionsOn: [home] })
+      .needsYou.length;
+
+  it("counts each question, approval and failed thread as one", () => {
+    const projection = project(
+      [group(1, "active"), group(2, "active")],
+      [member(1, "loose"), member(2, "a"), member(2, "failed")],
+    );
+    const three = [question("q1", 2), question("q2", 2), question("q3", 2)];
+    expect(count(projection, [waiting("a", three)])).toBe(3);
+    expect(count(projection, [waiting("a", three, { hasPendingApprovals: true })])).toBe(4);
+    const failed = shell("failed", "failed");
+    expect(count(projection, [waiting("a", three), failed])).toBe(4);
+    // One about the arc itself, and two that say nothing of what they are about.
+    const loose = [question("q1", 1), question("q2"), question("q3")];
+    expect(count(projection, [waiting("a", three), waiting("loose", loose), failed])).toBe(7);
+  });
+
+  it("counts a mark without a question once, with or without a thread that says why", () => {
+    const projection = project([group(1, "active"), group(2, "needs_you")], [member(2, "a")]);
+    expect(count(projection, [waiting("a", [])])).toBe(1);
+    expect(count(projection, [waiting("a", [question("q1")])])).toBe(1);
+    expect(count(projection, [waiting("a", [question("q1"), question("q2")])])).toBe(2);
+  });
+
+  it("leaves a question to the arc it is about", () => {
+    const groups = [group(1, "active"), group(2, "active", { kind: "initiative", parentId: null })];
+    const projection = project(groups, [member(1, "a"), member(2, "a")]);
+    const threads = [waiting("a", [question("q1", 2)])];
+    expect(count(projection, threads)).toBe(0);
+    expect(count(project(groups.toReversed(), [...projection.memberships] as never), threads)).toBe(
+      1,
+    );
+  });
+
+  it("still counts a question in a finished arc or goal, but no old mark or loose thread", () => {
+    const threads = [waiting("a", [question("q1", 2), question("q2")])];
+    const links = [member(1, "a"), member(2, "a")];
+    const closed = project([group(1, "done"), group(2, "done"), group(3, "needs_you")], links);
+    expect(count(closed, threads)).toBe(1);
+    expect(count(project([group(1, "active"), group(2, "done")], links), threads)).toBe(2);
+    expect(asks(closed)).toEqual({ needsYou: [], blocked: [] });
   });
 });
 

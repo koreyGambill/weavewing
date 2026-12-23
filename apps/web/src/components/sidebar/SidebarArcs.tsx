@@ -1,7 +1,8 @@
 import { scopedThreadKey, scopeThreadRef } from "@weave/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@weave/client-runtime/state/models";
+import type { EnvironmentId } from "@weave/contracts";
 import { arcKey } from "@weave/client-runtime/state/thread-standings";
-import { withThreadActivity } from "@weave/client-runtime/thread-activity";
+import { threadAsks, withThreadActivity } from "@weave/client-runtime/thread-activity";
 import { threadWorkStatus, WORK_STATUS } from "@weave/client-runtime/work-status";
 import * as Equal from "effect/Equal";
 import { ArrowDownIcon, ArrowUpIcon, ChevronDownIcon, EllipsisIcon } from "lucide-react";
@@ -31,6 +32,7 @@ import { WorkStatusMark, workStatusTextClass } from "../WorkStatusMark";
 import { Button } from "../ui/button";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import {
+  arcNeedsText,
   folderMarkNeeded,
   mostUrgentNeed,
   sidebarArcsOf,
@@ -130,8 +132,6 @@ function FolderMark({
     </span>
   );
 }
-
-const needsText = (count: number) => `${count} ${count === 1 ? "needs" : "need"} you`;
 
 export function useThreadStates(threads: readonly Thread[], waitingCards: ReadonlySet<string>) {
   const visitedLocally = useUiStateStore((state) => state.threadLastVisitedAtById);
@@ -529,7 +529,7 @@ export const SidebarArcHeading = memo(function SidebarArcHeading(
         </span>
         <ArcMarks
           needsYou={needsYou}
-          needsYouText={needsText(needsYou)}
+          needsYouText={arcNeedsText(needsYou)}
           blocked={blocked}
           goals={arc.goals}
           status={summary}
@@ -682,9 +682,14 @@ export const SidebarAreaHeading = memo(function SidebarAreaHeading(
   ];
   // Two arcs can share a thread, and a thread outside every arc speaks for itself.
   const inArcs = new Set(sidebarArcsOf(area.entries).flatMap(({ threads }) => threads));
+  const outside = facts.needs.flatMap(({ of }) => (inArcs.has(of) ? [] : [of]));
   const needsYou = new Set([
     ...asks.flatMap((arc) => arc.needsYou),
-    ...facts.needs.flatMap(({ of }) => (inArcs.has(of) ? [] : [threadKeyOf(of)])),
+    ...threadAsks(outside, {
+      threads: outside,
+      live: new Set(outside.map(({ environmentId }) => environmentId)),
+      questionsOn: [...props.waitingCards] as EnvironmentId[],
+    }).map(({ id }) => id),
   ]).size;
   const blocked = new Set(asks.flatMap((arc) => arc.blocked)).size;
   const [part] = sidebarArcSummary({
@@ -762,7 +767,7 @@ export const SidebarAreaHeading = memo(function SidebarAreaHeading(
                       symbols,
                       status: "needs you",
                       count: needsYou,
-                      text: needsText(needsYou),
+                      text: arcNeedsText(needsYou),
                     }}
                   />
                   <FolderMark

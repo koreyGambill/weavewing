@@ -75,6 +75,26 @@ function byUrgency(requests: readonly GoalRequest[]) {
   );
 }
 
+/** One open question of a thread, as the lists of requests hold it. */
+export function goalRequest(
+  shell: GoalRequestThread,
+  item: NonNullable<GoalRequestThread["waiting"]>[number],
+): GoalRequest {
+  const thread = { environmentId: shell.environmentId, threadId: shell.id };
+  const threadKey = scopedThreadKey(thread);
+  return {
+    id: `${threadKey}:${item.key}`,
+    rowKey: waitingRowKey(threadKey, "questions", item),
+    questionId: item.key,
+    thread,
+    threadTitle: shell.title,
+    ref: item.ref,
+    title: item.title,
+    blocking: !(threadRuntimeIsActive(shell.runtime) || shell.hasQueuedRun === true),
+    since: item.since ?? null,
+  };
+}
+
 const indexCache = new WeakMap<
   ReadonlyArray<GoalRequestThread>,
   { scope: GoalRequestScope; index: GoalRequestIndex }
@@ -97,26 +117,14 @@ export function goalRequestIndex(
   const truncated = new Set<string>();
   for (const shell of threads) {
     if (!questionsReadable(scope, shell.environmentId) || shell.archivedAt !== null) continue;
-    const thread = { environmentId: shell.environmentId, threadId: shell.id };
-    const threadKey = scopedThreadKey(thread);
+    const threadKey = scopedThreadKey({ environmentId: shell.environmentId, threadId: shell.id });
     const open = (shell.waiting ?? []).filter(
       (item) => item.kind === "question" && item.state === "open" && item.sent !== true,
     );
     if ((shell.waitingCounts?.question ?? 0) > open.length) truncated.add(threadKey);
-    const running = threadRuntimeIsActive(shell.runtime) || shell.hasQueuedRun === true;
     for (const item of open) {
       if (item.targetGroupId === undefined) continue;
-      const request: GoalRequest = {
-        id: `${threadKey}:${item.key}`,
-        rowKey: waitingRowKey(threadKey, "questions", item),
-        questionId: item.key,
-        thread,
-        threadTitle: shell.title,
-        ref: item.ref,
-        title: item.title,
-        blocking: !running,
-        since: item.since ?? null,
-      };
+      const request = goalRequest(shell, item);
       const key = groupKey(shell.environmentId, item.targetGroupId);
       const requests = byGroup.get(key) ?? new Map<string, GoalRequest>();
       requests.set(request.id, request);

@@ -673,6 +673,8 @@ describe("what an arc's heading says", () => {
       "Fee: needs you",
       "Store: Waits for review",
     ]);
+    const three = { title: "Cache", need: { ...need, more: 2 } };
+    expect(sidebarArcDetails({ needs: [three], goals: [] })).toEqual(["Cache: Which cache? (+2)"]);
     const many = Array.from({ length: 8 }, (_, index) => goal(`G${index}`, "needs_you"));
     expect(sidebarArcDetails({ needs: [], goals: many })).toHaveLength(6);
     expect(sidebarArcDetails({ needs: [], goals: many }).at(-1)).toBe("and 3 more");

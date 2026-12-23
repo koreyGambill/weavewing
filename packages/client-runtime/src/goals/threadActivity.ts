@@ -4,15 +4,34 @@ import { scopedThreadKey } from "../environment/index.ts";
 import type { EnvironmentThreadShell } from "../state/models.ts";
 import { hasUnseenRunFailure } from "../state/threadSettled.ts";
 import { threadWaitingAttention } from "../waitingAttention.ts";
-import { goalWorkStatus, offlineAsk, threadFamily, threadIndex } from "./goalBrief.ts";
-import type { GoalRequestScope } from "./goalRequests.ts";
 import {
+  goalAsks,
+  goalStops,
+  goalWorkStatus,
+  questionAsk,
+  threadFamily,
+  threadIndex,
+  type GoalAsk,
+} from "./goalBrief.ts";
+import {
+  goalRequest,
+  goalRequestIndex,
+  groupRequests,
+  type GoalRequestScope,
+} from "./goalRequests.ts";
+import {
+  assignmentAt,
   assignmentIsLive,
   assignmentState,
   type AssignmentState,
   type AssignmentThread,
 } from "./goalRuntime.ts";
-import { goalFinished, goalLinkedThreads, initiativeGoals } from "./goals.ts";
+import {
+  goalFinished,
+  goalLinkedThreads,
+  initiativeGoals,
+  type InitiativeGoalRow,
+} from "./goals.ts";
 
 /**
  * What a thread and the helpers under it are doing, counted together as an opened goal counts them.
@@ -96,24 +115,163 @@ export function threadNeedsUser(thread: NeedingThread, waitingCardsOn: boolean):
   if (threadWaitingAttention(thread, waitingCardsOn).total > 0) return true;
   if (waitingCardsOn && thread.waiting?.some((item) => item.state === "open" && !item.sent))
     return true;
-  if (thread.runtime?.status !== "failed") return false;
-  if (thread.runtime.lastErrorClass === "usage_limit") return true;
-  const { latestRun, lastVisitedAt } = thread;
+  return failedOnUser(thread);
+}
+
+function failedOnUser({
+  runtime,
+  latestRun,
+  lastVisitedAt,
+}: Pick<NeedingThread, "runtime" | "latestRun" | "lastVisitedAt">) {
+  if (runtime?.status !== "failed") return false;
+  if (runtime.lastErrorClass === "usage_limit") return true;
   return latestRun?.status !== "failed" || hasUnseenRunFailure({ latestRun, lastVisitedAt });
 }
 
-/** What an arc asks for, each thing once: goals by id, and threads no such goal speaks for by key. */
+/** What an arc asks for, by id, each thing once: every question, and every goal that is blocked. */
 export interface ArcAttention {
   readonly needsYou: readonly string[];
   readonly blocked: readonly string[];
 }
 
+export interface ArcNeeds extends ArcAttention {
+  /** What is asked for the arc itself or by its threads, which none of its goals shows. */
+  readonly own: readonly GoalAsk[];
+}
+
 export const NO_ATTENTION: ArcAttention = { needsYou: [], blocked: [] };
 
 /**
- * The one count of what needs the user, or is blocked, in an arc. A thread working on a goal that
- * needs the user is that goal's, so the two count once. A goal without a thread counts too.
+ * What threads ask for, each thing once: approvals, open questions and tasks, answers to read, and
+ * a failure the user has not seen. A question about a group that `isElsewhere` knows is left to that group.
  */
+export function threadAsks(
+  threads: ReadonlyArray<EnvironmentThreadShell>,
+  context: { readonly threads: ReadonlyArray<EnvironmentThreadShell> } & GoalRequestScope,
+  isElsewhere: (groupId: string) => boolean = () => false,
+): GoalAsk[] {
+  const asks = goalStops(
+    {
+      assignments: threads.map((shell) => {
+        const thread = { environmentId: shell.environmentId, threadId: shell.id };
+        const state = assignmentState(shell);
+        const link = { id: scopedThreadKey(thread), thread };
+        return {
+          relation: "member",
+          link,
+          shell,
+          live: shell,
+          state,
+          at: assignmentAt(shell, state),
+        };
+      }),
+    },
+    context,
+  );
+  for (const shell of threads) {
+    const thread = { environmentId: shell.environmentId, threadId: shell.id };
+    const key = scopedThreadKey(thread);
+    const other = (id: string, text: string, at: string | null = null): GoalAsk => ({
+      kind: "input",
+      id: `${key}:${id}`,
+      text,
+      at,
+      thread,
+      requestId: null,
+    });
+    if (failedOnUser(shell))
+      asks.push(
+        other(
+          "failed",
+          shell.runtime?.lastErrorClass === "usage_limit"
+            ? `${shell.title} hit a usage limit`
+            : `${shell.title} stopped on an error`,
+        ),
+      );
+    if (!context.questionsOn.includes(shell.environmentId)) continue;
+    const open = (shell.waiting ?? []).filter((item) => item.state === "open" && !item.sent);
+    for (const item of open) {
+      if (item.kind === "task") asks.push(other(item.key, item.title, item.since));
+      else if (item.targetGroupId === undefined || !isElsewhere(item.targetGroupId))
+        asks.push(questionAsk(goalRequest(shell, item)));
+    }
+    // The list leaves out answers to read, and tasks past its cap.
+    const { tasks, answers } = threadWaitingAttention(shell, true);
+    const unlisted = tasks + answers - open.filter(({ kind }) => kind === "task").length;
+    for (let index = 0; index < unlisted; index += 1)
+      asks.push(other(`unlisted ${index}`, `${shell.title} has something for you`));
+  }
+  return asks;
+}
+
+/**
+ * What needs the user, or is blocked, in an arc. Every surface counts it here, so an arc has one
+ * number everywhere: each question, approval and failed thread is one, wherever in the arc it is,
+ * and a goal marked as needing the user is one when nothing in it says why.
+ */
+export function arcNeeds(
+  projection: GroupProjection,
+  environmentId: EnvironmentId,
+  arc: Group,
+  rows: ReadonlyArray<InitiativeGoalRow>,
+  threads: ReadonlyArray<EnvironmentThreadShell>,
+  scope: GoalRequestScope,
+): ArcNeeds {
+  const context = { threads, live: scope.live, questionsOn: scope.questionsOn };
+  // Closing an arc answers no question in it, but its marks and loose threads are history.
+  const closed = goalFinished(arc.status);
+  const ofGoals = new Set<string>();
+  const asking = new Set<string>();
+  const marked: InitiativeGoalRow[] = [];
+  const blocked: string[] = [];
+  for (const row of rows) {
+    const asks = goalAsks(row, context);
+    for (const { id } of asks) ofGoals.add(id);
+    if (closed) continue;
+    const status = goalWorkStatus(row, context);
+    if (status === "blocked") blocked.push(row.goal.id);
+    else if (status === "needs you" && asks.length === 0) marked.push(row);
+  }
+  const index = threadIndex(threads);
+  const known = new Set<string>(projection.groups.map(({ id }) => id));
+  const linked = new Map(
+    (closed ? [] : goalLinkedThreads(projection, arc)).flatMap((ref) => {
+      const key = scopedThreadKey(ref);
+      const shell = index.shells.get(key) as EnvironmentThreadShell | undefined;
+      return shell === undefined ||
+        shell.archivedAt !== null ||
+        shell.settledOverride === "settled" ||
+        // What a computer out of reach last asked may be answered by now.
+        !scope.live.has(shell.environmentId)
+        ? []
+        : [[key, shell] as const];
+    }),
+  );
+  const own = new Map<string, GoalAsk>();
+  const loose = [
+    ...groupRequests(goalRequestIndex(threads, scope), environmentId, arc.id).map(questionAsk),
+    ...threadAsks([...linked.values()], context, (groupId) => known.has(groupId)),
+  ];
+  for (const ask of loose) {
+    asking.add(scopedThreadKey(ask.thread));
+    if (!ofGoals.has(ask.id)) own.set(ask.id, ask);
+  }
+  // What a marked goal's thread asks is why it is marked, so the two are one.
+  const unexplained = marked.filter(
+    ({ assignments }) =>
+      !assignments.some(
+        ({ link, relation }) =>
+          relation === "member" &&
+          [...threadFamily(link.thread, index).keys()].some((key) => asking.has(key)),
+      ),
+  );
+  return {
+    needsYou: [...ofGoals, ...own.keys(), ...unexplained.map(({ goal }) => goal.id)],
+    blocked,
+    own: [...own.values()],
+  };
+}
+
 export function arcAttention(
   projection: GroupProjection,
   environmentId: EnvironmentId,
@@ -121,35 +279,7 @@ export function arcAttention(
   threads: ReadonlyArray<EnvironmentThreadShell>,
   scope: GoalRequestScope,
 ): ArcAttention {
-  if (goalFinished(arc.status)) return NO_ATTENTION;
-  const index = threadIndex(threads);
-  const needsYou: string[] = [];
-  const blocked: string[] = [];
-  const spokenFor = new Set<string>();
-  for (const row of initiativeGoals(projection, environmentId, arc, threads, scope)) {
-    const status = goalWorkStatus(row, { threads, live: scope.live });
-    if (status === "blocked") blocked.push(row.goal.id);
-    if (status !== "needs you") continue;
-    needsYou.push(row.goal.id);
-    for (const { link, relation } of row.assignments)
-      if (relation === "member")
-        for (const key of threadFamily(link.thread, index).keys()) spokenFor.add(key);
-  }
-  for (const ref of goalLinkedThreads(projection, arc)) {
-    const key = scopedThreadKey(ref);
-    const shell = index.shells.get(key) as EnvironmentThreadShell | undefined;
-    if (shell === undefined || spokenFor.has(key)) continue;
-    spokenFor.add(key);
-    if (shell.archivedAt !== null || shell.settledOverride === "settled") continue;
-    // What a computer out of reach last asked may be answered by now, also when a helper asked it.
-    if (!scope.live.has(shell.environmentId)) continue;
-    const asking =
-      shell.pendingSubagentRequest != null &&
-      offlineAsk(threadFamily(ref, index), index, scope.live)
-        ? { ...shell, pendingSubagentRequest: null }
-        : shell;
-    if (threadNeedsUser(asking, scope.questionsOn.includes(shell.environmentId)))
-      needsYou.push(key);
-  }
+  const rows = initiativeGoals(projection, environmentId, arc, threads, scope);
+  const { needsYou, blocked } = arcNeeds(projection, environmentId, arc, rows, threads, scope);
   return needsYou.length + blocked.length === 0 ? NO_ATTENTION : { needsYou, blocked };
 }

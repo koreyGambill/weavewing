@@ -8,17 +8,12 @@ import { cn } from "../../lib/utils";
 import { useEnvironmentQuery } from "../../state/query";
 import { useThreadQuestionsWorkspace } from "../../state/threadQuestions";
 import { ArcMarks, ArcName, SidebarNeedLine } from "../sidebar/SidebarArcs";
+import { arcNeedsText } from "../sidebar/sidebarArcs.logic";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { WorkStatusMark } from "../WorkStatusMark";
 import { latestArcChanges } from "./arcChanges.logic";
 import { arcProgress } from "./arcPage.logic";
-import {
-  arcAskCount,
-  listedGoals,
-  type ArcLine,
-  type ArcView,
-  type GoalNote,
-} from "./arcView.logic";
+import { listedGoals, type ArcLine, type ArcView, type GoalNote } from "./arcView.logic";
 import { GoalAge } from "./GoalAnswers";
 import type { InitiativeSection } from "./initiativeBrowser.logic";
 import { groupTimeline } from "./state";
@@ -72,9 +67,8 @@ export const ArcBranch = memo(function ArcBranch({
   const progress = arcProgress(rows);
   const finished = rows.filter(({ goal }) => goalFinished(goal.status)).length;
   const listed = listedGoals(view, { matching, finishedShown, selected });
-  const asks = arcAskCount(view);
-  const asksText = `${unsure ? "at least " : ""}${asks} waiting for you`;
-  const blocked = lines.filter(({ status }) => status === "blocked").length;
+  const { needsYou: asks, blocked } = view;
+  const asksText = `${unsure ? "at least " : ""}${arcNeedsText(asks)}`;
   const standing = [
     asks > 0 && asksText,
     blocked > 0 && `${blocked} blocked`,

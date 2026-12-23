@@ -725,7 +725,7 @@ export function sidebarArcSummary(facts: SidebarArcFacts): SidebarArcSummaryPart
   const { needsYou, blocked, working, finished, goals, paused } = facts;
   const parts: SidebarArcSummaryPart[] = [];
   if (needsYou > 0) {
-    parts.push({ tone: "need", text: `${needsYou} ${needsYou === 1 ? "needs" : "need"} you` });
+    parts.push({ tone: "need", text: arcNeedsText(needsYou) });
   }
   if (blocked > 0) parts.push({ tone: "blocked", text: `${blocked} blocked` });
   if (working > 0) parts.push({ tone: "working", text: `${working} working` });
@@ -832,6 +832,9 @@ export function sidebarFolderStatus(
   return first === "waiting" || first === "paused" || first === "open" ? null : (first ?? null);
 }
 
+/** How many things need the user in an arc or a folder: each question is one. */
+export const arcNeedsText = (count: number) => `${count} ${count === 1 ? "needs" : "need"} you`;
+
 /** What an arc's tooltip lists under its counts before it only says how many more there are. */
 const DETAILS_SHOWN = 5;
 
@@ -844,7 +847,9 @@ export function sidebarArcDetails(input: {
   readonly goals: SidebarArcGoals["open"];
 }): string[] {
   const lines = [
-    ...input.needs.map(({ title, need }) => `${title}: ${need.text}`),
+    ...input.needs.map(
+      ({ title, need }) => `${title}: ${need.text}${need.more > 0 ? ` (+${need.more})` : ""}`,
+    ),
     ...input.goals.flatMap(({ name, status }) =>
       status === "needs_you" ? [`${name}: needs you`] : [],
     ),

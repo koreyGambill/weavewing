@@ -13,6 +13,7 @@ import {
   type InitiativeGoalRow,
 } from "@weave/client-runtime/goals";
 import type { EnvironmentThreadShell } from "@weave/client-runtime/state/models";
+import { arcNeeds } from "@weave/client-runtime/thread-activity";
 import type { WorkStatus } from "@weave/client-runtime/work-status";
 import * as Equal from "effect/Equal";
 import type { InitiativeSection } from "./initiativeBrowser.logic";
@@ -34,8 +35,11 @@ export interface ArcLine {
 export interface ArcView {
   readonly section: InitiativeSection;
   readonly lines: readonly ArcLine[];
-  /** Questions about the arc itself, which none of its goals shows. */
+  /** What is asked for the arc itself or by its threads, which none of its goals shows. */
   readonly own: readonly GoalAsk[];
+  /** How many things need the user in it, and how many goals are blocked, as every surface counts. */
+  readonly needsYou: number;
+  readonly blocked: number;
   /** Some questions here cannot be read, so their number may be short. */
   readonly unsure: boolean;
   /** Threads are not here yet. They load once the arc is open, so until then this says little. */
@@ -60,14 +64,21 @@ export function arcView(
 ): ArcView {
   const { projection, environmentId, initiative, rows } = section;
   const context = { threads, live: scope.live };
-  const { requests, unreadable, unavailable } = initiativeRequests(
+  const { needsYou, blocked, own } = arcNeeds(
+    projection,
+    environmentId,
+    initiative,
+    rows,
+    threads,
+    scope,
+  );
+  const { unreadable, unavailable } = initiativeRequests(
     projection,
     environmentId,
     initiative,
     threads,
     scope,
   );
-  const ofGoals = new Set(rows.flatMap((row) => row.requests.map(({ id }) => id)));
   return {
     section,
     lines: rows.map((row) => {
@@ -79,31 +90,12 @@ export function arcView(
         note: goalNote(row, status, goalAsks(row, context)),
       };
     }),
-    own: requests
-      .filter(({ id }) => !ofGoals.has(id))
-      .map((request) => ({
-        kind: "question",
-        id: request.id,
-        text: request.title,
-        at: request.since,
-        thread: request.thread,
-        request,
-      })),
+    own,
+    needsYou: needsYou.length,
+    blocked: blocked.length,
     unsure: unreadable !== null || unavailable.some(({ reason }) => reason !== "not loaded"),
     unloaded: unavailable.some(({ reason }) => reason === "not loaded"),
   };
-}
-
-/** How many things wait on the user in an arc: each question once, and a mark that names none. */
-export function arcAskCount({ lines, own }: Pick<ArcView, "lines" | "own">) {
-  const asks = new Set(own.map(({ id }) => id));
-  let unnamed = 0;
-  for (const { note } of lines) {
-    if (note?.kind !== "ask") continue;
-    if (note.asks.length === 0) unnamed += 1;
-    for (const { id } of note.asks) asks.add(id);
-  }
-  return asks.size + unnamed;
 }
 
 /**
@@ -154,6 +146,8 @@ function sameView(a: ArcView, b: ArcView) {
     a.section.closed === b.section.closed &&
     a.section.environmentLabel === b.section.environmentLabel &&
     a.unsure === b.unsure &&
+    a.needsYou === b.needsYou &&
+    a.blocked === b.blocked &&
     a.unloaded === b.unloaded &&
     Equal.equals(a.section.initiative, b.section.initiative) &&
     same(a.own, b.own, sameAsk) &&
