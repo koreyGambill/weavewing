@@ -1,3 +1,4 @@
+import * as HostProcess from "@weave/shared/HostProcess";
 import type { ThemeAppearance } from "@weave/shared/themePalettes";
 import { OFFLINE_HTML_CSP } from "@weave/shared/weavewingOutbound";
 import * as Deferred from "effect/Deferred";
@@ -12,6 +13,7 @@ import * as Stream from "effect/Stream";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
+import { withoutDisplay } from "../preview/PreviewBrowserHost.ts";
 import { publicProxy } from "./publicProxy.ts";
 
 export class HtmlRenderBrowserError extends Schema.TaggedError<HtmlRenderBrowserError>()(
@@ -219,6 +221,7 @@ const launchBrowser = Effect.fnUntraced(function* (input: {
           stdin: "ignore",
           stdout: "ignore",
           stderr: "pipe",
+          env: withoutDisplay(yield* HostProcess.Environment),
           forceKillAfter: "2 seconds",
           additionalFds: {
             fd3: { type: "input", stream: Stream.fromQueue(outgoing) },

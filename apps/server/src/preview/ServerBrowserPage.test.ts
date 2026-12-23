@@ -18,6 +18,7 @@ import {
   vi,
 } from "vite-plus/test";
 
+import { withoutDisplay } from "./PreviewBrowserHost.ts";
 import * as ServerBrowserPage from "./ServerBrowserPage.ts";
 import { SessionControl } from "./SessionControl.ts";
 
@@ -235,7 +236,7 @@ describe("server browser element refs", () => {
   let cdp: CDPSession;
 
   beforeAll(async () => {
-    browser = await chromium.launch({ headless: true });
+    browser = await chromium.launch({ headless: true, env: withoutDisplay(process.env) });
   });
   afterAll(async () => {
     await browser?.close();
@@ -598,6 +599,7 @@ describe("server browser snapshot screenshot", () => {
     // ServerBrowserContexts launches with these, and the capture scale depends on them.
     browser = await chromium.launch({
       headless: true,
+      env: withoutDisplay(process.env),
       args: ["--disable-gpu", "--force-device-scale-factor=2"],
     });
   });
@@ -779,7 +781,7 @@ describe("server browser drag", () => {
   });
 
   it("moves the mouse after dragstart, so pages that track a drag with mousemove see it", async () => {
-    const browser = await chromium.launch({ headless: true });
+    const browser = await chromium.launch({ headless: true, env: withoutDisplay(process.env) });
     try {
       const page = await browser.newPage();
       await page.setContent(`

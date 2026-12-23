@@ -8,6 +8,7 @@ import { INCOGNITO_BROWSER_PROFILE_ID } from "@weave/contracts";
 import { chromium, type Browser, type BrowserContext, type BrowserType } from "playwright-core";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
+import { withoutDisplay } from "./PreviewBrowserHost.ts";
 import { ServerBrowserContexts } from "./ServerBrowserContexts.ts";
 
 const launches = vi.hoisted(() => ({
@@ -333,6 +334,18 @@ describe("ServerBrowserContexts", () => {
     expect(human.close).toHaveBeenCalledTimes(1);
   });
 
+  it("keeps the desktop's display from both kinds of browser", async () => {
+    launches.persistent.mockResolvedValue(makeContext() as unknown as BrowserContext);
+    launches.launch.mockResolvedValue(makeBrowser() as unknown as Browser);
+    const env = { DISPLAY: ":0", WAYLAND_DISPLAY: "wayland-0", HOME: "/home/user" };
+    const pool = new ServerBrowserContexts({ ...options(), env });
+    await pool.contextFor("default");
+    await pool.contextFor("default", "agent");
+    expect(launches.persistent.mock.lastCall?.[1]?.env).toEqual({ HOME: "/home/user" });
+    expect(launches.launch.mock.lastCall?.[0]?.env).toEqual({ HOME: "/home/user" });
+    await pool.close();
+  });
+
   it("diagnoses a launcher failure against the real executable", async () => {
     const diagnosed = new Error("diagnosed");
     const diagnose = vi.fn(async () => diagnosed);
@@ -504,6 +517,7 @@ describe("ServerBrowserContexts", () => {
     try {
       const desktop = await launchPersistentChromium(userDataDir, {
         headless: true,
+        env: withoutDisplay(process.env),
         args: ["--remote-debugging-port=0"],
       });
       try {
