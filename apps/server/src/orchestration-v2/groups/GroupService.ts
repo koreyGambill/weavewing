@@ -38,6 +38,7 @@ import {
 import { TicketTracker } from "../../ticketTracker/TicketTracker.ts";
 import { questionTargetIsInactive } from "../../waitingItems/waitingContext.ts";
 import { EventSinkV2 } from "../EventSink.ts";
+import { recordGoalUpdates } from "./GoalUpdates.ts";
 import { changesLead, GroupDecision, reorganizesGroups } from "./GroupDecision.ts";
 import {
   initiativeLeadPredicate,
@@ -305,19 +306,28 @@ const make = Effect.gen(function* () {
               }
               const entry = { goalId: groupId, completionSequence, report };
               yield* validateGoalEvidence(sql, initiativeId, entry, environmentId);
-              return {
-                committed: true,
-                sequence: yield* recordGroupChange(sql, {
-                  type: "groups.dispatched",
-                  command: { id: commandId, requestDigest },
-                  before,
-                  after: before,
-                  now: DateTime.formatIso(yield* DateTime.now),
-                  actor: input.actor,
-                  evidence: { initiativeId, entry },
-                  ...recording,
-                }),
-              };
+              const now = DateTime.formatIso(yield* DateTime.now);
+              const sequence = yield* recordGroupChange(sql, {
+                type: "groups.dispatched",
+                command: { id: commandId, requestDigest },
+                before,
+                after: before,
+                now,
+                actor: input.actor,
+                evidence: { initiativeId, entry },
+                ...recording,
+              });
+              yield* recordGoalUpdates(sql, {
+                outcomes: [],
+                before,
+                after: before,
+                evidence: entry,
+                sequence,
+                now,
+                actor: input.actor,
+                environmentId,
+              });
+              return { committed: true, sequence };
             }
           }
           const priorLeads = new Map(before.groups.map((group) => [group.id, group.leadThread]));
@@ -418,16 +428,14 @@ const make = Effect.gen(function* () {
               threadProjects: threads,
               topLevelThreads,
               threadAccess,
-              membershipId:
-                command.type === "membership.add"
-                  ? GroupMembershipId.make(yield* random.uuidV4())
-                  : undefined,
+              freshId: GroupMembershipId.make(yield* random.uuidV4()),
             });
             if (failure !== undefined) return yield* failure;
           }
 
           const decisionFailure = decision.validateDecisionChanges();
           if (decisionFailure !== undefined) return yield* decisionFailure;
+          const waitOutcomes = decision.settleWaits();
           const after = decision.snapshot();
           const completedGoal =
             input.type === "dispatch" && input.actor.kind === "thread"
@@ -460,19 +468,32 @@ const make = Effect.gen(function* () {
             environmentId,
             new Map(titles.map((row) => [row.thread_id, row.title])),
           );
+          const actor = input.type === "dispatch" ? input.actor : userActor;
+          const sequence = yield* recordGroupChange(sql, {
+            type: input.type === "import" ? "groups.imported" : "groups.dispatched",
+            command: { id: commandId, requestDigest },
+            before,
+            after,
+            now,
+            actor,
+            ...recording,
+            ...(checkReporting === undefined ? {} : { checkReporting }),
+          });
+          // Imported goals bring their history with them; it is not news here.
+          if (input.type === "dispatch")
+            yield* recordGoalUpdates(sql, {
+              outcomes: waitOutcomes,
+              before,
+              after,
+              sequence,
+              now,
+              actor,
+              environmentId,
+            });
           return {
             committed: true,
             ...(checkReporting === undefined ? {} : { checkReporting }),
-            sequence: yield* recordGroupChange(sql, {
-              type: input.type === "import" ? "groups.imported" : "groups.dispatched",
-              command: { id: commandId, requestDigest },
-              before,
-              after,
-              now,
-              actor: input.type === "dispatch" ? input.actor : userActor,
-              ...recording,
-              ...(checkReporting === undefined ? {} : { checkReporting }),
-            }),
+            sequence,
           };
         }),
       );

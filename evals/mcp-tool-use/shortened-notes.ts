@@ -152,7 +152,6 @@ export function shortenedNoteWorld(scenario: Case) {
       helpers: [
         {
           title: "Driver timing",
-          relation: "member",
           activity: "finished",
           at: "2026-01-03T13:00:00Z",
         },

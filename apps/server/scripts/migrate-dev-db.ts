@@ -244,6 +244,8 @@ const CLEARED_TABLES: ReadonlyArray<string> = [
   "connection_attempts",
   // Undelivered replies resume at boot and would start turns on copied threads.
   "thread_reply_requests",
+  "orchestration_goal_updates",
+  "orchestration_goal_update_deliveries",
 ];
 
 const PROVIDER_SESSIONS_TABLE = "orchestration_v2_projection_provider_sessions";
@@ -764,6 +766,10 @@ const pruneSnapshot = Effect.fn("pruneDevDbSnapshot")(function* (
         WHERE EXISTS (
           SELECT 1 FROM json_each(payload_json, '$.pullRequests') AS link
           WHERE json_extract(link.value, '$.watch') IS NOT NULL)`;
+      // A watch would start turns on copied threads.
+      yield* sql`UPDATE orchestration_group_membership_projection
+        SET payload_json = json_remove(payload_json, '$.watch')
+        WHERE json_extract(payload_json, '$.watch') IS NOT NULL`;
       // Copied threads keep their real worktree paths, where a settle script would run.
       yield* sql`UPDATE projection_projects
         SET scripts_json = (

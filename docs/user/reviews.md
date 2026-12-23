@@ -50,10 +50,11 @@ no options the note is the answer; tick **Keep open** to send it as a
 discussion instead.
 
 When the options look different, such as layouts or styles, the agent can show
-them as pictures. Click anywhere on a picture to pick it. Its corner button,
-shown on hover or always on touch screens, opens the picture large; step
-through the other options with the arrow keys and pick one with **Select
-this**. Each option's cost and the agent's reasoning are under **Cost and
+them as pictures. Click a picture to open it large; step through the other
+options with the arrow keys, pick one with **Select this**, and press `Escape`
+to go back. Click the part under a picture, with its title, to pick that option.
+When the options are many small symbols, one click on a symbol picks it, and
+hovering over it shows it larger. Each option's cost and the agent's reasoning are under **Cost and
 reasoning**. Design choice cards an agent asked before this (numbered G) still
 show as they did.
 

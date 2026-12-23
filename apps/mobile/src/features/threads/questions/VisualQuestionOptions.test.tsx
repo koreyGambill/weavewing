@@ -65,11 +65,19 @@ vi.mock("react-native", () => ({
     }, [props.onLayout]);
     return <div {...accessible(props)}>{props.children}</div>;
   },
-  Pressable: (props: Accessible) => (
-    <div {...accessible(props)} onClick={props.disabled ? undefined : props.onPress}>
-      {props.children}
-    </div>
-  ),
+  Pressable: (props: Accessible) => {
+    useLayoutEffect(() => {
+      props.onLayout?.({ nativeEvent: { layout: { width: harness.layoutWidth } } });
+    }, []);
+    useLayoutEffect(() => {
+      if (props.onLayout) harness.layouts.push(props.onLayout);
+    }, [props.onLayout]);
+    return (
+      <div {...accessible(props)} onClick={props.disabled ? undefined : props.onPress}>
+        {props.children}
+      </div>
+    );
+  },
   ScrollView: (props: Accessible) => <div {...accessible(props)}>{props.children}</div>,
   useWindowDimensions: () => ({ width: 320, height: 568 }),
   Modal: ({ children }: { children: ReactNode }) => <section role="dialog">{children}</section>,
@@ -323,15 +331,15 @@ afterEach(() => {
   harness.added.mockClear();
 });
 
-it("shows a picture question's mocks as tiles that read and pick as one control", async () => {
+it("opens a picture question's mock from its picture and picks from the text under it", async () => {
   await using card = await renderCard(question({}));
-  // A screen reader hears everything the tile shows, since it reads the tile as one control.
+  // A screen reader hears everything the option says on its pick control.
   const calm = card.byLabel("Calm, recommended, current, Muted palette, Cost: An hour, Why: Quiet");
   expect(calm?.getAttribute("role")).toBe("radio");
   expect(calm?.getAttribute("aria-checked")).toBe("false");
   expect(calm?.textContent).toContain("Cost: An hour");
   expect(card.text()).not.toContain("desktop and web");
-  // Each tile's mock is the thread's sandboxed page, which lets taps through to the tile.
+  // Each tile's mock is the thread's sandboxed page, which lets taps through to its picture.
   expect(card.byLabel("Mock: Calm")).not.toBeNull();
   expect([...new Set(harness.webViews.map((view) => view.accessibilityLabel))]).toEqual([
     "Mock: Calm",
@@ -340,9 +348,14 @@ it("shows a picture question's mocks as tiles that read and pick as one control"
   const page = card.byLabel("Mock: Calm")?.closest("[data-pointer-events]");
   expect(page?.getAttribute("data-pointer-events")).toBe("none");
   expect(harness.webViews[0]).toMatchObject({ scrollEnabled: false, nestedScrollEnabled: false });
-  // Expand is its own control beside the tile, never inside the pick target.
-  expect(calm?.querySelector('[aria-label="Expand Calm"]')).toBeNull();
-  expect(card.byLabel("Expand Calm")).not.toBeNull();
+  // The picture is its own control beside the pick target, and a tap on it never picks.
+  const picture = card.byLabel("Expand Calm");
+  expect(picture?.contains(card.byLabel("Mock: Calm"))).toBe(true);
+  expect(calm?.contains(picture)).toBe(false);
+  await card.press("Expand Calm");
+  expect(card.container.querySelector("[role=dialog]")).not.toBeNull();
+  await card.press("Close mock");
+  expect(harness.edits).toEqual([]);
 
   await card.press("Bold, Bright accent");
   expect(harness.edits).toEqual([{ chosenOptionIds: ["bold"] }]);
@@ -455,7 +468,7 @@ it.each([
   harness.asset = asset;
   await using card = await renderCard(question({}));
   expect(harness.webViews).toHaveLength(0);
-  // Retrying is the tile's own button, so a tap on the picture still picks.
+  // Retrying is the tile's own button, so a tap on the picture still opens it.
   expect(card.byLabel("Reload Mock: Calm")).toBeNull();
   expect(card.byLabel("Reload the preview of Calm") !== null).toBe(reload);
   await card.press(label);

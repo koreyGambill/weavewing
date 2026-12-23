@@ -36,6 +36,7 @@ import {
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2CreationSource,
   type OrchestrationV2LinkedSender,
+  type OrchestrationV2Notification,
   type OrchestrationV2Run,
   type OrchestrationV2ThreadShellSnapshot,
   type OrchestrationV2ThreadProjection,
@@ -209,6 +210,7 @@ export interface ThreadManagementSendInput {
   readonly idleCheckin?: boolean;
   readonly advisoryOnly?: boolean;
   readonly linkedSender?: OrchestrationV2LinkedSender;
+  readonly notification?: OrchestrationV2Notification;
   readonly text: string;
   readonly attachments: ReadonlyArray<ChatAttachment>;
   readonly context?: OrchestrationMessageContext;
@@ -1143,6 +1145,7 @@ const make = Effect.gen(function* () {
       ...(input.idleCheckin ? { idleCheckin: true } : {}),
       ...(input.advisoryOnly ? { advisoryOnly: true } : {}),
       ...(input.linkedSender === undefined ? {} : { linkedSender: input.linkedSender }),
+      ...(input.notification === undefined ? {} : { notification: input.notification }),
       text: input.text,
       attachments: input.attachments,
       ...(input.context === undefined ? {} : { context: input.context }),
