@@ -187,6 +187,7 @@ export function reportingWorld(scenario: ReportingCase) {
     threadProjects: new Map([[projection.groups[0]!.leadThread!.threadId, home.projectId]]),
     topLevelThreads: new Set([projection.groups[0]!.leadThread!.threadId]),
     threadAccess: new Map(),
+    helpers: new Set<never>(),
     membershipId: undefined,
   };
   let sequence = projection.sequence;
