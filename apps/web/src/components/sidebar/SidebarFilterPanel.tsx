@@ -183,7 +183,8 @@ function KindRow({ kind, threads }: { kind: SidebarFilterKind; threads: readonly
         />
       ))}
       {/* It stays when its last hidden value is chosen, as it has the focus. */}
-      {kind.values.length > PILLS_SHOWN ||
+      {hidden > 0 ||
+      kind.values.length > PILLS_SHOWN ||
       kind.values.some(({ renderActions, detail }) => renderActions || detail) ? (
         <AllValues kind={kind} hidden={hidden} />
       ) : null}

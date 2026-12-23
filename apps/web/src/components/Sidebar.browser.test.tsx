@@ -584,6 +584,9 @@ describe("sidebar computer filter", () => {
       desktop?: boolean;
       laptopTags?: readonly string[];
       deskNeedsYou?: boolean;
+      /** Makes the desk thread a remote helper of the laptop one. */
+      deskHelps?: boolean;
+      noDeskThread?: boolean;
     } = {},
   ) {
     const projects = [
@@ -600,13 +603,26 @@ describe("sidebar computer filter", () => {
         title: "Laptop thread",
         tags: [...(options.laptopTags ?? [])],
       }),
-      makeThreadFixture({
-        environmentId: desk,
-        id: deskThreadId,
-        projectId: projects[1]!.id,
-        title: "Desk thread",
-        hasPendingUserInput: options.deskNeedsYou === true,
-      }),
+      ...(options.noDeskThread
+        ? []
+        : [
+            makeThreadFixture({
+              environmentId: desk,
+              id: deskThreadId,
+              projectId: projects[1]!.id,
+              title: "Desk thread",
+              hasPendingUserInput: options.deskNeedsYou === true,
+              ...(options.deskHelps
+                ? {
+                    delegatedFrom: {
+                      environmentId: laptop,
+                      threadId: laptopThreadId,
+                      title: "Laptop thread",
+                    },
+                  }
+                : {}),
+            }),
+          ]),
     ]);
     const routeThreadRef = options.routeThreadRef ?? {
       environmentId: laptop,
@@ -802,6 +818,44 @@ describe("sidebar computer filter", () => {
     await userEvent.click(screen.getByRole("button", { name: "1 hidden thread needs you" }));
     await expect.element(screen.getByText("Desk thread").first()).toBeVisible();
     await expect.element(screen.getByText("1 hidden thread needs you")).not.toBeInTheDocument();
+  });
+
+  it("goes to the listed parent of a hidden helper that needs you, also from a search", async () => {
+    using stack = new DisposableStack();
+    computerFixture(stack, { chosen: [desk], deskNeedsYou: true, deskHelps: true });
+    await using screen = await render(sidebar());
+    await userEvent.fill(screen.getByRole("combobox", { name: "Search threads" }), "zzz");
+    await expect.element(screen.getByText("No threads found")).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: "1 hidden thread needs you" }));
+    await expect.element(screen.getByText("Laptop thread").first()).toBeVisible();
+  });
+
+  it("keeps remote agents shown to go to one that needs you", async () => {
+    using stack = new DisposableStack();
+    localStorage.setItem("weave:sidebar:remote-subagents", JSON.stringify("show"));
+    stack.defer(() => localStorage.removeItem("weave:sidebar:remote-subagents"));
+    computerFixture(stack, { chosen: [laptop], deskNeedsYou: true, deskHelps: true });
+    await using screen = await render(sidebar());
+    await userEvent.click(screen.getByRole("button", { name: "1 hidden thread needs you" }));
+    await expect.element(screen.getByText("Desk thread").first()).toBeVisible();
+  });
+
+  it("lets go of a saved filter by a project with no threads", async () => {
+    using stack = new DisposableStack();
+    const settings = getClientSettings();
+    stack.defer(() => __setClientSettingsForTests(settings));
+    computerFixture(stack, { noDeskThread: true });
+    await using screen = await render(sidebar());
+    await openFilter(screen);
+    await userEvent.click(filterRow("Projects").getByRole("button", { name: "beta" }));
+    await userEvent.click(page.getByRole("button", { name: "Save filter" }));
+    await userEvent.fill(page.getByRole("textbox", { name: "Name of the filter" }), "Beta");
+    await userEvent.keyboard("{Enter}");
+    // The panel covers the button in a window this narrow.
+    (screen.getByRole("button", { name: "Show all projects" }).element() as HTMLElement).focus();
+    await userEvent.keyboard("{Enter}");
+    await userEvent.click(filterRow("Projects").getByRole("button", { name: "alpha" }));
+    await expect.element(page.getByRole("button", { name: "Save filter" })).toBeVisible();
   });
 
   it("lets go of a saved filter cleared from the empty list", async () => {

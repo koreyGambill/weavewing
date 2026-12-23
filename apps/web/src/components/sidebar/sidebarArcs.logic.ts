@@ -777,8 +777,13 @@ export function sidebarThreadNeed(
 export function mostUrgentNeed<K>(
   needs: ReadonlyArray<{ readonly of: K; readonly need: SidebarNeed }>,
 ) {
-  const [first] = needs.toSorted((a, b) => NEED_RANK[a.need.tone] - NEED_RANK[b.need.tone]);
-  return first === undefined ? null : { ...first, threads: needs.length };
+  const [first, ...others] = needs;
+  if (first === undefined) return null;
+  const urgent = others.reduce(
+    (best, next) => (NEED_RANK[next.need.tone] < NEED_RANK[best.need.tone] ? next : best),
+    first,
+  );
+  return { ...urgent, threads: needs.length };
 }
 
 export interface SidebarArcSymbol<T> {

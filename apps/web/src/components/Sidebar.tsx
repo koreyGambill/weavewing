@@ -1127,8 +1127,10 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
   const effectiveDelegatedUnderParent =
     input.remoteSubagentFilter === "hide" ? delegatedUnderParent : EMPTY_DELEGATED_UNDER_PARENT;
   // One pass over every thread: project scope, automation, remote subagent and computer filters together.
-  const visible = threads.filter(
-    (thread) =>
+  const visible: EnvironmentThreadShell[] = [];
+  const filteredOut: EnvironmentThreadShell[] = [];
+  for (const thread of threads) {
+    const isShown =
       isSidebarV2VisibleThread(thread, scopedProjectKeys, effectiveDelegatedUnderParent) &&
       (input.labelFilter === null || thread.tags?.includes(input.labelFilter) === true) &&
       (input.initiativeThreadKeys === null ||
@@ -1139,8 +1141,9 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
         input.remoteSubagentFilter,
         input.routeRowThreadKey,
       ) &&
-      isSidebarComputerThreadShown(thread, input.environmentScope, input.routeRowThreadKey),
-  );
+      isSidebarComputerThreadShown(thread, input.environmentScope, input.routeRowThreadKey);
+    (isShown ? visible : filteredOut).push(thread);
+  }
   const pinned: EnvironmentThreadShell[] = [];
   const active: EnvironmentThreadShell[] = [];
   const snoozed: EnvironmentThreadShell[] = [];
@@ -1216,6 +1219,7 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
       ({ thread }) => thread,
     ),
     visibleThreads: visible,
+    filteredOutThreads: filteredOut,
     snoozeNow: preciseNow,
   };
 }
@@ -2108,21 +2112,21 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const setPanelOpen = (panel: "filters" | "options") => (open: boolean) =>
     setOpenPanel((current) => (open ? panel : current === panel ? null : current));
   const [renamingGroupId, setRenamingGroupId] = useState<string | null>(null);
-  // The list as it starts, which leaves out remote agents. Nothing reads it with no filter to show.
-  const openThreads =
-    isFiltered || openPanel === "filters"
-      ? threads.filter(
-          (thread) =>
-            !(serverConfigs.has(thread.environmentId) && thread.settledOverride === "settled") &&
-            isSidebarV2VisibleThread(
-              thread,
-              null,
-              remoteSubagentFilter === "hide" ? delegatedUnderParent : EMPTY_DELEGATED_UNDER_PARENT,
-            ) &&
-            (remoteSubagentFilter !== "hide" ||
-              isSidebarRemoteSubagentThreadShown(thread, "hide", routeRowThreadKey)),
-        )
-      : EMPTY_THREADS;
+  /** Whether a thread has a row of its own with no filter on, which remote agents have on request. */
+  const isListed = (thread: EnvironmentThreadShell) =>
+    isSidebarV2VisibleThread(
+      thread,
+      null,
+      remoteSubagentFilter === "hide" ? delegatedUnderParent : EMPTY_DELEGATED_UNDER_PARENT,
+    ) &&
+    (remoteSubagentFilter !== "hide" ||
+      isSidebarRemoteSubagentThreadShown(thread, "hide", routeRowThreadKey));
+  const isSettledHere = (thread: EnvironmentThreadShell) =>
+    serverConfigs.has(thread.environmentId) && thread.settledOverride === "settled";
+  const openThreadCount =
+    openPanel === "filters"
+      ? threads.filter((thread) => isListed(thread) && !isSettledHere(thread)).length
+      : 0;
   const filterLabel = [
     "Filter threads",
     ...filterKinds.flatMap(({ label, values, chosen }) =>
@@ -2175,7 +2179,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     snoozedShelfExpanded,
     toggleSnoozedShelf,
     layout: listLayout,
-    visibleThreads,
+    filteredOutThreads,
     placesAfter,
     looseBody,
     folderBodies,
@@ -2345,14 +2349,23 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       heading?.focus({ preventScroll: true, focusVisible: true } as FocusOptions);
     }, ARC_FOCUS_DELAY_MS);
   });
-  const shownKeys = new Set(isFiltered ? visibleThreads.map(threadShellKey) : NO_IDS);
-  // A snoozed thread is out of the way by the user's own choice, so it does not count.
-  const filteredOutThreads = isFiltered
-    ? openThreads.filter(
-        (thread) =>
-          !shownKeys.has(threadShellKey(thread)) && !effectiveSnoozed(thread, { now: snoozeNow }),
+  /** The row a filter hides for a thread: its own, or for a helper the one it is listed under. */
+  const filteredOutRowOf = (thread: EnvironmentThreadShell) => {
+    const key = isListed(thread)
+      ? threadShellKey(thread)
+      : scopedThreadKey(
+          resolveListedAncestorThreadRef(scopeThreadRef(thread.environmentId, thread.id), threads),
+        );
+    const row = filteredOutThreads.find((candidate) => threadShellKey(candidate) === key);
+    // A settled or snoozed thread is out of the way by the user's own choice, so it does not count.
+    return row !== undefined &&
+      isListed(row) &&
+      ![thread, row].some(
+        (each) => isSettledHere(each) || effectiveSnoozed(each, { now: snoozeNow }),
       )
-    : EMPTY_THREADS;
+      ? row
+      : null;
+  };
   const levels = [listLayout.entries, ...shownFolders.map(({ entries }) => entries)].map(
     (entries) => entries.map(({ id }) => id),
   );
@@ -5023,7 +5036,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   threads={threads}
                   count={{
                     shown: pinnedThreads.length + activeThreads.length + snoozedThreads.length,
-                    total: openThreads.length,
+                    total: openThreadCount,
                   }}
                 />
               }
@@ -5100,9 +5113,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             {isFiltered ? (
               <SidebarFilteredNeeds
                 threads={filteredOutThreads}
+                rowOf={filteredOutRowOf}
                 waitingCards={waitingCardsEnvironments}
                 onShow={(thread) => {
+                  clearThreadSearch();
                   clearFilters();
+                  if (thread.delegatedFrom != null) setRemoteSubagentFilter("show");
                   // The list shows it again only once it has drawn without the filters.
                   setTimeout(() => revealThreadRow(threadShellKey(thread)));
                 }}
@@ -5259,7 +5275,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   </span>
                   <button
                     type="button"
-                    onClick={() => setProjectScopeKeys([])}
+                    onClick={clearFilters}
                     className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-sidebar-border px-2.5 py-1 text-2xs font-medium text-sidebar-muted-foreground transition-colors hover:bg-sidebar-row-hover hover:text-sidebar-foreground"
                   >
                     Show all projects
@@ -5311,7 +5327,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       sidebarListItems.length > 0 && "flex-1",
                       actionSweep !== null && "**:pointer-events-none",
                       // A drag reads the pointer itself. Rows would only open their tooltips, which stalls it.
-                      isDraggingThread && "*:pointer-events-none",
+                      isDraggingThread && "**:pointer-events-none!",
                       // Projected rows (two boundary labels, two hints) extend the scroll range; a range that
                       // shrinks as the target changes clamps scrollTop and flips the target under a still pointer.
                       dragState !== null &&

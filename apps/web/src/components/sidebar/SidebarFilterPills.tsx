@@ -4,7 +4,8 @@ import { type ReactNode, type RefObject, useLayoutEffect, useState } from "react
 
 import { observeResize } from "../../lib/observeResize";
 import { Badge } from "../ui/badge";
-import { useNeeds } from "./SidebarArcs";
+import { useThreadStates } from "./SidebarArcs";
+import { mostUrgentNeed, type SidebarNeed } from "./sidebarArcs.logic";
 
 /** How many of a wrapping line's children are on its first line. */
 function useFirstLineCount(contents: string) {
@@ -95,19 +96,30 @@ export function SidebarFilterPills({
   );
 }
 
-/** Says that the filters hide threads that need the user, and shows the most urgent one. */
+/** Says that the filters hide rows that need the user, and shows the most urgent one. */
 export function SidebarFilteredNeeds({
   threads,
+  rowOf,
   waitingCards,
   onShow,
 }: {
-  /** The open threads that the filters hide. */
+  /** The threads that the list leaves out. */
   threads: readonly EnvironmentThreadShell[];
+  /** The row a thread would show in with no filter on, or null where it is not the filters' doing. */
+  rowOf: (thread: EnvironmentThreadShell) => EnvironmentThreadShell | null;
   waitingCards: ReadonlySet<string>;
   onShow: (thread: EnvironmentThreadShell) => void;
 }) {
-  const { needsYou, urgent } = useNeeds(threads, waitingCards);
+  const needs = new Map<EnvironmentThreadShell, SidebarNeed[]>();
+  for (const { of: thread, need } of useThreadStates(threads, waitingCards)) {
+    const row = need === null ? null : rowOf(thread);
+    if (need !== null && row !== null) needs.set(row, [...(needs.get(row) ?? []), need]);
+  }
+  const urgent = mostUrgentNeed(
+    [...needs].flatMap(([of, rowNeeds]) => rowNeeds.map((need) => ({ of, need }))),
+  );
   if (urgent === null) return null;
+  const { size: needsYou } = needs;
   return (
     <div className="flex px-2 pt-1">
       <button
