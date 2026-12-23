@@ -19,6 +19,9 @@ import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { groupEnvironment, groupProjectionQueryAtom } from "../../state/groups";
 import { liveShellEnvironmentIdsAtom } from "../../state/shell";
 import { waitingCardsEnvironmentIdsAtom } from "../../state/threadQuestions";
+import { archivedThreadTitles, goalArchiveEnvironments } from "@weave/client-runtime/goal-brief";
+import type { InitiativeGoalRow } from "@weave/client-runtime/goals";
+import { useArchivedThreadSnapshots } from "../../lib/archivedThreadsState";
 import type { GoalRequestScope } from "@weave/client-runtime/goal-requests";
 import { threadFamilies } from "../../state/threads";
 import { useEnvironmentQuery } from "../../state/query";
@@ -29,6 +32,15 @@ export const groupHistory = createEnvironmentGuardedRpcQueryAtomFamily(connectio
   tag: WS_METHODS.groupsHistory,
   staleTimeMs: 0,
   idleTtlMs: 0,
+});
+
+/** An arc's newest changes, read again whenever its goals change, for a timeline left open. */
+export const groupTimeline = createEnvironmentGuardedRpcQueryAtomFamily(connectionAtomRuntime, {
+  label: "groups:timeline",
+  tag: WS_METHODS.groupsHistory,
+  staleTimeMs: 0,
+  idleTtlMs: 0,
+  refreshTrigger: ({ environmentId }) => groupProjectionQueryAtom(environmentId),
 });
 
 export const groupTicketStates = createEnvironmentGuardedRpcQueryAtomFamily(connectionAtomRuntime, {
@@ -48,6 +60,13 @@ export function useGroupProjection(environmentId: EnvironmentId | null) {
   return useEnvironmentQuery(
     enabled && environmentId ? groupProjectionQueryAtom(environmentId) : null,
   );
+}
+
+/** Titles of a goal's archived threads by thread key, read only when one it links to is missing. */
+export function useArchivedGoalThreads(row: Pick<InitiativeGoalRow, "assignments"> | null) {
+  const live = useLiveShellEnvironments();
+  const { snapshots } = useArchivedThreadSnapshots(row ? goalArchiveEnvironments(row, live) : []);
+  return archivedThreadTitles(snapshots);
 }
 
 /** Environments whose thread shells reflect the server now; goal status trusts only these. */

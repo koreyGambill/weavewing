@@ -68,13 +68,11 @@ function AssignmentRow({
   assignment: { link, relation, shell, state, at },
   threads,
   machine,
-  details,
   onUnlink,
 }: {
   assignment: Assignment;
   threads: readonly EnvironmentThreadShell[];
   machine: string | null;
-  details: boolean;
   onUnlink: GoalAssignmentsProps["onUnlink"];
 }) {
   const title = shell?.title ?? "Thread";
@@ -83,7 +81,7 @@ function AssignmentRow({
   const provider = shell ? (shell.runtime?.providerName ?? shell.providerInstanceId) : null;
   const model = shell?.modelSelection.model;
   const project = useProject(
-    details && shell ? { environmentId: shell.environmentId, projectId: shell.projectId } : null,
+    shell ? { environmentId: shell.environmentId, projectId: shell.projectId } : null,
   );
   const where = [
     machine,
@@ -150,22 +148,20 @@ function AssignmentRow({
           </Button>
         )}
       </div>
-      {details && (
-        <p className="flex min-w-0 flex-wrap gap-x-2 ps-3 text-2xs text-muted-foreground">
-          {where && <span className="min-w-0 break-words">{where}</span>}
-          <span className="inline-flex min-w-0 items-baseline gap-1">
-            added by{" "}
-            {adder ? (
-              <ThreadLink
-                thread={{ environmentId: adder.environmentId, threadId: adder.threadId }}
-                title={adderTitle!}
-              />
-            ) : (
-              "you"
-            )}
-          </span>
-        </p>
-      )}
+      <p className="flex min-w-0 flex-wrap gap-x-2 ps-3 text-2xs text-muted-foreground">
+        {where && <span className="min-w-0 break-words">{where}</span>}
+        <span className="inline-flex min-w-0 items-baseline gap-1">
+          added by{" "}
+          {adder ? (
+            <ThreadLink
+              thread={{ environmentId: adder.environmentId, threadId: adder.threadId }}
+              title={adderTitle!}
+            />
+          ) : (
+            "you"
+          )}
+        </span>
+      </p>
     </li>
   );
 }
@@ -173,17 +169,15 @@ function AssignmentRow({
 type GoalAssignmentsProps = {
   assignments: readonly Assignment[];
   threads: readonly EnvironmentThreadShell[];
-  /** Shows each session's machine, project, branch, model and who linked it. */
-  details: boolean;
   onUnlink: { pending: boolean; unlink: (threadId: ThreadId) => void } | null;
 };
 
 /**
- * A goal's linked sessions, one line each: live ones first, then the newest few past runs, then
+ * A goal's linked sessions with where each runs and who linked it: live ones first, then the newest few past runs, then
  * those whose state cannot be read now, with older past runs folded away but keeping their
  * controls. States come from each thread's live runtime only.
  */
-export function GoalAssignments({ assignments, threads, details, onUnlink }: GoalAssignmentsProps) {
+export function GoalAssignments({ assignments, threads, onUnlink }: GoalAssignmentsProps) {
   const [showOlder, setShowOlder] = useState(false);
   const { environments } = useEnvironments();
   if (assignments.length === 0) return null;
@@ -202,15 +196,13 @@ export function GoalAssignments({ assignments, threads, details, onUnlink }: Goa
           assignment={assignment}
           threads={threads}
           machine={machineOf(assignment.link.thread.environmentId)}
-          details={details}
           onUnlink={onUnlink}
         />
       ))}
     </ul>
   );
   return (
-    <section aria-label="Sessions" className="space-y-0.5">
-      <p className="text-2xs font-medium text-muted-foreground">Sessions</p>
+    <section aria-label="Goal threads" className="space-y-0.5">
       {rows(assignments.filter((assignment) => !older.has(assignment)))}
       {older.size > 0 && (
         <>

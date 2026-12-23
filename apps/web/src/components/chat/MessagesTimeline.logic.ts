@@ -1655,6 +1655,17 @@ function settleSupersededReasoning(entries: ReadonlyArray<TimelineEntry>) {
   });
 }
 
+/** Whether a row shows the approval with this request id. */
+export function timelineRowHoldsApproval(row: MessagesTimelineRow, requestId: string) {
+  return (
+    (row.kind === "work" || row.kind === "work-live") &&
+    row.groupedEntries.some(({ projectedItem }) => {
+      const item = projectedItem?.item;
+      return item?.type === "approval_request" && item.requestId === requestId;
+    })
+  );
+}
+
 function workShownAsFinalAnswerOnly(
   entry: TimelineEntry,
   pendingApprovalRequestIds: ReadonlySet<RuntimeRequestId> | undefined,

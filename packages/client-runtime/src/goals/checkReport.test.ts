@@ -1,6 +1,6 @@
 import type { GoalCheckTestReport } from "@weave/contracts";
 import { expect, it } from "vite-plus/test";
-import { compareTestRevision, testReportForVersion } from "./WorkmapTestReport.logic";
+import { compareTestRevision, testReportForVersion } from "./goalBrief.ts";
 
 it("shows a report only at its attachment version in history", () => {
   const first: GoalCheckTestReport = {
