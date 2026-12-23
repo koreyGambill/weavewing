@@ -97,6 +97,9 @@ const unitTestProject = {
 // Stay below ephemeral ranges: Windows reserves Hyper-V/WSL blocks there and EACCES is not skipped.
 const browserTestApiPort = 20_000 + ((Hash.string(import.meta.dirname) >>> 0) % 4_000);
 
+// A headless browser connected to a desktop display can stop drawing, which hangs every click.
+const { DISPLAY: _display, WAYLAND_DISPLAY: _waylandDisplay, ...headlessEnv } = process.env;
+
 const browserTestProject = {
   extends: true,
   optimizeDeps: {
@@ -140,7 +143,11 @@ const browserTestProject = {
       // Caps old-space so V8 collects detached test frames, which pin native shared-memory
       // handles, before they exhaust the browser connection.
       provider: playwright({
-        launchOptions: { channel: "chromium", args: ["--js-flags=--max-old-space-size=512"] },
+        launchOptions: {
+          channel: "chromium",
+          args: ["--js-flags=--max-old-space-size=512"],
+          env: headlessEnv,
+        },
       }),
       instances: [{ browser: "chromium" }],
       screenshotFailures: false,
