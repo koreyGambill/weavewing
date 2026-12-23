@@ -51,6 +51,7 @@ import {
 } from "../../hooks/useSettings";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { environmentSession } from "../../state/session";
+import { threadFamilies } from "../../state/threads";
 import { getRouter } from "../../router";
 import { randomUUID } from "../../lib/utils";
 import {
@@ -1986,6 +1987,9 @@ it.effect(
         await expect.element(arcRow("Third goal")).toBeVisible();
         await expect.element(arcRow("Improve navigation")).toHaveAccessibleName(/\b5 need you\b/);
         await expect.poll(() => fixture.loadHistory.mock.calls.length).toBeGreaterThan(0);
+        // This host sends every thread, so what asks for the ones it left out is read where it starts.
+        using families = vi.spyOn(threadFamilies, "mountMany");
+        const fetched = () => families.mock.calls.flatMap(([, , threads]) => threads);
         const search = arcPage().getByRole("searchbox", { name: "Search arcs and goals" });
         sentRequests.length = 0;
         await search.fill("o");
@@ -1995,10 +1999,17 @@ it.effect(
           .toHaveAccessibleDescription("Which callback host?");
         await expect.element(arcRow("Review the draft")).toBeVisible();
         await expect.element(arcRow("About Improve navigation")).not.toBeInTheDocument();
-        // The open arc's own history may still be on its way.
+        // Whatever the search asked for has left once a later arc's history is here.
+        await search.fill("");
+        await arcRow("Plan the release").click();
         const asked = () => fixture.loadHistory.mock.calls.map(([input]) => input.initiativeId);
+        const planned = fixture.groups.find(({ name }) => name === "Plan the release")!.id;
+        await expect.poll(asked).toContain(planned);
         expect(sentRequests.filter((method) => method !== WS_METHODS.groupsHistory)).toEqual([]);
         expect(asked()).not.toContain(fixture.initiativeId);
+        expect(fetched()).not.toContain("gone");
+        await search.fill("o");
+        await expect.element(arcRow("Other goal")).toBeVisible();
         sentRequests.length = 0;
 
         fixture.loadHistory.mockClear();
@@ -2008,6 +2019,7 @@ it.effect(
           .poll(() => new Set(sentRequests))
           .toEqual(new Set([WS_METHODS.groupsHistory, WS_METHODS.threadWorkspaceGet]));
         expect(new Set(asked())).toEqual(new Set([fixture.initiativeId]));
+        expect(fetched()).toContain("gone");
       });
     }),
 );
