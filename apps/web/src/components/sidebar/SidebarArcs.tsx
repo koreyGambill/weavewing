@@ -410,7 +410,9 @@ export const SidebarArcHeading = memo(function SidebarArcHeading(
       )}
       <div
         className={cn(
-          "group/arc relative flex items-start gap-1.5 rounded-md py-1 px-2 hover:bg-sidebar-row-hover",
+          "group/arc relative flex items-start gap-x-1.5 rounded-md px-2 py-1 hover:bg-sidebar-row-hover",
+          // In a narrow list the status takes its own line, so the name keeps the width.
+          compact && "@max-[13rem]/thread-list:flex-wrap",
           holdsOpenThread && "bg-sidebar-row-active",
           activeThreadBorder(props.openThreadOutline),
         )}
@@ -470,11 +472,19 @@ export const SidebarArcHeading = memo(function SidebarArcHeading(
             />
           ) : null}
         </div>
-        {compact && symbols.length > 0 ? (
-          <ArcSymbols symbols={symbols} shown={SYMBOLS_SHOWN_NARROW} onOpenThread={onOpenThread} />
-        ) : compact && parts[0] ? (
-          <span className={cn("shrink-0 text-xs leading-5", SUMMARY_CLASS_NAME[parts[0].tone])}>
-            {parts[0].text}
+        {compact && (symbols.length > 0 || parts[0]) ? (
+          <span className="flex shrink-0 @max-[13rem]/thread-list:basis-full @max-[13rem]/thread-list:ps-6">
+            {symbols.length > 0 ? (
+              <ArcSymbols
+                symbols={symbols}
+                shown={SYMBOLS_SHOWN_NARROW}
+                onOpenThread={onOpenThread}
+              />
+            ) : parts[0] ? (
+              <span className={cn("text-xs leading-5", SUMMARY_CLASS_NAME[parts[0].tone])}>
+                {parts[0].text}
+              </span>
+            ) : null}
           </span>
         ) : null}
         {urgent && !fields.need && symbols.length === 0 && parts.length === 0 ? <NeedDot /> : null}

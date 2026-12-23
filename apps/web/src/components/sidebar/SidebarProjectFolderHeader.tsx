@@ -137,7 +137,7 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
         }}
         data-selected={selected || undefined}
         className={cn(
-          "flex h-8 w-full cursor-pointer items-center @max-[15rem]/thread-list:h-7 gap-2.5 rounded-(--control-radius) px-(--sidebar-row-content-inset) text-left outline-none hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+          "flex h-8 w-full cursor-pointer items-center @max-[15rem]/thread-list:h-7 gap-2.5 @max-[11rem]/thread-list:gap-1.5 rounded-(--control-radius) px-(--sidebar-row-content-inset) text-left outline-none hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
           holdsOpenThread
             ? "bg-sidebar-row-active hover:bg-sidebar-row-active"
             : selected && "bg-sidebar-row-selected",
@@ -161,7 +161,7 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
             <span className="sr-only">{FOLDER_DOT_LABEL[dot]}</span>
           </span>
         ) : null}
-        <span className="min-w-6 shrink-0 text-right text-xs tabular-nums text-sidebar-muted-foreground group-hover/project-folder:invisible [:where([class~='group/project-folder']):has([data-sidebar-action-for]:focus)_&]:invisible pointer-coarse:invisible">
+        <span className="min-w-6 shrink-0 text-right empty:@max-[11rem]/thread-list:hidden text-xs tabular-nums text-sidebar-muted-foreground group-hover/project-folder:invisible [:where([class~='group/project-folder']):has([data-sidebar-action-for]:focus)_&]:invisible pointer-coarse:invisible">
           {collapsed && hiddenThreads.length > 0 ? hiddenThreads.length : null}
         </span>
       </button>
