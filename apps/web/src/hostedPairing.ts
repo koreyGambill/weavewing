@@ -64,8 +64,9 @@ export function readHostedPairingRequest(url: URL = new URL(window.location.href
   } satisfies HostedPairingRequest;
 }
 
-export function hasHostedPairingRequest(url: URL = new URL(window.location.href)): boolean {
-  return readHostedPairingRequest(url) !== null;
+/** True with or without a code: the page takes the code out of the URL while it asks to connect. */
+export function isHostedPairingUrl(url: URL): boolean {
+  return Boolean(url.searchParams.get("host")?.trim());
 }
 
 export function buildHostedPairingUrl(input: {

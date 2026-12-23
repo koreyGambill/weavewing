@@ -1,8 +1,11 @@
 import {
+  isCompactionCommandMessage,
   ModelSelection,
   OrchestrationV2HistoricalMessage,
+  parseGoalCommand,
   ThreadId,
   TurnItemId,
+  type EnvironmentId,
   type OrchestrationV2ContextCarry,
   type OrchestrationV2ContextHandoff,
   type OrchestrationV2ConversationMessage,
@@ -12,6 +15,9 @@ import {
 } from "@weave/contracts";
 import type * as ProviderAdapter from "@weave/provider-core/server/ProviderAdapter";
 import { ContextHandoffBudgetError } from "@weave/provider-core/server/failure";
+import { quotedText } from "@weave/provider-core/server/quotedText";
+import { renderTurnOriginText } from "@weave/provider-core/server/turnOriginText";
+import { numberedTurnOrigins } from "@weave/shared/messageReactions";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -34,7 +40,7 @@ type SentMessage = Pick<
 >;
 
 /** Names who sent a message, for the line right above its text. */
-export function messageHeading(message: SentMessage): string {
+function messageHeading(message: SentMessage): string {
   const kind = message.origin?.kind ?? "user";
   if (kind === "scheduled-task" || message.scheduledTaskId !== undefined)
     return "Message from a scheduled task, not the user:";
@@ -50,12 +56,75 @@ export function messageHeading(message: SentMessage): string {
   return USER_HEADING;
 }
 
-/** The heading above a turn's own input. A batch from several senders heads each message itself. */
+const isFromUser = (message: SentMessage) => messageHeading(message) === USER_HEADING;
+
+/** A schedule the user made carries a prompt they wrote; an agent's own schedule does not. */
+const isUsersSchedule = (message: SentMessage) =>
+  (message.origin?.kind === "scheduled-task" || message.scheduledTaskId !== undefined) &&
+  message.createdBy === "user";
+
+/**
+ * A message as a running turn or a batch carries it. The user's words stay as they wrote them, and
+ * so does the prompt of a schedule they made, whose skills work only unquoted. Anyone else is named
+ * in a heading outside a quoted value, so no line of theirs can pass for a heading or for the user.
+ */
+export const steeredMessageText = (message: SentMessage, text: string): string =>
+  isFromUser(message) || isCompactionCommandMessage({ role: "user", text })
+    ? text
+    : `${messageHeading(message)}\n${isUsersSchedule(message) ? text : quotedText(text)}`;
+
+/**
+ * The text of a message that starts a turn by itself. Another agent's words are quoted, except the
+ * assignment that opens a thread. Assignments, schedules and commands stay as written, because
+ * providers read skills and commands from their first words.
+ */
+export function loneMessageText(
+  message: SentMessage & Pick<OrchestrationV2ConversationMessage, "attachments">,
+  text: string,
+  opensThread: boolean,
+): string {
+  const { origin } = message;
+  const fromAgent =
+    origin?.kind === "subagent" ||
+    (origin?.kind === "thread" && !(opensThread && origin.event === "message"));
+  const command =
+    isCompactionCommandMessage({ role: "user", text, attachments: message.attachments }) ||
+    parseGoalCommand({ text, attachments: message.attachments }) !== null;
+  return fromAgent && !command ? quotedText(text) : text;
+}
+
+/** The input of a turn that several messages started, in delivery order. */
+export function renderInputMessages<
+  T extends SentMessage & Pick<OrchestrationV2ConversationMessage, "text">,
+>(
+  messages: ReadonlyArray<T>,
+  receivingEnvironmentId: EnvironmentId | null,
+  textOf: (message: T) => string = ({ text }) => text,
+): string {
+  const indexes = new Map(
+    numberedTurnOrigins(messages).map(({ message, index }) => [message, index]),
+  );
+  const onlyUser = messages.every(isFromUser);
+  return messages
+    .map((message) => {
+      const text = steeredMessageText(message, textOf(message));
+      return renderTurnOriginText(
+        message.origin ?? { kind: "user" },
+        isFromUser(message) && !onlyUser ? `${USER_HEADING}\n${text}` : text,
+        receivingEnvironmentId,
+        indexes.get(message),
+      );
+    })
+    .join("\n\n---\n\n");
+}
+
+/** The heading above a turn's own input. A batch that is not all the user's heads each message. */
 export function inputHeading(messages: ReadonlyArray<SentMessage>): string {
-  const headings = new Set(messages.map(messageHeading));
-  return headings.size > 1
+  return messages.length > 1 && !messages.every(isFromUser)
     ? "Messages in this turn, each under the name of its sender:"
-    : ([...headings][0] ?? USER_HEADING);
+    : messages[0] === undefined
+      ? USER_HEADING
+      : messageHeading(messages[0]);
 }
 
 /** The provider prompt for a turn that carries inline context ahead of the message that started it. */

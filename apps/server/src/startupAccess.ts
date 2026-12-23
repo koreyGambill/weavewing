@@ -9,7 +9,11 @@ import {
 } from "@weave/shared/hostClassification";
 import * as HostProcess from "@weave/shared/HostProcess";
 import { QrCode } from "@weave/shared/qrCode";
-import { buildPairingAppLink, setPairingTokenOnUrl } from "@weave/shared/remote";
+import {
+  buildPairingAppLink,
+  getPairingTailcatAddressFromUrl,
+  setPairingTokenOnUrl,
+} from "@weave/shared/remote";
 import * as Effect from "effect/Effect";
 import { HttpServer } from "effect/http";
 import * as NetAddress from "effect/net/NetAddress";
@@ -170,7 +174,7 @@ export const buildPairingUrl = (connectionString: string, token: string): string
   return setPairingTokenOnUrl(url, token).toString();
 };
 
-export const renderTerminalQrCode = (value: string, margin = 2): string => {
+const renderTerminalQrCode = (value: string, margin = 2): string => {
   const qrCode = QrCode.encodeText(value, QrCode.Ecc.MEDIUM);
   const rows: Array<string> = [];
   const isDark = (x: number, y: number): boolean =>
@@ -192,15 +196,69 @@ export const renderTerminalQrCode = (value: string, margin = 2): string => {
   return rows.join("\n");
 };
 
+const ADD_COMPUTER_PATH =
+  "Settings > Environments > Pair a device or add a computer > Another computer";
+
+/**
+ * The links for one pairing code, each with where to use it, likeliest first.
+ *
+ * `appUrl` is the server's own address for a development server, whose web address refuses calls
+ * from the desktop app. Such a server gets no `weave://` link, because that opens the installed
+ * app and never the development window.
+ */
+export const formatPairingLinks = (input: {
+  readonly pairingUrl: string;
+  readonly appUrl?: string | undefined;
+}): ReadonlyArray<string> => {
+  const url = new URL(input.pairingUrl);
+  const throughTailcat = getPairingTailcatAddressFromUrl(url) !== null;
+  const onlyThisComputer = isLoopbackHost(url.hostname) && !throughTailcat;
+  const qrCode = onlyThisComputer
+    ? []
+    : [
+        "",
+        "To connect a phone, scan this code in its app:",
+        renderTerminalQrCode(input.pairingUrl),
+      ];
+  const once = "The code in these links works once, so use only one of them.";
+
+  if (input.appUrl !== undefined) {
+    const app = [
+      `To connect an app window on this computer, paste this link into that window (${ADD_COMPUTER_PATH}):`,
+      `  ${input.appUrl}`,
+    ];
+    const browser = [
+      "To connect a web browser, open this link in that browser:",
+      `  ${input.pairingUrl}`,
+    ];
+    return [
+      ...(onlyThisComputer ? [...app, "", ...browser] : [...browser, "", ...app]),
+      "",
+      once,
+      ...qrCode,
+    ];
+  }
+  return [
+    throughTailcat
+      ? `To connect a desktop, iPhone or iPad app, paste this link into it (${ADD_COMPUTER_PATH}):`
+      : `To connect a web browser, open this link in that browser. To connect an app window, paste it into that window (${ADD_COMPUTER_PATH}):`,
+    `  ${input.pairingUrl}`,
+    "",
+    "To connect the installed Weavewing app, open this link on its computer:",
+    `  ${buildPairingAppLink(input.pairingUrl)}`,
+    "",
+    once,
+    ...qrCode,
+  ];
+};
+
 export const formatHeadlessServeOutput = (accessInfo: HeadlessServeAccessInfo): string =>
   [
     "Weavewing server is ready.",
     `Connection string: ${accessInfo.connectionString}`,
     `Token: ${accessInfo.token}`,
-    `Pairing URL: ${accessInfo.pairingUrl}`,
-    `App link: ${buildPairingAppLink(accessInfo.pairingUrl)}`,
     "",
-    renderTerminalQrCode(accessInfo.pairingUrl),
+    ...formatPairingLinks(accessInfo),
     "",
   ].join("\n");
 

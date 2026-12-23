@@ -22,7 +22,7 @@ vp i
 vp run dev
 ```
 
-Open the pairing URL printed by the dev runner. The bare origin does not authenticate
+Open the pairing URL printed by the dev runner and press **Connect**. The bare origin does not authenticate
 a new browser.
 
 Prefer a container? See [Dev container](../internals/devcontainer.md) for VS Code and Codespaces setup.

@@ -5,6 +5,7 @@ import type {
   PullRequestDetail,
   ThreadPullRequestWatch,
 } from "@weave/contracts";
+import { quotedText } from "@weave/provider-core/server/quotedText";
 import * as DateTime from "effect/DateTime";
 
 /** Bounds consecutive comment-only wakes to stop bot reply loops; check, conflict, or push news resets it. */
@@ -380,7 +381,7 @@ function changeLines(
         ...listed(change.remarks, (remark) => {
           const where = remark.path === null ? "" : ` on ${remark.path}`;
           const body = snippet(remark.body);
-          const said = body.length === 0 ? (remark.reviewState ?? "reviewed") : `"${body}"`;
+          const said = body.length === 0 ? (remark.reviewState ?? "reviewed") : quotedText(body);
           return `  - ${remark.author?.login ?? "someone"}${where}: ${said}${remark.url ? ` ${remark.url}` : ""}`;
         }),
       ];

@@ -1,4 +1,4 @@
-import { useRef, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 
 import {
   completeConfirmDialogClose,
@@ -51,6 +51,28 @@ function resolveConfirmDialogCopy(message: string): ConfirmationCopy {
   };
 }
 
+function DelayedConfirmButton({
+  delayMs,
+  variant,
+  onConfirm,
+}: {
+  readonly delayMs: number;
+  readonly variant: "default" | "destructive";
+  readonly onConfirm: () => void;
+}) {
+  const [armed, setArmed] = useState(false);
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- waits on a browser timer from the moment the button shows
+  useEffect(() => {
+    const timer = window.setTimeout(() => setArmed(true), delayMs);
+    return () => window.clearTimeout(timer);
+  }, [delayMs]);
+  return (
+    <Button disabled={!armed} variant={variant} onClick={onConfirm}>
+      Confirm
+    </Button>
+  );
+}
+
 export function ConfirmDialogHost() {
   const state = useSyncExternalStore(
     subscribeConfirmDialogHost,
@@ -93,7 +115,14 @@ export function ConfirmDialogHost() {
         </AlertDialogHeader>
         <AlertDialogFooter>
           <AlertDialogClose render={<Button variant="outline" />}>Cancel</AlertDialogClose>
-          {focusConfirm && confirmVariant === "default" ? (
+          {state.status !== "idle" && state.confirmDelayMs > 0 ? (
+            <DelayedConfirmButton
+              key={state.message}
+              delayMs={state.confirmDelayMs}
+              variant={confirmVariant}
+              onConfirm={onConfirm}
+            />
+          ) : focusConfirm && confirmVariant === "default" ? (
             <AlertDialogAction onClick={onConfirm}>Confirm</AlertDialogAction>
           ) : (
             <Button ref={confirmRef} variant={confirmVariant} onClick={onConfirm}>

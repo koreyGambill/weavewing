@@ -6,6 +6,7 @@ import {
 import type { DesktopSshEnvironmentTarget } from "@weave/contracts";
 import * as Effect from "effect/Effect";
 
+import { explainUnreachablePairing } from "./pairingFailure";
 import { connectionAtomRuntime } from "./runtime";
 
 const onboardingScheduler = createAtomCommandScheduler();
@@ -20,6 +21,10 @@ export const connectPairing = createRuntimeCommand(connectionAtomRuntime, {
   execute: (input: ConnectionOnboarding.PairingConnectionInput) =>
     ConnectionOnboarding.ConnectionOnboarding.pipe(
       Effect.flatMap((onboarding) => onboarding.registerPairing(input)),
+      Effect.catchIf(
+        (error) => "reason" in error && error.reason === "network",
+        (error) => Effect.flatMap(explainUnreachablePairing(input, error), Effect.fail),
+      ),
     ),
 });
 

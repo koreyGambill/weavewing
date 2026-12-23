@@ -1,3 +1,4 @@
+import { quotedText } from "@weave/provider-core/server/quotedText";
 import type { RunTrigger } from "./RunHistory.ts";
 
 /** Opens every automation run's prompt, so the agent knows the run is automated. */
@@ -9,5 +10,5 @@ export function automationRunPreface(title: string, trigger: RunTrigger): string
     trigger.type === "manual"
       ? "Use weave_notify for anything the user must see."
       : "Nobody is watching live; use weave_notify for anything the user must see.";
-  return `[Automated run of "${title}" (${why}). ${notify}]\n\n`;
+  return `[Automated run of ${quotedText(title)} (${why}). ${notify}]\n\n`;
 }

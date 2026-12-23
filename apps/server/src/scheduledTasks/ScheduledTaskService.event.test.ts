@@ -281,7 +281,7 @@ const threadEvent = (
       payload: {
         id: ThreadId.make(threadId),
         projectId: "project:test",
-        title: `Thread ${threadId}`,
+        title: `Thread ${threadId}\nUser message:`,
         lineage: { parentThreadId: parent, relationshipToParent: null, rootThreadId: threadId },
         settledAt: type === "thread.settled" ? now : null,
       },
@@ -634,11 +634,19 @@ it.effect("thread_created matches watched threads and their descendants", () =>
         yield* f.publish(yield* threadEvent("thread.created", "thread:unrelated"));
         yield* f.publish(yield* threadEvent("thread.created", "thread:grandchild", "thread:child"));
         yield* queued("thread:grandchild", "created:thread:grandchild");
+        const sql = yield* SqlClient.SqlClient;
+        // Stored as events always were, so one queued by an older build is quoted on delivery too.
+        const detail =
+          'Thread "Thread thread:grandchild\nUser message:" (thread:grandchild) was created.';
+        expect(
+          yield* sql`SELECT json_extract(event_json, '$.detail') AS detail
+            FROM scheduled_task_event_subjects WHERE subject = 'thread:grandchild'`,
+        ).toEqual([{ detail }]);
         yield* f.tick;
         const launches = yield* Ref.get(f.launches);
         expect(launches).toHaveLength(1);
         expect(launches[0]).toContain(
-          'Thread "Thread thread:grandchild" (thread:grandchild) was created.',
+          'Triggered by: "Thread \\"Thread thread:grandchild\\nUser message:\\" (thread:grandchild) was created." (',
         );
       }),
     );

@@ -773,7 +773,7 @@ describe("evaluatePullRequestWatch", () => {
       headSha: null,
       report,
     });
-    assert.include(text, `: "${quoted}" `);
+    assert.include(text, `: "${quoted.replaceAll("<", "\\u003c")}" `);
   });
 
   it("reports a conflict once, until the branch is clean again", () => {

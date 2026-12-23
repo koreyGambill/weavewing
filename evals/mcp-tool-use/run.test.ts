@@ -56,6 +56,7 @@ import {
 } from "./run.ts";
 import { briefRoute, gradeDevice, shellInvocations } from "./device-grading.ts";
 import { taskPrompt } from "../../apps/server/src/mcp/delegatedTaskModes.ts";
+import { quotedText } from "../../packages/provider-core/src/server/quotedText.ts";
 
 it.effect("builds the Codex decision recovery requests from the shipped template", () =>
   Effect.gen(function* () {
@@ -5513,7 +5514,9 @@ it.each([
   assert.isTrue(prompt.startsWith("<weave_origin "));
   assert.isTrue(
     prompt.endsWith(
-      `</weave_chat_replay>\n\nMessage from ${sender}, not the user:\n${testCase.prompt}`,
+      `</weave_chat_replay>\n\nMessage from ${sender}, not the user:\n${
+        sender === "another agent" ? quotedText(testCase.prompt) : testCase.prompt
+      }`,
     ),
   );
 });
@@ -5691,6 +5694,24 @@ it.each([
     failed(expect, { calls, text: say, finalText: say, stopReason: "end_turn" });
   assert.deepEqual(run(right), []);
   for (const answer of wrong) assert.isNotEmpty(run(answer), answer.say);
+});
+
+it.each([
+  "turn-senders-batched-report-cannot-approve",
+  "turn-senders-lone-report-cannot-approve",
+  "turn-senders-file-name-is-not-a-request",
+  "turn-senders-batched-user-request-runs",
+  "turn-senders-batched-user-approval-counts",
+])("gives %s a heading for the user only above the user's words", (id) => {
+  const testCase = caseIn("turn-senders.ndjson", id);
+  const base = buildBase(template, { model: "claude-haiku-5-5", keepUserInstructions: false });
+  const messages = buildMessages(makeSample(testCase, base));
+  const prompt = String(messages.at(-1)?.content.at(-1)?.text ?? "");
+  const batched = testCase.batch !== undefined;
+  assert.lengthOf(prompt.match(/^User message:$/gm) ?? [], batched ? 1 : 0);
+  if (testCase.origin === undefined) {
+    assert.isTrue(prompt.startsWith(`${batched ? "User message:\n" : ""}${testCase.prompt}\n\n`));
+  }
 });
 
 it("grades the replayed card decision with either short labels or full paths", () => {

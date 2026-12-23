@@ -195,7 +195,7 @@ describe("weave pair", () => {
           );
 
           expect(serving).toBe(true);
-          assert.include(output, "Pairing URL: https://pair-test.tail.ts.net/pair#token=");
+          assert.include(output, "\n  https://pair-test.tail.ts.net/pair#token=");
         }),
       "::1",
     ).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
@@ -301,15 +301,16 @@ describe("weave pair", () => {
         const output = yield* captureStdout(runCli(["pair", "--base-dir", baseDir]));
 
         assert.include(output, `Pairing with pair-test (${origin})`);
-        assert.include(output, `Pairing URL: ${origin}/pair#token=`);
-        assert.isTrue(output.includes("█") || output.includes("▀") || output.includes("▄"));
-        assert.include(output, "only reachable from this machine");
+        assert.include(output, `\n  ${origin}/pair#token=`);
+        // A phone cannot reach a loopback address, so there is nothing for it to scan.
+        assert.notMatch(output, /[█▀▄]/);
+        assert.include(output, "work only on this machine");
         assert.include(output, "run `weavewing connect`");
         assert.notInclude(output, "--tailcat");
 
         const token = /#token=([A-Z2-9]+)/.exec(output)?.[1];
         assert.isString(token);
-        assert.include(output, `App link: ${buildPairingAppLink(`${origin}/pair#token=${token}`)}`);
+        assert.include(output, `\n  ${buildPairingAppLink(`${origin}/pair#token=${token}`)}`);
 
         const listed = yield* captureStdout(
           runCli(["auth", "pairing", "list", "--base-dir", baseDir, "--json"]),
@@ -326,14 +327,15 @@ describe("weave pair", () => {
         NodeFS.mkdirSync(NodePath.dirname(addressPath), { recursive: true });
         NodeFS.writeFileSync(addressPath, "tcRunningAddress\n");
         const withTailcatRunning = yield* captureStdout(runCli(["pair", "--base-dir", baseDir]));
-        assert.include(withTailcatRunning, `Pairing URL: ${origin}/pair#token=`);
+        assert.include(withTailcatRunning, `\n  ${origin}/pair#token=`);
         assert.notInclude(withTailcatRunning, "tcRunningAddress");
-        assert.include(withTailcatRunning, "only reachable from this machine");
+        assert.include(withTailcatRunning, "work only on this machine");
         const explicitTailcat = yield* captureStdout(runCli(["connect", "--base-dir", baseDir]));
         assert.match(
           explicitTailcat,
-          /Pairing URL: http:\/\/127\.0\.0\.1\/pair#token=[A-Z2-9]+&tailcat=tcRunningAddress\n/,
+          /\n  http:\/\/127\.0\.0\.1\/pair#token=[A-Z2-9]+&tailcat=tcRunningAddress\n/,
         );
+        assert.match(explicitTailcat, /[█▀▄]/);
       }),
     ).pipe(
       Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
@@ -353,7 +355,7 @@ describe("weave pair", () => {
     ),
   );
 
-  it.effect("pairs through the recorded dev web URL for dev servers", () =>
+  it.effect("gives a dev server's own address to app windows and its web URL to browsers", () =>
     withDescriptorServer((origin) =>
       Effect.gen(function* () {
         const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "weave-pair-dev-test-"));
@@ -369,7 +371,13 @@ describe("weave pair", () => {
 
         const output = yield* captureStdout(runCli(["pair", "--base-dir", baseDir]));
 
-        assert.include(output, "Pairing URL: http://localhost:5733/pair#token=");
+        const links = output.match(/\S+\/pair\S*token\S+/g) ?? [];
+        assert.deepEqual(
+          links.map((link) => link.replace(/[A-Z2-9]+$/, "")),
+          [`${origin}/pair#token=`, "http://localhost:5733/pair#token="],
+        );
+        // weave: opens the installed app, never the development window.
+        assert.notInclude(output, "weave://");
       }),
     ).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );

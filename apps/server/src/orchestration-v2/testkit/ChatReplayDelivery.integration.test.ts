@@ -328,9 +328,12 @@ it.effect.each([
       assert.include(first, "Move Tickets into Work and out of the toolbar.");
       // The sender is named before the block, and its message follows it.
       assert.isBelow(first.indexOf("<weave_origin "), first.indexOf("<weave_chat_replay>"));
-      const sender = from === "agent" ? "another agent" : "a scheduled task";
       assert.isTrue(
-        first.endsWith(`\n\nMessage from ${sender}, not the user:\nThe helper finished its part.`),
+        first.endsWith(
+          from === "agent"
+            ? '\n\nMessage from another agent, not the user:\n"The helper finished its part."'
+            : "\n\nMessage from a scheduled task, not the user:\nThe helper finished its part.",
+        ),
       );
       assert.notInclude(first, "User message:");
       assert.notInclude(turns[3]!, "<weave_chat_replay>");

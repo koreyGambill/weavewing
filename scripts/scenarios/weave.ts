@@ -150,12 +150,13 @@ const environmentId = (baseUrl: string) =>
   );
 
 export const test = base.extend<{ weave: Weave }>({
-  weave: async ({ app, browser }, use) => {
+  weave: async ({ app, browser, screen }, use) => {
     const { state, cleanup } = makeState(WEAVE_HOME);
     await use({
       ...state,
       open: async (target = "/") => {
         await app.open(await runPromise(readPairingPath));
+        await screen.getByRole("button", "Connect").tap();
         // The pairing page signs in and then leaves itself. Going anywhere before it has done
         // so cancels the sign-in, and the next page is the pairing page again.
         await expect(browser).not.toHaveURL(/\/pair(?:[?#]|$)/, { timeout: 60_000 });

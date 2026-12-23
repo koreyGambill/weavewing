@@ -9,6 +9,7 @@ import {
   type ScheduledTaskId,
   type ThreadId,
 } from "@weave/contracts";
+import { quotedJson, quotedText } from "@weave/provider-core/server/quotedText";
 import { resolveWeaveMcpToolId } from "@weave/shared/weaveMcpToolPresentation";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -197,13 +198,7 @@ function matchesEventSchedule(
 /** Marks a post from outside this machine, made through a Post-to-feeds grant of that name. */
 const FEED_GRANT_SENDER_PREFIX = "feed-grant:";
 
-// JSON keeps each post on one line, and escaping `<` and line separators means no post text can
-// close the block or start a line of its own.
-const postLine = ({ key: _key, ...post }: ListedPost) =>
-  JSON.stringify(post).replace(
-    /[<\u2028\u2029]/g,
-    (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`,
-  );
+const postLine = ({ key: _key, ...post }: ListedPost) => quotedJson(post);
 
 export function channelPostsPromptSuffix(posts: ReadonlyArray<ListedPost>, count: number) {
   const lines: Array<string> = [];
@@ -238,7 +233,7 @@ export function channelPostsPromptSuffix(posts: ReadonlyArray<ListedPost>, count
 function eventPromptSuffix(event: typeof StoredEvent.Type, count: number) {
   if (event.posts !== undefined) return channelPostsPromptSuffix(event.posts, count);
   const coalesced = count > 1 ? ` ${count - 1} earlier event(s) were coalesced into this run.` : "";
-  return `\n\nTriggered by: ${event.detail} (${event.occurredAt}).${coalesced}`;
+  return `\n\nTriggered by: ${quotedText(event.detail)} (${event.occurredAt}).${coalesced}`;
 }
 
 /** The thread's project and its ancestor chain, the thread itself first. */
