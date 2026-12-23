@@ -5230,6 +5230,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       "relative isolate flex flex-col gap-px",
                       sidebarListItems.length > 0 && "flex-1",
                       actionSweep !== null && "**:pointer-events-none",
+                      // A drag reads the pointer itself. Rows would only open their tooltips, which stalls it.
+                      isDraggingThread && "*:pointer-events-none",
                       // Projected rows (two boundary labels, two hints) extend the scroll range; a range that
                       // shrinks as the target changes clamps scrollTop and flips the target under a still pointer.
                       dragState !== null &&
