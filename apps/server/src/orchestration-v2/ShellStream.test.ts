@@ -75,6 +75,10 @@ describe("subagent shell events", () => {
     expect(shouldPublishShellApplicationEvent(stored("child", "run.updated"), subagents)).toBe(
       true,
     );
+    // Carries a child's waiting counts, so its question shows and clears without a reload.
+    expect(
+      shouldPublishShellApplicationEvent(stored("child", "thread.tags-updated"), subagents),
+    ).toBe(true);
   });
 
   it("tracks subagents created after the subscription starts", () => {

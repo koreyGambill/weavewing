@@ -15,6 +15,7 @@ import {
   OrchestrationV2ThreadTranscript,
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   ThreadId,
+  type WaitingCounts,
 } from "@weave/contracts";
 import { expect, it } from "@effect/vitest";
 import { threadTranscriptHeader } from "@weave/shared/threadTranscript";
@@ -338,6 +339,60 @@ it.effect("exports full history with size, scope, and missing-thread checks", ()
     expect((yield* read(ThreadId.make("missing"))).status).toBe(404);
     allowed = false;
     expect((yield* read(thread.id)).status).toBe(403);
+  }),
+);
+
+it.effect("keeps an idle subagent in the trimmed HTTP shell while something in it waits", () =>
+  Effect.gen(function* () {
+    const { eventSink, handler } = yield* serveOrchestrationHttp(() => true);
+    const child = (name: string, waitingCounts?: WaitingCounts) => ({
+      ...thread,
+      id: ThreadId.make(name),
+      lineage: {
+        rootThreadId: thread.id,
+        parentThreadId: thread.id,
+        relationshipToParent: "subagent" as const,
+      },
+      ...(waitingCounts === undefined ? {} : { waiting: [], waitingCounts }),
+    });
+    const waiting = [
+      child("asks", { question: 1, task: 0 }),
+      child("has-task", { question: 0, task: 1 }),
+      child("has-answer", { question: 0, task: 0, answer: 1 }),
+    ];
+    const idle = [child("idle"), child("discussing", { question: 0, task: 0, discussing: 1 })];
+    yield* eventSink.write({
+      events: [...waiting, ...idle].map((payload) => ({
+        id: EventId.make(`create-${payload.id}`),
+        type: "thread.created" as const,
+        threadId: payload.id,
+        occurredAt: now,
+        payload,
+      })),
+    });
+    const threadIds = Effect.promise(async () => {
+      const response = await handler(
+        new Request("http://localhost/api/orchestration/shell?omitIdleSubagents=1", {
+          headers: { [ORCHESTRATION_PROTOCOL_HEADER]: ORCHESTRATION_PROTOCOL_VERSION_TEXT },
+        }),
+      );
+      const { threads } = (await response.json()) as {
+        readonly threads: ReadonlyArray<{ readonly id: string }>;
+      };
+      return threads.map((row) => row.id).toSorted();
+    });
+    expect(yield* threadIds).toEqual(["asks", "has-answer", "has-task", thread.id]);
+
+    yield* eventSink.write({
+      events: waiting.map((payload) => ({
+        id: EventId.make(`settle-${payload.id}`),
+        type: "thread.tags-updated" as const,
+        threadId: payload.id,
+        occurredAt: now,
+        payload: { ...payload, waitingCounts: { question: 0, task: 0 } },
+      })),
+    });
+    expect(yield* threadIds).toEqual([thread.id]);
   }),
 );
 
