@@ -4323,6 +4323,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   </ComboboxTrigger>
                   {/* Refocusing the trigger after a pointer close shows its focus ring and opens its tooltip. */}
                   <ComboboxPopup
+                    size="tall"
                     anchor={viewMenuTriggerRef}
                     side="right"
                     align="start"
@@ -4378,254 +4379,263 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         })
                       }
                     />
-                    <ComboboxEmpty>No matching projects.</ComboboxEmpty>
-                    <ComboboxList aria-multiselectable>
-                      {(item: (typeof projectScopeItems)[number]) => {
-                        const project = projectGroupByScopeKey.get(item.value) ?? null;
-                        const isSelected = project
-                          ? projectScopeKeys.includes(item.value)
-                          : projectScopeKeys.length === 0;
-                        return (
-                          <ComboboxItem
-                            key={item.value}
-                            hideIndicator
-                            value={item}
-                            aria-selected={isSelected}
-                            // The icon badge marks selection; Base UI's single value would shade one row.
-                            data-selected={undefined}
-                            onContextMenu={(event) => {
-                              if (project) handleProjectSettings(event, project);
-                            }}
-                          >
-                            <ProjectScopeRowIcon isSelected={isSelected}>
-                              {project ? (
-                                <ProjectFavicon project={project} className="size-4 shrink-0" />
-                              ) : (
-                                <FolderIcon className="size-4 shrink-0" />
-                              )}
-                            </ProjectScopeRowIcon>
-                            <span className="min-w-0 truncate text-sm">{item.label}</span>
-                            {project && showProjectEnvironments ? (
-                              <ProjectEnvironmentBadge
-                                group={project}
-                                primaryEnvironmentId={primaryEnvironmentId}
-                                machineByEnvironmentId={environmentMachineById}
-                              />
-                            ) : null}
-                            {project ? (
-                              <ProjectRowActions
-                                pin={
-                                  canPinProject(project) ? (
-                                    <ProjectPinButton
-                                      name={project.displayName}
-                                      pinned={project.pinned}
-                                      shortcutLabel={shortcutLabelForCommand(
-                                        keybindings,
-                                        "thread.pin",
-                                      )}
-                                      onToggle={() => toggleProjectGroupPin(project)}
-                                    />
-                                  ) : null
-                                }
-                                settings={
-                                  <Button
-                                    size="icon-xs"
-                                    variant="ghost-muted"
-                                    tabIndex={-1}
-                                    aria-hidden="true"
-                                    title={`Project settings for ${project.displayName}`}
-                                    onPointerDown={(event) => event.stopPropagation()}
-                                    onClick={(event) => {
-                                      void handleProjectSettings(event, project);
-                                    }}
-                                  >
-                                    <SettingsIcon className="size-3.5" />
-                                  </Button>
-                                }
-                              />
-                            ) : (
-                              // Keeps "All projects" as tall as the project rows.
-                              <span className="ml-auto size-7 shrink-0 sm:size-6" />
-                            )}
-                          </ComboboxItem>
-                        );
-                      }}
-                    </ComboboxList>
-                    {computerFilterServers.length > 1 ? (
-                      <div
-                        role="group"
-                        aria-labelledby="sidebar-computer-filter-label"
-                        className="border-t px-1 py-1"
-                      >
-                        <div className="flex h-7 items-center justify-between gap-2 px-1.5">
-                          <span
-                            id="sidebar-computer-filter-label"
-                            className="text-xs text-muted-foreground"
-                          >
-                            Computers
-                          </span>
-                          {environmentScope === null ? null : (
-                            <Button
-                              size="xs"
-                              variant="ghost"
-                              onClick={() => setEnvironmentScopeIds([])}
-                            >
-                              Show all
-                            </Button>
-                          )}
-                        </div>
-                        {groupSidebarComputers(computerFilterServers).map((computer) => (
-                          <div key={computer.computer ?? ""}>
-                            <div className="truncate px-1.5 pt-1 pb-0.5 text-2xs text-muted-foreground">
-                              {computer.computer ?? "Other servers"}
-                            </div>
-                            {computer.servers.map((server) => {
-                              const chosen = environmentScope?.has(server.environmentId) ?? false;
-                              const accent = resolveEnvironmentAccent(
-                                environmentAccents,
-                                server.environmentId,
-                              );
-                              const localityLabel = sidebarComputerLocalityLabel(
-                                server.onThisComputer,
-                              );
-                              return (
-                                <button
-                                  key={server.environmentId}
-                                  type="button"
-                                  aria-pressed={chosen}
-                                  aria-label={server.label}
-                                  aria-description={localityLabel}
-                                  onClick={() => toggleEnvironmentScopeId(server.environmentId)}
-                                  className="flex h-7 w-full cursor-pointer items-center gap-2 rounded-sm px-1.5 text-left text-sm outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-                                >
-                                  <CheckboxMark checked={chosen} />
-                                  <EnvironmentMachineIcon
-                                    aria-hidden
-                                    kind={
-                                      environmentMachineById.get(server.environmentId) ?? "server"
+                    {/* The filters scroll together, so none can squeeze the projects out. */}
+                    <div className="min-h-0 overflow-y-auto">
+                      <ComboboxEmpty>No matching projects.</ComboboxEmpty>
+                      <div className="flex max-h-56 flex-col">
+                        <ComboboxList aria-multiselectable>
+                          {(item: (typeof projectScopeItems)[number]) => {
+                            const project = projectGroupByScopeKey.get(item.value) ?? null;
+                            const isSelected = project
+                              ? projectScopeKeys.includes(item.value)
+                              : projectScopeKeys.length === 0;
+                            return (
+                              <ComboboxItem
+                                key={item.value}
+                                hideIndicator
+                                value={item}
+                                aria-selected={isSelected}
+                                // The icon badge marks selection; Base UI's single value would shade one row.
+                                data-selected={undefined}
+                                onContextMenu={(event) => {
+                                  if (project) handleProjectSettings(event, project);
+                                }}
+                              >
+                                <ProjectScopeRowIcon isSelected={isSelected}>
+                                  {project ? (
+                                    <ProjectFavicon project={project} className="size-4 shrink-0" />
+                                  ) : (
+                                    <FolderIcon className="size-4 shrink-0" />
+                                  )}
+                                </ProjectScopeRowIcon>
+                                <span className="min-w-0 truncate text-sm">{item.label}</span>
+                                {project && showProjectEnvironments ? (
+                                  <ProjectEnvironmentBadge
+                                    group={project}
+                                    primaryEnvironmentId={primaryEnvironmentId}
+                                    machineByEnvironmentId={environmentMachineById}
+                                  />
+                                ) : null}
+                                {project ? (
+                                  <ProjectRowActions
+                                    pin={
+                                      canPinProject(project) ? (
+                                        <ProjectPinButton
+                                          name={project.displayName}
+                                          pinned={project.pinned}
+                                          shortcutLabel={shortcutLabelForCommand(
+                                            keybindings,
+                                            "thread.pin",
+                                          )}
+                                          onToggle={() => toggleProjectGroupPin(project)}
+                                        />
+                                      ) : null
                                     }
-                                    className="size-3.5 shrink-0 text-muted-foreground"
+                                    settings={
+                                      <Button
+                                        size="icon-xs"
+                                        variant="ghost-muted"
+                                        tabIndex={-1}
+                                        aria-hidden="true"
+                                        title={`Project settings for ${project.displayName}`}
+                                        onPointerDown={(event) => event.stopPropagation()}
+                                        onClick={(event) => {
+                                          void handleProjectSettings(event, project);
+                                        }}
+                                      >
+                                        <SettingsIcon className="size-3.5" />
+                                      </Button>
+                                    }
                                   />
-                                  <span className="min-w-0 flex-1 truncate">{server.label}</span>
-                                  {accent ? <EnvironmentAccentDot accent={accent} /> : null}
-                                  <SidebarComputerLocalityIcon
-                                    onThisComputer={server.onThisComputer}
-                                    label={localityLabel}
-                                  />
-                                </button>
-                              );
-                            })}
+                                ) : (
+                                  // Keeps "All projects" as tall as the project rows.
+                                  <span className="ml-auto size-7 shrink-0 sm:size-6" />
+                                )}
+                              </ComboboxItem>
+                            );
+                          }}
+                        </ComboboxList>
+                      </div>
+                      {computerFilterServers.length > 1 ? (
+                        <div
+                          role="group"
+                          aria-labelledby="sidebar-computer-filter-label"
+                          className="border-t px-1 py-1"
+                        >
+                          <div className="flex h-7 items-center justify-between gap-2 px-1.5">
+                            <span
+                              id="sidebar-computer-filter-label"
+                              className="text-xs text-muted-foreground"
+                            >
+                              Computers
+                            </span>
+                            {environmentScope === null ? null : (
+                              <Button
+                                size="xs"
+                                variant="ghost"
+                                onClick={() => setEnvironmentScopeIds([])}
+                              >
+                                Show all
+                              </Button>
+                            )}
                           </div>
-                        ))}
-                      </div>
-                    ) : null}
-                    {labels.length === 0 && labelFilter === null ? null : (
-                      <div role="group" aria-label="Labels" className="border-t px-1 py-1">
-                        <div className="flex min-h-7 items-center justify-between gap-2 px-1.5">
-                          <span className="text-xs text-muted-foreground">Labels</span>
-                          {labelFilter === null ? null : (
-                            <Button size="xs" variant="ghost" onClick={() => setLabelFilter(null)}>
-                              Clear label filter
-                            </Button>
-                          )}
-                        </div>
-                        <div className="max-h-32 overflow-y-auto">
-                          {labels.map((label) => (
-                            <button
-                              key={label}
-                              type="button"
-                              aria-pressed={labelFilter === label}
-                              onClick={() => setLabelFilter(labelFilter === label ? null : label)}
-                              className="flex min-h-7 w-full cursor-pointer items-center gap-2 rounded-sm px-1.5 py-0.5 text-left text-sm outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-                            >
-                              <CheckboxMark checked={labelFilter === label} />
-                              <ThreadLabelDot label={label} />
-                              <span className="min-w-0 wrap-anywhere">{label}</span>
-                            </button>
+                          {groupSidebarComputers(computerFilterServers).map((computer) => (
+                            <div key={computer.computer ?? ""}>
+                              <div className="truncate px-1.5 pt-1 pb-0.5 text-2xs text-muted-foreground">
+                                {computer.computer ?? "Other servers"}
+                              </div>
+                              {computer.servers.map((server) => {
+                                const chosen = environmentScope?.has(server.environmentId) ?? false;
+                                const accent = resolveEnvironmentAccent(
+                                  environmentAccents,
+                                  server.environmentId,
+                                );
+                                const localityLabel = sidebarComputerLocalityLabel(
+                                  server.onThisComputer,
+                                );
+                                return (
+                                  <button
+                                    key={server.environmentId}
+                                    type="button"
+                                    aria-pressed={chosen}
+                                    aria-label={server.label}
+                                    aria-description={localityLabel}
+                                    onClick={() => toggleEnvironmentScopeId(server.environmentId)}
+                                    className="flex h-7 w-full cursor-pointer items-center gap-2 rounded-sm px-1.5 text-left text-sm outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                                  >
+                                    <CheckboxMark checked={chosen} />
+                                    <EnvironmentMachineIcon
+                                      aria-hidden
+                                      kind={
+                                        environmentMachineById.get(server.environmentId) ?? "server"
+                                      }
+                                      className="size-3.5 shrink-0 text-muted-foreground"
+                                    />
+                                    <span className="min-w-0 flex-1 truncate">{server.label}</span>
+                                    {accent ? <EnvironmentAccentDot accent={accent} /> : null}
+                                    <SidebarComputerLocalityIcon
+                                      onThisComputer={server.onThisComputer}
+                                      label={localityLabel}
+                                    />
+                                  </button>
+                                );
+                              })}
+                            </div>
                           ))}
                         </div>
-                      </div>
-                    )}
-                    {filterableInitiatives.length === 0 ? null : (
-                      <div role="group" aria-label="Arcs" className="border-t px-1 py-1">
-                        <div className="flex min-h-7 items-center justify-between gap-2 px-1.5">
-                          <span className="text-xs text-muted-foreground">Arcs</span>
-                          {initiativeFilter === null ? null : (
-                            <Button
-                              size="xs"
-                              variant="ghost"
-                              onClick={() => setInitiativeFilter(null)}
-                            >
-                              Clear arc filter
-                            </Button>
-                          )}
+                      ) : null}
+                      {labels.length === 0 && labelFilter === null ? null : (
+                        <div role="group" aria-label="Labels" className="border-t px-1 py-1">
+                          <div className="flex min-h-7 items-center justify-between gap-2 px-1.5">
+                            <span className="text-xs text-muted-foreground">Labels</span>
+                            {labelFilter === null ? null : (
+                              <Button
+                                size="xs"
+                                variant="ghost"
+                                onClick={() => setLabelFilter(null)}
+                              >
+                                Clear label filter
+                              </Button>
+                            )}
+                          </div>
+                          <div>
+                            {labels.map((label) => (
+                              <button
+                                key={label}
+                                type="button"
+                                aria-pressed={labelFilter === label}
+                                onClick={() => setLabelFilter(labelFilter === label ? null : label)}
+                                className="flex min-h-7 w-full cursor-pointer items-center gap-2 rounded-sm px-1.5 py-0.5 text-left text-sm outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                              >
+                                <CheckboxMark checked={labelFilter === label} />
+                                <ThreadLabelDot label={label} />
+                                <span className="min-w-0 wrap-anywhere">{label}</span>
+                              </button>
+                            ))}
+                          </div>
                         </div>
-                        <div className="max-h-32 overflow-y-auto">
-                          {filterableInitiatives.map((initiative) => (
-                            <button
-                              key={initiative.id}
-                              type="button"
-                              aria-pressed={initiativeFilter === initiative}
-                              onClick={() =>
-                                setInitiativeFilter(
-                                  storedInitiativeFilter === initiative.id ? null : initiative.id,
-                                )
-                              }
-                              className="flex min-h-7 w-full cursor-pointer items-center gap-2 rounded-sm px-1.5 py-0.5 text-left text-sm outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-                            >
-                              <CheckboxMark checked={initiativeFilter === initiative} />
-                              <TargetIcon aria-hidden className="size-3.5 shrink-0" />
-                              <span className="min-w-0 wrap-anywhere">{initiative.name}</span>
-                            </button>
-                          ))}
+                      )}
+                      {filterableInitiatives.length === 0 ? null : (
+                        <div role="group" aria-label="Arcs" className="border-t px-1 py-1">
+                          <div className="flex min-h-7 items-center justify-between gap-2 px-1.5">
+                            <span className="text-xs text-muted-foreground">Arcs</span>
+                            {initiativeFilter === null ? null : (
+                              <Button
+                                size="xs"
+                                variant="ghost"
+                                onClick={() => setInitiativeFilter(null)}
+                              >
+                                Clear arc filter
+                              </Button>
+                            )}
+                          </div>
+                          <div>
+                            {filterableInitiatives.map((initiative) => (
+                              <button
+                                key={initiative.id}
+                                type="button"
+                                aria-pressed={initiativeFilter === initiative}
+                                onClick={() =>
+                                  setInitiativeFilter(
+                                    storedInitiativeFilter === initiative.id ? null : initiative.id,
+                                  )
+                                }
+                                className="flex min-h-7 w-full cursor-pointer items-center gap-2 rounded-sm px-1.5 py-0.5 text-left text-sm outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                              >
+                                <CheckboxMark checked={initiativeFilter === initiative} />
+                                <TargetIcon aria-hidden className="size-3.5 shrink-0" />
+                                <span className="min-w-0 wrap-anywhere">{initiative.name}</span>
+                              </button>
+                            ))}
+                          </div>
                         </div>
+                      )}
+                      <div className="flex items-center justify-between gap-2 border-t px-2.5 py-2">
+                        <span
+                          id="sidebar-automation-filter-label"
+                          className="text-xs text-muted-foreground"
+                        >
+                          Automation threads
+                        </span>
+                        <ToggleGroup
+                          aria-labelledby="sidebar-automation-filter-label"
+                          size="segmented-compact"
+                          value={[automationFilter]}
+                          onValueChange={(value) => {
+                            const next = value[0];
+                            if (next === "show" || next === "hide" || next === "only") {
+                              setAutomationFilter(next);
+                            }
+                          }}
+                        >
+                          <Toggle value="show">Show</Toggle>
+                          <Toggle value="hide">Hide</Toggle>
+                          <Toggle value="only">Only</Toggle>
+                        </ToggleGroup>
                       </div>
-                    )}
-                    <div className="flex items-center justify-between gap-2 border-t px-2.5 py-2">
-                      <span
-                        id="sidebar-automation-filter-label"
-                        className="text-xs text-muted-foreground"
-                      >
-                        Automation threads
-                      </span>
-                      <ToggleGroup
-                        aria-labelledby="sidebar-automation-filter-label"
-                        size="segmented-compact"
-                        value={[automationFilter]}
-                        onValueChange={(value) => {
-                          const next = value[0];
-                          if (next === "show" || next === "hide" || next === "only") {
-                            setAutomationFilter(next);
-                          }
-                        }}
-                      >
-                        <Toggle value="show">Show</Toggle>
-                        <Toggle value="hide">Hide</Toggle>
-                        <Toggle value="only">Only</Toggle>
-                      </ToggleGroup>
-                    </div>
-                    <div className="flex items-center justify-between gap-2 border-t px-2.5 py-2">
-                      <span
-                        id="sidebar-remote-subagent-filter-label"
-                        className="text-xs text-muted-foreground"
-                      >
-                        Remote subagents
-                      </span>
-                      <ToggleGroup
-                        aria-labelledby="sidebar-remote-subagent-filter-label"
-                        size="segmented-compact"
-                        value={[remoteSubagentFilter]}
-                        onValueChange={(value) => {
-                          const next = value[0];
-                          if (next === "show" || next === "hide" || next === "only") {
-                            setRemoteSubagentFilter(next);
-                          }
-                        }}
-                      >
-                        <Toggle value="show">Show</Toggle>
-                        <Toggle value="hide">Hide</Toggle>
-                        <Toggle value="only">Only</Toggle>
-                      </ToggleGroup>
+                      <div className="flex items-center justify-between gap-2 border-t px-2.5 py-2">
+                        <span
+                          id="sidebar-remote-subagent-filter-label"
+                          className="text-xs text-muted-foreground"
+                        >
+                          Remote subagents
+                        </span>
+                        <ToggleGroup
+                          aria-labelledby="sidebar-remote-subagent-filter-label"
+                          size="segmented-compact"
+                          value={[remoteSubagentFilter]}
+                          onValueChange={(value) => {
+                            const next = value[0];
+                            if (next === "show" || next === "hide" || next === "only") {
+                              setRemoteSubagentFilter(next);
+                            }
+                          }}
+                        >
+                          <Toggle value="show">Show</Toggle>
+                          <Toggle value="hide">Hide</Toggle>
+                          <Toggle value="only">Only</Toggle>
+                        </ToggleGroup>
+                      </div>
                     </div>
                   </ComboboxPopup>
                 </Combobox>
