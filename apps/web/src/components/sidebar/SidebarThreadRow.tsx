@@ -1384,7 +1384,9 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
   ) : (
     arcChoice(true)
   );
-  const showsProject = (fields.project || props.marksProject) && props.project !== null;
+  // Outside a project, the folder is the only thing that says where a thread works.
+  const showsProject =
+    props.project !== null && (fields.project || props.marksProject || scratchFolder !== null);
   const showsMachine = fields.machine || props.marksMachine;
   const icons = (
     <>

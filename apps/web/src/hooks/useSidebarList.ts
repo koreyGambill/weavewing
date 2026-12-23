@@ -45,16 +45,21 @@ export type SidebarLook = typeof SidebarLook.Type;
 export const useSidebarLook = () =>
   useLocalStorage<SidebarLook, SidebarLook>("weave:sidebar:look", "flat", SidebarLook);
 
+const selectFields = ({ sidebarList: list = DEFAULT_SIDEBAR_LIST }: ClientSettings) => {
+  const changes = list.changes[list.density];
+  return Object.fromEntries(
+    SIDEBAR_FIELDS.map((field) => [field.id, changes[field.id] ?? field[list.density]]),
+  ) as SidebarFields;
+};
+
 /** How the thread list is grouped, how dense it is, how it is ordered and what each row shows. */
 export function useSidebarList() {
   const list = useClientSettings((settings) => settings.sidebarList) ?? DEFAULT_SIDEBAR_LIST;
-  const changes = list.changes[list.density];
-  const fields = Object.fromEntries(
-    SIDEBAR_FIELDS.map((field) => [field.id, changes[field.id] ?? field[list.density]]),
-  ) as Record<SidebarFieldId, boolean>;
+  // Selected, so it keeps its reference and an unrelated render never redraws the rows.
+  const fields = useClientSettings(selectFields);
   return {
     list,
-    fields: fields as SidebarFields,
+    fields,
     choose: (next: Partial<Omit<SidebarList, "changes">>) =>
       setList((current) => ({ ...current, ...next })),
     applyView: (view: SidebarViewContent) =>

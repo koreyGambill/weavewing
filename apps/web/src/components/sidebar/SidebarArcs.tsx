@@ -600,7 +600,7 @@ function FolderNameInput(props: {
     <input
       autoFocus
       defaultValue={props.name}
-      aria-label="Group name"
+      aria-label="Folder name"
       maxLength={MAX_SIDEBAR_THREAD_GROUP_NAME_LENGTH}
       onFocus={(event) => event.currentTarget.select()}
       onKeyDown={handleKeyDown}

@@ -244,6 +244,7 @@ export interface FakeThread {
       | "waitingAnswers"
       | "waitingFlags"
       | "pinnedAt"
+      | "pendingRuntimeRequest"
       | "tags"
       | "settledOverride"
       | "latestRunCompletedAt"

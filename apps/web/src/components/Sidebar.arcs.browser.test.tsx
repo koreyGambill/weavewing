@@ -6,9 +6,11 @@ import {
   GroupMembershipId,
   type GroupProjection,
   IsoDateTime,
+  RuntimeRequestId,
 } from "@weave/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@weave/contracts/settings";
 import type * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -22,6 +24,7 @@ import { getRouter } from "~/router";
 import {
   ENVIRONMENT_ID,
   type FakeDriver,
+  type FakeThread,
   installFakeEnvironment,
   PROJECT_ID,
   threadWithHistory,
@@ -43,21 +46,18 @@ vi.mock(import("~/rpc/requestLatencyState"), async (original) => ({
   trackRpcRequestSent: () => {},
 }));
 
-it("lists a thread under one of its arcs, names the others, and moves it when asked", async () => {
-  await using stack = new AsyncDisposableStack();
-  const saved = { ...localStorage };
-  const clear = () => {
-    for (const key of Object.keys(localStorage)) {
-      if (key.startsWith("weave:sidebar:")) localStorage.removeItem(key);
-    }
-  };
-  clear();
-  stack.defer(() => {
-    clear();
-    for (const [key, value] of Object.entries(saved)) localStorage.setItem(key, value);
-  });
+async function mountArcs(stack: AsyncDisposableStack) {
   await page.viewport(1440, 900);
-  const lead = threadWithHistory("lead", 1);
+  const lead: FakeThread = {
+    ...threadWithHistory("lead", 1),
+    shell: {
+      pendingRuntimeRequest: {
+        id: RuntimeRequestId.make("lead-request"),
+        kind: "user_input",
+        createdAt: DateTime.makeUnsafe("2026-01-01T00:00:00.000Z"),
+      },
+    },
+  };
   const loose = threadWithHistory("loose", 1);
   const now = IsoDateTime.make("2026-01-01T00:00:00.000Z");
   const arc = (name: string, order: number, led: boolean) => ({
@@ -108,7 +108,12 @@ it("lists a thread under one of its arcs, names the others, and moves it when as
   );
   await router.load();
   stack.use(await render(<AppRoot router={router} />, { router: false }));
+  return { lead, loose, router };
+}
 
+it("lists a thread under one of its arcs, names the others, and opens it from what it needs", async () => {
+  await using stack = new AsyncDisposableStack();
+  const { lead, loose, router } = await mountArcs(stack);
   const headings = page.getByTestId("sidebar-arc-heading");
   const rowUnder = (name: string) => {
     const heading = [...document.querySelectorAll('[data-testid="sidebar-arc-heading"]')].find(
@@ -130,4 +135,16 @@ it("lists a thread under one of its arcs, names the others, and moves it when as
   expect(document.querySelectorAll(`li[data-thread-item*="${lead.id}"]`)).toHaveLength(1);
   // Choosing an arc is not opening the thread.
   expect(router.state.location.pathname).toContain(loose.id);
+
+  // Closed, the arc says what its thread needs, and choosing that opens the thread.
+  const need = page.getByRole("button", { name: "Waiting for your answer", exact: true });
+  await expect.element(need).not.toBeInTheDocument();
+  await act(() =>
+    (
+      page.getByRole("button", { name: "Second led arc", exact: true }).element() as HTMLElement
+    ).click(),
+  );
+  await expect.element(need).toBeVisible();
+  await act(() => (need.element() as HTMLElement).click());
+  await expect.poll(() => router.state.location.pathname).toContain(lead.id);
 });

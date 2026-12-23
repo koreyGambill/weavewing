@@ -2147,7 +2147,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       ) === true;
   /** What moves threads between folders; null when a server or an arc decides their folder. */
   const folderMove = useStableCallback(
-    (threadKeys: readonly string[], fromId: string | null, toId: string | null, copy: boolean) => {
+    (threadKeys: readonly string[], fromId: string | null, toId: string | null) => {
       const from = plainFolder(fromId);
       const to = plainFolder(toId);
       const refs = threadKeys.flatMap((key) => {
@@ -2165,7 +2165,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         .filter((ref) => ref.environmentId === environmentId)
         .flatMap((ref) => {
           const { threadId } = ref;
-          const leaves = !copy && from !== null && isInFolder(scopedThreadKey(ref), from);
+          const leaves = from !== null && isInFolder(scopedThreadKey(ref), from);
           return [
             ...(leaves ? [{ type: "membership.remove" as const, groupId: from.id, threadId }] : []),
             ...(to === null ? [] : [{ type: "membership.add" as const, groupId: to.id, threadId }]),
@@ -2907,7 +2907,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       const id = folderDropId(to);
       const heading = geometry.rows.find((row) => row.kind === "header" && row.groupId === id);
       groupDropStore.set(
-        heading === undefined || folderMove([draggedKey], from, to, false) === null
+        heading === undefined || folderMove([draggedKey], from, to) === null
           ? null
           : { top: heading.bottom, target: { groupId: id, beforeKey: null } },
       );
@@ -3237,8 +3237,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       const from = readContainerFolder(source);
       const to = readContainerFolder(target);
       if (from !== undefined && to !== undefined && from !== to) {
-        const copy = event.activatorEvent instanceof MouseEvent && event.activatorEvent.altKey;
-        const move = folderMove(keys, from, to, copy);
+        const move = folderMove(keys, from, to);
         if (move) void serverGroups.send(move.environmentId, move.commands);
         return;
       }
@@ -3849,15 +3848,23 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 },
                 snoozePresets,
               }),
-              ...(additions.length > 0
+              ...(serverGroups.writable.has(thread.environmentId)
                 ? ([
                     {
                       id: "group-add",
-                      label: "Add to arc or folder…",
-                      children: additions.map((group) => ({
-                        id: `group-add:${group.id}` as const,
-                        label: group.name,
-                      })),
+                      label: "Add to arc or thread folder…",
+                      children: [
+                        ...additions.map((group) => ({
+                          id: `group-add:${group.id}` as const,
+                          label: group.name,
+                        })),
+                        {
+                          id: "group-new" as const,
+                          label: "New thread folder…",
+                          icon: "folder-plus",
+                          separatorBefore: additions.length > 0,
+                        },
+                      ],
                     },
                   ] as const)
                 : []),
@@ -3865,7 +3872,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 ? ([
                     {
                       id: "group-remove",
-                      label: "Remove from arc or folder…",
+                      label: "Remove from arc or thread folder…",
                       children: removals.map((group) => ({
                         id: `group-remove:${group.id}` as const,
                         label: group.name,

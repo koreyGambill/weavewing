@@ -519,7 +519,7 @@ export const SETTINGS_SEARCH_ITEMS = [
     title: "Thread list",
     to: "/settings/general",
     searchTerms: [
-      "sidebar arcs group density compact detailed order recency fixed fields rows wrap titles dense smaller labels numbers project icons details line",
+      "sidebar arcs group folders named groups saved views density compact detailed order recency fixed fields rows wrap titles dense smaller labels numbers project icons details line",
     ],
   },
   {

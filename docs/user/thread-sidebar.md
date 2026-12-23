@@ -18,21 +18,57 @@ chat you opened. Touch and hold either arrow to open Recent chats. Inside a
 chat, tap **Thread actions and details** to open Terminal, Git controls, Files,
 or Waiting and history.
 
-Open **View** in Chats, or the filter menu in the sidebar, to group
-active chats by named group, project, computer, provider, model, or label. Choose **Ungrouped**
-to see one list. **Recency** orders
-them by the latest message you sent. **Fixed** keeps their saved order and lets
-you move chats from the row menu. In **Named groups**, choose **New group** to
-create one. Touch and hold a chat to move it to a named
-group, or touch and hold a named group heading to manage it. Tap a heading to
-collapse the group.
+On mobile, open **View** in Chats to group active chats by named group, project, computer,
+provider, model, or label. Choose **Ungrouped** to see one list. **Recency** orders them by the
+latest message you sent. **Fixed** keeps their saved order and lets you move chats from the row
+menu. In **Named groups**, choose **New group** to create one. Touch and hold a chat to move it to
+a named group, or touch and hold a named group heading to manage it. Tap a heading to collapse
+the group. A named group on mobile is a folder on web and desktop, which
+[arrange the list](#arrange-the-thread-list) differently.
 
 To label a thread, open its row menu and choose **Edit labels** on web or desktop,
 or **Labels** on mobile. The labels appear at the bottom of its row, each with
 a color based on its name. In the thread sidebar, a thin colored bar on a row's edge marks its environment when you
 have given that environment a [color](./appearance.md#environment-colors). Open the thread filter
 and choose a label to see threads with that label. Under
-**Group by → Label**, an active thread appears in every group it belongs to.
+**Group → More → Label** (**Group by → Label** on mobile), an active thread appears under every
+label it has.
+
+## Arrange the thread list
+
+On web and desktop, the eye button above the list opens its options. They stay open beside the
+list while you use it, and your choices are kept on this device.
+
+- **Group** lists threads under their arcs, in one list with **None**, or under **More** by
+  project, computer, provider, model, or label.
+- **Folders** shows or hides your folders. A folder is a named heading that holds threads and
+  arcs, whatever the list is grouped by. It does not change where files are on disk. Choose the
+  button beside Show and Hide to make one.
+- **Density** switches between **Compact**, with one line for most threads, and **Detailed**.
+- **Order** is **Recency** or **Fixed**. Recency raises a thread when you write to it, when its
+  work ends, or when it asks you something. Fixed keeps the order you drag things into, and lets
+  you choose whether new threads go to the top or the bottom.
+- **Fields** turns each detail on a row on or off. Compact and Detailed each remember their own.
+  A dot marks a field you changed, and **Reset** puts them all back.
+
+**Save view** keeps the group, folders, density, order, fields, and filters under a name. Choose a
+saved view to go back to it. If you change something afterwards, **Update** saves the change to
+that view and **Save as new** makes another. All views share the order you dragged.
+
+A thread in several arcs has one full row. Its other arcs show it as a smaller line that says
+where the row is. Choose **Also in**, or the number that appears when you point at the row, to
+list it under another arc or go to one. A thread shows in its own folder, or else in the folder
+of its arc.
+
+Drag a thread onto a folder's name to move it there, and out of the folder to remove it. Point at
+a folder's name and open its menu to rename,
+move, or delete it. Deleting a folder keeps its threads and arcs.
+
+A thread that needs you says what it needs under its title. Choose that line under a closed arc or
+folder to open the thread there. When threads that need you are scrolled out of view, a strip at
+the edge of the list counts them; choose it to go to the nearest one.
+
+The filter button is green while any filter is on. Threads a filter hides keep their places.
 
 ## Start a thread
 
