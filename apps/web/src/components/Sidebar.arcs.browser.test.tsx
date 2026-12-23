@@ -457,8 +457,9 @@ it("counts what an arc needs the same in the sidebar, the goal list and Workmap"
   await expect.element(map.getByText("1 blocked", { exact: true })).toBeVisible();
 
   // The list names each goal's status on its mark too.
-  await userEvent.click(page.getByRole("button", { name: "Workmap view: Canvas" }));
-  await userEvent.click(page.getByRole("menuitemradio", { name: "List" }));
+  // The views are tabs in a wide panel and a menu in a narrow one.
+  await act(() => dispatch({ type: "resize", width: 640 }));
+  await userEvent.click(page.getByRole("tab", { name: "List", exact: true }));
   await expect
     .element(
       page
