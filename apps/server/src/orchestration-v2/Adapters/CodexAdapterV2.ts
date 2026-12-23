@@ -175,6 +175,7 @@ import {
   isProviderNativeImageAttachment,
   providerMessageTextWithAttachmentPaths,
 } from "@weave/provider-core/server/attachmentPrompt";
+import { quotedText } from "@weave/provider-core/server/quotedText";
 import {
   makeSubagentChildThread,
   makeSubagentConversationArtifacts,
@@ -514,8 +515,8 @@ function codexBackgroundCommandDetail(item: {
   const firstOutputUnit = output.charCodeAt(outputStart);
   if (firstOutputUnit >= 0xdc00 && firstOutputUnit <= 0xdfff) outputStart += 1;
   const outputTail = outputStart > 0 ? `...${output.slice(outputStart)}` : output;
-  const header = `Background command completed${exit}: ${command}`;
-  return outputTail.length === 0 ? header : `${header}\n\nOutput tail:\n${outputTail}`;
+  const header = `Background command completed${exit}: ${quotedText(command)}`;
+  return outputTail.length === 0 ? header : `${header}\n\nOutput tail:\n${quotedText(outputTail)}`;
 }
 
 // Codex spawns can omit the prompt, which registers as an empty string.
@@ -524,10 +525,11 @@ function codexNativeSubagentLabel(task: OrchestrationV2Subagent): string | undef
 }
 
 function codexNativeSubagentDetail(task: OrchestrationV2Subagent): string {
-  const header = `Subagent ${task.status}: ${codexNativeSubagentLabel(task) ?? task.id}`;
+  const label = codexNativeSubagentLabel(task);
+  const header = `Subagent ${task.status}: ${label === undefined ? task.id : quotedText(label)}`;
   return task.result == null || task.result.length === 0
     ? header
-    : `${header}\n\nResult:\n${task.result}`;
+    : `${header}\n\nResult:\n${quotedText(task.result)}`;
 }
 
 export interface CodexDynamicToolProjection extends McpToolPresentation {

@@ -1,5 +1,6 @@
 import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
+import { quotedText } from "./quotedText.ts";
 import { limitTitleMessage } from "./threadTitleContext.ts";
 import type { BranchNamingOptions, ChatAttachment } from "@weave/contracts";
 
@@ -320,7 +321,8 @@ interface PromptFromMessageInput {
 
 function buildPromptFromMessage(input: PromptFromMessageInput): string {
   const attachmentLines = (input.attachments ?? []).map(
-    (attachment) => `- ${attachment.name} (${attachment.mimeType}, ${attachment.sizeBytes} bytes)`,
+    (attachment) =>
+      `- ${quotedText(attachment.name)} (${attachment.mimeType}, ${attachment.sizeBytes} bytes)`,
   );
 
   const promptSections = [
@@ -513,7 +515,8 @@ function threadTitlePromptSuffix(input: ThreadTitlePromptInput): string {
     "Title instructions from the user:",
   );
   const attachmentLines = (input.attachments ?? []).map(
-    (attachment) => `- ${attachment.name} (${attachment.mimeType}, ${attachment.sizeBytes} bytes)`,
+    (attachment) =>
+      `- ${quotedText(attachment.name)} (${attachment.mimeType}, ${attachment.sizeBytes} bytes)`,
   );
 
   let suffix = input.linkedContext

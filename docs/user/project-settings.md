@@ -387,13 +387,13 @@ request: `{{body.path}}` for a JSON or form field, `{{headers.name}}`,
 For example, `Review this PR: {{body.pull_request.html_url}}` sends only the
 pull request link. A placeholder with no value is left empty.
 
-Each value reaches the agent wrapped in `<webhook-data-…>` tags and marked as
-untrusted request data. This helps the agent tell it apart from your
+Each value reaches the agent as a quoted JSON string, wrapped in
+`<webhook-data-…>` tags and marked as untrusted request data. This helps the agent tell it apart from your
 instructions, but it doesn't guarantee the agent ignores what the text says.
-Inside a value, every `$`, other currency sign and `@`, and a `/` that starts
-a lone word, gets an invisible character after it, so mentions like `$skill`,
-`@file` and `/command` don't act. Text copied from a value, such as an email
-address or a command, carries that character too. Without a signature, anyone
+Inside a value, mentions like `$skill`, `@file` and `/command` don't act: their
+first character is written as a JSON escape such as `\u0024`, or gets an
+invisible character after it. Text copied from a value, such as an email
+address or a command, can carry those too. Without a signature, anyone
 with the URL can start a run with any content. A signature only proves which
 service sent the request: a GitHub payload still carries text written by any
 GitHub user.

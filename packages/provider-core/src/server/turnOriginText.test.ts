@@ -74,6 +74,16 @@ describe("renderTurnOriginText", () => {
     expect(text.split("</weave_origin>")).toHaveLength(2);
   });
 
+  it("keeps line breaks and skill mentions in a title inert", () => {
+    expect(
+      renderTurnOriginText(
+        { kind: "wake", detail: "a\u0085b\u000bc\u2028d $review now /review now, $20 of /tmp/x" },
+        "body",
+        receiver,
+      ),
+    ).toContain('title="a b c d &#36;review now &#47;review now, $20 of /tmp/x"');
+  });
+
   it.each(["expected", "not expected"] as const)(
     "includes foreign environment and reply %s in canonical order",
     (reply) => {

@@ -1,5 +1,6 @@
 // Frame untrusted values with unpredictable per-request tags and break their mentions, preserving template mentions.
-// Whole-set placeholders redact credentials; named placeholders return raw values.
+// Whole-set placeholders redact credentials; named placeholders keep the request's own values.
+import { quotedText } from "@weave/provider-core/server/quotedText";
 
 export interface WebhookRequest {
   readonly method: string;
@@ -167,7 +168,7 @@ export function renderWebhookPrompt(
     if (text === "") return "";
     if (raw) return text;
     framed = true;
-    return `<${tag}>${text.replace(MENTION, "$&\u2060")}</${tag}>`;
+    return `<${tag}>${quotedText(text).replace(MENTION, "$&\u2060")}</${tag}>`;
   });
   if (!framed) return { prompt, missing };
   return {

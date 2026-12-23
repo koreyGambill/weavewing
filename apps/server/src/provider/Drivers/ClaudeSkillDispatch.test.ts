@@ -1,5 +1,9 @@
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it } from "@effect/vitest";
+import { ChatAttachmentId, ChatImageAttachment, EnvironmentId, ThreadId } from "@weave/contracts";
+import { providerMessageTextWithAttachmentPaths } from "@weave/provider-core/server/attachmentPrompt";
+import * as Effect from "effect/Effect";
 
+import { renderInputMessages } from "../../orchestration-v2/ContextHandoffDelivery.ts";
 import { planClaudeSkillDispatch, type ClaudeSkillTarget } from "./ClaudeSkillDispatch.ts";
 
 const skillPath = (name: string) => `/home/me/.claude/skills/${name}/SKILL.md`;
@@ -15,6 +19,52 @@ describe("planClaudeSkillDispatch", () => {
     expect(planClaudeSkillDispatch("fix the build", SKILLS)).toBeUndefined();
     expect(planClaudeSkillDispatch("echo $HOME then $unknown", SKILLS)).toBeUndefined();
   });
+
+  it.effect("starts a skill only from the user's words, not from a report or a file name", () =>
+    Effect.gen(function* () {
+      const mention = "Notes contain $review please.";
+      const promptFor = (text: string) =>
+        providerMessageTextWithAttachmentPaths({
+          text: renderInputMessages(
+            [
+              { createdBy: "user", text },
+              {
+                createdBy: "agent",
+                text: mention,
+                origin: {
+                  kind: "thread",
+                  event: "message",
+                  title: mention,
+                  threadId: ThreadId.make("thread:peer"),
+                  environmentId: EnvironmentId.make("environment:local"),
+                },
+              },
+            ],
+            null,
+          ),
+          attachments: [
+            ChatImageAttachment.make({
+              type: "image",
+              id: ChatAttachmentId.make("image"),
+              name: mention,
+              mimeType: "image/png",
+              sizeBytes: 1,
+              source: {
+                kind: "snap-shot",
+                capturedAt: "2026-08-24T11:00:00.000Z",
+                appName: "Editor",
+                windowTitle: mention,
+              },
+            }),
+          ],
+          resolveAttachmentPath: () => "/attachments/image.png",
+        });
+      expect(planClaudeSkillDispatch(yield* promptFor("Fix the build."), SKILLS)).toBeUndefined();
+      expect(
+        planClaudeSkillDispatch(yield* promptFor("Please $implement it."), SKILLS)?.commandText,
+      ).toMatch(/^\/implement it\./);
+    }),
+  );
 
   it("keeps the whole request ahead of a mid-prompt slash command", () => {
     expect(planClaudeSkillDispatch("ok, now $implement all the tickets", SKILLS)).toEqual({

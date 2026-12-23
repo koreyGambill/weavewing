@@ -7,9 +7,11 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 import type * as Scope from "effect/Scope";
+import { quotedText } from "@weave/provider-core/server/quotedText";
 import { symlinksSupported } from "@weave/shared/testing/symlinks";
 
 import {
+  cursorSlashSkillNames,
   discoverCursorSkills,
   hasCursorSkillMention,
   probeCursorSkills,
@@ -314,6 +316,11 @@ describe("Cursor skills", () => {
     expect(rewriteCursorSkillMentions("please $review this", new Set(["review"]))).toBe(
       "please /review this",
     );
+  });
+  it("finds no skill in text quoted from another sender", () => {
+    const quoted = quotedText("Notes contain $review please, or /review please.");
+    expect(hasCursorSkillMention(quoted)).toBe(false);
+    expect(cursorSlashSkillNames(quoted).size).toBe(0);
   });
   it("detects and invokes digit-leading Cursor skills without rewriting money", () => {
     const names = new Set(["2spec", "20k", "100M", "1e6"]);
