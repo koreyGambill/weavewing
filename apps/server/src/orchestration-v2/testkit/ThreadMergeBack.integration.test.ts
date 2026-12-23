@@ -163,15 +163,17 @@ function forkDeltaSummary(input: {
   ].join("\n");
 }
 
-function providerMessage(summary: string, userText: string): string {
+function providerMessage(summary: string, userText: string, heading = "User message:"): string {
   return [
     "Context handoff (merge_back / fork_delta_summary):",
     summary,
     "",
-    "User message:",
+    heading,
     userText,
   ].join("\n");
 }
+
+const AGENT_HEADING = "Message from another agent, not the user:";
 
 function replaceExactString(value: unknown, from: string, to: string): unknown {
   if (value === from) {
@@ -409,7 +411,7 @@ describe("orchestration V2 merge-back provider replay", () => {
               },
               variant.driver === "codex"
                 ? FIRST_SIBLING_MERGE_USER_TEXT
-                : providerMessage(firstSummary, FIRST_SIBLING_MERGE_USER_TEXT),
+                : providerMessage(firstSummary, FIRST_SIBLING_MERGE_USER_TEXT, AGENT_HEADING),
               EnvironmentId.make("environment:replay"),
             ),
           ],
@@ -426,7 +428,7 @@ describe("orchestration V2 merge-back provider replay", () => {
               },
               variant.driver === "codex"
                 ? SECOND_SIBLING_MERGE_USER_TEXT
-                : providerMessage(secondSummary, SECOND_SIBLING_MERGE_USER_TEXT),
+                : providerMessage(secondSummary, SECOND_SIBLING_MERGE_USER_TEXT, AGENT_HEADING),
               EnvironmentId.make("environment:replay"),
             ),
           ],

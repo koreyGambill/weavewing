@@ -152,8 +152,8 @@ function normalizeContextHandoffText(value: string): string {
   if (!value.slice(origin.length).startsWith("Context handoff (")) {
     return value;
   }
-  const marker = "\n\nUser message:\n";
-  const markerIndex = value.indexOf(marker);
+  // The heading names the sender of the message that started the turn.
+  const markerIndex = value.search(/\n\n(?:User message|Messages? [^\n]*):\n/);
   const headerEnd = value.indexOf(":\n");
   if (markerIndex === -1 || headerEnd === -1 || headerEnd >= markerIndex) {
     return value;
