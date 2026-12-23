@@ -3367,7 +3367,7 @@ it("lets no input reach either thread while one is opening over the other", asyn
   await expect.element(page.getByText("Opening Thread incoming")).toBeInTheDocument();
   await vi.waitFor(() => expect(held).toHaveLength(1));
 
-  expect(outgoingEditor.closest("[inert]")).not.toBeNull();
+  expect(outgoingEditor.checkVisibility()).toBe(false);
   expect(outgoingEditor.contains(document.activeElement)).toBe(false);
   await userEvent.keyboard("{Control>}{Shift>}x{/Shift}{/Control}");
   await userEvent.keyboard("typed{Enter}");

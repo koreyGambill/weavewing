@@ -10,6 +10,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import ChatView from "./ChatView";
 import { BackgroundThreadContext } from "./chat/backgroundThread";
 import { OpeningThreadCover } from "./chat/OpeningThreadCover";
+import { cn } from "~/lib/utils";
 import { SidebarInset } from "./ui/sidebar";
 import { OutgoingConversation } from "./WorkspaceTitlebar";
 import {
@@ -265,8 +266,16 @@ export function ThreadRouteView({
       className="h-svh min-h-0 overflow-hidden overscroll-y-none md:h-dvh"
       inert={inert}
     >
-      <div ref={outgoingRef} className="contents" inert={openingRef !== null}>
-        <OutgoingConversation value={openingRef !== null}>
+      {/* Hidden content takes no focus and leaves the accessibility tree, as with inert, but inert
+          would restyle every element of a conversation that is about to go. */}
+      <div
+        ref={outgoingRef}
+        className={cn(
+          "flex min-h-0 min-w-0 flex-1 flex-col",
+          opening && "[content-visibility:hidden]",
+        )}
+      >
+        <OutgoingConversation value={opening}>
           <PanelAnimationSuppressionProvider value={panelAnimationsSuppressed}>
             <BackgroundThreadContext value={background}>{view}</BackgroundThreadContext>
           </PanelAnimationSuppressionProvider>

@@ -2,6 +2,7 @@ import { useGT } from "gt-react";
 import { minuteTickMs } from "@weave/client-runtime/clock";
 import { downloadSignedAsset } from "./media/mediaContent";
 import { getClientSettings } from "~/hooks/useSettings";
+import { desktopNamesThreadInTile } from "./chat/tileSpacing";
 import { ChatHeaderBar } from "./chat/ChatHeaderBar";
 import { useWorkspaceVisit } from "./reviews/WorkspaceHistoryButton";
 import * as DateTime from "effect/DateTime";
@@ -255,7 +256,7 @@ import { makeWorkspaceFileDropHandlers } from "./chat/workspaceFileDrop";
 import { isEditableFocused } from "../lib/editableFocus";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@weave/shared/keybindings";
 import { shortcutLabelForCommand } from "../keybindings";
-import { cn, isMacPlatform } from "~/lib/utils";
+import { cn } from "~/lib/utils";
 import { toastManager } from "./ui/toast";
 import { projectScriptIdFromCommand } from "~/projectScripts";
 import { newMessageId } from "~/lib/utils";
@@ -4775,10 +4776,7 @@ export default function ChatView(props: ChatViewProps) {
             header={conversationHeader}
             sharedTitlebar={
               // The merged tile titlebar only exposes thread details through its menu.
-              headerRelationship === null &&
-              isElectron &&
-              isMacPlatform(navigator.platform) &&
-              !embedded
+              headerRelationship === null && desktopNamesThreadInTile() && !embedded
                 ? {
                     title: activeThread.title,
                     glyphSeed: activeThreadShell?.glyphSeed,
