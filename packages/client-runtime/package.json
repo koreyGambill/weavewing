@@ -151,6 +151,10 @@
       "types": "./src/goals/goals.ts",
       "default": "./src/goals/goals.ts"
     },
+    "./goal-brief": {
+      "types": "./src/goals/goalBrief.ts",
+      "default": "./src/goals/goalBrief.ts"
+    },
     "./goal-runtime": {
       "types": "./src/goals/goalRuntime.ts",
       "default": "./src/goals/goalRuntime.ts"
@@ -458,6 +462,10 @@
     "./state/pending-user-input": {
       "types": "./src/state/pendingUserInput.ts",
       "default": "./src/state/pendingUserInput.ts"
+    },
+    "./state/approval-guard": {
+      "types": "./src/state/approvalGuard.ts",
+      "default": "./src/state/approvalGuard.ts"
     },
     "./state/thread-requests": {
       "types": "./src/state/threadRequests.ts",

@@ -4,13 +4,15 @@ import { use, useEffect, useRef, useState } from "react";
 
 import { isAppActive, subscribeAppState } from "../../lib/appState";
 import { createInboxDismissal } from "../inbox/inboxDismissal";
+import { requestThreadAsk, type ThreadAskTarget } from "./requestedThreadAsk";
 import { ThreadHostRouteFocus } from "./thread-host-route-focus";
 import { useOpenLinkedThread } from "./useOpenLinkedThread";
 
 /**
  * Opens a thread from a sheet only after the sheet has dismissed, so the thread never opens
  * underneath it. Leaving the screen before then cancels the open, and a second open while one
- * is pending does nothing. Pass `open` to the sheet and call `onSheetClose` from its dismissal.
+ * is pending does nothing. With an ask the thread opens on that question or approval. Pass `open`
+ * to the sheet and call `onSheetClose` from its dismissal.
  */
 export function useDismissThenOpenThread(
   onClose: () => void,
@@ -20,7 +22,11 @@ export function useDismissThenOpenThread(
   const routeFocus = use(ThreadHostRouteFocus) ?? navigation;
   const openLinkedThread = useOpenLinkedThread();
   const [open, setOpen] = useState(true);
-  const pending = useRef<{ target: ScopedThreadRef; cancelled: boolean } | null>(null);
+  const pending = useRef<{
+    target: ScopedThreadRef;
+    ask: ThreadAskTarget | undefined;
+    cancelled: boolean;
+  } | null>(null);
   const [dismissal] = useState(createInboxDismissal);
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- native blur can supersede a pending dismissal
   useEffect(() => {
@@ -48,12 +54,13 @@ export function useDismissThenOpenThread(
       isAppActive() &&
       canOpenThread?.(link.target) !== false
     ) {
+      if (link.ask !== undefined) requestThreadAsk(link.target, link.ask);
       openLinkedThread(link.target);
     }
   };
   return {
     open,
-    openThread: (target: ScopedThreadRef) => {
+    openThread: (target: ScopedThreadRef, ask?: ThreadAskTarget) => {
       if (
         pending.current ||
         !routeFocus.isFocused() ||
@@ -62,7 +69,7 @@ export function useDismissThenOpenThread(
       ) {
         return;
       }
-      pending.current = { target, cancelled: false };
+      pending.current = { target, ask, cancelled: false };
       setOpen(false);
       dismissal.arm(finish);
     },

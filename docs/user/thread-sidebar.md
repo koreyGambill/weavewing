@@ -51,8 +51,8 @@ list while you use it, and your choices are kept on this device.
 - **Fields** turns each detail on a row on or off. Compact and Detailed each remember their own.
   A dot marks a field you changed, and **Reset** puts them all back.
 
-**Save view** keeps the group, folders, density, order, fields, and filters under a name. Choose a
-saved view to go back to it. If you change something afterwards, **Update** saves the change to
+**Save view** keeps the group, folders, density, order, and fields under a name. Choose a
+saved view to go back to it; what the list is filtered to stays as it is. If you change something afterwards, **Update** saves the change to
 that view and **Save as new** makes another. All views share the order you dragged.
 
 A thread in several arcs has one full row, under its main arc. The others show it as a symbol and say
@@ -79,7 +79,32 @@ in it as symbols, with a dot on each that needs you, and says how many do. Turn 
 closed** under Fields to read the question there too, and choose it to open the thread. When threads that need you are scrolled out of view, a strip at
 the edge of the list counts them; choose it to go to the nearest one.
 
-The filter button is green while any filter is on. Threads a filter hides keep their places.
+### Filter the list
+
+The filter button, beside the eye, opens a panel that decides which threads the list holds. It stays
+open while you use the list, and says how many of your open threads are shown.
+
+- **Projects** and **Computers** can each have several on. **Arcs** and **Labels** have one at a
+  time. With only one
+  project or computer, its row is left out.
+- Each row shows what is on and the five used last. Choose the number after them, such as **+12**,
+  to search the rest. In the project list you can also pin a project, with its pin or `mod+shift+p`,
+  and open its settings.
+- **Automations** and **Remote agents** are each **Show**, **Hide** or **Only**. Remote agents are
+  threads that an agent in another environment started, and are hidden until you show them.
+
+The filters that are on also sit in one line under the search field. Choose one to take it off, or
+the number at the end to see the rest. **Clear** in the panel takes them all off. The filter button
+is green while any filter is on, and threads a filter hides keep their places. When a hidden thread
+needs you, a line there says so; choose it to take the filters off and go to that thread.
+
+Opening a thread from outside the list, such as from a search or a link, takes off a project filter
+that would hide it. Reloading keeps your filters. A chosen project that you archived, or an arc that is done, no longer
+filters anything and is marked as unavailable until you take it off.
+
+**Save filter** keeps the filters that are on under a name. Choose a saved filter to go back to it,
+whatever view the list is in. Renaming, deleting, **Update** and **Save as new** work as they do for
+views.
 
 ## Start a thread
 
@@ -432,18 +457,41 @@ lists goals across arcs with the most recently updated first. Choose
 **This thread** to limit the list to arcs this thread leads, belongs to
 or watches. **Working** shows current activity and **Finished** shows closed work.
 
+A helper given a goal joins that goal, and its arc shows it there. A helper without a goal joins
+its parent's arc when the parent is in only one open arc, and otherwise none. A fork does the same,
+except that forking on web or desktop uses the thread's main arc. You can add a thread to an arc
+yourself at any time.
+
+Open a goal to read three answers. **Now** says what is happening: the thread working on it
+and the first sentence of its note, or why it is paused or blocked. Helpers its threads
+started count too. When nothing is running it says so and shows the last note with its age. When
+a thread is on a computer that is offline it says that the thread's state is unknown. A run that ended or failed after the note was
+written comes before the note. A finished goal shows how and when it was closed. **You** lists
+what the goal needs from you. Approvals always come first, including those of helpers its threads
+started, and **Review** opens the approval itself. Questions follow, newest first, with any that
+stop their thread ahead of the rest. Each shows the answer its agent suggests. **Proof** counts
+the checks that have passed and lists what is still unproven, or what proved a finished goal. It
+says when the checks ran on different versions. Select the count to see every check. A landed
+commit counts toward a part of the goal and never finishes it. In Workmap, an opened goal shows
+**Now** and **You** above its checks, because you record and edit the checks there.
+
+**More** holds the rest of the goal, one section at a time: the full **Note** with its tickets
+and when it was last confirmed, **History**, **Threads**, **Decisions** and **Documents**.
+**Flagged** joins them when an agent has flagged a passage for you. On a phone, **More** shows
+the note, decisions, history and threads together, and you add documents from a computer.
+
 Ask an agent to reorganize this for you. It can rename or close an arc, move a
 goal and its subgoals to another arc, and create a folder to put arcs under.
 Checks, decisions, documents and helpers move with a goal. Its earlier history, including
 evidence for past completions, stays with the arc it left. The history shows which
 thread moved it, and you can ask an agent to move it back. Only you can delete a folder.
 
-Search also checks current goal notes, status reasons, ticket links, assigned
-session titles and current decisions. It skips withdrawn choices and earlier
+Search also checks current goal notes, status reasons, ticket links, linked
+thread titles and current decisions. It skips withdrawn choices and earlier
 versions. Open the goal to inspect its history.
 
-To share a design with the agents working on it, open the arc or expand
-a goal. Under **Documents**, choose **Add document** and enter the Markdown
+To share a design with the agents working on it, open the arc, or open
+a goal and choose **More → Documents**. Choose **Add document** and enter the Markdown
 file’s path relative to the home project, such as `docs/design.md`, or enter an
 absolute or `~/` path on the machine hosting the environment. The form shows
 which scope applies. External attachments require filesystem read and orchestration
@@ -473,7 +521,8 @@ in **Settings → Threads → Design documents**.
 On either platform, attach the saved file separately. Choose **Add document**
 and enter the path shown after saving.
 
-Expand a goal and choose **Goal history** to see who changed it and when.
+Open a goal and choose **More → History** for a timeline of its status changes with their
+reasons, its finished checks and its finished parts, newest first. Choose **Every change** to see who changed the goal and when.
 Open **Change details** to compare notes, assignments or ticket links. Choose
 a thread name to inspect the conversation beside your chat.
 
@@ -485,14 +534,14 @@ entries when the server recorded the turn and you can access the thread.
 a choice. It can be in a different conversation from the recording turn.
 Use the thread name when a direct link is unavailable.
 
-Open **Decisions** to record a choice and the reason for it. You can also
+Open **More → Decisions** to record a choice and the reason for it. You can also
 note an alternative and when to reconsider. The person or agent credited
 with a choice can differ from the one who recorded it. Choosing **Edit**,
-**Withdraw** or **Restore** keeps previous versions in **Goal history**.
+**Withdraw** or **Restore** keeps previous versions in **Every change**.
 If someone else changes the same decision, review the latest version before
 saving your draft. On a phone you can read current decisions.
 
-**Completion report** preserves the lead note from the moment the goal was
+**Completion report**, under **More → History**, preserves the goal's note from the moment the goal was
 marked done. **Recorded facts** shows who marked it done, when, and which
 tickets were linked then. **Decisions at completion** shows the choices in
 force at that point. A later edit to the goal leaves that report intact.

@@ -31,6 +31,11 @@ message, so the agent explains the action and asks again if it still needs it. T
 **Discussing** until the agent asks again or finishes its reply. Claude, Codex, Antigravity and other
 ACP agents that can decline once offer **Discuss**.
 
+Sending a message to steer or restart the agent declines the request it is waiting on, so Weavewing
+asks first. Choose **Send and decline**, **Queue message** to keep the request waiting and send when
+the turn ends, or **Answer tool call** to go back with your draft kept. A message you queue is sent
+without asking. A subagent with its own thread keeps its request when you message the parent.
+
 ## Provider differences
 
 Providers enforce permissions differently. Some read-only actions can proceed in **Supervised**.
@@ -55,8 +60,9 @@ Claude can still ask in **Full access** when its settings disable bypass permiss
 approval for an action. Dangerous-removal safety checks in bypass mode reject the command with
 the original warning. Claude can use a safe rewrite when the warning supplies one; otherwise it
 continues without the removal and tells you what it skipped.
-While a Claude approval is pending, type a text reply to decline that request and give feedback
-directly to the agent that asked, including a subagent. Other pending requests stay unanswered.
+While a Claude approval is pending, sending a text reply and choosing **Send and decline** declines
+that request and gives your text as feedback directly to the agent that asked, including a subagent.
+Other pending requests stay unanswered.
 
 Codex asks before its first computer-use action in a thread, in every mode including **Full
 access**. Choose **Allow any app this session** to let it control any app Codex permits for the rest of the

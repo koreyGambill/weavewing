@@ -11,7 +11,7 @@ import {
   SelectValue,
 } from "../../components/ui/select";
 import { Textarea } from "../../components/ui/textarea";
-import { compareTestRevision } from "./WorkmapTestReport.logic";
+import { compareTestRevision } from "@weave/client-runtime/goal-brief";
 
 const labels = {
   selection: {

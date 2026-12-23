@@ -153,16 +153,16 @@ export function subgoalProgress(subgoals: readonly Pick<Group, "status">[]) {
     done,
     dropped,
     total,
-    label: `${done}/${total} done${dropped ? ` · ${dropped} dropped` : ""}`,
-    detail: `${done} of ${total} subgoals done${dropped ? `, ${dropped} dropped` : ""}${open ? `, ${open} open` : ""}`,
+    label: `${done}/${total} parts${dropped ? ` · ${dropped} dropped` : ""}`,
+    detail: `${done} of ${total} parts done${dropped ? `, ${dropped} dropped` : ""}${open ? `, ${open} open` : ""}`,
   };
 }
 
 /** The finish offer's first sentence, naming dropped subgoals so none reads as a success. */
 export function subgoalSummary({ done, dropped }: { done: number; dropped: number }) {
-  if (dropped > 0) return `Its subgoals are settled: ${done || "none"} done, ${dropped} dropped.`;
-  if (done === 1) return "Its subgoal is done.";
-  return done === 2 ? "Both subgoals are done." : `All ${done} subgoals are done.`;
+  if (dropped > 0) return `Its parts are settled: ${done || "none"} done, ${dropped} dropped.`;
+  if (done === 1) return "Its part is done.";
+  return done === 2 ? "Both parts are done." : `All ${done} parts are done.`;
 }
 
 /**
@@ -242,6 +242,8 @@ export function initiativeGoals<T extends GoalThread & GoalRequestThread>(
   initiative: Group,
   threads: readonly T[],
   scope: GoalRequestScope,
+  /** Builds only this goal's row, for a view that shows one opened goal. */
+  only?: Group["id"],
 ) {
   const lookup = (ref: ScopedThreadRef | null) =>
     ref
@@ -264,7 +266,8 @@ export function initiativeGoals<T extends GoalThread & GoalRequestThread>(
       .map((link) => lookup(link.thread)?.updatedAt)
       .filter((time) => time !== undefined)
       .sort((a, b) => Date.parse(b) - Date.parse(a))[0] ?? null;
-  return tree.map(({ goal, depth }) => {
+  const shown = only === undefined ? tree : tree.filter(({ goal }) => goal.id === only);
+  return shown.map(({ goal, depth }) => {
     const links = projection.memberships
       .filter((link) => link.groupId === goal.id)
       .sort((a, b) => a.order - b.order)
@@ -499,7 +502,7 @@ export function goalNow({
       live: false,
     };
   const members = assignments.filter((assignment) => assignment.relation === "member");
-  const title = (assignment: (typeof members)[number]) => assignment.shell?.title ?? "A session";
+  const title = (assignment: (typeof members)[number]) => assignment.shell?.title ?? "A thread";
   const live = members.filter((assignment) => assignmentIsLive(assignment.state));
   const shown =
     live.find(({ state }) => state === "needs approval" || state === "needs input") ??
@@ -531,7 +534,7 @@ export function goalNow({
       live: false,
     };
   if (members.some((assignment) => assignment.state === "unknown"))
-    return { kind: "unknown", text: "Session state unknown", at: null, live: false };
+    return { kind: "unknown", text: "Thread state unknown", at: null, live: false };
   const past = members.find((assignment) => assignment.at !== null);
   const note = goal.notes.trim().split("\n")[0];
   const noted =
@@ -550,15 +553,15 @@ export function goalNow({
     };
   return {
     kind: "idle",
-    text: members.length > 0 ? "Nothing running" : "No session linked",
+    text: members.length > 0 ? "Nothing running" : "No thread linked",
     at: null,
     live: false,
   };
 }
 
 /**
- * The strip's summary, workload apart from goals. `onYou` counts distinct tagged questions and may
- * be short when `incomplete`; `marked` counts needs-you marks with nothing tagged. `working` counts
+ * The strip's summary, workload apart from goals. `incomplete` says some questions cannot be read;
+ * `marked` counts needs-you marks with nothing tagged. `working` counts
  * distinct member sessions running or starting. `open` counts open goals, and `recorded`
  * names only statuses such as paused or blocked beside it.
  */
@@ -575,7 +578,6 @@ export function goalStripCounts(
 ) {
   const open = rows.filter((row) => !goalFinished(row.goal.status));
   return {
-    onYou: distinctRequests(open.map((row) => row.requests)).length,
     incomplete: open.some((row) => row.unavailable.length > 0 || row.unreadable !== null),
     marked: open.filter((row) => row.status.kind === "marked").length,
     working: new Set(

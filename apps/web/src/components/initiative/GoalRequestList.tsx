@@ -1,11 +1,8 @@
 import { useNavigate } from "@tanstack/react-router";
-import type { EnvironmentId, Group, ScopedThreadRef } from "@weave/contracts";
-import { ChevronRightIcon } from "lucide-react";
+import type { EnvironmentId, ScopedThreadRef } from "@weave/contracts";
 import { useEnvironments } from "../../state/environments";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import { openThreadQuestions } from "../questions/openThreadQuestions";
-import { RelativeTime } from "../RelativeTime";
-import { Button } from "../ui/button";
 import type { GoalRequest, GoalUnavailableLink } from "@weave/client-runtime/goal-requests";
 import type { goalStatus } from "@weave/client-runtime/goals";
 
@@ -34,7 +31,7 @@ function threadTitleOf(links: Links, thread: ScopedThreadRef) {
 }
 
 /** Each reason a tagged question might be missing here, as a sentence fragment. */
-function useDoubts({ environmentId, unreadable, unavailable, links }: Doubts) {
+export function useGoalDoubts({ environmentId, unreadable, unavailable, links }: Doubts) {
   const { environments } = useEnvironments();
   const label = (id: EnvironmentId) =>
     environments.find((environment) => environment.environmentId === id)?.label ??
@@ -86,7 +83,7 @@ export function GoalRequestSummary({
   requests: readonly GoalRequest[];
   doubts: Doubts;
 }) {
-  const reasons = useDoubts(doubts);
+  const reasons = useGoalDoubts(doubts);
   const [first] = requests;
   if (first)
     return (
@@ -105,93 +102,17 @@ export function GoalRequestSummary({
   );
 }
 
-/**
- * Each question tagged with a goal, as a button that opens it in Waiting. Reasons a tagged question
- * could be missing are named, so an empty list never reads as nothing waiting. A goal marked needs
- * you with nothing tagged says so, with when it was marked and a way to clear the mark.
- */
-export function GoalRequestList({
-  goal,
-  status,
-  requests,
-  doubts,
-  onClearMark,
-}: {
-  goal: Pick<Group, "name" | "statusChangedAt">;
-  status: Status;
-  requests: readonly GoalRequest[];
-  doubts: Doubts;
-  /** Absent when the user cannot change the goal. */
-  onClearMark: (() => void) | undefined;
-}) {
-  const open = useOpenGoalRequest();
-  const reasons = useDoubts(doubts);
-  const marked = status.kind === "marked";
-  if (!marked && requests.length === 0 && reasons.length === 0) return null;
+/** Every reason a question tagged with the goal might be missing, for a thread list to explain. */
+export function GoalDoubtList(doubts: Doubts) {
+  const reasons = useGoalDoubts(doubts);
+  if (reasons.length === 0) return null;
   return (
-    <div className="space-y-1">
-      {requests.length > 0 && (
-        <ul aria-label="Waiting on you" className="space-y-1">
-          {requests.map((request) => (
-            <li key={request.id}>
-              <button
-                type="button"
-                className="flex w-full cursor-pointer items-center gap-2 rounded-md border-s-2 border-warning bg-accent/40 px-2 py-1 text-left text-xs outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-                onClick={() => open(request)}
-              >
-                <span className="min-w-0 flex-1">
-                  <span className="block break-words text-foreground">
-                    {`${request.ref} ${request.title}`}
-                  </span>
-                  <span className="block truncate text-muted-foreground">
-                    {request.threadTitle}
-                    {request.since && (
-                      <>
-                        {" · "}
-                        <RelativeTime timestamp={request.since} />
-                      </>
-                    )}
-                  </span>
-                </span>
-                <span className="flex shrink-0 items-center text-muted-foreground">
-                  Answer
-                  <ChevronRightIcon aria-hidden className="size-3" />
-                </span>
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
+    <ul aria-label="Why questions may be missing" className="text-muted-foreground">
       {reasons.map((reason) => (
-        <p key={reason} className="text-xs text-muted-foreground first-letter:uppercase">
+        <li key={reason} className="first-letter:uppercase">
           {`${reason}, so questions tagged there may not show.`}
-        </p>
+        </li>
       ))}
-      {marked && (
-        <div className="flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
-          <p className="min-w-0 flex-1">
-            Marked needs you
-            {goal.statusChangedAt && (
-              <>
-                {" "}
-                <RelativeTime timestamp={goal.statusChangedAt} />
-              </>
-            )}{" "}
-            without saying what it needs.
-            {reasons.length === 0 && " No question is tagged with this goal."}
-          </p>
-          {onClearMark && (
-            <Button
-              size="xs"
-              variant="ghost"
-              aria-label={`Clear the needs-you mark on ${goal.name}`}
-              onClick={onClearMark}
-            >
-              Clear mark
-            </Button>
-          )}
-        </div>
-      )}
-    </div>
+    </ul>
   );
 }

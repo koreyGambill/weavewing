@@ -384,6 +384,7 @@ const make = Effect.gen(function* () {
     error.code === "capability_denied" ||
     error.code === "thread_not_found" ||
     error.code === "run_not_found" ||
+    error.code === "thread_not_sendable" ||
     error.code === "invalid_request" ||
     error.code === "runtime_mode_escalation_denied" ||
     error.code === "interaction_mode_escalation_denied";

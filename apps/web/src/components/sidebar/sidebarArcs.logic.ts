@@ -4,7 +4,13 @@ import { initiativeGoalTree } from "@weave/client-runtime/goals";
 import type { EnvironmentThreadShell } from "@weave/client-runtime/state/models";
 import { groupSidebarThreadFamilies } from "@weave/client-runtime/state/sidebar-grouping";
 import { threadWaitingAttention } from "@weave/client-runtime/waiting-attention";
-import type { EnvironmentId, Group, GroupCommand, GroupMembership } from "@weave/contracts";
+import type {
+  EnvironmentId,
+  Group,
+  GroupCommand,
+  GroupId,
+  GroupMembership,
+} from "@weave/contracts";
 
 import type { SidebarThreadStatus } from "../Sidebar.logic";
 
@@ -78,7 +84,7 @@ export const sidebarEntryThreads = <T>(entries: ReadonlyArray<SidebarEntry<T>>):
 export interface SidebarArcLayout<T> {
   readonly entries: ReadonlyArray<SidebarEntry<T>>;
   /** The arc that lists each thread, by thread key. */
-  readonly homes: ReadonlyMap<string, string>;
+  readonly homes: ReadonlyMap<string, GroupId>;
   /** Threads under no arc and in no folder. */
   readonly loose: readonly T[];
 }
@@ -231,8 +237,8 @@ export function layoutSidebarArcs<T extends SidebarArcThread>(input: {
   const ownFolder = (key: string) =>
     folders.find(({ id }) => memberRank.get(id)?.has(key))?.id ?? null;
 
-  const home = new Map<string, string>();
-  const place = (key: string, trail: ReadonlySet<string>): string | undefined => {
+  const home = new Map<string, GroupId>();
+  const place = (key: string, trail: ReadonlySet<string>): GroupId | undefined => {
     const placed = home.get(key);
     if (placed !== undefined) return placed;
     const own = ownFolder(key);
@@ -777,8 +783,13 @@ export function sidebarThreadNeed(
 export function mostUrgentNeed<K>(
   needs: ReadonlyArray<{ readonly of: K; readonly need: SidebarNeed }>,
 ) {
-  const [first] = needs.toSorted((a, b) => NEED_RANK[a.need.tone] - NEED_RANK[b.need.tone]);
-  return first === undefined ? null : { ...first, threads: needs.length };
+  const [first, ...others] = needs;
+  if (first === undefined) return null;
+  const urgent = others.reduce(
+    (best, next) => (NEED_RANK[next.need.tone] < NEED_RANK[best.need.tone] ? next : best),
+    first,
+  );
+  return { ...urgent, threads: needs.length };
 }
 
 export interface SidebarArcSymbol<T> {

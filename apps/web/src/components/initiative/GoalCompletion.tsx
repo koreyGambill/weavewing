@@ -135,7 +135,6 @@ function CompletionHistory({ environmentId, initiativeId, goal, threads }: Props
           environmentId={environmentId}
           threads={threads}
           earlier={beforeCompletion !== undefined}
-          matchesLeadNote={completion.notes === goal.notes}
         />
       ) : (
         <p role="status">
@@ -160,13 +159,12 @@ function RecordedCompletion({
   occurredAt,
   sequence,
   earlier,
-  matchesLeadNote,
   decisions,
   tickets,
   notes,
   threads,
 }: NonNullable<ReturnType<typeof findGoalCompletion>> &
-  Pick<Props, "threads" | "environmentId"> & { earlier: boolean; matchesLeadNote: boolean }) {
+  Pick<Props, "threads" | "environmentId"> & { earlier: boolean }) {
   const utc = useSideToolPreferences((state) => state.utc);
   const { copyToClipboard, isCopied } = useCopyToClipboard({
     target: "completion report",
@@ -205,20 +203,14 @@ function RecordedCompletion({
       {earlier && <p className="font-medium">Earlier report · {timestamp}</p>}
       {notes.trim() ? (
         <>
-          {matchesLeadNote ? (
-            <p>The lead note above is the reported outcome.</p>
-          ) : (
-            <>
-              {!earlier && <p className="font-medium">Reported outcome</p>}
-              <p className="wrap-anywhere whitespace-pre-wrap text-foreground">{notes}</p>
-            </>
-          )}
+          {!earlier && <p className="font-medium">Reported outcome</p>}
+          <p className="wrap-anywhere whitespace-pre-wrap text-foreground">{notes}</p>
           <Button size="xs" variant="outline" onClick={() => copyToClipboard(notes)}>
             {isCopied ? "Copied" : "Copy report"}
           </Button>
         </>
       ) : (
-        <p>No lead note was recorded at completion.</p>
+        <p>No note was recorded at completion.</p>
       )}
       {actor.kind === "thread" &&
         (title === undefined ? (

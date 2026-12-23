@@ -1,7 +1,9 @@
 import type {
+  EnvironmentId,
   Group,
   GroupCommand,
   GroupCommandResult,
+  GroupId,
   OrchestratorMcpGroupListResult,
   OrchestratorMcpGroupListInput,
   OrchestratorMcpThreadGroupUpdateInput,
@@ -106,6 +108,7 @@ import { runRanAfter } from "@weave/shared/orchestrationV2ThreadError";
 import { resolveProjectSettings } from "@weave/shared/projectSettings";
 import { formatThreadLink } from "@weave/shared/threadLinks";
 import { threadPullRequestUpdatedAtMs } from "@weave/shared/threadPullRequests";
+import { approvalSummary, waitingApprovals } from "@weave/shared/waitingApprovals";
 import {
   normalizeThreadPullRequestKey,
   visibleThreadPullRequests,
@@ -201,7 +204,10 @@ import {
   describeCheckpointDrift,
   formatCheckpointDrift,
 } from "../checkpointing/CheckpointDrift.ts";
-import { runForSourcePoint } from "../orchestration-v2/Orchestrator.ts";
+import {
+  OrchestratorApprovalWaitingError,
+  runForSourcePoint,
+} from "../orchestration-v2/Orchestrator.ts";
 import { isForkableSourceRunStatus } from "../orchestration-v2/ThreadForkService.ts";
 
 // Return recoverable handles before common MCP client timeouts expire.
@@ -374,6 +380,7 @@ export class OrchestratorMcpService extends Context.Service<
 
 const isGroupError = Schema.is(GroupError);
 const isThreadManagementError = Schema.is(ThreadManagementService.ThreadManagementError);
+const isApprovalWaitingError = Schema.is(OrchestratorApprovalWaitingError);
 
 function failure(code: OrchestratorMcpFailure["code"], message: string): OrchestratorMcpFailure {
   return new OrchestratorMcpFailure({ code, message });
@@ -2285,8 +2292,8 @@ const make = Effect.gen(function* () {
       : { turnItems: [] };
     const childRun = delegatedTaskRun(childControls, task);
     const progress = delegatedTaskProgress(childControls);
-    const followupRuns =
-      childRun?.delegatedTaskId === task.id ? delegatedTaskRuns(childControls, task.id) : undefined;
+    const taskRuns = delegatedTaskRuns(childControls, task.id);
+    const followupRuns = taskRuns.length === 0 ? undefined : taskRuns;
     const taskResultRun =
       followupRuns === undefined ? progress.resultRun : delegatedTaskResultRun(followupRuns);
     const taskRunStatus = taskStatusForRun(taskResultRun);
@@ -2929,6 +2936,61 @@ const make = Effect.gen(function* () {
         );
       }
       return resolved.modelSelection;
+    },
+  );
+
+  /**
+   * A helper reads the documents of its goal's initiative when the thread that delegated it could.
+   * Changing them still needs the helper's own membership.
+   */
+  const readsDocumentsThroughGoal = Effect.fn("OrchestratorMcpService.readsDocumentsThroughGoal")(
+    function* (
+      caller: Pick<OrchestrationV2ThreadProjection["thread"], "id" | "lineage">,
+      initiativeId: GroupId,
+      environmentId: EnvironmentId,
+    ) {
+      const service = yield* requireGroups;
+      const seen = new Set<ThreadId>();
+      let helper = caller;
+      while (!seen.has(helper.id)) {
+        seen.add(helper.id);
+        const { parentThreadId, relationshipToParent } = helper.lineage;
+        if (relationshipToParent !== "subagent" || parentThreadId === null) return false;
+        const { groups, memberships } = yield* service
+          .list(helper.id, true)
+          .pipe(Effect.mapError(threadManagementFailure));
+        const byId = new Map(groups.map((group) => [group.id, group]));
+        const assigned = memberships.some(({ groupId, relation, addedBy }) => {
+          let group = byId.get(groupId);
+          if (
+            group?.kind !== "goal" ||
+            relation !== "member" ||
+            addedBy.kind !== "thread" ||
+            addedBy.threadId !== parentThreadId ||
+            addedBy.environmentId !== environmentId
+          )
+            return false;
+          while (group?.kind === "goal")
+            group = group.parentId === null ? undefined : byId.get(group.parentId);
+          return group?.id === initiativeId;
+        });
+        if (!assigned) return false;
+        const delegator = yield* service
+          .list(parentThreadId)
+          .pipe(Effect.mapError(threadManagementFailure));
+        if (
+          delegator.memberships.some(
+            ({ groupId, relation }) => groupId === initiativeId && relation === "member",
+          )
+        )
+          return true;
+        const shell = yield* threadManagement
+          .getThreadShell(parentThreadId)
+          .pipe(Effect.mapError(threadManagementFailure));
+        if (shell === null) return false;
+        helper = shell;
+      }
+      return false;
     },
   );
 
@@ -4355,7 +4417,7 @@ const make = Effect.gen(function* () {
           "read arc and goal document links",
         );
         const snapshot = yield* service
-          .list(parent.thread.id)
+          .list(parent.thread.id, true)
           .pipe(Effect.mapError(threadManagementFailure));
         const group = snapshot.groups.find(({ id }) => id === input.groupId);
         if (
@@ -4363,8 +4425,12 @@ const make = Effect.gen(function* () {
           group.kind === "group" ||
           group.homeProject.environmentId !== scope.environmentId ||
           group.homeProject.projectId !== parent.thread.projectId ||
-          !snapshot.memberships.some(
-            ({ groupId, relation }) => groupId === group.id && relation === "member",
+          !(
+            snapshot.memberships.some(
+              ({ groupId, relation }) => groupId === group.id && relation === "member",
+            ) ||
+            (group.kind === "initiative" &&
+              (yield* readsDocumentsThroughGoal(parent.thread, group.id, scope.environmentId)))
           )
         )
           return yield* failure(
@@ -5210,14 +5276,40 @@ const make = Effect.gen(function* () {
         })
         .pipe(
           Effect.mapError((error) =>
-            isThreadManagementError(error)
-              ? threadManagementFailure(error)
-              : failure(
-                  "orchestration_error",
-                  `Unable to send to thread ${input.threadId}: ${userFacingDispatchErrorMessage(error) ?? errorMessage(error)}`,
-                ),
+            isApprovalWaitingError(error)
+              ? failure(
+                  "thread_not_sendable",
+                  `${error.message} Send with mode: "queue" to have it read after this turn, or wait for the user's answer.`,
+                )
+              : isThreadManagementError(error)
+                ? threadManagementFailure(error)
+                : failure(
+                    "orchestration_error",
+                    `Unable to send to thread ${input.threadId}: ${userFacingDispatchErrorMessage(error) ?? errorMessage(error)}`,
+                  ),
           ),
         );
+      const waitingApproval =
+        mode === "auto" && result.delivery === "queued"
+          ? yield* threadManagement
+              .getThreadRecords(input.threadId, ["runtimeRequests", "turnItems"], {
+                turnItemTypes: ["approval_request"],
+                turnItemStatuses: ["waiting"],
+              })
+              .pipe(
+                Effect.map(({ runtimeRequests, turnItems }) => {
+                  const request = waitingApprovals(runtimeRequests)[0];
+                  if (request === undefined) return undefined;
+                  const item = turnItems.find(
+                    (candidate) =>
+                      candidate.type === "approval_request" && candidate.requestId === request.id,
+                  );
+                  return `Not steered: the agent there is waiting for the user to let it ${approvalSummary(item?.type === "approval_request" ? item : undefined)}. It reads this message after that turn.`;
+                }),
+                // The message is sent; only its explanation is missing.
+                Effect.orElseSucceed(() => undefined),
+              )
+          : undefined;
       const followedReply = Option.isSome(replies)
         ? yield* replies.value.followCommitted(messageId)
         : false;
@@ -5235,6 +5327,7 @@ const make = Effect.gen(function* () {
         status: result.run.status,
         delivery: result.delivery,
         reply,
+        ...(waitingApproval === undefined ? {} : { waitingApproval }),
       } satisfies OrchestratorMcpThreadSendResult;
     }),
     waitForThread: Effect.fn("OrchestratorMcpService.waitForThread")(function* (scope, input) {

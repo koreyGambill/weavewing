@@ -111,7 +111,7 @@ export function assignmentStateLabel(state: AssignmentState) {
 }
 
 /** When the assignment's current or latest run started or ended; null when nothing says. */
-function assignmentAt(shell: AssignmentThread | undefined, state: AssignmentState) {
+export function assignmentAt(shell: AssignmentThread | undefined, state: AssignmentState) {
   if (!shell || state === "unknown") return null;
   const run = shell.latestRun;
   if (assignmentIsLive(state))

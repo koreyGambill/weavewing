@@ -113,6 +113,7 @@ import {
   timelineWaitingReferences,
   matchVisibleAnswerPassages,
   liveAnswerPreview,
+  timelineRowHoldsApproval,
   type MessagesTimelineRow,
   type TimelineLatestRun,
 } from "./MessagesTimeline.logic";
@@ -138,7 +139,9 @@ import { DecisionTimelineRow } from "../decisions/DecisionTimelineRow";
 import { ThreadTasksTimelineRow } from "../tasks/ThreadTasksTimelineRow";
 import { useQuestionReveal } from "../questions/useQuestionReveal";
 import {
+  approvalRevealId,
   parseAnswerReveal,
+  pendingApprovalElementId,
   revealQuestionInChat,
   revealTaskInChat,
   taskRevealRef,
@@ -151,7 +154,7 @@ import { splitMarkdownBlocks } from "./markdownStreamBlocks";
 import type { AnswerPassage } from "@weave/shared/answerPassages";
 import { ThreadAnswerReply } from "../answers/ThreadAnswerCard";
 import { useTrackedAsks } from "../answers/trackedAnswers-web-state";
-import { useQuietThreadVisibleTurnItems } from "~/state/entities";
+import { readThreadShell, useQuietThreadVisibleTurnItems } from "~/state/entities";
 import { toggleAnswerDiscussion, useTrackedAnswerDraft } from "../answers/trackedAnswerDraft";
 import { focusNearestComposer } from "../waiting/waitingItemComposer";
 import {
@@ -1112,7 +1115,32 @@ const ConversationTimeline = memo(function ConversationTimeline({
   };
   const revealReady =
     !questionsLoading && !historyControls?.loading && (rows.length > 0 || !hideEmptyPlaceholder);
-  useQuestionReveal(routeThreadKey, revealReady ? rows.length : null, (target, notFound) => {
+  const revealCount = revealReady ? rows.length + pendingApprovals.length : null;
+  useQuestionReveal(routeThreadKey, revealCount, (target, notFound) => {
+    const approvalId = approvalRevealId(target);
+    if (approvalId !== null) {
+      if (!pendingApprovals.some(({ requestId }) => requestId === approvalId)) {
+        // The thread's summary can know of an approval before its details arrive.
+        const ref = parseScopedThreadKey(routeThreadKey);
+        const waiting = ref && readThreadShell(ref)?.source.pendingRuntimeRequest?.id;
+        if (waiting === approvalId) return false;
+        notFound();
+        return true;
+      }
+      const focusCard = () =>
+        document
+          .getElementById(pendingApprovalElementId(approvalId))
+          ?.focus({ preventScroll: false });
+      const locate = (list: ReadonlyArray<MessagesTimelineRow>) =>
+        list.findIndex((row) => timelineRowHoldsApproval(row, approvalId));
+      if (unmatchedPendingApprovals.some(({ requestId }) => requestId === approvalId)) {
+        // Its card sits below the last row, which the end of the list brings into view.
+        navigateTimeline();
+        void listRef.current?.scrollToEnd({ animated: false }).then(focusCard);
+        return true;
+      }
+      return revealOrSearch({ notFound, jumpIfUnbuffered: true, locate, afterScroll: focusCard });
+    }
     const answer = parseAnswerReveal(target);
     const taskRef = taskRevealRef(target);
     const questionId = corrections.get(target)?.prior[0]?.id ?? target;
