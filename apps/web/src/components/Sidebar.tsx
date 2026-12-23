@@ -1869,7 +1869,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             machineByEnvironmentId={environmentMachineById}
           />
         ) : null,
-        actions: (
+        renderActions: () => (
           <ProjectRowActions
             pin={
               canPinProject(project) ? (

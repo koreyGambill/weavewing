@@ -35,8 +35,8 @@ interface SidebarFilterValue {
   readonly section?: string;
   /** Shown after the name in the full list, such as which computer it is on. */
   readonly detail?: ReactNode;
-  /** What else can be done with it, in the full list only. */
-  readonly actions?: ReactNode;
+  /** What else can be done with it, drawn in the full list only. */
+  readonly renderActions?: () => ReactNode;
 }
 
 /** One thing the list can be filtered by, such as Projects. */
@@ -152,7 +152,7 @@ function AllValues({ kind, hidden }: { kind: SidebarFilterKind; hidden: number }
                 {value.icon}
                 <span className="min-w-0 flex-1 wrap-break-word">{value.label}</span>
                 {value.detail}
-                {value.actions}
+                {value.renderActions?.()}
               </ComboboxItem>
             </div>
           )}
@@ -179,7 +179,7 @@ function KindRow({ kind, threads }: { kind: SidebarFilterKind; threads: readonly
           onChange={() => kind.onToggle(id)}
         />
       ))}
-      {hidden > 0 || kind.values.some(({ actions, detail }) => actions || detail) ? (
+      {hidden > 0 || kind.values.some(({ renderActions, detail }) => renderActions || detail) ? (
         <AllValues kind={kind} hidden={hidden} />
       ) : null}
     </section>
