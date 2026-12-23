@@ -539,6 +539,90 @@ export const VoiceTranscriptionDestination = Schema.Union([
 ]);
 export type VoiceTranscriptionDestination = typeof VoiceTranscriptionDestination.Type;
 
+// Folders were once a grouping of their own.
+const SidebarListGroup = LiteralsWithLegacy(
+  ["arcs", "none", "project", "computer", "provider", "model", "label"],
+  { named: "none" },
+);
+/** Shows the user's folders around whatever the list is grouped by. */
+const SidebarListFolders = Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true)));
+const SidebarListDensity = Schema.Literals(["compact", "detailed"]);
+const SidebarListOrder = Schema.Literals(["recency", "fixed"]);
+/** Fields the user turned on or off, by id, where they differ from the density's defaults. */
+const SidebarFieldChanges = Schema.Record(Schema.String, Schema.Boolean);
+
+/** How the thread list is grouped, how dense it is, how it is ordered and what each row shows. */
+export const SidebarList = Schema.Struct({
+  group: SidebarListGroup,
+  folders: SidebarListFolders,
+  density: SidebarListDensity,
+  order: SidebarListOrder,
+  /** Where Fixed puts a thread the user has not placed. */
+  newThreads: Schema.Literals(["top", "bottom"]),
+  changes: Schema.Struct({ compact: SidebarFieldChanges, detailed: SidebarFieldChanges }),
+});
+export type SidebarList = typeof SidebarList.Type;
+
+const SidebarShowFilter = Schema.Literals(["show", "hide", "only"]);
+
+/** What a saved view remembers. The hand order, and where it puts new threads, belong to every view. */
+export const SidebarViewContent = Schema.Struct({
+  group: SidebarListGroup,
+  folders: SidebarListFolders,
+  density: SidebarListDensity,
+  order: SidebarListOrder,
+  fields: SidebarFieldChanges,
+  filters: Schema.Struct({
+    projects: Schema.Array(Schema.String),
+    computers: Schema.Array(Schema.String),
+    automation: SidebarShowFilter,
+    remoteSubagents: SidebarShowFilter,
+    label: Schema.NullOr(Schema.String),
+    arc: Schema.NullOr(Schema.String),
+  }),
+});
+export type SidebarViewContent = typeof SidebarViewContent.Type;
+
+const SidebarSavedView = Schema.Struct({
+  id: Schema.String,
+  name: Schema.String,
+  content: SidebarViewContent,
+});
+const decodeSidebarSavedView = Schema.decodeUnknownOption(SidebarSavedView);
+const isReadableSidebarView = (view: unknown): view is typeof SidebarSavedView.Encoded =>
+  Option.isSome(decodeSidebarSavedView(view));
+/** One view this version cannot read is left out, and the rest stay. */
+export const SidebarSavedViews = Schema.Struct({
+  views: Schema.Array(Schema.Unknown),
+  appliedId: Schema.NullOr(Schema.String),
+}).pipe(
+  Schema.decodeTo(
+    Schema.Struct({
+      views: Schema.Array(SidebarSavedView),
+      /** The view last applied, which later changes are measured against. */
+      appliedId: Schema.NullOr(Schema.String),
+    }),
+    SchemaTransformation.transform<
+      {
+        readonly views: ReadonlyArray<typeof SidebarSavedView.Encoded>;
+        readonly appliedId: string | null;
+      },
+      { readonly views: ReadonlyArray<unknown>; readonly appliedId: string | null }
+    >({
+      decode: ({ views, appliedId }) => {
+        const readable = views.filter(isReadableSidebarView);
+        const applied = readable.some(({ id }) => id === appliedId);
+        return { views: readable, appliedId: applied ? appliedId : null };
+      },
+      encode: (saved) => saved,
+    }),
+  ),
+);
+export type SidebarSavedViews = typeof SidebarSavedViews.Type;
+
+const SidebarIds = Schema.Array(Schema.String);
+const SidebarArcHomes = Schema.Record(Schema.String, Schema.String);
+
 export const SidebarRowItems = Schema.Record(Schema.String, Schema.String);
 export type SidebarRowItems = typeof SidebarRowItems.Type;
 
@@ -749,6 +833,16 @@ export const ClientSettingsSchema = Schema.Struct({
     Schema.withDecodingDefault(Effect.succeed({})),
   ),
   initiativesEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+  // Absent until the web client carries over what it kept in browser storage and older settings.
+  sidebarList: ForwardCompatibleOptional(SidebarList),
+  sidebarSavedViews: ForwardCompatibleOptional(SidebarSavedViews),
+  // The hand order of active threads, by scoped thread key.
+  sidebarThreadOrder: ForwardCompatibleOptional(SidebarIds),
+  sidebarArcOrder: ForwardCompatibleOptional(SidebarIds),
+  // Closed arcs and folders.
+  sidebarClosedArcs: ForwardCompatibleOptional(SidebarIds),
+  // The arc that lists a thread's full row, by scoped thread key, where the user chose one.
+  sidebarArcHomes: ForwardCompatibleOptional(SidebarArcHomes),
   sidebarThreadTitleWrap: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   sidebarThreadDenseRows: Schema.optionalKey(Schema.Boolean),
   sidebarThreadSmallText: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
@@ -2756,6 +2850,12 @@ export const ClientSettingsPatch = Schema.Struct({
   threadDetailsUsageEnabled: Schema.optionalKey(Schema.Boolean),
   threadDetailsItems: Schema.optionalKey(Schema.Record(Schema.String, Schema.Boolean)),
   initiativesEnabled: Schema.optionalKey(Schema.Boolean),
+  sidebarList: Schema.optional(SidebarList),
+  sidebarSavedViews: Schema.optional(SidebarSavedViews),
+  sidebarThreadOrder: Schema.optional(SidebarIds),
+  sidebarArcOrder: Schema.optional(SidebarIds),
+  sidebarClosedArcs: Schema.optional(SidebarIds),
+  sidebarArcHomes: Schema.optional(SidebarArcHomes),
   sidebarThreadTitleWrap: Schema.optionalKey(Schema.Boolean),
   sidebarThreadDenseRows: Schema.optionalKey(Schema.Boolean),
   sidebarThreadSmallText: Schema.optionalKey(Schema.Boolean),

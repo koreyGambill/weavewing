@@ -515,31 +515,11 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: ["usage quota rate limit reset recover continue"],
   },
   {
-    id: "sidebar-details-line",
-    title: "Details line",
+    id: "sidebar-view",
+    title: "Thread list",
     to: "/settings/general",
     searchTerms: [
-      "sidebar thread rows two line multiline second line branch pull request agents changes",
-    ],
-  },
-  {
-    id: "sidebar-title-wrap",
-    title: "Wrap thread titles",
-    to: "/settings/general",
-    searchTerms: ["sidebar long titles truncate ellipsis cut off full title multiline"],
-  },
-  {
-    id: "sidebar-dense-rows",
-    title: "Dense rows",
-    to: "/settings/general",
-    searchTerms: ["sidebar thread rows compact single line"],
-  },
-  {
-    id: "sidebar-row-items",
-    title: "Thread row items",
-    to: "/settings/general",
-    searchTerms: [
-      "sidebar customize show hide order glyph project activity time pull requests agents subagents changes diff branch worktree terminal provider machine automation waiting",
+      "sidebar arcs group folders named groups saved views density compact detailed order recency fixed fields rows wrap titles dense smaller labels numbers project icons details line",
     ],
   },
   {
@@ -568,9 +548,9 @@ export const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "initiatives",
-    title: msg("Initiatives"),
+    title: msg("Arcs"),
     to: "/settings/labs",
-    searchTerms: ["groups", "goals"],
+    searchTerms: ["initiatives", "groups", "goals"],
   },
   {
     id: "linked-environments-beta",

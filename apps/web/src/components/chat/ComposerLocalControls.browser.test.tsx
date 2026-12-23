@@ -602,9 +602,9 @@ it("moves focus into each kind's list and closes on Escape from the list or the 
       .not.toBeInTheDocument();
     goalsButton().element().focus();
     await userEvent.keyboard("{Enter}");
-    await expect.element(area("Initiative goals")).toHaveFocus();
+    await expect.element(area("Arc goals")).toHaveFocus();
     await userEvent.keyboard("{Escape}");
-    await expect.element(area("Initiative goals")).not.toBeInTheDocument();
+    await expect.element(area("Arc goals")).not.toBeInTheDocument();
     expect(document.activeElement).toBe(goalsButton().element());
   } finally {
     goalsFixture.value = null;

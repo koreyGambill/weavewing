@@ -594,6 +594,6 @@ it("keeps answers and conversation history at the cutoff without consulting curr
   const historical = handoff(Date.parse(cutoff));
   assert.include(historical, "Ship Q1?");
   assert.include(historical, "Answered by the person: Yes");
-  assert.include(historical, "Initiative and goal statuses at this reply are unknown.");
+  assert.include(historical, "Arc and goal statuses at this reply are unknown.");
   assert.notInclude(historical, "Saved answers omitted with those cards");
 });

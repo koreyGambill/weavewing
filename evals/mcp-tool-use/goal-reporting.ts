@@ -257,7 +257,7 @@ export function reportingWorld(scenario: ReportingCase) {
       const group = groups.find(({ id }) => id === args.groupId && id === goalId);
       return group
         ? ok({ groups: [group], documentLinks: [] })
-        : error("The initiative or goal is outside this thread's document scope.");
+        : error("The arc or goal is outside this thread's document scope.");
     }
     if (args.goalId !== undefined) {
       if (args.history !== undefined || args.leadThreadId !== undefined)

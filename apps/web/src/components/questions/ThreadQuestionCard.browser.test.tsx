@@ -1046,7 +1046,7 @@ it(
       .element(page.getByRole("menuitemradio", { name: "Unavailable goal" }))
       .toBeDisabled();
     const before = writes.sent.length;
-    await userEvent.click(page.getByRole("menuitemradio", { name: "Initiative Ship" }));
+    await userEvent.click(page.getByRole("menuitemradio", { name: "Arc Ship" }));
     await vi.waitFor(() =>
       expect(writes.sent.slice(before)).toEqual([
         { threadId: threadRef.threadId, id: "Q8", targetGroupId: SHIP },
@@ -1064,7 +1064,7 @@ it(
     using _restore = { [Symbol.dispose]: () => toast.mockRestore() };
     const refreshesBefore = writes.refreshes;
     await userEvent.click(trigger);
-    writes.refuseNext = `${LAUNCH} is not an open initiative or goal in this environment.`;
+    writes.refuseNext = `${LAUNCH} is not an open arc or goal in this environment.`;
     await userEvent.click(page.getByRole("menuitemradio", { name: "Goal Ship / Launch" }));
     await vi.waitFor(() => expect(writes.refuseNext).toBeNull());
     // The refusal is said, and the card refetches what the server holds.
@@ -1123,12 +1123,10 @@ it(
     await using screen = await renderCard({ ...openQuestion, kind: "task", targetGroupId: SHIP });
     const tag = screen.getByRole("button", { name: "Goal for Q8: Ship" });
     await expect.element(tag).toBeDisabled();
-    await expect
-      .element(tag)
-      .toHaveAttribute("aria-description", "Q8 is tagged with initiative Ship.");
+    await expect.element(tag).toHaveAttribute("aria-description", "Q8 is tagged with arc Ship.");
     await userEvent.hover(tag.element().parentElement!);
     await expect
-      .element(page.getByText("Q8 is tagged with initiative Ship.", { exact: true }))
+      .element(page.getByText("Q8 is tagged with arc Ship.", { exact: true }))
       .toBeVisible();
   }),
 );

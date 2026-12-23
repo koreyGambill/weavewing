@@ -158,12 +158,12 @@ function InitiativesRow() {
     <SettingsRow
       devicePreference
       {...searchableSetting("initiatives")}
-      description="Show initiative status, goals and thread links."
+      description="An arc is an outcome with any number of threads. Show its status, goals and threads."
       control={
         <Switch
           checked={enabled}
           onCheckedChange={(checked) => void updateClientSettings({ initiativesEnabled: checked })}
-          aria-label="Initiatives"
+          aria-label="Arcs"
         />
       }
     />

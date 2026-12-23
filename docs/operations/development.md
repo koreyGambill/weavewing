@@ -74,8 +74,8 @@ recent projects and their stopped threads. It drops scheduled tasks, pending wor
 and links to other environments, so the dev server never runs the developer's agents or reaches
 their other machines. Raise `--projects` and `--threads-per-project` for more data.
 Pass `--keep-lead <thread-id>` to include a specific lead even if it is running.
-The dev copy keeps the lead as an inactive thread with its initiatives, goals, and questions,
-including referenced HTML mocks; a question keeps its initiative or goal tag only when that group
+The dev copy keeps the lead as an inactive thread with its arcs, goals, and questions,
+including referenced HTML mocks; a question keeps its arc or goal tag only when that arc or goal
 was kept. It omits the lead's turn history and runtime state and
 disables automatic settlement for that copy so it stays visible after you answer the last
 question. Use a fresh `--base-dir` if the destination already has workspaces or attachments.

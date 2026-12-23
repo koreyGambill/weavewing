@@ -32,7 +32,7 @@ export const FlagToolkit = Toolkit.make(
         MessageId.annotate({ description: "Your message to flag, whole or where `quote` is." }),
       ),
       targetGroupId: Schema.optional(
-        GroupId.annotate({ description: "Id of the open goal or initiative it belongs to." }),
+        GroupId.annotate({ description: "Id of the open goal or arc it belongs to." }),
       ),
     }),
     success: Schema.Struct({

@@ -16,7 +16,7 @@ import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../
 
 const events = [
   { value: "goal-finished", label: "Goal finished" },
-  { value: "initiative-done", label: "Initiative done" },
+  { value: "initiative-done", label: "Arc done" },
 ] as const satisfies ReadonlyArray<{ value: ChannelEventKind; label: string }>;
 const ALL = "all";
 
@@ -49,7 +49,7 @@ export function ChannelSubscriptions({
     })),
     ...initiatives.map((group) => ({
       value: `initiative:${group.id}`,
-      label: `Initiative: ${group.name}`,
+      label: `Arc: ${group.name}`,
     })),
   ];
   const [draft, setDraft] = useState<{ event: ChannelEventKind; source: string } | null>(null);
@@ -57,7 +57,7 @@ export function ChannelSubscriptions({
     sources.find((source) => source.value === sourceKey(subscription.from))?.label ??
     (subscription.from?.kind === "project"
       ? "A project that was removed"
-      : "An initiative that was removed");
+      : "An arc that was removed");
 
   const add = () => {
     if (!draft) return;

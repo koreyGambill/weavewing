@@ -20,7 +20,7 @@ export function reportGroupMutation<A, E>(result: AtomCommandResult<A, E>, title
   );
 }
 
-export function useGroupMutation(title = "Could not update groups") {
+export function useGroupMutation(title = "Could not update the folder or arc") {
   const dispatch = useAtomCommand(groupEnvironment.dispatch);
   return async (request: Parameters<typeof dispatch>[0]) => {
     const result = await dispatch(request);

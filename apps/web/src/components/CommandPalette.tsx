@@ -1429,8 +1429,8 @@ function OpenCommandPaletteDialog(props: {
       actionItems.push({
         kind: "action",
         value: `action:new-${kind}`,
-        title: `New ${kind}`,
-        searchTerms: [kind, "create"],
+        title: kind === "initiative" ? "New arc" : "New thread folder",
+        searchTerms: kind === "initiative" ? ["arc", kind, "create"] : ["folder", kind, "create"],
         icon: <FolderPlusIcon className={ITEM_ICON_CLASS} />,
         run: async () => {
           props.onCreateGroup({
@@ -1449,14 +1449,14 @@ function OpenCommandPaletteDialog(props: {
       actionItems.push({
         kind: "submenu",
         value: "action:open-initiatives",
-        title: "Initiatives",
-        searchTerms: ["initiative", "open", "objective"],
+        title: "Arcs",
+        searchTerms: ["arc", "initiative", "initiatives", "open", "objective"],
         icon: <FolderIcon className={ITEM_ICON_CLASS} />,
         addonIcon: <FolderIcon className={ADDON_ICON_CLASS} />,
         groups: [
           {
             value: "initiatives",
-            label: "Initiatives",
+            label: "Arcs",
             items: open.map((group) => ({
               kind: "action" as const,
               value: `action:open-initiative:${group.id}`,
@@ -1478,8 +1478,8 @@ function OpenCommandPaletteDialog(props: {
       actionItems.push({
         kind: "submenu",
         value: "action:done-initiatives",
-        title: "Done initiatives",
-        searchTerms: ["initiative", "done", "reopen"],
+        title: "Done arcs",
+        searchTerms: ["arc", "initiative", "initiatives", "done", "reopen"],
         icon: <FolderIcon className={ITEM_ICON_CLASS} />,
         addonIcon: <FolderIcon className={ADDON_ICON_CLASS} />,
         groups: done.map((group) => ({
@@ -1528,8 +1528,8 @@ function OpenCommandPaletteDialog(props: {
     actionItems.push({
       kind: "action",
       value: done ? "action:reopen-current-initiative" : "action:mark-initiative-done",
-      title: done ? "Reopen initiative" : "Mark initiative done",
-      searchTerms: [group.name, "initiative", "status", done ? "reopen" : "done"],
+      title: done ? "Reopen arc" : "Mark arc done",
+      searchTerms: [group.name, "arc", "initiative", "status", done ? "reopen" : "done"],
       icon: done ? (
         <RotateCcwIcon className={ITEM_ICON_CLASS} />
       ) : (
@@ -1555,14 +1555,19 @@ function OpenCommandPaletteDialog(props: {
       actionItems.push({
         kind: "submenu",
         value: "action:add-thread-to-group",
-        title: "Add thread to group",
-        searchTerms: ["group", "membership", ...(initiativesEnabled ? ["initiative"] : [])],
+        title: initiativesEnabled ? "Add to arc or thread folder" : "Add to thread folder",
+        searchTerms: [
+          "add thread to group",
+          "folder",
+          "membership",
+          ...(initiativesEnabled ? ["arc", "initiative"] : []),
+        ],
         icon: <FolderPlusIcon className={ITEM_ICON_CLASS} />,
         addonIcon: <FolderPlusIcon className={ADDON_ICON_CLASS} />,
         groups: [
           {
             value: "add-thread-to-group",
-            label: "Groups",
+            label: initiativesEnabled ? "Arcs and thread folders" : "Thread folders",
             items: choices.map((group) => ({
               kind: "action",
               value: `action:add-thread-to-group:${group.id}`,
@@ -1882,8 +1887,8 @@ function OpenCommandPaletteDialog(props: {
       actionItems.push({
         kind: "action",
         value: add ? "action:add-goal" : "action:open-initiative",
-        title: add ? "Add goal" : "Open initiative",
-        searchTerms: [activeInitiative.name, "initiative", "goal"],
+        title: add ? "Add goal" : "Open arc",
+        searchTerms: [activeInitiative.name, "arc", "initiative", "goal"],
         icon: <FolderIcon className={ITEM_ICON_CLASS} />,
         run: async () => {
           openInitiative(initiativeEnvironmentId, activeInitiative.id, add);
@@ -2121,7 +2126,7 @@ function OpenCommandPaletteDialog(props: {
     kind: "action",
     value: "action:workmap",
     title: "Workmap",
-    searchTerms: ["workmap", "map", "initiatives", "lanes", "canvas", "stalled", "work"],
+    searchTerms: ["workmap", "map", "arcs", "initiatives", "lanes", "canvas", "stalled", "work"],
     icon: <work.icon className={ITEM_ICON_CLASS} />,
     run: async () => {
       useToolSidebarStore
@@ -2135,7 +2140,7 @@ function OpenCommandPaletteDialog(props: {
       kind: "action",
       value: "action:workmap-thread",
       title: "Open in Workmap",
-      searchTerms: ["workmap", "map", "locate", "current thread", "initiative"],
+      searchTerms: ["workmap", "map", "locate", "current thread", "arc", "initiative"],
       icon: <work.icon className={ITEM_ICON_CLASS} />,
       run: async () => {
         openThreadInWorkmap(threadRef);

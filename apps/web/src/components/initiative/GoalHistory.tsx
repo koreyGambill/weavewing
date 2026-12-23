@@ -107,7 +107,7 @@ export function GoalHistory({
           return (
             <li key={entry.sequence} className="py-2">
               <p className="break-words">
-                {descriptions.length ? descriptions.join(" · ") : "Group details changed"}
+                {descriptions.length ? descriptions.join(" · ") : "Details changed"}
               </p>
               <div className="flex flex-wrap items-baseline justify-between gap-x-4 text-muted-foreground">
                 <span className="flex flex-wrap items-baseline gap-x-1">

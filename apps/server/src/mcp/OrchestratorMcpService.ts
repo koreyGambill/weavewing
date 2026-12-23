@@ -1513,7 +1513,9 @@ const make = Effect.gen(function* () {
   const hostPath = Option.getOrUndefined(yield* Effect.serviceOption(Path.Path));
   const groupService = yield* Effect.serviceOption(GroupService.GroupService);
   const requireGroups = Effect.fromOption(groupService).pipe(
-    Effect.mapError(() => failure("orchestration_error", "Groups are unavailable.")),
+    Effect.mapError(() =>
+      failure("orchestration_error", "Arcs, goals and folders are unavailable."),
+    ),
   );
   const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
   const providerAdapters = yield* ProviderAdapterRegistry.ProviderAdapterRegistryV2;
@@ -3580,7 +3582,7 @@ const make = Effect.gen(function* () {
         if (input.goalId !== undefined) {
           return yield* failure(
             "invalid_request",
-            "A goal helper must run in the same environment as its initiative.",
+            "A goal helper must run in the same environment as its arc.",
           );
         }
         const scope = yield* requireThreadScope(callerScope, "delegate_task");
@@ -4348,7 +4350,10 @@ const make = Effect.gen(function* () {
           return yield* failure("invalid_request", "Use groupId on its own.");
         if (parent === undefined)
           return yield* failure("target_required", "Read document links from a Weavewing thread.");
-        yield* assertNotLinked({ scope, caller: parent.thread }, "read group document links");
+        yield* assertNotLinked(
+          { scope, caller: parent.thread },
+          "read arc and goal document links",
+        );
         const snapshot = yield* service
           .list(parent.thread.id)
           .pipe(Effect.mapError(threadManagementFailure));
@@ -4364,7 +4369,7 @@ const make = Effect.gen(function* () {
         )
           return yield* failure(
             "invalid_request",
-            "The initiative or goal is outside this thread's document scope.",
+            "The arc or goal is outside this thread's document scope.",
           );
         const links = group.documentLinks ?? [];
         const documents = attachedDocuments;
@@ -4486,7 +4491,7 @@ const make = Effect.gen(function* () {
                 .pipe(Effect.mapError(threadManagementFailure));
               const byId = new Map(groups.map((group) => [group.id, group]));
               if (byId.get(input.initiativeId)?.kind !== "initiative")
-                return yield* failure("invalid_request", "initiativeId must be an initiative.");
+                return yield* failure("invalid_request", "initiativeId must be the id of an arc.");
               if (input.parentGoalId !== undefined) {
                 let ancestor = byId.get(input.parentGoalId);
                 while (ancestor !== undefined && ancestor.kind === "goal")
@@ -4497,7 +4502,7 @@ const make = Effect.gen(function* () {
                 )
                   return yield* failure(
                     "invalid_request",
-                    "parentGoalId must be a goal in the initiative named by initiativeId.",
+                    "parentGoalId must be a goal in the arc named by initiativeId.",
                   );
               }
               commands.push({
@@ -4641,7 +4646,7 @@ const make = Effect.gen(function* () {
                 )
                   return yield* failure(
                     "invalid_request",
-                    "The initiative or goal is outside this thread's document scope.",
+                    "The arc or goal is outside this thread's document scope.",
                   );
                 const run = ThreadManagementService.latestActiveRun(parent);
                 if (
@@ -4791,7 +4796,7 @@ const make = Effect.gen(function* () {
           caller = parent;
           yield* assertNotLinked(
             { scope, caller: parent?.thread },
-            "change this environment's groups",
+            "change this environment's arcs, goals and folders",
           );
           yield* assertLiveCallerForOtherThread(scope, parent, target);
           yield* assertTargetWithinLimits(limits, target.thread);
@@ -4892,7 +4897,7 @@ const make = Effect.gen(function* () {
             );
           }),
           Effect.catch((cause) =>
-            Effect.logWarning("Could not restore questions after resuming a goal or initiative", {
+            Effect.logWarning("Could not restore questions after resuming a goal or arc", {
               cause,
             }).pipe(Effect.as("")),
           ),

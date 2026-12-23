@@ -180,7 +180,7 @@ describe("view tiles", () => {
   });
 
   it.each([
-    ["initiative", "work-map:initiative", "Initiative"],
+    ["initiative", "work-map:initiative", "Arc"],
     ["bitwing", "work-map:bitwing", "Bitwing"],
   ] as const)("reopens a saved %s tile and layout area as that Work tab", (key, tab, title) => {
     const stored = { id: `view:${key}`, kind: "view", viewId: key };

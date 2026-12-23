@@ -204,7 +204,7 @@ function renderGoals(entries: ReadonlyArray<Entry>, now: number, instruction: st
   for (const { goal: entry, reasons } of entries) {
     if (entry.initiative !== initiative) {
       initiative = entry.initiative;
-      lines.push(`Initiative ${quote(initiative, MAX_NAME_CHARS)}`);
+      lines.push(`Arc ${quote(initiative, MAX_NAME_CHARS)}`);
     }
     const { goal } = entry;
     const changed = reasons.length > 0;

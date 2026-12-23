@@ -6,11 +6,12 @@ import { type DragEvent, memo } from "react";
 import { cn } from "~/lib/utils";
 import type { SidebarProjectSnapshot } from "../../sidebarProjectGrouping";
 import { useUiStateStore } from "../../uiStateStore";
+import { useNeeds } from "./SidebarArcs";
 import { isProjectFolderDrag } from "./sidebarFolderDrag";
 import { resolveSidebarFolderDot, resolveThreadLastVisitedAt } from "../Sidebar.logic";
 import { ProjectFavicon } from "../ProjectFavicon";
 import { Button } from "../ui/button";
-import { activeThreadBorder } from "./SidebarThreadRow";
+import { activeThreadBorder } from "./sidebarRowStyles";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 
 const FOLDER_DOT_CLASS_NAME = {
@@ -37,9 +38,14 @@ export function sidebarFolderRowId(projectKey: string) {
  * The status dot keeps attention on threads inside a closed folder.
  */
 export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHeader(props: {
+  rowId: string;
+  /** The tree row of the folder it is in. */
+  navigationParent?: string | undefined;
+  className?: string | undefined;
   group: SidebarProjectSnapshot;
   collapsed: boolean;
   hiddenThreads: readonly EnvironmentThreadShell[];
+  waitingCards: ReadonlySet<string>;
   /** Set while the closed folder hides the open thread, so the header carries its selection. */
   openThreadOutline?: "green" | "yellow" | undefined;
   revealOpenThread?: ((row: HTMLElement) => (() => void) | undefined) | undefined;
@@ -57,15 +63,16 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
     readonly onDragEnd: () => void;
   } | null;
 }) {
-  const { group, collapsed, hiddenThreads, reorder, selected, dropSide } = props;
+  const { rowId, group, collapsed, hiddenThreads, reorder, selected, dropSide } = props;
   const holdsOpenThread = props.openThreadOutline !== undefined;
   const sideOf = (event: DragEvent<HTMLElement>) => {
     const bounds = event.currentTarget.getBoundingClientRect();
     return event.clientY < bounds.top + bounds.height / 2 ? "before" : "after";
   };
-  const rowId = sidebarFolderRowId(group.projectKey);
   const localLastVisitedAtById = useUiStateStore((state) => state.threadLastVisitedAtById);
-  const dot = collapsed
+  // The rows' own reading of what needs the user, which also counts waiting cards.
+  const { needKeys } = useNeeds(hiddenThreads, props.waitingCards);
+  const statusDot = collapsed
     ? resolveSidebarFolderDot(
         hiddenThreads.map((thread) => ({
           ...thread,
@@ -78,11 +85,13 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
         })),
       )
     : null;
+  const dot = needKeys.length > 0 && statusDot !== "failed" ? "attention" : statusDot;
   return (
     <li
       data-testid="sidebar-project-folder"
+      data-sidebar-needs={needKeys.length > 0 ? JSON.stringify(needKeys) : undefined}
       data-sidebar-group-header={rowId}
-      className="group/project-folder relative mt-2 list-none first:mt-0"
+      className={cn("group/project-folder relative mt-2 list-none first:mt-0", props.className)}
       {...(reorder === null
         ? {}
         : {
@@ -112,6 +121,7 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
         type="button"
         ref={(row) => (row === null ? undefined : props.revealOpenThread?.(row))}
         data-sidebar-row={rowId}
+        data-sidebar-parent={props.navigationParent}
         aria-expanded={!collapsed}
         aria-current={holdsOpenThread || undefined}
         data-workspace-focus-default={holdsOpenThread ? "" : undefined}
@@ -136,7 +146,7 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
         }}
         data-selected={selected || undefined}
         className={cn(
-          "flex h-8 w-full cursor-pointer items-center @max-[15rem]/thread-list:h-7 gap-2.5 rounded-(--control-radius) px-(--sidebar-row-content-inset) text-left outline-none hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+          "flex h-8 w-full cursor-pointer items-center @max-[15rem]/thread-list:h-7 gap-2.5 @max-[11rem]/thread-list:gap-1.5 rounded-(--control-radius) px-(--sidebar-row-content-inset) text-left outline-none hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
           holdsOpenThread
             ? "bg-sidebar-row-active hover:bg-sidebar-row-active"
             : selected && "bg-sidebar-row-selected",
@@ -151,7 +161,7 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
           )}
         />
         <ProjectFavicon project={group} className="size-4 shrink-0" />
-        <span className="min-w-0 flex-1 truncate text-base font-semibold text-sidebar-foreground/90">
+        <span className="min-w-0 flex-1 truncate text-sm font-semibold text-sidebar-foreground/90">
           {group.displayName}
         </span>
         {holdsOpenThread ? <span className="sr-only">, holds the open thread</span> : null}
@@ -160,7 +170,7 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
             <span className="sr-only">{FOLDER_DOT_LABEL[dot]}</span>
           </span>
         ) : null}
-        <span className="min-w-6 shrink-0 text-right text-xs tabular-nums text-sidebar-muted-foreground group-hover/project-folder:invisible [:where([class~='group/project-folder']):has([data-sidebar-action-for]:focus)_&]:invisible pointer-coarse:invisible">
+        <span className="min-w-6 shrink-0 text-right empty:@max-[11rem]/thread-list:hidden text-xs tabular-nums text-sidebar-muted-foreground group-hover/project-folder:invisible [:where([class~='group/project-folder']):has([data-sidebar-action-for]:focus)_&]:invisible pointer-coarse:invisible">
           {collapsed && hiddenThreads.length > 0 ? hiddenThreads.length : null}
         </span>
       </button>

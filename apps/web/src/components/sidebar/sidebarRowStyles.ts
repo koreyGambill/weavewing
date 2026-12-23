@@ -1,0 +1,47 @@
+import { cn } from "~/lib/utils";
+import type { SidebarNeedTone } from "./sidebarArcs.logic";
+
+export const draftSurfaceClassName = "bg-warning/4 hover:bg-warning/8";
+export const draftPenClassName = "size-3 shrink-0 text-warning-foreground";
+
+export const SIDEBAR_SORTABLE_DRAG_DISABLED = { draggable: true } as const;
+
+export const SIDEBAR_NEED_CLASS_NAME: Record<SidebarNeedTone, string> = {
+  approve: "text-warning-foreground",
+  ask: "text-warning-foreground",
+  limit: "text-warning-foreground",
+  fail: "text-error-foreground",
+};
+
+/** How many folders a row is in, as far as the list shows it. */
+export type SidebarFolderDepth = 0 | 1 | 2;
+
+const EDGE =
+  "before:pointer-events-none before:absolute before:bottom-0 before:-z-10 before:border-sidebar-folder-edge";
+// Reaches past the empty items that can sit between two rows.
+// A folder in a folder draws both edges, its own beside the outer one.
+const EDGES = {
+  1: "before:-start-1 before:border-s-4",
+  2: "ms-2 before:-start-3 before:w-3 before:border-x-4",
+} as const;
+
+/**
+ * One slice of the thick edge along an open folder. Each list item draws its own, up to the item
+ * above it, so rows stay direct children of the list that moves them.
+ */
+export const sidebarFolderEdge = (depth: SidebarFolderDepth, above = "before:-top-1.5") =>
+  depth === 0 ? undefined : cn(EDGE, EDGES[depth], above);
+
+/** The thinner line beside everything an open arc lists, inside its folder's edge. */
+export const SIDEBAR_ARC_LINE =
+  "after:pointer-events-none after:absolute after:-top-0.5 after:bottom-0 after:start-1 after:z-10 after:w-0.75 after:bg-sidebar-arc-line";
+
+export function activeThreadBorder(color: "green" | "yellow" | undefined) {
+  if (color === undefined) return;
+  return cn(
+    "ring-1 ring-inset",
+    color === "green"
+      ? "ring-(color:--weavewing-green) focus-visible:ring-(color:--weavewing-green)"
+      : "ring-(color:--weavewing-yellow) focus-visible:ring-(color:--weavewing-yellow)",
+  );
+}

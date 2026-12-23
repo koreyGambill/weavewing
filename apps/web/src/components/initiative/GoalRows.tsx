@@ -555,7 +555,7 @@ export function GoalRow({
             )
           )}
         </TooltipTrigger>
-        <TooltipPopup>{`${new Date(goalCheckedAt(goal)).toLocaleString()}${stale ? " · Not confirmed for 24 hours while the initiative had activity." : ""}`}</TooltipPopup>
+        <TooltipPopup>{`${new Date(goalCheckedAt(goal)).toLocaleString()}${stale ? " · Not confirmed for 24 hours while the arc had activity." : ""}`}</TooltipPopup>
       </Tooltip>
       {stale && mutation.allowed && (
         <Button
@@ -772,7 +772,7 @@ export function GoalRow({
                   >
                     <ClockIcon aria-label="Stale goal" className="size-3" />
                   </TooltipTrigger>
-                  <TooltipPopup>{`Lead note last checked ${new Date(goalCheckedAt(goal)).toLocaleString()}, not confirmed for 24 hours while the initiative had activity.`}</TooltipPopup>
+                  <TooltipPopup>{`Lead note last checked ${new Date(goalCheckedAt(goal)).toLocaleString()}, not confirmed for 24 hours while the arc had activity.`}</TooltipPopup>
                 </Tooltip>
               )}
               {current.at && (

@@ -377,7 +377,7 @@ export function ComposerContextSheet(props: {
               <View className="gap-3">
                 <ContextField label="Goal" value={record.title} />
                 {record.initiative ? (
-                  <ContextField label="Initiative" value={record.initiative.name} />
+                  <ContextField label="Arc" value={record.initiative.name} />
                 ) : null}
               </View>
             ) : null}

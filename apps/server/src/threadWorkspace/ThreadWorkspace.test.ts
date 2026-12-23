@@ -1410,7 +1410,7 @@ it.effect("tags a question with an open initiative or goal and mirrors the tag",
       .pipe(Effect.flip);
     expect(refusal).toMatchObject({
       code: "invalid",
-      message: `${closedGoal} is not an open initiative or goal in this environment.`,
+      message: `${closedGoal} is not an open arc or goal in this environment.`,
     });
     expect((yield* h.service.get({ threadId })).questions).toHaveLength(3);
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
@@ -1514,7 +1514,7 @@ it.effect("retags a waiting question and changes nothing else", () =>
       );
     expect(yield* refused("Q1", closedGoal)).toEqual([
       "invalid",
-      `${closedGoal} is not an open initiative or goal in this environment.`,
+      `${closedGoal} is not an open arc or goal in this environment.`,
     ]);
     expect(yield* refused("Q3", openGoal)).toEqual([
       "invalid",

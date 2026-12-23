@@ -1723,7 +1723,7 @@ describe("orchestrator MCP toolkit", () => {
           });
           expect(underInitiative.content[0]).toMatchObject({
             type: "text",
-            text: expect.stringContaining("only under a plain group"),
+            text: expect.stringContaining("only under a folder"),
           });
           const organized = (yield* groups.list()).groups;
           expect(organized.find(({ id }) => id === folderId)).toMatchObject({

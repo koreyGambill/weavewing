@@ -879,8 +879,8 @@ it("offers lock controls for thread views, and for Work on a thread tab or under
 });
 
 it("names Bitwing among the locked Work tabs only where it is offered", () => {
-  expect(workLockSubject(true)).toBe("Initiative, Environments, Activity and Bitwing");
-  expect(workLockSubject(false)).toBe("Initiative, Environments and Activity");
+  expect(workLockSubject(true)).toBe("Arc, Environments, Activity and Bitwing");
+  expect(workLockSubject(false)).toBe("Arc, Environments and Activity");
 });
 
 describe("Initiative and Bitwing inside Work", () => {

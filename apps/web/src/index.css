@@ -330,6 +330,9 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(weave-mo
   --color-sidebar-row-active: var(--sidebar-row-active);
   --color-sidebar-row-selected: var(--sidebar-row-selected);
   --color-sidebar-border: var(--contrast-sidebar-border);
+  /* Opaque, so overlapping slices neither darken nor leave a gap when the display is scaled. */
+  --color-sidebar-folder-edge: color-mix(in srgb, var(--sidebar-foreground) 40%, var(--sidebar));
+  --color-sidebar-arc-line: color-mix(in srgb, var(--primary) 55%, var(--sidebar));
   --radius-sm: calc(var(--radius) - 4px);
   --radius-md: calc(var(--radius) - 2px);
   --radius-lg: var(--radius);
@@ -2793,47 +2796,28 @@ code {
   outline-offset: -2px;
 }
 
-.thread-glyph-working {
-  overflow: visible;
+.thread-glyph-orbit {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  transform: rotate(-25deg) scale(1, 0.62);
+}
+.thread-glyph-orbit-tight {
+  transform: rotate(-25deg) scale(0.66, 0.41);
 }
 .thread-glyph-ember {
-  --thread-glyph-orbit-duration: 2.4s;
-  transform-box: view-box;
-  transform-origin: 50% 50%;
-  animation: thread-glyph-orbit var(--thread-glyph-orbit-duration) steps(36) infinite;
-  animation-play-state: var(--visible-animation-state, paused);
-  will-change: var(--visible-animation-will-change, auto);
+  position: absolute;
+  inset: -75%;
+  width: 250%;
+  height: 250%;
+  max-width: none;
 }
 .thread-glyph-ember-primary {
   color: light-dark(var(--thread-glyph-trace-light), var(--thread-glyph-trace-dark));
 }
 .thread-glyph-ember-secondary {
-  animation-delay: calc(var(--thread-glyph-orbit-duration) / -2);
   transform: rotate(180deg);
 }
-.thread-glyph-ember circle {
-  filter: drop-shadow(0 0 1px currentColor);
-}
-@keyframes thread-glyph-orbit {
-  0% {
-    transform: rotate(0deg) scale(0.9);
-    opacity: 0.4;
-  }
-  50% {
-    transform: rotate(180deg) scale(1.1);
-    opacity: 1;
-  }
-  100% {
-    transform: rotate(360deg) scale(0.9);
-    opacity: 0.4;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .thread-glyph-ember {
-    animation: none;
-  }
-}
-
 [data-tools-theme] {
   --workspace-canvas-base: var(--app-theme-canvas);
   --workspace-overlay-surface: var(--app-theme-surface);

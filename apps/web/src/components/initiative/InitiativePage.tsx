@@ -120,7 +120,7 @@ export function InitiativeTool({
   if (!enabled)
     return (
       <p role="status" className="p-3 text-sm text-muted-foreground">
-        Initiatives are turned off.
+        Arcs are turned off.
       </p>
     );
 
@@ -145,7 +145,7 @@ export function InitiativeTool({
           initiative.id === groupId && (!encodedEnvironment || candidate === environmentId),
       )
     : undefined;
-  const allLabel = `All initiatives (${choices.length})`;
+  const allLabel = `All arcs (${choices.length})`;
 
   function browse() {
     setCatalogueRevision((revision) => revision + 1);
@@ -159,7 +159,7 @@ export function InitiativeTool({
   }
 
   return (
-    <section aria-label="Initiative" className="@container/initiative flex min-h-0 min-w-0 flex-1">
+    <section aria-label="Arc" className="@container/initiative flex min-h-0 min-w-0 flex-1">
       <div
         className={cn(
           "min-h-0 min-w-0 flex-1 flex-col",
@@ -218,12 +218,11 @@ function catalogueEmptyMessage(connected: Atom.Type<typeof connectedGroupReadSta
         state.kind === "loading" || (state.kind === "readable" && state.result._tag === "Initial"),
     )
   )
-    return "Loading initiatives…";
+    return "Loading arcs…";
   if (connected.some(({ state }) => state.kind === "readable" && state.result._tag === "Success"))
-    return "No initiatives yet.";
-  if (connected.some(({ state }) => state.kind === "readable"))
-    return "Could not load initiatives.";
-  return "You need read access to view initiatives.";
+    return "No arcs yet.";
+  if (connected.some(({ state }) => state.kind === "readable")) return "Could not load arcs.";
+  return "You need read access to view arcs.";
 }
 
 function InitiativeDetails({
@@ -261,14 +260,14 @@ function InitiativeDetails({
     ({ state }) => state.kind === "readable" && state.result._tag === "Failure",
   );
   const message = !groupId
-    ? "Initiative not found."
+    ? "Arc not found."
     : loading
-      ? "Loading initiative…"
+      ? "Loading arc…"
       : !readable
-        ? "You need read access to view this initiative."
+        ? "You need read access to view this arc."
         : failed
-          ? "Could not load the initiative."
-          : "Initiative not found.";
+          ? "Could not load the arc."
+          : "Arc not found.";
 
   return (
     <>
@@ -359,7 +358,7 @@ function InitiativeContent({
                 })
               }
             >
-              Reopen initiative
+              Reopen arc
             </Button>
           ) : (
             <div className="w-fit shrink-0">
@@ -376,7 +375,7 @@ function InitiativeContent({
                     });
                 }}
               >
-                <SelectTrigger size="xs" variant="ghost" aria-label="Initiative status">
+                <SelectTrigger size="xs" variant="ghost" aria-label="Arc status">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectPopup>
@@ -407,14 +406,12 @@ function InitiativeContent({
         {canEdit && (
           <Menu>
             <MenuTrigger
-              render={
-                <Button size="icon-xs" variant="ghost-muted" aria-label="Initiative actions" />
-              }
+              render={<Button size="icon-xs" variant="ghost-muted" aria-label="Arc actions" />}
             >
               <MoreHorizontalIcon />
             </MenuTrigger>
             <MenuPopup align="end">
-              <MenuItem onClick={() => setEditing(true)}>Edit initiative</MenuItem>
+              <MenuItem onClick={() => setEditing(true)}>Edit arc</MenuItem>
             </MenuPopup>
           </Menu>
         )}
@@ -487,7 +484,7 @@ function InitiativeContent({
                 />
               </Block>
             )}
-            <section aria-label="Initiative history" className="order-8 px-4 py-3">
+            <section aria-label="Arc history" className="order-8 px-4 py-3">
               <Button
                 size="xs"
                 variant="ghost-muted"
@@ -525,7 +522,7 @@ function InitiativeContent({
                 </ThreadOpenLink>
               ) : (
                 <p className="text-sm text-muted-foreground">
-                  {canEdit ? "No lead thread. Choose one in Edit initiative." : "No lead thread."}
+                  {canEdit ? "No lead thread. Choose one in Edit arc." : "No lead thread."}
                 </p>
               )}
             </Block>
@@ -543,7 +540,7 @@ function InitiativeContent({
                 <p className="text-sm text-muted-foreground">
                   {incomplete
                     ? "No tagged question found in the threads that can be checked."
-                    : "No question tagged with this initiative or its goals waits on you."}
+                    : "No question tagged with this arc or its goals waits on you."}
                 </p>
               ) : (
                 <ul>
@@ -838,7 +835,7 @@ function InitiativeEditor({
           }}
         >
           <DialogHeader>
-            <DialogTitle>Edit initiative</DialogTitle>
+            <DialogTitle>Edit arc</DialogTitle>
           </DialogHeader>
           <DialogPanel>
             <label className="grid gap-1.5 text-sm">
@@ -875,7 +872,7 @@ function InitiativeEditor({
           </DialogPanel>
           <DialogFooter>
             <Button type="submit" disabled={!name.trim() || !mutation.allowed || mutation.pending}>
-              Save initiative
+              Save arc
             </Button>
           </DialogFooter>
         </form>
