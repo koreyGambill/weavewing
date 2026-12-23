@@ -203,16 +203,20 @@ function RunningThreads({ threads }: Pick<GoalBrief, "threads">) {
     <span className="text-muted-foreground">
       <ThreadOpenLink
         className="text-foreground underline decoration-border underline-offset-2 hover:decoration-foreground"
-        thread={first.link.thread}
+        thread={first.thread}
       >
-        {first.shell?.title ?? "A thread"}
+        {first.title}
       </ThreadOpenLink>
       {first.state !== "running" && ` ${assignmentStateLabel(first.state)}`}
       {rest > 0 && ` and ${rest}\u00a0more\u00a0${rest === 1 ? "thread" : "threads"}`}
       {first.at && (
         <span className="whitespace-nowrap tabular-nums">
           {"\u00a0· "}
-          <LiveElapsed environmentId={first.link.thread.environmentId} at={first.at} />
+          {first.state === "running" || first.state === "starting" ? (
+            <LiveElapsed environmentId={first.thread.environmentId} at={first.at} />
+          ) : (
+            <GoalAge at={first.at} />
+          )}
         </span>
       )}
     </span>

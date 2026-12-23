@@ -37,6 +37,8 @@ const groupHistory = createEnvironmentGuardedRpcQueryAtomFamily(connectionAtomRu
   tag: WS_METHODS.groupsHistory,
   staleTimeMs: 0,
   idleTtlMs: 0,
+  // An open timeline reads again when an arc or goal changes.
+  refreshTrigger: ({ environmentId }) => groupProjectionLive({ environmentId, input: {} }),
 });
 
 /** The newest page of an arc's recorded changes, or null until it is readable. */

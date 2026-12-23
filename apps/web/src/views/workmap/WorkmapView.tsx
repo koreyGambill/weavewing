@@ -70,7 +70,11 @@ import type { EnvironmentThreadShell } from "@weave/client-runtime/state/models"
 import { groupProjectionsAtom } from "../../state/groups";
 import { GoalAnswers } from "../../components/initiative/GoalAnswers";
 import { goalRequestIndex } from "@weave/client-runtime/goal-requests";
-import { useCanEditGoals, useGoalRequestScope } from "../../components/initiative/state";
+import {
+  useArchivedGoalThreads,
+  useCanEditGoals,
+  useGoalRequestScope,
+} from "../../components/initiative/state";
 import { environmentSummaries } from "../../state/presentation";
 import { environmentProjects } from "../../state/projects";
 import { environmentThreadShells } from "../../state/threads";
@@ -871,8 +875,9 @@ function OpenedGoalAnswers({
     projection && initiative
       ? initiativeGoals(projection, environmentId, initiative, threads, scope, goal.id)[0]
       : undefined;
+  const archived = useArchivedGoalThreads(row ?? null);
   if (!row) return null;
-  const brief = goalBrief(row, { now, threads, live: scope.live });
+  const brief = goalBrief(row, { now, threads, live: scope.live, archived });
   return <GoalAnswers {...{ row, brief, environmentId }} proof={false} />;
 }
 

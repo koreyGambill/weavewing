@@ -10,8 +10,16 @@ import type {
 import * as DateTime from "effect/DateTime";
 import { scopedThreadKey } from "../environment/index.ts";
 import type { EnvironmentThreadShell } from "../state/models.ts";
+import type { ArchivedSnapshotEntry } from "../state/archivedThreads.ts";
 import type { GoalRequest } from "./goalRequests.ts";
-import { assignmentIsLive, assignmentStateLabel, type AssignmentState } from "./goalRuntime.ts";
+import {
+  assignmentAt,
+  assignmentIsLive,
+  assignmentState,
+  assignmentStateLabel,
+  type AssignmentState,
+  type AssignmentThread,
+} from "./goalRuntime.ts";
 import { goalFinished, goalReason, goalStale, type InitiativeGoalRow } from "./goals.ts";
 
 /** An opened goal's one status, from what it needs, its record and its threads. */
@@ -69,7 +77,7 @@ export interface GoalStep {
   readonly proof: GoalCheck | null;
 }
 
-/** What a thread's shell says about who started it and what it asks. */
+/** What a thread's shell says about who started it, what it does and what it asks. */
 export type GoalBriefThread = Pick<
   EnvironmentThreadShell,
   | "environmentId"
@@ -79,9 +87,10 @@ export type GoalBriefThread = Pick<
   | "delegatedFrom"
   | "hasPendingApprovals"
   | "hasPendingUserInput"
-> & {
-  readonly source?: Pick<EnvironmentThreadShell["source"], "pendingRuntimeRequest"> | undefined;
-};
+> &
+  Partial<AssignmentThread> & {
+    readonly source?: Pick<EnvironmentThreadShell["source"], "pendingRuntimeRequest"> | undefined;
+  };
 
 type Assignment = Pick<InitiativeGoalRow["assignments"][number], "relation" | "state" | "at"> & {
   readonly link: { readonly id: string; readonly thread: ScopedThreadRef };
@@ -102,6 +111,34 @@ export interface GoalBriefContext {
   readonly threads: ReadonlyArray<GoalBriefThread>;
   /** Connected environments; a cached thread from another one asks nothing now. */
   readonly live: ReadonlySet<EnvironmentId>;
+  /** Titles of archived threads by thread key, where the client has looked them up. */
+  readonly archived?: ReadonlyMap<string, string>;
+}
+
+/** Computers whose archive may hold a thread the goal links to, because they no longer list it. */
+export function goalArchiveEnvironments(
+  { assignments }: Pick<GoalBriefRow, "assignments">,
+  live: ReadonlySet<EnvironmentId>,
+): readonly EnvironmentId[] {
+  return [
+    ...new Set(
+      assignments
+        .filter(({ link, shell }) => !shell && live.has(link.thread.environmentId))
+        .map(({ link }) => link.thread.environmentId),
+    ),
+  ];
+}
+
+export function archivedThreadTitles(
+  snapshots: ReadonlyArray<ArchivedSnapshotEntry>,
+): ReadonlyMap<string, string> {
+  return new Map(
+    snapshots.flatMap(({ environmentId, snapshot }) =>
+      snapshot.threads.map(
+        ({ id, title }) => [scopedThreadKey({ environmentId, threadId: id }), title] as const,
+      ),
+    ),
+  );
 }
 
 /** A note younger than this needs no age beside it. */
@@ -179,6 +216,96 @@ function threadFamily(root: ScopedThreadRef, { helpers }: ThreadIndex) {
   return family;
 }
 
+/** Whether a thread in the family was asking for something when its computer went out of reach. */
+function offlineAsk(
+  family: ReadonlyMap<string, ScopedThreadRef>,
+  { shells }: ThreadIndex,
+  live: ReadonlySet<EnvironmentId>,
+) {
+  return [...family].some(([key, { environmentId }]) => {
+    const shell = shells.get(key);
+    return (
+      !live.has(environmentId) &&
+      (shell?.hasPendingApprovals || shell?.hasPendingUserInput || !!shell?.pendingSubagentRequest)
+    );
+  });
+}
+
+export interface GoalWorker {
+  readonly key: string;
+  readonly thread: ScopedThreadRef;
+  readonly title: string;
+  readonly state: AssignmentState;
+  /** When its current run started, or its last one ended. */
+  readonly at: string | null;
+  readonly startedAt: string | null;
+}
+
+/** The goal's threads and every helper under them, each once, with what each is doing now. */
+function goalWorkers(
+  { assignments }: Pick<GoalBriefRow, "assignments">,
+  { threads, live, archived }: GoalBriefContext,
+) {
+  const index = threadIndex(threads);
+  const workers = new Map<string, GoalWorker>();
+  /** Titles of threads that were at work when their computer went out of reach. */
+  const offline: string[] = [];
+  let unread = false;
+  for (const { relation, link, shell: linked, live: current, state, at } of assignments) {
+    if (relation !== "member") continue;
+    const root = scopedThreadKey(link.thread);
+    const family = threadFamily(link.thread, index);
+    const stale = offlineAsk(family, index, live);
+    for (const [key, thread] of family) {
+      const shell = index.shells.get(key);
+      const own = shell?.runtime === undefined ? undefined : (shell as AssignmentThread);
+      if (key === root) {
+        // The request it passes up may be a helper's from before the connection was lost.
+        const seen =
+          stale && own ? assignmentState({ ...own, pendingSubagentRequest: null }) : state;
+        workers.set(key, {
+          key,
+          thread,
+          title: linked?.title ?? archived?.get(key) ?? "A thread",
+          state: seen,
+          at,
+          startedAt: current?.latestRun?.startedAt ?? null,
+        });
+        if (!live.has(thread.environmentId)) offline.push(linked?.title ?? "A thread");
+        else if (seen === "unknown" && !archived?.has(key)) unread = true;
+        continue;
+      }
+      if (workers.has(key) || !shell || !own) continue;
+      const last = assignmentState(own);
+      if (!live.has(thread.environmentId)) {
+        if (assignmentIsLive(last)) offline.push(shell.title);
+        continue;
+      }
+      workers.set(key, {
+        key,
+        thread,
+        title: shell.title,
+        state: last,
+        at: assignmentAt(own, last),
+        startedAt: own.latestRun?.startedAt ?? null,
+      });
+    }
+  }
+  const [first] = offline;
+  const gone = [...workers.values()].filter(({ key }) => archived?.has(key));
+  return {
+    workers: [...workers.values()],
+    /** What cannot be known about them now, in words; null when all of them can be read. */
+    unknown:
+      first !== undefined
+        ? `${first} is on a computer that is offline, so its state is unknown`
+        : unread
+          ? "Can't tell whether a thread is running"
+          : null,
+    archived: gone[0] ? `${gone[0].title} is archived` : null,
+  };
+}
+
 /**
  * What the goal's threads and the helpers under them stop on the user for, each thread once. A
  * coordinating thread answers a subagent's ordinary question itself, so of those only a card meant
@@ -214,6 +341,8 @@ function goalStops(
           requestId: request?.id ?? null,
         });
     }
+    // What a helper on an unreachable computer last asked may be answered by now.
+    if (offlineAsk(family, index, live)) continue;
     // A helper this client has not loaded is known only by the kind of request it passes up.
     const kind =
       member.state === "needs approval" || member.live?.pendingSubagentRequest === "approval"
@@ -272,6 +401,24 @@ export function goalsAsks(
   ];
 }
 
+/**
+ * Counts what waits on the user, in words. One thread can hold several approvals while its shell
+ * tells of one, so those count as threads. `incomplete` marks a question count that may be short.
+ */
+export function goalsAsksLabel(asks: readonly GoalAsk[], incomplete: boolean) {
+  const questions = asks.filter(({ kind }) => kind === "question").length;
+  const threads = asks.length - questions;
+  const count = `${questions}${incomplete ? "+" : ""}`;
+  if (threads === 0) {
+    if (questions > 0) return `${count} on you`;
+    return incomplete ? "on you: can't check all" : null;
+  }
+  const stopped = `${threads} ${threads === 1 ? "thread" : "threads"} waiting on you`;
+  return questions > 0 || incomplete
+    ? `${stopped} · ${count} ${questions === 1 && !incomplete ? "question" : "questions"}`
+    : stopped;
+}
+
 /** Asks an opened goal lists before the rest is asked for. No approval is ever left out. */
 export function goalLeadingAsks(asks: readonly GoalAsk[]) {
   const approvals = asks.filter(({ kind }) => kind === "approval").length;
@@ -286,14 +433,22 @@ export function goalHiddenAsksLabel(asks: readonly GoalAsk[]) {
   return `${hidden.length} more ${noun}${hidden.length === 1 ? "" : "s"}`;
 }
 
+/** Joins the clauses that apply: "a", "a, and b", "a, b, and c". */
+function sentence(clauses: ReadonlyArray<string | null>) {
+  const parts = clauses.filter((clause) => clause !== null);
+  const final = parts.pop() ?? "";
+  return parts.length > 0 ? `${parts.join(", ")}, and ${final}` : final;
+}
+
+const WORKING_STATES: ReadonlySet<AssignmentState> = new Set(["running", "starting"]);
 const FAILED_STATES: ReadonlySet<AssignmentState> = new Set(["failed", "interrupted", "cancelled"]);
 
 /** When a thread's latest work outdates a note: once it started, or failed after the note. */
-function outdatesAt({ state, at, live }: Assignment) {
+function outdatesAt({ state, at, startedAt }: GoalWorker) {
   if (state === "unknown" || state === "idle") return null;
   if (assignmentIsLive(state) || FAILED_STATES.has(state)) return at;
   // A run that wrote the note ends after it, so a run that finished counts from its start.
-  return live?.latestRun?.startedAt ?? at;
+  return startedAt ?? at;
 }
 
 /**
@@ -304,19 +459,19 @@ function outdatesAt({ state, at, live }: Assignment) {
 export function goalBrief(row: GoalBriefRow, context: GoalBriefContext) {
   const { goal } = row;
   const closed = goal.status === "done" || goal.status === "dropped";
-  const members = row.assignments.filter(({ relation }) => relation === "member");
+  const { workers, unknown, archived } = goalWorkers(row, context);
   const asks = goalAsks(row, context);
   const live = closed
     ? []
-    : members.filter(
+    : workers.filter(
         ({ state }) =>
           assignmentIsLive(state) && state !== "needs approval" && state !== "needs input",
       );
   const threads = [
-    ...live.filter(({ state }) => state === "running" || state === "starting"),
-    ...live.filter(({ state }) => state !== "running" && state !== "starting"),
+    ...live.filter(({ state }) => WORKING_STATES.has(state)),
+    ...live.filter(({ state }) => !WORKING_STATES.has(state)),
   ];
-  const working = threads[0]?.state === "running" || threads[0]?.state === "starting";
+  const working = threads[0] !== undefined && WORKING_STATES.has(threads[0].state);
   const recorded = goal.status;
   const status: GoalBriefStatus =
     recorded === "done" || recorded === "dropped"
@@ -333,8 +488,8 @@ export function goalBrief(row: GoalBriefRow, context: GoalBriefContext) {
   const notedAt = goal.notesEditedAt;
   const halted = goalReason(goal);
   const stopped = recorded === "blocked" || recorded === "paused";
-  const later = members.filter((member) => {
-    const at = outdatesAt(member);
+  const later = workers.filter((worker) => {
+    const at = outdatesAt(worker);
     return at !== null && (lead === "" || notedAt === null || Date.parse(at) > Date.parse(notedAt));
   });
   // Work that ended since the note, a failure ahead of anything newer that went well.
@@ -351,13 +506,14 @@ export function goalBrief(row: GoalBriefRow, context: GoalBriefContext) {
     closed || ended === undefined || haltedAfter
       ? null
       : {
-          title: ended.shell?.title ?? "A thread",
+          title: ended.title,
           state: ended.state,
           failed: FAILED_STATES.has(ended.state),
           label: assignmentStateLabel(ended.state).replace(/^last run /, ""),
           at: ended.at,
-          thread: ended.link.thread,
+          thread: ended.thread,
         };
+  const empty = lead === "" && ran === null ? "there is no note yet" : null;
   const line = (text: string, at: string | null = null, quiet = false) => ({ text, at, quiet });
   const current = closed
     ? line(recorded === "done" ? "Finished" : "Dropped", goal.statusChangedAt)
@@ -371,26 +527,18 @@ export function goalBrief(row: GoalBriefRow, context: GoalBriefContext) {
           goal.statusChangedAt,
         )
       : threads.length > 0
-        ? null
-        : asks.some(({ kind }) => kind !== "question")
+        ? working || unknown === null
+          ? null
+          : line(unknown, null, true)
+        : unknown === null && asks.some(({ kind }) => kind !== "question")
           ? line("Waiting on you")
-          : line(
-              members.some(({ state }) => state === "unknown")
-                ? "Can't tell whether a thread is running"
-                : lead === "" && ran === null
-                  ? "Nothing is running, and there is no note yet"
-                  : "Nothing is running",
-              null,
-              true,
-            );
+          : line(unknown ?? sentence(["Nothing is running", archived, empty]), null, true);
   const age = notedAt === null ? 0 : context.now - Date.parse(notedAt);
   const overtaken = later.length > 0 || goalStale(goal, row.activityAt, context.now);
-  // With nothing running, no note describes now, so it always reads as the last one with its age.
+  // Unless something runs, no note describes now, so it reads as the last one with its age.
   const last =
     overtaken ||
-    (closed
-      ? time(goal.statusChangedAt) - time(notedAt) >= GOAL_NOTE_AGE_SHOWN_MS
-      : threads.length === 0);
+    (closed ? time(goal.statusChangedAt) - time(notedAt) >= GOAL_NOTE_AGE_SHOWN_MS : !working);
   const note =
     lead === ""
       ? null
@@ -449,7 +597,7 @@ export function goalBrief(row: GoalBriefRow, context: GoalBriefContext) {
       !closed &&
       lead === "" &&
       threads.length === 0 &&
-      members.length === 0 &&
+      workers.length === 0 &&
       recorded !== "blocked" &&
       recorded !== "paused" &&
       row.status.kind === "open" &&
@@ -491,7 +639,11 @@ export function goalRevisionLabel(revision: string) {
 /** Whether the checks that passed speak about more than one version of the work. */
 function checksDiffer(checks: readonly GoalCheck[]) {
   const passed = checks.filter(({ status }) => status === "passed");
-  const revisions = passed.flatMap(({ revision }) => (revision === undefined ? [] : [revision]));
+  // A check that names no commit of its own speaks for the one its report ran on.
+  const revisions = passed.flatMap(({ revision, testReport, version }) => {
+    const commit = revision ?? testReportForVersion(version, testReport)?.testedRevision;
+    return commit === undefined ? [] : [commit];
+  });
   return (
     passed.some((check) => goalTestedElsewhere(check) !== null) ||
     revisions.some((a, index) =>

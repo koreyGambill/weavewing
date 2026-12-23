@@ -23,6 +23,7 @@ import {
   goalProofLabel,
   goalTimeline,
   goalsAsks,
+  goalsAsksLabel,
   type GoalBriefRow,
   type GoalBriefThread,
 } from "./goalBrief.ts";
@@ -275,7 +276,7 @@ describe("goalBrief", () => {
         thread("Past", "completed"),
       ],
     });
-    expect(threads.map(({ shell }) => shell?.title)).toEqual(["Runner", "Queued"]);
+    expect(threads.map(({ title }) => title)).toEqual(["Runner", "Queued"]);
     expect(status).toBe("working");
     expect(brief({ assignments: [thread("Queued", "queued")] }).status).toBe("open");
   });
@@ -419,6 +420,103 @@ describe("goalBrief", () => {
     });
   });
 
+  describe("helpers under a linked thread", () => {
+    const away = EnvironmentId.make("env-2");
+    const helper = (
+      id: string,
+      parent: string,
+      status: "running" | "completed",
+      minutes: number,
+    ): GoalBriefThread => ({
+      ...shell(id, null, { parent }),
+      runtime: { status: status === "running" ? "running" : "idle" } as never,
+      latestRun: { status, startedAt: ago(minutes), completedAt: ago(minutes) } as never,
+    });
+    const noted = goal({ notes: "Tests are green.", notesEditedAt: ago(20) });
+
+    it("counts one at any depth, once, and lets it overtake the note", () => {
+      const threads = [
+        shell("Lead", null),
+        helper("Middle", "Lead", "completed", 60),
+        helper("Deep", "Middle", "running", 5),
+      ];
+      const shown = brief(
+        {
+          goal: noted,
+          // Both the lead and the middle helper are linked, so Deep is reached twice.
+          assignments: [
+            thread("Lead", "completed", ago(60), "member", ago(70)),
+            thread("Middle", "completed", ago(60), "member", ago(60)),
+          ],
+        },
+        threads,
+      );
+      expect(shown.threads.map(({ title }) => title)).toEqual(["Deep"]);
+      expect(shown).toMatchObject({ status: "working", now: null, note: { overtaken: true } });
+    });
+
+    it("calls one on an offline computer unknown, and asks nothing on its behalf", () => {
+      const lead = {
+        ...shell("Lead", null),
+        runtime: { status: "waiting" } as never,
+        pendingSubagentRequest: "approval" as const,
+      };
+      const far: GoalBriefThread = {
+        ...helper("Far", "Lead", "running", 5),
+        environmentId: away,
+        hasPendingApprovals: true,
+        delegatedFrom: { environmentId, threadId: ThreadId.make("Lead") } as never,
+      };
+      const member = {
+        ...thread("Lead", "needs approval", ago(5)),
+        live: lead as never,
+      };
+      const shown = brief({ goal: noted, assignments: [member] }, [lead, far]);
+      expect(shown.asks).toEqual([]);
+      expect(shown.status).toBe("open");
+      expect(shown.now).toEqual({
+        text: "Far is on a computer that is offline, so its state is unknown",
+        at: null,
+        quiet: true,
+      });
+      const back = goalBrief(row({ goal: noted, assignments: [member] }), {
+        ...context([lead, far]),
+        live: new Set([environmentId, away]),
+      });
+      expect(back.asks).toMatchObject([{ kind: "approval", thread: { environmentId: away } }]);
+    });
+  });
+
+  it("never lets a queued run make the note current", () => {
+    expect(
+      brief({
+        goal: goal({ notes: "Tests are green.", notesEditedAt: ago(1) }),
+        assignments: [thread("Next", "queued", ago(5))],
+      }).note,
+    ).toMatchObject({ last: true });
+  });
+
+  it("names an archived thread as archived", () => {
+    const shown = goalBrief(
+      row({ assignments: [{ ...thread("old", "unknown"), shell: undefined }] }),
+      { ...context(), archived: new Map([[`${environmentId}:old`, "Old work"]]) },
+    );
+    expect(shown.now?.text).toBe(
+      "Nothing is running, Old work is archived, and there is no note yet",
+    );
+  });
+
+  it("counts stops as threads and questions as questions", () => {
+    const asks = goalsAsks(
+      [row({ requests: [question], assignments: [thread("Builder", "needs approval")] })],
+      context([shell("Builder", "approval")]),
+    );
+    expect(goalsAsksLabel(asks, false)).toBe("1 thread waiting on you · 1 question");
+    expect(goalsAsksLabel(asks.slice(0, 1), false)).toBe("1 thread waiting on you");
+    expect(goalsAsksLabel(asks.slice(1), true)).toBe("1+ on you");
+    expect(goalsAsksLabel([], false)).toBeNull();
+  });
+
   it("is blank only when nothing at all is recorded", () => {
     expect(brief().blank).toBe(true);
     expect(brief({ goal: goal({ notes: "Started." }) }).blank).toBe(false);
@@ -460,6 +558,15 @@ describe("goal proof", () => {
     const testReport = { attachmentVersion: 1, testedRevision: "ccccccc" } as never;
     expect(label(goal({ checks: [at(1, "aaaaaaa", { testReport })] }))).toBe(
       "1 check passed, on different versions",
+    );
+    // Checks without a commit of their own speak for the ones their reports ran on.
+    const reported = (n: number, testedRevision: string) =>
+      check(n, "passed", { testReport: { attachmentVersion: 1, testedRevision } as never });
+    expect(label(goal({ checks: [reported(1, "aaaaaaa"), reported(2, "bbbbbbb")] }))).toBe(
+      "2 checks passed, on different versions",
+    );
+    expect(label(goal({ checks: [reported(1, "aaaaaaa"), at(2, "aaaaaaa")] }))).toBe(
+      "All 2 checks passed",
     );
   });
 

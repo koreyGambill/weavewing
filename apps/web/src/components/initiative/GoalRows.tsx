@@ -50,7 +50,7 @@ import { GoalDecisions } from "./GoalDecisions";
 import { GoalCompletion } from "./GoalCompletion";
 import { GoalHistory } from "./GoalHistory";
 import { Spinner } from "../ui/spinner";
-import { useGoalMutation, useLiveShellEnvironments } from "./state";
+import { useArchivedGoalThreads, useGoalMutation, useLiveShellEnvironments } from "./state";
 import { GoalReasonDialog, GoalStatusReason } from "./GoalStatusReason";
 
 import { TrackerLink } from "./TrackerLink";
@@ -589,7 +589,9 @@ export function GoalRow({
   );
   const live = useLiveShellEnvironments();
   // Only an opened goal works out its answers; a closed row reads none of this.
-  const brief = line && !line.expanded ? null : goalBrief(row, { now, threads, live });
+  const isOpen = !line || line.expanded;
+  const archived = useArchivedGoalThreads(isOpen ? row : null);
+  const brief = isOpen ? goalBrief(row, { now, threads, live, archived }) : null;
   const opened = brief && (
     <OpenedGoal
       {...{ row, brief, initiative, environmentId, threads, mutation, menu, confirmation, reason }}

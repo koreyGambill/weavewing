@@ -1,5 +1,7 @@
 import {
   GOAL_ASK_ACTION,
+  archivedThreadTitles,
+  goalArchiveEnvironments,
   goalAskDetail,
   goalAskExcerpt,
   goalBrief,
@@ -28,9 +30,11 @@ import { useNowMinuteMs } from "../../../lib/clock";
 import { tryOpenExternalUrl } from "../../../lib/openExternalUrl";
 import { useGroupHistory, useLiveShellEnvironments } from "../../../state/groups";
 import { useThreadQuestionsWorkspace } from "../../../state/thread-questions";
+import { useArchivedThreadSnapshots } from "../../archive/useArchivedThreadSnapshots";
+import type { ThreadAskTarget } from "../requestedThreadAsk";
 
-/** Opens a thread, on one of its questions when given. */
-export type OpenGoalThread = (thread: ScopedThreadRef, questionId?: string) => void;
+/** Opens a thread, on one of its questions or approvals when given. */
+export type OpenGoalThread = (thread: ScopedThreadRef, ask?: ThreadAskTarget) => void;
 
 const CHECK_LABEL: Record<GoalCheck["status"], string> = {
   failed: "Failed",
@@ -55,7 +59,9 @@ export function MobileGoalAnswers(props: {
 }) {
   const now = useNowMinuteMs();
   const live = useLiveShellEnvironments();
-  const brief = goalBrief(props.row, { now, threads: props.threads, live });
+  const { snapshots } = useArchivedThreadSnapshots(goalArchiveEnvironments(props.row, live));
+  const archived = archivedThreadTitles(snapshots);
+  const brief = goalBrief(props.row, { now, threads: props.threads, live, archived });
   if (brief.blank && props.openFlags === 0)
     return <Text className="text-sm text-foreground-muted">No note, checks or questions yet</Text>;
   return (
@@ -130,10 +136,10 @@ function Now(props: {
           accessibilityRole="link"
           accessibilityHint="Opens the thread"
           className="min-h-11 justify-center active:bg-subtle"
-          onPress={() => props.openThread(first.link.thread)}
+          onPress={() => props.openThread(first.thread)}
         >
           <Text className="text-sm text-primary-text">
-            {first.shell?.title ?? "A thread"} {assignmentStateLabel(first.state)}
+            {first.title} {assignmentStateLabel(first.state)}
             {threads.length > 1 ? ` · ${threads.length - 1} more` : ""}
           </Text>
         </Pressable>
@@ -183,9 +189,14 @@ function Ask(props: { readonly ask: GoalAsk; readonly openThread: OpenGoalThread
         accessibilityHint={ask.kind === "question" ? "Opens the question" : "Opens the thread"}
         className="min-h-11 flex-row items-start gap-3 active:bg-subtle"
         onPress={() =>
-          ask.kind === "question"
-            ? props.openThread(ask.thread, ask.request.questionId)
-            : props.openThread(ask.thread)
+          props.openThread(
+            ask.thread,
+            ask.kind === "question"
+              ? { kind: "question", id: ask.request.questionId }
+              : ask.kind === "approval" && ask.requestId !== null
+                ? { kind: "approval", id: ask.requestId }
+                : undefined,
+          )
         }
       >
         <View className="min-w-0 flex-1">
@@ -351,6 +362,11 @@ export function MobileGoalTimeline(props: {
           label={all ? "Show fewer" : `${hidden} earlier ${hidden === 1 ? "step" : "steps"}`}
           onPress={() => setAll(!all)}
         />
+      ) : null}
+      {history?.nextBeforeSequence != null ? (
+        <Text className="text-xs text-foreground-muted">
+          Older status changes are in the goal’s history on a computer.
+        </Text>
       ) : null}
     </View>
   );

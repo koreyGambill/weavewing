@@ -2139,12 +2139,16 @@ it.effect("counts, lists first and opens the exact approval a helper's helper wa
         const needsYou = page.getByRole("region", { name: "Needs you" });
         await expect.element(needsYou.getByText("Deployer wants your approval")).toBeVisible();
         // Two tagged questions and the approval.
-        await expect.element(needsYou.getByText("3", { exact: true })).toBeVisible();
+        await expect
+          .element(needsYou.getByText("1 thread · 2 questions", { exact: true }))
+          .toBeVisible();
       }
       await using app = await openApp(`/${ENVIRONMENT_ID}/${fixture.lead.id}`);
       const strip = page.getByRole("region", { name: "Arc goals" });
       await goalsButton().click();
-      await expect.element(strip.getByText("2 on you", { exact: true })).toBeVisible();
+      await expect
+        .element(strip.getByText("1 thread waiting on you · 1 question", { exact: true }))
+        .toBeVisible();
       await goalLine("Other goal").click();
       // A check marked in progress stays still while no thread works on its goal.
       await expect.element(strip.getByRole("img", { name: "In progress" })).toBeVisible();

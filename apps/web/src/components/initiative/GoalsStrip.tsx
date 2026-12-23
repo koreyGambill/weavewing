@@ -8,7 +8,7 @@ import {
   type ScopedThreadRef,
 } from "@weave/contracts";
 import type { EnvironmentThreadShell } from "@weave/client-runtime/state/models";
-import { goalsAsks } from "@weave/client-runtime/goal-brief";
+import { goalsAsks, goalsAsksLabel } from "@weave/client-runtime/goal-brief";
 import {
   canLeadInitiative,
   goalFinished,
@@ -109,7 +109,10 @@ export function ThreadGoalsArea({
   );
   const openRows = own.filter(({ closed }) => !closed).flatMap(({ rows }) => rows);
   const counts = goalStripCounts(openRows);
-  const onYou = goalsAsks(openRows, { threads, live: scope.live }).length;
+  const onYou = goalsAsksLabel(
+    goalsAsks(openRows, { threads, live: scope.live }),
+    counts.incomplete,
+  );
   const focusedGoal = goals.kind === "lead" ? goals.focusedGoal : undefined;
   const focused = goals.kind === "lead" && goals.goals.find((goal) => goal.id === focusedGoal);
   const current =
@@ -131,13 +134,7 @@ export function ThreadGoalsArea({
         goals.kind === "helping" ? undefined : (
           <span className="flex flex-wrap items-center gap-1">
             {counts.open === 0 && <span className="text-muted-foreground">none open</span>}
-            {(onYou > 0 || counts.incomplete) && (
-              <GoalStatusBadge status="needs_you">
-                {onYou === 0
-                  ? "on you: can't check all"
-                  : `${onYou}${counts.incomplete ? "+" : ""} on you`}
-              </GoalStatusBadge>
-            )}
+            {onYou && <GoalStatusBadge status="needs_you">{onYou}</GoalStatusBadge>}
             {counts.marked > 0 && (
               <GoalStatusBadge status={null}>{counts.marked} marked</GoalStatusBadge>
             )}

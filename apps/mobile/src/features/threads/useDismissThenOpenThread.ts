@@ -4,14 +4,15 @@ import { use, useEffect, useRef, useState } from "react";
 
 import { isAppActive, subscribeAppState } from "../../lib/appState";
 import { createInboxDismissal } from "../inbox/inboxDismissal";
-import { requestThreadQuestion } from "./questions/requestedThreadQuestion";
+import { requestThreadAsk, type ThreadAskTarget } from "./requestedThreadAsk";
 import { ThreadHostRouteFocus } from "./thread-host-route-focus";
 import { useOpenLinkedThread } from "./useOpenLinkedThread";
 
 /**
  * Opens a thread from a sheet only after the sheet has dismissed, so the thread never opens
  * underneath it. Leaving the screen before then cancels the open, and a second open while one
- * is pending does nothing. With a question id the thread opens on that question. Pass `open` to the sheet and call `onSheetClose` from its dismissal.
+ * is pending does nothing. With an ask the thread opens on that question or approval. Pass `open`
+ * to the sheet and call `onSheetClose` from its dismissal.
  */
 export function useDismissThenOpenThread(
   onClose: () => void,
@@ -23,7 +24,7 @@ export function useDismissThenOpenThread(
   const [open, setOpen] = useState(true);
   const pending = useRef<{
     target: ScopedThreadRef;
-    questionId: string | undefined;
+    ask: ThreadAskTarget | undefined;
     cancelled: boolean;
   } | null>(null);
   const [dismissal] = useState(createInboxDismissal);
@@ -53,13 +54,13 @@ export function useDismissThenOpenThread(
       isAppActive() &&
       canOpenThread?.(link.target) !== false
     ) {
-      if (link.questionId !== undefined) requestThreadQuestion(link.target, link.questionId);
+      if (link.ask !== undefined) requestThreadAsk(link.target, link.ask);
       openLinkedThread(link.target);
     }
   };
   return {
     open,
-    openThread: (target: ScopedThreadRef, questionId?: string) => {
+    openThread: (target: ScopedThreadRef, ask?: ThreadAskTarget) => {
       if (
         pending.current ||
         !routeFocus.isFocused() ||
@@ -68,7 +69,7 @@ export function useDismissThenOpenThread(
       ) {
         return;
       }
-      pending.current = { target, questionId, cancelled: false };
+      pending.current = { target, ask, cancelled: false };
       setOpen(false);
       dismissal.arm(finish);
     },

@@ -40,6 +40,11 @@ function requestQuestionReveal(
   };
   let handled = false;
   for (const listener of current) handled = listener(target, reportOnce) || handled;
+  if (!handled && approvalRevealId(target) !== null) {
+    // The chat only declines an approval whose card is still on its way.
+    pending.set(threadKey, { target, notFound });
+    return "pending";
+  }
   if (!handled) reportOnce();
   return "handled";
 }

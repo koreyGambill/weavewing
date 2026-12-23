@@ -536,7 +536,15 @@ function InitiativeContent({
                 </p>
               )}
             </Block>
-            <Block title="Needs you" count={incomplete ? `${needed}+` : needed} className="order-2">
+            <Block
+              title="Needs you"
+              count={
+                stops.length === 0
+                  ? `${needed}${incomplete ? "+" : ""}`
+                  : `${stops.length} ${stops.length === 1 ? "thread" : "threads"} · ${questions.length}${incomplete ? "+" : ""} ${questions.length === 1 ? "question" : "questions"}`
+              }
+              className="order-2"
+            >
               {incomplete && (
                 <p className="text-xs text-muted-foreground">
                   Some threads here can't be checked, so this may be incomplete.

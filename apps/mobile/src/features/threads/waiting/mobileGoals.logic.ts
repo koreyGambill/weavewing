@@ -1,5 +1,5 @@
 import { prioritizeGoalRows } from "@weave/client-runtime/goal-runtime";
-import { goalsAsks } from "@weave/client-runtime/goal-brief";
+import { goalsAsks, goalsAsksLabel } from "@weave/client-runtime/goal-brief";
 import type { GoalFlag } from "@weave/client-runtime/state/thread-flags";
 import {
   goalFinished,
@@ -56,14 +56,9 @@ export function goalSummaryParts(
   context: Parameters<typeof goalsAsks>[1],
 ): ReadonlyArray<{ readonly text: string; readonly tone: GoalSummaryTone }> {
   const counts = goalStripCounts(rows);
-  const onYou = goalsAsks(rows, context).length;
+  const onYou = goalsAsksLabel(goalsAsks(rows, context), counts.incomplete);
   const parts: { text: string; tone: GoalSummaryTone }[] = [];
-  if (onYou > 0 || counts.incomplete)
-    parts.push({
-      text:
-        onYou === 0 ? "on you: can't check all" : `${onYou}${counts.incomplete ? "+" : ""} on you`,
-      tone: "warning",
-    });
+  if (onYou !== null) parts.push({ text: onYou, tone: "warning" });
   if (counts.marked > 0) parts.push({ text: `${counts.marked} marked`, tone: "warning" });
   if (counts.working > 0)
     parts.push({

@@ -8,6 +8,7 @@ import {
   type Group,
   type GroupProjection,
 } from "@weave/contracts";
+import * as DateTime from "effect/DateTime";
 import { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -46,6 +47,9 @@ vi.mock("../../../state/groups", () => ({
   useGroupProjection: () => null,
   useLiveShellEnvironments: () => new Set(["env-1"]),
   useGroupHistory: () => null,
+}));
+vi.mock("../../archive/useArchivedThreadSnapshots", () => ({
+  useArchivedThreadSnapshots: () => ({ snapshots: [] }),
 }));
 vi.mock("../../../state/thread-questions", () => ({
   useThreadQuestionsWorkspace: (ref: unknown) => ({
@@ -120,7 +124,7 @@ harness.threads = [
   },
 ];
 
-function render(over: Partial<Group> = {}) {
+function render(over: Partial<Group> = {}, memberships: GroupProjection["memberships"] = []) {
   const shown = { ...goal, ...over };
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   const container = document.createElement("div");
@@ -133,7 +137,7 @@ function render(over: Partial<Group> = {}) {
           initiatives: [initiative],
           goals: [shown],
           environmentId,
-          projection: { ...projection, groups: [initiative, shown] },
+          projection: { ...projection, groups: [initiative, shown], memberships },
         }}
         onClose={() => {}}
       />,
@@ -156,7 +160,7 @@ function render(over: Partial<Group> = {}) {
 }
 
 describe("MobileGoalsSheet", () => {
-  it("keeps current decisions with their reasons under More", () => {
+  it("keeps decisions under More with their reasons, the withdrawn ones labelled", () => {
     const record = {
       id: GoalDecisionId.make("10000000-0000-4000-8000-000000000001"),
       kind: "product",
@@ -185,9 +189,10 @@ describe("MobileGoalsSheet", () => {
       expect(sheet.count(record.choice)).toBe(0);
       sheet.press("More");
       expect(sheet.count(record.choice)).toBe(1);
-      expect(sheet.count(record.rationale)).toBe(1);
-      expect(sheet.count("Allow everyone")).toBe(0);
-      expect(sheet.count("Version 2")).toBe(1);
+      expect(sheet.count(record.rationale)).toBe(2);
+      expect(sheet.count("Allow everyone")).toBe(1);
+      expect(sheet.count("Withdrawn")).toBe(1);
+      expect(sheet.count("Version 2")).toBe(2);
     } finally {
       sheet.unmount();
     }
@@ -205,6 +210,36 @@ describe("MobileGoalsSheet", () => {
       expect(sheet.count("F1 Launch email")).toBe(1);
       expect(sheet.count("F2 Notes draft")).toBe(1);
     } finally {
+      sheet.unmount();
+    }
+  });
+
+  it("opens the exact approval a goal's thread waits on", () => {
+    const threads = harness.threads;
+    const thread = { environmentId, threadId: ThreadId.make("writer") };
+    harness.threads = [
+      {
+        ...(threads[0] as object),
+        hasPendingApprovals: true,
+        source: {
+          pendingRuntimeRequest: {
+            id: "request-2",
+            kind: "command",
+            createdAt: DateTime.makeUnsafe(at),
+          },
+        },
+      },
+    ];
+    const sheet = render({}, [
+      { id: goalId, groupId: goalId, thread, relation: "member" },
+    ] as never);
+    try {
+      sheet.expandGoal();
+      harness.opened = [];
+      sheet.press("Writer wants your approval");
+      expect(harness.opened).toEqual([[thread, { kind: "approval", id: "request-2" }]]);
+    } finally {
+      harness.threads = threads;
       sheet.unmount();
     }
   });
@@ -278,7 +313,10 @@ describe("MobileGoalsSheet", () => {
       harness.opened = [];
       sheet.press("Which day should");
       expect(harness.opened).toEqual([
-        [{ environmentId, threadId: ThreadId.make("writer") }, "q-1"],
+        [
+          { environmentId, threadId: ThreadId.make("writer") },
+          { kind: "question", id: "q-1" },
+        ],
       ]);
     } finally {
       Object.assign(writer, { waiting, waitingCounts });

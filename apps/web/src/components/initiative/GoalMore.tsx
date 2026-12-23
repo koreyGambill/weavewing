@@ -16,7 +16,7 @@ import { useEnvironmentQuery } from "../../state/query";
 import { Button } from "../ui/button";
 import { Toggle } from "../ui/toggle";
 import { CheckEvidenceLink, GoalAge } from "./GoalAnswers";
-import { groupHistory } from "./state";
+import { groupTimeline } from "./state";
 
 export interface GoalMoreSection {
   readonly key: string;
@@ -160,9 +160,9 @@ export function GoalTimeline({
   environmentId: EnvironmentId;
   initiativeId: GroupId;
 }) {
-  const canRead = useAtomValue(groupHistory.permissionAtom(environmentId));
+  const canRead = useAtomValue(groupTimeline.permissionAtom(environmentId));
   const { data: history } = useEnvironmentQuery(
-    canRead ? groupHistory({ environmentId, input: { initiativeId, limit: 100 } }) : null,
+    canRead ? groupTimeline({ environmentId, input: { initiativeId, limit: 100 } }) : null,
   );
   const [all, setAll] = useState(false);
   const steps = goalTimeline(row, history?.entries);

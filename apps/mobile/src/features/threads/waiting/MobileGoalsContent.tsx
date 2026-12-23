@@ -568,9 +568,9 @@ function AssignmentRow(props: {
 }
 
 function GoalNote(props: { readonly goal: Group }) {
-  const decisions = (props.goal.decisions ?? [])
-    .filter((decision) => !decision.withdrawn)
-    .sort((a, b) => Date.parse(b.recordedAt) - Date.parse(a.recordedAt));
+  const decisions = [...(props.goal.decisions ?? [])].sort(
+    (a, b) => Date.parse(b.recordedAt) - Date.parse(a.recordedAt),
+  );
   return (
     <>
       <DetailSection title="Note">
@@ -595,7 +595,9 @@ function GoalNote(props: { readonly goal: Group }) {
                     decision.kind
                   ]
                 }{" "}
-                · Version {decision.version} · <RelativeTime timestamp={decision.recordedAt} />
+                · Version {decision.version}
+                {decision.withdrawn ? " · Withdrawn" : ""} ·{" "}
+                <RelativeTime timestamp={decision.recordedAt} />
               </Text>
               <Text selectable className="font-weave-medium text-sm text-foreground">
                 {decision.choice}

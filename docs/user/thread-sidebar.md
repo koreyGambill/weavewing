@@ -433,8 +433,9 @@ lists goals across arcs with the most recently updated first. Choose
 or watches. **Working** shows current activity and **Finished** shows closed work.
 
 Open a goal to read three answers. **Now** says what is happening: the thread working on it
-and the first sentence of its note, or why it is paused or blocked. When nothing is running it
-says so and shows the last note with its age. A run that ended or failed after the note was
+and the first sentence of its note, or why it is paused or blocked. Helpers its threads
+started count too. When nothing is running it says so and shows the last note with its age. When
+a thread is on a computer that is offline it says that the thread's state is unknown. A run that ended or failed after the note was
 written comes before the note. A finished goal shows how and when it was closed. **You** lists
 what the goal needs from you. Approvals always come first, including those of helpers its threads
 started, and **Review** opens the approval itself. Questions follow, newest first, with any that

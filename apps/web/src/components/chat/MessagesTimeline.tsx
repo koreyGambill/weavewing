@@ -154,7 +154,7 @@ import { splitMarkdownBlocks } from "./markdownStreamBlocks";
 import type { AnswerPassage } from "@weave/shared/answerPassages";
 import { ThreadAnswerReply } from "../answers/ThreadAnswerCard";
 import { useTrackedAsks } from "../answers/trackedAnswers-web-state";
-import { useQuietThreadVisibleTurnItems } from "~/state/entities";
+import { readThreadShell, useQuietThreadVisibleTurnItems } from "~/state/entities";
 import { toggleAnswerDiscussion, useTrackedAnswerDraft } from "../answers/trackedAnswerDraft";
 import { focusNearestComposer } from "../waiting/waitingItemComposer";
 import {
@@ -1115,9 +1115,18 @@ const ConversationTimeline = memo(function ConversationTimeline({
   };
   const revealReady =
     !questionsLoading && !historyControls?.loading && (rows.length > 0 || !hideEmptyPlaceholder);
-  useQuestionReveal(routeThreadKey, revealReady ? rows.length : null, (target, notFound) => {
+  const revealCount = revealReady ? rows.length + pendingApprovals.length : null;
+  useQuestionReveal(routeThreadKey, revealCount, (target, notFound) => {
     const approvalId = approvalRevealId(target);
     if (approvalId !== null) {
+      if (!pendingApprovals.some(({ requestId }) => requestId === approvalId)) {
+        // The thread's summary can know of an approval before its details arrive.
+        const ref = parseScopedThreadKey(routeThreadKey);
+        const waiting = ref && readThreadShell(ref)?.source.pendingRuntimeRequest?.id;
+        if (waiting === approvalId) return false;
+        notFound();
+        return true;
+      }
       const focusCard = () =>
         document
           .getElementById(pendingApprovalElementId(approvalId))

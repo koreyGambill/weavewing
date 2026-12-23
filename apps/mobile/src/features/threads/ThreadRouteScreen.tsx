@@ -14,6 +14,7 @@ import {
   useRoute,
   type StaticScreenProps,
 } from "@react-navigation/native";
+import { View } from "react-native";
 import {
   createContext,
   use,
@@ -55,9 +56,10 @@ import { EmptyState } from "../../components/ui/EmptyState";
 import { LoadingScreen } from "../../components/LoadingScreen";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import {
-  clearRequestedThreadQuestion,
-  useRequestedThreadQuestion,
-} from "./questions/requestedThreadQuestion";
+  clearRequestedThreadAsk,
+  requestedApproval,
+  useRequestedThreadAsk,
+} from "./requestedThreadAsk";
 import { beginThreadSubmission } from "../../state/thread-submission";
 import { useDelayedStatus } from "../../lib/useDelayedStatus";
 import { scopeThreadRef } from "@weave/client-runtime/environment";
@@ -78,6 +80,8 @@ import {
 import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
 import { useSelectedThreadDetailState } from "../../state/use-thread-detail";
 import { useThreadSelection } from "../../state/use-thread-selection";
+import { Toast } from "../../components/ui/Toast";
+import { useBarInset } from "../../components/ui/useBarInset";
 import { GitActionProgressOverlay } from "./GitActionProgressOverlay";
 import {
   buildTerminalMenuSessions,
@@ -509,8 +513,9 @@ function ThreadRouteContent(
     readonly threadKey: string;
     readonly startQuestionId: string | null;
   } | null>(null);
+  const barInset = useBarInset();
   const focused = useIsFocused();
-  const requestedQuestion = useRequestedThreadQuestion(
+  const requestedAsk = useRequestedThreadAsk(
     selectedThread ? scopedThreadKey(selectedThread.environmentId, selectedThread.id) : null,
   );
   const rewindRun =
@@ -1232,11 +1237,27 @@ function ThreadRouteContent(
   const waitingThreadKey = scopedThreadKey(selectedThread.environmentId, selectedThread.id);
   // Only the screen in front answers a request, so a thread open twice shows one sheet.
   const questionsSheet =
-    focused && requestedQuestion !== null
-      ? { threadKey: waitingThreadKey, startQuestionId: requestedQuestion }
+    focused && requestedAsk?.kind === "question"
+      ? { threadKey: waitingThreadKey, startQuestionId: requestedAsk.id }
       : questionsSheetFor;
+  const chosenApproval = requestedApproval({
+    approvals: requests.activePendingApprovals,
+    requested: focused ? requestedAsk : null,
+    summaryRequestId: selectedThread.source.pendingRuntimeRequest?.id ?? null,
+    loaded: selectedThreadDetail !== null,
+  });
+  const respondToApproval: typeof requests.onRespondToApproval = async (requestId, ...answer) => {
+    const result = await requests.onRespondToApproval(requestId, ...answer);
+    if (requestedAsk?.id === requestId && result?._tag === "Success") clearRequestedThreadAsk();
+    return result;
+  };
   const renderThreadRouteBody = () => (
     <>
+      {chosenApproval.gone && requests.respondingApprovalId !== requestedAsk?.id ? (
+        <View className="absolute inset-x-3 z-[100]" style={{ top: barInset + 8 }}>
+          <Toast message="This approval is no longer waiting" onDismiss={clearRequestedThreadAsk} />
+        </View>
+      ) : null}
       <GitActionProgressOverlay
         progress={gitActionProgress}
         onDismiss={dismissGitActionResult}
@@ -1329,7 +1350,7 @@ function ThreadRouteContent(
                   }),
               })}
           onQuestionsSheetClose={() => {
-            if (requestedQuestion !== null) clearRequestedThreadQuestion();
+            if (requestedAsk?.kind === "question") clearRequestedThreadAsk();
             setQuestionsSheetFor(null);
           }}
           contentPresentation={contentPresentation}
@@ -1375,7 +1396,7 @@ function ThreadRouteContent(
                 }
               : null
           }
-          activePendingApproval={requests.activePendingApproval}
+          activePendingApproval={chosenApproval.approval}
           activePendingApprovals={requests.activePendingApprovals}
           respondingApprovalId={requests.respondingApprovalId}
           activePendingUserInput={requests.activePendingUserInput}
@@ -1421,7 +1442,7 @@ function ThreadRouteContent(
           offersSideChat={composer.sideChatUnavailableReason === null}
           onReconnectEnvironment={handleReconnectEnvironment}
           canSwitchThreadProvider={composer.canSwitchThreadProvider}
-          onRespondToApproval={requests.onRespondToApproval}
+          onRespondToApproval={respondToApproval}
           onSelectUserInputOption={requests.onSelectUserInputOption}
           onChangeUserInputCustomAnswer={requests.onChangeUserInputCustomAnswer}
           onSubmitUserInput={requests.onSubmitUserInput}
