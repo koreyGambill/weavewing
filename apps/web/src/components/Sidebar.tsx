@@ -2600,20 +2600,20 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       (to !== null && to.homeProject.environmentId !== environmentId)
     )
       return null;
-    const commands = keys.flatMap((key): GroupCommand[] => {
+    const commands: GroupCommand[] = [];
+    for (const key of keys) {
       const ref = parseScopedThreadKey(key);
-      if (ref?.environmentId !== environmentId) return [];
+      if (ref?.environmentId !== environmentId) continue;
       const { threadId } = ref;
-      const from = plainGroups.filter((folder) => isInFolder(key, folder));
-      return [
-        ...from.flatMap(({ id }) =>
-          id === toId ? [] : [{ type: "membership.remove" as const, groupId: id, threadId }],
-        ),
-        ...(to === null || from.includes(to)
-          ? []
-          : [{ type: "membership.add" as const, groupId: to.id, threadId }]),
-      ];
-    });
+      const own = plainGroups.filter((folder) => isInFolder(key, folder));
+      const from = own.filter(({ id }) => id !== toId);
+      // The row shows in one of them, so a drag would take it out of others the user cannot see.
+      if (from.length > 1) return null;
+      for (const { id } of from)
+        commands.push({ type: "membership.remove", groupId: id, threadId });
+      if (to !== null && !own.includes(to))
+        commands.push({ type: "membership.add", groupId: to.id, threadId });
+    }
     return { environmentId, commands };
   };
   const planFiling = (draggedKey: string, keys: readonly string[], toId: string | null) =>
@@ -3391,9 +3391,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     geometry: SidebarGroupGeometry,
   ): SidebarGroupDropState | null => {
     const places = dropPlaces(list);
+    if (listY < geometry.activeTop || listY >= places.bottom) return null;
     const moving = movingThreads(draggedKey);
     if (moving === null || moving.length === 0) return null;
-    if (listY < geometry.activeTop || listY >= places.bottom) return null;
     const keys = moving.map(({ key }) => key);
     const chooseFolder = (toId: string | null) => {
       const filing = planFiling(draggedKey, keys, toId);
