@@ -31,3 +31,23 @@ it("labels a working goal and announces a blocked thread as waiting", () => {
     threadRowStatusPresentation("waiting", false, false, "Waiting on subagent \u201CReview\u201D"),
   ).toMatchObject({ label: null, accessibilityLabel: "Waiting on subagent \u201CReview\u201D" });
 });
+
+it("keeps what held a thread up on a computer out of reach, and never says that it asks", () => {
+  const away = { live: false, goalsKnown: true };
+  const read = (...args: Parameters<typeof threadRowStatusPresentation>) =>
+    threadRowStatusPresentation(...args);
+  expect(read("ready", false, true, null, [{ status: "paused" }], undefined, away)).toMatchObject({
+    status: "paused",
+    lastKnown: true,
+    accessibilityLabel: "Paused (last known, its computer is offline)",
+  });
+  expect(read("approval", false, false, null, [], undefined, away)).toMatchObject({
+    status: "open",
+    label: "State unknown",
+  });
+  // Nothing says what the thread works on, so its ended turn is not called news.
+  const started = { live: false, goalsKnown: false };
+  expect(read("ready", false, true, null, [], undefined, started)).toMatchObject({
+    status: "open",
+  });
+});
