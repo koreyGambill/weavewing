@@ -972,9 +972,11 @@ it("opens legacy Work, Pull requests and initiative links in the side panel", as
   ).toMatchObject({ kind: "pull-request", repository: "acme/web", number: 7 });
 
   await act(() => useToolSidebarStore.getState().dispatch({ type: "close" }));
+  // A valid id that no computer holds, as a deleted arc's.
+  const deleted = "00000000-0000-4000-8000-0000000000d1";
   await act(() =>
     router.navigate({
-      href: `/initiatives/initiative-1?initiativeEnvironment=${ENVIRONMENT_ID}&returnEnvironment=${ENVIRONMENT_ID}&returnThread=${thread.id}`,
+      href: `/initiatives/${deleted}?initiativeEnvironment=${ENVIRONMENT_ID}&returnEnvironment=${ENVIRONMENT_ID}&returnThread=${thread.id}`,
     }),
   );
   await vi.waitFor(() => expect(router.state.location.pathname).toBe(threadPath));
@@ -982,7 +984,7 @@ it("opens legacy Work, Pull requests and initiative links in the side panel", as
     open: true,
     view: "work-map",
     workTab: "work-map:initiative",
-    arc: `initiative:${ENVIRONMENT_ID}:initiative-1:false:`,
+    arc: `initiative:${ENVIRONMENT_ID}:${deleted}:false:`,
   });
   // Whoever followed the link hears that the arc is gone; later the page is only back where it was.
   const missing = page.getByText("Arc not found.", { exact: true });
@@ -991,6 +993,8 @@ it("opens legacy Work, Pull requests and initiative links in the side panel", as
     await act(() => useToolSidebarStore.getState().dispatch({ type: "selectWorkTab", tab }));
   await expect.element(page.getByText("No arcs yet.", { exact: true })).toBeVisible();
   await expect.element(missing).not.toBeInTheDocument();
+  // Forgotten for good, so losing the connection cannot bring it back.
+  expect(useToolSidebarStore.getState().arc).toBeNull();
 });
 
 it("closes a global view's panel on the first Escape after a thread view was maximized", async () => {

@@ -231,9 +231,16 @@ export function missingMessage(
   if (candidates.length === 0 || candidates.some(isLoading)) return "Loading arc…";
   if (!candidates.some(({ state }) => state.kind === "readable"))
     return "You need read access to view this arc.";
-  return candidates.some(
-    ({ state }) => state.kind === "readable" && state.result._tag === "Failure",
-  )
-    ? "Could not load the arc."
-    : "Arc not found.";
+  if (candidates.some(({ state }) => state.kind === "readable" && state.result._tag === "Failure"))
+    return "Could not load the arc.";
+  if (environmentId !== null) return "Arc not found.";
+  // A link that names no computer may mean one that has not answered.
+  const reasons = environments
+    .filter(
+      ({ entry, environmentId: id }) =>
+        entry.enabled && !connected.some((other) => other.environmentId === id),
+    )
+    .map(unreachable);
+  if (!knowsComputers || reasons.includes(null)) return "Loading arc…";
+  return reasons[0] ? `${reasons[0]}, and this arc may be on it.` : "Arc not found.";
 }

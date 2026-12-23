@@ -262,6 +262,10 @@ function ArcPanes({
   useEffect(() => {
     if (linkShown) onLinkShown?.();
   }, [linkShown, onLinkShown]);
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- the store outlives the connection that says the arc is gone, and must not bring it back without one
+  useEffect(() => {
+    if (forgotten) onSection(null);
+  }, [forgotten, onSection]);
 
   function show(next: ArcSection) {
     if (inHistory && next !== section) pushArcPlace(router, next, !detail);

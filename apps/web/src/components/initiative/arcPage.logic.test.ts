@@ -174,6 +174,24 @@ describe("arcs that cannot show", () => {
     expect(gone(other.environmentId, answered, [computer("connected"), off])).toBe(false);
   });
 
+  it("waits for every computer in use when a link names none", () => {
+    const answered = readable({
+      kind: "readable",
+      result: AsyncResult.success({ sequence: 0, groups: [], memberships: [] }),
+    });
+    const other = (phase: Parameters<typeof computer>[0], enabled = true) => ({
+      ...computer(phase),
+      environmentId: EnvironmentId.make("other"),
+      entry: { enabled },
+    });
+    const says = (second: ReturnType<typeof other>, listed = true) =>
+      missingMessage(place(null), answered, [computer("connected"), second], listed);
+    expect(says(other("connecting"))).toBe("Loading arc…");
+    expect(says(other("offline"))).toBe("Workshop is offline, and this arc may be on it.");
+    expect(says(other("offline", false))).toBe("Arc not found.");
+    expect(says(other("offline", false), false)).toBe("Loading arc…");
+  });
+
   it("tells a missing right to read from a missing arc", () => {
     const denied = readable({ kind: "denied" });
     expect(missingMessage(place(away), denied, [computer("connected")], true)).toBe(
