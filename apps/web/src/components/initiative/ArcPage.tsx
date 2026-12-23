@@ -14,7 +14,7 @@ import { observeResize } from "../../lib/observeResize";
 import { cn } from "../../lib/utils";
 import { useThreadShells } from "../../state/entities";
 import { useEnvironments, type EnvironmentPresentation } from "../../state/environments";
-import { connectedGroupReadStatesAtom, knownGroupsAtom } from "../../state/groups";
+import { connectedGroupReadStatesAtom } from "../../state/groups";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { WorkStatusMark } from "../WorkStatusMark";
@@ -23,13 +23,9 @@ import { emptyMessage, missingMessage, unreachable, type ReadStates } from "./ar
 import { arcPlace, arcSection, type ArcSection } from "./arcSection";
 import { ArcSummary } from "./ArcSummary";
 import { backToArcList, pushArcPlace } from "./arcHistory";
-import { arcView, keepArcViews, listedGoals, type ArcView } from "./arcView.logic";
+import { createArcViews, keepArcViews, listedGoals, type ArcView } from "./arcView.logic";
 import { GoalRow } from "./GoalRows";
-import {
-  filterInitiatives,
-  initiativeSections,
-  type InitiativeSection,
-} from "./initiativeBrowser.logic";
+import { filterInitiatives, type InitiativeSection } from "./initiativeBrowser.logic";
 import {
   useGoalRequestScope,
   useInitiativesEnabled,
@@ -48,7 +44,7 @@ export function ArcPage(props: ArcPageProps) {
   const { environments, isReady } = useEnvironments();
   const threads = useThreadShells(enabled);
   const scope = useGoalRequestScope();
-  const known = useAtomValue(knownGroupsAtom);
+  const [readViews] = useState(createArcViews);
   const [kept, setKept] = useState<readonly ArcView[]>([]);
   if (!enabled)
     return (
@@ -57,19 +53,18 @@ export function ArcPage(props: ArcPageProps) {
       </p>
     );
   const several = connected.length > 1;
-  const arcs = connected.flatMap(({ environmentId, state }) => {
+  const sources = connected.flatMap(({ environmentId, state }) => {
     const projection =
       state.kind === "readable" ? AsyncResult.getOrElse(state.result, () => null) : null;
     if (!projection) return [];
     const label = several
       ? environments.find((candidate) => candidate.environmentId === environmentId)?.label
       : undefined;
-    return initiativeSections(environmentId, projection, threads, scope, null, label);
+    return [{ environmentId, projection, label }];
   });
-  const views = keepArcViews(
-    kept,
-    arcs.map((arc) => arcView(arc, threads, scope, known)),
-  );
+  const read = [...readViews(sources, threads, scope).values()];
+  const arcs = read.map((view) => view.section);
+  const views = keepArcViews(kept, read);
   if (views !== kept) setKept(views);
   // Choosing something renders the panes again, but must not work out every arc again.
   return (

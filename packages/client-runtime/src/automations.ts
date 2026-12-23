@@ -18,7 +18,6 @@ export interface AutomationThreadContext {
 
 interface AutomationLineageShell {
   readonly id: string;
-  readonly environmentId: string;
   readonly projectId: string;
   readonly lineage: { readonly parentThreadId: string | null };
   readonly delegatedFrom?: { readonly threadId: string } | null | undefined;
@@ -27,18 +26,17 @@ interface AutomationLineageShell {
 /**
  * A thread's project and ancestors available in the client for event filters. A delegated task
  * counts its delegating thread as its parent; the walk stops at a cycle or 32 threads.
+ * `find` looks up a thread of the same environment.
  */
 export function automationThreadContext(
   shell: AutomationLineageShell,
-  shells: ReadonlyArray<AutomationLineageShell>,
+  find: (threadId: string) => AutomationLineageShell | null | undefined,
 ): AutomationThreadContext {
   const lineage: string[] = [shell.id];
   let parent = shell.lineage.parentThreadId ?? shell.delegatedFrom?.threadId ?? null;
   while (parent !== null && lineage.length < 32 && !lineage.includes(parent)) {
     lineage.push(parent);
-    const next = shells.find(
-      (entry) => entry.environmentId === shell.environmentId && entry.id === parent,
-    );
+    const next = find(parent);
     parent = next?.lineage.parentThreadId ?? next?.delegatedFrom?.threadId ?? null;
   }
   return { threadId: shell.id, projectId: shell.projectId, lineage };

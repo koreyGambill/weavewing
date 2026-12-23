@@ -53,23 +53,24 @@ it.each([
 const shell = (
   id: string,
   parentThreadId: string | null,
-  extra: { environmentId?: string; delegatedFrom?: { threadId: string } } = {},
+  extra: { delegatedFrom?: { threadId: string } } = {},
 ) => ({
   id,
-  environmentId: extra.environmentId ?? "env:a",
   projectId: "project:a",
   lineage: { parentThreadId },
   delegatedFrom: extra.delegatedFrom,
 });
 
-it("walks a thread's parents and delegating threads in its own environment", () => {
+const lineageOf = (shells: ReadonlyArray<ReturnType<typeof shell>>) =>
+  automationThreadContext(shells[0]!, (id) => shells.find((entry) => entry.id === id));
+
+it("walks a thread's parents and delegating threads as far as they are known", () => {
   const shells = [
     shell("thread:child", "thread:parent"),
     shell("thread:parent", null, { delegatedFrom: { threadId: "thread:lead" } }),
     shell("thread:lead", "thread:elsewhere-root"),
-    shell("thread:elsewhere-root", "thread:not-walked", { environmentId: "env:b" }),
   ];
-  expect(automationThreadContext(shells[0]!, shells)).toEqual({
+  expect(lineageOf(shells)).toEqual({
     threadId: "thread:child",
     projectId: "project:a",
     lineage: ["thread:child", "thread:parent", "thread:lead", "thread:elsewhere-root"],
@@ -78,5 +79,5 @@ it("walks a thread's parents and delegating threads in its own environment", () 
 
 it("stops walking a thread's lineage at a cycle", () => {
   const shells = [shell("thread:a", "thread:b"), shell("thread:b", "thread:a")];
-  expect(automationThreadContext(shells[0]!, shells).lineage).toEqual(["thread:a", "thread:b"]);
+  expect(lineageOf(shells).lineage).toEqual(["thread:a", "thread:b"]);
 });

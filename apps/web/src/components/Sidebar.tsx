@@ -131,7 +131,7 @@ import {
 import { useAcknowledgeThreadWoke, useThreadActions } from "../hooks/useThreadActions";
 import { useHandleNewThread } from "../hooks/useHandleNewThread";
 import { useProjectPin } from "../hooks/useProjectGroupUpdate";
-import { useSidebarProjectGroups } from "../hooks/useSidebarProjectGroups";
+import { useSortedProjectGroups, useUnsortedProjectGroups } from "../hooks/useSidebarProjectGroups";
 import { isCommandPaletteOpen, openCommandPalette } from "../commandPaletteBus";
 import { registerSettleAndAdvance } from "../settleAndAdvance";
 import { resolveThreadActionProjectRef, startNewThreadFromContext } from "../lib/chatThreadActions";
@@ -1319,14 +1319,16 @@ function useSidebarLookups(fixedProjectOrder: boolean) {
   const environments = useEnvironmentIdentities();
   const serverConfigs = useServerConfigs();
   const providerEntriesByEnvironment = useAtomValue(sidebarProviderEntriesAtom);
-  const projectGroups = useSidebarProjectGroups({ fixedOrder: fixedProjectOrder });
+  // Rows read from the unsorted ones: what they show of a project must not change with its place.
+  const unsortedGroups = useUnsortedProjectGroups({ fixedOrder: fixedProjectOrder });
+  const projectGroups = useSortedProjectGroups(unsortedGroups, { fixedOrder: fixedProjectOrder });
   const environmentLabelById = new Map(
     environments.map((environment) => [environment.environmentId, environment.label] as const),
   );
   const projectByKey = new Map(
     projects.map((project) => [`${project.environmentId}:${project.id}`, project] as const),
   );
-  const projectPresentationByKey = buildSidebarProjectPresentationByRef(projectGroups);
+  const projectPresentationByKey = buildSidebarProjectPresentationByRef(unsortedGroups);
   const presentedProjectByKey = new Map(
     projects.map((project) => {
       const key = `${project.environmentId}:${project.id}` as const;
@@ -1337,7 +1339,7 @@ function useSidebarLookups(fixedProjectOrder: boolean) {
     }),
   );
   const projectDisplayNameByKey = new Map(
-    projectGroups.flatMap((group) =>
+    unsortedGroups.flatMap((group) =>
       group.memberProjects.map(
         (project) => [`${project.environmentId}:${project.id}`, group.displayName] as const,
       ),

@@ -151,6 +151,10 @@
       "types": "./src/goals/goals.ts",
       "default": "./src/goals/goals.ts"
     },
+    "./arc-reader": {
+      "types": "./src/goals/arcReader.ts",
+      "default": "./src/goals/arcReader.ts"
+    },
     "./thread-activity": {
       "types": "./src/goals/threadActivity.ts",
       "default": "./src/goals/threadActivity.ts"

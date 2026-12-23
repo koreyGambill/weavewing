@@ -2,6 +2,7 @@ import {
   goalStatusNeedsReason,
   type EnvironmentId,
   type Group,
+  type GroupMembership,
   type GroupProjection,
   type ScopedThreadRef,
 } from "@weave/contracts";
@@ -133,11 +134,32 @@ export function goalInitiative(groups: readonly Group[], goal: Group) {
   return parent?.kind === "initiative" ? parent : undefined;
 }
 
+/** Looks a list up by key, reading each list once: lists of a projection never change in place. */
+function lookupBy<T>(keyOf: (item: T) => string | null) {
+  const indexes = new WeakMap<readonly T[], Map<string, T[]>>();
+  return (items: readonly T[], key: string): readonly T[] => {
+    let index = indexes.get(items);
+    if (index === undefined) {
+      index = new Map();
+      for (const item of items) {
+        const itemKey = keyOf(item);
+        if (itemKey === null) continue;
+        const same = index.get(itemKey);
+        if (same) same.push(item);
+        else index.set(itemKey, [item]);
+      }
+      indexes.set(items, index);
+    }
+    return index.get(key) ?? [];
+  };
+}
+const goalsUnder = lookupBy<Group>((group) => (group.kind === "goal" ? group.parentId : null));
+const linksTo = lookupBy<GroupMembership>((link) => link.groupId);
+
 /** An initiative's goals, each followed by its subgoals, with their nesting depth. */
 export function initiativeGoalTree(groups: readonly Group[], initiative: Group) {
   const children = (parentId: Group["id"], depth: number): { goal: Group; depth: number }[] =>
-    groups
-      .filter((goal) => goal.kind === "goal" && goal.parentId === parentId)
+    [...goalsUnder(groups, parentId)]
       .sort((a, b) => a.order - b.order)
       .flatMap((goal) => [{ goal, depth }, ...children(goal.id, depth + 1)]);
   return children(initiative.id, 0);
@@ -266,8 +288,7 @@ export function initiativeGoals<T extends GoalThread & GoalRequestThread>(
       .sort((a, b) => Date.parse(b) - Date.parse(a))[0] ?? null;
   const shown = only === undefined ? tree : tree.filter(({ goal }) => goal.id === only);
   return shown.map(({ goal, depth }) => {
-    const links = projection.memberships
-      .filter((link) => link.groupId === goal.id)
+    const links = [...linksTo(projection.memberships, goal.id)]
       .sort((a, b) => a.order - b.order)
       .map((link) => ({
         link,

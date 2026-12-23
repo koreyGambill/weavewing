@@ -9,7 +9,10 @@ import {
 import { deriveEnvironmentHomeDirectory } from "@weave/client-runtime/state/projects";
 import { scratchProjectFolderLabel } from "@weave/client-runtime/operations/projects";
 import type { ScopedProjectRef } from "@weave/contracts";
-import { buildSidebarProjectSnapshots } from "../sidebarProjectGrouping";
+import {
+  buildSidebarProjectSnapshots,
+  type SidebarProjectSnapshot,
+} from "../sidebarProjectGrouping";
 import { useEnvironmentIdentities, usePrimaryEnvironmentId } from "../state/environments";
 import {
   useDelegatedUnderParent,
@@ -22,14 +25,32 @@ import { useClientSettings } from "./useSettings";
 
 /** `fixedOrder` keeps the user's dragged folder order whatever the sort setting says. */
 export function useSidebarProjectGroups(options?: { readonly fixedOrder?: boolean }) {
-  const projects = useProjects();
+  return useSortedProjectGroups(useUnsortedProjectGroups(options), options);
+}
+
+function useProjectSortOrder(options?: { readonly fixedOrder?: boolean }) {
+  const setting = useClientSettings((settings) => settings.sidebarProjectSortOrder);
+  return options?.fixedOrder === true ? "manual" : setting;
+}
+
+/** Orders the groups by the threads in them, so any thread's change makes a new list of groups. */
+export function useSortedProjectGroups(
+  groups: readonly SidebarProjectSnapshot[],
+  options?: { readonly fixedOrder?: boolean },
+) {
   // Activity order lags a running thread's streaming ticks until its next
   // real change; reading every tick re-rendered the whole sidebar with it.
   const threads = useQuietThreadShells();
   const delegatedUnderParent = useDelegatedUnderParent();
+  const sortOrder = useProjectSortOrder(options);
+  return sortSidebarV2ProjectGroups(groups, threads, sortOrder, delegatedUnderParent);
+}
+
+/** The groups with everything but their order by activity, which no thread's change makes anew. */
+export function useUnsortedProjectGroups(options?: { readonly fixedOrder?: boolean }) {
+  const projects = useProjects();
   const projectOrder = useUiStateStore((store) => store.projectOrder);
-  const settingSortOrder = useClientSettings((s) => s.sidebarProjectSortOrder);
-  const sortOrder = options?.fixedOrder === true ? "manual" : settingSortOrder;
+  const sortOrder = useProjectSortOrder(options);
   const groupingSettings = useClientSettings(selectProjectGroupingSettings);
   const environments = useEnvironmentIdentities();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
@@ -46,7 +67,7 @@ export function useSidebarProjectGroups(options?: { readonly fixedOrder?: boolea
   const labels = new Map(
     environments.map((environment) => [environment.environmentId, environment.label] as const),
   );
-  const unsortedGroups = buildSidebarProjectSnapshots({
+  return buildSidebarProjectSnapshots({
     projects: sortOrder === "manual" ? orderedProjects : projects,
     groupScratchProjects: true,
     scratchLabel: (project) =>
@@ -57,7 +78,6 @@ export function useSidebarProjectGroups(options?: { readonly fixedOrder?: boolea
     primaryEnvironmentId,
     resolveEnvironmentLabel: (environmentId) => labels.get(environmentId) ?? null,
   });
-  return sortSidebarV2ProjectGroups(unsortedGroups, threads, sortOrder, delegatedUnderParent);
 }
 
 /** Unified label, icon, and pin presentation per `${environmentId}:${projectId}` across all surfaces. */

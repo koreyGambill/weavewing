@@ -17,13 +17,15 @@ import {
   type ScopedThreadRef,
   ThreadId,
 } from "@weave/contracts";
+import { parseThreadKey, threadKey } from "@weave/client-runtime/state/entities";
+import { Atom } from "effect/reactivity";
 import { useState } from "react";
 
 import { requestWorkspaceFocus } from "../../lib/workspaceFocus";
 import { useOpenThread as useOpenThreadInTile } from "../ThreadOpenLink";
-import { useQuietThreadShell, useQuietThreadShells } from "../../state/entities";
 import { serverEnvironment } from "../../state/server";
 import { readEnvironmentScope } from "../../state/session";
+import { environmentThreadShells } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import { stackedThreadToast, toastManager } from "../ui/toast";
@@ -31,14 +33,30 @@ import { stackedThreadToast, toastManager } from "../ui/toast";
 export const automationRowKey = (environmentId: string, taskId: string) =>
   `${environmentId}\n${taskId}`;
 
+const NO_THREAD_CONTEXT = Atom.make<AutomationThreadContext | null>(null);
+/** Reads only the thread and its ancestors: the chat view holds this, and any other thread's update would redraw it. */
+const threadContextAtom = Atom.family((key: string) => {
+  const ref = parseThreadKey(key);
+  return Atom.make((get): AutomationThreadContext | null => {
+    const shell = get(environmentThreadShells.quietThreadShellAtom(ref));
+    return shell === null
+      ? null
+      : automationThreadContext(shell, (id) => {
+          const parent = { ...ref, threadId: ThreadId.make(id) };
+          return get(environmentThreadShells.hiddenThreadKeysAtom).has(threadKey(parent))
+            ? null
+            : get(environmentThreadShells.quietThreadShellAtom(parent));
+        });
+  });
+});
+
 /** The open thread's project and ancestors, as the server's event filters see them. */
 export function useThreadContext(
   threadRef: ScopedThreadRef | null,
 ): AutomationThreadContext | null {
-  const shell = useQuietThreadShell(threadRef);
-  const shells = useQuietThreadShells();
-  if (threadRef === null || shell === null) return null;
-  return automationThreadContext(shell, shells);
+  return useAtomValue(
+    threadRef === null ? NO_THREAD_CONTEXT : threadContextAtom(threadKey(threadRef)),
+  );
 }
 
 export type AutomationActions = ReturnType<typeof useAutomationActions>;

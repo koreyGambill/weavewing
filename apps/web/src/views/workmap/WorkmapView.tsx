@@ -61,6 +61,7 @@ import {
   useHiddenThreadKeys,
   useThreadShells,
 } from "../../state/entities";
+import { createArcReader, type ArcInput } from "@weave/client-runtime/arc-reader";
 import { goalBrief, goalWorkStatus, goalWorkStatusText } from "@weave/client-runtime/goal-brief";
 import { WORK_STATUS, type WorkStatus } from "@weave/client-runtime/work-status";
 import { WorkStatusMark, workStatusTextClass } from "../../components/WorkStatusMark";
@@ -274,7 +275,16 @@ function WorkmapContent({
         })
       : null;
   const goalSource = { groups, threads, scope: requestScope };
-  const standings = goalStandings(goalSource);
+  const [readStandings] = useState(() => createArcReader(goalStandings));
+  const standings: GoalStandings = new Map(
+    [
+      ...readStandings(
+        Array.from(groups, ([environmentId, projection]) => ({ environmentId, projection })),
+        threads,
+        requestScope,
+      ).values(),
+    ].flat(),
+  );
   const activity = new Map(
     model.lanes.flatMap((lane) => lane.threads.map((thread) => [thread.key, thread] as const)),
   );
@@ -550,18 +560,12 @@ interface GoalStanding {
 /** By work item key. */
 type GoalStandings = ReadonlyMap<string, GoalStanding>;
 
-/** How each arc's goals stand, as their rows in the goals panel say it. */
-function goalStandings({ groups, threads, scope }: GoalSource): GoalStandings {
-  const standings = new Map<string, GoalStanding>();
-  for (const [environmentId, projection] of groups)
-    for (const initiative of projection.groups) {
-      if (initiative.kind !== "initiative") continue;
-      for (const row of initiativeGoals(projection, environmentId, initiative, threads, scope)) {
-        const status = goalWorkStatus(row, { threads, live: scope.live });
-        standings.set(`goal:${row.goal.id}`, { status, text: goalWorkStatusText(row, status) });
-      }
-    }
-  return standings;
+/** How an arc's goals stand, as their rows in the goals panel say it. */
+function goalStandings({ projection, environmentId, arc, threads, scope }: ArcInput) {
+  return initiativeGoals(projection, environmentId, arc, threads, scope).map((row) => {
+    const status = goalWorkStatus(row, { threads, live: scope.live });
+    return [`goal:${row.goal.id}`, { status, text: goalWorkStatusText(row, status) }] as const;
+  });
 }
 
 /** A goal's mark beside its name on the map. */
