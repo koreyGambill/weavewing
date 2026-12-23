@@ -419,7 +419,9 @@ it("opens an initiative from the palette", async () => {
   await palette.getByRole("option", { name: "Arcs", exact: true }).click();
   await palette.getByRole("option", { name: "Airfield", exact: true }).click();
   const tool = page.getByRole("region", { name: "Arc", exact: true });
-  await expect.element(tool.getByRole("heading", { name: "Airfield" })).toBeVisible();
+  await expect
+    .element(tool.getByRole("treeitem", { name: /^Airfield,/ }))
+    .toHaveAttribute("aria-expanded", "true");
   expect(router.state.location.pathname).toBe(threadPath);
 });
 
@@ -471,6 +473,8 @@ it("marks the current initiative done and reopens it from the palette", async ()
   await vi.waitFor(() =>
     expect(router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${grouped.id}`),
   );
+  // Its status shows on its summary.
+  await page.getByRole("treeitem", { name: /^About Also here/ }).click();
   const palette = page.getByTestId("command-palette");
   await act(() => openCommandPalette());
   const markDone = await findVisiblePaletteOption("Mark arc done");
@@ -612,8 +616,8 @@ it("opens the initiative chip over the tools panel and respects the setting and 
   await page.getByRole("menuitem", { name: "Also here" }).click();
   const initiative = page.getByRole("region", { name: "Arc", exact: true });
   await expect
-    .element(initiative.getByRole("heading", { name: "Also here", exact: true }))
-    .toBeVisible();
+    .element(initiative.getByRole("treeitem", { name: /^Also here,/ }))
+    .toHaveAttribute("aria-expanded", "true");
   expect(initiative.getByRole("link", { name: "Open as page" }).query()).toBeNull();
   expect(router.state.location.pathname).toBe(threadPath);
   await chip.click();

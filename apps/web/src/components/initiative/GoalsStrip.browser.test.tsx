@@ -121,6 +121,8 @@ const setup = Effect.fnUntraced(function* (
      * the lead its own question, and marks Other goal needs you with nothing linked waiting.
      */
     requests?: boolean;
+    /** Tags two more of the helper's questions with First goal. */
+    crowded?: boolean;
     /** Gives First goal a done subgoal, Sub A, and an open one, Sub B. */
     nested?: boolean;
     /** Finishes First goal and nests five subgoals under it, finished except the deepest. */
@@ -216,6 +218,12 @@ const setup = Effect.fnUntraced(function* (
     ...(options.requests
       ? waitingOn(
           tagged("Q1", "Which callback host?", firstId),
+          ...(options.crowded
+            ? [
+                tagged("Q3", "Which sign-in page?", firstId),
+                tagged("Q4", "Which release?", firstId),
+              ]
+            : []),
           tagged("Q2", "An untagged question"),
           {
             kind: "task",
@@ -1515,8 +1523,27 @@ it.effect(
           .element(arc)
           .toHaveAccessibleName("Improve navigation, 1 of 4 goals done, 3 need you");
         expect(arcLines()).toEqual(["Improve navigation | 3"]);
+
+        // A search lists what it finds, finished or folded, and still counts the whole arc.
+        await arcPage().getByRole("searchbox", { name: "Search arcs and goals" }).fill("sub a");
+        await expect.element(arcRow("Sub A")).toBeVisible();
+        await expect.element(arcRow("Sub B")).not.toBeInTheDocument();
+        await expect.element(arc).toHaveAccessibleName("Improve navigation, 1 of 4 goals done");
       });
     }),
+);
+
+it.effect("counts a goal's other questions in the list and lists them all once it is open", () =>
+  Effect.gen(function* () {
+    using fixture = yield* setup({ requests: true, crowded: true });
+    yield* Effect.promise(async () => {
+      await using _app = await openApp(fixture.pageUrl);
+      await expect.element(arcRow("First goal")).toHaveAccessibleDescription(/\+2$/);
+      await arcRow("First goal").click();
+      const answers = arcPage().getByRole("button", { name: /^Answer: / });
+      await expect.poll(() => answers.elements().length).toBe(3);
+    });
+  }),
 );
 
 it.effect("walks the arc list by keyboard, opens a goal and returns to its line", () =>

@@ -47,7 +47,7 @@ const MAX_INDENT_DEPTH = 3;
 export const ArcBranch = memo(function ArcBranch({
   section,
   open,
-  everyGoal,
+  matching,
   selected,
   tabRow,
   threads,
@@ -60,8 +60,8 @@ export const ArcBranch = memo(function ArcBranch({
 }: {
   section: InitiativeSection;
   open: boolean;
-  /** Finished goals show among the others, as while searching. */
-  everyGoal: boolean;
+  /** The goals a search found, finished ones among them; null while nothing is searched. */
+  matching: ReadonlySet<string> | null;
   /** What the other side shows of this arc: `arc` for itself, or a goal by its id. */
   selected: string | null;
   /** The row Tab reaches, when it is one of these. */
@@ -87,10 +87,11 @@ export const ArcBranch = memo(function ArcBranch({
   const progress = arcProgress(rows);
   const finished = rows.filter(({ goal }) => goalFinished(goal.status));
   const allFinished = finished.length === rows.length;
-  const withFinished = everyGoal || finishedShown || allFinished;
-  const visible = new Map(
-    visibleGoalRows(rows, withFinished).map(({ row, context }) => [row, context]),
-  );
+  const visible =
+    matching ??
+    new Set<string>(
+      visibleGoalRows(rows, finishedShown || allFinished).map(({ row }) => row.goal.id),
+    );
   const count = (status: WorkStatus) =>
     lines.filter((line) => line.status === status).length +
     (status === "needs you" && own.length > 0 ? 1 : 0);
@@ -162,7 +163,7 @@ export const ArcBranch = memo(function ArcBranch({
       {open &&
         lines.map(({ row, status }) => {
           const { goal } = row;
-          if (!visible.has(row) && goal.id !== selected) return null;
+          if (!visible.has(goal.id) && goal.id !== selected) return null;
           return (
             <GoalLine
               key={goal.id}
@@ -183,7 +184,7 @@ export const ArcBranch = memo(function ArcBranch({
           No goals yet
         </QuietRow>
       )}
-      {open && finished.length > 0 && !allFinished && !everyGoal && (
+      {open && finished.length > 0 && !allFinished && matching === null && (
         <QuietRow
           {...rowProps("finished")}
           label={`${finishedShown ? "Hide" : "Show"} ${finished.length} finished`}

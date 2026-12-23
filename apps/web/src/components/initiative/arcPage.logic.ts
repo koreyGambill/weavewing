@@ -179,13 +179,20 @@ export function closeOffer(
   return signature === dismissed ? null : { count: states.length, signature };
 }
 
-/** A computer this app knows and cannot reach now. */
-export function isOffline(environment: ArcComputer) {
-  return (
-    environment.entry.enabled &&
-    environment.connection.phase !== "connected" &&
-    environment.connection.phase !== "connecting"
-  );
+/** Why a computer this app knows shows no arcs now, or null while it is connected or starting. */
+export function unreachable({ entry, connection, label }: ArcComputer) {
+  if (!entry.enabled) return null;
+  switch (connection.phase) {
+    case "offline":
+    case "reconnecting":
+      return `${label} is offline`;
+    case "error":
+    case "session-expired":
+    case "unsupported":
+      return `${label} can't be reached`;
+    default:
+      return null;
+  }
 }
 
 const isLoading = ({ state }: ReadStates[number]) =>
@@ -213,8 +220,9 @@ export function missingMessage(
       ? connected
       : connected.filter((candidate) => candidate.environmentId === environmentId);
   const home = environments.find((candidate) => candidate.environmentId === environmentId);
-  if (candidates.length === 0 && home && isOffline(home))
-    return `${home.label} is offline. This arc shows once that computer is back.`;
+  const away = home ? unreachable(home) : null;
+  if (candidates.length === 0 && away !== null)
+    return `${away}. This arc shows once that computer is back.`;
   if (candidates.length === 0 || candidates.some(isLoading)) return "Loading arc…";
   if (!candidates.some(({ state }) => state.kind === "readable"))
     return "You need read access to view this arc.";

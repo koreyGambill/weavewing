@@ -982,7 +982,7 @@ it("opens legacy Work, Pull requests and initiative links in the side panel", as
     open: true,
     view: "work-map",
     workTab: "work-map:initiative",
-    revealSection: `initiative:${ENVIRONMENT_ID}:initiative-1:false`,
+    arc: `initiative:${ENVIRONMENT_ID}:initiative-1:false:`,
   });
 });
 

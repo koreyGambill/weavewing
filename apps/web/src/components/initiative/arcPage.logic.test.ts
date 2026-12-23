@@ -110,7 +110,7 @@ describe("initiative threads", () => {
 
 describe("arcs that cannot show", () => {
   const away = EnvironmentId.make("away");
-  const computer = (phase: "connected" | "connecting" | "offline" | "reconnecting") => ({
+  const computer = (phase: "connected" | "connecting" | "offline" | "reconnecting" | "error") => ({
     environmentId: away,
     label: "Workshop",
     entry: { enabled: true },
@@ -126,6 +126,9 @@ describe("arcs that cannot show", () => {
     const offline = "Workshop is offline. This arc shows once that computer is back.";
     expect(missingMessage(place(away), [], [computer("offline")])).toBe(offline);
     expect(missingMessage(place(away), [], [computer("reconnecting")])).toBe(offline);
+    expect(missingMessage(place(away), [], [computer("error")])).toBe(
+      "Workshop can't be reached. This arc shows once that computer is back.",
+    );
     expect(missingMessage(place(away), [], [computer("connecting")])).toBe("Loading arc…");
     expect(missingMessage(place(null), [], [computer("offline")])).toBe("Loading arc…");
   });

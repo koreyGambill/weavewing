@@ -17,7 +17,7 @@ import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { WorkStatusMark } from "../WorkStatusMark";
 import { ArcBranch, arcRowId } from "./ArcList";
-import { emptyMessage, isOffline, missingMessage, type ReadStates } from "./arcPage.logic";
+import { emptyMessage, missingMessage, unreachable, type ReadStates } from "./arcPage.logic";
 import { arcPlace, arcSection, type ArcSection } from "./arcSection";
 import { ArcSummary } from "./ArcSummary";
 import { GoalRow } from "./GoalRows";
@@ -112,13 +112,17 @@ function ArcPanes({
   const detail = place !== null && (place.view.kind !== "list" || chosen === undefined);
 
   const query = search.trim().toLowerCase();
-  const matches =
+  /** The goals to list of each arc the search finds; null while nothing is searched. */
+  const matching =
     query === ""
-      ? arcs
-      : filterInitiatives(arcs, false, "all", query).map(({ section, rows }) => ({
-          ...section,
-          rows,
-        }));
+      ? null
+      : new Map(
+          filterInitiatives(arcs, false, "all", query).map(({ section, rows }) => [
+            section.key,
+            new Set(rows.map(({ goal }) => goal.id)),
+          ]),
+        );
+  const matches = matching === null ? arcs : arcs.filter(({ key }) => matching.has(key));
   const listed = [
     ...matches.filter(({ closed }) => !closed),
     ...matches.filter(({ closed }) => closed),
@@ -256,7 +260,6 @@ function ArcPanes({
     event.preventDefault();
   }
 
-  const offline = environments.filter(isOffline);
   const firstClosed = listed.findIndex(({ closed }) => closed);
   return (
     <section ref={root} aria-label="Arc" className="@container/arcs flex min-h-0 min-w-0 flex-1">
@@ -295,7 +298,7 @@ function ArcPanes({
                 <ArcBranch
                   section={arc}
                   open={isOpen(arc.key)}
-                  everyGoal={query !== ""}
+                  matching={matching?.get(arc.key) ?? null}
                   selected={arc.key !== chosen?.key ? null : (chosenGoal?.goal.id ?? "arc")}
                   tabRow={tabRow?.startsWith(arc.key) ? tabRow : null}
                   threads={threads}
@@ -314,11 +317,19 @@ function ArcPanes({
               {query === "" ? emptyMessage(connected) : "No matching arcs."}
             </p>
           )}
-          {offline.map(({ environmentId, label }) => (
-            <p key={environmentId} className="px-2.5 pt-3 text-xs text-muted-foreground">
-              {label} is offline, so its arcs are not listed.
-            </p>
-          ))}
+          {environments.map((environment) => {
+            const away = unreachable(environment);
+            return (
+              away !== null && (
+                <p
+                  key={environment.environmentId}
+                  className="px-2.5 pt-3 text-xs text-muted-foreground"
+                >
+                  {away}, so its arcs are not listed.
+                </p>
+              )
+            );
+          })}
         </div>
       </div>
       <div
