@@ -45,8 +45,12 @@ import { wasBootstrapThreadDeleted } from "@weave/client-runtime/errors";
 import {
   declinePendingApprovals,
   sendApprovalFeedback,
-  sendWaitsForProviderSwitch,
 } from "@weave/client-runtime/state/thread-requests";
+import {
+  approvalsDeclinedBySend,
+  declineQuestion,
+} from "@weave/client-runtime/state/approval-guard";
+import { askBeforeDeclining } from "./ApprovalDeclineDialog";
 import { resolveActiveThreadRun } from "@weave/client-runtime/state/thread-workflows";
 import {
   parseCodexFeedbackCommand,
@@ -119,6 +123,8 @@ import { useClientSettingsHydrated } from "../../hooks/useSettings";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { environmentPresentations } from "../../state/presentation";
 import {
+  APPROVAL_ARRIVED_NOTICE,
+  APPROVAL_RESPONDING_NOTICE,
   approvalRedirectNotice,
   composerDraftContentChanged,
   loadBalancingSendWarning,
@@ -311,6 +317,10 @@ interface ComposerSendInput {
  */
 const NO_DISCUSS_NOTES: ReadonlyMap<string, string> = new Map();
 
+function showApprovalNotice(title: string) {
+  toastManager.add({ type: "info", title, description: "Send again when it's ready." });
+}
+
 export function useComposerSend(input: ComposerSendInput) {
   const {
     environmentId,
@@ -460,7 +470,8 @@ export function useComposerSend(input: ComposerSendInput) {
     respondingRequestIdsRef.current = respondingRequestIds;
   }, [pendingApprovals, respondingRequestIds]);
 
-  const onSend = async (
+  /** Resolves `queue` when the user keeps a waiting approval and queues the message instead. */
+  const attemptSend = async (
     e?: { preventDefault: () => void },
     dispatchMode: ComposerDispatchMode = "auto",
     submissionIntent: ComposerSubmissionIntent = "foreground",
@@ -794,10 +805,6 @@ export function useComposerSend(input: ComposerSendInput) {
       return;
     }
     const multipleModelSelections = sendCtx.multipleModelSelections;
-    const approvalFeedbackTarget = pendingApprovalsRef.current.find(
-      (approval) =>
-        approval.supportsFeedback && approval.requestId === sendCtx.shownPendingApprovalIds[0],
-    );
     const multipleModelBlock =
       multipleModelSelections === null
         ? null
@@ -1214,6 +1221,53 @@ export function useComposerSend(input: ComposerSendInput) {
       const draft = useComposerDraftStore.getState().getComposerDraft(composerDraftTarget);
       return composerDraftContentChanged(draftBeforePreparation, draft);
     };
+    // Everything above has accepted the send, so local commands and rejected drafts leave waiting
+    // approvals alone. The user agrees here to the approvals this send declines, and to no others.
+    const approvalsDeclined = () =>
+      approvalsDeclinedBySend({
+        approvals: pendingApprovalsRef.current,
+        activeRun: resolveActiveThreadRun(
+          appAtomRegistry.get(
+            environmentThreadDetails.quietThreadAtom({ environmentId, threadId: threadIdForSend }),
+          )?.projection ?? { runs: [] },
+        ),
+        selection: ctxSelectedModelSelection,
+        dispatchMode: turnDispatchMode,
+        changesAccessLevel,
+      });
+    const changesAccessLevel =
+      isServerThread &&
+      readRuntimeModeChange(composerDraftTarget, activeThread.runtimeMode) !== undefined;
+    const approvalsToConfirm = sendLater === undefined ? approvalsDeclined() : [];
+    const agreedApprovalIds = new Set(approvalsToConfirm.map((approval) => approval.requestId));
+    if (approvalsToConfirm.length > 0) {
+      if (approvalsToConfirm.some((a) => respondingRequestIdsRef.current.includes(a.requestId))) {
+        showApprovalNotice(APPROVAL_RESPONDING_NOTICE);
+        return;
+      }
+      if (
+        approvalsToConfirm[0]?.supportsFeedback &&
+        (composerAttachmentsSnapshot.length > 0 || outgoingMessageContext !== undefined)
+      ) {
+        setThreadError(
+          threadIdForSend,
+          "Send approval feedback without attachments or added context.",
+        );
+        return;
+      }
+      sendInFlightRef.current = true;
+      const answer = await askBeforeDeclining(
+        declineQuestion(approvalsToConfirm, { canQueue: !changesAccessLevel }),
+      );
+      sendInFlightRef.current = false;
+      if (
+        answer === "answer" ||
+        currentRouteThreadKeyRef.current !== routeThreadKey ||
+        draftChangedDuringPreparation()
+      )
+        return;
+      if (answer === "queue") return "queue" as const;
+    }
     sendInFlightRef.current = true;
     const sendGeneration = ++composerSendGenerationRef.current;
     const attachmentCapabilitiesBeforeUpload = readLiveAttachmentCapabilities();
@@ -1365,7 +1419,7 @@ export function useComposerSend(input: ComposerSendInput) {
     if (
       turnUsesAttachmentUploads &&
       composerAttachmentsSnapshot.length > 0 &&
-      (sendCtx?.shownPendingApprovalIds.length ?? 0) > 0
+      agreedApprovalIds.size > 0
     ) {
       await refreshExpiredAttachmentUploads({
         environmentId,
@@ -1397,30 +1451,20 @@ export function useComposerSend(input: ComposerSendInput) {
         return;
       }
     }
-    // A message sent while approvals are pending redirects the agent. They are declined only
-    // here, after everything above has accepted the send, so local commands and rejected
-    // drafts leave them alone. After navigating away during an upload, the shown approvals
-    // are another thread's, so this send leaves them alone too.
+    // After navigating away during an upload, the waiting approvals are another thread's, so this
+    // send leaves them alone.
     const approvalsToDecline =
-      currentRouteThreadKeyRef.current === routeThreadKey
-        ? pendingApprovalsRef.current.filter((approval) =>
-            sendCtx?.shownPendingApprovalIds.includes(approval.requestId),
-          )
-        : [];
-    // A send for another provider queues behind the run, so it answers none of its approvals.
-    const waitsForProviderSwitch = sendWaitsForProviderSwitch({
-      activeRun: resolveActiveThreadRun(
-        appAtomRegistry.get(
-          environmentThreadDetails.quietThreadAtom({ environmentId, threadId: threadIdForSend }),
-        )?.projection ?? { runs: [] },
-      ),
-      selection: ctxSelectedModelSelection,
-      dispatchMode: turnDispatchMode,
-    });
-    if (
-      !waitsForProviderSwitch &&
-      (approvalsToDecline.length > 0 || approvalFeedbackTarget !== undefined)
-    ) {
+      currentRouteThreadKeyRef.current === routeThreadKey ? approvalsDeclined() : [];
+    if (approvalsToDecline.some((approval) => !agreedApprovalIds.has(approval.requestId))) {
+      sendInFlightRef.current = false;
+      setDockedDraftHeroThreadKey((currentThreadKey) =>
+        currentThreadKey === activeThreadKey ? null : currentThreadKey,
+      );
+      showApprovalNotice(APPROVAL_ARRIVED_NOTICE);
+      return;
+    }
+    const approvalFeedbackTarget = approvalsToDecline.find((approval) => approval.supportsFeedback);
+    if (approvalsToDecline.length > 0) {
       // A draft edited since send, or a paste still landing in it, is no longer the message
       // the user sent.
       const attachmentIdsAtSend = composerAttachmentsSnapshot.map((attachment) => attachment.id);
@@ -1452,6 +1496,11 @@ export function useComposerSend(input: ComposerSendInput) {
       const draftBeforeDecline = useComposerDraftStore
         .getState()
         .getComposerDraft(composerDraftTarget);
+      const draftContentChangedSinceDecline = () =>
+        composerDraftContentChanged(
+          draftBeforeDecline,
+          useComposerDraftStore.getState().getComposerDraft(composerDraftTarget),
+        );
       const changedBeforeDecline = draftChangedSinceSend();
       const pendingIdsBeforeDecline = pendingApprovalsRef.current.map(
         (approval) => approval.requestId,
@@ -1460,14 +1509,6 @@ export function useComposerSend(input: ComposerSendInput) {
         respondingRequestIdsRef.current.includes(approval.requestId),
       );
       if (approvalFeedbackTarget !== undefined) {
-        if (composerAttachmentsSnapshot.length > 0 || outgoingMessageContext !== undefined) {
-          setThreadError(
-            threadIdForSend,
-            "Send approval feedback without attachments or added context.",
-          );
-          sendInFlightRef.current = false;
-          return;
-        }
         if (
           changedBeforeDecline ||
           approvalResponding ||
@@ -1486,8 +1527,7 @@ export function useComposerSend(input: ComposerSendInput) {
           sent &&
           !draftChangedSinceSend() &&
           currentRouteThreadKeyRef.current === routeThreadKey &&
-          useComposerDraftStore.getState().getComposerDraft(composerDraftTarget) ===
-            draftBeforeDecline
+          !draftContentChangedSinceDecline()
         ) {
           promptRef.current = "";
           clearComposerDraftContent(composerDraftTarget, { retainTrackedAnswer: true });
@@ -1502,10 +1542,7 @@ export function useComposerSend(input: ComposerSendInput) {
           () => false,
         ));
       const draftChanged =
-        changedBeforeDecline ||
-        draftChangedSinceSend() ||
-        useComposerDraftStore.getState().getComposerDraft(composerDraftTarget) !==
-          draftBeforeDecline;
+        changedBeforeDecline || draftChangedSinceSend() || draftContentChangedSinceDecline();
       // An approval that arrived during the decline would block the redirect; keep the draft so
       // the next send declines it too.
       const approvalArrived = pendingApprovalsRef.current.some(
@@ -1527,13 +1564,7 @@ export function useComposerSend(input: ComposerSendInput) {
           approvalResponding,
           approvalArrived,
         });
-        if (notice !== null) {
-          toastManager.add({
-            type: "info",
-            title: notice,
-            description: "Send again when it's ready.",
-          });
-        }
+        if (notice !== null) showApprovalNotice(notice);
         return;
       }
     }
@@ -2115,6 +2146,12 @@ export function useComposerSend(input: ComposerSendInput) {
       );
       if (!sendQueuesBehindSetup) resetLocalDispatch();
     }
+  };
+
+  const onSend = async (...args: Parameters<typeof attemptSend>) => {
+    if ((await attemptSend(...args)) !== "queue") return;
+    const [, , submissionIntent, directAnnotation, prepared] = args;
+    await attemptSend(undefined, "queue", submissionIntent, directAnnotation, prepared);
   };
 
   const onSendLatest = useStableCallback(onSend);

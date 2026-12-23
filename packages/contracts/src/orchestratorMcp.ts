@@ -947,6 +947,8 @@ export const OrchestratorMcpThreadSendResult = Schema.Struct({
   delivery: Schema.Literals(["started", "queued", "steered", "restarted"]),
   /** True when the thread's outcome will arrive in the sender as a message. */
   reply: Schema.optional(Schema.Boolean),
+  /** Why an `auto` send waits: the approval the user has not answered there. */
+  waitingApproval: Schema.optional(Schema.String),
 });
 export type OrchestratorMcpThreadSendResult = typeof OrchestratorMcpThreadSendResult.Type;
 

@@ -291,7 +291,9 @@ it("tracks a delegated task through its merged run while ignoring held and cance
     startedAt: null,
   });
   const resultRun = (runs: ReadonlyArray<typeof target>) =>
-    delegatedTaskResultRun(delegatedTaskRuns({ runs, messages: [] }, taskId));
+    delegatedTaskResultRun(
+      delegatedTaskRuns({ thread: { forkedFrom: null }, runs, messages: [] }, taskId),
+    );
   assert.equal(resultRun([merged, target, held, cancelled]), target);
   const completed = { ...target, status: "completed" as const };
   assert.equal(resultRun([merged, completed, held, cancelled]), completed);

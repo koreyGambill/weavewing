@@ -240,14 +240,6 @@ describe("the sidebar an older version saved", () => {
       density: "compact" as const,
       order: "recency" as const,
       fields: {},
-      filters: {
-        projects: [],
-        computers: [],
-        automation: "show" as const,
-        remoteSubagents: "hide" as const,
-        label: null,
-        arc: null,
-      },
     };
     const kept = {
       sidebarList: list,

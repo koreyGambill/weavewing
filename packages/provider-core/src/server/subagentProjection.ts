@@ -326,8 +326,10 @@ export function delegatedTaskProgress(projection: {
       .filter((message) => message.notification?.source.kind === "monitor")
       .map((message) => message.runId),
   );
+  // A run merged into another reports as that run.
   const workRuns = projection.runs.filter(
-    (run) => !monitorRuns.has(run.id) && run.status !== "rolled_back",
+    (run) =>
+      !monitorRuns.has(run.id) && run.status !== "rolled_back" && run.mergedIntoRunId === undefined,
   );
   const active = workRuns.some(
     (run) => !terminal(run) && !(run.status === "queued" && run.queueHeld === true),

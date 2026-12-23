@@ -5654,6 +5654,64 @@ describe("OrchestratorMcpService thread lookup", () => {
     }),
   );
 
+  it.effect("explains an approval that stopped a steer or queued an automatic send", () =>
+    Effect.gen(function* () {
+      const sent = yield* Ref.make(0);
+      return yield* Effect.gen(function* () {
+        const mcp = yield* OrchestratorMcpService.OrchestratorMcpService;
+        const refused = yield* mcp
+          .sendToThread(client, { threadId: launched.id, message: "hello", mode: "steer" })
+          .pipe(Effect.flip);
+        assert.equal(refused.code, "thread_not_sendable");
+        assert.include(refused.message, "run a command: npm test");
+        assert.include(refused.message, 'mode: "queue"');
+        const queued = yield* mcp.sendToThread(client, { threadId: launched.id, message: "hello" });
+        assert.equal(queued.delivery, "queued");
+        assert.include(queued.waitingApproval, "run a command: npm test");
+      }).pipe(
+        Effect.provide(
+          service([launched], sent, {
+            getProjectThreadRecords: () => Effect.succeed(idleThreadProjection(launched)),
+            getThreadRecords: () =>
+              Effect.succeed({
+                ...idleThreadProjection(launched),
+                runtimeRequests: [
+                  {
+                    id: "request:approval",
+                    status: "pending",
+                    kind: "command",
+                    responseCapability: { type: "live" },
+                  },
+                ],
+                turnItems: [
+                  {
+                    type: "approval_request",
+                    requestId: "request:approval",
+                    requestKind: "command",
+                    prompt: "npm test",
+                  },
+                ],
+              } as never),
+            sendToThread: (input) =>
+              input.mode === "auto"
+                ? Effect.succeed({
+                    run: { id: RunId.make("run:queued"), status: "queued" },
+                    delivery: "queued",
+                  } as never)
+                : Effect.fail(
+                    new Orchestrator.OrchestratorApprovalWaitingError({
+                      commandId: input.commandId,
+                      threadId: input.threadId,
+                      action: "run a command: npm test",
+                      count: 1,
+                    }),
+                  ),
+          }),
+        ),
+      );
+    }),
+  );
+
   it.effect("records the linked environment's thread that sent a message", () =>
     Effect.gen(function* () {
       const target = liveThreadShell(ThreadId.make("thread:target"));

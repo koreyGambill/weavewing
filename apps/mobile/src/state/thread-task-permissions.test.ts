@@ -42,6 +42,7 @@ const state = vi.hoisted(() => ({
   saveDraft: async () => ({ saved: null }) as unknown,
   serverConfig: null as ServerConfig | null,
   projection: null as OrchestrationV2ThreadProjection | null,
+  queueWorkflow: null as unknown,
   pendingRequests: { approvals: [], userInputs: [] } as PendingThreadRequests,
   enqueue: vi.fn(async () => undefined),
   freshPending: false,
@@ -75,7 +76,7 @@ const state = vi.hoisted(() => ({
     modelSelection: { instanceId: "codex", model: "gpt-5.4" },
     runtimeMode: "full-access",
     interactionMode: "default",
-    runtime: null,
+    runtime: null as unknown,
     latestRun: null as unknown,
   },
 }));
@@ -138,7 +139,7 @@ vi.mock("./threads", async () => {
   return {
     environmentThreadShells: { threadShellAtom: () => Atom.make(state.thread) },
     environmentThreadDetails: {
-      queueWorkflowAtom: () => Atom.make(null),
+      queueWorkflowAtom: () => Atom.make(state.queueWorkflow),
       checkpointSummariesAtom: () => Atom.make([]),
       sequenceAtom: () => Atom.make(0),
       pendingRequestsAtom: () => Atom.make(state.pendingRequests),
@@ -250,6 +251,8 @@ beforeEach(() => {
     relationshipToParent: null,
   };
   state.thread.latestRun = null;
+  state.thread.runtime = null;
+  state.queueWorkflow = null;
   state.projection = null;
   state.serverConfig = {
     providers: [{ instanceId: "codex", driver: "codex", enabled: true }],
@@ -603,6 +606,26 @@ describe("mobile task permissions", () => {
     expect(await composer.onSendMessage(undefined, beforeDispatch)).toBeNull();
     expect(beforeDispatch).toHaveBeenCalledWith("/clear", false);
     expect(state.setFreshPending).not.toHaveBeenCalled();
+  });
+
+  it("queues a typed /side as this message when the user keeps the approval waiting", async () => {
+    state.grantedEnvironments.add("secondary");
+    state.serverConfig = {
+      ...state.serverConfig,
+      environment: { capabilities: { sideChats: true } },
+    } as ServerConfig;
+    state.draft = { ...state.draft, text: "/side why does this fail?" };
+    state.thread.runtime = { status: "running" };
+    state.queueWorkflow = { canPromoteToSteer: true, queuedRuns: [], activeRun: null };
+    const startSideChat = vi.fn(async () => true);
+    const beforeDispatch = vi.fn(async () => "queue" as const);
+    const composer = useThreadComposerState({ startSideChat });
+    expect(await composer.onSendMessage(undefined, beforeDispatch)).toBe("message");
+    expect(beforeDispatch).toHaveBeenCalledOnce();
+    expect(startSideChat).not.toHaveBeenCalled();
+    expect(state.enqueue).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ text: "/side why does this fail?", dispatchMode: "queue" }),
+    );
   });
 
   it("starts a side chat for /side instead of sending to the thread", async () => {

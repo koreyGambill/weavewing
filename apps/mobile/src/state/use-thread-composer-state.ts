@@ -683,7 +683,7 @@ export function useThreadComposerState(input: {
     beforeDispatch?: (
       text: string,
       hasAttachmentsOrContext: boolean,
-    ) => Promise<boolean | "responded">,
+    ) => Promise<boolean | "responded" | "queue">,
     onWillEnqueue?: () => void,
   ) => {
     if (
@@ -869,6 +869,8 @@ export function useThreadComposerState(input: {
       return null;
     }
 
+    // Set once the user keeps the waiting approval, so this same message queues as any other does.
+    let queueInstead = false;
     if (beforeDispatch !== undefined) {
       const response = await beforeDispatch(
         text,
@@ -893,25 +895,28 @@ export function useThreadComposerState(input: {
         clearComposerDraftContent(threadKey);
         return null;
       }
+      queueInstead = response === "queue";
     }
+    const redirects = beforeDispatch !== undefined && !queueInstead;
+    const followUpChoice = queueInstead ? "queue" : followUpOverride;
 
     // Resolve at send time because outbox delivery may be delayed.
     // Steering uses "auto" so an ended turn queues a run instead of restoring the draft.
     // An approval redirect must steer the waiting turn instead of queueing behind it.
-    const activeTurnDefault = beforeDispatch !== undefined ? "steer" : followUpBehavior;
+    const activeTurnDefault = redirects ? "steer" : followUpBehavior;
     const followUpAction = resolveComposerDispatchMode({
       running: activeThreadBusy && canSteerActiveTurn,
-      alternateModifier: followUpOverride !== undefined && followUpOverride !== activeTurnDefault,
+      alternateModifier: followUpChoice !== undefined && followUpChoice !== activeTurnDefault,
       activeTurnDefault,
     });
     const setupRunning = [selectedThreadActivityRun?.status, selectedThreadRuntime?.status].some(
       (status) => status === "preparing" || status === "starting",
     );
     // A redirect belongs to the approval it answers; the armed session waits for the next message.
-    const freshContext = beforeDispatch === undefined && isFreshSessionPending(threadKey);
+    const freshContext = !redirects && isFreshSessionPending(threadKey);
     // A fresh session carries nothing, and a redirect never switches providers.
     const contextCarry =
-      beforeDispatch === undefined && !freshContext
+      !redirects && !freshContext
         ? resolvePendingContextCarry({
             pendingHandoff,
             draftCarry: draft.contextCarry,
@@ -922,7 +927,7 @@ export function useThreadComposerState(input: {
     const draftContextCarry = draft.contextCarry;
     // Like a fresh session, the refresh waits for the next regular prompt in this side chat.
     const refreshSideChatContext =
-      beforeDispatch === undefined &&
+      !redirects &&
       !freshContext &&
       !text.startsWith("/") &&
       thread.lineage.sideChat === true &&
@@ -971,19 +976,18 @@ export function useThreadComposerState(input: {
     const messageId = MessageId.make(metadata.messageId);
     if (appAtomRegistry.get(threadSubmissionAtom(threadKey))?.kind === "rewind") return null;
     // A send that switches providers waits for the user's choice of history; the draft stays.
-    const switchStep =
-      beforeDispatch === undefined
-        ? switchSendStep({
-            serverPreviewsSwitches:
-              serverConfig?.environment.capabilities.providerSwitchConsent === true,
-            threadHasRun: thread.latestRun != null,
-            pendingHandoff: switchPending,
-            freshContext,
-            threadProviderInstanceId: thread.providerInstanceId,
-            selectedProviderInstanceId: modelSelection.instanceId,
-            threadBusy: activeThreadBusy || setupRunning || followUpDispatchMode === "queue",
-          })
-        : "send";
+    const switchStep = !redirects
+      ? switchSendStep({
+          serverPreviewsSwitches:
+            serverConfig?.environment.capabilities.providerSwitchConsent === true,
+          threadHasRun: thread.latestRun != null,
+          pendingHandoff: switchPending,
+          freshContext,
+          threadProviderInstanceId: thread.providerInstanceId,
+          selectedProviderInstanceId: modelSelection.instanceId,
+          threadBusy: activeThreadBusy || setupRunning || followUpDispatchMode === "queue",
+        })
+      : "send";
     const consentAtom = providerSwitchConsentAtom(threadKey);
     if (switchStep === "after_active_turn") {
       clearProviderSwitch(threadKey, cancelProviderSwitch);
