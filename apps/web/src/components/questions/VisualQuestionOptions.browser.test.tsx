@@ -52,6 +52,11 @@ vi.mock(import("../chat/HtmlRenderFrame"), () => ({
       className="relative"
       style={{ height: MOCK_FRAME_HEIGHTS[props.htmlRender.attachmentId] ?? 96 }}
     >
+      {props.htmlRender.attachmentId === "thread-1-rows-html" ? (
+        <button type="button" onClick={() => props.onLoadState?.("failed")}>
+          Fail the page
+        </button>
+      ) : null}
       {/* The page's own frame, which would take the pointer and the keyboard if it could. */}
       <iframe title={props.htmlRender.title} sandbox="allow-scripts" className="absolute inset-0" />
       {props.htmlRender.attachmentId === WIDE_MOCK ? (
@@ -235,6 +240,68 @@ it.each([{ multiSelect: false }, { multiSelect: true }])(
     expect(screen.container.querySelector("button button")).toBeNull();
   },
 );
+
+it("gives the focus back to the picture when a click left it elsewhere, as in Safari", async () => {
+  await using screen = await render(
+    <ThreadQuestionCard question={visual} threadRef={threadRef} />,
+    { router: false },
+  );
+  const note = screen.getByRole("textbox", { name: "Note for Q92" });
+  await userEvent.click(note);
+  const open = screen.getByRole("button", { name: "Expand Rows" });
+  // A scripted click runs the handler without moving the focus.
+  (open.element() as HTMLElement).click();
+  const dialog = page.getByRole("dialog");
+  await vi.waitFor(() => expect(dialog.element().contains(document.activeElement)).toBe(true));
+  await userEvent.keyboard("{Escape}");
+  await expect.element(dialog).not.toBeInTheDocument();
+  await expect.element(open).toHaveFocus();
+});
+
+it("says outside the large picture that it is loading or could not load", async () => {
+  await using screen = await render(
+    <ThreadQuestionCard question={visual} threadRef={threadRef} />,
+    { router: false },
+  );
+  await userEvent.click(screen.getByRole("button", { name: "Expand Rows" }));
+  const dialog = page.getByRole("dialog");
+  const status = dialog.getByRole("status");
+  await expect.element(status).toHaveTextContent("Loading the picture");
+  dialog.element().querySelector<HTMLButtonElement>("[inert] button")!.click();
+  await expect.element(status).toHaveTextContent("The picture could not be loaded");
+});
+
+/** Turns on every rule for "some pointer is coarse", which Chromium can only emulate with no mouse. */
+function addTouchScreenBesideMouse() {
+  const changed: CSSMediaRule[] = [];
+  const visit = (rules: CSSRuleList) => {
+    for (const rule of rules) {
+      if (rule instanceof CSSMediaRule && rule.media.mediaText === "(any-pointer: coarse)") {
+        rule.media.mediaText = "all";
+        changed.push(rule);
+      }
+      if ("cssRules" in rule) visit(rule.cssRules as CSSRuleList);
+    }
+  };
+  for (const sheet of document.styleSheets) visit(sheet.cssRules);
+  return {
+    [Symbol.dispose]: () => {
+      for (const rule of changed) rule.media.mediaText = "(any-pointer: coarse)";
+    },
+  };
+}
+
+it("always shows the open symbol on a laptop with both a mouse and a touch screen", async () => {
+  await using screen = await render(
+    <ThreadQuestionCard question={visual} threadRef={threadRef} />,
+    { router: false },
+  );
+  const symbol = screen.getByTestId("expand-symbol").first();
+  await expect.element(symbol).not.toBeVisible();
+  using _touch = addTouchScreenBesideMouse();
+  expect(matchMedia("(pointer: fine) and (hover: hover)").matches).toBe(true);
+  await expect.element(symbol).toBeVisible();
+});
 
 it("shows a mock at true size when it fits its tile, and shrinks only one that would be clipped", async () => {
   await page.viewport(1280, 900);
