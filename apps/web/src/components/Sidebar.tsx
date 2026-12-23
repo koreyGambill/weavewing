@@ -158,7 +158,7 @@ import {
   useServerThreadGroups,
 } from "./sidebar/useServerThreadGroups";
 import { useLocalStorage } from "../hooks/useLocalStorage";
-import { updateSidebarSetting, useSidebarList } from "../hooks/useSidebarList";
+import { updateSidebarSetting, useSidebarList, useSidebarLook } from "../hooks/useSidebarList";
 import {
   layoutSidebarArcs,
   moveSidebarEntry,
@@ -170,6 +170,7 @@ import {
   SidebarArcHeading,
   type SidebarArcLinkGroup,
   SidebarArcLinks,
+  SidebarAreaEnd,
   SidebarAreaHeading,
   SidebarHiddenNeeds,
   type SidebarTrail,
@@ -1376,6 +1377,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const environmentAccents = useClientSettings((settings) => settings.environmentAccents);
   const viewMenuTriggerRef = useRef<HTMLButtonElement>(null);
   const { list, fields } = useSidebarList();
+  const [look] = useSidebarLook();
   // Arcs and None share one layout; None is that layout with no arcs in it.
   const arcView = list.group === "arcs" || list.group === "none";
   const groupBy: SidebarGroupBy =
@@ -5327,7 +5329,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                     // controls.
                     role="presentation"
                     className={cn(
-                      "relative flex flex-col gap-px",
+                      "relative isolate flex flex-col gap-px",
                       sidebarListItems.length > 0 && "flex-1",
                       actionSweep !== null && "**:pointer-events-none",
                       // Projected rows (two boundary labels, two hints) extend the scroll range; a range that
@@ -5348,6 +5350,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         trail: SidebarTrail | null = null,
                         marks: ArcRowMarks = commonPlace,
                         homeArcId?: string,
+                        inArea = false,
                       ) => {
                         const threadKey = scopedThreadKey(
                           scopeThreadRef(thread.environmentId, thread.id),
@@ -5382,6 +5385,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             familyDepth={familyDepth}
                             fields={fields}
                             trail={trail}
+                            look={look}
+                            inArea={inArea}
                             compact={compactView}
                             homeArcId={homeArcId}
                             onChooseArc={chooseArc}
@@ -5498,6 +5503,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         arc: SidebarArc<EnvironmentThreadShell>,
                         parentRow?: string,
                       ) => {
+                        const inArea = parentRow !== undefined;
                         const closed = isArcClosed(arc);
                         items.push(
                           <SidebarArcHeading
@@ -5506,6 +5512,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             collapsed={closed}
                             fields={fields}
                             compact={compactView}
+                            look={look}
+                            inArea={inArea}
                             waitingCards={waitingCardsEnvironments}
                             {...openThreadHeaderProps(closed && holdsOpenThread(arc.threads))}
                             onToggle={toggleArc}
@@ -5549,6 +5557,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               last ? "last" : "member",
                               place,
                               arc.id,
+                              inArea,
                             ),
                           );
                         });
@@ -5565,6 +5574,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             <SidebarArcLinks
                               key={`arc-links:${arc.id}`}
                               groups={[...links.values()]}
+                              look={look}
+                              inArea={inArea}
                               parentRow={row}
                               waitingCards={waitingCardsEnvironments}
                               onOpenThread={openArcThread}
@@ -5622,6 +5633,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               <SidebarAreaHeading
                                 key={`area:${entry.id}`}
                                 area={entry}
+                                look={look}
                                 collapsed={closed}
                                 fields={fields}
                                 waitingCards={waitingCardsEnvironments}
@@ -5636,11 +5648,27 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             for (const arc of entry.arcs) renderArc(arc, `group:${entry.id}`);
                             for (const thread of entry.threads) {
                               items.push(
-                                renderThreadRow(thread, "active", undefined, `group:${entry.id}`),
+                                renderThreadRow(
+                                  thread,
+                                  "active",
+                                  undefined,
+                                  `group:${entry.id}`,
+                                  undefined,
+                                  null,
+                                  commonPlace,
+                                  undefined,
+                                  true,
+                                ),
                               );
                             }
+                            items.push(<SidebarAreaEnd key={`area-end:${entry.id}`} look={look} />);
                           }
-                          if (looseThreads.length > 0 && arcLayout.entries.length > 0) {
+                          const lastEntry = arcLayout.entries.at(-1);
+                          // The end of an open group already sets the loose threads apart.
+                          const needsRule =
+                            lastEntry?.kind === "arc" ||
+                            (lastEntry !== undefined && collapsedArcIds.includes(lastEntry.id));
+                          if (looseThreads.length > 0 && needsRule) {
                             items.push(
                               <li
                                 key="arc-loose-rule"

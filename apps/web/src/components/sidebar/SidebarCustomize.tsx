@@ -16,7 +16,7 @@ import {
 import { type ReactNode, type RefObject, useState } from "react";
 
 import { cn } from "~/lib/utils";
-import { useSidebarList } from "../../hooks/useSidebarList";
+import { useSidebarList, useSidebarLook } from "../../hooks/useSidebarList";
 import { type SidebarFilters, useSavedSidebarViews } from "../../hooks/useSavedSidebarViews";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
@@ -211,6 +211,7 @@ export function SidebarCustomize(props: {
   // The view being renamed, or null while a new one is being named.
   const [naming, setNaming] = useState<{ readonly id: string | null } | null>(null);
   const [open, setOpen] = useState(false);
+  const [look, setLook] = useSidebarLook();
   const more = list.group === "arcs" || list.group === "none" ? null : list.group;
   const changed = SIDEBAR_FIELDS.some(({ id }) => isChanged(id));
   return (
@@ -397,6 +398,16 @@ export function SidebarCustomize(props: {
               New group
             </Button>
           ) : null}
+          {/* Temporary, until one look is chosen. */}
+          <Choice
+            label="Look"
+            value={look}
+            options={[
+              { id: "flat", label: "Flat" },
+              { id: "soft", label: "Soft" },
+            ]}
+            onChange={setLook}
+          />
         </div>
       </PopoverPopup>
     </Popover>

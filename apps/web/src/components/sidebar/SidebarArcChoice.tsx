@@ -41,7 +41,7 @@ export function SidebarArcChoice({
   return (
     // The row under the menu opens the thread, drags and has its own menu.
     <span
-      className={named ? "flex min-w-0 shrink-2" : "flex shrink-0"}
+      className={named ? "flex min-w-0 flex-1 basis-20" : "flex shrink-0"}
       onClick={(event) => event.stopPropagation()}
       onDoubleClick={(event) => event.stopPropagation()}
       onPointerDown={(event) => event.stopPropagation()}

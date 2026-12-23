@@ -150,12 +150,15 @@ import {
   activeThreadBorder,
   draftPenClassName,
   draftSurfaceClassName,
+  SIDEBAR_ARC_INDENT,
   SIDEBAR_NEED_CLASS_NAME,
+  sidebarAreaPart,
   SIDEBAR_SORTABLE_DRAG_DISABLED,
 } from "./sidebarRowStyles";
 import { SidebarArcChoice } from "./SidebarArcChoice";
 import { useThreadIntentPrefetch } from "./useThreadIntentPrefetch";
 import { useThreadHasUnsentDraft } from "../../composerDraftStore";
+import type { SidebarLook } from "../../hooks/useSidebarList";
 import type { SidebarFields } from "./sidebarFields";
 
 // The fields thread rows show. Provider status pushes refresh `checkedAt`,
@@ -651,6 +654,9 @@ type SidebarThreadRowProps = {
   thread: SidebarThreadSummary;
   /** Where the row sits on its arc's trail; null outside an arc. */
   trail: SidebarTrail | null;
+  look: SidebarLook;
+  /** Part of an open group. */
+  inArea: boolean;
   /** What the row shows. */
   fields: SidebarFields;
   /** One short line, with the details beside the title instead of under it. */
@@ -796,6 +802,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
     fields,
     compact,
     trail,
+    look,
   } = props;
   const threadRef = scopeThreadRef(thread.environmentId, thread.id);
   const threadKey = scopedThreadKey(threadRef);
@@ -1388,6 +1395,9 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
     ) : null;
 
   const branch = trail !== null;
+  const flat = look === "flat";
+  // The lines under the title start where the title does, past the icon and its gap.
+  const textIndent = !flat && (branch || compact) ? "ps-5.5" : "ps-6";
   const need = sidebarThreadNeed(thread, status, props.waitingCardsEnabled);
   // Busy threads are what the user looks for, so only threads at rest step back.
   const quiet = need === null && shouldRecede && status !== "working" && status !== "preparing";
@@ -1409,7 +1419,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
       />
     ) : null;
   const arcNames = !fields.arc ? null : props.namesArc && arcs[0] ? (
-    <span className="flex min-w-0 shrink-2 gap-1">
+    <span className="flex min-w-0 flex-1 basis-20 gap-1">
       <span className="truncate">{arcs[0].name}</span>
       {arcs.length > 1 ? <span className="shrink-0">+{arcs.length - 1}</span> : null}
     </span>
@@ -1464,14 +1474,14 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
       {!compact && showsProject && props.project ? (
         <span className="flex max-w-1/2 min-w-0 shrink-0 items-center gap-1">
           <ProjectFavicon project={props.project} className="size-3.5 shrink-0" />
-          <span className="truncate">{projectDisplayName}</span>
+          <span className="truncate @max-[11rem]/thread-list:hidden">{projectDisplayName}</span>
         </span>
       ) : null}
       {arcNames}
-      {labels ? <span className="min-w-0 shrink-2 truncate">{labels}</span> : null}
+      {labels ? <span className="min-w-0 flex-1 basis-14 truncate">{labels}</span> : null}
       {compact ? null : (
         <>
-          {ownBranch ? <span className="flex min-w-14 flex-1">{ownBranch}</span> : null}
+          {ownBranch ? <span className="flex min-w-0 flex-1 basis-14">{ownBranch}</span> : null}
           {icons}
         </>
       )}
@@ -1488,9 +1498,14 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
       {...sortableRootProps}
       style={{ marginInlineStart: trail === null ? familyIndent : undefined }}
       {...(fileDropHandlers ?? {})}
-      className={cn("relative list-none", branch && "ps-6", sortable?.isDragging && "z-20")}
+      className={cn(
+        "relative list-none",
+        branch && !flat && SIDEBAR_ARC_INDENT,
+        props.inArea && sidebarAreaPart(look),
+        sortable?.isDragging && "z-20",
+      )}
     >
-      {trail === null ? null : <SidebarArcTrail place={trail} short={compact} />}
+      {trail === null ? null : <SidebarArcTrail place={trail} look={look} short={compact} />}
       <Tooltip disabled={isRenaming || snoozeMenuOpen || arcMenuOpen || sortable?.isDragging}>
         <TooltipTrigger
           render={
@@ -1509,7 +1524,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                 rowSurfaceClassName,
                 "scroll-my-12 opacity-100",
                 compact ? "py-0.5" : "py-1.5",
-                branch ? "ps-1.5 pe-2" : "px-2",
+                branch && !flat ? "ps-1.5 pe-2" : "px-2",
               )}
               onClick={handleClick}
               {...intentPrefetch}
@@ -1535,6 +1550,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
               working={isThreadGlyphWorking(thread)}
               className={cn(
                 branch || compact ? "size-4" : "size-4.5",
+                flat && (branch || compact) && "mx-px",
                 quiet && "opacity-75",
                 fields.wrap && "mt-0.5",
               )}
@@ -1645,15 +1661,14 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
           </div>
           <div
             className={cn(
-              "flex h-4 min-w-0 items-center gap-1.5 overflow-hidden text-xs text-sidebar-muted-foreground empty:hidden",
-              branch || compact ? "ps-5.5" : "ps-6",
+              // What does not fit wraps out of sight whole.
+              "flex h-4 min-w-0 flex-wrap items-center gap-x-1.5 gap-y-2 overflow-hidden text-xs text-sidebar-muted-foreground empty:hidden",
+              textIndent,
             )}
           >
             {secondLine}
           </div>
-          {need && fields.need ? (
-            <SidebarNeedLine need={need} className={branch || compact ? "ps-5.5" : "ps-6"} />
-          ) : null}
+          {need && fields.need ? <SidebarNeedLine need={need} className={textIndent} /> : null}
           {rowActions(
             cn("end-1 h-5 bg-sidebar", compact ? "top-0.5" : "top-1.5"),
             arcNames === null ? arcChoice(false) : null,

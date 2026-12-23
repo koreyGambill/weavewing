@@ -13,6 +13,7 @@ import {
 
 import { observeResize } from "~/lib/observeResize";
 import { cn } from "~/lib/utils";
+import type { SidebarLook } from "../../hooks/useSidebarList";
 import { useUiStateStore } from "../../uiStateStore";
 import {
   hasUnseenCompletion,
@@ -33,7 +34,12 @@ import {
   sidebarThreadNeed,
 } from "./sidebarArcs.logic";
 import type { SidebarFields } from "./sidebarFields";
-import { activeThreadBorder, SIDEBAR_NEED_CLASS_NAME } from "./sidebarRowStyles";
+import {
+  activeThreadBorder,
+  SIDEBAR_ARC_INDENT,
+  SIDEBAR_NEED_CLASS_NAME,
+  sidebarAreaPart,
+} from "./sidebarRowStyles";
 
 type Thread = EnvironmentThreadShell;
 
@@ -47,24 +53,46 @@ const SUMMARY_CLASS_NAME: Record<SidebarArcSummaryPart["tone"], string> = {
 /** Where a row sits on its arc's trail. */
 export type SidebarTrail = "member" | "last";
 
+const FLAT_TRAIL =
+  "pointer-events-none absolute start-[calc(--spacing(4)-0.5px)] z-10 w-0.5 rounded-full bg-sidebar-foreground/25";
+const NO_ROOM_FOR_TRAIL = "@max-[11rem]/thread-list:hidden";
 const TRAIL = "pointer-events-none absolute start-4 z-10 w-px bg-sidebar-foreground/20";
 
 /** The line that joins an arc's rows, down from its heading. */
 export function SidebarArcTrail({
   place,
+  look,
   short = false,
 }: {
   place: SidebarTrail;
+  look: SidebarLook;
   /** Meets the middle of a short row or a link. */
   short?: boolean;
 }) {
+  if (look === "flat") {
+    // Runs through the icons, which sit under the arc's arrow.
+    return (
+      <>
+        <span aria-hidden className={cn(FLAT_TRAIL, "-top-px", short ? "h-1" : "h-2")} />
+        {place === "member" ? (
+          <span
+            aria-hidden
+            className={cn(FLAT_TRAIL, "-bottom-px", short ? "top-5.5" : "top-6.5")}
+          />
+        ) : null}
+      </>
+    );
+  }
   return (
     <>
-      {place === "member" ? <span aria-hidden className={cn(TRAIL, "-top-px -bottom-px")} /> : null}
+      {place === "member" ? (
+        <span aria-hidden className={cn(TRAIL, NO_ROOM_FOR_TRAIL, "-top-px -bottom-px")} />
+      ) : null}
       <span
         aria-hidden
         className={cn(
-          "pointer-events-none absolute start-4 -top-px z-10 w-2.5 rounded-es-md border-s border-b border-sidebar-foreground/20",
+          "pointer-events-none absolute start-4 -top-px z-10 w-2.5 rounded-es-md border-s border-b border-sidebar-foreground/20 @max-[15rem]/thread-list:w-1",
+          NO_ROOM_FOR_TRAIL,
           short ? "h-3.25" : "h-4.25",
           place === "member" && "border-s-transparent",
         )}
@@ -297,6 +325,7 @@ function DropLine({ side }: { side: "before" | "after" | null }) {
 
 interface HeadingProps {
   collapsed: boolean;
+  look: SidebarLook;
   waitingCards: ReadonlySet<string>;
   openThreadOutline?: "green" | "yellow" | undefined;
   revealOpenThread?: ((row: HTMLElement) => (() => void) | undefined) | undefined;
@@ -317,12 +346,14 @@ export const SidebarArcHeading = memo(function SidebarArcHeading(
   props: HeadingProps & {
     arc: SidebarArc<Thread>;
     compact: boolean;
+    /** Part of an open group. */
+    inArea: boolean;
     fields: SidebarFields;
     onOpenThread: (thread: Thread) => void;
     onContextMenu: (arc: SidebarArc<Thread>, position: { x: number; y: number }) => void;
   },
 ) {
-  const { arc, collapsed, compact, fields, onOpenThread } = props;
+  const { arc, collapsed, compact, fields, look, onOpenThread } = props;
   // An arc speaks for all its threads, wherever their full rows are.
   const facts = useNeeds([...arc.threads, ...arc.elsewhere], props.waitingCards);
   // A need is told once, by the arc that lists its thread. The others only mark its symbol.
@@ -345,11 +376,34 @@ export const SidebarArcHeading = memo(function SidebarArcHeading(
       data-testid="sidebar-arc-heading"
       data-sidebar-group-header={props.dropGroup}
       data-sidebar-needs={urgent ? JSON.stringify(own.needKeys) : undefined}
-      className={cn("relative list-none first:mt-0", compact ? "mt-1" : "mt-2")}
+      className={cn(
+        "relative list-none first:mt-0",
+        // Without an indent below it, a heading needs more room to stand apart from its rows.
+        look === "flat" ? (compact ? "mt-2" : "mt-3") : compact ? "mt-1" : "mt-2",
+        props.inArea &&
+          sidebarAreaPart(
+            look,
+            look === "flat"
+              ? compact
+                ? "before:-top-2.25"
+                : "before:-top-3.25"
+              : compact
+                ? "before:-top-1.25"
+                : "before:-top-2.25",
+          ),
+      )}
       {...reorderProps(arc.id, props.reorder)}
     >
       <DropLine side={props.dropSide} />
-      {collapsed ? null : <span aria-hidden className={cn(TRAIL, "top-6 -bottom-px")} />}
+      {collapsed ? null : (
+        <span
+          aria-hidden
+          className={cn(
+            look === "flat" ? FLAT_TRAIL : cn(TRAIL, NO_ROOM_FOR_TRAIL),
+            "top-6 -bottom-px",
+          )}
+        />
+      )}
       <div
         className={cn(
           "group/arc relative flex items-start gap-1.5 rounded-md py-1 px-2 hover:bg-sidebar-row-hover",
@@ -435,10 +489,14 @@ export interface SidebarArcLinkGroup {
 /** An arc's threads whose full rows are elsewhere: quiet lines under a note that says where. */
 export const SidebarArcLinks = memo(function SidebarArcLinks({
   groups,
+  look,
+  inArea,
   parentRow,
   waitingCards,
   onOpenThread,
 }: {
+  look: SidebarLook;
+  inArea: boolean;
   groups: readonly SidebarArcLinkGroup[];
   parentRow: string;
   waitingCards: ReadonlySet<string>;
@@ -449,10 +507,21 @@ export const SidebarArcLinks = memo(function SidebarArcLinks({
     waitingCards,
   );
   const stateOf = new Map(symbols.map(({ thread, state }) => [thread, state]));
+  const area = inArea && sidebarAreaPart(look);
+  const flat = look === "flat";
   return groups.map(({ place, threads, onGoToPlace }, groupIndex) => (
     <Fragment key={place}>
-      <li className="relative flex h-5 list-none items-end ps-7.5 pe-2">
-        <span aria-hidden className={cn(TRAIL, "-top-px -bottom-px")} />
+      <li
+        className={cn(
+          "relative flex h-5 list-none items-end pe-2",
+          flat ? "ps-8" : "ps-7.5 @max-[15rem]/thread-list:ps-5 @max-[11rem]/thread-list:ps-2",
+          area,
+        )}
+      >
+        <span
+          aria-hidden
+          className={cn(flat ? FLAT_TRAIL : cn(TRAIL, NO_ROOM_FOR_TRAIL), "-top-px -bottom-px")}
+        />
         <button
           type="button"
           disabled={onGoToPlace === undefined}
@@ -469,12 +538,13 @@ export const SidebarArcLinks = memo(function SidebarArcLinks({
           <li
             key={`${thread.environmentId}:${thread.id}`}
             data-testid="sidebar-arc-link"
-            className="relative list-none ps-6"
+            className={cn("relative list-none", !flat && SIDEBAR_ARC_INDENT, area)}
           >
             <SidebarArcTrail
               place={
                 groupIndex === groups.length - 1 && index === threads.length - 1 ? "last" : "member"
               }
+              look={look}
               short
             />
             <button
@@ -485,7 +555,10 @@ export const SidebarArcLinks = memo(function SidebarArcLinks({
               aria-label={[thread.title, label?.toLowerCase(), `listed in ${place}`]
                 .filter(Boolean)
                 .join(", ")}
-              className="flex h-6 w-full cursor-pointer items-center gap-1.5 rounded-md ps-1.5 pe-2 text-start text-xs text-sidebar-muted-foreground outline-none hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+              className={cn(
+                "flex h-6 w-full cursor-pointer items-center gap-1.5 rounded-md pe-2 text-start text-xs text-sidebar-muted-foreground outline-none hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                flat ? "ps-2" : "ps-1.5",
+              )}
             >
               <span className="-mx-0.5 flex">
                 <SymbolGlyph thread={thread} state={state} />
@@ -503,7 +576,13 @@ export const SidebarArcLinks = memo(function SidebarArcLinks({
 export const SidebarAreaHeading = memo(function SidebarAreaHeading(
   props: HeadingProps & { area: SidebarArcArea<Thread>; fields: SidebarFields },
 ) {
-  const { area, collapsed, fields } = props;
+  const { area, collapsed, fields, look } = props;
+  const rule = (
+    <span
+      aria-hidden
+      className="h-px min-w-3 flex-1 bg-sidebar-border @max-[11rem]/thread-list:hidden"
+    />
+  );
   const threads = [...area.arcs.flatMap((arc) => arc.threads), ...area.threads];
   const facts = useNeeds(threads, props.waitingCards);
   const [part] = sidebarArcSummary({
@@ -516,7 +595,17 @@ export const SidebarAreaHeading = memo(function SidebarAreaHeading(
     <li
       data-testid="sidebar-area-heading"
       data-sidebar-needs={urgent ? JSON.stringify(facts.needKeys) : undefined}
-      className="relative mt-3 list-none first:mt-0"
+      className={cn(
+        "relative mt-3 list-none first:mt-0",
+        !collapsed &&
+          sidebarAreaPart(
+            look,
+            // The frame's top edge runs through the name.
+            look === "flat"
+              ? "before:top-3 before:rounded-t-lg before:border-t"
+              : "before:top-0 before:rounded-t-lg",
+          ),
+      )}
     >
       <DropLine side={props.dropSide} />
       <button
@@ -529,19 +618,33 @@ export const SidebarAreaHeading = memo(function SidebarAreaHeading(
         onClick={() => props.onToggle(area.id)}
         {...reorderProps(area.id, props.reorder)}
         className={cn(
-          "flex h-6 w-full scroll-my-12 cursor-pointer items-center gap-2 rounded-md px-2 text-xs font-medium text-sidebar-muted-foreground outline-none hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+          "flex h-6 w-full scroll-my-12 cursor-pointer items-center justify-center gap-2 rounded-md px-2 text-xs font-medium text-sidebar-muted-foreground outline-none hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
           activeThreadBorder(props.openThreadOutline),
         )}
       >
-        <span aria-hidden className="h-px min-w-3 flex-1 bg-sidebar-border" />
-        <span className="min-w-0 truncate">{area.group.name}</span>
-        {collapsed && fields.summary && part ? (
-          <span className={cn("shrink-0", SUMMARY_CLASS_NAME[part.tone])}>{part.text}</span>
-        ) : urgent && !fields.need ? (
-          <NeedDot />
-        ) : null}
-        <ChevronDownIcon aria-hidden className={cn("size-3 shrink-0", collapsed && "-rotate-90")} />
-        <span aria-hidden className="h-px min-w-3 flex-1 bg-sidebar-border" />
+        {collapsed ? rule : null}
+        {/* The count wraps out of sight before the name loses a letter. */}
+        <span className="flex h-6 min-w-0 flex-wrap items-center justify-center gap-x-2 overflow-hidden leading-6">
+          <span
+            className={cn(
+              "flex max-w-full min-w-0 items-center gap-1.5 px-1",
+              // Interrupts the frame.
+              !collapsed && look === "flat" && "bg-sidebar",
+            )}
+          >
+            <span className="min-w-0 truncate">{area.group.name}</span>
+            {urgent && !fields.need ? <NeedDot /> : null}
+            <ChevronDownIcon
+              aria-hidden
+              className={cn("size-3 shrink-0", collapsed && "-rotate-90")}
+            />
+          </span>
+          {/* The question below already says that something needs the user. */}
+          {collapsed && fields.summary && part && !(urgent && fields.need) ? (
+            <span className={cn("shrink-0", SUMMARY_CLASS_NAME[part.tone])}>{part.text}</span>
+          ) : null}
+        </span>
+        {collapsed ? rule : null}
       </button>
       {urgent && fields.need ? (
         <SidebarNeedLine
@@ -553,6 +656,21 @@ export const SidebarAreaHeading = memo(function SidebarAreaHeading(
     </li>
   );
 });
+
+/** Closes the frame or background of an open group. */
+export function SidebarAreaEnd({ look }: { look: SidebarLook }) {
+  return (
+    <li
+      aria-hidden
+      className={cn(
+        "pointer-events-none -mx-1 -mt-px mb-2 h-2 list-none rounded-b-lg",
+        look === "flat"
+          ? "border-x border-b border-sidebar-foreground/15"
+          : "bg-sidebar-foreground/4",
+      )}
+    />
+  );
+}
 
 /**
  * Counts the rows that need the user above and below what the list shows, and goes to the nearest.
