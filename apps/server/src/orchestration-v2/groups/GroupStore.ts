@@ -364,19 +364,23 @@ export const readPhaseResults = Effect.fn("GroupStore.readPhaseResults")(functio
   arcId: GroupId,
   goalId: GroupId,
 ) {
+  // Read once: looking for it again for every report took a second on a long history.
   const rows = yield* sql`
+    WITH reopened AS MATERIALIZED (
+      SELECT since.sequence
+      FROM orchestration_initiative_history AS since, json_each(since.changes_json) AS change
+      WHERE since.initiative_id = ${arcId} AND instr(since.changes_json, ${goalId}) > 0
+        AND json_extract(change.value, '$.after.id') = ${goalId}
+        AND json_extract(change.value, '$.before.status') = 'done'
+        AND json_extract(change.value, '$.after.status') IS NOT 'done'
+    )
     SELECT event.sequence, event.occurred_at AS "at", event.actor_json AS actor,
       json_extract(event.payload_json, '$.recordingTurn.runId') AS "runId",
       COALESCE(json_extract(run.payload_json, '$.startedAt'), run.requested_at) AS "startedAt",
       json_extract(event.payload_json, '$.evidence.completionSequence') IS NOT NULL AS completion,
       EXISTS (
-        SELECT 1 FROM orchestration_initiative_history AS since,
-          json_each(since.changes_json) AS change
-        WHERE since.initiative_id = history.initiative_id AND since.sequence < history.sequence
-          AND since.sequence > json_extract(event.payload_json, '$.evidence.completionSequence')
-          AND json_extract(change.value, '$.after.id') = ${goalId}
-          AND json_extract(change.value, '$.before.status') = 'done'
-          AND json_extract(change.value, '$.after.status') IS NOT 'done'
+        SELECT 1 FROM reopened WHERE reopened.sequence < history.sequence
+          AND reopened.sequence > json_extract(event.payload_json, '$.evidence.completionSequence')
       ) AS outdated,
       json_extract(event.payload_json, '$.evidence.report') AS report
     FROM orchestration_initiative_history AS history
