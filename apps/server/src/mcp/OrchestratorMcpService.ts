@@ -4690,13 +4690,15 @@ const make = Effect.gen(function* () {
                 files: named = [],
                 findings: said = [],
                 name: phaseName,
+                subject: shows,
                 ...report
               } = input.report;
               const name = phaseName?.trim() ?? "";
-              if (name.length > 40)
+              const subject = shows?.trim() ?? "";
+              if (name.length > 40 || subject.length > 60)
                 return yield* failure(
                   "invalid_request",
-                  "Keep a phase's name to at most 40 characters.",
+                  "Keep a phase's name to at most 40 characters and a subject to 60.",
                 );
               const { findings, fixes } = yield* splitFindings(said);
               if (named.length > MAX_GOAL_RESULT_FILES || named.some((file) => file.length > 1024))
@@ -4740,6 +4742,7 @@ const make = Effect.gen(function* () {
                 report: {
                   ...report,
                   ...(name === "" ? {} : { name }),
+                  ...(subject === "" ? {} : { subject }),
                   ...(findings.length === 0 ? {} : { findings }),
                   ...(fixes.length === 0 ? {} : { fixes }),
                   ...(files.length === 0 ? {} : { files }),

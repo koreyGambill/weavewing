@@ -28,6 +28,7 @@ import {
   type OrchestrationV2DomainEvent,
   RunId,
   ScopedThreadRef,
+  type ThreadId,
 } from "@weave/contracts";
 import * as NodeSqliteClient from "@weave/shared/nodeSqliteClient";
 import * as DateTime from "effect/DateTime";
@@ -349,7 +350,9 @@ const decodePhaseResults = Schema.decodeUnknownEffect(
       at: IsoDateTime,
       actor: Schema.fromJsonString(GroupHistoryActor),
       runId: Schema.NullOr(RunId),
+      startedAt: Schema.NullOr(IsoDateTime),
       completion: Schema.BooleanFromBit,
+      outdated: Schema.BooleanFromBit,
       report: Schema.fromJsonString(GoalEvidenceReport),
     }),
   ),
@@ -361,13 +364,29 @@ export const readPhaseResults = Effect.fn("GroupStore.readPhaseResults")(functio
   arcId: GroupId,
   goalId: GroupId,
 ) {
+  // Read once: looking for it again for every report took a second on a long history.
   const rows = yield* sql`
+    WITH reopened AS MATERIALIZED (
+      SELECT since.sequence
+      FROM orchestration_initiative_history AS since, json_each(since.changes_json) AS change
+      WHERE since.initiative_id = ${arcId} AND instr(since.changes_json, ${goalId}) > 0
+        AND json_extract(change.value, '$.after.id') = ${goalId}
+        AND json_extract(change.value, '$.before.status') = 'done'
+        AND json_extract(change.value, '$.after.status') IS NOT 'done'
+    )
     SELECT event.sequence, event.occurred_at AS "at", event.actor_json AS actor,
       json_extract(event.payload_json, '$.recordingTurn.runId') AS "runId",
+      COALESCE(json_extract(run.payload_json, '$.startedAt'), run.requested_at) AS "startedAt",
       json_extract(event.payload_json, '$.evidence.completionSequence') IS NOT NULL AS completion,
+      EXISTS (
+        SELECT 1 FROM reopened WHERE reopened.sequence < history.sequence
+          AND reopened.sequence > json_extract(event.payload_json, '$.evidence.completionSequence')
+      ) AS outdated,
       json_extract(event.payload_json, '$.evidence.report') AS report
     FROM orchestration_initiative_history AS history
     JOIN orchestration_group_events AS event ON event.sequence = history.sequence
+    LEFT JOIN orchestration_v2_projection_runs AS run
+      ON run.run_id = json_extract(event.payload_json, '$.recordingTurn.runId')
     WHERE history.initiative_id = ${arcId} AND history.changes_json = '[]'
       AND json_extract(event.payload_json, '$.evidence.goalId') = ${goalId}
     ORDER BY history.sequence
@@ -441,6 +460,22 @@ export const readHelpedGoals = Effect.fn("GroupStore.readHelpedGoals")(function*
     ORDER BY joined_at DESC, goal_id
   `.pipe(NodeSqliteClient.readOnly);
   return yield* decodeHelpedGoals(rows);
+});
+
+/** Whether a thread was started to review or test, or by an agent that did not say for what. */
+export const mayCheck = Effect.fn("GroupStore.mayCheck")(function* (
+  sql: SqlClient.SqlClient,
+  threadId: ThreadId,
+) {
+  const rows = yield* sql`
+    SELECT 1 FROM orchestration_v2_projection_threads
+    WHERE thread_id = ${threadId}
+      AND (json_extract(payload_json, '$.lineage.relationshipToParent') IS 'subagent'
+        OR json_extract(payload_json, '$.delegatedFrom') IS NOT NULL)
+      AND COALESCE(json_extract(payload_json, '$.delegateRole'),
+        json_extract(payload_json, '$.delegatedFrom.role'), 'review') IN ('review', 'test')
+  `.pipe(NodeSqliteClient.readOnly);
+  return rows.length > 0;
 });
 
 const decodeThreadAccess = Schema.decodeUnknownEffect(

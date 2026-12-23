@@ -9,6 +9,7 @@ import {
   RunId,
   ThreadId,
   type GoalEvidenceReport,
+  type GoalPhase,
   type Group,
   type ThreadQuestion,
 } from "@weave/contracts";
@@ -16,8 +17,9 @@ import {
 import {
   goalPhases,
   recordedStages,
-  unfixedFindings,
+  openFindings,
   withFindingNumbers,
+  withRechecks,
   type PhaseResult,
   type PhaseRun,
 } from "./phaseTimeline.ts";
@@ -63,7 +65,7 @@ const run = (
 });
 let sequence = 0;
 const result = (
-  { id, thread }: Pick<PhaseRun, "id" | "thread">,
+  { id, thread, startedAt }: Pick<PhaseRun, "id" | "thread" | "startedAt">,
   minute: number,
   report: Partial<GoalEvidenceReport>,
 ): PhaseResult => ({
@@ -71,7 +73,9 @@ const result = (
   at: at(minute),
   runId: id,
   thread,
+  startedAt,
   completion: false,
+  outdated: false,
   report: { kind: "implementation", summary: "Built it", ...report },
 });
 const phases = (input: Partial<Parameters<typeof goalPhases>[0]>) =>
@@ -81,6 +85,8 @@ const shape = (input: Partial<Parameters<typeof goalPhases>[0]>) =>
     kind,
     ...contributors.map(({ thread, turns }) => `${thread.threadId} ${turns}`),
   ]);
+
+const unfixedFindings = (results: PhaseResult[]) => openFindings(results).unfixed;
 
 describe("goalPhases", () => {
   it("joins one agent's turns of a kind until something else happens", () => {
@@ -174,7 +180,10 @@ describe("goalPhases", () => {
       phases({ runs, results }).find(({ id }) => id === review.id)!;
     const before = read([review], [raised]);
     const after = read([review, build, again], [raised, fixed, recheck]);
-    assert.deepEqual(after.results, before.results);
+    assert.deepEqual(
+      after.results.map(({ report }) => report),
+      before.results.map(({ report }) => report),
+    );
     assert.deepEqual(
       after.findings.map(({ number, state, settledBy, reason }) => [
         number,
@@ -264,6 +273,304 @@ describe("goalPhases", () => {
       phases({ runs: [review, build], results }).map(({ kind }) => kind),
       ["landing", "implementation", "review"],
     );
+  });
+
+  it("tells a fix that a reviewer checked again from one that only its agent claims", () => {
+    const review = run("r", "review", 1, 5);
+    const build = run("b", "implementation", 6, 9);
+    // The test began first and reported last.
+    const phone = run("t", "test", 10, 14);
+    const again = run("s", "review", 11, 13);
+    const third = run("u", "review", 20, 22);
+    const raised = result(review, 4, {
+      kind: "review",
+      findings: [1, 2, 3].map((number) => ({ number, text: `F${number}`, state: "not_fixed" })),
+    });
+    const fixed = result(build, 8, {
+      fixes: [1, 2].map((finding) => ({ finding, state: "fixed" as const })),
+    });
+    const checked = result(again, 12, {
+      kind: "review",
+      findings: [{ number: 4, text: "F4", state: "not_fixed" }],
+      fixes: [
+        { finding: 1, state: "fixed" },
+        { finding: 3, state: "not_fixed" },
+      ],
+      rechecked: [1, 3],
+    });
+    const tried = result(phone, 13, { kind: "test", result: "passed", rechecked: [] });
+    const reopened = result(third, 21, {
+      kind: "review",
+      fixes: [{ finding: 2, state: "not_fixed" }],
+      rechecked: [2],
+    });
+    const read = (runs: PhaseRun[], results: PhaseResult[]) => {
+      const all = phases({ runs, results });
+      return (id: string) => all.find((phase) => phase.id === id)!;
+    };
+    const runs = [review, build, phone, again];
+    const results = [raised, fixed, checked, tried];
+    const now = read(runs, results);
+    assert.deepEqual(
+      now(review.id).findings.map(({ number, state, settledBy, checkedBy }) => [
+        number,
+        state,
+        settledBy,
+        checkedBy,
+      ]),
+      [
+        [1, "fixed", build.id, phone.id],
+        [2, "fixed", build.id, undefined],
+        [3, "not_fixed", null, undefined],
+      ],
+    );
+    // Nobody asked the first reviewer about anything earlier, so nothing is said of it.
+    assert.notProperty(now(review.id), "fromEarlier");
+    const met = now(phone.id).fromEarlier!;
+    assert.deepEqual([met.fixed, met.notFixed], [2, 1]);
+    assert.deepEqual(
+      met.findings.map(({ number, state, checkedBy, later }) => [number, state, checkedBy, later]),
+      [
+        [1, "fixed", phone.id, false],
+        [3, "not_fixed", undefined, false],
+        [2, "fixed", undefined, false],
+      ],
+    );
+    assert.deepEqual(openFindings(results), {
+      unfixed: [
+        { number: 3, text: "F3" },
+        { number: 4, text: "F4" },
+      ],
+      unchecked: [{ number: 2, text: "F2" }],
+      subjects: [],
+    });
+    // The third review does not meet what the second had settled, and the second shows what came of it.
+    const later = read([...runs, third], [...results, reopened]);
+    assert.deepEqual(
+      later(third.id).fromEarlier!.findings.map(({ number, state }) => [number, state]),
+      [
+        [2, "not_fixed"],
+        [3, "not_fixed"],
+        [4, "not_fixed"],
+      ],
+    );
+    assert.deepInclude(later(phone.id).fromEarlier!.findings, {
+      number: 2,
+      text: "F2",
+      state: "not_fixed",
+      settledBy: third.id,
+      later: true,
+    });
+  });
+
+  it("does not let a reviewer vouch for a fix that came after its turn began", () => {
+    const review = run("r", "review", 1, 5);
+    const slow = run("s", "review", 10, 30);
+    const build = run("b", "implementation", 12, 16);
+    const raised = result(review, 4, {
+      kind: "review",
+      findings: [{ number: 1, text: "Slow", state: "not_fixed" }],
+    });
+    const fix = (minute: number) =>
+      result(build, minute, { subject: `Fix ${minute}`, fixes: [{ finding: 1, state: "fixed" }] });
+    const vouches = result(slow, 29, {
+      kind: "review",
+      fixes: [{ finding: 1, state: "fixed" }],
+      rechecked: [1],
+    });
+    // Reported in the order given.
+    const read = (...given: PhaseResult[]) => {
+      const results = given.map((one, index) => ({ ...one, sequence: 9_000 + index }));
+      return phases({ runs: [review, slow, build], results: [raised, ...results] }).find(
+        ({ id }) => id === slow.id,
+      )!.fromEarlier!.findings[0]!;
+    };
+    assert.deepInclude(read(fix(8), vouches), {
+      state: "fixed",
+      checkedBy: slow.id,
+      said: "fixed",
+    });
+    const unseen = read(fix(8), fix(15), vouches);
+    assert.equal(unseen.state, "fixed");
+    assert.notProperty(unseen, "checkedBy");
+    assert.notProperty(unseen, "said");
+    // Nor does it settle one that was reopened after a fix which it cannot have seen.
+    const reopened = result(run("t", "review", 17, 19), 18, {
+      kind: "review",
+      fixes: [{ finding: 1, state: "not_fixed" }],
+      rechecked: [1],
+    });
+    assert.equal(read(fix(15), reopened, vouches).state, "not_fixed");
+    // A fix reported again is another fix, which the earlier check says nothing of.
+    const again = fix(40);
+    const since = read(fix(8), vouches, again);
+    assert.deepInclude(since, { state: "fixed", later: true });
+    assert.notProperty(since, "checkedBy");
+  });
+
+  it("keeps a late report on a finished version from moving a reopened goal's findings", () => {
+    const review = run("r", "review", 1, 5);
+    const raised = result(review, 4, {
+      kind: "review",
+      subject: "Screens",
+      findings: [{ number: 1, text: "Slow", state: "not_fixed" }],
+    });
+    const late = {
+      ...result(run("b", null, 6, 9), 8, {
+        subject: "Screens",
+        fixes: [{ finding: 1, state: "fixed" }],
+      }),
+      completion: true,
+    };
+    assert.deepEqual(unfixedFindings([raised, late]), []);
+    const outdated = { ...late, outdated: true };
+    assert.deepEqual(unfixedFindings([raised, outdated]), [{ number: 1, text: "Slow" }]);
+    const shown = phases({ runs: [review], results: [raised, outdated] });
+    assert.deepEqual(
+      shown.flatMap(({ results }) => results.map(({ replaced }) => replaced)),
+      [undefined, undefined],
+    );
+  });
+
+  it("takes the verdict reported last, whichever turn began last", () => {
+    const early = run("a", "review", 1, 20);
+    const late = run("b", "review", 5, 10);
+    const raised = result(run("r", "review", 0, 0), 0, {
+      kind: "review",
+      findings: [{ number: 1, text: "Slow", state: "not_fixed" }],
+    });
+    const says = (turn: PhaseRun, minute: number, state: "fixed" | "not_fixed") =>
+      result(turn, minute, {
+        kind: "review",
+        summary: state,
+        fixes: [{ finding: 1, state }],
+        rechecked: [1],
+      });
+    const [phase] = phases({
+      runs: [early, late],
+      results: [raised, says(late, 9, "not_fixed"), says(early, 19, "fixed")],
+    });
+    assert.deepEqual(
+      phase!.results.map(({ report }) => report.summary),
+      ["not_fixed", "fixed"],
+    );
+    assert.deepInclude(phase!.fromEarlier!.findings[0], {
+      state: "fixed",
+      settledBy: early.id,
+      said: "fixed",
+    });
+  });
+
+  it("tells what a review saw from what was fixed since", () => {
+    const first = run("r", "review", 1, 3);
+    const second = run("s", "review", 10, 12);
+    const build = run("b", "implementation", 20, 22);
+    const finding = (number: number) => ({
+      number,
+      text: `F${number}`,
+      state: "not_fixed" as const,
+    });
+    const [, seen] = phases({
+      runs: [first, second, build],
+      results: [
+        result(first, 2, { kind: "review", findings: [1, 2, 3].map(finding) }),
+        result(run("c", null, 5, 6), 6, { fixes: [{ finding: 1, state: "fixed" }] }),
+        result(second, 11, { kind: "review", rechecked: [] }),
+        result(build, 21, { fixes: [{ finding: 2, state: "fixed" }] }),
+      ],
+    }).filter(({ kind, fromEarlier }) => kind === "implementation" || fromEarlier);
+    const { fixed, fixedSince, notFixed } = seen!.fromEarlier!;
+    assert.deepEqual([fixed, fixedSince, notFixed], [1, 1, 1]);
+  });
+
+  it("calls evidence old only for a build that may have changed something, and never its own", () => {
+    const test = run("t", "test", 1, 3);
+    const build = run("b", "implementation", 5, 9);
+    const read = (outcome: GoalEvidenceReport["result"] & {}, outdated = false) =>
+      Object.fromEntries(
+        phases({
+          runs: [test, build],
+          results: [
+            result(test, 2, { kind: "test", summary: "Unnamed" }),
+            result(test, 3, { kind: "test", summary: "Named", subject: "Phone screens" }),
+            result(build, 6, { kind: "design", summary: "Same turn" }),
+            { ...result(build, 8, { summary: "Build", result: outcome }), outdated },
+          ],
+        }).flatMap(({ results }) =>
+          results.map(({ report, beforeBuild }) => [report.summary, beforeBuild === true]),
+        ),
+      );
+    const none = { Unnamed: false, Named: false, "Same turn": false, Build: false };
+    assert.deepEqual(read("passed"), { ...none, Unnamed: true });
+    for (const outcome of ["failed", "skipped"] as const) assert.deepEqual(read(outcome), none);
+    assert.deepEqual(read("passed", true), none);
+  });
+
+  it("ages the pictures of a message by the turns that showed them", () => {
+    const picture = "![After](/tmp/after.png)";
+    const runs = [
+      run("a", "test", 1, 3, picture),
+      run("b", "implementation", 5, 9, picture),
+      run("c", "test", 10, 12, picture),
+    ];
+    const [after, build, before] = phases({ runs, results: [result(runs[1]!, 8, {})] });
+    assert.deepEqual(
+      [after, build, before].map((phase) => phase!.contributors[0]!.beforeBuild === true),
+      [false, false, true],
+    );
+  });
+
+  it("says whether a report's own thread corrected it", () => {
+    const report = result(run("a", null, 1, 3), 2, {});
+    const correct = (thread: string) => ({
+      ...result(run(thread, null, 5, 7), 6, { correctsSequence: report.sequence }),
+      completion: true,
+    });
+    const read = (by: PhaseResult) =>
+      phases({ results: [{ ...report, completion: true }, by] })[0]!.corrected![0]!.replaced!
+        .corrected;
+    assert.equal(read(correct("a")), "by_itself");
+    assert.equal(read(correct("b")), "by_another");
+    assert.equal(read({ ...correct("b"), thread: null }), "by_another");
+  });
+
+  it("notes what a review or test checked, and takes nobody's word for it", () => {
+    const fixes = [
+      { finding: 1, state: "fixed" as const },
+      { finding: 2, state: "left_out" as const },
+    ];
+    const report = { summary: "Done", fixes, rechecked: [9] };
+    assert.deepEqual(withRechecks({ ...report, kind: "test" }).rechecked, [1]);
+    assert.notProperty(withRechecks({ ...report, kind: "implementation" }), "rechecked");
+  });
+
+  it("replaces evidence only by newer evidence with its name, and keeps what was corrected", () => {
+    const first = run("a", "implementation", 1, 5);
+    const second = run("b", "test", 6, 9);
+    const results = [
+      result(first, 2, { summary: "Old", subject: "Phone screens" }),
+      result(first, 3, { summary: "Wide", subject: "Wide screens" }),
+      result(first, 4, { summary: "Unnamed" }),
+      result(second, 7, { kind: "test", summary: "Typo", result: "failed" }),
+      result(second, 8, { kind: "test", summary: "New", subject: "phone  Screens" }),
+      result(second, 9, { kind: "test", summary: "No typo", result: "passed" }),
+    ];
+    const [test, build] = phases({ runs: [first, second], results });
+    const shown = (all: GoalPhase["results"] = []) =>
+      all.map(({ report, replaced }) => [report.summary, replaced]);
+    assert.deepEqual(shown(build!.results), [
+      ["Old", { at: at(8) }],
+      ["Wide", undefined],
+      ["Unnamed", undefined],
+    ]);
+    assert.deepEqual(shown(test!.results), [
+      ["New", undefined],
+      ["No typo", undefined],
+    ]);
+    assert.deepEqual(shown(test!.corrected), [
+      ["Typo", { at: at(9), corrected: "by_itself", result: "passed" }],
+    ]);
+    assert.deepEqual(openFindings(results).subjects, ["phone  Screens", "Wide screens"]);
   });
 
   it("reads past a finding without a number", () => {
@@ -392,7 +699,7 @@ describe("goalPhases", () => {
           result(build, 8, { kind: "landing", summary: "Landed", revision: "abc" }),
         ],
       }),
-      [["landing"], ["landing"], ["implementation", "a 1"]],
+      [["landing"], ["landing", "a 1"], ["implementation", "a 1"]],
     );
   });
 

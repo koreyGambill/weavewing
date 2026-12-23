@@ -2782,6 +2782,12 @@ it.effect("counts, lists first and opens the exact approval a helper's helper wa
       expect(actions.elements()[0]!.getAttribute("aria-label")).toBe(
         "Review: Deployer wants your approval",
       );
+      // Now and You both name the thread, each with its symbol.
+      const named = strip
+        .getByText("Deployer wants your approval", { exact: true })
+        .elements()
+        .filter((element) => element.closest("dl"));
+      expect(named.map((element) => element.querySelector("svg") !== null)).toEqual([true, true]);
       await actions.first().click();
       await expect
         .poll(() => document.activeElement?.id, { timeout: 5000 })
@@ -3293,7 +3299,9 @@ it.effect(
         expect(first.element().querySelector('[role="status"]')).toBeNull();
 
         await goalLine("Other goal").click();
-        await expect.element(strip.getByRole("link", { name: "Worker 0" })).toBeVisible();
+        const running = strip.getByRole("link", { name: "Worker 0" });
+        await expect.element(running).toBeVisible();
+        expect(running.element().querySelector("svg")).not.toBeNull();
         await expect.element(strip.getByText(/^Keyboard paging works/)).toBeVisible();
         // Changing tabs must not move the tabs.
         const more = strip.getByRole("tablist", { name: "About Other goal", exact: true });
@@ -3529,6 +3537,124 @@ it.effect("opens a contributor, a picture and the phase that fixed a finding", (
       await expect.element(page.getByText("Subagent “Second review”")).toBeVisible();
       await glyph.click();
       await expect.element(phase).toHaveAttribute("aria-expanded", "false");
+    });
+  }),
+);
+
+it.effect("tells checked fixes from claimed ones, and current evidence from what it replaced", () =>
+  Effect.gen(function* () {
+    const by = (threadId: string, title: string): GoalPhase["contributors"][number] => ({
+      thread: { environmentId: ENVIRONMENT_ID, threadId: ThreadId.make(threadId) },
+      title,
+      subagent: true,
+      glyphSeed: null,
+      model: null,
+      kind: "review",
+      state: "finished",
+      turns: 1,
+      workedMs: 360_000,
+      report: null,
+      files: [],
+    });
+    const second = by("second", "Second look");
+    const phone = by("phone", "Phone trial");
+    const met = { state: "fixed" as const, settledBy: "build", later: false };
+    const later = "2026-07-21T10:00:00.000Z";
+    using fixture = yield* setup({
+      phases: [
+        {
+          id: "again",
+          kind: "review",
+          startedAt: confirmedAt,
+          endedAt: confirmedAt,
+          contributors: [second, phone],
+          findings: [{ number: 3, text: "No search", state: "not_fixed", settledBy: null }],
+          fromEarlier: {
+            fixed: 2,
+            fixedSince: 0,
+            notFixed: 0,
+            findings: [
+              { ...met, number: 1, text: "Late order", checkedBy: "again", said: "fixed" },
+              { ...met, number: 2, text: "Two warnings" },
+            ],
+          },
+          results: [
+            {
+              sequence: 4,
+              at: confirmedAt,
+              thread: phone.thread,
+              completion: false,
+              report: { kind: "test", subject: "Ten orders", summary: "One came late" },
+              replaced: { at: later, result: "passed" },
+            },
+            {
+              sequence: 5,
+              at: confirmedAt,
+              thread: second.thread,
+              completion: false,
+              report: {
+                kind: "review",
+                result: "failed",
+                summary: "One new gap\nThe list is long.",
+                findings: [{ number: 3, text: "No search", state: "not_fixed" }],
+                fixes: [{ finding: 1, state: "fixed" }],
+                rechecked: [1],
+              },
+            },
+            {
+              sequence: 6,
+              at: confirmedAt,
+              thread: phone.thread,
+              completion: false,
+              report: { kind: "test", result: "passed", subject: "Ten orders", summary: "In time" },
+            },
+          ],
+          answer: null,
+        },
+      ],
+    });
+    yield* Effect.promise(async () => {
+      await using _app = await openApp(fixture.goalUrl(fixture.firstId));
+      await page.getByRole("button", { name: "Maximize side panel" }).click();
+      const goal = page.getByRole("article", { name: "First goal" });
+      const row = goal.getByRole("button", { name: /One new gap/ });
+      await expect.element(row).toMatchTextContent(/1 new · 1 not fixed · 2 earlier fixed$/);
+      await row.click();
+      const [reviewer, tester] = goal
+        .getByRole("list", { name: "Who contributed" })
+        .getByRole("listitem")
+        .elements();
+      expect(reviewer!.textContent).toMatch(
+        /^Second look.*Found something6 min.*The list is long\.$/,
+      );
+      expect(tester!.textContent).toMatch(/^Phone trial.*Passed6 min/);
+      for (const link of [reviewer!, tester!].map((item) => item.querySelector("a")!))
+        expect(
+          link.firstElementChild!.querySelector("svg, img") ?? link.querySelector("svg"),
+        ).not.toBeNull();
+      const earlier = goal
+        .getByRole("list", { name: "From earlier reviews" })
+        .getByRole("listitem")
+        .elements()
+        .map((item) => [
+          item.querySelector("[role=img]")!.getAttribute("aria-label"),
+          item.textContent,
+        ]);
+      expect(earlier).toEqual([
+        ["Fixed, as the agent that worked on it says", "Two warningsFixed · not checked again"],
+        ["Fixed", "Late orderFixed · checked again here"],
+      ]);
+      await openTab("First goal", "Evidence", goal);
+      const latest = goal.getByRole("region", { name: "Latest" });
+      await expect
+        .element(latest.getByRole("button", { name: "Ten orders: passed" }))
+        .toBeVisible();
+      const old = goal.getByRole("region", { name: "Earlier" });
+      await expect.element(old.getByText(/by a newer one, which passed/)).toBeVisible();
+      await expect.element(old.getByText("One came late")).not.toBeInTheDocument();
+      await old.getByRole("button", { name: "Ten orders" }).click();
+      await expect.element(old.getByText("One came late")).toBeVisible();
+      await expect.element(old.getByRole("link", { name: "Phone trial" })).toBeVisible();
     });
   }),
 );

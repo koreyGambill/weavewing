@@ -1738,6 +1738,8 @@ describe("orchestrator MCP toolkit", () => {
             [true, { findings: [{ number: 7, text: "Slow on Mondays", state: "not_fixed" }] }],
             [true, { files: ["/tmp/kept.png"], findings: [{ number: 7, state: "fixed" }] }],
             [true, { findings: [{ state: "fixed" }] }],
+            [false, { subject: "Phone screens" }],
+            [true, { subject: "x".repeat(61) }],
           ] as const) {
             const answer = yield* invoke("weave_thread_group_update", {
               action: "add_evidence",

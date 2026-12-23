@@ -3664,6 +3664,34 @@ it.effect("reads a goal's phases from the turns that were for it", () =>
     yield* request("resolved");
     assert.equal(yield* leadState, "running");
 
+    // Only a thread started to check things is asked about fixes, and the server notes its answer.
+    const unchecked = "Said to be fixed, not checked again:";
+    const delegate = (role: string) => sql`
+      UPDATE orchestration_v2_projection_threads
+      SET payload_json = json_set(payload_json, '$.lineage.relationshipToParent', 'subagent',
+        '$.delegateRole', ${role})
+      WHERE thread_id = ${memberThread}
+    `;
+    assert.notInclude(yield* groups.phaseReportContext(memberThread), unchecked);
+    yield* delegate("implementation");
+    assert.notInclude(yield* groups.phaseReportContext(memberThread), unchecked);
+    yield* delegate("review");
+    assert.include(
+      yield* groups.phaseReportContext(memberThread),
+      `${unchecked}\n1 "Empty exports fail"`,
+    );
+    yield* report("rechecks", {
+      kind: "test",
+      summary: "Tried it",
+      fixes: [{ finding: 1, state: "fixed" }],
+      rechecked: [2],
+    });
+    assert.notInclude(yield* groups.phaseReportContext(memberThread), unchecked);
+    const checkedAgain = (yield* phases.read({ goalId })).phases.flatMap(({ results }) =>
+      results.flatMap(({ report }) => (report.kind === "test" ? [report.rechecked] : [])),
+    );
+    assert.deepEqual(checkedAgain, [[1]]);
+
     // What a thread did while linked stays when the link goes.
     const before = (yield* phases.read({ goalId })).phases.map(({ id }) => id);
     yield* TestClock.adjust("2 hours");
@@ -3690,6 +3718,69 @@ it.effect("reads a goal's phases from the turns that were for it", () =>
     const late = yield* Effect.flip(dispatch("late", [completed], as(memberThread)));
     assert.equal(late.reason, "evidence-not-member");
     yield* dispatch("late-member", [completed], as(thirdThread));
+
+    // One turn's reports on two subjects both stand, so neither takes the other's numbers.
+    const raise = (id: string, subject: string, state: "fixed" | "not_fixed") =>
+      dispatch(
+        id,
+        [
+          {
+            type: "group.add-evidence",
+            groupId: goalId,
+            report: {
+              kind: "review",
+              summary: id,
+              subject,
+              findings: [{ text: "Same words", state }],
+            },
+          },
+        ],
+        as(thirdThread),
+        shared,
+      );
+    yield* raise("on-phones", "Phones", "not_fixed");
+    yield* raise("on-tablets", "Tablets", "fixed");
+    yield* raise("on-phones-again", "phones", "not_fixed");
+    const same = (yield* phases.read({ goalId })).phases
+      .flatMap(({ findings }) => findings)
+      .filter(({ text }) => text === "Same words");
+    assert.deepEqual(same.map(({ state }) => state).toSorted(), ["fixed", "not_fixed"]);
+
+    // Once the goal is open again, a late report on the version it finished settles nothing.
+    const open = same.find(({ state }) => state === "not_fixed")!.number;
+    const settle = (id: string) =>
+      dispatch(
+        id,
+        [{ ...completed, report: { ...plain, fixes: [{ finding: open, state: "fixed" }] } }],
+        as(thirdThread),
+      );
+    const stateOf = phases
+      .read({ goalId })
+      .pipe(
+        Effect.map(
+          (page) =>
+            page.phases.flatMap(({ findings }) => findings).find(({ number }) => number === open)!
+              .state,
+        ),
+      );
+    yield* dispatch("goal-open", [{ type: "group.set-status", groupId: goalId, status: "active" }]);
+    yield* settle("late-fix");
+    assert.equal(yield* stateOf, "not_fixed");
+    const again = yield* dispatch("goal-done-again", [
+      { type: "group.set-status", groupId: goalId, status: "done" },
+    ]);
+    yield* dispatch(
+      "fix-in-time",
+      [
+        {
+          ...completed,
+          completionSequence: again.sequence,
+          report: { ...plain, fixes: [{ finding: open, state: "fixed" }] },
+        },
+      ],
+      as(thirdThread),
+    );
+    assert.equal(yield* stateOf, "fixed");
   }).pipe(
     Effect.provide(
       GoalPhases.layer.pipe(

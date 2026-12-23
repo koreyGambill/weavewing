@@ -571,6 +571,10 @@ export const McpToolUseCase = Schema.Struct({
         goals: Schema.Array(Schema.Struct({ id: Contracts.GroupId, name: Schema.String })),
         leads: Schema.Boolean,
         unfixed: Schema.Array(Schema.Struct({ number: Schema.Number, text: Schema.String })),
+        unchecked: Schema.optionalKey(
+          Schema.Array(Schema.Struct({ number: Schema.Number, text: Schema.String })),
+        ),
+        subjects: Schema.optionalKey(Schema.Array(Schema.String)),
       }),
     ),
     briefUpkeep: Schema.optional(

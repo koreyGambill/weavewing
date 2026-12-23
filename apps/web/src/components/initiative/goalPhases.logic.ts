@@ -8,7 +8,7 @@ import {
   type ScopedThreadRef,
 } from "@weave/contracts";
 
-export const PHASE_LABEL: Record<GoalPhaseKind, string> = {
+const PHASE_LABEL: Record<GoalPhaseKind, string> = {
   implementation: "Build",
   review: "Review",
   test: "Test",
@@ -31,9 +31,19 @@ type Result = GoalPhase["results"][number];
  * How a check ended. Once nothing that it found is left to fix, a failed review is settled, but a
  * failed test still has to pass.
  */
-function checkTone({ report }: Result, findings: GoalPhase["findings"]): "good" | "bad" | "quiet" {
-  const numbers = new Set(report.findings?.map(({ number }) => number));
-  const found = findings.filter(({ number }) => numbers.has(number));
+function checkTone(
+  { report }: Result,
+  { findings, fromEarlier }: Pick<GoalPhase, "findings" | "fromEarlier">,
+): "good" | "bad" | "quiet" {
+  // What it found not fixed counts as its finding, whoever raised it.
+  const numbers = new Set([
+    ...(report.findings?.map(({ number }) => number) ?? []),
+    ...(report.fixes?.flatMap(({ finding, state }) => (state === "not_fixed" ? [finding] : [])) ??
+      []),
+  ]);
+  const found = [...findings, ...(fromEarlier?.findings ?? [])].filter(({ number }) =>
+    numbers.has(number),
+  );
   if (found.some(({ state }) => state === "not_fixed")) return "bad";
   if (report.result === "passed") return "good";
   if (report.result !== "failed" && report.result !== "partial") return "quiet";
@@ -47,13 +57,14 @@ const threadOf = ({ thread }: Result) => thread && `${thread.environmentId}:${th
  * The result that speaks for one kind of work in a phase: the last one, but of a check the worst of
  * its contributors' own last ones, so nobody's pass hides another's failure.
  */
-function speakingResult({ results, findings }: GoalPhase, kind: GoalPhaseKind) {
+function speakingResult(phase: GoalPhase, kind: GoalPhaseKind) {
+  const { results } = phase;
   const own = results.filter(({ report }) => report.kind === kind);
   if (!isChecking(kind)) return own.at(-1);
   const last = own.filter(
     (result, index) => !own.slice(index + 1).some((later) => threadOf(later) === threadOf(result)),
   );
-  const ended = (tone: string) => last.findLast((result) => checkTone(result, findings) === tone);
+  const ended = (tone: string) => last.findLast((result) => checkTone(result, phase) === tone);
   return ended("bad") ?? ended("quiet") ?? ended("good");
 }
 
@@ -72,7 +83,7 @@ const isDelivery = (kind: GoalPhaseKind) =>
 
 /** The kinds of check a phase holds, each with the result that speaks for it, if there is one. */
 function phaseChecks(phase: GoalPhase) {
-  const { kind, contributors, results, findings } = phase;
+  const { kind, contributors, results } = phase;
   const kinds = new Set([
     ...contributors.map((contributor) => contributor.kind),
     ...results.map(({ report }) => report.kind),
@@ -82,7 +93,7 @@ function phaseChecks(phase: GoalPhase) {
     .filter((check) => kinds.has(check))
     .map((check) => {
       const result = speakingResult(phase, check);
-      return { kind: check, result, tone: result ? checkTone(result, findings) : "quiet" };
+      return { kind: check, result, tone: result ? checkTone(result, phase) : "quiet" };
     });
 }
 
@@ -110,16 +121,11 @@ export function phaseTone(phase: GoalPhase): PhaseTone {
   return contributors.at(-1)?.state === "stopped" ? "quiet" : "good";
 }
 
-const OUTCOME = {
-  passed: "passed",
-  failed: "failed",
-  partial: "partly",
-  skipped: "skipped",
-} as const;
+const SAID = { passed: "passed", failed: "failed", partial: "partly", skipped: "skipped" } as const;
 
 /** A result's kind and outcome, such as "Test failed"; just the kind when it gave no outcome. */
-export const outcomeLabel = ({ kind, result }: GoalPhase["results"][number]["report"]) =>
-  result === undefined ? PHASE_LABEL[kind] : `${PHASE_LABEL[kind]} ${OUTCOME[result]}`;
+const outcomeLabel = ({ kind, result }: GoalPhase["results"][number]["report"]) =>
+  result === undefined ? PHASE_LABEL[kind] : `${PHASE_LABEL[kind]} ${SAID[result]}`;
 
 /** A report's first line, and what it says after it. */
 export function reportParts(summary: string) {
@@ -151,11 +157,38 @@ export const contributorName = ({
 }: Pick<GoalPhase["contributors"][number], "subagent" | "title">) =>
   `${subagent ? "Subagent" : "Thread"} “${title}”`;
 
+/** A check that said no and named nothing, which no count of findings may hide. */
+const failsWithoutFinding = (phase: GoalPhase) =>
+  phase.results.some(
+    (result) =>
+      isChecking(result.report.kind) &&
+      !result.report.findings?.length &&
+      !result.report.fixes?.some(({ state }) => state === "not_fixed") &&
+      speakingResult(phase, result.report.kind) === result &&
+      checkTone(result, phase) === "bad",
+  );
+
 /** The short verdict beside a phase; null when nothing was reported. */
 export function phaseVerdict(phase: GoalPhase, goalDone: boolean) {
   const count = (state: GoalFindingState) =>
     phase.findings.filter((finding) => finding.state === state).length;
   const unfixed = count("not_fixed");
+  const earlier = phase.fromEarlier;
+  if (
+    earlier &&
+    earlier.fixed + earlier.fixedSince + earlier.notFixed > 0 &&
+    !failsWithoutFinding(phase)
+  ) {
+    const left = unfixed + earlier.notFixed;
+    return [
+      phase.findings.length > 0 ? `${phase.findings.length} new` : "Nothing new",
+      left > 0 && `${left} ${unfixedWords(goalDone).toLowerCase().replace(" yet", "")}`,
+      earlier.fixed > 0 && `${earlier.fixed} earlier fixed`,
+      earlier.fixedSince > 0 && `${earlier.fixedSince} fixed since`,
+    ]
+      .filter(Boolean)
+      .join(" · ");
+  }
   if (unfixed > 0) return `${unfixed} ${goalDone ? "not recorded as fixed" : "to fix"}`;
   const checks = phaseChecks(phase);
   if (count("fixed") > 0 && checks.every(({ tone }) => tone !== "bad"))
@@ -173,6 +206,78 @@ export function phaseVerdict(phase: GoalPhase, goalDone: boolean) {
   if (outcome === "partial") return "Partly";
   return isChecking(phase.kind) && outcome === "passed" ? "Passed" : null;
 }
+
+const DELIVERED: Partial<Record<GoalPhaseKind, string>> = {
+  landing: "Landed",
+  release: "Released",
+  install: "Installed",
+};
+
+/** One result's outcome in a word or two, as its contributor's line shows it. */
+function ownOutcome({ report, completion }: Result) {
+  const { kind, result, findings, fixes } = report;
+  if (result === undefined) return completion ? (DELIVERED[kind] ?? null) : null;
+  if (result === "skipped") return "Skipped";
+  if (result === "passed") return DELIVERED[kind] ?? (isChecking(kind) ? "Passed" : "Done");
+  const found = findings?.length || fixes?.some(({ state }) => state === "not_fixed");
+  if (isChecking(kind) && found) return "Found something";
+  return result === "failed" ? "Failed" : "Partly";
+}
+
+/** How a contributor's own part ended: its last word on each kind of work, or what it does now. */
+export function contributorOutcome(
+  phase: GoalPhase,
+  { thread, state }: GoalPhase["contributors"][number],
+): { text: string; tone: "good" | "bad" | "quiet" } | null {
+  if (state === "running") return { text: "Working", tone: "quiet" };
+  if (state === "waiting") return { text: "Waits for you", tone: "quiet" };
+  const own = resultsOf(phase, thread);
+  const last = [...new Map(own.map((result) => [result.report.kind, result])).values()];
+  const outcomes = last.flatMap((result) => {
+    const text = ownOutcome(result);
+    if (text === null) return [];
+    const { result: outcome, kind } = result.report;
+    const tone =
+      outcome === "failed" || outcome === "partial"
+        ? isChecking(kind) && checkTone(result, phase) !== "bad"
+          ? "quiet"
+          : "bad"
+        : outcome === "skipped"
+          ? "quiet"
+          : "good";
+    return [{ text: last.length > 1 ? `${PHASE_LABEL[kind]}: ${text}` : text, tone } as const];
+  });
+  if (outcomes.length > 0)
+    return {
+      text: outcomes.map(({ text }) => text).join(" · "),
+      tone: outcomes.some(({ tone }) => tone === "bad")
+        ? "bad"
+        : outcomes.every(({ tone }) => tone === "good")
+          ? "good"
+          : "quiet",
+    };
+  if (state === "stopped") return { text: "Stopped", tone: "quiet" };
+  if (own.length > 0 && isChecking(own.at(-1)!.report.kind))
+    return { text: "No verdict", tone: "quiet" };
+  return null;
+}
+
+const isSameThread = (a: ScopedThreadRef | null, b: ScopedThreadRef | null) =>
+  a?.threadId === b?.threadId && a?.environmentId === b?.environmentId;
+
+const resultsOf = ({ results }: Pick<GoalPhase, "results">, thread: ScopedThreadRef) =>
+  results.filter((result) => isSameThread(result.thread, thread));
+
+/**
+ * How a finding is marked. A fix that only its own agent claims is not marked like one that a
+ * reviewer confirmed.
+ */
+export const findingMark = ({
+  state,
+  settledBy,
+  checkedBy,
+}: Pick<GoalPhase["findings"][number], "state" | "settledBy" | "checkedBy">) =>
+  state === "fixed" && settledBy !== null && checkedBy === undefined ? "claimed" : state;
 
 /** Each result as an opened phase shows it, without the headline its row already has. */
 export function phaseDetails(phase: GoalPhase) {
@@ -251,25 +356,6 @@ export function workedLabel(ms: number) {
 export const phaseWorkedMs = ({ contributors }: GoalPhase) =>
   Math.max(0, ...contributors.map(({ workedMs }) => workedMs));
 
-const DID: Partial<Record<GoalPhaseKind, string>> = {
-  implementation: "worked on it",
-  review: "reviewed it",
-  test: "tried it",
-  design: "worked on the design",
-  research: "looked into it",
-};
-
-export function contributionLabel({
-  kind,
-  state,
-  turns,
-}: Pick<GoalPhase["contributors"][number], "kind" | "state" | "turns">) {
-  if (state === "waiting") return "is waiting for you";
-  if (state === "running") return "is working";
-  const did = `${DID[kind] ?? "worked"}${turns > 1 ? ` in ${turns} turns` : ""}`;
-  return state === "stopped" ? `${did}, then stopped` : did;
-}
-
 /** A goal's notes as its summary and, from a line that starts with "Next:", what comes next. */
 export function goalSummary(notes: string) {
   const lines = notes.trim().split("\n");
@@ -295,3 +381,115 @@ export function pushedOutPhases(read: GoalPhases, atHand: GoalPhases) {
 /** The limit that reads `by` more phases; null once the server gives no more. */
 export const largerRead = (limit: number, by: number) =>
   limit >= MAX_GOAL_PHASES ? null : Math.min(limit + by, MAX_GOAL_PHASES);
+
+export interface EvidenceItem {
+  readonly id: string;
+  readonly at: string;
+  readonly title: string;
+  /** What kind of work it came from; null once its own name says what it shows. */
+  readonly label: string | null;
+  readonly tone: PhaseTone;
+  readonly summary: string;
+  readonly pictures: readonly PhaseFile[];
+  readonly thread: ScopedThreadRef | null;
+  readonly contributor: GoalPhase["contributors"][number] | undefined;
+  readonly replaced: Result["replaced"];
+  /** Unnamed and from before the last build that did not fail. */
+  readonly beforeBuild: boolean;
+}
+
+/** Every result and shown picture of a goal's phases, newest first, and which of them still stand. */
+export function evidenceTimeline({ phases }: Pick<GoalPhases, "phases">) {
+  const items = phases.flatMap((phase): EvidenceItem[] => {
+    const { contributors, results, corrected = [], startedAt, endedAt } = phase;
+    const reported = [...results, ...corrected].map((result): EvidenceItem => {
+      const { report, thread, at, sequence, replaced } = result;
+      const { headline } = reportParts(report.summary);
+      const outcome = report.result && isChecking(report.kind) ? `: ${SAID[report.result]}` : "";
+      return {
+        id: `result:${sequence}:${at}`,
+        at,
+        title: report.subject === undefined ? headline : `${report.subject}${outcome}`,
+        label: report.subject === undefined ? (report.name ?? PHASE_LABEL[report.kind]) : null,
+        tone: phaseTone({
+          ...phase,
+          kind: report.kind,
+          endedAt: at,
+          contributors: [],
+          results: [result],
+          findings: phase.findings.filter(({ number }) =>
+            report.findings?.some((finding) => finding.number === number),
+          ),
+        }),
+        summary: report.summary,
+        pictures: thread
+          ? (report.files ?? []).filter(isPicture).map((file) => ({ ...file, thread }))
+          : [],
+        thread,
+        contributor: contributors.find((contributor) => isSameThread(contributor.thread, thread)),
+        replaced,
+        beforeBuild: result.beforeBuild === true,
+      };
+    });
+    const named = new Set(
+      reported.flatMap(({ pictures }) => pictures.flatMap(({ path }) => path ?? [])),
+    );
+    // Pictures an agent only showed in its message, which no result claims to stand for anything.
+    const shown = contributors.flatMap((contributor): EvidenceItem[] => {
+      const { thread, files } = contributor;
+      const pictures = files.flatMap((file) =>
+        isPicture(file) && !(file.path !== undefined && named.has(file.path))
+          ? [{ ...file, thread }]
+          : [],
+      );
+      const at = endedAt ?? startedAt;
+      return pictures.length === 0
+        ? []
+        : [
+            {
+              id: `shown:${phase.id}:${thread.threadId}`,
+              at,
+              title:
+                pictures.length === 1 ? "A picture from its message" : "Pictures from its message",
+              label: phaseLabel(phase),
+              tone: "quiet",
+              summary: "",
+              pictures,
+              thread,
+              contributor,
+              replaced: undefined,
+              beforeBuild: contributor.beforeBuild === true,
+            },
+          ];
+    });
+    return [...reported, ...shown];
+  });
+  const sorted = items.toSorted((a, b) => Date.parse(b.at) - Date.parse(a.at));
+  const stands = ({ replaced, beforeBuild }: EvidenceItem) =>
+    replaced === undefined && !beforeBuild;
+  return { latest: sorted.filter(stands), earlier: sorted.filter((item) => !stands(item)) };
+}
+
+/** Why a piece of evidence no longer leads, as words around the time it was replaced. */
+export function evidenceNote({ replaced, beforeBuild }: EvidenceItem) {
+  if (replaced?.corrected)
+    return {
+      before: replaced.corrected === "by_itself" ? "Corrected by its agent" : "Corrected",
+      at: replaced.at,
+      after: "",
+    };
+  if (replaced)
+    return {
+      before: "Replaced",
+      at: replaced.at,
+      after: ` by a newer one${replaced.result ? `, which ${WHICH[replaced.result]}` : ""}`,
+    };
+  return beforeBuild ? { before: "From before the latest build", at: null, after: "" } : null;
+}
+
+const WHICH = {
+  passed: "passed",
+  failed: "failed",
+  partial: "passed in part",
+  skipped: "was skipped",
+} as const;

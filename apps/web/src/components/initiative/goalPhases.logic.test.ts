@@ -3,7 +3,11 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   contributorName,
+  contributorOutcome,
+  evidenceNote,
+  evidenceTimeline,
   fileLink,
+  findingMark,
   findingsLabel,
   goalSummary,
   largerRead,
@@ -161,6 +165,130 @@ it("is green for a failed test only once it passes, not once its findings are fi
     "good",
     "1 fixed",
   ]);
+});
+
+it("counts what is new apart from what earlier reviews found, without what is zero", () => {
+  const read = (
+    states: ("not_fixed" | "fixed" | "left_out")[],
+    fixed: number,
+    notFixed: number,
+    report: Partial<GoalEvidenceReport> = { result: "passed" },
+    fixedSince = 0,
+  ) =>
+    phaseVerdict(
+      phase({
+        results: [result("a", report)],
+        findings: findings(...states),
+        fromEarlier: { findings: [], fixed, fixedSince, notFixed },
+      }),
+      false,
+    );
+  expect(read(["fixed", "not_fixed", "fixed"], 4, 0)).toBe("3 new · 1 not fixed · 4 earlier fixed");
+  expect(read(["fixed"], 4, 0)).toBe("1 new · 4 earlier fixed");
+  expect(read([], 4, 0)).toBe("Nothing new · 4 earlier fixed");
+  expect(read([], 0, 2)).toBe("Nothing new · 2 not fixed");
+  expect(read(["not_fixed"], 3, 1)).toBe("1 new · 2 not fixed · 3 earlier fixed");
+  expect(read([], 0, 0)).toBe("Passed");
+  expect(read([], 2, 0, { result: "passed" }, 1)).toBe(
+    "Nothing new · 2 earlier fixed · 1 fixed since",
+  );
+  // A plain no is not hidden behind the fixes.
+  expect(read([], 4, 0, { result: "failed" })).toBe("Failed");
+});
+
+it("settles a review that only found an old fix wanting once that is fixed", () => {
+  const read = (state: "fixed" | "not_fixed") =>
+    phaseTone(
+      phase({
+        results: [
+          result("a", {
+            result: "failed",
+            fixes: [{ finding: 1, state: "not_fixed" }],
+            rechecked: [1],
+          }),
+        ],
+        fromEarlier: {
+          findings: [{ number: 1, text: "Gap", state, settledBy: "build", later: true }],
+          fixed: 0,
+          fixedSince: 0,
+          notFixed: 1,
+        },
+      }),
+    );
+  expect([read("not_fixed"), read("fixed")]).toEqual(["bad", "good"]);
+});
+
+it("marks a fix as fixed only once somebody other than its agent said so", () => {
+  const fixed = { state: "fixed" as const, settledBy: "build" };
+  expect(findingMark(fixed)).toBe("claimed");
+  expect(findingMark({ ...fixed, checkedBy: "review" })).toBe("fixed");
+  // The reviewer itself listed it as fixed.
+  expect(findingMark({ state: "fixed", settledBy: null })).toBe("fixed");
+});
+
+it("says how each contributor's own part ended", () => {
+  const read = (report: Partial<GoalEvidenceReport> | null, state?: "stopped" | "waiting") =>
+    contributorOutcome(
+      phase({
+        results: report ? [result("a", report)] : [],
+        findings: findings("not_fixed"),
+      }),
+      contributor("a", state ? { state } : {}),
+    );
+  const found = [{ number: 1, text: "Gap", state: "not_fixed" as const }];
+  expect(read({ result: "failed", findings: found })).toEqual({
+    text: "Found something",
+    tone: "bad",
+  });
+  expect(read({ result: "failed" })?.text).toBe("Failed");
+  expect(read({ result: "passed" })).toEqual({ text: "Passed", tone: "good" });
+  expect(read({ kind: "landing", result: "passed" })?.text).toBe("Landed");
+  expect(read({ kind: "landing" })).toBeNull();
+  expect(read({})?.text).toBe("No verdict");
+  expect(read(null, "stopped")?.text).toBe("Stopped");
+  expect(read({ result: "passed" }, "waiting")?.text).toBe("Waits for you");
+});
+
+it("keeps every piece of evidence, and under Latest only what nothing newer overtook", () => {
+  const clock = (hour: number) => `2026-01-01T0${hour}:00:00.000Z`;
+  const piece = (hour: number, report: Partial<GoalEvidenceReport>, more = {}) => ({
+    ...result("a", { kind: "implementation", ...report }),
+    sequence: hour,
+    at: clock(hour),
+    ...more,
+  });
+  const read = evidenceTimeline({
+    phases: [
+      phase({
+        results: [
+          piece(6, { kind: "test", subject: "Ten orders", result: "passed" }),
+          piece(5, { summary: "Built it" }),
+          piece(4, { summary: "Unnamed" }, { beforeBuild: true }),
+          piece(3, { subject: "Ten orders" }, { replaced: { at: clock(6), result: "passed" } }),
+        ],
+        corrected: [
+          piece(7, { summary: "Typo" }, { replaced: { at: clock(8), corrected: "by_itself" } }),
+        ],
+        contributors: [contributor("a", { files: [{ name: "After", path: "/tmp/after.png" }] })],
+        endedAt: clock(6),
+      }),
+    ],
+  });
+  const names = (items: typeof read.latest) => items.map(({ title }) => title);
+  expect(names(read.latest)).toEqual([
+    "Ten orders: passed",
+    "A picture from its message",
+    "Built it",
+  ]);
+  expect(names(read.earlier)).toEqual(["Typo", "Unnamed", "Ten orders"]);
+  expect(read.earlier.map((item) => Object.values(evidenceNote(item)!).join("|"))).toEqual([
+    `Corrected by its agent|${clock(8)}|`,
+    "From before the latest build||",
+    `Replaced|${clock(6)}| by a newer one, which passed`,
+  ]);
+  const other = piece(1, {}, { replaced: { at: clock(2), corrected: "by_another" } });
+  const [taken] = evidenceTimeline({ phases: [phase({ corrected: [other] })] }).earlier;
+  expect(evidenceNote(taken!)?.before).toBe("Corrected");
 });
 
 it("reads a result whose finding has no number", () => {
