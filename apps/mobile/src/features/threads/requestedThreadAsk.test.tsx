@@ -1,0 +1,90 @@
+import { ThreadId, EnvironmentId } from "@weave/contracts";
+import { act } from "react";
+import { createRoot } from "react-dom/client";
+import { expect, it, vi } from "vite-plus/test";
+
+const harness = vi.hoisted(() => ({
+  opened: [] as Array<unknown>,
+  navigation: { addListener: () => () => {}, isFocused: () => true },
+}));
+
+vi.mock("@react-navigation/native", () => ({
+  useNavigation: () => harness.navigation,
+}));
+vi.mock("../../lib/appState", () => ({
+  isAppActive: () => true,
+  subscribeAppState: () => () => {},
+}));
+vi.mock("./useOpenLinkedThread", () => ({
+  useOpenLinkedThread: () => (target: unknown) => harness.opened.push(target),
+}));
+
+import { appAtomRegistry } from "../../state/atom-registry";
+import { useDismissThenOpenThread } from "./useDismissThenOpenThread";
+import {
+  clearRequestedThreadAsk,
+  requestedApproval,
+  useRequestedThreadAsk,
+  type ThreadAskTarget,
+} from "./requestedThreadAsk";
+import { RegistryContext } from "@effect/atom-react";
+
+const environmentId = EnvironmentId.make("env-1");
+const target = { environmentId, threadId: ThreadId.make("asker") };
+
+it("carries the chosen ask past the sheet's dismissal to that thread's screen only", () => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const ask: ThreadAskTarget = { kind: "approval", id: "second" };
+  const seen: Record<string, ThreadAskTarget | null> = {};
+  let sheet: ReturnType<typeof useDismissThenOpenThread> | undefined;
+  function Screens() {
+    sheet = useDismissThenOpenThread(() => {});
+    seen.asker = useRequestedThreadAsk("env-1:asker");
+    seen.other = useRequestedThreadAsk("env-1:other");
+    return null;
+  }
+  const root = createRoot(document.createElement("div"));
+  act(() =>
+    root.render(
+      <RegistryContext value={appAtomRegistry}>
+        <Screens />
+      </RegistryContext>,
+    ),
+  );
+  try {
+    act(() => sheet!.openThread(target, ask));
+    // Nothing opens under the sheet while it is still closing.
+    expect(harness.opened).toEqual([]);
+    expect(seen).toEqual({ asker: null, other: null });
+    act(() => sheet!.onSheetClose());
+    expect(harness.opened).toEqual([target]);
+    expect(seen).toEqual({ asker: ask, other: null });
+    act(() => clearRequestedThreadAsk());
+    expect(seen.asker).toBeNull();
+  } finally {
+    act(() => root.unmount());
+  }
+});
+
+it("shows the approval that was chosen, waits for it to load, and says when it is gone", () => {
+  const approvals = [{ requestId: "first" }, { requestId: "second" }];
+  const choose = (over: Partial<Parameters<typeof requestedApproval>[0]>) =>
+    requestedApproval({
+      approvals,
+      requested: { kind: "approval", id: "second" },
+      summaryRequestId: null,
+      loaded: true,
+      ...over,
+    });
+  expect(choose({})).toEqual({ approval: approvals[1], gone: false });
+  // Another approval never stands in while the chosen one can still arrive.
+  const only = [approvals[0]!];
+  expect(choose({ approvals: only, summaryRequestId: "second" })).toEqual({
+    approval: null,
+    gone: false,
+  });
+  expect(choose({ approvals: [], loaded: false })).toEqual({ approval: null, gone: false });
+  expect(choose({ approvals: only })).toEqual({ approval: approvals[0], gone: true });
+  expect(choose({ requested: null })).toEqual({ approval: approvals[0], gone: false });
+  expect(choose({ requested: { kind: "question", id: "q-1" } }).approval).toBe(approvals[0]);
+});

@@ -1,4 +1,5 @@
-import * as Schema from "effect/Schema";
+import { OutgoingConversationCheck } from "../../threadHandoff";
+import { tileGutter, useComfyTileSpacing } from "./tileSpacing";
 import { useAtomValue } from "@effect/atom-react";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { Dialog, DialogPopup, DialogHeader, DialogTitle } from "../ui/dialog";
@@ -11,6 +12,7 @@ import {
   type CommandHandlers,
 } from "../../shortcuts/dispatcher";
 import {
+  useContext,
   useEffect,
   useEffectEvent,
   useLayoutEffect,
@@ -432,13 +434,10 @@ export function ThreadTileWorkspace(props: {
   overlay?: boolean;
 }) {
   const compact = useMediaQuery(RIGHT_PANEL_INLINE_LAYOUT_MEDIA_QUERY);
-  const [comfyTileSpacing, setComfyTileSpacing] = useLocalStorage(
-    "weave:comfy-tile-spacing",
-    true,
-    Schema.Boolean,
-  );
+  const isOutgoing = useContext(OutgoingConversationCheck);
+  const [comfyTileSpacing, setComfyTileSpacing] = useComfyTileSpacing();
   const paddedTiles = comfyTileSpacing && !props.terminalsOnly;
-  const gutter = paddedTiles ? 10 : TILE_GUTTER_PX;
+  const gutter = tileGutter(paddedTiles);
   const minimumTileWidth = TILE_MIN_WIDTH_PX + gutter - TILE_GUTTER_PX;
   const sharedTitlebarEnabled = props.sharedTitlebar !== undefined && !compact;
   const savedLayout = useRightPanelStore((state) =>
@@ -1565,6 +1564,7 @@ export function ThreadTileWorkspace(props: {
       );
     const onKeyDown = (event: KeyboardEvent) => {
       if (
+        isOutgoing() ||
         event.defaultPrevented ||
         event.isComposing ||
         event.ctrlKey ||
@@ -1673,15 +1673,15 @@ export function ThreadTileWorkspace(props: {
   });
   const runLayoutAction = useEffectEvent((kind: string, layoutId: string) => {
     const layout = tileLayouts.layouts.find((entry) => entry.id === layoutId);
-    if (!layout) return;
+    if (!layout || isOutgoing()) return;
     if (kind === "apply") applySavedLayout(layout);
     else if (kind === "replace") saveLayoutAs(layout.id);
     else if (kind === "projectDefault") tileLayouts.setProjectDefault(layout.id);
     else tileLayouts.setGlobalDefault(layout.id);
   });
-  const saveLayoutFromMenu = useEffectEvent(() => saveLayoutAs());
+  const saveLayoutFromMenu = useEffectEvent(() => (isOutgoing() ? undefined : saveLayoutAs()));
   const setProjectLayoutDefault = useEffectEvent((id: null | undefined) =>
-    tileLayouts.setProjectDefault(id),
+    isOutgoing() ? undefined : tileLayouts.setProjectDefault(id),
   );
   const clearGlobalLayoutDefault = useEffectEvent(() => tileLayouts.setGlobalDefault(null));
   const layoutIds = tileLayouts.layouts.map((layout) => layout.id).join("\n");

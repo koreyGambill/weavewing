@@ -9202,8 +9202,8 @@ describe("orchestration v2 provider switching", () => {
           turnFor("user-first")!.nativeThreadId,
         );
         const replay = turnFor("user-third")!.text;
-        assert.include(replay, "\nuser-first\n");
-        assert.include(replay, "\nuser-second\n");
+        assert.include(replay, ': "user-first"\n');
+        assert.include(replay, ': "user-second"\n');
         assert.notInclude(replay, "Private scheduled reply");
         // The scheduled run's fresh session must not replace the user's conversation.
         assert.equal(turnFor("user-second")!.nativeThreadId, turnFor("user-first")!.nativeThreadId);

@@ -10,6 +10,15 @@ import {
 import { AsyncResult, Atom } from "effect/reactivity";
 import * as Option from "effect/Option";
 import * as Dialog from "../../components/ui/Dialog";
+import {
+  approvalsDeclinedBySend,
+  declineQuestion,
+} from "@weave/client-runtime/state/approval-guard";
+import {
+  pendingThreadRuntimeMode,
+  resolveCommittedThreadRuntimeMode,
+} from "../../state/thread-runtime-mode";
+import { askBeforeDeclining } from "./askBeforeDeclining";
 import { AppText } from "../../components/ui/AppText";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import { mobilePreferencesAtom } from "../../state/preferences";
@@ -75,7 +84,6 @@ import {
 import {
   declinePendingApprovals,
   sendApprovalFeedback,
-  sendWaitsForProviderSwitch,
   type ApprovalResponder,
   type ThreadUserInputQuestion,
 } from "@weave/client-runtime/state/thread-requests";
@@ -376,7 +384,7 @@ export interface ThreadDetailScreenProps {
     beforeDispatch?: (
       text: string,
       hasAttachmentsOrContext: boolean,
-    ) => Promise<boolean | "responded">,
+    ) => Promise<boolean | "responded" | "queue">,
     onWillEnqueue?: () => void,
   ) => Promise<MessageId | null>;
   readonly onReconnectEnvironment: () => void;
@@ -1610,25 +1618,31 @@ function ThreadDetailBody(
     );
     // Runs only once the send path has validated the draft and is about to deliver it, so an
     // empty submit, a queued-message edit, or `/feedback` leaves approvals alone.
-    const approvalsToDecline = props.activePendingApprovals;
-    // A send for another provider queues behind the run, so it answers none of its approvals.
     const detail =
       props.selectedThreadDetailRef === null
         ? undefined
         : appAtomRegistry.get(
             environmentThreadDetails.quietThreadAtom(props.selectedThreadDetailRef),
           )?.projection;
-    const waitsForProviderSwitch = sendWaitsForProviderSwitch({
+    const draft = getComposerDraftSnapshot(targetThreadKey);
+    const changesAccessLevel =
+      props.selectedThreadDetailRef !== null &&
+      pendingThreadRuntimeMode(
+        draft.runtimeMode,
+        resolveCommittedThreadRuntimeMode(
+          props.selectedThreadDetailRef,
+          props.selectedThread.runtimeMode,
+        ),
+      ) !== undefined;
+    const approvalsToDecline = approvalsDeclinedBySend({
+      approvals: props.activePendingApprovals,
       activeRun: detail === undefined ? null : resolveActiveThreadRun(detail),
-      selection:
-        getComposerDraftSnapshot(targetThreadKey).modelSelection ??
-        props.selectedThread.modelSelection,
-      dispatchMode: followUp,
+      selection: draft.modelSelection ?? props.selectedThread.modelSelection,
+      dispatchMode: followUp ?? "steer",
+      changesAccessLevel,
     });
     const declineBeforeDispatch =
-      approvalsToDecline.length > 0 &&
-      props.activePendingUserInput === null &&
-      !waitsForProviderSwitch
+      approvalsToDecline.length > 0 && props.activePendingUserInput === null
         ? async (text: string, hasAttachmentsOrContext: boolean) => {
             if (scope.aborted || stillSendable?.() === false || props.respondingApprovalId !== null)
               return false;
@@ -1641,13 +1655,23 @@ function ThreadDetailBody(
                 );
                 return false;
               }
+            }
+            const answer = await askBeforeDeclining(
+              declineQuestion(approvalsToDecline, { canQueue: !changesAccessLevel }),
+            );
+            if (scope.aborted || stillSendable?.() === false) return false;
+            if (answer !== "decline") return answer === "queue" ? answer : false;
+            // An approval answered elsewhere while this asked needs no decline.
+            const stillWaiting = approvalsToDecline.filter((approval) =>
+              currentPendingApprovals().some((pending) => pending.requestId === approval.requestId),
+            );
+            if (feedbackTarget?.supportsFeedback && stillWaiting.length > 0) {
               return (await sendApprovalFeedback(feedbackTarget, text, props.onRespondToApproval))
                 ? ("responded" as const)
                 : false;
             }
             return (
-              props.respondingApprovalId === null &&
-              (await declinePendingApprovals(approvalsToDecline, props.onRespondToApproval)) &&
+              (await declinePendingApprovals(stillWaiting, props.onRespondToApproval)) &&
               !scope.aborted &&
               // A draft edited or pasted into during the decline isn't what the user sent.
               stillSendable?.() !== false &&
@@ -1661,7 +1685,7 @@ function ThreadDetailBody(
           }
         : undefined;
     const keyboardDismissal = { started: false };
-    const messageId = await props.onSendMessage(followUp, declineBeforeDispatch, () => {
+    const onWillEnqueue = () => {
       if (
         scope.aborted ||
         Platform.OS !== "ios" ||
@@ -1671,7 +1695,8 @@ function ThreadDetailBody(
         return;
       setSendingWithKeyboard(true);
       keyboardDismissal.started = true;
-    });
+    };
+    const messageId = await props.onSendMessage(followUp, declineBeforeDispatch, onWillEnqueue);
     if (messageId === null || scope.aborted) {
       return messageId;
     }

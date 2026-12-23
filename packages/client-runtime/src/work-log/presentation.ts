@@ -6,9 +6,11 @@ import {
   type ToolActivitySource,
   type ToolActivitySurface,
   type ToolActivityIcon,
+  type OrchestrationV2Run,
   type OrchestrationV2TurnItem,
   type ThreadId,
 } from "@weave/contracts";
+import * as DateTime from "effect/DateTime";
 import type { ToolCallVisibility } from "@weave/contracts/settings";
 import {
   resolveWeaveMcpSummaryAction,
@@ -58,7 +60,7 @@ type CompactionLabelItem = Pick<
   "status" | "beforeTokenCount" | "afterTokenCount"
 >;
 
-export function contextCompactionTokenCounts(
+function contextCompactionTokenCounts(
   item: CompactionLabelItem,
 ): { readonly before: string; readonly after: string } | null {
   if (
@@ -80,6 +82,56 @@ export function contextCompactionLabel(item: CompactionLabelItem): string {
   return tokens
     ? `Context compacted ${tokens.before} → ${tokens.after} tokens`
     : "Context compacted";
+}
+
+/**
+ * How a compaction command ended when the provider reported no compaction of its own, or null
+ * while its run is unknown or unsettled.
+ */
+export function compactionCommandOutcome(
+  run: Pick<OrchestrationV2Run, "status" | "completedAt"> | undefined,
+): { readonly label: string; readonly failed?: true; readonly finishedAt?: string } | null {
+  switch (run?.status) {
+    case "completed":
+      return {
+        label: "Context compacted",
+        ...(run.completedAt === null ? {} : { finishedAt: DateTime.formatIso(run.completedAt) }),
+      };
+    case "failed":
+      return { label: "Context compaction failed", failed: true };
+    case "cancelled":
+    case "interrupted":
+      return { label: "Context compaction stopped" };
+    default:
+      return null;
+  }
+}
+
+/**
+ * A finished compaction in plain words: what happened, when, and that nothing is gone. `short` is
+ * for narrow widths. `formatTime` gives the time of day in the client's own clock format.
+ */
+export function contextCompactionExplanation(
+  finishedAt: string,
+  formatTime: (iso: string) => string,
+  now: DateTime.DateTime = DateTime.nowUnsafe(),
+): { readonly full: string; readonly short: string } {
+  const finished = DateTime.makeUnsafe(finishedAt);
+  const same = (options: Intl.DateTimeFormatOptions) =>
+    DateTime.formatLocal(finished, options) === DateTime.formatLocal(now, options);
+  const day = same({ year: "numeric", month: "numeric", day: "numeric" })
+    ? ""
+    : `on ${DateTime.formatLocal(finished, {
+        month: "short",
+        day: "numeric",
+        ...(same({ year: "numeric" }) ? {} : { year: "numeric" }),
+      })} `;
+  // The time stays whole where the sentence wraps.
+  const when = `${day}at ${formatTime(finishedAt).replaceAll(" ", "\u00a0")}`;
+  return {
+    full: `Earlier messages were summarized ${when} so the agent could keep going. You can still read them all.`,
+    short: `Summarized ${when}. You can still read everything.`,
+  };
 }
 
 export interface WorkLogPresentationEntry {

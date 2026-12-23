@@ -682,10 +682,10 @@ an agent's `weave_thread_transfer` handoff accepts `contextCarry` for the same c
   the source; continuing it again finishes the rest.
 
 On supported machines, the transferred thread brings along its goals, parent
-initiatives and recorded decisions. These are independent copies. Later edits
+arcs and recorded decisions. These are independent copies. Later edits
 stay on the machine where you make them.
 
-Questions keep their link to a goal or initiative that moves with the thread.
+Questions keep their link to a goal or arc that moves with the thread.
 If that work is paused, its questions stay out of the agent’s restored context
 until you resume it. Questions arrive without a tag if the linked work stays
 behind or either machine runs an older version without this feature.

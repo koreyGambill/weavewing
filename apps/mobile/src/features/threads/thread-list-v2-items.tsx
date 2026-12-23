@@ -988,10 +988,10 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     return [
       {
         id: "sidebar-group",
-        title: "Move to group",
+        title: "Move to folder",
         image: "folder",
         subactions: [
-          { id: "sidebar-group:new", title: "New group", image: "folder.badge.plus" },
+          { id: "sidebar-group:new", title: "New folder", image: "folder.badge.plus" },
           {
             id: "sidebar-group:none",
             title: "Ungrouped",
@@ -1159,7 +1159,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
         };
         if (nativeEvent.event === "sidebar-group:new") {
           Dialog.prompt({
-            title: "New group",
+            title: "New folder",
             initialValue: "",
             confirmText: "Create",
             onConfirm: (name) => {

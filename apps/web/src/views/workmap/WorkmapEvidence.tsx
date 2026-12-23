@@ -12,7 +12,7 @@ import { useThreadShells } from "../../state/entities";
 import { useEnvironmentQuery } from "../../state/query";
 import { RecordingUsage } from "./RecordingUsage";
 import { TestReportDetails } from "./WorkmapTestReport";
-import { testReportForVersion } from "./WorkmapTestReport.logic";
+import { testReportForVersion } from "@weave/client-runtime/goal-brief";
 
 type Props = { environmentId: EnvironmentId; initiativeId: GroupId; goal: Group; check: GoalCheck };
 

@@ -10,6 +10,7 @@ import * as KnownWorkspaces from "../workspace/KnownWorkspaces.ts";
 import {
   EventId,
   Group,
+  GroupDocumentLink,
   GroupDocumentLinkId,
   GroupHistoryChange,
   GroupHistoryEntry,
@@ -89,6 +90,9 @@ import * as PeerLinkRequests from "../peer/PeerLinkRequests.ts";
 import * as PeerLinks from "../peer/PeerLinks.ts";
 
 const decodeHistoryResult = Schema.decodeUnknownSync(Schema.Struct({ history: GroupHistoryPage }));
+const decodeDocumentLinks = Schema.decodeUnknownSync(
+  Schema.Struct({ documentLinks: Schema.Array(GroupDocumentLink) }),
+);
 
 const layerOrchestratorToolkit = McpHttpServer.layerOrchestratorToolkit.pipe(
   Layer.provide(
@@ -1723,7 +1727,7 @@ describe("orchestrator MCP toolkit", () => {
           });
           expect(underInitiative.content[0]).toMatchObject({
             type: "text",
-            text: expect.stringContaining("only under a plain group"),
+            text: expect.stringContaining("only under a folder"),
           });
           const organized = (yield* groups.list()).groups;
           expect(organized.find(({ id }) => id === folderId)).toMatchObject({
@@ -2238,6 +2242,102 @@ describe("orchestrator MCP toolkit", () => {
               }),
             ),
           );
+
+        if (label === "distinct") {
+          const groups = yield* Groups.GroupService;
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const helperId = localChild(delegated.childThreadId);
+          const helper = (yield* orchestrator.getThreadProjection(helperId)).thread;
+          const arcId = (yield* groups.list()).groups.find(({ id }) => id === goalId)!.parentId!;
+          const linkId = GroupDocumentLinkId.make("5b7a1f0e-3c6d-4e2b-8f91-0a2b3c4d5e6f");
+          const text = "Every request carries a trace.";
+          yield* fs.makeDirectory(path.join(cwd, "docs"), { recursive: true });
+          yield* fs.writeFileString(path.join(cwd, "docs/arc.md"), text);
+          const relateDelegator = (commandId: string, relation: "member" | "watches") =>
+            groups.dispatch({
+              commandId: CommandId.make(commandId),
+              commands: [
+                { type: "membership.add", groupId: arcId, threadId: parentThreadId },
+                {
+                  type: "membership.set-relation",
+                  groupId: arcId,
+                  threadId: parentThreadId,
+                  relation,
+                },
+              ],
+            });
+          yield* relateDelegator("delegator-joins-arc", "member");
+          const source = {
+            kind: "project" as const,
+            environmentId: invocation.environmentId,
+            projectId,
+            path: "docs/arc.md",
+          };
+          yield* groups.dispatch({
+            commandId: CommandId.make("attach-arc-document"),
+            commands: [
+              {
+                type: "group.attach-document",
+                groupId: arcId,
+                linkId,
+                source,
+                choice: "reference",
+              },
+            ],
+          });
+          const helperScope = {
+            ...invocation,
+            requestNamespace: "mcp-arc-document-helper",
+            thread: { ...invocation.thread!, threadId: helperId },
+          };
+          const listArcDocuments = invoke("weave_group_list", { groupId: arcId }, helperScope);
+          // The replay's orchestrator has another environment id, so the assignment is added here.
+          const assignGoal = (threadId: ThreadId) =>
+            groups.dispatch(
+              {
+                commandId: CommandId.make(`assign-goal-by:${threadId}`),
+                commands: [
+                  { type: "membership.remove", groupId: goalId, threadId: helperId },
+                  { type: "membership.add", groupId: goalId, threadId: helperId },
+                ],
+              },
+              { kind: "thread", environmentId: invocation.environmentId, threadId },
+            );
+          yield* assignGoal(helperId);
+          expect((yield* listArcDocuments).isError).toBe(true);
+          yield* assignGoal(parentThreadId);
+          const listed = yield* listArcDocuments;
+          expect(listed.isError, JSON.stringify(listed.content)).not.toBe(true);
+          const link = decodeDocumentLinks(listed.structuredContent).documentLinks.find(
+            ({ id }) => id === linkId,
+          );
+          if (link?.source.kind !== "project") throw new Error("The helper has no document link");
+          expect(yield* fs.readFileString(path.join(helper.worktreePath!, link.source.path))).toBe(
+            text,
+          );
+          const target = { groupId: arcId, linkId, expectedRevision: link.revision };
+          for (const change of [
+            { action: "detach_document", ...target },
+            { action: "set_document_loading", ...target, choice: "full" },
+            {
+              action: "attach_document",
+              groupId: arcId,
+              linkId: "5b7a1f0e-3c6d-4e2b-8f91-0a2b3c4d5e70",
+              source: { ...source, path: "docs/other.md" },
+              choice: "full",
+            },
+          ]) {
+            const refused = yield* invoke("weave_thread_group_update", change, helperScope);
+            expect(refused.isError).toBe(true);
+            expect(refused.content[0]).toMatchObject({
+              text: expect.stringContaining("a source within its scope"),
+            });
+          }
+          yield* relateDelegator("delegator-only-watches-arc", "watches");
+          expect((yield* listArcDocuments).isError).toBe(true);
+          yield* relateDelegator("delegator-rejoins-arc", "member");
+        }
 
         const queuedFollowupCall = yield* invoke("weave_thread_send", {
           threadId: localChild(delegated.childThreadId),

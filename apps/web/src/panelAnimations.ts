@@ -17,6 +17,17 @@ const PanelAnimationSuppressionContext = createContext(false);
 
 export const PanelAnimationSuppressionProvider = PanelAnimationSuppressionContext.Provider;
 
+/**
+ * The suppression to hand a view that is about to be replaced: it keeps its last value while
+ * `held`, so a navigation does not re-render the outgoing view just to discard it.
+ */
+export function useHeldPanelAnimationSuppression(held: boolean): boolean {
+  const suppressed = useContext(PanelAnimationSuppressionContext);
+  const [last, setLast] = useState(suppressed);
+  if (!held && last !== suppressed) setLast(suppressed);
+  return held ? last : suppressed;
+}
+
 /** Holds off panel motion until the rendered route has painted. */
 export function usePanelNavigationSuppression(navigationKey: string, animated: boolean): boolean {
   const [paintedNavigationKey, setPaintedNavigationKey] = useState<string | null>(null);

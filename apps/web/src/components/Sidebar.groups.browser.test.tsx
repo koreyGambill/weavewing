@@ -24,6 +24,7 @@ import { AppRoot } from "~/AppRoot";
 import "~/components/ChatView";
 // The drop indicator is positioned from measured layout, which needs the app's styles.
 import "~/index.css";
+import { DEFAULT_SIDEBAR_LIST } from "~/components/sidebar/sidebarFields";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { environmentSession } from "~/state/session";
@@ -233,6 +234,7 @@ async function mountGroupsFixture(
     ...DEFAULT_CLIENT_SETTINGS,
     ...(options.initiativesOff ? { initiativesEnabled: false } : {}),
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+    sidebarList: { ...DEFAULT_SIDEBAR_LIST, group: options.initiativesOff ? "none" : "arcs" },
   });
   const keyOf = (thread: typeof grouped) =>
     scopedThreadKey(scopeThreadRef(ENVIRONMENT_ID, thread.id));
@@ -247,9 +249,6 @@ async function mountGroupsFixture(
   );
   const clientSettingsKey = "weave:client-settings:v1";
   const savedClientSettings = localStorage.getItem(clientSettingsKey);
-  const groupByKey = "weave:sidebar:group-by";
-  const savedGroupBy = localStorage.getItem(groupByKey);
-  localStorage.setItem(groupByKey, JSON.stringify("named"));
   stack.defer(() => {
     localStorage.removeItem(storageKey);
     localStorage.removeItem(`weave:sidebar:groups-import:v1:${ENVIRONMENT_ID}`);
@@ -257,8 +256,6 @@ async function mountGroupsFixture(
     localStorage.removeItem("weave:sidebar:initiative-filter");
     if (savedClientSettings === null) localStorage.removeItem(clientSettingsKey);
     else localStorage.setItem(clientSettingsKey, savedClientSettings);
-    if (savedGroupBy === null) localStorage.removeItem(groupByKey);
-    else localStorage.setItem(groupByKey, savedGroupBy);
   });
   const router = getRouter(
     createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${grouped.id}`] }),
@@ -266,10 +263,6 @@ async function mountGroupsFixture(
   await router.load();
   // AppRoot brings its own router.
   stack.use(await render(<AppRoot router={router} />, { router: false }));
-  const otherHeader = page
-    .getByTestId("sidebar-thread-group")
-    .filter({ hasText: "Also here" })
-    .getByRole("button", { name: /Also here(?! group actions)/ });
   return {
     grouped,
     loose,
@@ -278,47 +271,51 @@ async function mountGroupsFixture(
     imported,
     mutations,
     getSnapshot: () => snapshot,
-    otherHeader,
     router,
     scopes,
     secondGroupId,
   };
 }
 
-async function openGroupActions(name: string) {
-  const actions = page.getByRole("button", { name: `${name} group actions`, exact: true });
-  await expect.element(actions).toBeInTheDocument();
-  // Keyboard activation bypasses the guard for rows that just entered or moved.
-  await act(() => (actions.element() as HTMLElement).focus());
-  await userEvent.keyboard("{Enter}");
-}
+const folder = (name: string) =>
+  page.getByTestId("sidebar-area-heading").getByRole("button", { name, exact: true });
 
-it("moves grouped threads between groups and onto Pinned", async () => {
+it("marks a closed folder that hides the open thread, and steps out of it", async () => {
   await using stack = new AsyncDisposableStack();
-  const {
-    grouped,
-    loose,
-    keyOf,
-    storageKey,
-    imported,
-    mutations,
-    getSnapshot,
-    otherHeader,
-    secondGroupId,
-  } = await mountGroupsFixture(stack, { initiativesOff: true });
-  const row = (thread: typeof grouped) =>
-    document.querySelector<HTMLElement>(`li[data-thread-item="${CSS.escape(keyOf(thread))}"]`);
-  const header = page
-    .getByTestId("sidebar-thread-group")
-    .filter({ hasText: "Demo" })
-    .getByRole("button", { name: /^Demo(?! group actions)/ });
-  await expect.element(header).toBeVisible();
+  const { grouped, loose, keyOf, router } = await mountGroupsFixture(stack, {
+    initiativesOff: true,
+  });
+  const row = () => document.querySelector(`li[data-thread-item="${CSS.escape(keyOf(grouped))}"]`);
+  const heading = folder("Demo");
+  await expect.element(heading).toBeVisible();
+  await vi.waitFor(() => expect(row()).not.toBeNull());
+  await expect.element(heading).not.toHaveAttribute("aria-current");
+
+  await act(() => (heading.element() as HTMLElement).click());
+  await expect.element(heading).toHaveAttribute("aria-expanded", "false");
+  await expect.element(heading).toHaveAttribute("aria-current", "true");
+  expect(row()).toBeNull();
+  expect(router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${grouped.id}`);
+
+  // Next thread steps on from where the hidden open thread sits.
+  const mod = /Mac|iPhone|iPad/.test(navigator.platform) ? "Meta" : "Control";
+  await userEvent.keyboard(`{${mod}>}{ArrowDown}{/${mod}}`);
+  await vi.waitFor(() =>
+    expect(router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${loose.id}`),
+  );
+  await expect.element(heading).not.toHaveAttribute("aria-current");
+});
+
+it("moves a thread between folders and onto Pinned", async () => {
+  await using stack = new AsyncDisposableStack();
+  const { loose, keyOf, imported, mutations, secondGroupId } = await mountGroupsFixture(stack, {
+    initiativesOff: true,
+  });
+  const row = () =>
+    document.querySelector<HTMLElement>(`li[data-thread-item="${CSS.escape(keyOf(loose))}"]`)!;
+  await expect.element(folder("Demo")).toBeVisible();
+  await expect.element(folder("Also here")).toBeVisible();
   expect(imported).toHaveBeenCalledTimes(1);
-  await expect.element(otherHeader).toBeVisible();
-  expect(
-    document.querySelectorAll(`li[data-thread-item="${CSS.escape(keyOf(grouped))}"]`),
-  ).toHaveLength(2);
-  await expect.element(page.getByRole("button", { name: /^Thread loose/ })).toBeVisible();
   const pointer = (type: string, x: number, y: number) =>
     new PointerEvent(type, {
       bubbles: true,
@@ -333,156 +330,68 @@ it("moves grouped threads between groups and onto Pinned", async () => {
   using _release = {
     [Symbol.dispose]: () => document.dispatchEvent(pointer("pointerup", -100, 100)),
   };
-  // The shift guard ignores presses on rows that moved in the last 500ms, as these did on load;
-  // a far-future clock puts that window behind them.
+  // The shift guard ignores presses on rows that moved in the last 500ms; each drag starts far
+  // enough ahead to put that window behind it.
   using _clock = vi.spyOn(performance, "now").mockReturnValue(1e12);
-  // Autoscroll can move the list during a drag, so targets are read where they are now.
-  const centerY = (element: Element) => {
-    const bounds = element.getBoundingClientRect();
-    return bounds.y + bounds.height / 2;
-  };
-  const headerY = () => centerY(header.element());
-  const startDrag = async (thread: typeof grouped, targetY: () => number) => {
-    const from = row(thread)!.getBoundingClientRect();
+  const dragTo = async (targetY: () => number) => {
+    vi.mocked(performance.now).mockReturnValue(performance.now() + 1e9);
+    const from = row().getBoundingClientRect();
     const x = from.x + 40;
     await act(() => {
-      row(thread)!.firstElementChild!.dispatchEvent(pointer("pointerdown", x, from.y + 20));
-      document.dispatchEvent(pointer("pointermove", x, from.y + 40));
+      row().firstElementChild!.dispatchEvent(pointer("pointerdown", x, from.y + 10));
+      document.dispatchEvent(pointer("pointermove", x, from.y + 20));
     });
-    // dnd-kit measures droppables after activation, so the pointer travels in steps like a hand.
     for (const step of [0.25, 0.5, 0.75, 1, 1]) {
-      const y = from.y + 40 + (targetY() - from.y - 40) * step;
+      const y = from.y + 20 + (targetY() - from.y - 20) * step;
       await act(() => document.dispatchEvent(pointer("pointermove", x, y)));
     }
-    return () => act(() => document.dispatchEvent(pointer("pointerup", x, targetY())));
+    await act(() => document.dispatchEvent(pointer("pointerup", x, targetY())));
   };
-  const drop = await startDrag(loose, headerY);
-  const indicator = page.getByTestId("sidebar-group-drop-indicator");
-  expect(indicator.query()).not.toBeNull();
-  // The line sits on the gap above the group's first row, where the thread will land.
-  expect(
-    Math.abs(
-      indicator.element().getBoundingClientRect().top - row(grouped)!.getBoundingClientRect().top,
+  const nameOf = (name: string) => () => {
+    const box = folder(name).element().getBoundingClientRect();
+    return box.y + box.height / 2;
+  };
+
+  await dragTo(nameOf("Demo"));
+  await vi.waitFor(() =>
+    expect(mutations).toHaveBeenLastCalledWith([
+      expect.objectContaining({ type: "membership.add", threadId: loose.id }),
+    ]),
+  );
+  await vi.waitFor(() =>
+    expect(folder("Demo").element().compareDocumentPosition(row())).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING,
     ),
-  ).toBeLessThan(2);
-  await drop();
-  await expect.element(indicator).not.toBeInTheDocument();
-  await vi.waitFor(() => {
-    expect(
-      row(loose)!.compareDocumentPosition(row(grouped)!) & Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy();
-    expect(mutations).toHaveBeenCalledWith(
-      expect.arrayContaining([
-        expect.objectContaining({ type: "membership.add", threadId: loose.id, order: 0 }),
-      ]),
-    );
-  });
-  expect(imported).toHaveBeenCalledTimes(1);
-  expect(JSON.parse(localStorage.getItem(storageKey)!).groups[0].threadKeys).toEqual([
-    keyOf(grouped),
-  ]);
+  );
+  await dragTo(nameOf("Also here"));
+  await vi.waitFor(() =>
+    expect(mutations).toHaveBeenLastCalledWith([
+      expect.objectContaining({ type: "membership.remove", threadId: loose.id }),
+      { type: "membership.add", groupId: secondGroupId, threadId: loose.id },
+    ]),
+  );
 
-  _clock.mockReturnValue(2e12);
-  const betweenGroups = await startDrag(loose, () => centerY(otherHeader.element()));
-  expect(indicator.query()).not.toBeNull();
-  await betweenGroups();
-  await vi.waitFor(() => {
-    expect(mutations).toHaveBeenCalledTimes(2);
-    expect(getSnapshot().memberships.filter((entry) => entry.thread.threadId === loose.id)).toEqual(
-      [expect.objectContaining({ groupId: secondGroupId, order: 0 })],
-    );
-  });
-
-  // The drop moved rows, so the guard's window starts again.
-  _clock.mockReturnValue(3e12);
-  const pinnedTop = () =>
-    document.querySelector('[data-testid="sidebar-pinned-header"]')!.getBoundingClientRect().top +
-    2;
-  const pinDrop = await startDrag(loose, pinnedTop);
-  await expect.element(indicator).not.toBeInTheDocument();
-  await pinDrop();
+  await dragTo(
+    () =>
+      document.querySelector('[data-testid="sidebar-pinned-header"]')!.getBoundingClientRect().top +
+      2,
+  );
   await vi.waitFor(() =>
     expect(dispatchedCommands()).toContainEqual(
       expect.objectContaining({ type: "thread.pin", threadId: loose.id }),
     ),
   );
   expect(mutations).toHaveBeenCalledTimes(2);
-
-  expect(imported).toHaveBeenCalledTimes(1);
-});
-
-it("hides the open thread in a closed group and marks the group's header instead", async () => {
-  await using stack = new AsyncDisposableStack();
-  const { grouped, loose, keyOf, otherHeader, router } = await mountGroupsFixture(stack, {
-    initiativesOff: true,
-  });
-  const rows = () =>
-    document.querySelectorAll(`li[data-thread-item="${CSS.escape(keyOf(grouped))}"]`);
-  const header = page
-    .getByTestId("sidebar-thread-group")
-    .filter({ hasText: "Demo" })
-    .getByRole("button", { name: /^Demo(?! group actions)/ });
-  await expect.element(header).toBeVisible();
-  await expect.element(otherHeader).toBeVisible();
-  await vi.waitFor(() => expect(rows()).toHaveLength(2));
-  await expect.element(header).not.toHaveAttribute("aria-current");
-  // The shift guard ignores presses on rows that moved in the last 500ms, as these did on load.
-  using _clock = vi.spyOn(performance, "now").mockReturnValue(1e12);
-
-  await header.click();
-  await expect.element(header).toHaveAttribute("aria-expanded", "false");
-  await expect.element(header).toHaveAttribute("aria-current", "true");
-  await expect.element(header).toHaveAccessibleName(/holds the open thread/);
-  // The copy in Also here stays; Demo's copy goes with the rest of the group.
-  expect(rows()).toHaveLength(1);
-  await expect.element(otherHeader).not.toHaveAttribute("aria-current");
-
-  _clock.mockReturnValue(2e12);
-  await otherHeader.click();
-  await expect.element(otherHeader).toHaveAttribute("aria-current", "true");
-  expect(rows()).toHaveLength(0);
-  expect(router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${grouped.id}`);
-
-  // Next or previous thread steps out of the closed groups from where the open thread sits.
-  const looseRow = document.querySelector(`li[data-thread-item="${CSS.escape(keyOf(loose))}"]`)!;
-  const looseFirst =
-    looseRow.compareDocumentPosition(header.element()) & Node.DOCUMENT_POSITION_FOLLOWING;
-  const mod = /Mac|iPhone|iPad/.test(navigator.platform) ? "Meta" : "Control";
-  await userEvent.keyboard(`{${mod}>}{${looseFirst ? "ArrowUp" : "ArrowDown"}}{/${mod}}`);
-  await vi.waitFor(() =>
-    expect(router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${loose.id}`),
-  );
-  await expect.element(header).not.toHaveAttribute("aria-current");
-  await expect.element(otherHeader).not.toHaveAttribute("aria-current");
-  await act(() => router.history.back());
-  await expect.element(header).toHaveAttribute("aria-current", "true");
-  await expect.element(header).toHaveAttribute("aria-expanded", "false");
-
-  _clock.mockReturnValue(3e12);
-  await header.click();
-  await expect.element(header).toHaveAttribute("aria-expanded", "true");
-  await expect.element(header).not.toHaveAttribute("aria-current");
-  await vi.waitFor(() => expect(rows()).toHaveLength(1));
-
-  _clock.mockReturnValue(4e12);
-  await header.click();
-  await expect.element(header).toHaveAttribute("aria-current", "true");
-  await userEvent.keyboard(`{${mod}>}{Shift>}s{/Shift}{/${mod}}`);
-  await vi.waitFor(() =>
-    expect(router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${loose.id}`),
-  );
 });
 
 async function createAirfieldInitiative() {
   await act(() => openCommandPalette());
   const palette = page.getByTestId("command-palette");
-  await palette.getByRole("combobox").fill("New initiative");
-  await palette.getByRole("option", { name: "New initiative", exact: true }).click();
-  await page.getByRole("textbox", { name: "Initiative name" }).fill("Airfield");
+  await palette.getByRole("combobox").fill("New arc");
+  await palette.getByRole("option", { name: "New arc", exact: true }).click();
+  await page.getByRole("textbox", { name: "Arc name" }).fill("Airfield");
   await page.getByRole("button", { name: "Create", exact: true }).click();
-  await expect
-    .element(page.getByRole("textbox", { name: "Initiative name" }))
-    .not.toBeInTheDocument();
+  await expect.element(page.getByRole("textbox", { name: "Arc name" })).not.toBeInTheDocument();
 }
 
 it("creates an initiative from the palette", async () => {
@@ -506,10 +415,10 @@ it("opens an initiative from the palette", async () => {
   await createAirfieldInitiative();
   await act(() => openCommandPalette());
   const palette = page.getByTestId("command-palette");
-  await palette.getByRole("combobox").fill("Initiatives");
-  await palette.getByRole("option", { name: "Initiatives", exact: true }).click();
+  await palette.getByRole("combobox").fill("Arcs");
+  await palette.getByRole("option", { name: "Arcs", exact: true }).click();
   await palette.getByRole("option", { name: "Airfield", exact: true }).click();
-  const tool = page.getByRole("region", { name: "Initiative", exact: true });
+  const tool = page.getByRole("region", { name: "Arc", exact: true });
   await expect.element(tool.getByRole("heading", { name: "Airfield" })).toBeVisible();
   expect(router.state.location.pathname).toBe(threadPath);
 });
@@ -527,11 +436,13 @@ async function findVisiblePaletteOption(name: string) {
 it("reopens a done initiative from the palette and shows it on its threads again", async () => {
   await using stack = new AsyncDisposableStack();
   const { mutations } = await mountGroupsFixture(stack, { doneInitiative: true });
-  const chip = page.getByRole("button", { name: "Show only initiative Also here" });
+  const chip = page
+    .getByTestId("sidebar-arc-heading")
+    .getByRole("button", { name: "Also here", exact: true });
   await expect.element(page.getByRole("button", { name: /^Thread loose/ })).toBeVisible();
   await expect.element(chip).not.toBeInTheDocument();
   await act(() => openCommandPalette());
-  const doneInitiatives = await findVisiblePaletteOption("Done initiatives");
+  const doneInitiatives = await findVisiblePaletteOption("Done arcs");
   await doneInitiatives.click();
   const reopen = page
     .getByTestId("command-palette")
@@ -562,21 +473,21 @@ it("marks the current initiative done and reopens it from the palette", async ()
   );
   const palette = page.getByTestId("command-palette");
   await act(() => openCommandPalette());
-  const markDone = await findVisiblePaletteOption("Mark initiative done");
+  const markDone = await findVisiblePaletteOption("Mark arc done");
   await expect
-    .element(palette.getByRole("option", { name: "Reopen initiative", exact: true }))
+    .element(palette.getByRole("option", { name: "Reopen arc", exact: true }))
     .not.toBeInTheDocument();
   await markDone.click();
-  await expect.element(page.getByRole("button", { name: "Reopen initiative" })).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "Reopen arc" })).toBeVisible();
   expect(mutations).toHaveBeenLastCalledWith([
     { type: "group.set-status", groupId: secondGroupId, status: "done" },
   ]);
 
   await act(() => openCommandPalette());
-  const reopen = await findVisiblePaletteOption("Reopen initiative");
+  const reopen = await findVisiblePaletteOption("Reopen arc");
   await expect.element(markDone).not.toBeInTheDocument();
   await reopen.click();
-  await expect.element(page.getByRole("combobox", { name: "Initiative status" })).toBeVisible();
+  await expect.element(page.getByRole("combobox", { name: "Arc status" })).toBeVisible();
   expect(mutations).toHaveBeenLastCalledWith([
     { type: "group.set-status", groupId: secondGroupId, status: "active" },
   ]);
@@ -589,40 +500,28 @@ it("marks the current initiative done and reopens it from the palette", async ()
   });
   scopes.splice(scopes.indexOf(AuthOrchestrationOperateScope), 1);
   await act(() => appAtomRegistry.refresh(environmentSession.sessionStateAtom(ENVIRONMENT_ID)));
-  await expect
-    .element(page.getByRole("combobox", { name: "Initiative status" }))
-    .not.toBeInTheDocument();
+  await expect.element(page.getByRole("combobox", { name: "Arc status" })).not.toBeInTheDocument();
   await act(() => openCommandPalette());
   await palette.getByRole("combobox").fill("initiative");
-  await expect
-    .element(palette.getByRole("option", { name: "Initiatives", exact: true }))
-    .toBeVisible();
+  await expect.element(palette.getByRole("option", { name: "Arcs", exact: true })).toBeVisible();
   await expect.element(markDone).not.toBeInTheDocument();
   expect(mutations).toHaveBeenCalledTimes(2);
 });
 
-it("keeps the Project group dialog open when creation fails", async () => {
+it("keeps the folder dialog and its name when creating it fails", async () => {
   await using stack = new AsyncDisposableStack();
   const { mutations } = await mountGroupsFixture(stack);
-  async function groupBy(name: string) {
-    await page.getByRole("button", { name: /^View:/ }).click();
-    await page.getByRole("menuitemradio", { name, exact: true }).click();
-  }
-  await groupBy("Project");
-  await openGroupActions("Demo");
-  await page.getByRole("menuitem", { name: "New group", exact: true }).click();
-  await expect.element(page.getByRole("textbox", { name: "Group name" })).toBeVisible();
-  await page.getByRole("textbox", { name: "Group name" }).fill("Rejected group");
+  await expect.element(folder("Demo")).toBeVisible();
+  await page.getByRole("button", { name: "Thread list options" }).click();
+  await page.getByRole("button", { name: "New folder", exact: true }).click();
+  const name = page.getByRole("textbox", { name: "Folder name" });
+  await name.fill("Rejected group");
   await page.getByRole("button", { name: "Create", exact: true }).click();
-  await expect.element(page.getByText("Could not create group")).toBeVisible();
-  await expect
-    .element(page.getByRole("textbox", { name: "Group name" }))
-    .toHaveValue("Rejected group");
-  await page.getByRole("textbox", { name: "Group name" }).fill("Project group");
+  await expect.element(page.getByText("Could not create folder")).toBeVisible();
+  await expect.element(name).toHaveValue("Rejected group");
+  await name.fill("Errands");
   await page.getByRole("button", { name: "Create", exact: true }).click();
-  await expect.element(page.getByText("Project group", { exact: true })).toBeVisible();
-  await groupBy("Named groups");
-
+  await expect.element(folder("Errands")).toBeVisible();
   expect(mutations).toHaveBeenCalledTimes(1);
 });
 
@@ -632,8 +531,8 @@ it("shows one initiative row per membership with a keyboard-accessible remove ac
   const chip = page.getByRole("button", { name: "Demo +3", exact: true });
   await chip.click();
   const menu = page.getByRole("menu");
-  await expect.element(menu.getByText("Initiatives", { exact: true })).toBeVisible();
-  await expect.element(menu.getByRole("group")).toHaveAccessibleName("Initiatives");
+  await expect.element(menu.getByText("Arcs", { exact: true })).toBeVisible();
+  await expect.element(menu.getByRole("group")).toHaveAccessibleName("Arcs");
   expect(menu.getByRole("group").element().children).toHaveLength(5);
   // Keys reach the menu only once its opening moves focus off the chip.
   await expect.element(menu).toHaveFocus();
@@ -652,13 +551,9 @@ it("shows one initiative row per membership with a keyboard-accessible remove ac
 
 it("opens the initiative chip over the tools panel and respects the setting and grant", async () => {
   await using stack = new AsyncDisposableStack();
-  const { grouped, imported, mutations, otherHeader, router, scopes } = await mountGroupsFixture(
-    stack,
-    { leadInitiative: true },
-  );
-  const rowChip = page.getByRole("button", { name: "Show only initiative Also here" });
-  await expect.element(rowChip).toBeVisible();
-  await expect.element(otherHeader).not.toBeInTheDocument();
+  const { grouped, imported, mutations, router, scopes } = await mountGroupsFixture(stack, {
+    leadInitiative: true,
+  });
   await act(() => {
     const { dispatch } = useToolSidebarStore.getState();
     dispatch({ type: "show", view: "checklist" });
@@ -715,7 +610,7 @@ it("opens the initiative chip over the tools panel and respects the setting and 
   await chip.click();
   const threadPath = router.state.location.pathname;
   await page.getByRole("menuitem", { name: "Also here" }).click();
-  const initiative = page.getByRole("region", { name: "Initiative", exact: true });
+  const initiative = page.getByRole("region", { name: "Arc", exact: true });
   await expect
     .element(initiative.getByRole("heading", { name: "Also here", exact: true }))
     .toBeVisible();
@@ -741,12 +636,12 @@ it("opens the initiative chip over the tools panel and respects the setting and 
   await goals.click();
   await expect.element(goals).toHaveAttribute("aria-expanded", "true");
   await expect
-    .element(page.getByRole("region", { name: "Initiative goals" }).getByText("1 open goal"))
+    .element(page.getByRole("region", { name: "Arc goals" }).getByText("1 open goal"))
     .toBeVisible();
   await expect.element(page.getByRole("complementary", { name: "Side panel" })).toBeVisible();
 
   await act(() => router.navigate({ to: "/settings/labs" }));
-  const toggle = page.getByRole("switch", { name: "Initiatives" });
+  const toggle = page.getByRole("switch", { name: "Arcs" });
   await expect.element(toggle).toBeChecked();
   await toggle.click();
   await expect.element(toggle).not.toBeChecked();
@@ -761,8 +656,7 @@ it("opens the initiative chip over the tools panel and respects the setting and 
     }),
   );
   await expect.element(chip).not.toBeInTheDocument();
-  await expect.element(rowChip).not.toBeInTheDocument();
-  await expect.element(otherHeader).toBeVisible();
+  await expect.element(folder("Also here")).toBeVisible();
   const groupChip = page.getByRole("button", { name: "Demo +1", exact: true });
   await expect.element(groupChip).toBeVisible();
   await groupChip.click();
@@ -770,111 +664,14 @@ it("opens the initiative chip over the tools panel and respects the setting and 
     .element(page.getByRole("menuitem", { name: "Also here" }))
     .not.toHaveAttribute("href");
   expect(imported).toHaveBeenCalledTimes(1);
-  await expect
-    .element(page.getByRole("link", { name: "Open initiative Also here" }))
-    .not.toBeInTheDocument();
   await userEvent.keyboard("{Escape}");
   await act(() => openCommandPalette());
   const palette = page.getByTestId("command-palette");
   await palette.getByRole("combobox").fill("initiative");
-  for (const name of [
-    "New initiative",
-    "Initiatives",
-    "Done initiatives",
-    "Open initiative",
-    "Mark initiative done",
-    "Add goal",
-  ]) {
+  for (const name of ["New arc", "Arcs", "Done arcs", "Open arc", "Mark arc done", "Add goal"]) {
     await expect
       .element(palette.getByRole("option", { name, exact: true }))
       .not.toBeInTheDocument();
   }
   expect(mutations).not.toHaveBeenCalled();
-});
-
-it("draws a thread in three initiatives once, with chips that filter the list", async () => {
-  await using stack = new AsyncDisposableStack();
-  const {
-    grouped,
-    loose: otherThread,
-    keyOf,
-    router,
-  } = await mountGroupsFixture(stack, {
-    moreInitiatives: true,
-    emptyInitiative: true,
-  });
-  await act(() =>
-    router.navigate({
-      to: "/$environmentId/$threadId",
-      params: { environmentId: ENVIRONMENT_ID, threadId: otherThread.id },
-    }),
-  );
-  const alsoHere = page.getByRole("button", { name: "Show only initiative Also here" });
-  const beta = page.getByRole("button", { name: "Show only initiative Beta" });
-  await expect.element(alsoHere).toBeVisible();
-  await expect.element(beta).toBeVisible();
-  const row = page.elementLocator(
-    document.querySelector(`li[data-thread-item="${CSS.escape(keyOf(grouped))}"]`)!,
-  );
-  await expect.element(row.getByText("+1", { exact: true })).toBeVisible();
-  const more = row.getByRole("button", { name: "1 more initiative" });
-  const threadPath = router.state.location.pathname;
-  await act(() => (beta.element() as HTMLElement).focus());
-  await userEvent.keyboard("{Tab}");
-  await expect.element(more).toHaveFocus();
-  await userEvent.keyboard("{Enter}");
-  const overflow = page.getByRole("dialog", { name: "Hidden initiatives" });
-  await expect.element(overflow.getByText("Gamma", { exact: true })).toBeVisible();
-  await expect.element(page.getByRole("button", { name: /^Thread loose/ })).toBeVisible();
-  await userEvent.keyboard("{Escape}");
-  await expect.element(overflow).not.toBeInTheDocument();
-  await expect.element(more).toHaveFocus();
-  // The row shift guard can swallow a pointer press immediately after mounting.
-  await act(() => (more.element() as HTMLElement).click());
-  const hiddenName = overflow.getByText("Gamma", { exact: true });
-  await expect.element(hiddenName).toBeVisible();
-  await hiddenName.click();
-  const menu = new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2 });
-  await act(() => {
-    hiddenName.element().dispatchEvent(menu);
-  });
-  expect(menu.defaultPrevented).toBe(false);
-  await userEvent.keyboard("{Escape}");
-  expect(router.state.location.pathname).toBe(threadPath);
-  await expect
-    .element(page.getByRole("button", { name: "Show only initiative Gamma" }))
-    .not.toBeInTheDocument();
-  expect(
-    document.querySelectorAll(`li[data-thread-item="${CSS.escape(keyOf(grouped))}"]`),
-  ).toHaveLength(1);
-  expect(page.getByTestId("sidebar-thread-group").filter({ hasText: "Also here" }).query()).toBe(
-    null,
-  );
-  expect(page.getByText("Empty initiative").query()).toBeNull();
-
-  const loose = page.getByRole("button", { name: /^Thread loose/ });
-  await expect.element(loose).toBeVisible();
-  // A pointer press would meet the shift guard while rows settle; the click alone is the chip's.
-  await act(() => (beta.element() as HTMLElement).click());
-  const filter = page.getByLabelText(/; initiative: Beta$/);
-  await expect.element(filter).toBeInTheDocument();
-  await expect.element(loose).not.toBeInTheDocument();
-  await expect.element(beta).toHaveAttribute("aria-pressed", "true");
-  await expect.element(alsoHere).toHaveAttribute("aria-pressed", "false");
-  await filter.click();
-  const initiatives = page.getByRole("group", { name: "Initiatives" });
-  await expect
-    .element(initiatives.getByRole("button", { name: "Beta", exact: true }))
-    .toHaveAttribute("aria-pressed", "true");
-  await initiatives.getByRole("button", { name: "Clear initiative filter" }).click();
-  await expect.element(loose).toBeVisible();
-  await expect.element(filter).not.toBeInTheDocument();
-  await expect.element(beta).toHaveAttribute("aria-pressed", "false");
-
-  await act(() => (beta.element() as HTMLElement).click());
-  const pill = page.getByRole("button", { name: "Clear initiative filter Beta" });
-  await expect.element(pill).toHaveTextContent("Initiative: Beta");
-  await pill.click();
-  await expect.element(pill).not.toBeInTheDocument();
-  await expect.element(loose).toBeVisible();
 });

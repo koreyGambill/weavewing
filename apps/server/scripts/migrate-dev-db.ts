@@ -1103,9 +1103,7 @@ export const migrateDevDbCommand = Command.make(
     ),
     keepLead: Flag.String("keep-lead").pipe(
       Flag.optional,
-      Flag.withDescription(
-        "Keep this thread ID as an inactive lead with its initiatives and questions.",
-      ),
+      Flag.withDescription("Keep this thread ID as an inactive lead with its arcs and questions."),
     ),
     baseDir: Flag.String("base-dir").pipe(
       Flag.optional,

@@ -16,7 +16,7 @@ export type SidebarGroupBy = typeof SidebarGroupBy.Type;
 
 export const SIDEBAR_GROUP_BY_LABEL: Record<SidebarGroupBy, string> = {
   none: "Ungrouped",
-  named: "Named groups",
+  named: "Folders",
   project: "Project",
   computer: "Computer",
   provider: "Provider",

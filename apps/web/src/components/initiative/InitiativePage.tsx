@@ -11,6 +11,7 @@ import {
 import * as Schema from "effect/Schema";
 import { safeDecodeURIComponent } from "@weave/shared/markdownLinks";
 import type { EnvironmentThreadShell } from "@weave/client-runtime/state/models";
+import { goalsAsks } from "@weave/client-runtime/goal-brief";
 import { openInitiative } from "./openInitiative";
 import { AsyncResult, Atom } from "effect/reactivity";
 import {
@@ -19,6 +20,7 @@ import {
   FlagIcon,
   MessageCircleQuestionIcon,
   MoreHorizontalIcon,
+  ShieldQuestionIcon,
 } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import { cn } from "../../lib/utils";
@@ -44,6 +46,7 @@ import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../
 import { Textarea } from "../ui/textarea";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { GoalHistory } from "./GoalHistory";
+import { useOpenAsk } from "./GoalAnswers";
 import { GoalEditor } from "./GoalRows";
 import { ThreadLink } from "./GoalAssignments";
 import { GoalList } from "./GoalsStrip";
@@ -55,6 +58,7 @@ import { InitiativeTrackerLinks } from "./InitiativeTrackerLinks";
 import { GoalFlagList } from "../flags/GoalFlagList";
 import {
   canLeadInitiative,
+  goalFinished,
   goalLinkedThreads,
   initiativeGoals,
   initiativeRequests,
@@ -120,7 +124,7 @@ export function InitiativeTool({
   if (!enabled)
     return (
       <p role="status" className="p-3 text-sm text-muted-foreground">
-        Initiatives are turned off.
+        Arcs are turned off.
       </p>
     );
 
@@ -145,7 +149,7 @@ export function InitiativeTool({
           initiative.id === groupId && (!encodedEnvironment || candidate === environmentId),
       )
     : undefined;
-  const allLabel = `All initiatives (${choices.length})`;
+  const allLabel = `All arcs (${choices.length})`;
 
   function browse() {
     setCatalogueRevision((revision) => revision + 1);
@@ -159,7 +163,7 @@ export function InitiativeTool({
   }
 
   return (
-    <section aria-label="Initiative" className="@container/initiative flex min-h-0 min-w-0 flex-1">
+    <section aria-label="Arc" className="@container/initiative flex min-h-0 min-w-0 flex-1">
       <div
         className={cn(
           "min-h-0 min-w-0 flex-1 flex-col",
@@ -218,12 +222,11 @@ function catalogueEmptyMessage(connected: Atom.Type<typeof connectedGroupReadSta
         state.kind === "loading" || (state.kind === "readable" && state.result._tag === "Initial"),
     )
   )
-    return "Loading initiatives…";
+    return "Loading arcs…";
   if (connected.some(({ state }) => state.kind === "readable" && state.result._tag === "Success"))
-    return "No initiatives yet.";
-  if (connected.some(({ state }) => state.kind === "readable"))
-    return "Could not load initiatives.";
-  return "You need read access to view initiatives.";
+    return "No arcs yet.";
+  if (connected.some(({ state }) => state.kind === "readable")) return "Could not load arcs.";
+  return "You need read access to view arcs.";
 }
 
 function InitiativeDetails({
@@ -261,14 +264,14 @@ function InitiativeDetails({
     ({ state }) => state.kind === "readable" && state.result._tag === "Failure",
   );
   const message = !groupId
-    ? "Initiative not found."
+    ? "Arc not found."
     : loading
-      ? "Loading initiative…"
+      ? "Loading arc…"
       : !readable
-        ? "You need read access to view this initiative."
+        ? "You need read access to view this arc."
         : failed
-          ? "Could not load the initiative."
-          : "Initiative not found.";
+          ? "Could not load the arc."
+          : "Arc not found.";
 
   return (
     <>
@@ -322,6 +325,12 @@ function InitiativeContent({
     scope,
   );
   const openRequest = useOpenGoalRequest();
+  const openAsk = useOpenAsk();
+  // Approvals and input the goals' threads stop on, as each goal lists them under You.
+  const stops = goalFinished(initiative.status)
+    ? []
+    : goalsAsks(goals, { threads, live: scope.live }).filter(({ kind }) => kind !== "question");
+  const needed = stops.length + questions.length;
   const related = relatedInitiatives(projection, initiative);
   const chips = initiativeProjects(
     initiative,
@@ -359,7 +368,7 @@ function InitiativeContent({
                 })
               }
             >
-              Reopen initiative
+              Reopen arc
             </Button>
           ) : (
             <div className="w-fit shrink-0">
@@ -376,7 +385,7 @@ function InitiativeContent({
                     });
                 }}
               >
-                <SelectTrigger size="xs" variant="ghost" aria-label="Initiative status">
+                <SelectTrigger size="xs" variant="ghost" aria-label="Arc status">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectPopup>
@@ -407,14 +416,12 @@ function InitiativeContent({
         {canEdit && (
           <Menu>
             <MenuTrigger
-              render={
-                <Button size="icon-xs" variant="ghost-muted" aria-label="Initiative actions" />
-              }
+              render={<Button size="icon-xs" variant="ghost-muted" aria-label="Arc actions" />}
             >
               <MoreHorizontalIcon />
             </MenuTrigger>
             <MenuPopup align="end">
-              <MenuItem onClick={() => setEditing(true)}>Edit initiative</MenuItem>
+              <MenuItem onClick={() => setEditing(true)}>Edit arc</MenuItem>
             </MenuPopup>
           </Menu>
         )}
@@ -487,7 +494,7 @@ function InitiativeContent({
                 />
               </Block>
             )}
-            <section aria-label="Initiative history" className="order-8 px-4 py-3">
+            <section aria-label="Arc history" className="order-8 px-4 py-3">
               <Button
                 size="xs"
                 variant="ghost-muted"
@@ -525,13 +532,17 @@ function InitiativeContent({
                 </ThreadOpenLink>
               ) : (
                 <p className="text-sm text-muted-foreground">
-                  {canEdit ? "No lead thread. Choose one in Edit initiative." : "No lead thread."}
+                  {canEdit ? "No lead thread. Choose one in Edit arc." : "No lead thread."}
                 </p>
               )}
             </Block>
             <Block
               title="Needs you"
-              count={incomplete ? `${questions.length}+` : questions.length}
+              count={
+                stops.length === 0
+                  ? `${needed}${incomplete ? "+" : ""}`
+                  : `${stops.length} ${stops.length === 1 ? "thread" : "threads"} · ${questions.length}${incomplete ? "+" : ""} ${questions.length === 1 ? "question" : "questions"}`
+              }
               className="order-2"
             >
               {incomplete && (
@@ -539,14 +550,36 @@ function InitiativeContent({
                   Some threads here can't be checked, so this may be incomplete.
                 </p>
               )}
-              {questions.length === 0 ? (
+              {needed === 0 ? (
                 <p className="text-sm text-muted-foreground">
                   {incomplete
                     ? "No tagged question found in the threads that can be checked."
-                    : "No question tagged with this initiative or its goals waits on you."}
+                    : "No question tagged with this arc or its goals waits on you."}
                 </p>
               ) : (
                 <ul>
+                  {stops.map((stop) => (
+                    <li key={stop.id} className="border-t border-border first:border-t-0">
+                      <button
+                        type="button"
+                        className="flex w-full gap-2 py-1.5 text-left text-sm hover:bg-accent/40"
+                        onClick={() => openAsk(stop)}
+                      >
+                        <ShieldQuestionIcon
+                          aria-hidden
+                          className="mt-0.5 size-3.5 shrink-0 text-warning-foreground"
+                        />
+                        <span className="min-w-0 flex-1">
+                          <span className="block break-words">{stop.text}</span>
+                          {stop.at && (
+                            <span className="block text-xs text-muted-foreground">
+                              <RelativeTime timestamp={stop.at} />
+                            </span>
+                          )}
+                        </span>
+                      </button>
+                    </li>
+                  ))}
                   {questions.map((question) => (
                     <li key={question.id} className="border-t border-border first:border-t-0">
                       <button
@@ -838,7 +871,7 @@ function InitiativeEditor({
           }}
         >
           <DialogHeader>
-            <DialogTitle>Edit initiative</DialogTitle>
+            <DialogTitle>Edit arc</DialogTitle>
           </DialogHeader>
           <DialogPanel>
             <label className="grid gap-1.5 text-sm">
@@ -875,7 +908,7 @@ function InitiativeEditor({
           </DialogPanel>
           <DialogFooter>
             <Button type="submit" disabled={!name.trim() || !mutation.allowed || mutation.pending}>
-              Save initiative
+              Save arc
             </Button>
           </DialogFooter>
         </form>

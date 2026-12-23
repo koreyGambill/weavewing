@@ -8,6 +8,7 @@ import { page, userEvent } from "vite-plus/test/browser";
 import { AppRoot } from "~/AppRoot";
 // The thread route loads ChatView lazily; its first transform would eat the test's timeout.
 import "~/components/ChatView";
+import { DEFAULT_SIDEBAR_LIST } from "~/components/sidebar/sidebarFields";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { getRouter } from "~/router";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
@@ -43,7 +44,7 @@ it("shows the titled preview inside and outside search results from a collapsed 
   using _environment = installFakeEnvironment([first, second]);
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
-    boringSidebarEnabled: true,
+    sidebarList: { ...DEFAULT_SIDEBAR_LIST, group: "project" },
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
   });
   const router = getRouter(
@@ -57,7 +58,7 @@ it("shows the titled preview inside and outside search results from a collapsed 
   const folder = page.getByRole("button", { name: /^render/ });
   await expect.element(folder).toHaveAttribute("aria-expanded", "true");
   // A removed row fades out as a clone without its test id, so match the live row only.
-  const secondRow = page.getByTestId("sidebar-row-card").filter({ hasText: second.title });
+  const secondRow = page.getByTestId("sidebar-row-quiet").filter({ hasText: second.title });
   await expect.element(secondRow).toBeInTheDocument();
   // The shift guard drops pointer presses on a row that appeared under 500ms ago; keys pass.
   folder.element().focus();
@@ -145,6 +146,8 @@ it("keeps focus in the search box when a click picks a search result", async () 
   await expect.element(search).toHaveFocus();
 });
 
+const PROJECT_SHOWN = { compact: {}, detailed: { project: true } };
+
 it("shows the current Scratch folder and updates the project on the same thread route", async () => {
   // AppRoot's registry outlives its mount.
   await act(() => appAtomRegistry.reset());
@@ -157,7 +160,7 @@ it("shows the current Scratch folder and updates the project on the same thread 
   });
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
-    boringSidebarEnabled: false,
+    sidebarList: { ...DEFAULT_SIDEBAR_LIST, density: "detailed", changes: PROJECT_SHOWN },
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
   });
   const pathname = `/${ENVIRONMENT_ID}/${thread.id}`;
@@ -167,7 +170,7 @@ it("shows the current Scratch folder and updates the project on the same thread 
     // AppRoot brings its own router.
     router: false,
   });
-  const row = page.getByTestId("sidebar-row-card").filter({ hasText: thread.title });
+  const row = page.getByTestId("sidebar-row-quiet").filter({ hasText: thread.title });
   const scratchLabel = row.getByText("loose-notes", { exact: true });
   await expect.element(scratchLabel).toBeVisible();
   await expect.element(row).toHaveAttribute("aria-description", thread.worktreePath);

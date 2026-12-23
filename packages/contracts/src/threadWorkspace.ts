@@ -500,7 +500,7 @@ export const ThreadArtifactSubmitInput = Schema.Struct({
 export type ThreadArtifactSubmitInput = typeof ThreadArtifactSubmitInput.Type;
 
 const QUESTION_TARGET_DESCRIPTION =
-  "Id of the open initiative or goal this falls under, only when known. A replacement keeps it; null clears.";
+  "Id of the open arc or goal this falls under, only when known. A replacement keeps it; null clears.";
 export const ThreadQuestionAskInput = Schema.Struct({
   threadId: ThreadId,
   questions: Schema.Array(
@@ -562,8 +562,7 @@ export const ThreadDesignAskInput = Schema.Struct({
       multiSelect: Schema.optional(ArtifactQuestion.fields.multiSelect),
       targetGroupId: Schema.optional(
         GroupId.annotate({
-          description:
-            "Id of the open initiative or goal this choice falls under, only when known.",
+          description: "Id of the open arc or goal this choice falls under, only when known.",
         }),
       ),
       grid: Schema.optional(

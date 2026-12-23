@@ -90,7 +90,10 @@ import {
   replayGroupLayout,
 } from "./groupLayout.ts";
 import { renderGoalCurationContext } from "../../apps/server/src/orchestration-v2/groups/goalCurationContext.ts";
-import { withInlineContext } from "../../apps/server/src/orchestration-v2/ContextHandoffDelivery.ts";
+import {
+  inputHeading,
+  withInlineContext,
+} from "../../apps/server/src/orchestration-v2/ContextHandoffDelivery.ts";
 import { chatReplayForTurn } from "../../apps/server/src/orchestration-v2/chatReplayDelivery.ts";
 import {
   briefUpkeepNote,
@@ -807,10 +810,11 @@ export const McpToolUseCase = Schema.Struct({
     Schema.Struct({ turns: Schema.Number, replyExcerpt: Schema.String }),
   ),
   /**
-   * Another thread sent `prompt`: Weave's origin tag for this sender, rendered by this checkout,
-   * goes ahead of it, as on the same machine.
+   * Someone other than the user sent `prompt`, such as another thread or a schedule: Weave's origin
+   * tag for this sender goes ahead of any inline context, and its heading right above `prompt`,
+   * both rendered by this checkout.
    */
-  origin: Schema.optional(Contracts.ThreadTurnOrigin),
+  origin: Schema.optional(Contracts.TurnOrigin),
   expect: McpToolUseExpect,
   /** Model calls this case may need. Overrides `--max-steps`. */
   maxSteps: Schema.optional(Schema.Number),
@@ -1909,7 +1913,6 @@ export const makeChatReplayContext = (
       run: { ordinal: runs.length + 1 },
       fromRunOrdinal: 1,
       compactedAt: DateTime.toEpochMillis(HANDOFF_TIMESTAMP) + 1,
-      receivingEnvironmentId: null,
       budgetTokens: replay.budgetTokens,
       priority: replay.priority,
     })?.context ?? ""
@@ -2160,7 +2163,19 @@ export const buildMessages = (sample: Sample) => {
   ]
     .filter((part) => part !== "")
     .join("\n\n");
-  const prompt = inlineContext === "" ? userText : withInlineContext(inlineContext, userText);
+  const heading = inputHeading([
+    { createdBy: testCase.origin === undefined ? "user" : "agent", origin: testCase.origin },
+  ]);
+  const withContext = withInlineContext(inlineContext, userText, heading);
+  // The sender's tag leads the whole prompt, as Weave sends it.
+  const prompt =
+    testCase.origin === undefined
+      ? withContext
+      : renderTurnOriginText(
+          testCase.origin,
+          withContext,
+          "environmentId" in testCase.origin ? (testCase.origin.environmentId ?? null) : null,
+        );
   // A case with a thread record models a top-level Claude thread just after compaction.
   const record =
     testCase.setup.threadRecord === undefined
@@ -4345,8 +4360,13 @@ const decodeBaselineRow = Schema.decodeUnknownEffect(
 const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 const string = { type: "string" } as const;
 
-const main = Effect.gen(function* () {
+/** The eval's command line, as `pnpm mcp-tool-use` runs it. `print` receives each line of output. */
+export const evalCommand = Effect.fnUntraced(function* (
+  args: ReadonlyArray<string>,
+  print: (line: string) => void,
+) {
   const { values } = NodeUtil.parseArgs({
+    args: [...args],
     options: {
       model: { ...string, default: "claude-sonnet-5-5" },
       template: string,
@@ -4385,7 +4405,7 @@ const main = Effect.gen(function* () {
   });
   const flags = yield* decodeFlags({ template: "", ...values });
   if (flags.context) {
-    process.stdout.write(`${weaveContextReport(flags.model)}\n`);
+    print(weaveContextReport(flags.model));
     return;
   }
   if (flags["stop-on-regression"] && flags.baseline === undefined) {
@@ -4448,14 +4468,6 @@ const main = Effect.gen(function* () {
       item.idleCheckinTaskId === undefined
         ? item
         : { ...item, prompt: idleCheckinPrompt(ScheduledTaskId.make(item.idleCheckinTaskId)) },
-    )
-    .map((item) =>
-      item.origin === undefined
-        ? item
-        : {
-            ...item,
-            prompt: renderTurnOriginText(item.origin, item.prompt, item.origin.environmentId),
-          },
     )
     .map((item) =>
       item.rewindSummary === undefined
@@ -4639,14 +4651,14 @@ const main = Effect.gen(function* () {
           testCase.prompt === ""
             ? { id: testCase.id, skipped: "An empty-prompt replay needs --transport api." }
             : cliInvocation(sample, { model: flags.model, effort, maxSteps });
-        process.stdout.write(`${yield* encodeJson(invocation)}\n`);
+        print(yield* encodeJson(invocation));
         continue;
       }
       const messages = buildMessages(sample);
       const body = sample.base.codex
         ? codexRequest(sample.base, codexMessages(messages))
         : requestBody(sample, effort, messages);
-      process.stdout.write(`${yield* encodeJson(body)}\n`);
+      print(yield* encodeJson(body));
     }
     return;
   }
@@ -4803,7 +4815,9 @@ if (import.meta.main && process.argv[2] === "--goal-reporting") {
   const { runShortenedNotes } = await import("./run-shortened-notes.ts");
   await runShortenedNotes(process.argv.slice(3));
 } else if (import.meta.main) {
-  main.pipe(
+  evalCommand(process.argv.slice(2), (line) => {
+    process.stdout.write(`${line}\n`);
+  }).pipe(
     Effect.provide(
       Layer.mergeAll(NodeServices.layer, PlatformNodeCrypto.layer, FetchHttpClient.layer),
     ),

@@ -1,3 +1,4 @@
+import { OutgoingConversationCheck } from "../../threadHandoff";
 import {
   ASSISTANT_CITATION_MAX_TEXT_LENGTH,
   MessageId,
@@ -83,6 +84,7 @@ export function AssistantSelectionToolbar({
   const noteBookmark = noteFor && bookmarks.find((item) => item.id === noteFor.id);
   const actionsRef = useRef<ReturnType<typeof observeSelectionActions> | null>(null);
   const backgroundThread = use(BackgroundThreadContext);
+  const isOutgoing = use(OutgoingConversationCheck);
   const canComment = useCanComment(threadRef.environmentId) && commentsEnabled;
   const setCommentDraft = useAtomSet(commentDraftAtom);
 
@@ -216,6 +218,7 @@ export function AssistantSelectionToolbar({
         event.metaKey ||
         event.isComposing ||
         event.defaultPrevented ||
+        isOutgoing() ||
         !toolbar ||
         toolbar.contains(event.target as Node)
       ) {
@@ -236,7 +239,7 @@ export function AssistantSelectionToolbar({
       actions.dispose();
       actionsRef.current = null;
     };
-  }, [backgroundThread, inFlow, onBranch, threadRef, viewport]);
+  }, [backgroundThread, inFlow, isOutgoing, onBranch, threadRef, viewport]);
 
   const bookmarkSource =
     selection !== null && canBookmark && selection.sourceAnchor.source.dataset.bookmarkSource
@@ -306,6 +309,7 @@ export function AssistantSelectionToolbar({
   };
   const startCommentFromShortcut = useEffectEvent((event: KeyboardEvent) => {
     if (
+      isOutgoing() ||
       // Option changes the key a Mac reports, so match the physical key.
       event.code !== "KeyM" ||
       !event.altKey ||

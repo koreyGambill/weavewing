@@ -5,6 +5,7 @@ import {
   TurnItemId,
   type OrchestrationV2ContextCarry,
   type OrchestrationV2ContextHandoff,
+  type OrchestrationV2ConversationMessage,
   type OrchestrationV2ContextHandoffSource,
   type OrchestrationV2HandoffCarry,
   type OrchestrationV2ProviderThread,
@@ -25,9 +26,44 @@ import {
 } from "@weave/provider-core/server/handoffBudget";
 import { sampleSwitchSources } from "./ProviderSwitchSources.ts";
 
-/** The provider prompt for a turn that carries inline context ahead of the user's text. */
-export const withInlineContext = (context: string, userText: string): string =>
-  context === "" ? userText : `${context}\n\nUser message:\n${userText}`;
+const USER_HEADING = "User message:";
+
+type SentMessage = Pick<
+  OrchestrationV2ConversationMessage,
+  "createdBy" | "origin" | "senderThreadId" | "linkedSender" | "scheduledTaskId"
+>;
+
+/** Names who sent a message, for the line right above its text. */
+export function messageHeading(message: SentMessage): string {
+  const kind = message.origin?.kind ?? "user";
+  if (kind === "scheduled-task" || message.scheduledTaskId !== undefined)
+    return "Message from a scheduled task, not the user:";
+  if (kind === "wake") return "Message from a scheduled wake, not the user:";
+  if (kind === "system") return "Message from Weavewing, not the user:";
+  if (
+    kind !== "user" ||
+    message.createdBy !== "user" ||
+    message.senderThreadId !== undefined ||
+    message.linkedSender !== undefined
+  )
+    return "Message from another agent, not the user:";
+  return USER_HEADING;
+}
+
+/** The heading above a turn's own input. A batch from several senders heads each message itself. */
+export function inputHeading(messages: ReadonlyArray<SentMessage>): string {
+  const headings = new Set(messages.map(messageHeading));
+  return headings.size > 1
+    ? "Messages in this turn, each under the name of its sender:"
+    : ([...headings][0] ?? USER_HEADING);
+}
+
+/** The provider prompt for a turn that carries inline context ahead of the message that started it. */
+export const withInlineContext = (
+  context: string,
+  inputText: string,
+  heading: string = USER_HEADING,
+): string => (context === "" ? inputText : `${context}\n\n${heading}\n${inputText}`);
 
 const HandoffApprovalBinding = Schema.Struct({
   planId: Schema.String,

@@ -15,12 +15,11 @@ import {
   ThreadId,
   TurnItemId,
 } from "@weave/contracts";
-import { historyCost } from "@weave/provider-core/server/handoffBudget";
 import { serializeAssistantCitation } from "@weave/shared/assistantCitations";
 import { formatComposerContextReference } from "@weave/shared/composerContextReferences";
 import * as DateTime from "effect/DateTime";
 
-import { selectChatReplay } from "./chatReplaySelection.ts";
+import { chatReplayCost, selectChatReplay } from "./chatReplaySelection.ts";
 
 const now = DateTime.makeUnsafe("2026-12-17T00:00:00Z");
 const threadId = ThreadId.make("thread:replay");
@@ -139,7 +138,6 @@ const select = (
     runs: runsThrough(98),
     fromRunOrdinal,
     beforeRunOrdinal,
-    receivingEnvironmentId: null,
     context,
     budgetTokens,
     priority,
@@ -261,7 +259,7 @@ describe("selectChatReplay", () => {
       ),
     );
     for (const selection of [chronological, userFirst]) {
-      assert.strictEqual(selection.costTokens, historyCost(selection.messages, context));
+      assert.strictEqual(selection.costTokens, chatReplayCost(selection.messages, context));
       assert.isAtMost(selection.costTokens, budget);
       assert.deepStrictEqual(
         selection.messages.map((message) => message.itemId),

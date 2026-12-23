@@ -817,7 +817,7 @@ async function inTile(tabId: string, selector: string) {
   return find()!;
 }
 const initiativeTile = async () =>
-  page.elementLocator(await inTile("view:initiative", '[aria-label="Initiative"]'));
+  page.elementLocator(await inTile("view:initiative", '[aria-label="Arc"]'));
 
 async function expectTileShows(name: string) {
   await expect
@@ -826,10 +826,10 @@ async function expectTileShows(name: string) {
 }
 
 async function chooseInitiative(scope: Awaited<ReturnType<typeof initiativeTile>>, name: string) {
-  const back = scope.getByRole("button", { name: /Back to all initiatives/ });
+  const back = scope.getByRole("button", { name: /Back to all arcs/ });
   if (back.query()) await back.click();
   await scope
-    .getByRole("list", { name: "Initiatives", exact: true })
+    .getByRole("list", { name: "Arcs", exact: true })
     .getByRole("button", { name: `Open details for ${name}`, exact: true })
     .click();
 }
@@ -844,7 +844,7 @@ it("keeps an Initiative tile's choice in the tile, and carries the panel's initi
     { groups },
   );
   await using _app = stack;
-  const scope = (await initiativeTile()).getByRole("combobox", { name: "Initiative scope" });
+  const scope = (await initiativeTile()).getByRole("combobox", { name: "Arc scope" });
   await scope.click();
   await expect.element(page.getByRole("option", { name: "This thread (2)" })).toBeVisible();
   await userEvent.keyboard("{Escape}");
@@ -858,14 +858,14 @@ it("keeps an Initiative tile's choice in the tile, and carries the panel's initi
   await chooseInitiative(await initiativeTile(), "Alpha initiative");
   await expectTileShows("Alpha initiative");
   const related = [
-    ...(await inTile("view:initiative", '[aria-label="Initiative"]')).querySelectorAll("button"),
+    ...(await inTile("view:initiative", '[aria-label="Arc"]')).querySelectorAll("button"),
   ].find((button) => button.textContent === "Gamma initiative")!;
   await userEvent.click(related);
   await expectTileShows("Gamma initiative");
   expect(useToolSidebarStore.getState().open).toBe(false);
   expect(groupsOf(here)[1]?.tabs).toEqual(["view:initiative"]);
 
-  const frame = screen.getByRole("region", { name: "Tile: Initiative", exact: true });
+  const frame = screen.getByRole("region", { name: "Tile: Arc", exact: true });
   await userEvent.click(frame.getByRole("toolbar", { name: /^Move tile:/ }), { button: "right" });
   await userEvent.click(page.getByRole("menuitem", { name: "Move to side panel" }));
   const panel = screen.getByRole("complementary", { name: "Side panel" });
@@ -909,12 +909,12 @@ it("keeps the initiative list when a tile moves back to the side panel", async (
   await using _app = stack;
   await chooseInitiative(await initiativeTile(), "Beta initiative");
   await expectTileShows("Beta initiative");
-  await (await initiativeTile()).getByRole("button", { name: /Back to all initiatives/ }).click();
-  const frame = screen.getByRole("region", { name: "Tile: Initiative", exact: true });
+  await (await initiativeTile()).getByRole("button", { name: /Back to all arcs/ }).click();
+  const frame = screen.getByRole("region", { name: "Tile: Arc", exact: true });
   await userEvent.click(frame.getByRole("toolbar", { name: /^Move tile:/ }), { button: "right" });
   await userEvent.click(page.getByRole("menuitem", { name: "Move to side panel" }));
   const panel = screen.getByRole("complementary", { name: "Side panel" });
-  await expect.element(panel.getByRole("list", { name: "Initiatives" })).toBeVisible();
+  await expect.element(panel.getByRole("list", { name: "Arcs" })).toBeVisible();
 });
 
 it("forgets an Initiative tile's choice when the tile closes or changes tab, and carries none from a closed panel", async () => {
@@ -933,19 +933,19 @@ it("forgets an Initiative tile's choice when the tile closes or changes tab, and
   );
   await using _app = stack;
   const allInitiatives = async () =>
-    (await initiativeTile()).getByRole("combobox", { name: "Initiative scope" });
+    (await initiativeTile()).getByRole("combobox", { name: "Arc scope" });
   const chooseInTile = async (name: string) => {
     await chooseInitiative(await initiativeTile(), name);
     await expectTileShows(name);
   };
-  await expect.element(await allInitiatives()).toHaveTextContent("All initiatives (3)");
+  await expect.element(await allInitiatives()).toHaveTextContent("All arcs (3)");
   await (await allInitiatives()).click();
   await page.getByRole("option", { name: "This thread (0)" }).click();
   await expect
-    .element((await initiativeTile()).getByText("This thread has no linked initiatives."))
+    .element((await initiativeTile()).getByText("This thread has no linked arcs."))
     .toBeVisible();
   await (await allInitiatives()).click();
-  await page.getByRole("option", { name: "All initiatives (3)" }).click();
+  await page.getByRole("option", { name: "All arcs (3)" }).click();
   await chooseInTile("Beta initiative");
   expect(localStorage.getItem("weave:right-panel-state:v2")).not.toContain(BETA);
 
@@ -956,7 +956,7 @@ it("forgets an Initiative tile's choice when the tile closes or changes tab, and
   await act(() =>
     useRightPanelStore.getState().selectViewTab(ref, "view:thread-map", "work-map:initiative"),
   );
-  await expect.element(await allInitiatives()).toHaveTextContent("All initiatives (3)");
+  await expect.element(await allInitiatives()).toHaveTextContent("All arcs (3)");
 
   // A closed tile forgets its choice, so neither reopening it nor opening a new one brings it back.
   await chooseInTile("Beta initiative");
@@ -973,13 +973,13 @@ it("forgets an Initiative tile's choice when the tile closes or changes tab, and
     if (closed?.kind === "panel-tab")
       useRightPanelStore.getState().restoreSurface(ref, closed.surface);
   });
-  await expect.element(await allInitiatives()).toHaveTextContent("All initiatives (3)");
+  await expect.element(await allInitiatives()).toHaveTextContent("All arcs (3)");
   await chooseInTile("Beta initiative");
   await act(() => useRightPanelStore.getState().closeSurface(ref, "view:initiative"));
   await act(() =>
     useRightPanelStore.getState().openView(ref, "work-map", null, "tile-2", "work-map:initiative"),
   );
-  await expect.element(await allInitiatives()).toHaveTextContent("All initiatives (3)");
+  await expect.element(await allInitiatives()).toHaveTextContent("All arcs (3)");
 
   // Dragging Work from the rail with the panel closed ignores the initiative it last showed.
   await act(() => useRightPanelStore.getState().closeSurface(ref, "view:initiative"));
@@ -1000,7 +1000,7 @@ it("forgets an Initiative tile's choice when the tile closes or changes tab, and
     targetPosition: { x: 12, y: box.height / 2 },
     force: true,
   });
-  await expect.element(await allInitiatives()).toHaveTextContent("All initiatives (3)");
+  await expect.element(await allInitiatives()).toHaveTextContent("All arcs (3)");
 });
 
 it("says a restored Bitwing tile is unavailable without reading Bitwing, and keeps the other Work tabs", async () => {

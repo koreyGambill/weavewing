@@ -37,6 +37,10 @@ import {
 } from "@weave/contracts";
 import type { ContextChipGoToTarget } from "../contextChipParts";
 import { parseScopedThreadKey } from "@weave/client-runtime/environment";
+import {
+  compactionCommandOutcome,
+  contextCompactionExplanation,
+} from "@weave/client-runtime/work-log/presentation";
 import { resolveWorkGroupScrollAnchor } from "@weave/client-runtime/work-log/scroll-anchor";
 import type { WorkflowOpening } from "@weave/client-runtime/state/subagentRuntime";
 import { observeResize } from "~/lib/observeResize";
@@ -77,7 +81,6 @@ import { type PendingApproval, type TimelineEntry } from "../../session-logic";
 import type { CodexArtifactTemplate } from "@weave/shared/codexArtifactTemplates";
 import { type ChatFileAttachment, type TurnDiffSummary } from "../../types";
 import {
-  ArrowRightIcon,
   BotIcon,
   CircleAlertIcon,
   MessagesSquareIcon,
@@ -113,6 +116,7 @@ import {
   timelineWaitingReferences,
   matchVisibleAnswerPassages,
   liveAnswerPreview,
+  timelineRowHoldsApproval,
   type MessagesTimelineRow,
   type TimelineLatestRun,
 } from "./MessagesTimeline.logic";
@@ -123,6 +127,11 @@ import { WorktreeSetupCard } from "./WorktreeSetupCard";
 import { useOpenPrLink } from "~/lib/openPullRequestLink";
 import { useMediaQuery } from "~/hooks/useMediaQuery";
 import { cn } from "~/lib/utils";
+import { environmentThreadDetails } from "~/state/threads";
+import { useAtomValue } from "@effect/atom-react";
+import { formatChatTimestampTooltip, formatShortTimestamp } from "~/timestampFormat";
+import { InlineButton } from "../ui/button";
+import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { type TimestampFormat } from "@weave/contracts/settings";
 import { type HandoffTimelineRun } from "./V2LifecycleRow";
 import { TimelineSystemDivider } from "./TimelineSystemDivider";
@@ -138,7 +147,9 @@ import { DecisionTimelineRow } from "../decisions/DecisionTimelineRow";
 import { ThreadTasksTimelineRow } from "../tasks/ThreadTasksTimelineRow";
 import { useQuestionReveal } from "../questions/useQuestionReveal";
 import {
+  approvalRevealId,
   parseAnswerReveal,
+  pendingApprovalElementId,
   revealQuestionInChat,
   revealTaskInChat,
   taskRevealRef,
@@ -151,7 +162,7 @@ import { splitMarkdownBlocks } from "./markdownStreamBlocks";
 import type { AnswerPassage } from "@weave/shared/answerPassages";
 import { ThreadAnswerReply } from "../answers/ThreadAnswerCard";
 import { useTrackedAsks } from "../answers/trackedAnswers-web-state";
-import { useQuietThreadVisibleTurnItems } from "~/state/entities";
+import { readThreadShell, useQuietThreadVisibleTurnItems } from "~/state/entities";
 import { toggleAnswerDiscussion, useTrackedAnswerDraft } from "../answers/trackedAnswerDraft";
 import { focusNearestComposer } from "../waiting/waitingItemComposer";
 import {
@@ -1112,7 +1123,32 @@ const ConversationTimeline = memo(function ConversationTimeline({
   };
   const revealReady =
     !questionsLoading && !historyControls?.loading && (rows.length > 0 || !hideEmptyPlaceholder);
-  useQuestionReveal(routeThreadKey, revealReady ? rows.length : null, (target, notFound) => {
+  const revealCount = revealReady ? rows.length + pendingApprovals.length : null;
+  useQuestionReveal(routeThreadKey, revealCount, (target, notFound) => {
+    const approvalId = approvalRevealId(target);
+    if (approvalId !== null) {
+      if (!pendingApprovals.some(({ requestId }) => requestId === approvalId)) {
+        // The thread's summary can know of an approval before its details arrive.
+        const ref = parseScopedThreadKey(routeThreadKey);
+        const waiting = ref && readThreadShell(ref)?.source.pendingRuntimeRequest?.id;
+        if (waiting === approvalId) return false;
+        notFound();
+        return true;
+      }
+      const focusCard = () =>
+        document
+          .getElementById(pendingApprovalElementId(approvalId))
+          ?.focus({ preventScroll: false });
+      const locate = (list: ReadonlyArray<MessagesTimelineRow>) =>
+        list.findIndex((row) => timelineRowHoldsApproval(row, approvalId));
+      if (unmatchedPendingApprovals.some(({ requestId }) => requestId === approvalId)) {
+        // Its card sits below the last row, which the end of the list brings into view.
+        navigateTimeline();
+        void listRef.current?.scrollToEnd({ animated: false }).then(focusCard);
+        return true;
+      }
+      return revealOrSearch({ notFound, jumpIfUnbuffered: true, locate, afterScroll: focusCard });
+    }
     const answer = parseAnswerReveal(target);
     const taskRef = taskRevealRef(target);
     const questionId = corrections.get(target)?.prior[0]?.id ?? target;
@@ -2385,6 +2421,7 @@ function getItemType(item: MessagesTimelineRow) {
 }
 
 const TimelineRowContent = memo(function TimelineRowContent({ row }: { row: TimelineRow }) {
+  const threadRef = parseScopedThreadKey(use(TimelineRowCtx).routeThreadKey);
   const inlineAnswers = row.kind === "message" ? row.inlineAnswers : undefined;
   const isExpandedToolGroup = row.kind === "work" && row.isExpandedToolGroup;
   const isSubagentGroup = row.kind === "event" && row.projectedItem.item.type === "subagent";
@@ -2459,7 +2496,13 @@ const TimelineRowContent = memo(function TimelineRowContent({ row }: { row: Time
       ) : null}
       {row.kind === "turn-fold" ? <TurnFoldTimelineRow key={row.id} row={row} /> : null}
       {row.kind === "attempt-fold" ? <AttemptFoldTimelineRow row={row} /> : null}
-      {row.kind === "context-compaction" ? <ContextCompactionTimelineRow row={row} /> : null}
+      {row.kind === "context-compaction" ? (
+        row.commandRunId === undefined || threadRef === null ? (
+          <ContextCompactionTimelineRow row={row} />
+        ) : (
+          <CompactionCommandTimelineRow row={row} runId={row.commandRunId} threadRef={threadRef} />
+        )
+      ) : null}
       {row.kind === "message" && row.message.role === "user" ? <UserMessageRow row={row} /> : null}
       {row.kind === "message" && row.message.role === "assistant" ? (
         <AssistantTimelineRow
@@ -2533,15 +2576,62 @@ function WorktreeSetupTimelineRow({
   );
 }
 
+function CompactionCommandTimelineRow({
+  row,
+  runId,
+  threadRef,
+}: {
+  row: Extract<TimelineRow, { kind: "context-compaction" }>;
+  runId: RunId;
+  threadRef: ScopedThreadRef;
+}) {
+  const run = useAtomValue(environmentThreadDetails.threadAtom(threadRef))?.projection?.runs.find(
+    (candidate) => candidate.id === runId,
+  );
+  return <ContextCompactionTimelineRow row={{ ...row, ...compactionCommandOutcome(run) }} />;
+}
+
 function ContextCompactionTimelineRow({
   row,
 }: {
   row: Extract<TimelineRow, { kind: "context-compaction" }>;
 }) {
+  const { timestampFormat } = use(TimelineRowCtx);
   const label =
     row.title && row.label.startsWith("Context compacted")
       ? row.title + row.label.slice("Context compacted".length)
       : row.label;
+  if (row.finishedAt !== undefined) {
+    const explanation = contextCompactionExplanation(row.finishedAt, (iso) =>
+      formatShortTimestamp(iso, timestampFormat),
+    );
+    return (
+      <div className="@container/compaction mx-auto flex w-full max-w-(--chat-content-max-width) items-center gap-3 py-1 text-xs text-muted-foreground [--inline-button-white-space:normal]">
+        <span role="separator" className="h-px min-w-2 flex-1 bg-border/70" />
+        <div className="min-w-0">
+          <Popover>
+            <PopoverTrigger
+              openOnHover
+              render={<InlineButton tone="inherit" aria-label={explanation.full} />}
+            >
+              <span className="text-balance">
+                <Minimize2Icon aria-hidden="true" className="me-1.5 inline size-3 align-[-1px]" />
+                <span className="hidden @2xl/compaction:inline">{explanation.full}</span>
+                <span className="@2xl/compaction:hidden">{explanation.short}</span>
+              </span>
+            </PopoverTrigger>
+            <PopoverPopup side="top" padding="compact" aria-label="Compaction details">
+              <p className="text-xs">{label}</p>
+              <p className="text-xs text-muted-foreground">
+                {formatChatTimestampTooltip(row.finishedAt, timestampFormat)}
+              </p>
+            </PopoverPopup>
+          </Popover>
+        </div>
+        <span aria-hidden="true" className="h-px min-w-2 flex-1 bg-border/70" />
+      </div>
+    );
+  }
   const content = (
     <span className="flex min-w-0 items-center gap-1.5">
       {row.failed ? (
@@ -2549,15 +2639,7 @@ function ContextCompactionTimelineRow({
       ) : (
         <Minimize2Icon aria-hidden="true" className="size-3" />
       )}
-      {row.tokenCounts ? (
-        <>
-          {row.title ?? "Context compacted"} {row.tokenCounts.before}
-          <ArrowRightIcon aria-hidden="true" className="size-3" />
-          {row.tokenCounts.after} tokens
-        </>
-      ) : (
-        label
-      )}
+      {label}
       {row.failure ? (
         <span className="min-w-0 truncate opacity-80">&middot; {row.failure}</span>
       ) : null}

@@ -1,26 +1,17 @@
 import type { EnvironmentThreadShell } from "@weave/client-runtime/state/models";
 import { scopedThreadKey, scopeThreadRef } from "@weave/client-runtime/environment";
-import { ChevronDownIcon, EllipsisIcon } from "lucide-react";
-import {
-  memo,
-  useRef,
-  useSyncExternalStore,
-  type KeyboardEvent as ReactKeyboardEvent,
-} from "react";
+import { ChevronDownIcon } from "lucide-react";
+import { memo, useSyncExternalStore } from "react";
 
 import { cn } from "~/lib/utils";
 import { useUiStateStore } from "../../uiStateStore";
 import { resolveSidebarFolderDot, resolveThreadLastVisitedAt } from "../Sidebar.logic";
-import { Button } from "../ui/button";
 import type { SidebarDropVerb } from "../Sidebar.logic";
-import type {
-  SidebarGroupDropTarget,
-  SidebarGroupHitRow,
-  SidebarShelfHit,
-} from "./sidebarThreadGroups.logic";
-import { activeThreadBorder } from "./SidebarThreadRow";
+import type { SidebarDropBlock, SidebarFiling, SidebarGroupChange } from "./sidebarArcs.logic";
+import { useNeeds } from "./SidebarArcs";
+import type { SidebarGroupHitRow, SidebarShelfHit } from "./sidebarThreadGroups.logic";
+import { activeThreadBorder } from "./sidebarRowStyles";
 import { ThreadLabelDot } from "./threadLabelAccent";
-import { MAX_SIDEBAR_THREAD_GROUP_NAME_LENGTH } from "./sidebarThreadGroups.logic";
 
 const GROUP_DOT_CLASS_NAME = {
   attention: "bg-warning",
@@ -52,71 +43,32 @@ export function SidebarThreadGroupEnd(props: { groupId: string | null }) {
   );
 }
 
-function GroupNameInput(props: {
-  name: string;
-  onCommit: (name: string) => void;
-  onCancel: () => void;
-}) {
-  // Enter and Escape blur the input as it unmounts; that blur must not commit again.
-  const settledRef = useRef(false);
-  const handleKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
-    event.stopPropagation();
-    if (event.nativeEvent.isComposing) return;
-    if (event.key === "Enter") {
-      event.preventDefault();
-      settledRef.current = true;
-      props.onCommit(event.currentTarget.value);
-    } else if (event.key === "Escape") {
-      event.preventDefault();
-      settledRef.current = true;
-      props.onCancel();
-    }
-  };
-  return (
-    <input
-      autoFocus
-      defaultValue={props.name}
-      aria-label="Group name"
-      maxLength={MAX_SIDEBAR_THREAD_GROUP_NAME_LENGTH}
-      onFocus={(event) => event.currentTarget.select()}
-      onKeyDown={handleKeyDown}
-      onBlur={(event) => {
-        if (!settledRef.current) props.onCommit(event.currentTarget.value);
-      }}
-      className="min-w-0 flex-1 rounded-sm bg-card px-1 text-xs font-medium text-card-foreground outline-none ring-1 ring-inset ring-input focus:ring-foreground"
-    />
-  );
-}
-
 /**
- * A user group, Ungrouped when `groupId` is null, or a Group by section when no menu is given.
- * It reads like a shelf header with a count; a closed group keeps a status dot so a hidden
- * thread that needs you still shows.
+ * A section of threads that share a computer, provider, model or label. A closed section keeps a
+ * status dot so a hidden thread that needs you still shows.
  */
 export const SidebarThreadGroupHeader = memo(function SidebarThreadGroupHeader(props: {
-  groupId: string | null;
+  groupId: string;
+  className?: string | undefined;
   name: string;
   labelAccent?: boolean;
   count: number;
-  nested?: boolean;
-  navigationRowId?: string;
-  navigationParent?: string;
+  navigationParent?: string | undefined;
   collapsed: boolean;
-  renaming: boolean;
   hiddenThreads: readonly EnvironmentThreadShell[];
+  waitingCards: ReadonlySet<string>;
   /** Set while the closed group hides the open thread, so the header carries its selection. */
   openThreadOutline?: "green" | "yellow" | undefined;
   revealOpenThread?: ((row: HTMLElement) => (() => void) | undefined) | undefined;
-  onToggle: (groupId: string | null) => void;
-  onContextMenu?: (groupId: string | null, position: { x: number; y: number }) => void;
-  onCommitRename?: (groupId: string | null, name: string) => void;
-  onCancelRename?: () => void;
+  onToggle: (groupId: string) => void;
 }) {
   const { groupId, collapsed, hiddenThreads } = props;
   const holdsOpenThread = props.openThreadOutline !== undefined;
-  const rowId = props.navigationRowId ?? sidebarThreadGroupRowId(groupId);
+  const rowId = sidebarThreadGroupRowId(groupId);
   const localLastVisitedAtById = useUiStateStore((state) => state.threadLastVisitedAtById);
-  const dot = collapsed
+  // The rows' own reading of what needs the user, which also counts waiting cards.
+  const { needKeys } = useNeeds(hiddenThreads, props.waitingCards);
+  const statusDot = collapsed
     ? resolveSidebarFolderDot(
         hiddenThreads.map((thread) => ({
           ...thread,
@@ -129,94 +81,49 @@ export const SidebarThreadGroupHeader = memo(function SidebarThreadGroupHeader(p
         })),
       )
     : null;
-  const { onContextMenu } = props;
-  const openMenu =
-    onContextMenu === undefined
-      ? undefined
-      : (position: { x: number; y: number }) => onContextMenu(groupId, position);
+  const dot = needKeys.length > 0 && statusDot !== "failed" ? "attention" : statusDot;
   return (
     <li
-      data-sidebar-group-header={groupId ?? ""}
+      data-sidebar-group-header={groupId}
       data-testid="sidebar-thread-group"
+      data-sidebar-needs={needKeys.length > 0 ? JSON.stringify(needKeys) : undefined}
       className={cn(
-        "group/thread-group relative mt-2 list-none first:mt-0 @max-[15rem]/thread-list:mt-1 @max-[15rem]/thread-list:first:mt-0",
-        props.nested && "ms-4",
+        "relative mt-2 list-none first:mt-0 @max-[15rem]/thread-list:mt-1 @max-[15rem]/thread-list:first:mt-0",
+        props.className,
       )}
     >
-      {props.renaming ? (
-        <div className="flex h-8 items-center px-2 @max-[15rem]/thread-list:h-7">
-          <GroupNameInput
-            name={props.name}
-            onCommit={(name) => props.onCommitRename?.(groupId, name)}
-            onCancel={() => props.onCancelRename?.()}
-          />
-        </div>
-      ) : (
-        <button
-          type="button"
-          ref={(row) => (row === null ? undefined : props.revealOpenThread?.(row))}
-          data-sidebar-row={rowId}
-          data-sidebar-parent={props.navigationParent}
-          aria-expanded={!collapsed}
-          aria-current={holdsOpenThread || undefined}
-          data-workspace-focus-default={holdsOpenThread ? "" : undefined}
-          onClick={() => props.onToggle(groupId)}
-          onContextMenu={
-            openMenu === undefined
-              ? undefined
-              : (event) => {
-                  event.preventDefault();
-                  openMenu({ x: event.clientX, y: event.clientY });
-                }
-          }
-          className={cn(
-            "flex h-8 w-full cursor-pointer @max-[15rem]/thread-list:h-7 items-center gap-2 rounded-md px-(--sidebar-row-content-inset) text-left text-sm font-semibold text-sidebar-foreground/80 outline-none hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70",
-            holdsOpenThread &&
-              "bg-sidebar-row-active text-sidebar-foreground hover:bg-sidebar-row-active",
-            activeThreadBorder(props.openThreadOutline),
-          )}
-        >
-          <ChevronDownIcon
-            aria-hidden
-            className={cn("size-3 shrink-0 transition-transform", collapsed && "-rotate-90")}
-          />
-          {props.labelAccent ? <ThreadLabelDot label={props.name} /> : null}
-          <span
-            className={cn(
-              "min-w-0 flex-1 truncate",
-              groupId === null && "text-sidebar-muted-foreground",
-            )}
-          >
-            {props.name}
+      <button
+        type="button"
+        ref={(row) => (row === null ? undefined : props.revealOpenThread?.(row))}
+        data-sidebar-row={rowId}
+        data-sidebar-parent={props.navigationParent}
+        aria-expanded={!collapsed}
+        aria-current={holdsOpenThread || undefined}
+        data-workspace-focus-default={holdsOpenThread ? "" : undefined}
+        onClick={() => props.onToggle(groupId)}
+        className={cn(
+          "flex h-8 w-full cursor-pointer @max-[15rem]/thread-list:h-7 items-center gap-2 rounded-md px-(--sidebar-row-content-inset) text-left text-sm font-semibold text-sidebar-foreground/80 outline-none hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70",
+          holdsOpenThread &&
+            "bg-sidebar-row-active text-sidebar-foreground hover:bg-sidebar-row-active",
+          activeThreadBorder(props.openThreadOutline),
+        )}
+      >
+        <ChevronDownIcon
+          aria-hidden
+          className={cn("size-3 shrink-0 transition-transform", collapsed && "-rotate-90")}
+        />
+        {props.labelAccent ? <ThreadLabelDot label={props.name} /> : null}
+        <span className="min-w-0 flex-1 truncate">{props.name}</span>
+        {holdsOpenThread ? <span className="sr-only">, holds the open thread</span> : null}
+        {dot ? (
+          <span className={cn("size-1.5 shrink-0 rounded-full", GROUP_DOT_CLASS_NAME[dot])}>
+            <span className="sr-only">{GROUP_DOT_LABEL[dot]}</span>
           </span>
-          {holdsOpenThread ? <span className="sr-only">, holds the open thread</span> : null}
-          {dot ? (
-            <span className={cn("size-1.5 shrink-0 rounded-full", GROUP_DOT_CLASS_NAME[dot])}>
-              <span className="sr-only">{GROUP_DOT_LABEL[dot]}</span>
-            </span>
-          ) : null}
-          {/* The count yields its place to the menu button on hover, so the chevron never moves. */}
-          <span className="w-6 shrink-0 text-right tabular-nums text-sidebar-muted-foreground group-hover/thread-group:invisible [:where([class~='group/thread-group']):has([data-sidebar-action-for]:focus)_&]:invisible pointer-coarse:invisible">
-            {props.count}
-          </span>
-        </button>
-      )}
-      {openMenu !== undefined && !props.renaming ? (
-        <span className="absolute inset-y-0 right-1 flex items-center opacity-0 focus-within:opacity-100 group-hover/thread-group:opacity-100 pointer-coarse:opacity-100">
-          <Button
-            data-sidebar-action-for={rowId}
-            size="icon-xs"
-            variant="ghost-muted"
-            aria-label={`${props.name} group actions`}
-            onClick={(event) => {
-              const rect = event.currentTarget.getBoundingClientRect();
-              openMenu({ x: rect.left, y: rect.bottom });
-            }}
-          >
-            <EllipsisIcon aria-hidden />
-          </Button>
+        ) : null}
+        <span className="w-6 shrink-0 text-right tabular-nums text-sidebar-muted-foreground">
+          {props.count}
         </span>
-      ) : null}
+      </button>
     </li>
   );
 });
@@ -230,15 +137,45 @@ export interface SidebarGroupGeometry {
     readonly bottom: number;
   }>;
   readonly settledTop: number | null;
+  /** Where Pinned ends for a drop. */
+  readonly activeTop: number;
 }
 
-export interface SidebarShelfDrop extends SidebarShelfHit {
+export interface SidebarShelfDrop extends Omit<SidebarShelfHit, "section"> {
+  readonly section: SidebarShelfHit["section"] | "active";
   readonly verb: SidebarDropVerb | null;
+}
+
+/** Part of the list a drop highlights, where it chooses a folder but not a place in it. */
+interface SidebarDropRegion {
+  readonly top: number;
+  readonly height: number;
+}
+
+/** What a drag among arcs and folders can land beside or in, in list coordinates. */
+export interface SidebarDropPlaces {
+  readonly blocks: readonly SidebarDropBlock[];
+  /** Each folder, and under null what lies outside them. */
+  readonly regions: ReadonlyMap<string | null, readonly SidebarDropRegion[]>;
+  readonly top: number;
+  /** Where the shelves start. */
+  readonly bottom: number;
+}
+
+/** Everything a drop writes, worked out while the mark that announces it is drawn. */
+export interface SidebarDropPlan {
+  readonly move: SidebarGroupChange | null;
+  /** Saves the place, once the server has accepted the move. */
+  readonly save: (() => void) | null;
 }
 
 export interface SidebarGroupDropState {
   readonly top: number;
-  readonly target: SidebarGroupDropTarget;
+  /** Whether the line lands in a folder that is in another. */
+  readonly nested?: boolean | undefined;
+  /** Set to highlight these instead of drawing a line at `top`. */
+  readonly regions?: readonly SidebarDropRegion[] | undefined;
+  readonly plan: SidebarDropPlan;
 }
 
 /** Holds the live drop target outside React state, so a drag re-renders only the indicator. */
@@ -246,22 +183,19 @@ export function createSidebarGroupDropStore() {
   let current: SidebarGroupDropState | null = null;
   let shelf: SidebarShelfDrop | null = null;
   let geometry: SidebarGroupGeometry | null = null;
+  let places: SidebarDropPlaces | null = null;
+  const filings = new Map<string | null, SidebarFiling | null>();
   let pointerY: number | null = null;
   const listeners = new Set<() => void>();
   return {
     get: () => current,
     set(next: SidebarGroupDropState | null) {
-      if (
-        next === current ||
-        (next !== null &&
-          current !== null &&
-          next.top === current.top &&
-          next.target.groupId === current.target.groupId &&
-          next.target.beforeKey === current.target.beforeKey)
-      ) {
-        return;
-      }
+      const moved =
+        next?.top !== current?.top ||
+        next?.nested !== current?.nested ||
+        next?.regions !== current?.regions;
       current = next;
+      if (!moved) return;
       for (const listener of listeners) listener();
     },
     /** The Pinned or Settled drop under the pointer; only the held row and shelf header read it. */
@@ -277,8 +211,25 @@ export function createSidebarGroupDropStore() {
       pointerY = next;
     },
     geometry: () => geometry,
+    /** Null when rows moved, which makes every measurement stale. */
     setGeometry(next: SidebarGroupGeometry | null) {
       geometry = next;
+      if (next !== null) return;
+      places = null;
+      filings.clear();
+    },
+    /** Where the dragged threads land for each folder, worked out once until something moves. */
+    filing(folderId: string | null, plan: () => SidebarFiling | null) {
+      const known = filings.get(folderId);
+      if (known !== undefined) return known;
+      const filing = plan();
+      filings.set(folderId, filing);
+      return filing;
+    },
+    /** Measured when a drag first needs it. */
+    places: () => places,
+    setPlaces(next: SidebarDropPlaces) {
+      places = next;
     },
     subscribe(listener: () => void) {
       listeners.add(listener);
@@ -291,11 +242,26 @@ export type SidebarGroupDropStore = ReturnType<typeof createSidebarGroupDropStor
 export function SidebarGroupDropIndicator(props: { store: SidebarGroupDropStore }) {
   const drop = useSyncExternalStore(props.store.subscribe, props.store.get);
   if (drop === null) return null;
+  if (drop.regions !== undefined) {
+    return drop.regions.map(({ top, height }) => (
+      <li
+        key={top}
+        aria-hidden
+        data-testid="sidebar-group-drop-area"
+        className="pointer-events-none absolute -inset-x-1 z-10 list-none rounded-lg bg-primary/6 ring-1 ring-primary/30 ring-inset"
+        style={{ top, height }}
+      />
+    ));
+  }
   return (
     <li
       aria-hidden
       data-testid="sidebar-group-drop-indicator"
-      className="pointer-events-none absolute inset-x-1 z-10 h-0.5 -translate-y-1/2 list-none rounded-full bg-primary"
+      className={cn(
+        "pointer-events-none absolute end-1 z-10 h-0.5 -translate-y-1/2 list-none rounded-full bg-primary",
+        // Starts where the rows it lands among do.
+        drop.nested ? "start-3" : "start-1",
+      )}
       style={{ top: drop.top }}
     />
   );

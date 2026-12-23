@@ -1,6 +1,7 @@
 import type { ScopedThreadRef } from "@weave/contracts";
 import { useEffect } from "react";
 
+import { threadHandoffStore } from "../../threadHandoff";
 import { restoreFocusOnThreadEnter } from "../../lib/terminalFocus";
 
 /** Restores thread focus, landing the caret a frame after composer entry. */
@@ -21,6 +22,9 @@ export function useFocusComposerOnThreadOpen(
         frame = window.requestAnimationFrame(() => {
           // Double-clicking a sidebar row opens its thread and its rename field in one gesture.
           if (document.activeElement?.matches("[data-sidebar-row] input")) return;
+          // The user went to another field while this thread was opening.
+          const { claimedFocus } = threadHandoffStore.getState();
+          if (claimedFocus !== null && document.activeElement === claimedFocus) return;
           // Focus the side panel took, such as a legacy tool link opening its view, stays there.
           if (document.activeElement?.closest("[data-side-area]")) return;
           focusComposer();

@@ -171,7 +171,7 @@ export type BriefContextMap = typeof BriefContextMap.Type;
 
 const LINK_GUIDANCE =
   "Keep each link's target exactly as saved, including any prefix such as thread: in the ID. Open and recent work first. Artifact versions are current. Ticket, thread, PR and URL links are not checked. Read the source before relying on its state.";
-const BASIS = `${LINK_GUIDANCE} targetGroupId is a saved initiative or goal reference. Snoozed questions and sources named only in the brief are omitted. question_list shows at most the newest ${THREAD_QUESTION_LIST_LIMIT} open or deferred questions and may miss older ones.`;
+const BASIS = `${LINK_GUIDANCE} targetGroupId is a saved arc or goal reference. Snoozed questions and sources named only in the brief are omitted. question_list shows at most the newest ${THREAD_QUESTION_LIST_LIMIT} open or deferred questions and may miss older ones.`;
 const BASIS_WITHOUT_QUESTIONS = `${LINK_GUIDANCE} Questions require question access on the calling thread. Sources named only in the brief are not listed.`;
 
 type Work = typeof OpenWork.Type;
@@ -208,8 +208,8 @@ export const briefContextMap = (
   const basis = [
     includeQuestions ? BASIS : BASIS_WITHOUT_QUESTIONS,
     groups === null
-      ? "Initiative and goal information could not be read."
-      : "Initiative and goal relationships and statuses are saved values. Member and watches describe membership. Lead is recorded separately. Tickets are saved references.",
+      ? "Arc and goal information could not be read."
+      : "Arc and goal relationships and statuses are saved values. Member and watches describe membership. Lead is recorded separately. Tickets are saved references.",
     ...(includeQuestions
       ? ["Questions with paused, closed, missing or unavailable targets are omitted."]
       : []),

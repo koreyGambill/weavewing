@@ -12,9 +12,11 @@ describe("attachTimelineViewport", () => {
         <div data-testid="outside" style={{ height: 40 }} />
         <div data-testid="timeline" style={{ height: 300, overflowY: "auto" }}>
           <div style={{ height: 1200 }} />
+          {/* Real renders have their own origin, so they run in their own process. Playwright sends
+              the mouse straight there, and this page misses the hover that a real mouse causes. */}
           <iframe
             title="render"
-            sandbox=""
+            sandbox="allow-same-origin"
             srcDoc="<p>frame</p>"
             style={{ display: "block", height: 200 }}
           />

@@ -413,6 +413,34 @@ describe("ClientSettings notifications", () => {
   });
 });
 
+// Views saved in a preview build still carry filters.
+it("keeps the saved sidebar views it can read, without the filters they once had", () => {
+  const content = {
+    group: "arcs",
+    folders: true,
+    density: "compact",
+    order: "recency",
+    fields: {},
+    filters: {
+      projects: [],
+      computers: [],
+      automation: "show",
+      remoteSubagents: "show",
+      label: null,
+      arc: null,
+    },
+  };
+  const { filters: _, ...layout } = content;
+  const good = { id: "good", name: "Good", content };
+  const newer = { id: "newer", name: "Newer", content: { ...content, group: "planet" } };
+  const views = [good, newer];
+  const read = (appliedId: string) =>
+    decodeClientSettings({ sidebarSavedViews: { views, appliedId } }).sidebarSavedViews;
+  const kept = [{ ...good, content: layout }];
+  expect(read("good")).toEqual({ views: kept, appliedId: "good" });
+  expect(read("newer")).toEqual({ views: kept, appliedId: null });
+});
+
 describe("ClientSettings quit confirmation", () => {
   it.each([
     [true, "hold"],

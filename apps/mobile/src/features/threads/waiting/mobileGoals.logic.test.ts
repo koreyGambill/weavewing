@@ -49,6 +49,7 @@ function helperShell(waitingTag?: number) {
     title: "Helper",
     archivedAt: null,
     updatedAt: at,
+    latestRun: null,
     runtime: {
       status: "running" as const,
       activeRunId: null,
@@ -119,12 +120,13 @@ describe("goal sheet rows", () => {
 });
 
 describe("goal summary", () => {
+  const context = { threads: [], live: new Set([environmentId]) };
   it("puts questions on you before working sessions, then open goals and paused ones", () => {
     const groups = [group(1, null), group(2, 1), group(3, 1, "paused")];
-    const parts = goalSummaryParts(rowsOf(groups, 2, [helperShell(2)]));
+    const parts = goalSummaryParts(rowsOf(groups, 2, [helperShell(2)]), context);
     expect(parts).toEqual([
       { text: "1 on you", tone: "warning" },
-      { text: "1 session working", tone: "primary" },
+      { text: "1 thread working", tone: "primary" },
       { text: "2 open goals", tone: "muted" },
       { text: "1 paused", tone: "muted" },
     ]);
@@ -132,7 +134,9 @@ describe("goal summary", () => {
 
   it("says none open once every goal is finished", () => {
     const groups = [group(1, null), group(2, 1, "done")];
-    expect(goalSummaryParts(rowsOf(groups, 2, []))).toEqual([{ text: "none open", tone: "muted" }]);
+    expect(goalSummaryParts(rowsOf(groups, 2, []), context)).toEqual([
+      { text: "none open", tone: "muted" },
+    ]);
   });
 });
 

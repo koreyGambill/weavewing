@@ -1195,6 +1195,8 @@ export const OrchestrationV2RunAttempt = Schema.Struct({
   includesSideChatContext: Schema.optional(Schema.Literal(true)),
   /** Exclusive upper bound of the side-chat context selected for this prompt. */
   sideChatContextBefore: Schema.optional(IsoDateTime),
+  /** The compaction whose chat replay the provider accepted in this attempt's prompt. Kept when a later update omits it. */
+  replayedCompactionId: Schema.optional(Schema.String),
   status: Schema.Literals([
     "pending",
     "running",
@@ -4355,6 +4357,11 @@ export const OrchestrationV2Command = Schema.Union([
         messageId: MessageId,
       }),
     ]),
+    /**
+     * The initiative the user forked from. The fork joins it when the source is a member. Otherwise
+     * it joins the only open initiative the source is a member of, or none when there are several.
+     */
+    initiativeId: Schema.optionalKey(GroupId),
     title: Schema.optional(TrimmedNonEmptyString),
     sideChat: Schema.optional(Schema.Boolean),
     /** Only the server sets this, for the hidden fork that checks a comment. */

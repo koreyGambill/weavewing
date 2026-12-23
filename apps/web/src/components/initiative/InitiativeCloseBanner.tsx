@@ -50,11 +50,11 @@ export function InitiativeCloseBanner({
       <CircleCheckIcon />
       <AlertTitle>
         {offer.count === 1
-          ? "The linked ticket is done. Close this initiative?"
-          : `All ${offer.count} linked tickets are done. Close this initiative?`}
+          ? "The linked ticket is done. Close this arc?"
+          : `All ${offer.count} linked tickets are done. Close this arc?`}
       </AlertTitle>
       <AlertDescription>
-        Closing removes it from the sidebar and the list of open initiatives.
+        Closing removes it from the sidebar and the list of open arcs.
       </AlertDescription>
       <AlertAction>
         <Button
@@ -68,7 +68,7 @@ export function InitiativeCloseBanner({
             })
           }
         >
-          Close initiative
+          Close arc
         </Button>
         <Button size="xs" variant="ghost" onClick={() => setDismissed(offer.signature)}>
           Not yet

@@ -1,3 +1,8 @@
+import { respondToConfirmDialog } from "../confirmDialog";
+import { isEditableFocused } from "../lib/editableFocus";
+import { useComposerHandleContext } from "../composerHandleContext";
+import { isThreadOpening, OutgoingConversationCheck, threadHandoffStore } from "../threadHandoff";
+import { retainThreadOverlaysForThread } from "./chat/threadOverlayRetention";
 import { useAtomValue } from "@effect/atom-react";
 import { parseScopedThreadKey, scopedThreadKey } from "@weave/client-runtime/environment";
 import { parseThreadKey, threadKey } from "@weave/client-runtime/state/entities";
@@ -5,11 +10,18 @@ import { visibilityParentKey } from "@weave/client-runtime/state/threads";
 import type { ScopedThreadRef } from "@weave/contracts";
 import * as Option from "effect/Option";
 import { Navigate, useNavigate } from "@tanstack/react-router";
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import ChatView from "./ChatView";
 import { BackgroundThreadContext } from "./chat/backgroundThread";
+import { OpeningThreadCover } from "./chat/OpeningThreadCover";
+import { cn } from "~/lib/utils";
 import { SidebarInset } from "./ui/sidebar";
+import { OutgoingConversation } from "./WorkspaceTitlebar";
+import {
+  PanelAnimationSuppressionProvider,
+  useHeldPanelAnimationSuppression,
+} from "../panelAnimations";
 import { useComposerDraftStore } from "../composerDraftStore";
 import { useSidebarPendingFileDropStore } from "../sidebarPendingFileDropStore";
 import {
@@ -24,6 +36,7 @@ import {
   buildThreadRouteParams,
   isThreadRouteSnapshotAuthoritative,
   resolveThreadRouteRenderState,
+  threadRouteTargetKey,
   type ThreadRouteTarget,
 } from "../threadRoutes";
 
@@ -45,22 +58,34 @@ function useOpenThreadFamily(threadRef: ScopedThreadRef | null, missing: boolean
   }, [mountedKey]);
 }
 
+const OUTGOING_INPUT_EVENTS = [
+  "keydown",
+  "beforeinput",
+  "paste",
+  "drop",
+  "pointerdown",
+  "click",
+  "submit",
+] as const;
+
 /**
- * Unkeyed so navigating between server threads reuses one ChatView. Rendered by the `_chat`
- * layout, since an element only survives a route swap when the same parent renders it. Draft
- * promotion runs in the draft store; this only follows the redirect it leaves behind.
- * `background` keeps the thread mounted under Settings or Usage; `inert` also blocks input.
+ * Rendered unkeyed by the `_chat` layout, so moving between server threads reuses one ChatView.
+ * `background` keeps it mounted under Settings or Usage; `inert` also blocks input. `openingRef`
+ * is the thread about to replace this one: it covers the view and suspends its redirects.
  */
 export function ThreadRouteView({
   target,
+  openingRef = null,
   background = false,
   inert = background,
 }: {
   target: ThreadRouteTarget;
+  openingRef?: ScopedThreadRef | null;
   background?: boolean;
   inert?: boolean;
 }) {
   const navigate = useNavigate();
+  const panelAnimationsSuppressed = useHeldPanelAnimationSuppression(openingRef !== null);
   const draftId = target.kind === "draft" ? target.draftId : null;
   const draftSession = useComposerDraftStore((store) =>
     draftId === null ? null : store.getDraftSession(draftId),
@@ -144,7 +169,7 @@ export function ThreadRouteView({
 
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- clears pending file drops and navigates the router home once a server thread is confirmed missing
   useEffect(() => {
-    if (target.kind !== "server" || !bootstrapComplete) {
+    if (target.kind !== "server" || !bootstrapComplete || openingRef !== null) {
       return;
     }
     if (renderState === "missing") {
@@ -154,7 +179,67 @@ export function ThreadRouteView({
         void navigate({ to: "/", replace: true });
       }
     }
-  }, [background, bootstrapComplete, environmentHasAnyThreads, navigate, renderState, target]);
+  }, [
+    background,
+    bootstrapComplete,
+    environmentHasAnyThreads,
+    navigate,
+    openingRef,
+    renderState,
+    target,
+  ]);
+
+  const outgoingRef = useRef<HTMLDivElement>(null);
+  const opening = openingRef !== null;
+  const composerHandleRef = useComposerHandleContext();
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- moves DOM focus off the outgoing conversation and takes its composer away from tools outside it, and gives both back when the choice is undone before anything mounted
+  useLayoutEffect(() => {
+    if (!opening) return;
+    retainThreadOverlaysForThread(null);
+    // The app-wide confirmation may ask about the outgoing thread, and would outlive it.
+    respondToConfirmDialog(false);
+    const composer = composerHandleRef?.current ?? null;
+    if (composerHandleRef) composerHandleRef.current = null;
+    const focused = document.activeElement;
+    const ownsFocus =
+      focused instanceof HTMLElement && outgoingRef.current?.contains(focused) === true;
+    const row = document.querySelector<HTMLElement>('[data-sidebar-row][aria-current="page"]');
+    if (ownsFocus && row) row.focus({ preventScroll: true });
+    else if (ownsFocus) focused.blur();
+    const editor = outgoingRef.current?.querySelector("[data-chat-composer-thread]");
+    threadHandoffStore.setState({ claimedFocus: null });
+    const claimFocus = (event: FocusEvent) => {
+      threadHandoffStore.setState({
+        claimedFocus: isEditableFocused(event.target) ? event.target : null,
+      });
+    };
+    document.addEventListener("focusin", claimFocus);
+    return () => {
+      document.removeEventListener("focusin", claimFocus);
+      queueMicrotask(() => {
+        if (editor?.isConnected && composerHandleRef?.current === null) {
+          composerHandleRef.current = composer;
+        }
+        if (ownsFocus && focused.isConnected && document.activeElement === (row ?? document.body)) {
+          focused.focus({ preventScroll: true });
+        }
+      });
+    };
+  }, [composerHandleRef, opening]);
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- stops native input at the edge of the outgoing conversation, ahead of the editors and terminals inside it
+  useEffect(() => {
+    const element = outgoingRef.current;
+    if (!element) return;
+    const stop = (event: Event) => {
+      if (!isThreadOpening()) return;
+      event.preventDefault();
+      event.stopPropagation();
+    };
+    for (const type of OUTGOING_INPUT_EVENTS) element.addEventListener(type, stop, true);
+    return () => {
+      for (const type of OUTGOING_INPUT_EVENTS) element.removeEventListener(type, stop, true);
+    };
+  }, []);
 
   let view: React.ReactNode = null;
   let redirect: React.ReactNode = null;
@@ -226,13 +311,41 @@ export function ThreadRouteView({
     );
   }
 
+  const drawnKey = view === null ? null : threadRouteTargetKey(target);
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- tells notifications which conversation is on screen; a deleted or hidden thread draws none
+  useLayoutEffect(() => {
+    threadHandoffStore.setState({ presentedKey: drawnKey });
+    return () => threadHandoffStore.setState({ presentedKey: null });
+  }, [drawnKey]);
+
   return (
     <SidebarInset
       className="h-svh min-h-0 overflow-hidden overscroll-y-none md:h-dvh"
       inert={inert}
     >
-      <BackgroundThreadContext value={background}>{view}</BackgroundThreadContext>
-      {background ? null : redirect}
+      {/* Hidden content takes no focus and leaves the accessibility tree, as with inert, but inert
+          would restyle every element of a conversation that is about to go. */}
+      <div
+        ref={outgoingRef}
+        data-outgoing-conversation={opening || undefined}
+        className={cn(
+          "flex min-h-0 min-w-0 flex-1 flex-col",
+          opening && "[content-visibility:hidden]",
+        )}
+      >
+        <OutgoingConversationCheck value={isThreadOpening}>
+          <OutgoingConversation value={opening}>
+            <PanelAnimationSuppressionProvider value={panelAnimationsSuppressed}>
+              <BackgroundThreadContext value={background}>{view}</BackgroundThreadContext>
+            </PanelAnimationSuppressionProvider>
+          </OutgoingConversation>
+        </OutgoingConversationCheck>
+      </div>
+      {background || openingRef ? null : redirect}
+      {/* Always mounted: a sibling that comes and goes makes Chromium restyle the whole view. */}
+      <div className="contents">
+        {openingRef ? <OpeningThreadCover threadRef={openingRef} /> : null}
+      </div>
     </SidebarInset>
   );
 }

@@ -82,10 +82,10 @@ function sourceRows(input: SavedContextInput): string[] {
   const { map } = input.sourceIndex;
   return [
     ...(map.goals ?? []).flatMap(({ id, kind, name, lead, relation, status, detail, tickets }) => [
-      `- ${kind === "initiative" ? "Initiative" : "Goal"} ${reference(id)} ${reference(name)}${lead ? " · source thread is lead" : ""}${relation === undefined ? "" : ` · source thread relation ${relation}`}${status === null ? "" : ` · saved status ${reference(status)}`}${detail === undefined ? "" : ` · ${reference(detail)}`}.`,
+      `- ${kind === "initiative" ? "Arc" : "Goal"} ${reference(id)} ${reference(name)}${lead ? " · source thread is lead" : ""}${relation === undefined ? "" : ` · source thread relation ${relation}`}${status === null ? "" : ` · saved status ${reference(status)}`}${detail === undefined ? "" : ` · ${reference(detail)}`}.`,
       ...tickets.map(
         ({ tracker, key, url }) =>
-          `- ${kind === "initiative" ? "Initiative" : "Goal"} ${reference(id)} ticket ${reference(tracker)} ${reference(key)}${url === undefined ? "" : ` ${reference(url)}`} · saved reference; access and current version unverified.`,
+          `- ${kind === "initiative" ? "Arc" : "Goal"} ${reference(id)} ticket ${reference(tracker)} ${reference(key)}${url === undefined ? "" : ` ${reference(url)}`} · saved reference; access and current version unverified.`,
       ),
     ]),
     ...map.links
@@ -360,7 +360,7 @@ export function renderSavedContextHandoff(input: SavedContextInput): {
   }
 
   if (cutoffMs === null && input.groupContext === null) {
-    limits.push("Initiative and goal relationships and statuses could not be read.");
+    limits.push("Arc and goal relationships and statuses could not be read.");
   }
   let omittedTargetedCards = 0;
   let omittedTargetedAnswers = 0;
@@ -396,7 +396,7 @@ export function renderSavedContextHandoff(input: SavedContextInput): {
   });
   if (omittedTargetedCards > 0) {
     limits.push(
-      `Question cards omitted because their initiative or goal was inactive or could not be verified: ${omittedTargetedCards}. Saved answers omitted with those cards: ${omittedTargetedAnswers}.`,
+      `Question cards omitted because their arc or goal was inactive or could not be verified: ${omittedTargetedCards}. Saved answers omitted with those cards: ${omittedTargetedAnswers}.`,
     );
   }
   const questionOutcome = keepWhole(
@@ -423,7 +423,7 @@ export function renderSavedContextHandoff(input: SavedContextInput): {
   }
   if (cutoffMs !== null && shownQuestions.length > 0) {
     limits.push(
-      "Questions show their state at this reply; later answers, drafts and changes are left out. Initiative and goal statuses at this reply are unknown.",
+      "Questions show their state at this reply; later answers, drafts and changes are left out. Arc and goal statuses at this reply are unknown.",
     );
   }
   if (unknownQuestions > 0) {

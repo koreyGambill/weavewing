@@ -12,6 +12,7 @@ import {
   WS_METHODS,
   type ChatAttachment,
   type EnvironmentId,
+  type GroupId,
   type GroupThreadSource,
   MessageId,
   type ModelSelection,
@@ -265,6 +266,8 @@ export interface ForkThreadFromRunInput extends CommandMetadata {
   readonly sourceThreadId: ThreadId;
   readonly targetThreadId: ThreadId;
   readonly runId: RunId;
+  /** The initiative the user is working in, which the fork joins. */
+  readonly initiativeId?: GroupId;
   readonly title?: string;
   readonly forkHistoryPolicy?: OrchestrationV2ForkHistoryPolicy;
 }
@@ -1233,6 +1236,7 @@ export const forkThreadFromRun = Effect.fn("EnvironmentCommands.forkThreadFromRu
     sourceThreadId: input.sourceThreadId,
     targetThreadId: input.targetThreadId,
     sourcePoint: { type: "run", runId: input.runId },
+    ...(input.initiativeId === undefined ? {} : { initiativeId: input.initiativeId }),
     ...(input.forkHistoryPolicy === undefined
       ? {}
       : { forkHistoryPolicy: input.forkHistoryPolicy }),
@@ -1265,7 +1269,7 @@ export const forkSideChat = Effect.fn("EnvironmentCommands.forkSideChat")(functi
 
 /** Archives the finished conversation, or splits it after a selected reply. */
 export const rewindThreadContext = Effect.fn("EnvironmentCommands.rewindThreadContext")(function* (
-  input: ForkThreadFromRunInput & { readonly replyMessageId?: MessageId },
+  input: Omit<ForkThreadFromRunInput, "initiativeId"> & { readonly replyMessageId?: MessageId },
 ) {
   return yield* dispatch({
     type: "thread.fork",

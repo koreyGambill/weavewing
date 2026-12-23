@@ -235,7 +235,7 @@ it("opens Workmap beside a narrow chat", async () => {
   await using screen = await render(<AppRoot router={router} />, { router: false });
   const goalsButton = screen.getByRole("button", { name: /^Goals: / });
   const openWork = screen
-    .getByRole("region", { name: "Initiative goals" })
+    .getByRole("region", { name: "Arc goals" })
     .getByRole("button", { name: "Open in panel" });
   const panel = screen.getByRole("complementary", { name: "Side panel" });
   const answer = screen.getByText("Answer 0 for helper.", { exact: false });
@@ -275,7 +275,9 @@ it("opens Workmap beside a narrow chat", async () => {
   );
   const helperGoal = panel.getByRole("region", { name: "Restore windows" });
   await activate(helperGoal.getByRole("button", { name: /^Restore windows/ }));
-  await expect.element(helperGoal.getByRole("link", { name: /^Artifact helper/ })).toBeVisible();
+  await expect
+    .element(helperGoal.getByRole("link", { name: /^Artifact helper/ }).last())
+    .toBeVisible();
   await activate(panel.getByRole("button", { name: "Workmap view: Flow" }));
   await activate(page.getByRole("menuitemradio", { name: "List" }));
   await expect.element(helperGoal.getByRole("button", { name: /^Restore windows/ })).toBeVisible();
@@ -298,7 +300,7 @@ it("preserves the chat draft and scroll when opening and closing Workmap", async
   await expect.element(screen.getByText("Answer 7 for shared.", { exact: false })).toBeVisible();
   // Goals above the composer opens Work on the initiative; the Workmap is Work's first tab.
   const goalsButton = screen.getByRole("button", { name: /^Goals: / });
-  const strip = screen.getByRole("region", { name: "Initiative goals" });
+  const strip = screen.getByRole("region", { name: "Arc goals" });
   const openWork = strip.getByRole("button", { name: "Open in panel" });
   const panel = screen.getByRole("complementary", { name: "Side panel" });
   const getTimeline = () =>
@@ -318,7 +320,7 @@ it("preserves the chat draft and scroll when opening and closing Workmap", async
   openWork.element().focus({ preventScroll: true });
   await userEvent.keyboard("{Enter}");
   await expect
-    .element(panel.getByRole("tab", { name: /Initiative/ }))
+    .element(panel.getByRole("tab", { name: /Arc/ }))
     .toHaveAttribute("aria-selected", "true");
   await expect.element(strip).toBeVisible();
   // Pressing inside the panel dismisses the unpinned quick look.
@@ -336,13 +338,14 @@ it("preserves the chat draft and scroll when opening and closing Workmap", async
   await expect.element(strip).not.toBeInTheDocument();
   expect(router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${lead.id}`);
   expect(getTimeline()).toBe(timeline);
-  expect(timeline.scrollTop).toBe(scrollTop);
+  // The timeline gives back the goal strip's space after the strip leaves.
+  await vi.waitFor(() => expect(timeline.scrollTop).toBe(scrollTop));
   await expect.element(editor).toHaveTextContent("Draft for the release");
   panel.getByRole("button", { name: "Close side panel" }).element().focus();
   await userEvent.keyboard("{Enter}");
   await expect.element(editor).toHaveTextContent("Draft for the release");
   expect(getTimeline()).toBe(timeline);
-  expect(timeline.scrollTop).toBe(scrollTop);
+  await vi.waitFor(() => expect(timeline.scrollTop).toBe(scrollTop));
 });
 
 it("maps goal members and their latest runs, and filters initiatives by project", async () => {
@@ -376,16 +379,22 @@ it("maps goal members and their latest runs, and filters initiatives by project"
   const release = canvas.getByRole("region", { name: "Release workflow" });
   const goal = (name: string) => release.getByRole("region", { name });
   const override = goal("Build artifacts");
-  await expect.element(override.getByRole("link", { name: "Artifact helper" })).toBeVisible();
+  await expect
+    .element(override.getByRole("link", { name: "Artifact helper" }).last())
+    .toBeVisible();
   await expect.element(override.getByText(/^Latest runs/)).toBeVisible();
   await expect
     .element(
-      override.getByRole("link", { name: "Artifact helper" }).getByText("3s", { exact: true }),
+      override
+        .getByRole("link", { name: "Artifact helper" })
+        .last()
+        .getByText("3s", { exact: true }),
     )
     .toBeVisible();
   const bar = (name: string) =>
     override
       .getByRole("link", { name })
+      .last()
       .element()
       .querySelector<HTMLElement>("[data-run-interval]");
   expect(bar("Artifact helper")?.style.width).toBe("75%");
@@ -396,6 +405,7 @@ it("maps goal members and their latest runs, and filters initiatives by project"
     .element(
       override
         .getByRole("link", { name: "Artifact observer" })
+        .last()
         .getByText("Duration unknown", { exact: true }),
     )
     .toBeVisible();
@@ -416,7 +426,7 @@ it("maps goal members and their latest runs, and filters initiatives by project"
   // decides the dot once.
   await expect.element(blocked.getByText("Blocked: Waiting on crash logs")).toBeVisible();
   await expect
-    .element(blocked.getByRole("button", { name: "Q3 Which crash logs should I collect?" }))
+    .element(blocked.getByRole("button", { name: "Answer: Which crash logs should I collect?" }))
     .toBeVisible();
   const finished = release.getByText(done.name, { exact: true });
   expect(finished.elements()).toHaveLength(0);
@@ -508,7 +518,7 @@ it("follows legacy Workmap and question links", async () => {
   // The tagged question opens its own row in its thread's Waiting.
   const artifacts = screen.getByRole("region", { name: "Build artifacts" });
   artifacts
-    .getByRole("button", { name: "Q1 Which runner builds the artifacts?" })
+    .getByRole("button", { name: "Answer: Which runner builds the artifacts?" })
     .element()
     .focus();
   await userEvent.keyboard("{Enter}");

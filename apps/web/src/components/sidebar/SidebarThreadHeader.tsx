@@ -8,7 +8,6 @@ import {
 } from "react";
 
 import { useEnvironmentIdentificationMode } from "../../hooks/useSettings";
-import { cn } from "~/lib/utils";
 import {
   resolveEnvironmentIdentificationLabel,
   useEnvironmentStageLabel,
@@ -131,13 +130,14 @@ export function SidebarThreadHeader({
 export function SidebarHeaderIconButton({
   label,
   tooltip = label,
-  className,
+  active = false,
   children,
   ...rest
 }: {
   label: string;
   tooltip?: ReactNode;
-  className?: string | undefined;
+  /** Its panel is open or its choice is in force. */
+  active?: boolean;
   children?: ReactNode;
 } & Omit<
   ComponentProps<typeof SidebarMenuButton>,
@@ -152,7 +152,8 @@ export function SidebarHeaderIconButton({
             type="button"
             aria-label={label}
             {...rest}
-            className={cn("relative size-7 shrink-0", className)}
+            variant={active ? "pressed" : "default"}
+            className="relative size-7 shrink-0"
           />
         }
       >

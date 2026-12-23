@@ -22,6 +22,7 @@ import { CommandPalette } from "../components/CommandPalette";
 import { DropdownTerminalHost } from "../components/DropdownTerminal";
 import { CustomSnoozeDialogHost } from "../components/CustomSnoozeDialog";
 import { AddProjectToMachineDialogHost } from "../components/AddProjectToMachineDialog";
+import { ApprovalDeclineDialogHost } from "../components/chat/ApprovalDeclineDialog";
 import { ConfirmDialogHost } from "../components/ConfirmDialogHost";
 import { DevReplayHost } from "../components/DevReplayHost";
 import { FirstRunGate } from "../components/onboarding/FirstRunGate";
@@ -219,6 +220,7 @@ function RootRouteBranch() {
       <SnapShotCoordinator />
       <ReopenClosedViewShortcut />
       <ConfirmDialogHost />
+      <ApprovalDeclineDialogHost />
       <CustomSnoozeDialogHost />
       <ChangeThreadFolderDialogHost />
       <ThreadHandoffDialogHost />

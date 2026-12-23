@@ -1396,7 +1396,10 @@ it.layer(layerTest)("delegated completion delivery repairs", (it) => {
       assert.equal(wake.status, "queued");
       const message = rewritten.messages.find((row) => row.id === delivery.messageId);
       assert.deepEqual(message?.delegatedCompletion?.taskIds, [siblingId]);
-      assert.equal(message?.text, `Untitled (${siblingId}) [completed]:\nchild finished`);
+      assert.equal(
+        message?.text,
+        `Untitled (${siblingId}) [completed], finished ${DateTime.formatIso(now)}:\nchild finished`,
+      );
 
       yield* acknowledge(siblingId);
       const cancelled = yield* orchestrator.getThreadProjection(threadId);
@@ -4764,6 +4767,449 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
           wake = yield* requests.take;
         }
         assert.equal(wake.delegatedCompletion?.parentRunId, seeded.parentRunId);
+      }),
+    );
+
+    /** Drives one child's turns and the background command that holds its results. */
+    const childTurns = (name: string, parentThreadId: ThreadId, childThreadId: ThreadId) => {
+      const finish = Effect.fnUntraced(function* (
+        run: OrchestrationV2Run,
+        text: string | null,
+        status: "completed" | "failed" | "cancelled" = "completed",
+      ) {
+        const sink = yield* EventSink.EventSinkV2;
+        const now = yield* DateTime.now;
+        yield* sink.write({
+          commandId: reconcileCommandId(`${name}-${run.id}-finished`),
+          events: [
+            ...(text === null
+              ? []
+              : [
+                  {
+                    id: EventId.make(`event:${name}:${run.id}:text`),
+                    type: "message.updated" as const,
+                    threadId: childThreadId,
+                    runId: run.id,
+                    occurredAt: now,
+                    payload: {
+                      id: MessageId.make(`message:${name}:${run.id}:text`),
+                      threadId: childThreadId,
+                      runId: run.id,
+                      nodeId: null,
+                      role: "assistant" as const,
+                      text,
+                      attachments: [],
+                      streaming: false,
+                      createdBy: "agent" as const,
+                      creationSource: "server" as const,
+                      createdAt: now,
+                      updatedAt: now,
+                    },
+                  },
+                ]),
+            {
+              id: EventId.make(`event:${name}:${run.id}:finished`),
+              type: "run.updated",
+              threadId: childThreadId,
+              runId: run.id,
+              occurredAt: now,
+              payload: { ...run, status, startedAt: run.startedAt ?? now, completedAt: now },
+            },
+          ],
+        });
+      });
+      const command = Effect.fnUntraced(function* (running: boolean) {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const sink = yield* EventSink.EventSinkV2;
+        const now = yield* DateTime.now;
+        const parent = yield* orchestrator.getThreadProjection(parentThreadId);
+        yield* sink.write({
+          commandId: reconcileCommandId(`${name}-command-${running}`),
+          events: [
+            {
+              id: EventId.make(`event:${name}:command:${running}`),
+              type: "provider-thread.updated",
+              threadId: childThreadId,
+              driver,
+              providerInstanceId: modelSelection.instanceId,
+              occurredAt: now,
+              payload: {
+                ...parent.providerThreads[0]!,
+                id: ProviderThreadId.make(`provider-thread:${name}-child`),
+                appThreadId: childThreadId,
+                pendingBackgroundTasks: running
+                  ? [{ taskId: "gate", kind: "command" as const }]
+                  : [],
+              },
+            },
+          ],
+        });
+      });
+      return { finish, command };
+    };
+
+    const startParentRun = Effect.fnUntraced(function* (name: string, parentThreadId: ThreadId) {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const sink = yield* EventSink.EventSinkV2;
+      const now = yield* DateTime.now;
+      const messageId = MessageId.make(`message:${name}-next-parent-run`);
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        origin: { kind: "user" },
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make(`command:${name}-next-parent-run`),
+        threadId: parentThreadId,
+        messageId,
+        text: "Keep going.",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+      });
+      const run = (yield* orchestrator.getThreadProjection(parentThreadId)).runs.find(
+        (row) => row.userMessageId === messageId,
+      )!;
+      yield* sink.write({
+        commandId: reconcileCommandId(`${name}-next-parent-run-ended`),
+        events: [
+          {
+            id: EventId.make(`event:${name}-next-parent-run-ended`),
+            type: "run.updated",
+            threadId: parentThreadId,
+            runId: run.id,
+            occurredAt: now,
+            payload: { ...run, status: "completed", startedAt: now, completedAt: now },
+          },
+        ],
+      });
+      return run.id;
+    });
+
+    it.effect("reports an original task's latest turn after a restart tagged an older one", () =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const now = yield* DateTime.now;
+        const name = "original-latest-turn";
+        const parentThreadId = ThreadId.make(`thread:${name}-parent`);
+        const projectId = ProjectId.make(`project:${name}`);
+        const parentRunId = RunId.make(`run:${name}-parent`);
+        const rootNodeId = NodeId.make(`node:${name}-parent`);
+        yield* seedParentWithTerminalTask({
+          threadId: parentThreadId,
+          projectId,
+          runId: parentRunId,
+          rootNodeId,
+          taskId: NodeId.make(`node:${name}-seed`),
+          deliveryState: "acknowledged",
+          parentRunStatus: "completed",
+          now,
+        });
+        const child = yield* seedRestartCancelledChild({
+          parentThreadId,
+          projectId,
+          parentRunId,
+          rootNodeId,
+          name: `${name}-child`,
+          completionWake: "always",
+          continuationPending: false,
+          runStatus: "running",
+          now,
+        });
+        const turns = childTurns(name, parentThreadId, child.childThreadId);
+        yield* turns.command(true);
+        const first = (yield* orchestrator.getThreadProjection(child.childThreadId)).runs[0]!;
+        yield* turns.finish(first, "FIRST");
+        const later = (ordinal: number) =>
+          runEvent({
+            threadId: child.childThreadId,
+            runId: RunId.make(`run:${name}:${ordinal}`),
+            ordinal,
+            status: "completed",
+            now,
+          }).payload;
+        // A continuation carries the original task's id; the parent's later sends do not.
+        yield* turns.finish({ ...later(2), delegatedTaskId: child.taskId }, "CONTINUED");
+        yield* TestClock.adjust("2 hours");
+        const written = yield* DateTime.now;
+        yield* turns.finish({ ...later(3), startedAt: written }, "LATEST");
+        yield* TestClock.adjust("3 hours");
+        yield* orchestrator.recoverDelegatedTasks;
+        const original = orchestrator
+          .getThreadProjection(parentThreadId)
+          .pipe(Effect.map(({ subagents }) => subagents.find((task) => task.id === child.taskId)!));
+        assert.isNull((yield* original).result);
+
+        yield* turns.command(false);
+        yield* orchestrator.recoverDelegatedTasks;
+        const settled = yield* original;
+        assert.equal(settled.completionDelivery?.state, "claimed");
+        assert.equal(settled.result, `Report written at ${DateTime.formatIso(written)}.\n\nLATEST`);
+      }),
+    );
+
+    it.effect.each([
+      { owner: "a follow-up", ending: "failed" },
+      { owner: "a follow-up", ending: "completed" },
+      { owner: "the original task", ending: "failed" },
+      { owner: "the original task", ending: "completed" },
+    ] as const)(
+      "an original task keeps its report when a later run of $owner $ending without one",
+      ({ owner, ending }) =>
+        Effect.gen(function* () {
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const now = yield* DateTime.now;
+          const name = `kept-report-${owner.replaceAll(" ", "-")}-${ending}`;
+          const parentThreadId = ThreadId.make(`thread:${name}-parent`);
+          const projectId = ProjectId.make(`project:${name}`);
+          const parentRunId = RunId.make(`run:${name}-parent`);
+          const rootNodeId = NodeId.make(`node:${name}-parent`);
+          yield* seedParentWithTerminalTask({
+            threadId: parentThreadId,
+            projectId,
+            runId: parentRunId,
+            rootNodeId,
+            taskId: NodeId.make(`node:${name}-seed`),
+            deliveryState: "acknowledged",
+            parentRunStatus: "completed",
+            now,
+          });
+          const child = yield* seedRestartCancelledChild({
+            parentThreadId,
+            projectId,
+            parentRunId,
+            rootNodeId,
+            name: `${name}-child`,
+            completionWake: "always",
+            continuationPending: false,
+            runStatus: "running",
+            now,
+          });
+          const turns = childTurns(name, parentThreadId, child.childThreadId);
+          yield* turns.command(true);
+          const first = (yield* orchestrator.getThreadProjection(child.childThreadId)).runs[0]!;
+          yield* turns.finish(first, null);
+          const later = (ordinal: number) =>
+            runEvent({
+              threadId: child.childThreadId,
+              runId: RunId.make(`run:${name}:${ordinal}`),
+              ordinal,
+              status: "completed",
+              now,
+            }).payload;
+          yield* turns.finish({ ...later(2), delegatedTaskId: child.taskId }, "ONLY REPORT");
+          yield* TestClock.adjust("1 minute");
+          yield* turns.finish(
+            {
+              ...later(3),
+              ...(owner === "a follow-up"
+                ? { delegatedTaskId: NodeId.make(`node:${name}-follow-up`) }
+                : {}),
+            },
+            null,
+            ending,
+          );
+          yield* turns.command(false);
+          yield* orchestrator.recoverDelegatedTasks;
+          const settled = (yield* orchestrator.getThreadProjection(parentThreadId)).subagents.find(
+            (task) => task.id === child.taskId,
+          )!;
+          assert.include(settled.result, "ONLY REPORT");
+          assert.equal(settled.completionDelivery?.state, "claimed");
+          assert.equal(settled.status, owner === "a follow-up" ? "completed" : ending);
+        }),
+    );
+
+    it.effect("a continuation that writes nothing keeps the report its cut run wrote", () =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const now = yield* DateTime.now;
+        const name = "cut-run-report";
+        const { parentThreadId, child } = yield* seedFinishedChildWithIdleParent(name);
+        const { childThreadId } = child;
+        const turns = childTurns(name, parentThreadId, childThreadId);
+        yield* turns.command(true);
+        const cut = yield* parentSend({ name, parentThreadId, childThreadId });
+        yield* turns.finish(cut, "CUT REPORT", "cancelled");
+        const continuation = runEvent({
+          threadId: childThreadId,
+          runId: RunId.make(`run:${name}:continuation`),
+          ordinal: cut.ordinal + 1,
+          status: "completed",
+          now,
+        }).payload;
+        yield* turns.finish(
+          {
+            ...continuation,
+            delegatedTaskId: cut.delegatedTaskId,
+            restartContinuationOfRunId: cut.id,
+          },
+          null,
+        );
+        yield* turns.command(false);
+        yield* orchestrator.recoverDelegatedTasks;
+        const task = (yield* orchestrator.getThreadProjection(parentThreadId)).subagents.find(
+          (row) => row.id === cut.delegatedTaskId,
+        );
+        assert.deepInclude(task, { status: "completed", result: "CUT REPORT" });
+      }),
+    );
+
+    it.effect("a follow-up's untagged wake that writes nothing keeps the follow-up's report", () =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const sink = yield* EventSink.EventSinkV2;
+        const now = yield* DateTime.now;
+        const name = "untagged-wake-report";
+        const { parentThreadId, child } = yield* seedFinishedChildWithIdleParent(name);
+        const { childThreadId } = child;
+        const turns = childTurns(name, parentThreadId, childThreadId);
+        yield* turns.command(true);
+        const spawn = (yield* orchestrator.getThreadProjection(childThreadId)).runs[0]!;
+        yield* turns.finish(spawn, "ORIGINAL REPORT");
+        const followUp = yield* parentSend({ name, parentThreadId, childThreadId });
+        yield* turns.finish(followUp, "FOLLOW-UP REPORT");
+        // The child's own subagent finishing wakes it in a run without a delegatedTaskId.
+        const wake = runEvent({
+          threadId: childThreadId,
+          runId: RunId.make(`run:${name}:wake`),
+          ordinal: followUp.ordinal + 1,
+          status: "completed",
+          now,
+        }).payload;
+        yield* sink.write({
+          commandId: reconcileCommandId(`${name}-wake`),
+          events: [
+            {
+              id: EventId.make(`event:${name}:wake`),
+              type: "message.updated",
+              threadId: childThreadId,
+              runId: wake.id,
+              occurredAt: now,
+              payload: {
+                id: wake.userMessageId,
+                threadId: childThreadId,
+                runId: wake.id,
+                nodeId: null,
+                role: "user",
+                text: "Delegated task finished.",
+                attachments: [],
+                streaming: false,
+                createdBy: "agent",
+                creationSource: "server",
+                delegatedCompletion: {
+                  parentRunId: followUp.id,
+                  generation: 1,
+                  taskIds: [NodeId.make(`node:${name}-grandchild`)],
+                },
+                createdAt: now,
+                updatedAt: now,
+              },
+            },
+          ],
+        });
+        yield* turns.finish(wake, null);
+        yield* turns.command(false);
+        yield* orchestrator.recoverDelegatedTasks;
+        const task = (yield* orchestrator.getThreadProjection(parentThreadId)).subagents.find(
+          (row) => row.id === followUp.delegatedTaskId,
+        );
+        assert.deepInclude(task, { status: "completed", result: "FOLLOW-UP REPORT" });
+      }),
+    );
+
+    it.effect.each(["one parent run", "two parent runs"] as const)(
+      "tasks of %s held by one background command each report, with their times",
+      (mode) =>
+        Effect.gen(function* () {
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const name = `held-together-${mode.replaceAll(" ", "-")}`;
+          const { parentThreadId, parentRunId, child } =
+            yield* seedFinishedChildWithIdleParent(name);
+          const { childThreadId } = child;
+          const turns = childTurns(name, parentThreadId, childThreadId);
+          yield* turns.command(true);
+          const older = yield* parentSend({ name: `${name}-older`, parentThreadId, childThreadId });
+          const olderAt = yield* DateTime.now;
+          yield* turns.finish(older, "OLDER");
+          if (mode === "two parent runs") yield* startParentRun(name, parentThreadId);
+          yield* TestClock.adjust("3 minutes");
+          const newer = yield* parentSend({ name: `${name}-newer`, parentThreadId, childThreadId });
+          const newerAt = yield* DateTime.now;
+          yield* turns.finish(newer, "NEWER");
+          yield* TestClock.adjust("20 minutes");
+          yield* turns.command(false);
+          yield* orchestrator.recoverDelegatedTasks;
+
+          const parent = yield* orchestrator.getThreadProjection(parentThreadId);
+          const tasks = [older, newer].map((run) =>
+            parent.subagents.find((task) => task.id === run.delegatedTaskId)!,
+          );
+          assert.deepEqual(
+            tasks.map((task) => [task.completionDelivery?.state, task.result]),
+            [
+              ["claimed", `Report written at ${DateTime.formatIso(olderAt)}.\n\nOLDER`],
+              ["claimed", `Report written at ${DateTime.formatIso(newerAt)}.\n\nNEWER`],
+            ],
+          );
+          const deliveries = parent.runs.flatMap((run) => {
+            const delivery = run.delegatedCompletion?.delivery;
+            return delivery == null ? [] : [[...delivery.taskIds]];
+          });
+          const ids = tasks.map((task) => task.id);
+          if (mode === "two parent runs") {
+            assert.sameDeepMembers(deliveries, [[ids[0]!], [ids[1]!]]);
+          } else {
+            assert.lengthOf(deliveries, 1);
+            assert.sameMembers(deliveries[0]!, ids);
+            assert.equal(tasks[0]!.runId, parentRunId);
+          }
+        }),
+    );
+
+    it.effect("a newer report leaves an undelivered result of another task in place", () =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const name = "keeps-undelivered";
+        const { parentThreadId, child } = yield* seedFinishedChildWithIdleParent(name);
+        const { childThreadId } = child;
+        const turns = childTurns(name, parentThreadId, childThreadId);
+        const older = yield* parentSend({ name: `${name}-older`, parentThreadId, childThreadId });
+        yield* turns.finish(older, "OLDER");
+        yield* orchestrator.recoverDelegatedTasks;
+        yield* TestClock.adjust("2 minutes");
+        const newer = yield* parentSend({ name: `${name}-newer`, parentThreadId, childThreadId });
+        yield* turns.finish(newer, "NEWER");
+        yield* orchestrator.recoverDelegatedTasks;
+        const claimed = (yield* orchestrator.getThreadProjection(parentThreadId)).runs.flatMap(
+          (run) => {
+            const delivery = run.delegatedCompletion?.delivery;
+            return delivery == null ? [] : [{ parentRunId: run.id, ...delivery }];
+          },
+        );
+        assert.lengthOf(claimed, 1);
+        const { parentRunId, generation, messageId, taskIds } = claimed[0]!;
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          createdBy: "agent",
+          creationSource: "server",
+          origin: { kind: "system", event: "delegated completion" },
+          commandId: CommandId.make(`command:${name}-wake`),
+          threadId: parentThreadId,
+          messageId,
+          text: "Delegated tasks completed",
+          attachments: [],
+          modelSelection,
+          dispatchMode: { type: "queue_after_active" },
+          delegatedCompletion: { parentRunId, generation, taskIds },
+        });
+        const parent = yield* orchestrator.getThreadProjection(parentThreadId);
+        const section = (run: OrchestrationV2Run, text: string) => {
+          const task = parent.subagents.find((row) => row.id === run.delegatedTaskId)!;
+          return `(${task.id}) [completed], finished ${DateTime.formatIso(task.completedAt!)}:\n${text}`;
+        };
+        const text = parent.messages.find((message) => message.id === messageId)!.text;
+        assert.include(text, section(newer, "NEWER"));
+        assert.include(text, section(older, "OLDER"));
+        assert.isBelow(text.indexOf("NEWER"), text.indexOf("OLDER"));
       }),
     );
 

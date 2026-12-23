@@ -21,6 +21,7 @@ import {
   persistClientSettingsUpdate,
   prepareModelPreferencesPatch,
 } from "./useSettings";
+import { DEFAULT_SIDEBAR_LIST } from "../components/sidebar/sidebarFields";
 import * as Schema from "effect/Schema";
 import { removeLocalStorageItem, setLocalStorageItem } from "./useLocalStorage";
 import { applyServerSettingsPatch } from "@weave/shared/serverSettings";
@@ -43,42 +44,6 @@ describe("client settings hydration", () => {
   };
   const onboardingCompletedAt = "2026-09-05T12:00:00.000Z";
   const complete = (current: ClientSettings) => ({ ...current, onboardingCompletedAt });
-
-  it.each([false, true])("restores legacy dense rows with wrapping set to %s", async (wrap) => {
-    const legacyKey = "weave:sidebar:dense-rows";
-    setLocalStorageItem(legacyKey, true, Schema.Boolean);
-    try {
-      persistenceMocks.getClientSettings.mockResolvedValue({
-        ...DEFAULT_CLIENT_SETTINGS,
-        sidebarThreadTitleWrap: wrap,
-      });
-
-      await ensureClientSettingsHydrated();
-
-      expect(getClientSettings()).toMatchObject({
-        sidebarThreadTitleWrap: wrap,
-        sidebarThreadDenseRows: !wrap,
-      });
-    } finally {
-      removeLocalStorageItem(legacyKey);
-    }
-  });
-
-  it("keeps wrapping when both row preferences were saved as enabled", async () => {
-    const conflictingSettings = {
-      ...DEFAULT_CLIENT_SETTINGS,
-      sidebarThreadTitleWrap: true,
-      sidebarThreadDenseRows: true,
-    };
-    persistenceMocks.getClientSettings.mockResolvedValue(conflictingSettings);
-
-    await ensureClientSettingsHydrated();
-
-    expect(getClientSettings()).toMatchObject({
-      sidebarThreadTitleWrap: true,
-      sidebarThreadDenseRows: false,
-    });
-  });
 
   it("waits for saved model preferences before applying the first server edit", async () => {
     const provider = ProviderInstanceId.make("codex_work");
@@ -204,28 +169,114 @@ describe("client settings hydration", () => {
   });
 });
 
-describe("persistClientSettingsPatch", () => {
-  it("turns off the other sidebar row preference in the same settings write", async () => {
-    __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
-    await persistClientSettingsPatch({ sidebarThreadTitleWrap: true });
+describe("the sidebar an older version saved", () => {
+  const load = async (settings: Partial<ClientSettings>, browser: Record<string, unknown>) => {
+    for (const [key, value] of Object.entries(browser)) {
+      setLocalStorageItem(`weave:sidebar:${key}`, value, Schema.Unknown);
+    }
+    try {
+      persistenceMocks.getClientSettings.mockResolvedValue({
+        ...DEFAULT_CLIENT_SETTINGS,
+        ...settings,
+      });
+      await ensureClientSettingsHydrated();
+      return getClientSettings();
+    } finally {
+      for (const key of Object.keys(browser)) removeLocalStorageItem(`weave:sidebar:${key}`);
+    }
+  };
 
-    const dense = { sidebarThreadDenseRows: true };
-    const secondWrite = persistClientSettingsPatch(dense);
-    expect(getClientSettings()).toMatchObject({ ...dense, sidebarThreadTitleWrap: false });
-    await secondWrite;
-    expect(persistenceMocks.setClientSettings).toHaveBeenLastCalledWith(
-      expect.objectContaining({ ...dense, sidebarThreadTitleWrap: false }),
+  it("keeps the grouping, order and row choices", async () => {
+    const { sidebarList } = await load(
+      { sidebarThreadDenseRows: false, sidebarThreadSmallText: true },
+      { "group-by": "project", "thread-order": "fixed", "thread-numbers": true },
     );
-
-    const wrapped = { sidebarThreadTitleWrap: true };
-    const thirdWrite = persistClientSettingsPatch(wrapped);
-    expect(getClientSettings()).toMatchObject({ ...wrapped, sidebarThreadDenseRows: false });
-    await thirdWrite;
-    expect(persistenceMocks.setClientSettings).toHaveBeenLastCalledWith(
-      expect.objectContaining({ ...wrapped, sidebarThreadDenseRows: false }),
-    );
+    expect(sidebarList).toMatchObject({
+      group: "project",
+      folders: true,
+      density: "detailed",
+      order: "fixed",
+    });
+    expect(sidebarList?.changes.detailed).toMatchObject({ numbers: true, small: true });
   });
 
+  it.each([
+    { groupBy: "named", list: { group: "none", folders: true } },
+    { groupBy: "none", list: { group: "none", folders: false } },
+    { groupBy: "computer", list: { group: "computer", folders: false } },
+  ])("shows folders only where $groupBy did", async ({ groupBy, list }) => {
+    expect((await load({}, { "group-by": groupBy })).sidebarList).toMatchObject(list);
+  });
+
+  // Fixed was the old default, so a hand order is the only trace that the user ordered threads.
+  it("keeps a hand order Fixed where the order was never chosen", async () => {
+    const browser = {
+      "group-presentation:v1": {
+        groups: [],
+        ungroupedOrder: [],
+        ungroupedCollapsed: false,
+        fixedUngroupedOrder: ["two", "one"],
+      },
+    };
+    expect(await load({}, browser)).toMatchObject({
+      sidebarList: { order: "fixed" },
+      sidebarThreadOrder: ["two", "one"],
+    });
+    __resetClientSettingsPersistenceForTests();
+    const chosen = await load({}, { ...browser, "thread-order": "recency" });
+    expect(chosen.sidebarList?.order).toBe("recency");
+  });
+
+  it("saves no list when nothing was customized", async () => {
+    const { sidebarList } = await load({ sidebarThreadDenseRows: false }, { "dense-rows": false });
+    expect(sidebarList).toBeUndefined();
+  });
+
+  it("moves what the browser kept into the settings, which then win", async () => {
+    const list = { ...DEFAULT_SIDEBAR_LIST, density: "detailed" as const };
+    const content = {
+      group: "none" as const,
+      folders: true,
+      density: "compact" as const,
+      order: "recency" as const,
+      fields: {},
+    };
+    const kept = {
+      sidebarList: list,
+      sidebarSavedViews: { views: [{ id: "v", name: "Mine", content }], appliedId: "v" },
+      sidebarArcOrder: ["b", "a"],
+      sidebarClosedArcs: ["a"],
+      sidebarArcHomes: { thread: "b" },
+      sidebarThreadOrder: ["two", "one"],
+    };
+    const browser = {
+      list,
+      "saved-views": kept.sidebarSavedViews,
+      "arc-order": kept.sidebarArcOrder,
+      "arcs-collapsed": kept.sidebarClosedArcs,
+      "arc-choices": kept.sidebarArcHomes,
+      "group-presentation:v1": {
+        groups: [],
+        ungroupedOrder: [],
+        ungroupedCollapsed: false,
+        fixedUngroupedOrder: kept.sidebarThreadOrder,
+      },
+    };
+    expect(await load({}, browser)).toMatchObject(kept);
+    await persistClientSettingsPatch({ wordWrap: false });
+    expect(persistenceMocks.setClientSettings).toHaveBeenLastCalledWith(
+      expect.objectContaining(kept),
+    );
+
+    __resetClientSettingsPersistenceForTests();
+    expect((await load({ sidebarArcOrder: ["a", "b"] }, browser)).sidebarArcOrder).toEqual([
+      "a",
+      "b",
+    ]);
+  });
+});
+
+describe("persistClientSettingsPatch", () => {
   it("waits for settings writes in request order", async () => {
     __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
     let finishFirst!: () => void;

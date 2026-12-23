@@ -5,7 +5,8 @@ import {
   type EnvironmentId,
   type ResolvedKeybindingsConfig,
 } from "@weave/contracts";
-import { useEffect } from "react";
+import { useContext, useEffect } from "react";
+import { OutgoingConversationCheck } from "../../threadHandoff";
 
 import { usePreferredEditor } from "../../editorPreferences";
 import { editorLabelForPlatform } from "../../editorLabels";
@@ -32,7 +33,7 @@ export function registerOpenFavoriteEditorCommand(): () => void {
         const button = [
           ...document.querySelectorAll<HTMLButtonElement>(`[${OPEN_FAVORITE_EDITOR_ATTRIBUTE}]`),
         ].at(-1);
-        if (button === undefined || button.disabled) return false;
+        if (button === undefined || button.disabled || button.closest("[inert]")) return false;
         event.preventDefault();
         button.click();
       },
@@ -54,6 +55,7 @@ export function useOpenFavoriteEditorShortcut({
   availableEditors: ReadonlyArray<EditorId>;
   openInCwd: string | null;
 }) {
+  const isOutgoing = useContext(OutgoingConversationCheck);
   const openInEditorMutation = useAtomCommand(shellEnvironment.openInEditor, "open in editor");
   const remote = useRemoteOpenState(environmentId);
   const remoteCapableEditors = useRemoteCapableEditors();
@@ -68,7 +70,7 @@ export function useOpenFavoriteEditorShortcut({
     return registerCommands(
       {
         "editor.openFavorite": (event) => {
-          if (event.repeat || !openInCwd || !preferredEditor) return false;
+          if (isOutgoing() || event.repeat || !openInCwd || !preferredEditor) return false;
           const label = editorLabelForPlatform(preferredEditor, navigator.platform);
           if (remote.mode === "remote-links") {
             const url = buildRemoteOpenUrl({
@@ -98,6 +100,7 @@ export function useOpenFavoriteEditorShortcut({
   }, [
     enabled,
     environmentId,
+    isOutgoing,
     keybindings,
     openInCwd,
     openInEditorMutation,

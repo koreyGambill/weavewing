@@ -1,3 +1,5 @@
+import { threadHandoffStore } from "../threadHandoff";
+import { resolveThreadRouteTarget, threadRouteTargetKey } from "../threadRoutes";
 import {
   type EnvironmentThreadShell,
   type PendingSubagentRequest,
@@ -131,11 +133,15 @@ export function startThreadNotifications(
       openToasts.delete(key);
     }
   };
-  const activeThread = () =>
-    (router.state.matches.at(-1)?.params ?? {}) as {
-      environmentId?: EnvironmentId;
-      threadId?: ThreadId;
-    };
+  // The thread the user can really see. A thread passed quickly is on the route but never shown.
+  const activeThread = (): { environmentId?: EnvironmentId; threadId?: ThreadId } => {
+    const target = resolveThreadRouteTarget(router.state.matches.at(-1)?.params ?? {});
+    if (target?.kind !== "server") return {};
+    const { opening, presentedKey } = threadHandoffStore.getState();
+    const shown =
+      !opening && (presentedKey === undefined || presentedKey === threadRouteTargetKey(target));
+    return shown ? target.threadRef : {};
+  };
   const closeOpenedThreadToasts = () => {
     const { environmentId, threadId } = activeThread();
     if (environmentId === undefined || threadId === undefined) return;
@@ -691,6 +697,7 @@ export function startThreadNotifications(
     registry.subscribe(environmentThreadShells.threadRefsAtom, closeHiddenPending),
   ];
   const unsubscribeRoute = router.subscribe("onResolved", closeOpenedThreadToasts);
+  const unsubscribeHandoff = threadHandoffStore.subscribe(closeOpenedThreadToasts);
   onSettings();
 
   return () => {
@@ -698,6 +705,7 @@ export function startThreadNotifications(
     unsubscribeEnvironmentIds();
     for (const unsubscribe of unsubscribeHidden) unsubscribe();
     unsubscribeRoute();
+    unsubscribeHandoff();
     for (const entry of watched.values()) entry.unsubscribe();
     watched.clear();
     stopChannelSettings();

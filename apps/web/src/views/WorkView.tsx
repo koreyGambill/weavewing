@@ -54,7 +54,7 @@ function TabLoading() {
 
 const WORK_TAB_LABELS: Record<WorkTab, { readonly full: string; readonly short?: string }> = {
   "work-map:workmap": { full: "Workmap" },
-  "work-map:initiative": { full: "Initiative" },
+  "work-map:initiative": { full: "Arc" },
   "work-map:map": { full: "Environments", short: "Envs" },
   "work-map:activity": { full: "Activity" },
   "work-map:pull-requests": { full: "Pull requests", short: "PRs" },

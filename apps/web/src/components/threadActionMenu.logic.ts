@@ -23,9 +23,6 @@ export type ThreadActionMenuId =
   | "snooze"
   | `snooze:${string}`
   | "unsnooze"
-  | "group"
-  | `group:${string}`
-  | "group-none"
   | "group-new"
   | "move-up"
   | "move-down"
@@ -115,13 +112,6 @@ export interface ThreadActionMenuState {
   readonly snoozePresets: ReadonlyArray<SnoozePreset>;
   /** Whether this connection can change a thread's working folder. */
   readonly canChangeFolder?: boolean;
-  /** The sidebar's own groups, offered for an active thread; they live on this device. */
-  readonly groups?: {
-    readonly options: ReadonlyArray<{ readonly id: string; readonly name: string }>;
-    readonly current: string | null;
-    /** Ungrouped's header name, or "Ungrouped" when it has no header. */
-    readonly ungroupedName: string;
-  } | null;
   /** Set when Active keeps a manual order that Move up and down can change. */
   readonly order?: {
     readonly canMoveUp: boolean;
@@ -228,40 +218,12 @@ export function buildThreadActionMenuItems(
               },
         ]
       : []),
-    ...(state.groups
-      ? [
-          {
-            id: "group" as const,
-            label: "Move to group",
-            icon: "folder-tree",
-            separatorBefore: true,
-            children: [
-              ...state.groups.options.map((group) => ({
-                id: `group:${group.id}` as const,
-                label: group.name,
-                checked: state.groups?.current === group.id,
-              })),
-              {
-                id: "group-none" as const,
-                label: state.groups.ungroupedName,
-                checked: state.groups.current === null,
-              },
-              {
-                id: "group-new" as const,
-                label: "New group…",
-                icon: "folder-plus",
-                separatorBefore: true,
-              },
-            ],
-          },
-        ]
-      : []),
     ...(state.order
       ? [
           {
             id: "move-up" as const,
             label: "Move up",
-            separatorBefore: !state.groups,
+            separatorBefore: true,
             disabled: !state.order.canMoveUp,
           },
           { id: "move-down" as const, label: "Move down", disabled: !state.order.canMoveDown },
