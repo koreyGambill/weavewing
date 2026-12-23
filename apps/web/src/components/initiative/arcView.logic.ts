@@ -61,6 +61,7 @@ export function arcView(
   section: InitiativeSection,
   threads: readonly EnvironmentThreadShell[],
   scope: GoalRequestScope,
+  known: ReadonlySet<string>,
 ): ArcView {
   const { projection, environmentId, initiative, rows } = section;
   const context = { threads, live: scope.live };
@@ -71,6 +72,7 @@ export function arcView(
     rows,
     threads,
     scope,
+    known,
   );
   const { unreadable, unavailable } = initiativeRequests(
     projection,

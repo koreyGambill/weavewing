@@ -3,7 +3,7 @@ import type { EnvironmentId } from "@weave/contracts";
 import { ensureLocalApi } from "../../localApi";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { readThreadShells } from "../../state/entities";
-import { groupProjectionsAtom } from "../../state/groups";
+import { groupProjectionsAtom, knownGroupsAtom } from "../../state/groups";
 import { liveShellEnvironmentIdsAtom } from "../../state/shell";
 import { waitingCardsEnvironmentIdsAtom } from "../../state/threadQuestions";
 import { arcView } from "./arcView.logic";
@@ -49,7 +49,7 @@ export async function confirmCloseArc(environmentId: EnvironmentId, groupId: str
     undefined,
   ).find((candidate) => candidate.initiative.id === groupId);
   if (!section) return true;
-  const view = arcView(section, threads, scope);
+  const view = arcView(section, threads, scope, appAtomRegistry.get(knownGroupsAtom));
   const question = closeArcQuestion(initiative.name, {
     goals: section.rows.filter(({ goal }) => !goalFinished(goal.status)).length,
     asks: view.needsYou,

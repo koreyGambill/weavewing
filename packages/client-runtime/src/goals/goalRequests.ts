@@ -50,7 +50,8 @@ export interface GoalRequestIndex {
   readonly truncated: ReadonlySet<string>;
 }
 
-const groupKey = (environmentId: EnvironmentId, groupId: string) => `${environmentId}:${groupId}`;
+export const groupKey = (environmentId: EnvironmentId, groupId: string) =>
+  `${environmentId}:${groupId}`;
 
 /** The requests tagged with one group of one environment's projection. */
 export function groupRequests(

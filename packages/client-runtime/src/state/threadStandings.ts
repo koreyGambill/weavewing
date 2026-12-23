@@ -5,6 +5,7 @@ import { scopedThreadKey } from "../environment/index.ts";
 import { initiativesByThread, openGoalsByThread } from "../goals/goals.ts";
 import {
   arcAttention,
+  knownGroups,
   NO_ATTENTION,
   threadActivities,
   type ArcAttention,
@@ -106,11 +107,12 @@ export function createThreadStandingAtoms(input: {
         live: get(input.liveEnvironmentIdsAtom),
         questionsOn: get(input.waitingCardsEnvironmentIdsAtom),
       };
+      const known = knownGroups(get(input.projectionsAtom));
       const attention = new Map<string, ArcAttention>();
       for (const [environmentId, projection] of get(input.projectionsAtom))
         for (const arc of projection.groups) {
           if (arc.kind !== "initiative") continue;
-          const asks = arcAttention(projection, environmentId, arc, threads, scope);
+          const asks = arcAttention(projection, environmentId, arc, threads, scope, known);
           if (asks !== NO_ATTENTION) attention.set(arcKey(environmentId, arc.id), asks);
         }
       return attention;

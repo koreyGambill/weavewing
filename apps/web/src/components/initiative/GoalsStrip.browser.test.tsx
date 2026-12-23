@@ -82,8 +82,10 @@ vi.mock("../../../../../packages/client-runtime/src/connection/driver.ts", async
 
 vi.mock(import("../../rpc/requestLatencyState"), async (original) => ({
   ...(await original()),
-  trackRpcRequestSent: () => {},
+  trackRpcRequestSent: (_id, method) => void sentRequests.push(method),
 }));
+/** Every request the app has sent to the host, by method. */
+const sentRequests: string[] = [];
 
 // Each arc in the list works out which goals it lists, once per time it is drawn anew.
 const drawnArcs: string[] = [];
@@ -1700,18 +1702,18 @@ it.effect(
           await act(() => history.forward());
           await expect.element(arcHeading("First goal")).toBeVisible();
         }
-        const { arc, workTab } = useToolSidebarStore.getState();
+        // A reload starts from what the browser has stored, and nothing else.
+        const { name, storage } = useToolSidebarStore.persist.getOptions();
+        const stored = localStorage.getItem(name!);
+        expect(storage).toBeDefined();
+        useToolSidebarStore.setState(useToolSidebarStore.getInitialState());
+        expect(useToolSidebarStore.getState().arc).toBeNull();
+        localStorage.setItem(name!, stored!);
+        await useToolSidebarStore.persist.rehydrate();
         const router = getRouter(
           createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${fixture.lead.id}`] }),
         );
         await router.load();
-        useToolSidebarStore.setState({
-          ...useToolSidebarStore.getInitialState(),
-          arc,
-          workTab,
-          view: "work-map",
-          open: true,
-        });
         await using _reopened = await render(<AppRoot router={router} />, { router: false });
         await expect.element(arcHeading("First goal")).toBeVisible();
       });
@@ -1751,8 +1753,8 @@ it.effect("keeps a question in amber on a finished goal and in a closed arc", ()
       await confirmClose(/^1 goal is not finished, and 5 things need you\./);
       await expect.element(page.getByRole("button", { name: "Reopen arc" })).toBeVisible();
       await page.getByRole("button", { name: "All arcs" }).click();
-      // Closing it settles its marks and what its threads want, but answers no question in it.
-      await asks(2);
+      // Closing it answers nothing.
+      await asks(5);
     });
   }),
 );
@@ -1760,6 +1762,10 @@ it.effect("keeps a question in amber on a finished goal and in a closed arc", ()
 it.effect("leaves the wide view for an answer, and Back returns to the goal that asked", () =>
   Effect.gen(function* () {
     using fixture = yield* setup({ requests: true });
+    // The thread's chat gets no card for the question, as when a handoff carried it over.
+    using _questions = answerRpc(WS_METHODS.threadWorkspaceGet, ({ threadId }) =>
+      Effect.succeed<ThreadWorkspace>({ ...emptyWorkspace, threadId, questions: [] }),
+    );
     yield* Effect.promise(async () => {
       await using app = await openApp(
         `${fixture.goalUrl(fixture.firstId)}&returnEnvironment=${ENVIRONMENT_ID}&returnThread=${fixture.lead.id}`,
@@ -1790,9 +1796,17 @@ it.effect("leaves the wide view for an answer, and Back returns to the goal that
       await arcPage()
         .getByRole("button", { name: /^Answer: / })
         .click();
-      await expect.poll(() => panel.getState().open).toBe(false);
+      await expect.poll(() => app.appRouter.state.location.pathname).toContain(fixture.helper.id);
       await expect.element(page.getByRole("region", { name: "Arc" })).not.toBeInTheDocument();
-      expect(app.appRouter.state.location.pathname).toContain(fixture.helper.id);
+      // Without a card in the chat, the question opens in the panel.
+      await expect.element(page.getByRole("complementary", { name: "Side panel" })).toBeVisible();
+      await expect
+        .poll(() =>
+          [...document.querySelectorAll('[data-waiting-row][aria-expanded="true"]')].map((row) =>
+            row.getAttribute("data-waiting-row"),
+          ),
+        )
+        .toEqual([`${ENVIRONMENT_ID}:${fixture.helper.id}:questions:key-Q1`]);
       await act(() => history.back());
       await expect.element(arcHeading("First goal")).toBeVisible();
     });
@@ -1942,8 +1956,7 @@ it.effect("reads the history only of arcs it sums up, and again only when they c
       await search.fill("");
       await expect.element(arcRow("Third goal")).not.toBeInTheDocument();
       await expect.poll(() => arcLines()[1]).toContain("Added: First goal");
-      // An answer this quick is old by the time its line mounts, so it is read again at once.
-      expect([...new Set(read())]).toEqual(["Improve navigation"]);
+      expect(read().filter((name) => name !== "Improve navigation")).toEqual([]);
     });
     yield* block("Third goal");
     yield* Effect.promise(async () => {
@@ -1955,6 +1968,66 @@ it.effect("reads the history only of arcs it sums up, and again only when they c
       await expect.element(arcRow("First goal")).toHaveAccessibleDescription("First goal");
       // One read, for the second change: the first was in another arc.
       expect(read()).toEqual(["Improve navigation"]);
+    });
+  }),
+);
+
+it.effect(
+  "asks the host for nothing while searching, and then only for the arc that is chosen",
+  () =>
+    Effect.gen(function* () {
+      const fixture = yield* Effect.acquireDisposable(
+        setup({ catalogue: true, secondLead: true, requests: true, wider: true }),
+      );
+      const related = fixture.groups.find(({ name }) => name === "Third goal")!.parentId!;
+      const url = `/initiatives/${related}?initiativeEnvironment=${ENVIRONMENT_ID}`;
+      yield* Effect.acquireDisposable(Effect.promise(() => openApp(url)));
+      yield* Effect.promise(async () => {
+        await expect.element(arcRow("Third goal")).toBeVisible();
+        await expect.element(arcRow("Improve navigation")).toHaveAccessibleName(/\b5 need you\b/);
+        await expect.poll(() => fixture.loadHistory.mock.calls.length).toBeGreaterThan(0);
+        const search = arcPage().getByRole("searchbox", { name: "Search arcs and goals" });
+        sentRequests.length = 0;
+        await search.fill("o");
+        // Its question shows by the words the list already has.
+        await expect
+          .element(arcRow("First goal"))
+          .toHaveAccessibleDescription("Which callback host?");
+        await expect.element(arcRow("Review the draft")).toBeVisible();
+        await expect.element(arcRow("About Improve navigation")).not.toBeInTheDocument();
+        // The open arc's own history may still be on its way.
+        const asked = () => fixture.loadHistory.mock.calls.map(([input]) => input.initiativeId);
+        expect(sentRequests.filter((method) => method !== WS_METHODS.groupsHistory)).toEqual([]);
+        expect(asked()).not.toContain(fixture.initiativeId);
+        sentRequests.length = 0;
+
+        fixture.loadHistory.mockClear();
+        await arcRow("Improve navigation").click();
+        await expect.element(arcRow("About Improve navigation")).toBeVisible();
+        await expect
+          .poll(() => new Set(sentRequests))
+          .toEqual(new Set([WS_METHODS.groupsHistory, WS_METHODS.threadWorkspaceGet]));
+        expect(new Set(asked())).toEqual(new Set([fixture.initiativeId]));
+      });
+    }),
+);
+
+it.effect("says when an arc's latest change could not be read, and reads it again", () =>
+  Effect.gen(function* () {
+    using fixture = yield* setup();
+    yield* Effect.promise(async () => {
+      const read = fixture.loadHistory.getMockImplementation()!;
+      fixture.loadHistory.mockImplementation(
+        () => Effect.fail(new GroupError({ reason: "group-not-found" })) as never,
+      );
+      await using _app = await openApp(fixture.pageUrl);
+      const digest = arcRow("About Improve navigation");
+      await expect.element(digest.getByText("Could not load the latest change.")).toBeVisible();
+      fixture.loadHistory.mockImplementation(read);
+      await digest.getByRole("button", { name: "Retry" }).click();
+      await expect.element(digest.getByText("Added: First goal")).toBeVisible();
+      // Retrying is not opening the summary.
+      await expect.element(digest).toBeVisible();
     });
   }),
 );

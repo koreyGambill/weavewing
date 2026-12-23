@@ -24,6 +24,7 @@ import { RelativeTime } from "../RelativeTime";
 import { resolveThreadStatusPill } from "../Sidebar.logic";
 import { SidebarArcMark } from "../sidebar/SidebarHeadingMarks";
 import { useOpenGoals } from "../sidebar/useOpenGoals";
+import { knownGroupsAtom } from "../../state/groups";
 import { useThreadActivity } from "../../state/threadStandings";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
@@ -131,7 +132,7 @@ export function ArcSummary({
     )
     .toSorted((a, b) => Date.parse(b.record.recordedAt) - Date.parse(a.record.recordedAt));
   const offline = section.activity === "Activity offline";
-  const { own, unsure, unloaded } = arcView(section, threads, scope);
+  const { own, unsure, unloaded } = arcView(section, threads, scope, useAtomValue(knownGroupsAtom));
   return (
     <article aria-label={initiative.name} className="min-w-0 space-y-6">
       <header>

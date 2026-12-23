@@ -21,7 +21,7 @@ const pending = new Map<string, RevealRequest>();
  * loaded yet, and runs `notFound` once when no open timeline can find it. "pending" means no
  * timeline is open yet, so the next one to mount serves the request.
  */
-function requestQuestionReveal(
+export function requestQuestionReveal(
   threadKey: string,
   target: string,
   notFound: () => void,
