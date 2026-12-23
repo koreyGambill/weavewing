@@ -3932,12 +3932,19 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                 ), turn_anchors AS (
                   SELECT ordinal, payload_json
                   FROM (
-                    SELECT ordinal, payload_json
-                    FROM eligible
-                    WHERE type = 'user_message'
-                      AND json_extract(payload_json, '$.inputIntent') IN ('turn_start', 'queued_turn')
+                    SELECT start.ordinal, start.payload_json
+                    -- Walk the user messages alone, newest first. Through eligible, SQLite reads
+                    -- every newer row of the thread to learn its type.
+                    FROM (
+                      SELECT rowid AS item_rowid, ordinal
+                      FROM orchestration_v2_projection_turn_items
+                        INDEXED BY orchestration_v2_projection_turn_items_user_message_idx
+                      WHERE thread_id = ${threadId} AND type = 'user_message'
+                    ) AS message
+                    CROSS JOIN eligible AS start ON start.item_rowid = message.item_rowid
+                    WHERE json_extract(start.payload_json, '$.inputIntent') IN ('turn_start', 'queued_turn')
                       AND ${window.userTurnLimit ?? null} IS NOT NULL
-                    ORDER BY ordinal DESC
+                    ORDER BY message.ordinal DESC
                     LIMIT ${THREAD_HISTORY_MAX_RAW_TURNS + 2}
                   )
                   UNION ALL
@@ -10461,14 +10468,17 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
               WHERE request.thread_id = t.thread_id AND request.status = 'pending'
             )
             -- Same predicates as the shell's pending item and link reads, for their partial indexes.
+            -- Unhinted, SQLite seeks the index of every item, several cold pages for each thread.
             OR EXISTS (
               SELECT 1 FROM orchestration_v2_projection_turn_items item
+                INDEXED BY orchestration_v2_projection_turn_items_shell_pending_idx
               WHERE item.thread_id = t.thread_id
                 AND item.type IN ('command_execution', 'dynamic_tool', 'subagent')
                 AND item.status NOT IN ('completed', 'interrupted', 'failed', 'cancelled')
             )
             OR EXISTS (
               SELECT 1 FROM orchestration_v2_projection_turn_items link_request
+                INDEXED BY orchestration_v2_projection_turn_items_waiting_link_idx
               WHERE link_request.thread_id = t.thread_id
                 AND link_request.type = 'link_request' AND link_request.status = 'waiting'
             )

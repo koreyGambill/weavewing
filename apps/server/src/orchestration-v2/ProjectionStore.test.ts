@@ -5253,6 +5253,23 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         blockedLookup?.detail ?? "",
         "turn_items_thread_type_idx (thread_id=? AND type=?)",
       );
+      // The search for turn starts walks the user messages, not every row down to them.
+      const anchorsQuery = deferredStatements.find((statement) =>
+        statement.includes("turn_anchors AS"),
+      );
+      assert.isDefined(anchorsQuery);
+      // SQLite breaks a tie between indexes by the newest, and long-lived databases hold this one
+      // after the user message index.
+      yield* sql`DROP INDEX orchestration_v2_projection_turn_items_thread_ordinal_idx`;
+      yield* sql`CREATE INDEX orchestration_v2_projection_turn_items_thread_ordinal_idx
+        ON orchestration_v2_projection_turn_items(thread_id, ordinal, turn_item_id)`;
+      const anchorsPlan = (yield* sql.unsafe<{ readonly detail: string }>(
+        `EXPLAIN QUERY PLAN ${anchorsQuery}`,
+      ))
+        .map((row) => row.detail)
+        .join("\n");
+      assert.include(anchorsPlan, "turn_items_user_message_idx");
+      assert.notInclude(anchorsPlan, "turn_items_thread_ordinal_idx");
       assert.lengthOf(deferred.projection.visibleTurnItems, 3);
       assert.strictEqual(deferred.projection.visibleTurnItems[0]?.sourceItemId, promptId);
       const anchor = deferred.projection.visibleTurnItems[1]!;
