@@ -162,7 +162,7 @@ it("lists a thread under one of its arcs, names the others, and opens it from wh
   await expect.poll(() => router.state.location.pathname).toContain(lead.id);
 });
 
-it("moves an arc into the folder it is dropped on, and shows where first", async () => {
+it("highlights the folder an arc is dragged over in Recency, and moves the arc there", async () => {
   await using stack = new AsyncDisposableStack();
   const { arcs, folder, groupCommands } = await mountArcs(stack);
   const heading = (testId: string, name: string) =>
@@ -195,13 +195,14 @@ it("moves an arc into the folder it is dropped on, and shows where first", async
   };
   await drag("dragstart", arc);
   await drag("dragover", shelf.element());
-  const line = page.getByTestId("sidebar-group-drop-indicator").element();
-  expect(line.getBoundingClientRect().top).toBeCloseTo(
-    shelf.element().getBoundingClientRect().bottom,
-    -1,
-  );
-  await drag("drop", shelf.element());
+  // Recency decides the place, so a line would point at the wrong one.
   expect(document.querySelector('[data-testid="sidebar-group-drop-indicator"]')).toBeNull();
+  const area = page.getByTestId("sidebar-group-drop-area").element().getBoundingClientRect();
+  const row = shelf.element().getBoundingClientRect();
+  expect(area.top).toBeCloseTo(row.top);
+  expect(area.bottom).toBeGreaterThan(row.bottom);
+  await drag("drop", shelf.element());
+  expect(document.querySelector('[data-testid="sidebar-group-drop-area"]')).toBeNull();
   await vi.waitFor(() =>
     expect(groupCommands).toHaveBeenLastCalledWith([
       { type: "group.move", groupId: arcs[1]!.id, parentId: folder.id, order: 0 },

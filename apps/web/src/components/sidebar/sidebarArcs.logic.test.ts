@@ -287,6 +287,19 @@ describe("threads placed among the arcs", () => {
     expect(loose).toEqual(["y"]);
   });
 
+  it("keeps a thread's forks with it", () => {
+    const fork = thread("fork", 7, {
+      lineage: {
+        parentThreadId: ThreadId.make("x"),
+        relationshipToParent: "fork",
+        rootThreadId: ThreadId.make("x"),
+      },
+    } as Partial<SidebarArcThread>);
+    const { loose, result } = layout(groups, [...threads, fork], { entryOrder: [key("x")] });
+    expect(loose).toEqual(["y"]);
+    expect(result.entries[0]).toMatchObject({ thread: { id: "x" }, forks: [{ id: "fork" }] });
+  });
+
   it("keeps them below in Recency, which has no hand order", () => {
     const { loose } = layout(groups, threads, { order: "recency", entryOrder: [key("x")] });
     expect(loose).toEqual(["y", "x"]);
@@ -367,16 +380,19 @@ describe("the order of arcs and loose threads", () => {
   it("follows the hand order, with arcs not placed yet last", () => {
     expect(order({ manualOrder: ["new"] })).toEqual(["new", "old"]);
     expect(order({ manualOrder: ["new"], newThreads: "top" })).toEqual(["old", "new"]);
-    expect(moveSidebarEntries(["a", "b", "c"], ["c"], { id: "a", side: "before" })).toEqual([
-      "c",
-      "a",
-      "b",
-    ]);
-    expect(moveSidebarEntries(["a", "b", "c"], ["a"], { id: "b", side: "after" })).toEqual([
-      "b",
-      "a",
-      "c",
-    ]);
+  });
+
+  it.each([
+    { moved: "c", beside: "a", side: "before", order: ["c", "a", "b"] },
+    { moved: "a", beside: "b", side: "after", order: ["b", "a", "c"] },
+    // Threads above the place join the hand order; the ones below it stay out.
+    { moved: "a", beside: "x", side: "before", order: ["b", "c", "a"] },
+    { moved: "a", beside: "y", side: "before", order: ["b", "c", "x", "a"] },
+    { moved: "c", beside: "z", side: "after", order: ["a", "b", "x", "y", "z", "c"] },
+  ] as const)("moves $moved $side $beside", ({ moved, beside, side, order }) => {
+    const entries = ["a", "b", "c"];
+    const level = { entries, below: ["x", "y", "z"] };
+    expect(moveSidebarEntries(entries, [moved], { id: beside, side }, level)).toEqual(order);
   });
 
   it("gives shown entries a place without moving those a filter hides", () => {

@@ -144,8 +144,26 @@ export interface SidebarShelfDrop extends Omit<SidebarShelfHit, "section"> {
   readonly verb: SidebarDropVerb | null;
 }
 
+/** Part of the list a drop highlights, where it chooses a folder but not a place in it. */
+interface SidebarDropRegion {
+  readonly top: number;
+  readonly height: number;
+}
+
+/** What a drag among arcs and folders can land beside or in, in list coordinates. */
+export interface SidebarDropPlaces {
+  readonly blocks: readonly SidebarDropBlock[];
+  /** Each folder, and under null what lies outside them. */
+  readonly regions: ReadonlyMap<string | null, readonly SidebarDropRegion[]>;
+  readonly top: number;
+  /** Where the shelves start. */
+  readonly bottom: number;
+}
+
 export interface SidebarGroupDropState {
   readonly top: number;
+  /** Set to highlight these instead of drawing a line at `top`. */
+  readonly regions?: readonly SidebarDropRegion[] | undefined;
   readonly target: SidebarGroupDropTarget;
 }
 
@@ -154,7 +172,7 @@ export function createSidebarGroupDropStore() {
   let current: SidebarGroupDropState | null = null;
   let shelf: SidebarShelfDrop | null = null;
   let geometry: SidebarGroupGeometry | null = null;
-  let blocks: readonly SidebarDropBlock[] | null = null;
+  let places: SidebarDropPlaces | null = null;
   let pointerY: number | null = null;
   const listeners = new Set<() => void>();
   return {
@@ -165,6 +183,7 @@ export function createSidebarGroupDropStore() {
         (next !== null &&
           current !== null &&
           next.top === current.top &&
+          next.regions === current.regions &&
           next.target.groupId === current.target.groupId &&
           next.target.beforeKey === current.target.beforeKey &&
           next.target.placed === current.target.placed &&
@@ -192,12 +211,12 @@ export function createSidebarGroupDropStore() {
     /** Null when rows moved, which makes every measurement stale. */
     setGeometry(next: SidebarGroupGeometry | null) {
       geometry = next;
-      if (next === null) blocks = null;
+      if (next === null) places = null;
     },
-    /** What a drag can land beside among the arcs, measured when a drag first needs it. */
-    blocks: () => blocks,
-    setBlocks(next: readonly SidebarDropBlock[]) {
-      blocks = next;
+    /** Measured when a drag first needs it. */
+    places: () => places,
+    setPlaces(next: SidebarDropPlaces) {
+      places = next;
     },
     subscribe(listener: () => void) {
       listeners.add(listener);
@@ -210,6 +229,17 @@ export type SidebarGroupDropStore = ReturnType<typeof createSidebarGroupDropStor
 export function SidebarGroupDropIndicator(props: { store: SidebarGroupDropStore }) {
   const drop = useSyncExternalStore(props.store.subscribe, props.store.get);
   if (drop === null) return null;
+  if (drop.regions !== undefined) {
+    return drop.regions.map(({ top, height }) => (
+      <li
+        key={top}
+        aria-hidden
+        data-testid="sidebar-group-drop-area"
+        className="pointer-events-none absolute -inset-x-1 z-10 list-none rounded-lg bg-primary/6 ring-1 ring-primary/30 ring-inset"
+        style={{ top, height }}
+      />
+    ));
+  }
   return (
     <li
       aria-hidden

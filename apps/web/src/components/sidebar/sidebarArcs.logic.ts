@@ -2,6 +2,7 @@ import { collapseWaitingGroups } from "@weave/client-runtime/design-groups";
 import { scopedThreadKey, scopeThreadRef } from "@weave/client-runtime/environment";
 import { initiativeGoalTree } from "@weave/client-runtime/goals";
 import type { EnvironmentThreadShell } from "@weave/client-runtime/state/models";
+import { groupSidebarThreadFamilies } from "@weave/client-runtime/state/sidebar-grouping";
 import { threadWaitingAttention } from "@weave/client-runtime/waiting-attention";
 import type { Group, GroupProjection } from "@weave/contracts";
 
@@ -36,6 +37,8 @@ export interface SidebarPlacedThread<T> {
   /** The thread's key. */
   readonly id: string;
   readonly thread: T;
+  /** Its forks, which move with it. */
+  readonly forks: readonly T[];
 }
 
 /** A folder: a label over the arcs and threads it holds. */
@@ -61,7 +64,7 @@ export const sidebarArcsOf = <T>(entries: ReadonlyArray<SidebarEntry<T>>): Sideb
 export const sidebarEntryThreads = <T>(entries: ReadonlyArray<SidebarEntry<T>>): T[] =>
   entries.flatMap((entry) =>
     entry.kind === "thread"
-      ? [entry.thread]
+      ? [entry.thread, ...entry.forks]
       : entry.kind === "arc"
         ? entry.threads
         : [...sidebarEntryThreads(entry.entries), ...entry.threads],
@@ -260,7 +263,7 @@ export function layoutSidebarArcs<T extends SidebarArcThread>(input: {
   const arcThreads = (arc: SidebarArc<T>) => (arc.threads.length > 0 ? arc.threads : arc.elsewhere);
   const threadsOf = (entry: SidebarEntry<T>): readonly T[] =>
     entry.kind === "thread"
-      ? [entry.thread]
+      ? [entry.thread, ...entry.forks]
       : entry.kind === "arc"
         ? arcThreads(entry)
         : [...entry.entries.flatMap(threadsOf), ...entry.threads];
@@ -280,13 +283,23 @@ export function layoutSidebarArcs<T extends SidebarArcThread>(input: {
     ).map(({ entry }) => entry);
   const placedIds = new Set(order === "fixed" && input.placesThreads ? input.entryOrder : []);
   // Splits what no arc lists into the threads placed among the arcs and the ones below them.
-  const level = (threads: readonly T[]) => ({
-    placed: threads.flatMap((thread): SidebarPlacedThread<T>[] => {
+  const level = (threads: readonly T[]) => {
+    const placed: Array<SidebarPlacedThread<T> & { readonly forks: T[] }> = [];
+    const below: T[] = [];
+    let list = below;
+    for (const { thread, depth } of groupSidebarThreadFamilies(sortedThreads(threads))) {
       const id = threadKeyOf(thread);
-      return placedIds.has(id) ? [{ kind: "thread", id, thread }] : [];
-    }),
-    below: sortedThreads(threads.filter((thread) => !placedIds.has(threadKeyOf(thread)))),
-  });
+      if (depth > 0) list.push(thread);
+      else if (placedIds.has(id)) {
+        list = [];
+        placed.push({ kind: "thread", id, thread, forks: list });
+      } else {
+        list = below;
+        list.push(thread);
+      }
+    }
+    return { placed, below };
+  };
   const sortedThreads = (threads: readonly T[]) =>
     settle(
       orderSidebarEntries(
@@ -413,7 +426,7 @@ export interface SidebarDropBlock {
   readonly headingBottom: number;
   /** Where everything it shows ends. */
   readonly bottom: number;
-  /** A folder only: where the arcs it shows end and its threads start. */
+  /** A folder only: where the last thing in it that a drag can land beside ends. */
   readonly entriesBottom: number;
   readonly collapsed: boolean;
 }
@@ -480,16 +493,35 @@ export function resolveSidebarEntryDrop(
   return beside(inner, y < middle(inner, inner.headingBottom) ? "before" : "after");
 }
 
-/** Moves entries beside another in a hand order, together and in the order given. */
-export function moveSidebarEntries(
+const insertEntries = (
   order: readonly string[],
   ids: readonly string[],
   beside: SidebarEntryDrop["beside"],
-): string[] {
+): string[] => {
   const others = order.filter((id) => !ids.includes(id));
   const at = beside === null ? -1 : others.indexOf(beside.id);
   const index = at === -1 ? others.length : at + (beside?.side === "after" ? 1 : 0);
   return [...others.slice(0, index), ...ids, ...others.slice(index)];
+};
+
+/**
+ * Moves entries beside another in a hand order, together and in the order given. Beside a thread
+ * below the arcs, the threads above that place join the hand order, so nothing else moves.
+ */
+export function moveSidebarEntries(
+  order: readonly string[],
+  ids: readonly string[],
+  beside: SidebarEntryDrop["beside"],
+  level: { readonly entries: readonly string[]; readonly below: readonly string[] },
+): string[] {
+  const index = beside === null ? -1 : level.below.indexOf(beside.id);
+  if (index === -1) return insertEntries(order, ids, beside);
+  const stays = (id: string) => !ids.includes(id);
+  const above = level.below.slice(0, beside?.side === "after" ? index + 1 : index).filter(stays);
+  const last = level.entries.findLast(stays);
+  const after = (id: string | undefined) =>
+    id === undefined ? null : { id, side: "after" as const };
+  return insertEntries(insertEntries(order, above, after(last)), ids, after(above.at(-1) ?? last));
 }
 
 /** Keeps entries where they are on screen; ones that were not there go last. */
