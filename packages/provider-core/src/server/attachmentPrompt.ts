@@ -7,7 +7,7 @@ import {
   type SnapShotAccessibilityNode,
 } from "@weave/contracts";
 import * as Effect from "effect/Effect";
-import { quotedJson, quotedText } from "./quotedText.ts";
+import { quotedFileName, quotedJson } from "./quotedText.ts";
 
 interface SnapShotPromptAccessibilityNode {
   readonly role: string;
@@ -173,7 +173,7 @@ export const providerMessageTextWithAttachmentPaths = Effect.fn(
       path === null || !input.resolveExtractedTextPath
         ? undefined
         : yield* input.resolveExtractedTextPath(path);
-    const name = quotedText(attachment.name);
+    const name = quotedFileName(attachment.name);
     const context =
       path === null
         ? `[Attached ${attachment.type} ${name} is unavailable: could not resolve a saved path for attachment '${attachment.id}'.]`
