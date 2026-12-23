@@ -79,7 +79,7 @@ import {
   type OlderSettledScope,
 } from "@weave/client-runtime/state/threads";
 
-import { ChevronDownIcon, PlusIcon, SettingsIcon } from "lucide-react";
+import { ChevronDownIcon, PlusIcon, SettingsIcon, TargetIcon } from "lucide-react";
 import {
   useEffect,
   useLayoutEffect,
@@ -284,7 +284,9 @@ import { titleRegenerationToast } from "./threadTitleRegenerationToast";
 import { copyThreadReference } from "../lib/copyThreadReference";
 import { threadChipCopyTarget } from "@weave/client-runtime/thread-reference";
 import { Button } from "./ui/button";
-import { ProjectPinButton } from "./ProjectPinButton";
+import { NO_SIDEBAR_FILTERS } from "../hooks/useSavedSidebarViews";
+import { ProjectRowActions } from "./ProjectComboboxRow";
+import { isProjectPinShortcut, ProjectPinButton } from "./ProjectPinButton";
 import { SidebarContent, SidebarGroup, useSidebar } from "./ui/sidebar";
 import { SidebarThreadHeader } from "./sidebar/SidebarThreadHeader";
 import { readScratchProjectActions, useDefaultPlace } from "../hooks/useScratchProject";
@@ -298,6 +300,7 @@ import {
   sidebarComputerLocalityLabel,
 } from "./sidebar/SidebarComputerLocalityIcon";
 import {
+  groupSidebarComputers,
   isSidebarComputerThreadShown,
   pruneSidebarComputerScope,
   resolveSidebarComputerScope,
@@ -1795,13 +1798,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     : [];
   const initiativeFilter =
     filterableInitiatives.find((group) => group.id === storedInitiativeFilter) ?? null;
-  const isFiltered =
-    scopedProjectGroups.length > 0 ||
+  const isFilteredBeyondProjects =
     environmentScope !== null ||
     automationFilter !== "show" ||
     remoteSubagentFilter !== "hide" ||
     labelFilter !== null ||
     initiativeFilter !== null;
+  const isFiltered = scopedProjectGroups.length > 0 || isFilteredBeyondProjects;
   const filters: SidebarFilters = {
     projects: projectScopeKeys,
     computers: persistedEnvironmentScopeIds,
@@ -1848,25 +1851,46 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           />
         ) : null,
         actions: (
-          <span className="flex shrink-0 items-center pe-0.5">
-            {canPinProject(project) ? (
-              <ProjectPinButton
-                name={project.displayName}
-                pinned={project.pinned}
-                onToggle={() => toggleProjectGroupPin(project)}
-              />
-            ) : null}
-            <Button
-              size="icon-xs"
-              variant="ghost-muted"
-              aria-label={`Project settings for ${project.displayName}`}
-              onClick={() => openProjectSettings(project)}
-            >
-              <SettingsIcon className="size-3.5" />
-            </Button>
-          </span>
+          <ProjectRowActions
+            pin={
+              canPinProject(project) ? (
+                <ProjectPinButton
+                  name={project.displayName}
+                  pinned={project.pinned}
+                  shortcutLabel={shortcutLabelForCommand(keybindings, "thread.pin")}
+                  onToggle={() => toggleProjectGroupPin(project)}
+                />
+              ) : null
+            }
+            settings={
+              <Button
+                size="icon-xs"
+                variant="ghost-muted"
+                tabIndex={-1}
+                aria-hidden="true"
+                title={`Project settings for ${project.displayName}`}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  openProjectSettings(project);
+                }}
+              >
+                <SettingsIcon className="size-3.5" />
+              </Button>
+            }
+          />
         ),
       })),
+      onRowKeyDown: (event, key) => {
+        const project = scopeGroups.find(({ projectKey }) => projectKey === key);
+        if (!project) return;
+        const pins = canPinProject(project) && isProjectPinShortcut(event, keybindings);
+        const opensMenu = event.key === "ContextMenu" || (event.shiftKey && event.key === "F10");
+        if (!pins && !opensMenu) return;
+        event.preventDefault();
+        event.stopPropagation();
+        if (pins) toggleProjectGroupPin(project);
+        else openProjectSettings(project);
+      },
       chosen: projectScopeKeys,
       onToggle: toggleProjectScopeKey,
       valuesOf: (thread) => {
@@ -1876,36 +1900,45 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     },
     {
       label: "Computers",
-      values: computerFilterServers.map((server) => {
-        const accent = resolveEnvironmentAccent(environmentAccents, server.environmentId);
-        return {
-          id: server.environmentId,
-          label: server.label,
-          icon: (
-            <EnvironmentMachineIcon
-              aria-hidden
-              kind={environmentMachineById.get(server.environmentId) ?? "server"}
-              className="size-3.5 shrink-0"
-            />
-          ),
-          detail: (
-            <>
-              {accent ? <EnvironmentAccentDot accent={accent} /> : null}
+      values: groupSidebarComputers(computerFilterServers).flatMap(({ computer, servers }) =>
+        servers.map((server) => {
+          const accent = resolveEnvironmentAccent(environmentAccents, server.environmentId);
+          const locality = sidebarComputerLocalityLabel(server.onThisComputer);
+          return {
+            id: server.environmentId,
+            label: server.label,
+            section: computer ?? "Other servers",
+            description: locality,
+            icon: (
+              <>
+                <EnvironmentMachineIcon
+                  aria-hidden
+                  kind={environmentMachineById.get(server.environmentId) ?? "server"}
+                  className="size-3.5 shrink-0"
+                />
+                {accent ? <EnvironmentAccentDot accent={accent} /> : null}
+              </>
+            ),
+            detail: (
               <SidebarComputerLocalityIcon
                 onThisComputer={server.onThisComputer}
-                label={sidebarComputerLocalityLabel(server.onThisComputer)}
+                label={locality}
               />
-            </>
-          ),
-        };
-      }),
+            ),
+          };
+        }),
+      ),
       chosen: environmentScope === null ? [] : [...environmentScope],
       onToggle: toggleEnvironmentScopeId,
       valuesOf: (thread) => [thread.environmentId],
     },
     {
       label: "Arcs",
-      values: filterableInitiatives.map(({ id, name }) => ({ id, label: name })),
+      values: filterableInitiatives.map(({ id, name }) => ({
+        id,
+        label: name,
+        icon: <TargetIcon aria-hidden className="size-3.5 shrink-0" />,
+      })),
       chosen: initiativeFilter === null ? [] : [initiativeFilter.id],
       onToggle: (id) => setInitiativeFilter(storedInitiativeFilter === id ? null : id),
       valuesOf: (thread) => arcIdsByThread.get(threadShellKey(thread)) ?? NO_IDS,
@@ -2002,8 +2035,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     },
   );
 
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const [renamingGroupId, setRenamingGroupId] = useState<string | null>(null);
-  // Compared with the list as it starts, which leaves out remote subagents.
+  // Compared with the list as it starts, which leaves out remote agents.
   const openThreadCount = threads.filter(
     (thread) =>
       thread.settledOverride !== "settled" &&
@@ -2028,7 +2062,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           ],
     ),
     ...(automationFilter === "show" ? [] : [`automations: ${automationFilter}`]),
-    ...(remoteSubagentFilter === "hide" ? [] : [`remote subagents: ${remoteSubagentFilter}`]),
+    ...(remoteSubagentFilter === "hide" ? [] : [`remote agents: ${remoteSubagentFilter}`]),
   ].join("; ");
   const plainGroups = groupRecords.filter((group) =>
     isSidebarGroupSection(group, initiativesEnabled),
@@ -4876,6 +4910,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                     )
                   }
                   isFiltered={isFiltered}
+                  open={filtersOpen}
+                  onOpenChange={setFiltersOpen}
                   filters={filters}
                   onFilters={applyFilters}
                   kinds={filterKinds}
@@ -4922,6 +4958,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               onClearSearch={clearThreadSearch}
             />
             <SidebarFilterPills
+              onMore={() => setFiltersOpen(true)}
               filters={[
                 ...filterKinds.flatMap(({ label, values, chosen, onToggle }) =>
                   values
@@ -4929,6 +4966,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                     .map((value) => ({
                       kind: label.slice(0, -1),
                       name: value.label,
+                      icon: value.icon,
                       onClear: () => onToggle(value.id),
                     })),
                 ),
@@ -4936,14 +4974,17 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   ? null
                   : {
                       kind: "Automations",
-                      name: automationFilter === "only" ? "only" : "hidden",
+                      name: automationFilter === "only" ? "Only automations" : "No automations",
                       onClear: () => setAutomationFilter("show"),
                     },
                 remoteSubagentFilter === "hide"
                   ? null
                   : {
-                      kind: "Remote subagents",
-                      name: remoteSubagentFilter === "only" ? "only" : "shown",
+                      kind: "Remote agents",
+                      name:
+                        remoteSubagentFilter === "only"
+                          ? "Only remote agents"
+                          : "Remote agents too",
                       onClear: () => setRemoteSubagentFilter("hide"),
                     },
               ]}
@@ -5063,7 +5104,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           !hasHeadings &&
           visibleDraftSessionCount === 0 &&
           pinnedThreads.length + activeThreads.length + snoozedThreads.length === 0 &&
-          (settledCount === 0 || scopedProjectGroups.length > 0) ? (
+          (settledCount === 0 || isFiltered) ? (
             <div className="flex flex-col items-center gap-2 px-2 py-6 text-center text-xs text-muted-foreground/60">
               {projects.length === 0 ? (
                 <>
@@ -5075,6 +5116,17 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   >
                     <PlusIcon className="-mx-0.5 size-3" />
                     Add project
+                  </button>
+                </>
+              ) : isFilteredBeyondProjects ? (
+                <>
+                  <span>No open threads match the filters</span>
+                  <button
+                    type="button"
+                    onClick={() => applyFilters(NO_SIDEBAR_FILTERS)}
+                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-sidebar-border px-2.5 py-1 text-2xs font-medium text-sidebar-muted-foreground transition-colors hover:bg-sidebar-row-hover hover:text-sidebar-foreground"
+                  >
+                    Clear filters
                   </button>
                 </>
               ) : scopedProjectGroups.length > 0 ? (

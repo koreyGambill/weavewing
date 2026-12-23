@@ -44,6 +44,7 @@ export function PanelChoice<Id extends string>(props: {
 export function PanelPill(props: {
   label: string;
   icon?: ReactNode;
+  description?: string | undefined;
   shown: boolean;
   changed?: boolean;
   onChange: (shown: boolean) => void;
@@ -52,6 +53,7 @@ export function PanelPill(props: {
     <button
       type="button"
       aria-pressed={props.shown}
+      aria-description={props.description}
       aria-label={`${props.label}${props.changed ? ", changed" : ""}`}
       onClick={() => props.onChange(!props.shown)}
       className={cn(

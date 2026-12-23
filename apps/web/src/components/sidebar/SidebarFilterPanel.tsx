@@ -1,33 +1,52 @@
 import type { EnvironmentThreadShell } from "@weave/client-runtime/state/models";
 import type { SidebarFilters } from "@weave/contracts/settings";
-import { ListFilterIcon, XIcon } from "lucide-react";
-import { type ReactNode, type RefObject, useState } from "react";
+import { EllipsisIcon, ListFilterIcon, XIcon } from "lucide-react";
+import { type KeyboardEvent, type ReactNode, type RefObject, useRef, useState } from "react";
 
 import { cn } from "~/lib/utils";
+import { useOrderWhileOpen } from "../../hooks/useOrderWhileOpen";
 import { NO_SIDEBAR_FILTERS, useSavedSidebarFilters } from "../../hooks/useSavedSidebarViews";
 import { Button } from "../ui/button";
 import { CheckboxMark } from "../ui/checkbox";
-import { Input } from "../ui/input";
+import {
+  Combobox,
+  ComboboxEmpty,
+  ComboboxItem,
+  ComboboxList,
+  ComboboxPopup,
+  ComboboxSearchInput,
+  ComboboxTrigger,
+  useComboboxFilter,
+} from "../ui/combobox";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
+import { useSidebar } from "../ui/sidebar";
 import { type Naming, PanelChoice, PanelPill, SaveCopy, SavedPills } from "./SidebarPanelParts";
 import { SidebarHeaderIconButton } from "./SidebarThreadHeader";
 
 type Thread = EnvironmentThreadShell;
 
+interface SidebarFilterValue {
+  readonly id: string;
+  readonly label: string;
+  readonly icon?: ReactNode;
+  /** Said to screen readers after the name. */
+  readonly description?: string;
+  /** The heading it is under in the full list. */
+  readonly section?: string;
+  /** Shown after the name in the full list, such as which computer it is on. */
+  readonly detail?: ReactNode;
+  /** What else can be done with it, in the full list only. */
+  readonly actions?: ReactNode;
+}
+
 /** One thing the list can be filtered by, such as Projects. */
 export interface SidebarFilterKind {
   readonly label: string;
-  readonly values: ReadonlyArray<{
-    readonly id: string;
-    readonly label: string;
-    readonly icon?: ReactNode;
-    /** Said after the name in the full list, such as which computer it is on. */
-    readonly detail?: ReactNode;
-    /** What else can be done with it, in the full list only. */
-    readonly actions?: ReactNode;
-  }>;
+  readonly values: readonly SidebarFilterValue[];
   readonly chosen: readonly string[];
   readonly onToggle: (id: string) => void;
+  /** Keys that do what a row's actions do, for the highlighted row of the full list. */
+  readonly onRowKeyDown?: (event: KeyboardEvent, id: string) => void;
   /** The values a thread has, to put the ones used last first. */
   readonly valuesOf: (thread: Thread) => readonly string[];
 }
@@ -56,62 +75,90 @@ function recentIds({ values, valuesOf }: SidebarFilterKind, threads: readonly Th
 
 /** Every value of a kind, to search. It stays open, so several can be chosen. */
 function AllValues({ kind, hidden }: { kind: SidebarFilterKind; hidden: number }) {
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const highlightedId = useRef<string | null>(null);
+  const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
-  const text = query.trim().toLocaleLowerCase();
-  const matches = kind.values.filter(({ label }) => label.toLocaleLowerCase().includes(text));
+  const { contains } = useComboboxFilter();
+  const { isMobile } = useSidebar();
+  // Pinning a project from its row keeps the rows in place until the list closes.
+  const values = useOrderWhileOpen(kind.values, ({ id }) => id, open);
+  const text = query.trim();
+  const matches = text ? values.filter(({ label }) => contains(label, text)) : values;
+  const name = kind.label.toLowerCase();
   return (
-    <Popover onOpenChange={() => setQuery("")}>
-      <PopoverTrigger
-        render={
-          <button
-            type="button"
-            aria-label={`All ${kind.label.toLowerCase()}, ${hidden} more`}
-            className="h-6 cursor-pointer rounded-md px-1.5 text-xs tabular-nums text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-          />
-        }
+    <Combobox
+      multiple
+      items={values}
+      filteredItems={matches}
+      autoHighlight
+      itemToStringLabel={({ label }) => label}
+      isItemEqualToValue={(a, b) => a.id === b.id}
+      open={open}
+      onOpenChange={(next) => {
+        setOpen(next);
+        if (!next) setQuery("");
+      }}
+      inputValue={query}
+      onInputValueChange={setQuery}
+      onItemHighlighted={(value) => {
+        highlightedId.current = value?.id ?? null;
+      }}
+      value={values.filter(({ id }) => kind.chosen.includes(id))}
+      onValueChange={(next) => {
+        const ids = next.map(({ id }) => id);
+        const changed = values.find(({ id }) => ids.includes(id) !== kind.chosen.includes(id));
+        if (changed) kind.onToggle(changed.id);
+      }}
+    >
+      <ComboboxTrigger
+        ref={triggerRef}
+        aria-label={hidden > 0 ? `All ${name}, ${hidden} more` : `All ${name}`}
+        render={<Button size="xs" variant="ghost-muted" />}
       >
-        +{hidden}
-      </PopoverTrigger>
-      <PopoverPopup side="right" align="start" width="sm" padding="none" aria-label={kind.label}>
-        <div className="border-b border-border/60 p-2">
-          <Input
-            autoFocus
-            size="sm"
-            aria-label={`Search ${kind.label.toLowerCase()}`}
-            placeholder={`Search ${kind.label.toLowerCase()}`}
-            value={query}
-            onChange={(event) => setQuery(event.currentTarget.value)}
-          />
-        </div>
-        <div className="max-h-72 overflow-y-auto p-1">
-          {matches.map((value) => {
-            const chosen = kind.chosen.includes(value.id);
-            return (
-              <div
-                key={value.id}
-                className="group/value flex items-center rounded-sm hover:bg-accent"
+        {hidden > 0 ? `+${hidden}` : <EllipsisIcon />}
+      </ComboboxTrigger>
+      <ComboboxPopup
+        anchor={triggerRef}
+        // A phone has no room beside the panel.
+        side={isMobile ? "bottom" : "right"}
+        align="start"
+        className="w-72"
+      >
+        <ComboboxSearchInput
+          aria-label={`Search ${name}`}
+          placeholder={`Search ${name}...`}
+          onKeyDown={(event) => {
+            const id = highlightedId.current;
+            if (id !== null && !event.nativeEvent.isComposing) kind.onRowKeyDown?.(event, id);
+          }}
+        />
+        <ComboboxEmpty>No matching {name}.</ComboboxEmpty>
+        <ComboboxList>
+          {(value: SidebarFilterValue, index: number) => (
+            <div key={value.id}>
+              {value.section !== undefined && value.section !== matches[index - 1]?.section ? (
+                <div className="truncate px-2 pt-1 pb-0.5 text-2xs text-muted-foreground">
+                  {value.section}
+                </div>
+              ) : null}
+              <ComboboxItem
+                hideIndicator
+                selectedFill={false}
+                value={value}
+                aria-description={value.description}
               >
-                <button
-                  type="button"
-                  aria-pressed={chosen}
-                  onClick={() => kind.onToggle(value.id)}
-                  className="flex min-h-7 min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-sm px-1.5 py-0.5 text-start text-sm outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-                >
-                  <CheckboxMark checked={chosen} />
-                  {value.icon}
-                  <span className="min-w-0 flex-1 truncate">{value.label}</span>
-                  {value.detail}
-                </button>
+                <CheckboxMark checked={kind.chosen.includes(value.id)} />
+                {value.icon}
+                <span className="min-w-0 flex-1 wrap-break-word">{value.label}</span>
+                {value.detail}
                 {value.actions}
-              </div>
-            );
-          })}
-          {matches.length === 0 ? (
-            <p className="px-1.5 py-2 text-xs text-muted-foreground">Nothing matches.</p>
-          ) : null}
-        </div>
-      </PopoverPopup>
-    </Popover>
+              </ComboboxItem>
+            </div>
+          )}
+        </ComboboxList>
+      </ComboboxPopup>
+    </Combobox>
   );
 }
 
@@ -122,16 +169,19 @@ function KindRow({ kind, threads }: { kind: SidebarFilterKind; threads: readonly
   return (
     <section aria-label={kind.label} className="flex flex-wrap gap-1">
       <h3 className="w-full text-xs text-muted-foreground">{kind.label}</h3>
-      {pills.map(({ id, label, icon }) => (
+      {pills.map(({ id, label, icon, description }) => (
         <PanelPill
           key={id}
           label={label}
           icon={icon}
+          description={description}
           shown={kind.chosen.includes(id)}
           onChange={() => kind.onToggle(id)}
         />
       ))}
-      {hidden > 0 ? <AllValues kind={kind} hidden={hidden} /> : null}
+      {hidden > 0 || kind.values.some(({ actions, detail }) => actions || detail) ? (
+        <AllValues kind={kind} hidden={hidden} />
+      ) : null}
     </section>
   );
 }
@@ -148,11 +198,15 @@ export function SidebarFilterPanel(props: {
   kinds: readonly SidebarFilterKind[];
   threads: readonly Thread[];
   count: { readonly shown: number; readonly total: number };
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
 }) {
-  const { count, filters, isFiltered, onFilters } = props;
-  const saved = useSavedSidebarFilters({ filters, onApply: onFilters });
+  const { count, filters, isFiltered, onFilters, open, onOpenChange: setOpen } = props;
+  const closeRef = useRef<HTMLButtonElement>(null);
+  const copies = useSavedSidebarFilters({ filters, onApply: onFilters });
+  // With every filter taken off one by one, nothing of the saved one is left to update.
+  const saved = isFiltered ? copies : { ...copies, applied: null, changed: false };
   const [naming, setNaming] = useState<Naming>(null);
-  const [open, setOpen] = useState(false);
   return (
     <Popover
       open={open}
@@ -185,6 +239,7 @@ export function SidebarFilterPanel(props: {
         <SavedPills saved={saved} noun="filter" label="Saved filters" onNaming={setNaming} />
         <div className="flex min-h-8 items-center gap-1 py-2 ps-3 pe-1.5 text-sm">
           <span
+            role="status"
             className={cn(
               "min-w-0 flex-1 truncate tabular-nums",
               !isFiltered && "text-muted-foreground",
@@ -199,12 +254,15 @@ export function SidebarFilterPanel(props: {
               onClick={() => {
                 saved.leave();
                 onFilters(NO_SIDEBAR_FILTERS);
+                // Clear goes away with the filters, and must not take the focus with it.
+                closeRef.current?.focus();
               }}
             >
               Clear
             </Button>
           ) : null}
           <Button
+            ref={closeRef}
             size="icon-xs"
             variant="ghost-muted"
             aria-label="Close thread filters"
@@ -227,7 +285,7 @@ export function SidebarFilterPanel(props: {
               onChange={(automation) => onFilters({ ...filters, automation })}
             />
             <PanelChoice
-              label="Remote subagents"
+              label="Remote agents"
               value={filters.remoteSubagents}
               options={SHOW_FILTERS}
               onChange={(remoteSubagents) => onFilters({ ...filters, remoteSubagents })}
