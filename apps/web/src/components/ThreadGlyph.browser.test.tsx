@@ -21,7 +21,7 @@ it("moves both embers on the same frames without waking the page each turn", asy
   // A CSS animation would send an event to the page's listeners every time it repeats.
   expect(orbits.some((orbit) => orbit instanceof CSSAnimation)).toBe(false);
   // Half a turn apart, on one clock.
-  expect(Number(orbits[0]!.startTime) - Number(orbits[1]!.startTime)).toBe(1200);
+  expect(Number(orbits[0]!.startTime) - Number(orbits[1]!.startTime)).toBe(1250);
 
   const place = () => embers.map((ember) => getComputedStyle(ember).transform);
   for (const orbit of orbits) orbit.pause();

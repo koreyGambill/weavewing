@@ -3,10 +3,11 @@ import { type CSSProperties } from "react";
 import { whileVisible } from "../lib/visibleAnimation";
 import { resolveThreadGlyph } from "@weave/client-runtime/thread-glyphs";
 
-const ORBIT_MS = 2400;
+// Half an orbit has to be a whole number of updates.
+const ORBIT_MS = 2500;
 // Redrawing the page costs the same for one ember as for all, so every ember moves on the same
 // frames, and no more often than this whatever the display's refresh rate.
-const UPDATES_PER_SECOND = 30;
+const UPDATES_PER_SECOND = 24;
 const easing = `steps(${(ORBIT_MS / 2000) * UPDATES_PER_SECOND})`;
 const ORBIT = [
   { transform: "rotate(0deg) scale(0.9)", opacity: 0.4, easing },
