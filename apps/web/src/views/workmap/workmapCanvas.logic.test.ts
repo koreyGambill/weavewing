@@ -18,6 +18,7 @@ function row(key: string, overrides: Partial<WorkmapThread> = {}): WorkmapThread
     title: key,
     state: "working",
     status: "working",
+    live: true,
     lead: false,
     parentKey: null,
     depth: 0,

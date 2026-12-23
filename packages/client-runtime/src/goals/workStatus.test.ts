@@ -29,6 +29,7 @@ describe("a goal's status", () => {
   const standing = (
     status: "active" | "blocked" | "paused" | "needs_you" | "done" | "dropped" | null,
     states: readonly AssignmentState[] = [],
+    live: ReadonlySet<EnvironmentId> = new Set([environmentId]),
   ) => {
     const assignments = states.map((state, index) => ({
       relation: "member" as const,
@@ -39,14 +40,18 @@ describe("a goal's status", () => {
       live: {},
     }));
     const row = {
-      goal: { status, statusReason: status === "blocked" ? "Waits for the app store" : undefined },
+      goal: {
+        homeProject: { environmentId },
+        status,
+        statusReason: status === "blocked" ? "Waits for the app store" : undefined,
+      },
       status: { kind: status === "needs_you" ? "marked" : "open", count: 0 },
       requests: [],
       assignments,
       runtime: goalRuntime(assignments),
     } as unknown as GoalBriefRow & Parameters<typeof goalWorkStatusText>[0];
-    const mark = goalWorkStatus(row, { threads: [], live: new Set([environmentId]) });
-    return [mark, goalWorkStatusText(row, mark)];
+    const mark = goalWorkStatus(row, { threads: [], live });
+    return [mark, goalWorkStatusText(row, mark, live)];
   };
 
   it.each([
@@ -64,10 +69,24 @@ describe("a goal's status", () => {
   ] as const)("recorded %s with threads %j reads %s", (recorded, states, mark, text) => {
     expect(standing(recorded, states)).toEqual([mark, text]);
   });
+
+  it.each([
+    ["needs_you", "open", "State unknown, its computer is offline"],
+    ["active", "open", "State unknown, its computer is offline"],
+    [
+      "blocked",
+      "blocked",
+      "Blocked: Waits for the app store (last known, its computer is offline)",
+    ],
+    ["paused", "paused", "Paused (last known, its computer is offline)"],
+    ["done", "done", "Done"],
+  ] as const)("recorded %s on a computer out of reach reads %s", (recorded, mark, text) => {
+    expect(standing(recorded, [], new Set())).toEqual([mark, text]);
+  });
 });
 
 describe("a thread's status", () => {
-  const quiet = { needsYou: false, activity: undefined, finished: false, goals: [] };
+  const quiet = { needsYou: false, activity: undefined, finished: false, goals: [], live: true };
   const goals = (...statuses: string[]) => ({ goals: statuses.map((status) => ({ status })) });
 
   it.each<[string, Partial<Parameters<typeof threadWorkStatus>[0]>, WorkStatus | null]>([
@@ -104,6 +123,27 @@ describe("a thread's status", () => {
       "puts the user first",
       { needsYou: true, activity: "working", ...goals("blocked") },
       "needs you",
+    ],
+    ["never needs you from a computer out of reach", { needsYou: true, live: false }, "open"],
+    [
+      "keeps a paused goal of a computer out of reach over its finished turn",
+      { finished: true, live: false, ...goals("paused") },
+      "paused",
+    ],
+    [
+      "keeps a reply that came before its computer went away",
+      { finished: true, live: false },
+      "new reply",
+    ],
+    [
+      "claims no news while a computer out of reach never said which goals it has",
+      { finished: true, live: false, goalsKnown: false },
+      "open",
+    ],
+    [
+      "trusts a computer in reach before its goals load",
+      { finished: true, goalsKnown: false },
+      "new reply",
     ],
   ])("%s", (_, thread, status) => {
     expect(threadWorkStatus({ ...quiet, ...thread })).toBe(status);

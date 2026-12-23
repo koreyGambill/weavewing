@@ -47,6 +47,7 @@ import type {
   EnvironmentConnectionLease,
   RouteCheck,
 } from "@weave/client-runtime/connection";
+import { ConnectionTransientError } from "@weave/client-runtime/connection";
 import type { WsRpcProtocolClient } from "@weave/client-runtime/rpc";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@weave/shared/keybindings";
 import { APP_VERSION } from "~/branding";
@@ -621,6 +622,21 @@ const client = new Proxy(handlers, {
     }),
 });
 
+let dropped = Deferred.makeUnsafe<never, ConnectionAttemptError>();
+let unreachable: ConnectionAttemptError | null = null;
+
+/** Ends the connection and refuses new ones, as a computer that goes offline, until disposed. */
+export async function goOffline(): Promise<Disposable> {
+  unreachable = new ConnectionTransientError({
+    reason: "network",
+    detail: "The computer is offline.",
+  });
+  const ended = dropped;
+  dropped = Deferred.makeUnsafe<never, ConnectionAttemptError>();
+  await Effect.runPromise(Deferred.fail(ended, unreachable));
+  return { [Symbol.dispose]: () => void (unreachable = null) };
+}
+
 const session: EnvironmentConnectionLease["session"] = {
   client: client as unknown as WsRpcProtocolClient,
   initialConfig: Effect.sync(serverConfig),
@@ -629,7 +645,7 @@ const session: EnvironmentConnectionLease["session"] = {
   probe: Effect.void,
   inboundFrames: Effect.succeed(0),
   awaitPendingRequest: Effect.never,
-  closed: Effect.never,
+  closed: Effect.suspend(() => Deferred.await(dropped)),
 };
 
 /** Stands in for client-runtime's ConnectionDriver: every connection opens the session above. */
@@ -637,16 +653,19 @@ export const fakeDriver = {
   connect: (
     entry: ConnectionCatalogEntry,
   ): Effect.Effect<EnvironmentConnectionLease, ConnectionAttemptError, Scope.Scope> =>
-    Effect.succeed({
-      prepared: {
-        environmentId: ENVIRONMENT_ID,
-        label: descriptor.label,
-        httpBaseUrl: window.location.origin,
-        socketUrl: window.location.origin.replace(/^http/, "ws"),
-        httpAuthorization: null,
-        target: entry.target,
-      },
-      session,
+    Effect.suspend(() => {
+      if (unreachable !== null) return Effect.fail(unreachable);
+      return Effect.succeed({
+        prepared: {
+          environmentId: ENVIRONMENT_ID,
+          label: descriptor.label,
+          httpBaseUrl: window.location.origin,
+          socketUrl: window.location.origin.replace(/^http/, "ws"),
+          httpAuthorization: null,
+          target: entry.target,
+        },
+        session,
+      });
     }),
   preflight: () => Effect.succeed(true),
   checkHost: () => Effect.succeed<RouteCheck>("unchecked"),

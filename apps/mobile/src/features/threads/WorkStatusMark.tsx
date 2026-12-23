@@ -91,8 +91,10 @@ export function WorkStatusMark(props: {
   readonly size?: number;
   /** Replaces the status's color on a selected row. */
   readonly tintClassName?: string | undefined;
+  /** How it stood when its computer went out of reach: the same shape without its color. */
+  readonly lastKnown?: boolean | undefined;
 }) {
-  const { tone } = WORK_STATUS[props.status];
+  const tone = props.lastKnown ? "quiet" : WORK_STATUS[props.status].tone;
   const drawing = (
     <Drawing
       status={props.status}

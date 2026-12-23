@@ -8,8 +8,14 @@ import { WorkStatusMark, workStatusTextClass } from "../WorkStatusMark";
 import { goalReason } from "@weave/client-runtime/goals";
 import { withThreadActivity } from "@weave/client-runtime/thread-activity";
 import { useThreadActivity } from "../../state/threadStandings";
-import { threadWorkStatus, WORK_STATUS } from "@weave/client-runtime/work-status";
-import { useOpenGoals } from "./useOpenGoals";
+import {
+  isLastKnown,
+  threadWorkStatus,
+  WORK_STATUS,
+  workStatusText,
+} from "@weave/client-runtime/work-status";
+import { useLiveShellEnvironments } from "../initiative/state";
+import { useGoalsKnown, useOpenGoals } from "./useOpenGoals";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import { asLaunchingThread } from "@weave/client-runtime/state/thread-inbox";
 import { ThreadHoverCard, ThreadHoverCardPopup } from "../ThreadHoverCard";
@@ -645,6 +651,8 @@ type SidebarThreadRowProps = {
   onThisComputer: boolean | null;
   environmentLabel: string | null;
   environmentMachine: EnvironmentMachineKind;
+  /** What tells its server from another with the same name; empty while the name is its own. */
+  environmentDistinction: string;
   scratchMachineLabel: string | null;
   /** The thread's environment has agent questions on. */
   waitingCardsEnabled: boolean;
@@ -841,11 +849,15 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
     (lastVisitedDate === null || lastVisitedDate < wokeAtDate) &&
     thread.settledOverride !== "settled";
   const waitingCounts = props.waitingCardsEnabled ? thread.waitingCounts : undefined;
-  const needsDecision = sidebarRowNeedsDecision({
-    status,
-    isWoke,
-    openQuestionCount: waitingCounts?.question ?? 0,
-  });
+  const live = useLiveShellEnvironments().has(thread.environmentId);
+  // What a computer out of reach last asked may be answered by now.
+  const needsDecision =
+    live &&
+    sidebarRowNeedsDecision({
+      status,
+      isWoke,
+      openQuestionCount: waitingCounts?.question ?? 0,
+    });
   const shouldRecede =
     !needsDecision &&
     shouldRecedeSidebarThread({
@@ -855,15 +867,22 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
       isActive: props.isActive,
       isSelected,
     });
-  const need = sidebarThreadNeed({ ...thread, lastVisitedAt }, status, props.waitingCardsEnabled);
+  const lastNeed = sidebarThreadNeed(
+    { ...thread, lastVisitedAt },
+    status,
+    props.waitingCardsEnabled,
+  );
+  const need = live ? lastNeed : null;
   const isBusy = status === "preparing" || status === "working";
   const goals = useOpenGoals(thread);
   const mark = threadWorkStatus({
-    needsYou: need !== null,
+    needsYou: lastNeed !== null,
     activity: isBusy ? "working" : activity,
     // Its waiting chip says what the user owes, so a finished turn reads nothing more.
     finished: status === "ready" && !needsDecision && isUnread,
     goals,
+    live,
+    goalsKnown: useGoalsKnown(thread.environmentId),
   });
   const halted =
     mark === "blocked" || mark === "paused"
@@ -872,28 +891,28 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
   const haltReason = halted && (goalReason(halted)?.reason ?? null);
   const showsWoke = isWoke && status === "ready" && need === null;
   const statusLabel =
-    status === "preparing"
-      ? "Setting up"
-      : status === "working"
-        ? thread.goal?.status === "active"
-          ? "Goal"
-          : "Working"
-        : status === "waiting"
-          ? (wait?.label ?? "Waiting")
-          : status === "approval"
-            ? "Approval"
-            : status === "input"
-              ? "Input"
-              : status === "limited"
-                ? "Limited"
-                : status === "failed"
-                  ? "Failed"
-                  : showsWoke
-                    ? "Woke"
-                    : mark === "new reply"
-                      ? WORK_STATUS[mark].word
-                      : mark === "open"
-                        ? "State unknown"
+    mark === "open"
+      ? "State unknown"
+      : status === "preparing"
+        ? "Setting up"
+        : status === "working"
+          ? thread.goal?.status === "active"
+            ? "Goal"
+            : "Working"
+          : status === "waiting"
+            ? (wait?.label ?? "Waiting")
+            : status === "approval"
+              ? "Approval"
+              : status === "input"
+                ? "Input"
+                : status === "limited"
+                  ? "Limited"
+                  : status === "failed"
+                    ? "Failed"
+                    : showsWoke
+                      ? "Woke"
+                      : mark === "new reply"
+                        ? WORK_STATUS[mark].word
                         : null;
   // It stays put while the row's actions cover the rest of its end.
   const showsMark =
@@ -904,11 +923,15 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
     mark === null
       ? undefined
       : halted
-        ? [WORK_STATUS[mark].word, haltReason].filter(Boolean).join(": ")
+        ? workStatusText(
+            mark,
+            live,
+            [WORK_STATUS[mark].word, haltReason].filter(Boolean).join(": "),
+          )
         : need
           ? `${WORK_STATUS[mark].word}: ${need.text}`
           : mark === "open"
-            ? "State unknown, its computer is offline"
+            ? workStatusText(mark, live)
             : (waitDetail ?? statusLabel ?? undefined);
 
   const branchMismatch = resolveLocalCheckoutBranchMismatch({
@@ -1422,6 +1445,9 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
       ) : null}
       {arcNames}
       {labels ? <span className="min-w-0 flex-1 basis-14 truncate">{labels}</span> : null}
+      {props.environmentDistinction ? (
+        <span className="min-w-0 flex-1 basis-14 truncate">{props.environmentDistinction}</span>
+      ) : null}
       {compact ? null : (
         <>
           {ownBranch ? <span className="flex min-w-0 flex-1 basis-14">{ownBranch}</span> : null}
@@ -1587,7 +1613,9 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                 {jumpHintLabel ? <JumpHintBadge label={jumpHintLabel} /> : null}
               </span>
             )}
-            {showsMark ? <WorkStatusMark status={mark} text={markText} /> : null}
+            {showsMark ? (
+              <WorkStatusMark status={mark} text={markText} lastKnown={isLastKnown(mark, live)} />
+            ) : null}
           </div>
           <div
             className={cn(

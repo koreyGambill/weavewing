@@ -22,7 +22,7 @@ import {
   type AssignmentThread,
 } from "./goalRuntime.ts";
 import { goalFinished, goalReason, goalStale, type InitiativeGoalRow } from "./goals.ts";
-import { WORK_STATUS, type WorkStatus } from "./workStatus.ts";
+import { WORK_STATUS, workStatusText, type WorkStatus } from "./workStatus.ts";
 
 export type GoalAsk =
   | {
@@ -450,9 +450,11 @@ function standing(
   { goal, status }: Pick<GoalBriefRow, "goal" | "status">,
   asks: readonly GoalAsk[],
   [first]: readonly GoalWorker[],
+  live: boolean,
 ): WorkStatus {
   if (goal.status === "done" || goal.status === "dropped") return goal.status;
-  if (asks.length > 0 || status.kind === "marked") return "needs you";
+  // A mark made on a computer out of reach may be gone by now.
+  if (asks.length > 0 || (status.kind === "marked" && live)) return "needs you";
   if (goal.status === "blocked" || goal.status === "paused") return goal.status;
   if (first === undefined) return "open";
   return WORKING_STATES.has(first.state) ? "working" : "waiting";
@@ -464,11 +466,30 @@ export function goalWorkStatus(
   context: Pick<GoalBriefContext, "threads" | "live">,
 ): WorkStatus {
   const { workers } = goalWorkers(row, { ...context, now: 0 });
-  return standing(row, goalAsks(row, context), activeWorkers(workers));
+  return standing(
+    row,
+    goalAsks(row, context),
+    activeWorkers(workers),
+    goalIsLive(row.goal, context.live),
+  );
 }
+
+/** Whether the computer that keeps the goal can be reached, so its record is current. */
+export const goalIsLive = (
+  goal: { readonly homeProject: Pick<Group["homeProject"], "environmentId"> },
+  live: ReadonlySet<EnvironmentId>,
+) => live.has(goal.homeProject.environmentId);
 
 /** A goal's status in words, for its mark's tooltip and name. */
 export function goalWorkStatusText(
+  row: Pick<InitiativeGoalRow, "goal" | "status" | "runtime">,
+  status: WorkStatus,
+  live: ReadonlySet<EnvironmentId>,
+) {
+  return workStatusText(status, goalIsLive(row.goal, live), currentStatusText(row, status));
+}
+
+function currentStatusText(
   row: Pick<InitiativeGoalRow, "goal" | "status" | "runtime">,
   status: WorkStatus,
 ) {
@@ -523,7 +544,7 @@ export function goalBrief(row: GoalBriefRow, context: GoalBriefContext) {
   const threads = closed ? [] : activeWorkers(workers);
   const working = threads[0] !== undefined && WORKING_STATES.has(threads[0].state);
   const recorded = goal.status;
-  const status = standing(row, asks, threads);
+  const status = standing(row, asks, threads, goalIsLive(goal, context.live));
 
   const lead = goalNoteLead(goal.notes);
   const notedAt = goal.notesEditedAt;
@@ -623,7 +644,7 @@ export function goalBrief(row: GoalBriefRow, context: GoalBriefContext) {
     threads,
     asks,
     /** Marked as needing the user, with nothing that says what for. */
-    unexplained: row.status.kind === "marked" && asks.length === 0,
+    unexplained: status === "needs you" && asks.length === 0,
     /** Some questions cannot be read, so an empty list is not a promise. */
     unsure: !closed && (row.unavailable.length > 0 || row.unreadable !== null),
     /** Most pressing first: failed, running and pending ahead of what already passed. */

@@ -1,8 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
 import { assignmentSections, assignmentStateLabel } from "@weave/client-runtime/goal-runtime";
 import type { GoalRequestScope } from "@weave/client-runtime/goal-requests";
-import { goalWorkStatus, goalWorkStatusText } from "@weave/client-runtime/goal-brief";
-import { assignmentWorkStatus, WORK_STATUS } from "@weave/client-runtime/work-status";
+import { goalIsLive, goalWorkStatus, goalWorkStatusText } from "@weave/client-runtime/goal-brief";
+import { assignmentWorkStatus, isLastKnown, WORK_STATUS } from "@weave/client-runtime/work-status";
 import {
   goalReason,
   initiativeGoals,
@@ -279,7 +279,8 @@ function GoalLine(props: {
 }) {
   const { row } = props;
   const detail = goalLineDetail(row);
-  const status = goalWorkStatus(row, { threads: props.threads, live: useLiveShellEnvironments() });
+  const live = useLiveShellEnvironments();
+  const status = goalWorkStatus(row, { threads: props.threads, live });
   const progress = row.subgoals.length > 0 ? subgoalProgress(row.subgoals) : null;
   return (
     <View className={cn(props.separator && "border-t border-border-subtle")}>
@@ -287,7 +288,9 @@ function GoalLine(props: {
         accessibilityRole="button"
         accessibilityState={{ expanded: props.expanded }}
         accessibilityLabel={`${row.goal.name}, ${
-          props.context ? "finished, shown for its open parts" : goalWorkStatusText(row, status)
+          props.context
+            ? "finished, shown for its open parts"
+            : goalWorkStatusText(row, status, live)
         }`}
         className={cn(
           "min-h-11 flex-row items-center gap-2 py-2 pr-3 active:bg-subtle",
@@ -296,7 +299,10 @@ function GoalLine(props: {
         style={{ paddingLeft: 12 + Math.min(row.depth, MAX_INDENT_DEPTH) * 14 }}
         onPress={props.onToggle}
       >
-        <WorkStatusMark status={status} />
+        <WorkStatusMark
+          status={status}
+          lastKnown={isLastKnown(status, goalIsLive(row.goal, live))}
+        />
         <View className="min-w-0 flex-1 gap-0.5">
           <Text className="text-sm text-foreground" numberOfLines={props.expanded ? undefined : 1}>
             {row.goal.name}

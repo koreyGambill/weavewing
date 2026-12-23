@@ -1,5 +1,10 @@
-import { goalBrief, goalWorkStatus, goalWorkStatusText } from "@weave/client-runtime/goal-brief";
-import { WORK_STATUS, type WorkStatus } from "@weave/client-runtime/work-status";
+import {
+  goalBrief,
+  goalIsLive,
+  goalWorkStatus,
+  goalWorkStatusText,
+} from "@weave/client-runtime/goal-brief";
+import { isLastKnown, WORK_STATUS, type WorkStatus } from "@weave/client-runtime/work-status";
 import { cn, randomUUID } from "../../lib/utils";
 import { ChevronDownIcon, CircleCheckIcon, ClockIcon, MoreHorizontalIcon } from "lucide-react";
 import * as Schema from "effect/Schema";
@@ -570,7 +575,8 @@ export function GoalRow({
   );
   const current = goalNow(row);
   const workStatus = brief?.status ?? goalWorkStatus(row, { threads, live });
-  const workStatusText = goalWorkStatusText(row, workStatus);
+  const workStatusText = goalWorkStatusText(row, workStatus, live);
+  const lastKnown = isLastKnown(workStatus, goalIsLive(row.goal, live));
   if (line) {
     const depth = line.attribution ? 0 : row.depth;
     const hideSummary = summarized && (current.kind === "note" || current.kind === "idle");
@@ -590,7 +596,7 @@ export function GoalRow({
           )}
         >
           <span className="mt-2.25 flex shrink-0">
-            <WorkStatusMark status={workStatus} text={workStatusText} />
+            <WorkStatusMark status={workStatus} text={workStatusText} lastKnown={lastKnown} />
           </span>
           <span className="flex min-h-8 min-w-0 flex-1 flex-wrap content-center items-baseline gap-x-2 gap-y-0.5 py-1">
             <span

@@ -29,6 +29,7 @@ import {
   ENVIRONMENT_ID,
   type FakeDriver,
   type FakeThread,
+  goOffline,
   installFakeEnvironment,
   PROJECT_ID,
   publishGroups,
@@ -580,6 +581,35 @@ it("shows a blocked goal on its thread's row, and on the arc once no row or symb
   await expect
     .element(page.getByRole("button", { name: /^Open Thread loose, blocked/ }))
     .toBeVisible();
+});
+
+it("keeps the arcs, folders and marks of a computer that goes offline, and asks nothing there", async () => {
+  await using stack = new AsyncDisposableStack();
+  await mountArcs(stack, { blockedGoal: "with thread", markedGoals: 1, nested: true });
+  const arc = page.getByTestId("sidebar-arc-heading").filter({ hasText: /^Led arc/ });
+  await expect.element(arc.getByRole("img", { name: "2 need you" })).toBeVisible();
+
+  stack.use(await act(() => goOffline()));
+  const lastKnown = "last known, its computer is offline";
+  await expect
+    .element(arc.getByRole("img", { name: new RegExp(lastKnown, "i") }).last())
+    .toBeVisible();
+  await expect.element(arc.getByRole("img", { name: `1 blocked (${lastKnown})` })).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "Shelf", exact: true })).toBeVisible();
+  const mark = `Blocked: Waits for the app store (${lastKnown})`;
+  await expect.element(page.getByRole("img", { name: mark })).toBeVisible();
+  // The lead asked before it went away, which may be answered by now.
+  await expect
+    .element(page.getByRole("img", { name: "State unknown, its computer is offline" }).first())
+    .toBeVisible();
+  expect(document.querySelector("[data-sidebar-needs]")).toBeNull();
+  expect(document.querySelector('[data-work-status="needs you"]')).toBeNull();
+  expect(document.querySelector('[data-work-status="working"]')).toBeNull();
+
+  const { dispatch } = useToolSidebarStore.getState();
+  await act(() => dispatch({ type: "show", view: "work-map", section: "work-map:initiative" }));
+  await expect.element(page.getByRole("treeitem", { name: /^Led arc/ })).toBeVisible();
+  await expect.element(page.getByText(/shown as they were last known/)).toBeVisible();
 });
 
 it("marks an arc whose blocked goal has no thread", async () => {

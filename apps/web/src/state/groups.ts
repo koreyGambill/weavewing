@@ -1,13 +1,14 @@
-import {
-  AuthOrchestrationReadScope,
-  WS_METHODS,
-  type EnvironmentId,
-  type GroupProjection,
-} from "@weave/contracts";
+import { AuthOrchestrationReadScope, WS_METHODS, type EnvironmentId } from "@weave/contracts";
 import { knownGroups } from "@weave/client-runtime/thread-activity";
-import { createGroupEnvironmentAtoms } from "@weave/client-runtime/state/groups";
+import { enabledEnvironmentIds } from "@weave/client-runtime/state/connections";
+import {
+  createGroupEnvironmentAtoms,
+  createLastKnownGroupsAtom,
+} from "@weave/client-runtime/state/groups";
 import { createEnvironmentRpcSubscriptionAtomFamily } from "@weave/client-runtime/state/runtime";
+import { sessionDeniesScope } from "@weave/client-runtime/state/session";
 import { AsyncResult, Atom } from "effect/reactivity";
+import { environmentCatalog } from "../connection/catalog";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { environmentSummaries } from "./presentation";
 import { environmentSession, sessionHasScope } from "./session";
@@ -37,18 +38,21 @@ export const groupProjectionQueryAtom = Atom.family((environmentId: EnvironmentI
   }),
 );
 
-/** Every group of the connected computers, to tell which one a question is about. */
+/** Every group of the known computers, to tell which one a question is about. */
 export const knownGroupsAtom = Atom.make((get) => knownGroups(get(groupProjectionsAtom)));
 
-export const groupProjectionsAtom = Atom.make((get) => {
-  const result = new Map<EnvironmentId, GroupProjection>();
-  for (const environmentId of get(environmentSummaries.connectedEnvironmentIdsAtom)) {
+/** The arcs, folders and goals of each computer; those of one that is offline are its last known. */
+export const groupProjectionsAtom = createLastKnownGroupsAtom({
+  enabledEnvironmentIdsAtom: Atom.make((get) => [
+    ...enabledEnvironmentIds(get(environmentCatalog.catalogValueAtom)),
+  ]),
+  read: (get, environmentId) => {
+    const session = get(environmentSession.sessionStateAtom(environmentId));
+    if (sessionDeniesScope(session, AuthOrchestrationReadScope)) return "denied";
+    if (!get(environmentSummaries.connectedEnvironmentIdsAtom).includes(environmentId)) return null;
     const state = get(groupReadStateAtom(environmentId));
-    if (state.kind !== "readable") continue;
-    const snapshot = AsyncResult.getOrElse(state.result, () => null);
-    if (snapshot !== null) result.set(environmentId, snapshot);
-  }
-  return result;
+    return state.kind === "readable" ? AsyncResult.getOrElse(state.result, () => null) : null;
+  },
 });
 
 export const connectedGroupReadStatesAtom = Atom.make((get) =>

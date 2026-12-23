@@ -27,7 +27,10 @@ import { peerLinkEnvironment } from "~/state/peerLinks";
 import { useEnvironmentQuery } from "~/state/query";
 import { environmentSessionStatesAtom, useEnvironmentsWithScope } from "~/state/session";
 import { isServerNetworkAccessible } from "../ConnectionsSettings.logic";
-import { settingsScopeEnvironmentLabel } from "../settingsScopeAxis";
+import {
+  settingsScopeEnvironmentLabel,
+  settingsScopeEnvironmentLabels,
+} from "../settingsScopeAxis";
 import { buildReachModel, type ReachModel, type ReachServerInput } from "./reachModel.logic";
 
 // The same atom keys as every other reader, so each server keeps one access stream.
@@ -40,6 +43,8 @@ const linksListAtom = environmentAtomList("web-environments-links", linksAtom);
 
 export interface ReachServer {
   readonly environment: EnvironmentPresentation;
+  /** What tells it from another server with the same name; empty while its name is its own. */
+  readonly distinction: string;
   readonly input: ReachServerInput;
   /** Pending pairing links and sessions, when this app may read them. */
   readonly access: AuthAccessSnapshot | null;
@@ -144,6 +149,7 @@ export function useReachModel(): ReachData {
       result?._tag === "Failure" ? "Could not load" : null;
     return {
       environment,
+      distinction: settingsScopeEnvironmentLabels(environment, listed).secondary,
       access,
       accessError: errorOf(accessResult),
       input: {

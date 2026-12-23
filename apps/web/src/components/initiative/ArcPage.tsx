@@ -1,11 +1,12 @@
 import { useAtomValue } from "@effect/atom-react";
 import { goalLinkedThreads, siblingOrders } from "@weave/client-runtime/goals";
-import { goalWorkStatus, goalWorkStatusText } from "@weave/client-runtime/goal-brief";
+import { goalIsLive, goalWorkStatus, goalWorkStatusText } from "@weave/client-runtime/goal-brief";
+import { isLastKnown } from "@weave/client-runtime/work-status";
 import type { GoalRequestScope } from "@weave/client-runtime/goal-requests";
 import type { EnvironmentThreadShell } from "@weave/client-runtime/state/models";
 import type { EnvironmentId, Group, GroupId } from "@weave/contracts";
 import { useRouter } from "@tanstack/react-router";
-import { AsyncResult, Atom } from "effect/reactivity";
+import { Atom } from "effect/reactivity";
 import { ChevronLeftIcon } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { flushSync } from "react-dom";
@@ -14,7 +15,7 @@ import { observeResize } from "../../lib/observeResize";
 import { cn } from "../../lib/utils";
 import { useThreadShells } from "../../state/entities";
 import { useEnvironments, type EnvironmentPresentation } from "../../state/environments";
-import { connectedGroupReadStatesAtom } from "../../state/groups";
+import { connectedGroupReadStatesAtom, groupProjectionsAtom } from "../../state/groups";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { WorkStatusMark } from "../WorkStatusMark";
@@ -40,6 +41,7 @@ import {
 } from "./state";
 
 const noConnections = Atom.make<ReadStates>([]);
+const noGroups = Atom.make<Atom.Type<typeof groupProjectionsAtom>>(new Map());
 /** From here on both sides show, as the `@min-[44rem]/arcs` classes say. */
 const SIDE_BY_SIDE_REM = 44;
 
@@ -47,6 +49,7 @@ const SIDE_BY_SIDE_REM = 44;
 export function ArcPage(props: ArcPageProps) {
   const enabled = useInitiativesEnabled();
   const connected = useAtomValue(enabled ? connectedGroupReadStatesAtom : noConnections);
+  const known = useAtomValue(enabled ? groupProjectionsAtom : noGroups);
   const { environments, isReady } = useEnvironments();
   const threads = useThreadShells(enabled);
   const scope = useGoalRequestScope();
@@ -58,16 +61,14 @@ export function ArcPage(props: ArcPageProps) {
         Arcs are turned off.
       </p>
     );
-  const several = connected.length > 1;
-  const sources = connected.flatMap(({ environmentId, state }) => {
-    const projection =
-      state.kind === "readable" ? AsyncResult.getOrElse(state.result, () => null) : null;
-    if (!projection) return [];
-    const label = several
+  const several = known.size > 1;
+  const sources = Array.from(known, ([environmentId, projection]) => ({
+    environmentId,
+    projection,
+    label: several
       ? environments.find((candidate) => candidate.environmentId === environmentId)?.label
-      : undefined;
-    return [{ environmentId, projection, label }];
-  });
+      : undefined,
+  }));
   const read = [...readViews(sources, threads, scope).values()];
   const arcs = read.map((view) => view.section);
   const views = keepArcViews(kept, read);
@@ -77,6 +78,7 @@ export function ArcPage(props: ArcPageProps) {
     <ArcPanes
       {...props}
       {...{ arcs, views, connected, environments, threads, scope }}
+      listedComputers={new Set(known.keys())}
       knowsComputers={isReady}
     />
   );
@@ -104,6 +106,7 @@ function ArcPanes({
   connected,
   environments,
   knowsComputers,
+  listedComputers,
   threads,
   scope,
 }: ArcPageProps & {
@@ -114,6 +117,8 @@ function ArcPanes({
   environments: readonly EnvironmentPresentation[];
   /** False until every computer this app knows is listed. */
   knowsComputers: boolean;
+  /** The computers whose arcs the list holds, offline ones with what is last known of them. */
+  listedComputers: ReadonlySet<EnvironmentId>;
   threads: readonly EnvironmentThreadShell[];
   scope: GoalRequestScope;
 }) {
@@ -446,7 +451,9 @@ function ArcPanes({
                   key={environment.environmentId}
                   className="px-2.5 pt-3 text-xs text-muted-foreground"
                 >
-                  {away}, so its arcs are not listed.
+                  {listedComputers.has(environment.environmentId)
+                    ? `${away}, so its arcs are shown as they were last known and can't be changed.`
+                    : `${away}, so its arcs are not listed.`}
                 </p>
               )
             );
@@ -574,7 +581,12 @@ function GoalHeading({
       </p>
       <div className="flex min-w-0 items-start gap-2.5">
         <span className="flex h-7 items-center">
-          <WorkStatusMark status={status} text={goalWorkStatusText(row, status)} size="md" />
+          <WorkStatusMark
+            status={status}
+            text={goalWorkStatusText(row, status, live)}
+            size="md"
+            lastKnown={isLastKnown(status, goalIsLive(row.goal, live))}
+          />
         </span>
         <h2 className="min-w-0 text-xl leading-7 font-semibold tracking-tight wrap-anywhere select-text">
           {row.goal.name}

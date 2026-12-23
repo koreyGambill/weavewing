@@ -1,15 +1,16 @@
 import { useAtomValue } from "@effect/atom-react";
 import { enabledEnvironmentIds } from "@weave/client-runtime/state/connections";
+import { createLastKnownGroupsAtom } from "@weave/client-runtime/state/groups";
 import {
   createEnvironmentGuardedRpcQueryAtomFamily,
   createEnvironmentRpcSubscriptionAtomFamily,
 } from "@weave/client-runtime/state/runtime";
+import { sessionDeniesScope } from "@weave/client-runtime/state/session";
 import {
   AuthOrchestrationReadScope,
   WS_METHODS,
   type EnvironmentId,
   type GroupId,
-  type GroupProjection,
 } from "@weave/contracts";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
@@ -35,19 +36,24 @@ export function useGroupProjection(environmentId: EnvironmentId) {
     .data;
 }
 
-/** Every readable environment's groups, for what a list says about its threads. */
-export const groupProjectionsAtom = Atom.make((get) => {
-  const projections = new Map<EnvironmentId, GroupProjection>();
-  for (const environmentId of get(connectedEnvironmentIdsAtom)) {
+/** Each environment's groups, the last known ones while it is offline. */
+export const groupProjectionsAtom = createLastKnownGroupsAtom({
+  enabledEnvironmentIdsAtom: Atom.make((get) => [
+    ...enabledEnvironmentIds(get(environmentCatalog.catalogValueAtom)),
+  ]),
+  read: (get, environmentId) => {
     const session = get(environmentSession.sessionStateAtom(environmentId));
-    if (!sessionHasScope(session, AuthOrchestrationReadScope)) continue;
-    const projection = Option.getOrNull(
+    if (sessionDeniesScope(session, AuthOrchestrationReadScope)) return "denied";
+    if (
+      !get(connectedEnvironmentIdsAtom).includes(environmentId) ||
+      !sessionHasScope(session, AuthOrchestrationReadScope)
+    )
+      return null;
+    return Option.getOrNull(
       AsyncResult.value(get(groupProjectionLive({ environmentId, input: {} }))),
     );
-    if (projection !== null) projections.set(environmentId, projection);
-  }
-  return projections;
-}).pipe(Atom.withLabel("mobile:group-projections"));
+  },
+});
 
 const groupHistory = createEnvironmentGuardedRpcQueryAtomFamily(connectionAtomRuntime, {
   label: "mobile:groups:history",

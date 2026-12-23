@@ -5,7 +5,7 @@ import type { EnvironmentThreadShell } from "@weave/client-runtime/state/models"
 import { groupSidebarThreadFamilies } from "@weave/client-runtime/state/sidebar-grouping";
 import { threadNeedsUser } from "@weave/client-runtime/thread-activity";
 import { threadWaitingAttention } from "@weave/client-runtime/waiting-attention";
-import { type WorkStatus, workStatusRank } from "@weave/client-runtime/work-status";
+import { isLastKnown, type WorkStatus, workStatusRank } from "@weave/client-runtime/work-status";
 import type {
   EnvironmentId,
   Group,
@@ -814,6 +814,8 @@ export interface SidebarArcSymbol<T> {
   readonly state: WorkStatus | null;
   /** Runs now, also while its mark says something more pressing. */
   readonly running: boolean;
+  /** Its computer can be reached, so its state describes now. */
+  readonly live: boolean;
 }
 
 /** Orders an arc's symbols so the few that fit are the ones to look at. */
@@ -832,6 +834,12 @@ export function sidebarFolderStatus(
     .toSorted((a, b) => workStatusRank(a) - workStatusRank(b));
   return first === "waiting" || first === "paused" || first === "open" ? null : (first ?? null);
 }
+
+/** Whether a status over these threads comes only from computers out of reach. */
+export const onlyLastKnown = (
+  symbols: ReadonlyArray<Pick<SidebarArcSymbol<unknown>, "state" | "live">>,
+  status: WorkStatus,
+) => symbols.every(({ state, live }) => state !== status || isLastKnown(state, live));
 
 /** How many things need the user in an arc or a folder: each question is one. */
 export const arcNeedsText = (count: number) => `${count} ${count === 1 ? "needs" : "need"} you`;

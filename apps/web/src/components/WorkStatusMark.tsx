@@ -32,6 +32,7 @@ export function WorkStatusMark({
   text = WORK_STATUS[status].word,
   size = "sm",
   decorative = false,
+  lastKnown = false,
 }: {
   status: WorkStatus;
   /** What the tooltip and the accessible name say. */
@@ -39,6 +40,8 @@ export function WorkStatusMark({
   size?: keyof typeof SIZE | undefined;
   /** Beside words that say it: no name and no tooltip of its own. */
   decorative?: boolean | undefined;
+  /** How it stood when its computer went out of reach: the same shape without its color. */
+  lastKnown?: boolean | undefined;
 }) {
   const { tone, paths, disc } = WORK_STATUS[status];
   const mark = (
@@ -55,7 +58,7 @@ export function WorkStatusMark({
       className={cn(
         "shrink-0",
         SIZE[size],
-        MARK_TONE[tone],
+        MARK_TONE[lastKnown ? "quiet" : tone],
         status === "working" && "motion-safe:visible-animate-spin",
       )}
     >

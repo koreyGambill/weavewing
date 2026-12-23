@@ -626,12 +626,12 @@ describe("what an arc's heading says", () => {
 
   it("orders symbols by what to look at first, and marks a closed folder with that", () => {
     const symbols = [
-      { thread: "lead", state: null, running: false },
-      { thread: "halted", state: "paused", running: false },
-      { thread: "busy", state: "working", running: true },
-      { thread: "stuck", state: "blocked", running: true },
-      { thread: "asks", state: "needs you", running: false },
-      { thread: "ended", state: "new reply", running: false },
+      { thread: "lead", state: null, running: false, live: true },
+      { thread: "halted", state: "paused", running: false, live: true },
+      { thread: "busy", state: "working", running: true, live: true },
+      { thread: "stuck", state: "blocked", running: true, live: true },
+      { thread: "asks", state: "needs you", running: false, live: true },
+      { thread: "ended", state: "new reply", running: false, live: true },
     ] as const;
     const ordered = orderArcSymbols(symbols);
     expect(ordered.map(({ thread }) => thread)).toEqual([

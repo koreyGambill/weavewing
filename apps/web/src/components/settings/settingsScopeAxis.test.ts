@@ -46,6 +46,32 @@ describe("settings scope axes", () => {
     );
   });
 
+  it("tells servers on one computer apart by where they keep their data", () => {
+    const server = (environmentId: string, displayUrl: string, folder?: string) =>
+      ({
+        ...sshBuild(environmentId, null),
+        displayUrl,
+        serverConfig: folder && { keybindingsConfigPath: `${folder}/keybindings.json` },
+      }) as Parameters<typeof settingsScopeEnvironmentLabel>[0];
+    const label = (...all: ReturnType<typeof server>[]) =>
+      all.map((each) => settingsScopeEnvironmentLabel(each, all));
+    const real = server("real", "http://127.0.0.1:3773", "/home/dev/.weave/userdata");
+    const copy = server("copy", "http://127.0.0.1:4100", "/home/dev/work/app/.weave/dev");
+    expect(label(real, copy)).toEqual([
+      "Build · ~/.weave/userdata",
+      "Build · ~/work/app/.weave/dev",
+    ]);
+    // Two computers keep their data in the same folder, so the address has to tell them apart.
+    const other = server("other", "http://10.0.0.2:3773", "/home/dev/.weave/userdata");
+    expect(label(real, other)).toEqual(["Build · 127.0.0.1:3773", "Build · 10.0.0.2:3773"]);
+    // One that never connected has said nothing about its data.
+    expect(label(real, server("new", "http://10.0.0.3:3773"))).toEqual([
+      "Build · ~/.weave/userdata",
+      "Build · 10.0.0.3:3773",
+    ]);
+    expect(label(real)).toEqual(["Build"]);
+  });
+
   it("drops a checkout narrowing from older links when either axis changes", () => {
     const checkout = { project: "app", checkout: "app@first", machine: "first" };
     expect(selectEnvironmentAxis(checkout, "second")).toEqual({

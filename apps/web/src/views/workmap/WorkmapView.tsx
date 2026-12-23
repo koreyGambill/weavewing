@@ -62,8 +62,19 @@ import {
   useThreadShells,
 } from "../../state/entities";
 import { createArcReader, type ArcInput } from "@weave/client-runtime/arc-reader";
-import { goalBrief, goalWorkStatus, goalWorkStatusText } from "@weave/client-runtime/goal-brief";
-import { WORK_STATUS, type WorkStatus } from "@weave/client-runtime/work-status";
+import {
+  goalBrief,
+  goalIsLive,
+  goalWorkStatus,
+  goalWorkStatusText,
+} from "@weave/client-runtime/goal-brief";
+import {
+  isLastKnown,
+  LAST_KNOWN,
+  WORK_STATUS,
+  type WorkStatus,
+  workStatusText,
+} from "@weave/client-runtime/work-status";
 import { WorkStatusMark, workStatusTextClass } from "../../components/WorkStatusMark";
 import type { GoalRequestScope } from "@weave/client-runtime/goal-requests";
 import { initiativeGoals } from "@weave/client-runtime/goals";
@@ -77,6 +88,7 @@ import { goalRequestIndex } from "@weave/client-runtime/goal-requests";
 import {
   useArchivedGoalThreads,
   useCanEditGoals,
+  useLiveShellEnvironments,
   useGoalRequestScope,
 } from "../../components/initiative/state";
 import { environmentSummaries } from "../../state/presentation";
@@ -245,6 +257,7 @@ function WorkmapContent({
     focusKey,
     activities: useAtomValue(threadStandings.activitiesAtom),
     questionsOn: requestScope.questionsOn,
+    live: requestScope.live,
   });
   const allThreads = fullModel.lanes.flatMap((lane) => lane.threads);
   const levels = focusKey ? buildThreadFlow(allThreads, focusKey) : [];
@@ -550,12 +563,19 @@ function threadWord({ state, status, stalled }: WorkmapThread) {
 }
 
 function ThreadMark({ thread }: { thread: WorkmapThread }) {
-  return <WorkStatusMark status={thread.status} decorative />;
+  return (
+    <WorkStatusMark
+      status={thread.status}
+      decorative
+      lastKnown={isLastKnown(thread.status, thread.live)}
+    />
+  );
 }
 
 interface GoalStanding {
   readonly status: WorkStatus;
   readonly text: string;
+  readonly lastKnown: boolean;
 }
 /** By work item key. */
 type GoalStandings = ReadonlyMap<string, GoalStanding>;
@@ -564,7 +584,14 @@ type GoalStandings = ReadonlyMap<string, GoalStanding>;
 function goalStandings({ projection, environmentId, arc, threads, scope }: ArcInput) {
   return initiativeGoals(projection, environmentId, arc, threads, scope).map((row) => {
     const status = goalWorkStatus(row, { threads, live: scope.live });
-    return [`goal:${row.goal.id}`, { status, text: goalWorkStatusText(row, status) }] as const;
+    return [
+      `goal:${row.goal.id}`,
+      {
+        status,
+        text: goalWorkStatusText(row, status, scope.live),
+        lastKnown: isLastKnown(status, goalIsLive(row.goal, scope.live)),
+      },
+    ] as const;
   });
 }
 
@@ -572,7 +599,12 @@ function goalStandings({ projection, environmentId, arc, threads, scope }: ArcIn
 function WorkItemMark({ item, standings }: { item: WorkmapWorkItem; standings: GoalStandings }) {
   const standing = standings.get(item.key);
   return (
-    <WorkStatusMark status={standing?.status ?? item.status} text={standing?.text} size="xs" />
+    <WorkStatusMark
+      status={standing?.status ?? item.status}
+      text={standing?.text}
+      size="xs"
+      lastKnown={standing?.lastKnown}
+    />
   );
 }
 
@@ -622,7 +654,7 @@ function describeThread(thread: WorkmapThread, now: number): string {
     (wait) => `${waitTargetLabel(wait)}${wait.failing ? ", which failed" : ""}`,
   );
   return [
-    `${thread.title} · ${threadWord(thread)}`,
+    `${thread.title} · ${workStatusText(thread.status, thread.live, threadWord(thread))}`,
     age === null ? null : `Waiting ${age} on ${waits.join("; ") || "a thread"}`,
     thread.openQuestions > 0
       ? `${thread.openQuestions} open ${thread.openQuestions === 1 ? "question" : "questions"}`
@@ -934,7 +966,7 @@ function GoalRow({
   ...activityProps
 }: ActivityProps & {
   item: GoalRowModel;
-  standing: { readonly status: WorkStatus; readonly text: string } | undefined;
+  standing: GoalStanding | undefined;
   environmentId: InitiativeRowModel["environmentId"];
   initiativeId: GroupId;
 }) {
@@ -998,7 +1030,11 @@ function GoalRow({
         )}
         {standing ? (
           <span className={cn("flex items-center gap-1.5", workStatusTextClass(standing.status))}>
-            <WorkStatusMark status={standing.status} text={standing.text} />
+            <WorkStatusMark
+              status={standing.status}
+              text={standing.text}
+              lastKnown={standing.lastKnown}
+            />
             <span aria-hidden>{WORK_STATUS[standing.status].word}</span>
           </span>
         ) : null}
@@ -1062,6 +1098,7 @@ function InitiativeRow({
       goal.status !== "paused" &&
       goal.checks?.some((item) => !item.withdrawn && item.status === "failed"),
   ).length;
+  const live = useLiveShellEnvironments().has(row.environmentId);
   const panelId = useId();
   const lead = row.lead;
   return (
@@ -1092,8 +1129,9 @@ function InitiativeRow({
               {arcNeedsText(needsYou)}
             </Badge>
           ) : null}
+          {live ? null : <span className="text-muted-foreground">{LAST_KNOWN}</span>}
           {blocked > 0 ? (
-            <Badge variant="error" size="sm">
+            <Badge variant={live ? "error" : "outline"} size="sm">
               {blocked} blocked
             </Badge>
           ) : null}

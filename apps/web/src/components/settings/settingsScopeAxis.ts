@@ -6,7 +6,11 @@ import type { ResolvedSettingsScope, SettingsScopeSearch } from "./settingsScope
 
 type ScopeCheckout = SidebarProjectSnapshot["memberProjects"][number];
 type ScopeEnvironment = Pick<EnvironmentPresentation, "environmentId" | "label" | "displayUrl"> &
-  Partial<Pick<EnvironmentPresentation, "entry">>;
+  Partial<Pick<EnvironmentPresentation, "entry">> & {
+    readonly serverConfig?: {
+      readonly keybindingsConfigPath?: string | undefined;
+    } | null;
+  };
 
 export function settingsScopeEnvironmentAddress(environment: ScopeEnvironment) {
   if (!environment.displayUrl) return environment.environmentId;
@@ -15,6 +19,18 @@ export function settingsScopeEnvironmentAddress(environment: ScopeEnvironment) {
   } catch {
     return environment.displayUrl;
   }
+}
+
+/**
+ * Where a server keeps its data, with the home folder as `~`. It tells a test copy from the real
+ * server on one computer, and is known while the server is stopped.
+ */
+function environmentDataFolder({ serverConfig }: ScopeEnvironment) {
+  const file = serverConfig?.keybindingsConfigPath;
+  if (!file) return null;
+  return file
+    .replace(/[\\/][^\\/]+$/, "")
+    .replace(/^(?:\/home\/[^/]+|\/Users\/[^/]+|\/root|[A-Za-z]:\\Users\\[^\\]+)(?=[\\/]|$)/, "~");
 }
 
 /** Ever fuller identities, so same-named machines get the shortest one that differs. */
@@ -26,6 +42,7 @@ function environmentIdentities(environment: ScopeEnvironment) {
       : `${environment.displayUrl}:${port}`
     : environment.environmentId;
   return [
+    environmentDataFolder(environment) ?? settingsScopeEnvironmentAddress(environment),
     settingsScopeEnvironmentAddress(environment),
     full,
     `${full} · ${environment.environmentId.slice(-8)}`,
