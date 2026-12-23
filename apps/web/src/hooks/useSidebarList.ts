@@ -1,7 +1,5 @@
 import type { ClientSettings, SidebarList, SidebarViewContent } from "@weave/contracts/settings";
 
-import * as Schema from "effect/Schema";
-
 import {
   DEFAULT_SIDEBAR_LIST,
   SIDEBAR_FIELDS,
@@ -15,7 +13,6 @@ import {
   updateClientSettings,
   useClientSettings,
 } from "./useSettings";
-import { useLocalStorage } from "./useLocalStorage";
 
 type SidebarSettingKey =
   | "sidebarList"
@@ -38,12 +35,6 @@ export function updateSidebarSetting<Key extends SidebarSettingKey>(
 
 const setList = (change: (current: SidebarList) => SidebarList) =>
   updateSidebarSetting("sidebarList", (current) => change(current ?? DEFAULT_SIDEBAR_LIST));
-
-/** Temporary: two ways to show what belongs to a group and an arc, to compare on the real list. */
-export const SidebarLook = Schema.Literals(["flat", "soft"]);
-export type SidebarLook = typeof SidebarLook.Type;
-export const useSidebarLook = () =>
-  useLocalStorage<SidebarLook, SidebarLook>("weave:sidebar:look", "flat", SidebarLook);
 
 const selectFields = ({ sidebarList: list = DEFAULT_SIDEBAR_LIST }: ClientSettings) => {
   const changes = list.changes[list.density];

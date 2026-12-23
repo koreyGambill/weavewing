@@ -157,7 +157,7 @@ import {
   useServerThreadGroups,
 } from "./sidebar/useServerThreadGroups";
 import { useLocalStorage } from "../hooks/useLocalStorage";
-import { updateSidebarSetting, useSidebarList, useSidebarLook } from "../hooks/useSidebarList";
+import { updateSidebarSetting, useSidebarList } from "../hooks/useSidebarList";
 import {
   layoutSidebarArcs,
   moveSidebarEntries,
@@ -178,7 +178,6 @@ import {
   SidebarAreaEnd,
   SidebarAreaHeading,
   SidebarHiddenNeeds,
-  type SidebarTrail,
 } from "./sidebar/SidebarArcs";
 import { sidebarAreaPart } from "./sidebar/sidebarRowStyles";
 import { SidebarCustomize } from "./sidebar/SidebarCustomize";
@@ -1407,7 +1406,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const environmentAccents = useClientSettings((settings) => settings.environmentAccents);
   const viewMenuTriggerRef = useRef<HTMLButtonElement>(null);
   const { list, fields } = useSidebarList();
-  const [look] = useSidebarLook();
   // Arcs and None share one layout; None is that layout with no arcs in it.
   const arcView = list.group === "arcs" || list.group === "none";
   const groupBy: SidebarGroupBy =
@@ -5351,7 +5349,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         folderRow?: string,
                         groupRow?: string,
                         membershipGroupId?: string,
-                        trail: SidebarTrail | null = null,
                         marks: ArcRowMarks = commonPlace,
                         homeArcId?: string,
                         inArea = false,
@@ -5387,8 +5384,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             thread={thread}
                             familyDepth={familyDepth}
                             fields={fields}
-                            trail={trail}
-                            look={look}
                             inArea={inArea}
                             compact={compactView}
                             homeArcId={homeArcId}
@@ -5507,7 +5502,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             collapsed={closed}
                             fields={fields}
                             compact={compactView}
-                            look={look}
                             inArea={inArea}
                             waitingCards={waitingCardsEnvironments}
                             {...openThreadHeaderProps(closed && holdsOpenThread(arc.threads))}
@@ -5537,8 +5531,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             onGoToPlace: home ? () => goToArc(home.id) : undefined,
                           });
                         }
-                        arc.threads.forEach((thread, index) => {
-                          const last = index === arc.threads.length - 1 && links.size === 0;
+                        for (const thread of arc.threads) {
                           items.push(
                             renderThreadRow(
                               thread,
@@ -5546,13 +5539,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               parentRow,
                               row,
                               arcDropId(arc.id),
-                              last ? "last" : "member",
                               place,
                               arc.id,
                               inArea,
                             ),
                           );
-                        });
+                        }
                         items.push(
                           <SidebarThreadGroupEnd
                             key={`arc-end:${arc.id}`}
@@ -5564,7 +5556,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             <SidebarArcLinks
                               key={`arc-links:${arc.id}`}
                               groups={[...links.values()]}
-                              look={look}
                               inArea={inArea}
                               parentRow={row}
                               waitingCards={waitingCardsEnvironments}
@@ -5598,7 +5589,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               data-sidebar-entry-end=""
                               className={cn(
                                 "pointer-events-none relative h-1.5 list-none",
-                                inArea && sidebarAreaPart(look),
+                                inArea && sidebarAreaPart(),
                               )}
                             />,
                           );
@@ -5611,7 +5602,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               undefined,
                               parentRow,
                               placedDropId(entry.id),
-                              null,
                               commonPlace,
                               undefined,
                               inArea,
@@ -5624,8 +5614,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         const folderRow = folderId === null ? undefined : `group:${folderId}`;
                         const heading = inArea
                           ? sidebarAreaPart(
-                              look,
-                              "before:-top-2.25 @max-[15rem]/thread-list:before:-top-1.25",
+                              "before:-top-2.5 @max-[15rem]/thread-list:before:-top-1.5",
                             )
                           : undefined;
                         const renderRows = (
@@ -5642,7 +5631,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                 undefined,
                                 parentRow,
                                 containerId,
-                                null,
                                 place,
                                 undefined,
                                 inArea,
@@ -5748,7 +5736,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               <SidebarAreaHeading
                                 key={`area:${entry.id}`}
                                 area={entry}
-                                look={look}
                                 collapsed={closed}
                                 fields={fields}
                                 waitingCards={waitingCardsEnvironments}
@@ -5776,7 +5763,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                   key={`folder-empty:${entry.id}`}
                                   className={cn(
                                     "relative list-none px-2 pb-1 text-center text-xs text-sidebar-muted-foreground",
-                                    sidebarAreaPart(look),
+                                    sidebarAreaPart(),
                                   )}
                                 >
                                   Drag threads here
@@ -5784,7 +5771,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               );
                             }
                             renderBody(entry.id, body);
-                            items.push(<SidebarAreaEnd key={`area-end:${entry.id}`} look={look} />);
+                            items.push(<SidebarAreaEnd key={`area-end:${entry.id}`} />);
                           }
                           const lastEntry = listLayout.entries.at(-1);
                           // The end of an open group already sets the loose threads apart.

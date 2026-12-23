@@ -15,7 +15,6 @@ import {
 
 import { observeResize } from "~/lib/observeResize";
 import { cn } from "~/lib/utils";
-import type { SidebarLook } from "../../hooks/useSidebarList";
 import { useUiStateStore } from "../../uiStateStore";
 import {
   hasUnseenCompletion,
@@ -39,12 +38,7 @@ import {
 } from "./sidebarArcs.logic";
 import type { SidebarFields } from "./sidebarFields";
 import { MAX_SIDEBAR_THREAD_GROUP_NAME_LENGTH } from "./sidebarThreadGroups.logic";
-import {
-  activeThreadBorder,
-  SIDEBAR_ARC_INDENT,
-  SIDEBAR_NEED_CLASS_NAME,
-  sidebarAreaPart,
-} from "./sidebarRowStyles";
+import { activeThreadBorder, SIDEBAR_NEED_CLASS_NAME, sidebarAreaPart } from "./sidebarRowStyles";
 
 type Thread = EnvironmentThreadShell;
 
@@ -54,57 +48,6 @@ const SUMMARY_CLASS_NAME: Record<SidebarArcSummaryPart["tone"], string> = {
   finished: "text-success-foreground",
   quiet: "text-sidebar-muted-foreground",
 };
-
-/** Where a row sits on its arc's trail. */
-export type SidebarTrail = "member" | "last";
-
-const FLAT_TRAIL =
-  "pointer-events-none absolute start-[calc(--spacing(4)-0.5px)] z-10 w-0.5 rounded-full bg-sidebar-foreground/25";
-const NO_ROOM_FOR_TRAIL = "@max-[11rem]/thread-list:hidden";
-const TRAIL = "pointer-events-none absolute start-4 z-10 w-px bg-sidebar-foreground/20";
-
-/** The line that joins an arc's rows, down from its heading. */
-export function SidebarArcTrail({
-  place,
-  look,
-  short = false,
-}: {
-  place: SidebarTrail;
-  look: SidebarLook;
-  /** Meets the middle of a short row or a link. */
-  short?: boolean;
-}) {
-  if (look === "flat") {
-    // Runs through the icons, which sit under the arc's arrow.
-    return (
-      <>
-        <span aria-hidden className={cn(FLAT_TRAIL, "-top-px", short ? "h-1" : "h-2")} />
-        {place === "member" ? (
-          <span
-            aria-hidden
-            className={cn(FLAT_TRAIL, "-bottom-px", short ? "top-5.5" : "top-6.5")}
-          />
-        ) : null}
-      </>
-    );
-  }
-  return (
-    <>
-      {place === "member" ? (
-        <span aria-hidden className={cn(TRAIL, NO_ROOM_FOR_TRAIL, "-top-px -bottom-px")} />
-      ) : null}
-      <span
-        aria-hidden
-        className={cn(
-          "pointer-events-none absolute start-4 -top-px z-10 w-2.5 rounded-es-md border-s border-b border-sidebar-foreground/20 @max-[15rem]/thread-list:w-1",
-          NO_ROOM_FOR_TRAIL,
-          short ? "h-3.25" : "h-4.25",
-          place === "member" && "border-s-transparent",
-        )}
-      />
-    </>
-  );
-}
 
 /** What a thread needs, in one line. */
 export function SidebarNeedLine({
@@ -303,7 +246,6 @@ const dragProps = (id: string, drag: SidebarHeadingDrag | null) =>
 
 interface HeadingProps {
   collapsed: boolean;
-  look: SidebarLook;
   waitingCards: ReadonlySet<string>;
   openThreadOutline?: "green" | "yellow" | undefined;
   revealOpenThread?: ((row: HTMLElement) => (() => void) | undefined) | undefined;
@@ -330,7 +272,7 @@ export const SidebarArcHeading = memo(function SidebarArcHeading(
     onContextMenu: (arc: SidebarArc<Thread>, position: { x: number; y: number }) => void;
   },
 ) {
-  const { arc, collapsed, compact, fields, look, onOpenThread } = props;
+  const { arc, collapsed, compact, fields, onOpenThread } = props;
   // An arc speaks for all its threads, wherever their full rows are.
   const facts = useNeeds([...arc.threads, ...arc.elsewhere], props.waitingCards);
   // A need is told once, by the arc that lists its thread. The others only mark its symbol.
@@ -355,31 +297,12 @@ export const SidebarArcHeading = memo(function SidebarArcHeading(
       data-sidebar-needs={urgent ? JSON.stringify(own.needKeys) : undefined}
       className={cn(
         "relative list-none first:mt-0",
-        // Without an indent below it, a heading needs more room to stand apart from its rows.
-        look === "flat" ? (compact ? "mt-2" : "mt-3") : compact ? "mt-1" : "mt-2",
-        props.inArea &&
-          sidebarAreaPart(
-            look,
-            look === "flat"
-              ? compact
-                ? "before:-top-2.25"
-                : "before:-top-3.25"
-              : compact
-                ? "before:-top-1.25"
-                : "before:-top-2.25",
-          ),
+        // Nothing indents its rows, so space above sets a heading apart.
+        compact ? "mt-2" : "mt-3",
+        props.inArea && sidebarAreaPart(compact ? "before:-top-2.5" : "before:-top-3.5"),
       )}
       {...dragProps(arc.id, props.drag)}
     >
-      {collapsed ? null : (
-        <span
-          aria-hidden
-          className={cn(
-            look === "flat" ? FLAT_TRAIL : cn(TRAIL, NO_ROOM_FOR_TRAIL),
-            "top-6 -bottom-px",
-          )}
-        />
-      )}
       <div
         className={cn(
           "group/arc relative flex items-start gap-x-1.5 rounded-md px-2 py-1 hover:bg-sidebar-row-hover",
@@ -475,13 +398,11 @@ export interface SidebarArcLinkGroup {
 /** An arc's threads whose full rows are elsewhere: quiet lines under a note that says where. */
 export const SidebarArcLinks = memo(function SidebarArcLinks({
   groups,
-  look,
   inArea,
   parentRow,
   waitingCards,
   onOpenThread,
 }: {
-  look: SidebarLook;
   inArea: boolean;
   groups: readonly SidebarArcLinkGroup[];
   parentRow: string;
@@ -493,21 +414,10 @@ export const SidebarArcLinks = memo(function SidebarArcLinks({
     waitingCards,
   );
   const stateOf = new Map(symbols.map(({ thread, state }) => [thread, state]));
-  const area = inArea && sidebarAreaPart(look);
-  const flat = look === "flat";
-  return groups.map(({ place, threads, onGoToPlace }, groupIndex) => (
+  const area = inArea && sidebarAreaPart();
+  return groups.map(({ place, threads, onGoToPlace }) => (
     <Fragment key={place}>
-      <li
-        className={cn(
-          "relative flex h-5 list-none items-end pe-2",
-          flat ? "ps-8" : "ps-7.5 @max-[15rem]/thread-list:ps-5 @max-[11rem]/thread-list:ps-2",
-          area,
-        )}
-      >
-        <span
-          aria-hidden
-          className={cn(flat ? FLAT_TRAIL : cn(TRAIL, NO_ROOM_FOR_TRAIL), "-top-px -bottom-px")}
-        />
+      <li className={cn("relative flex h-5 list-none items-end ps-8 pe-2", area)}>
         <button
           type="button"
           disabled={onGoToPlace === undefined}
@@ -517,22 +427,15 @@ export const SidebarArcLinks = memo(function SidebarArcLinks({
           Listed in {place}
         </button>
       </li>
-      {threads.map((thread, index) => {
+      {threads.map((thread) => {
         const state = stateOf.get(thread) ?? "quiet";
         const label = SYMBOL_LABEL[state];
         return (
           <li
             key={`${thread.environmentId}:${thread.id}`}
             data-testid="sidebar-arc-link"
-            className={cn("relative list-none", !flat && SIDEBAR_ARC_INDENT, area)}
+            className={cn("relative list-none", area)}
           >
-            <SidebarArcTrail
-              place={
-                groupIndex === groups.length - 1 && index === threads.length - 1 ? "last" : "member"
-              }
-              look={look}
-              short
-            />
             <button
               type="button"
               data-sidebar-row={JSON.stringify([parentRow, thread.id])}
@@ -541,10 +444,7 @@ export const SidebarArcLinks = memo(function SidebarArcLinks({
               aria-label={[thread.title, label?.toLowerCase(), `listed in ${place}`]
                 .filter(Boolean)
                 .join(", ")}
-              className={cn(
-                "flex h-6 w-full cursor-pointer items-center gap-1.5 rounded-md pe-2 text-start text-xs text-sidebar-muted-foreground outline-none hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-                flat ? "ps-2" : "ps-1.5",
-              )}
+              className="flex h-6 w-full cursor-pointer items-center gap-1.5 rounded-md px-2 text-start text-xs text-sidebar-muted-foreground outline-none hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
             >
               <span className="-mx-0.5 flex">
                 <SymbolGlyph thread={thread} state={state} />
@@ -606,7 +506,7 @@ export const SidebarAreaHeading = memo(function SidebarAreaHeading(
     onContextMenu: ((folderId: string, position: { x: number; y: number }) => void) | undefined;
   },
 ) {
-  const { area, collapsed, fields, look, onContextMenu } = props;
+  const { area, collapsed, fields, onContextMenu } = props;
   const rowId = `group:${area.id}`;
   const rule = (
     <span
@@ -630,13 +530,8 @@ export const SidebarAreaHeading = memo(function SidebarAreaHeading(
       className={cn(
         "group/folder relative mt-3 list-none first:mt-0",
         !collapsed &&
-          sidebarAreaPart(
-            look,
-            // The frame's top edge runs through the name.
-            look === "flat"
-              ? "before:top-3 before:rounded-t-lg before:border-t"
-              : "before:top-0 before:rounded-t-lg",
-          ),
+          // The frame's top edge runs through the name.
+          sidebarAreaPart("before:top-3 before:rounded-t-lg before:border-t"),
       )}
     >
       {props.renaming ? (
@@ -674,7 +569,7 @@ export const SidebarAreaHeading = memo(function SidebarAreaHeading(
               className={cn(
                 "flex max-w-full min-w-0 items-center gap-1.5 px-1",
                 // Interrupts the frame.
-                !collapsed && look === "flat" && "bg-sidebar",
+                !collapsed && "bg-sidebar",
               )}
             >
               <span className="min-w-0 truncate">{area.name}</span>
@@ -719,18 +614,13 @@ export const SidebarAreaHeading = memo(function SidebarAreaHeading(
   );
 });
 
-/** Closes the frame or background of an open group. */
-export function SidebarAreaEnd({ look }: { look: SidebarLook }) {
+/** Closes the frame around an open folder. */
+export function SidebarAreaEnd() {
   return (
     <li
       aria-hidden
       data-sidebar-entry-end="folder"
-      className={cn(
-        "pointer-events-none -mx-1 -mt-px mb-2 h-2 list-none rounded-b-lg",
-        look === "flat"
-          ? "border-x border-b border-sidebar-foreground/15"
-          : "bg-sidebar-foreground/4",
-      )}
+      className="pointer-events-none -mx-1 -mt-0.5 mb-2 h-2.25 list-none rounded-b-lg border-x border-b border-sidebar-frame"
     />
   );
 }

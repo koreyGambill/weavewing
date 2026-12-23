@@ -142,13 +142,12 @@ import { Menu, MenuItem, MenuItemDetail, MenuPopup, MenuSeparator, MenuTrigger }
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { SidebarAutomationMarker } from "./SidebarAutomationMarker";
 import { useThreadInitiatives } from "./useThreadInitiatives";
-import { SidebarArcTrail, SidebarNeedLine, type SidebarTrail } from "./SidebarArcs";
+import { SidebarNeedLine } from "./SidebarArcs";
 import { sidebarThreadNeed } from "./sidebarArcs.logic";
 import {
   activeThreadBorder,
   draftPenClassName,
   draftSurfaceClassName,
-  SIDEBAR_ARC_INDENT,
   SIDEBAR_NEED_CLASS_NAME,
   sidebarAreaPart,
   SIDEBAR_SORTABLE_DRAG_DISABLED,
@@ -156,7 +155,6 @@ import {
 import { SidebarArcChoice } from "./SidebarArcChoice";
 import { useThreadIntentPrefetch } from "./useThreadIntentPrefetch";
 import { useThreadHasUnsentDraft } from "../../composerDraftStore";
-import type { SidebarLook } from "../../hooks/useSidebarList";
 import type { SidebarFields } from "./sidebarFields";
 
 // The fields thread rows show. Provider status pushes refresh `checkedAt`,
@@ -615,9 +613,6 @@ function TopStatusIcon(props: { icon: keyof typeof TOP_STATUS_ICONS; className: 
 type SidebarThreadRowProps = {
   navigationRowId?: string;
   thread: SidebarThreadSummary;
-  /** Where the row sits on its arc's trail; null outside an arc. */
-  trail: SidebarTrail | null;
-  look: SidebarLook;
   /** Part of an open group. */
   inArea: boolean;
   /** What the row shows. */
@@ -763,8 +758,6 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
     variantAction,
     fields,
     compact,
-    trail,
-    look,
   } = props;
   const threadRef = scopeThreadRef(thread.environmentId, thread.id);
   const threadKey = scopedThreadKey(threadRef);
@@ -1353,10 +1346,10 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
       </span>
     ) : null;
 
-  const branch = trail !== null;
-  const flat = look === "flat";
+  const underArc = props.homeArcId !== undefined;
+  const smallGlyph = underArc || compact;
   // The lines under the title start where the title does, past the icon and its gap.
-  const textIndent = !flat && (branch || compact) ? "ps-5.5" : "ps-6";
+  const textIndent = "ps-6";
   const need = sidebarThreadNeed(thread, status, props.waitingCardsEnabled);
   // Busy threads are what the user looks for, so only threads at rest step back.
   const quiet = need === null && shouldRecede && status !== "working" && status !== "preparing";
@@ -1457,15 +1450,10 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
       data-thread-group={props.membershipGroupId}
       data-sidebar-needs={need ? JSON.stringify([threadKey]) : undefined}
       {...sortableRootProps}
-      style={{ marginInlineStart: trail === null ? familyIndent : undefined }}
+      style={{ marginInlineStart: underArc ? undefined : familyIndent }}
       {...(fileDropHandlers ?? {})}
-      className={cn(
-        "relative list-none",
-        branch && !flat && SIDEBAR_ARC_INDENT,
-        props.inArea && sidebarAreaPart(look),
-      )}
+      className={cn("relative list-none", props.inArea && sidebarAreaPart())}
     >
-      {trail === null ? null : <SidebarArcTrail place={trail} look={look} short={compact} />}
       <Tooltip disabled={isRenaming || snoozeMenuOpen || arcMenuOpen}>
         <TooltipTrigger
           render={
@@ -1482,9 +1470,8 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
               aria-busy={isRegeneratingTitle || undefined}
               className={cn(
                 rowSurfaceClassName,
-                "scroll-my-12 opacity-100",
+                "scroll-my-12 px-2 opacity-100",
                 compact ? "py-0.5" : "py-1.5",
-                branch && !flat ? "ps-1.5 pe-2" : "px-2",
               )}
               onClick={handleClick}
               {...intentPrefetch}
@@ -1509,8 +1496,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
               seed={thread.glyphSeed}
               working={isThreadGlyphWorking(thread)}
               className={cn(
-                branch || compact ? "size-4" : "size-4.5",
-                flat && (branch || compact) && "mx-px",
+                smallGlyph ? "mx-px size-4" : "size-4.5",
                 quiet && "opacity-75",
                 fields.wrap && "mt-0.5",
               )}
