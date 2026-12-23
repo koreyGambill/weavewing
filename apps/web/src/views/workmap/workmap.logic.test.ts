@@ -470,7 +470,7 @@ describe("buildWorkmap thread state", () => {
       status: "open",
       openQuestions: 0,
     });
-    // Nothing says what the thread works on, so its ended turn is not called news.
+    // Its ended turn may have been read by now, so it is not called news.
     expect(row(build(threads, away), "held")).toMatchObject({ state: "unknown", status: "open" });
   });
 

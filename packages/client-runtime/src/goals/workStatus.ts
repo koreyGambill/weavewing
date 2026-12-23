@@ -78,7 +78,7 @@ export const WORK_STATUS: Record<WorkStatus, WorkStatusLook> = {
 
 const OFFLINE = "its computer is offline";
 /** Said of what a computer out of reach last reported. */
-export const LAST_KNOWN = `Last known, ${OFFLINE}`;
+export const LAST_KNOWN = "Its computer is offline, so this is the last known state";
 
 /** Whether a mark shows how something last stood on a computer out of reach, so it is drawn quietly. */
 export const isLastKnown = (status: WorkStatus | null, live: boolean) =>
@@ -115,8 +115,8 @@ export const workStatusRank = (status: WorkStatus | null) =>
 /**
  * How a thread stands, from what it does and the open goals it works on. A blocked goal shows even
  * while its thread runs, unless the thread also has a goal it can get on with. Null says nothing
- * is going on that is worth a mark. A computer out of reach never asks for the user, as what it
- * asked may be answered by now.
+ * is going on that is worth a mark. What a computer out of reach asked or finished may be answered
+ * or read by now, so there only what holds the thread up keeps its mark.
  */
 export function threadWorkStatus(thread: {
   readonly needsYou: boolean;
@@ -126,10 +126,8 @@ export function threadWorkStatus(thread: {
   readonly goals: ReadonlyArray<{ readonly status: string | null }>;
   /** Whether its computer can be reached, so the rest describes now. */
   readonly live: boolean;
-  /** False while nothing has said which goals it works on, as after a start without its computer. */
-  readonly goalsKnown?: boolean | undefined;
 }): WorkStatus | null {
-  const { goals, activity, live, goalsKnown = true } = thread;
+  const { goals, activity, live } = thread;
   const working = activity === "working";
   const halted = goals.filter(({ status }) => status === "blocked" || status === "paused");
   const blocked = goals.some(({ status }) => status === "blocked");
@@ -138,9 +136,8 @@ export function threadWorkStatus(thread: {
   if (working) return "working";
   if (goals.length > 0 && halted.length === goals.length) return "paused";
   if (activity === "waiting") return "waiting";
-  // Without its goals, a paused thread would read as one with news.
-  if (thread.finished && (live || (goalsKnown && !thread.needsYou))) return "new reply";
-  return activity === "unknown" || (!live && (thread.needsYou || thread.finished)) ? "open" : null;
+  if (thread.finished && live) return "new reply";
+  return activity === "unknown" || thread.needsYou || thread.finished ? "open" : null;
 }
 
 /** The mark beside a goal's thread. A run that ended never reads as done, as its goal may not be. */

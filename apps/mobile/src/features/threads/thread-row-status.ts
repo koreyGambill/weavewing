@@ -48,11 +48,8 @@ export function threadRowStatusPresentation(
   goals: ReadonlyArray<Pick<Group, "status">> = [],
   /** What it and its helpers do, when its computer can say. */
   activity?: ThreadActivity,
-  /** Whether its computer can be reached, and whether it ever said which goals the thread works on. */
-  { live, goalsKnown }: { readonly live: boolean; readonly goalsKnown: boolean } = {
-    live: true,
-    goalsKnown: true,
-  },
+  /** Whether its computer can be reached. */
+  live = true,
 ) {
   const own = STATUS_LABEL_BY_STATUS[status] ?? (isUnread ? NEW_REPLY_LABEL : undefined);
   const standing = threadWorkStatus({
@@ -61,7 +58,6 @@ export function threadRowStatusPresentation(
     finished: own?.status === "new reply",
     goals,
     live,
-    goalsKnown,
   });
   const marker =
     standing === "blocked" || standing === "paused"

@@ -121,7 +121,8 @@ import { pullRequestStatus } from "../pull-requests/pullRequestStatus";
 
 import { threadRowStatusPresentation } from "./thread-row-status";
 import { withThreadActivity } from "@weave/client-runtime/thread-activity";
-import { useOpenGoals, useThreadActivity, useThreadKnowledge } from "../../state/thread-standings";
+import { useLiveShellEnvironments } from "../../state/groups";
+import { useOpenGoals, useThreadActivity } from "../../state/thread-standings";
 import type { WorkStatus } from "@weave/client-runtime/work-status";
 import { WorkStatusMark } from "./WorkStatusMark";
 
@@ -788,7 +789,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     waitDetail,
     useOpenGoals(thread),
     activity,
-    useThreadKnowledge(thread),
+    useLiveShellEnvironments().has(thread.environmentId),
   );
   const glyphWorking = status === "working";
   // What outlives a snooze, a settle or the Woke bell: it still holds the work up.
@@ -1777,7 +1778,7 @@ export function RecentThreadRow(
     waitDetail,
     useOpenGoals(thread),
     activity,
-    useThreadKnowledge(thread),
+    useLiveShellEnvironments().has(thread.environmentId),
   );
   const timeLabel = relativeTime(resolveThreadActivityTimestamp(thread) ?? thread.createdAt);
   const instanceId = thread.runtime?.providerInstanceId ?? thread.modelSelection.instanceId;

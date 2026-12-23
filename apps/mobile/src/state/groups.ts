@@ -1,10 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
 import { enabledEnvironmentIds } from "@weave/client-runtime/state/connections";
-import { createLastKnownGroupsAtom } from "@weave/client-runtime/state/groups";
 import {
-  createEnvironmentGuardedRpcQueryAtomFamily,
-  createEnvironmentRpcSubscriptionAtomFamily,
-} from "@weave/client-runtime/state/runtime";
+  createGroupSubscriptionAtoms,
+  createLastKnownGroupsAtom,
+} from "@weave/client-runtime/state/groups";
+import { createEnvironmentGuardedRpcQueryAtomFamily } from "@weave/client-runtime/state/runtime";
 import { sessionDeniesScope } from "@weave/client-runtime/state/session";
 import {
   AuthOrchestrationReadScope,
@@ -23,11 +23,10 @@ import { environmentSession, sessionHasScope, useEnvironmentScope } from "./sess
 import { environmentShell } from "./shell";
 
 // One subscription per environment, shared by every thread screen that reads it.
-const groupProjectionLive = createEnvironmentRpcSubscriptionAtomFamily(connectionAtomRuntime, {
-  label: "mobile:groups:projection",
-  tag: WS_METHODS.groupsSubscribe,
-  idleTtlMs: 0,
-});
+const { live: groupProjectionLive, savedAtom } = createGroupSubscriptionAtoms(
+  connectionAtomRuntime,
+  "mobile:groups:projection",
+);
 
 /** An environment's initiatives, goals and memberships, or null until it is readable. */
 export function useGroupProjection(environmentId: EnvironmentId) {
@@ -41,6 +40,7 @@ export const groupProjectionsAtom = createLastKnownGroupsAtom({
   enabledEnvironmentIdsAtom: Atom.make((get) => [
     ...enabledEnvironmentIds(get(environmentCatalog.catalogValueAtom)),
   ]),
+  savedAtom,
   read: (get, environmentId) => {
     const session = get(environmentSession.sessionStateAtom(environmentId));
     if (sessionDeniesScope(session, AuthOrchestrationReadScope)) return "denied";

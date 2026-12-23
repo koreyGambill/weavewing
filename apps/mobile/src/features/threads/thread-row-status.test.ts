@@ -33,7 +33,7 @@ it("labels a working goal and announces a blocked thread as waiting", () => {
 });
 
 it("keeps what held a thread up on a computer out of reach, and never says that it asks", () => {
-  const away = { live: false, goalsKnown: true };
+  const away = false;
   const read = (...args: Parameters<typeof threadRowStatusPresentation>) =>
     threadRowStatusPresentation(...args);
   expect(read("ready", false, true, null, [{ status: "paused" }], undefined, away)).toMatchObject({
@@ -45,9 +45,6 @@ it("keeps what held a thread up on a computer out of reach, and never says that 
     status: "open",
     label: "State unknown",
   });
-  // Nothing says what the thread works on, so its ended turn is not called news.
-  const started = { live: false, goalsKnown: false };
-  expect(read("ready", false, true, null, [], undefined, started)).toMatchObject({
-    status: "open",
-  });
+  // Its ended turn may have been read by now.
+  expect(read("ready", false, true, null, [], undefined, away)).toMatchObject({ status: "open" });
 });

@@ -7,10 +7,8 @@ import {
   isLastKnown,
   LAST_KNOWN,
   threadWorkStatus,
-  WORK_STATUS,
   workStatusText,
 } from "@weave/client-runtime/work-status";
-import { useAtomValue } from "@effect/atom-react";
 import * as Equal from "effect/Equal";
 import { ArrowDownIcon, ArrowUpIcon, ChevronDownIcon, EllipsisIcon } from "lucide-react";
 import {
@@ -57,7 +55,6 @@ import {
   sidebarThreadNeed,
 } from "./sidebarArcs.logic";
 import { useLiveShellEnvironments } from "../initiative/state";
-import { groupProjectionsAtom } from "../../state/groups";
 import { useArcAttention, useAttentionAmong, useStandingsAmong } from "../../state/threadStandings";
 import type { SidebarFields } from "./sidebarFields";
 import { SidebarArcMark, SidebarFolderMark } from "./SidebarHeadingMarks";
@@ -148,7 +145,6 @@ export function useThreadStates(threads: readonly Thread[], waitingCards: Readon
   const { activities, goals } = useStandingsAmong(threads.map(threadKeyOf));
   const arcsOn = useClientSettings((settings) => settings.initiativesEnabled);
   const liveEnvironments = useLiveShellEnvironments();
-  const goalsKnown = useAtomValue(groupProjectionsAtom);
   return threads.map((thread) => {
     const key = threadKeyOf(thread);
     const seen = {
@@ -170,7 +166,6 @@ export function useThreadStates(threads: readonly Thread[], waitingCards: Readon
         finished: status === "ready" && hasUnseenCompletion(seen),
         goals: (arcsOn ? goals.get(key) : undefined) ?? [],
         live,
-        goalsKnown: !arcsOn || goalsKnown.has(thread.environmentId),
       }),
       running,
     };
@@ -813,7 +808,19 @@ export const SidebarAreaHeading = memo(function SidebarAreaHeading(
           <span className="flex h-6 min-w-0 flex-wrap items-center justify-center gap-x-2 overflow-hidden leading-6">
             <span className="flex max-w-full min-w-0 items-center gap-1.5 px-1">
               <SidebarFolderMark open={!collapsed} live={live} />
-              <span className="min-w-0 truncate">{name}</span>
+              {live ? (
+                <span className="min-w-0 truncate">{name}</span>
+              ) : (
+                <Tooltip>
+                  <TooltipTrigger render={<span className="min-w-0 truncate" />}>
+                    {name}
+                  </TooltipTrigger>
+                  <TooltipPopup side="top">
+                    <p className="font-medium">{name}</p>
+                    <p>{LAST_KNOWN}</p>
+                  </TooltipPopup>
+                </Tooltip>
+              )}
               {collapsed ? (
                 <>
                   <FolderMark

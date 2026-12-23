@@ -583,12 +583,37 @@ it("shows a blocked goal on its thread's row, and on the arc once no row or symb
     .toBeVisible();
 });
 
+/** The arcs and goals the browser's own database holds for the next start. */
+async function savedGroupNames() {
+  const database = await new Promise<IDBDatabase>((resolve, reject) => {
+    const request = indexedDB.open("t3code:connection-runtime");
+    request.addEventListener("success", () => resolve(request.result));
+    request.addEventListener("error", () => reject(request.error));
+  });
+  try {
+    const row = await new Promise<{ readonly payload: string } | undefined>((resolve, reject) => {
+      const request = database
+        .transaction("query")
+        .objectStore("query")
+        .get(`${ENVIRONMENT_ID}:v1:groups`);
+      request.addEventListener("success", () => resolve(request.result));
+      request.addEventListener("error", () => reject(request.error));
+    });
+    const saved = JSON.parse(row?.payload ?? '{"groups":[]}') as Pick<GroupProjection, "groups">;
+    return saved.groups.map(({ name }) => name);
+  } finally {
+    database.close();
+  }
+}
+
 it("keeps the arcs, folders and marks of a computer that goes offline, and asks nothing there", async () => {
   await using stack = new AsyncDisposableStack();
   await mountArcs(stack, { blockedGoal: "with thread", markedGoals: 1, nested: true });
   const arc = page.getByTestId("sidebar-arc-heading").filter({ hasText: /^Led arc/ });
   await expect.element(arc.getByRole("img", { name: "2 need you" })).toBeVisible();
 
+  // Saved beside the threads, for a start while the computer is off.
+  await expect.poll(savedGroupNames, { timeout: 5000 }).toContain("Led arc");
   stack.use(await act(() => goOffline()));
   const lastKnown = "last known, its computer is offline";
   await expect

@@ -130,21 +130,7 @@ describe("a thread's status", () => {
       { finished: true, live: false, ...goals("paused") },
       "paused",
     ],
-    [
-      "keeps a reply that came before its computer went away",
-      { finished: true, live: false },
-      "new reply",
-    ],
-    [
-      "claims no news while a computer out of reach never said which goals it has",
-      { finished: true, live: false, goalsKnown: false },
-      "open",
-    ],
-    [
-      "trusts a computer in reach before its goals load",
-      { finished: true, goalsKnown: false },
-      "new reply",
-    ],
+    ["claims no new reply from a computer out of reach", { finished: true, live: false }, "open"],
   ])("%s", (_, thread, status) => {
     expect(threadWorkStatus({ ...quiet, ...thread })).toBe(status);
   });

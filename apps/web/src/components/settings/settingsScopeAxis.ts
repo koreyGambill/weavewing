@@ -33,6 +33,20 @@ function environmentDataFolder({ serverConfig }: ScopeEnvironment) {
     .replace(/^(?:\/home\/[^/]+|\/Users\/[^/]+|\/root|[A-Za-z]:\\Users\\[^\\]+)(?=[\\/]|$)/, "~");
 }
 
+const segments = (path: string) => path.split(/[\\/]/);
+
+/** The shortest run of folders in a path that none of the others has, the last one where several do. */
+function shortestDifference(path: string, others: readonly string[]) {
+  const own = segments(path);
+  const theirs = others.map((other) => `/${segments(other).join("/")}/`);
+  for (let length = 1; length <= own.length; length += 1)
+    for (let start = own.length - length; start >= 0; start -= 1) {
+      const run = own.slice(start, start + length).join("/");
+      if (theirs.every((other) => !other.includes(`/${run}/`))) return run;
+    }
+  return path;
+}
+
 /** Ever fuller identities, so same-named machines get the shortest one that differs. */
 function environmentIdentities(environment: ScopeEnvironment) {
   const port = environment.entry ? connectionCatalogDisplayPort(environment.entry) : null;
@@ -63,9 +77,21 @@ export function settingsScopeEnvironmentLabels(
   const tier = identities.findIndex((identity, index) =>
     others.every((other) => other[index] !== identity),
   );
+  const secondary = duplicates.length
+    ? identities[tier === -1 ? identities.length - 1 : tier]!
+    : "";
+  const folder = environmentDataFolder(environment);
   return {
     primary: environment.label,
-    secondary: duplicates.length ? identities[tier === -1 ? identities.length - 1 : tier]! : "",
+    secondary,
+    /** What tells it apart in as few letters as will do, for a row; empty while its name is its own. */
+    short:
+      secondary !== "" && secondary === folder
+        ? shortestDifference(
+            folder,
+            duplicates.flatMap((other) => environmentDataFolder(other) ?? []),
+          )
+        : secondary,
   };
 }
 

@@ -144,9 +144,6 @@ export function createThreadStandingAtoms(input: {
     });
     return (keys: Iterable<string>) => family(JSON.stringify([...new Set(keys)].sort()));
   };
-  const goalsKnownAtom = Atom.family((environmentId: EnvironmentId) =>
-    Atom.make((get) => get(input.projectionsAtom).has(environmentId)),
-  );
   const activity = point(activitiesAtom, undefined);
   const goals = point(goalsAtom, NO_GOALS);
   const arcs = point(arcsAtom, NO_ARCS);
@@ -160,8 +157,6 @@ export function createThreadStandingAtoms(input: {
     attentionAmong: among(attentionAtom),
     activityAtom: (thread: ScopedThreadRef) => activity(scopedThreadKey(thread)),
     openGoalsAtom: (thread: ScopedThreadRef) => goals(scopedThreadKey(thread)),
-    /** Whether a computer has said which goals its threads work on, now or before it went away. */
-    goalsKnownAtom,
     arcsAtom: (thread: ScopedThreadRef) => arcs(scopedThreadKey(thread)),
     arcAttentionAtom: (environmentId: EnvironmentId, arcId: string) =>
       attention(arcKey(environmentId, arcId)),

@@ -1535,12 +1535,15 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     }
   }, [prunedEnvironmentScopeIds, setPersistedEnvironmentScopeIds]);
   const computerFilterServers = filterEnvironments.map((environment) => {
-    const { primary, secondary } = settingsScopeEnvironmentLabels(environment, filterEnvironments);
+    const { primary, secondary, short } = settingsScopeEnvironmentLabels(
+      environment,
+      filterEnvironments,
+    );
     return {
       environmentId: environment.environmentId,
       label: secondary ? `${primary} · ${secondary}` : primary,
       /** What tells it from a server with the same name; empty while its name is its own. */
-      distinction: secondary,
+      distinction: short,
       computer: serverConfigs.get(environment.environmentId)?.hostname ?? null,
       onThisComputer:
         window.desktopBridge === undefined

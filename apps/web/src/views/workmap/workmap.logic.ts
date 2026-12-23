@@ -347,9 +347,7 @@ export function buildWorkmap(input: {
     const needsYou = threadNeedsUser(thread, questionsOn);
     const finished = hasUnseenCompletion({ ...thread, latestRun: thread.latestRun ?? null });
     const known = resolveState(thread, live && needsYou, activity);
-    const goalsKnown = input.groups.has(thread.environmentId);
-    const state =
-      !live && known === "idle" && (needsYou || (finished && !goalsKnown)) ? "unknown" : known;
+    const state = !live && known === "idle" && (needsYou || finished) ? "unknown" : known;
     if (state === "settled" && !input.showSettled && entry.key !== input.focusKey) {
       hiddenSettledCount += 1;
       continue;
@@ -398,7 +396,6 @@ export function buildWorkmap(input: {
                 finished: known === "idle" && finished,
                 goals: goals.filter(({ status }) => !goalFinished(status)),
                 live,
-                goalsKnown,
               }) ?? "open"),
         lead: placement?.lead === true && root === entry,
         workItems,

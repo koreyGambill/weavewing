@@ -15,7 +15,7 @@ import {
   workStatusText,
 } from "@weave/client-runtime/work-status";
 import { useLiveShellEnvironments } from "../initiative/state";
-import { useGoalsKnown, useOpenGoals } from "./useOpenGoals";
+import { useOpenGoals } from "./useOpenGoals";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import { asLaunchingThread } from "@weave/client-runtime/state/thread-inbox";
 import { ThreadHoverCard, ThreadHoverCardPopup } from "../ThreadHoverCard";
@@ -882,7 +882,6 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
     finished: status === "ready" && !needsDecision && isUnread,
     goals,
     live,
-    goalsKnown: useGoalsKnown(thread.environmentId),
   });
   const halted =
     mark === "blocked" || mark === "paused"
@@ -1446,10 +1445,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
       {arcNames}
       {labels ? <span className="min-w-0 flex-1 basis-14 truncate">{labels}</span> : null}
       {props.environmentDistinction ? (
-        // Folders differ less towards their start, so that is what a narrow row cuts.
-        <span dir="rtl" className="min-w-0 flex-1 basis-14 truncate text-left">
-          <bdi>{props.environmentDistinction}</bdi>
-        </span>
+        <span className="min-w-0 flex-1 basis-14 truncate">{props.environmentDistinction}</span>
       ) : null}
       {compact ? null : (
         <>

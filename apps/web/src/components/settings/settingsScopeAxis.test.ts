@@ -8,6 +8,7 @@ import {
   settingsScopeCheckoutChoices,
   settingsScopeCheckoutLabel,
   settingsScopeEnvironmentLabel,
+  settingsScopeEnvironmentLabels,
 } from "./settingsScopeAxis";
 
 const member = (environmentId: string, physicalProjectKey: string, workspaceRoot = "") =>
@@ -70,6 +71,29 @@ describe("settings scope axes", () => {
       "Build · 10.0.0.3:3773",
     ]);
     expect(label(real)).toEqual(["Build"]);
+  });
+
+  it("shortens what tells servers apart to the folders that differ", () => {
+    const short = (...folders: string[]) => {
+      const all = folders.map(
+        (folder, index) =>
+          ({
+            ...sshBuild(`server-${index}`, null),
+            serverConfig: { keybindingsConfigPath: `${folder}/keybindings.json` },
+          }) as Parameters<typeof settingsScopeEnvironmentLabels>[0],
+      );
+      return all.map((each) => settingsScopeEnvironmentLabels(each, all).short);
+    };
+    expect(short("/home/dev/app/demo-main/userdata", "/home/dev/app/demo-copy/userdata")).toEqual([
+      "demo-main",
+      "demo-copy",
+    ]);
+    // Every folder of the first is in the second too, so it takes two to tell it apart.
+    expect(short("/home/dev/.weave/userdata", "/home/dev/lab/7/.weave/userdata")).toEqual([
+      "~/.weave",
+      "7",
+    ]);
+    expect(short("/home/dev/.weave/userdata")).toEqual([""]);
   });
 
   it("drops a checkout narrowing from older links when either axis changes", () => {

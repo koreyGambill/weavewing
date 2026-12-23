@@ -11,13 +11,17 @@ const projection = () => ({ groups: [], memberships: [] }) as unknown as GroupPr
 function harness() {
   const enabled = Atom.make<readonly EnvironmentId[]>([HOME, AWAY]);
   const said = Atom.make<ReadonlyMap<EnvironmentId, GroupProjection | "denied">>(new Map());
+  const saved = Atom.make<ReadonlyMap<EnvironmentId, GroupProjection>>(new Map());
   const groups = createLastKnownGroupsAtom({
     enabledEnvironmentIdsAtom: enabled,
     read: (get, environmentId) => get(said).get(environmentId) ?? null,
+    savedAtom: Atom.family((environmentId: EnvironmentId) =>
+      Atom.make((get) => get(saved).get(environmentId) ?? null),
+    ),
   });
   const registry = AtomRegistry.make();
   onTestFinished(() => registry.dispose());
-  return { enabled, said, groups, registry };
+  return { enabled, said, saved, groups, registry };
 }
 
 it("keeps what a computer last said while it says nothing, as the same objects", () => {
@@ -80,4 +84,16 @@ it("forgets a computer that refuses, is switched off or is removed", () => {
   registry.get(groups);
   registry.set(enabled, [HOME, AWAY]);
   expect([...registry.get(groups).keys()]).toEqual([]);
+});
+
+it("starts from what was saved, until the computer itself says more", () => {
+  const { said, saved, groups, registry } = harness();
+  onTestFinished(registry.subscribe(groups, () => {}));
+  const [old, now] = [projection(), projection()];
+  registry.set(saved, new Map([[AWAY, old]]));
+  expect([...registry.get(groups)]).toEqual([[AWAY, old]]);
+  registry.set(said, new Map([[AWAY, now]]));
+  expect(registry.get(groups).get(AWAY)).toBe(now);
+  registry.set(said, new Map());
+  expect(registry.get(groups).get(AWAY)).toBe(now);
 });

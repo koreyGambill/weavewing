@@ -16,7 +16,7 @@ import { cn } from "../../lib/utils";
 import { useThreadShells } from "../../state/entities";
 import { useEnvironments, type EnvironmentPresentation } from "../../state/environments";
 import { connectedGroupReadStatesAtom, groupProjectionsAtom } from "../../state/groups";
-import { settingsScopeEnvironmentLabel } from "../settings/settingsScopeAxis";
+import { settingsScopeEnvironmentLabels } from "../settings/settingsScopeAxis";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { WorkStatusMark } from "../WorkStatusMark";
@@ -53,10 +53,14 @@ export function ArcPage(props: ArcPageProps) {
   const known = useAtomValue(enabled ? groupProjectionsAtom : noGroups);
   const { environments: all, isReady } = useEnvironments();
   // Two servers can share a name, and then each says what tells it apart.
-  const environments = all.map((environment) => ({
-    ...environment,
-    label: settingsScopeEnvironmentLabel(environment, all),
-  }));
+  const environments = all.map((environment) => {
+    const { primary, secondary, short } = settingsScopeEnvironmentLabels(environment, all);
+    return {
+      ...environment,
+      label: secondary ? `${primary} · ${secondary}` : primary,
+      shortLabel: short || primary,
+    };
+  });
   const threads = useThreadShells(enabled);
   const scope = useGoalRequestScope();
   const [readViews] = useState(createArcViews);
@@ -120,7 +124,7 @@ function ArcPanes({
   /** The same arcs as their lines show them. */
   views: readonly ArcView[];
   connected: ReadStates;
-  environments: readonly EnvironmentPresentation[];
+  environments: ReadonlyArray<EnvironmentPresentation & { readonly shortLabel: string }>;
   /** False until every computer this app knows is listed. */
   knowsComputers: boolean;
   /** The computers whose arcs the list holds, offline ones with what is last known of them. */
@@ -427,6 +431,13 @@ function ArcPanes({
                 )}
                 <ArcBranch
                   view={view}
+                  computer={
+                    listedComputers.size > 1
+                      ? environments.find(
+                          ({ environmentId }) => environmentId === view.section.environmentId,
+                        )?.shortLabel
+                      : undefined
+                  }
                   open={isOpen(view.section.key)}
                   matching={matching?.get(view.section.key) ?? null}
                   finishedShown={finishedShown.has(view.section.key)}

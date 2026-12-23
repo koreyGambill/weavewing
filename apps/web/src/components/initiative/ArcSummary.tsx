@@ -29,7 +29,7 @@ import { goalFlagIndexAtom } from "../flags/threadFlags-web-state";
 import { RelativeTime } from "../RelativeTime";
 import { resolveThreadStatusPill } from "../Sidebar.logic";
 import { SidebarArcMark } from "../sidebar/SidebarHeadingMarks";
-import { useGoalsKnown, useOpenGoals } from "../sidebar/useOpenGoals";
+import { useOpenGoals } from "../sidebar/useOpenGoals";
 import { knownGroupsAtom } from "../../state/groups";
 import { useThreadActivity } from "../../state/threadStandings";
 import { Badge } from "../ui/badge";
@@ -664,7 +664,6 @@ function ThreadItem({ row: { member, shell, activity: activeAt } }: { row: Threa
     finished: pill?.status === "new reply",
     goals,
     live,
-    goalsKnown: useGoalsKnown(member.thread.environmentId),
   });
   const settled = !shell || shell.archivedAt !== null || shell.settledOverride === "settled";
   // A held-up goal says more than what its thread last did.
