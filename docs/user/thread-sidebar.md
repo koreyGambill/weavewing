@@ -19,13 +19,13 @@ chat, tap **Thread actions and details** to open Terminal, Git controls, Files,
 or Waiting and history.
 
 Open **View** in Chats, or the filter menu in the sidebar, to group
-active chats by named group, project, computer, provider, model, or label. Choose **Ungrouped**
+active chats by folder, project, computer, provider, model, or label. Choose **Ungrouped**
 to see one list. **Recency** orders
 them by the latest message you sent. **Fixed** keeps their saved order and lets
-you move chats from the row menu. In **Named groups**, choose **New group** to
-create one. Touch and hold a chat to move it to a named
-group, or touch and hold a named group heading to manage it. Tap a heading to
-collapse the group.
+you move chats from the row menu. A folder is a named heading that holds arcs and
+threads; it does not change where files live on disk. In **Folders**, choose **New folder** to
+create one. Touch and hold a chat to move it to a folder, or touch and hold a folder heading
+to manage it. Tap a heading to collapse the folder.
 
 To label a thread, open its row menu and choose **Edit labels** on web or desktop,
 or **Labels** on mobile. The labels appear at the bottom of its row, each with
@@ -386,10 +386,10 @@ lists goals across arcs with the most recently updated first. Choose
 or watches. **Working** shows current activity and **Finished** shows closed work.
 
 Ask an agent to reorganize this for you. It can rename or close an arc, move a
-goal and its subgoals to another arc, and create a group to put arcs under.
+goal and its subgoals to another arc, and create a folder to put arcs under.
 Checks, decisions, documents and helpers move with a goal. Its earlier history, including
 evidence for past completions, stays with the arc it left. The history shows which
-thread moved it, and you can ask an agent to move it back. Only you can delete a group.
+thread moved it, and you can ask an agent to move it back. Only you can delete a folder.
 
 Search also checks current goal notes, status reasons, ticket links, assigned
 session titles and current decisions. It skips withdrawn choices and earlier
@@ -624,7 +624,7 @@ or **Settled** to drag a parked thread back into either live section. Each drop 
 saves the order, so it survives a refresh and appears on your other connected devices.
 
 To move several threads at once, Ctrl-click (Cmd-click on Mac) or Shift-click to select them,
-then drag one of them. In named groups, the selected active threads land together where you drop.
+then drag one of them. In folders, the selected active threads land together where you drop.
 
 When the sidebar is grouped by project and **Fixed** is chosen under the View menu, project
 folders stay where you put them instead of following recent activity. Drag a folder header to

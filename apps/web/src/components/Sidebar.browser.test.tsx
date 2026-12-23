@@ -562,12 +562,12 @@ it("keeps thread titles readable across grouping, display, and shelf combination
 
   const view = screen.getByRole("button", { name: /^View:/ });
   const dense = screen.getByRole("menuitemcheckbox", { name: "Dense rows" });
-  for (const grouping of ["Ungrouped", "Named groups", "Project"]) {
+  for (const grouping of ["Ungrouped", "Folders", "Project"]) {
     if (grouping !== "Ungrouped") {
       await view.click();
       await screen.getByRole("menuitemradio", { name: grouping, exact: true }).click();
     }
-    if (grouping === "Named groups") {
+    if (grouping === "Folders") {
       await expect
         .element(screen.getByRole("button", { name: /^Matrix planning(?: \d+)?$/ }))
         .toBeVisible();

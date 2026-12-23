@@ -12,6 +12,8 @@ import { useBriefWorkspace } from "../state/useBriefWorkspace";
 import { useThreadContextSidebarStore } from "../threadContextSidebarStore";
 import { threadTickets } from "../threadTickets";
 
+const KIND_LABEL = { goal: "Goal", initiative: "Arc", group: "Thread folder" } as const;
+
 export function ContextSources({
   threadRef,
   active,
@@ -90,7 +92,7 @@ function SourceList({ threadRef }: { threadRef: ScopedThreadRef }) {
         <p className="text-muted-foreground">No sources linked to this thread.</p>
       )}
       {projection && linked.length > 0 && (
-        <SourceGroup label="Goals and groups">
+        <SourceGroup label="Goals, arcs and thread folders">
           {linked.map((group) => {
             const initiative =
               group.kind === "initiative" ? group : goalInitiative(projection.groups, group);
@@ -105,8 +107,7 @@ function SourceList({ threadRef }: { threadRef: ScopedThreadRef }) {
                   {group.name}
                 </SourceName>
                 <p className="text-muted-foreground">
-                  {group.kind[0]?.toUpperCase()}
-                  {group.kind.slice(1)}
+                  {KIND_LABEL[group.kind]}
                   {group.status ? ` · ${group.status.replaceAll("_", " ")}` : ""}
                   {group.leadThread && scopedThreadKey(group.leadThread) === key
                     ? " · Lead thread"

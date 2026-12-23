@@ -1513,7 +1513,9 @@ const make = Effect.gen(function* () {
   const hostPath = Option.getOrUndefined(yield* Effect.serviceOption(Path.Path));
   const groupService = yield* Effect.serviceOption(GroupService.GroupService);
   const requireGroups = Effect.fromOption(groupService).pipe(
-    Effect.mapError(() => failure("orchestration_error", "Groups are unavailable.")),
+    Effect.mapError(() =>
+      failure("orchestration_error", "Arcs, goals and folders are unavailable."),
+    ),
   );
   const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
   const providerAdapters = yield* ProviderAdapterRegistry.ProviderAdapterRegistryV2;
@@ -4348,7 +4350,10 @@ const make = Effect.gen(function* () {
           return yield* failure("invalid_request", "Use groupId on its own.");
         if (parent === undefined)
           return yield* failure("target_required", "Read document links from a Weavewing thread.");
-        yield* assertNotLinked({ scope, caller: parent.thread }, "read group document links");
+        yield* assertNotLinked(
+          { scope, caller: parent.thread },
+          "read arc and goal document links",
+        );
         const snapshot = yield* service
           .list(parent.thread.id)
           .pipe(Effect.mapError(threadManagementFailure));
@@ -4791,7 +4796,7 @@ const make = Effect.gen(function* () {
           caller = parent;
           yield* assertNotLinked(
             { scope, caller: parent?.thread },
-            "change this environment's groups",
+            "change this environment's arcs, goals and folders",
           );
           yield* assertLiveCallerForOtherThread(scope, parent, target);
           yield* assertTargetWithinLimits(limits, target.thread);

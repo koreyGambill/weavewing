@@ -232,7 +232,7 @@ export function buildThreadActionMenuItems(
       ? [
           {
             id: "group" as const,
-            label: "Move to group",
+            label: "Move to thread folder",
             icon: "folder-tree",
             separatorBefore: true,
             children: [
@@ -248,7 +248,7 @@ export function buildThreadActionMenuItems(
               },
               {
                 id: "group-new" as const,
-                label: "New group…",
+                label: "New thread folder…",
                 icon: "folder-plus",
                 separatorBefore: true,
               },

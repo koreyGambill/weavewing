@@ -1429,8 +1429,8 @@ function OpenCommandPaletteDialog(props: {
       actionItems.push({
         kind: "action",
         value: `action:new-${kind}`,
-        title: kind === "initiative" ? "New arc" : "New group",
-        searchTerms: kind === "initiative" ? ["arc", kind, "create"] : [kind, "create"],
+        title: kind === "initiative" ? "New arc" : "New thread folder",
+        searchTerms: kind === "initiative" ? ["arc", kind, "create"] : ["folder", kind, "create"],
         icon: <FolderPlusIcon className={ITEM_ICON_CLASS} />,
         run: async () => {
           props.onCreateGroup({
@@ -1555,14 +1555,19 @@ function OpenCommandPaletteDialog(props: {
       actionItems.push({
         kind: "submenu",
         value: "action:add-thread-to-group",
-        title: "Add thread to group",
-        searchTerms: ["group", "membership", ...(initiativesEnabled ? ["arc", "initiative"] : [])],
+        title: initiativesEnabled ? "Add to arc or thread folder" : "Add to thread folder",
+        searchTerms: [
+          "add thread to group",
+          "folder",
+          "membership",
+          ...(initiativesEnabled ? ["arc", "initiative"] : []),
+        ],
         icon: <FolderPlusIcon className={ITEM_ICON_CLASS} />,
         addonIcon: <FolderPlusIcon className={ADDON_ICON_CLASS} />,
         groups: [
           {
             value: "add-thread-to-group",
-            label: "Groups",
+            label: initiativesEnabled ? "Arcs and thread folders" : "Thread folders",
             items: choices.map((group) => ({
               kind: "action",
               value: `action:add-thread-to-group:${group.id}`,

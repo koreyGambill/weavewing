@@ -617,7 +617,7 @@ it("keeps the Project group dialog open when creation fails", async () => {
   await page.getByRole("textbox", { name: "Group name" }).fill("Project group");
   await page.getByRole("button", { name: "Create", exact: true }).click();
   await expect.element(page.getByText("Project group", { exact: true })).toBeVisible();
-  await groupBy("Named groups");
+  await groupBy("Folders");
 
   expect(mutations).toHaveBeenCalledTimes(1);
 });

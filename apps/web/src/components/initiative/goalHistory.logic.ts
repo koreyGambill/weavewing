@@ -62,7 +62,7 @@ export function describeGoalActivity(
     const { before, after } = change;
     const membership = after ?? before;
     if (membership && before?.relation !== after?.relation) {
-      const name = names.get(membership.groupId) ?? "Group";
+      const name = names.get(membership.groupId) ?? "Unknown";
       const role = membership.relation === "watches" ? "Watcher" : "Helper";
       const action =
         before && after ? "Member role changed" : `${role} ${after ? "added" : "removed"}`;
@@ -126,10 +126,10 @@ export function describeGoalActivity(
   const nextParent = after?.parentId ?? null;
   if (previousParent !== nextParent) {
     record(
-      "Parent group",
-      "Parent group changed",
-      previousParent ? (names.get(previousParent) ?? "Group") : null,
-      nextParent ? (names.get(nextParent) ?? "Group") : null,
+      "Parent",
+      "Parent changed",
+      previousParent ? (names.get(previousParent) ?? "Unknown") : null,
+      nextParent ? (names.get(nextParent) ?? "Unknown") : null,
     );
   }
 

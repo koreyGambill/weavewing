@@ -799,7 +799,7 @@ export const OrchestratorMcpThreadGroupUpdateInput = Schema.Union([
     action: Schema.Literal("move"),
     parentId: Schema.NullOr(GroupId).annotate({
       description:
-        "For a goal, an arc or a goal already in the same arc. Otherwise a plain group, or null for the top level.",
+        "For a goal, an arc or a goal already in the same arc. Otherwise a folder, or null for the top level.",
     }),
     order: Schema.optionalKey(
       NonNegativeInt.annotate({ description: "Zero-based position. Omit to put it last." }),

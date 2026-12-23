@@ -174,10 +174,10 @@ export function useSidebarThreadGrouping(input: {
       ? [
           {
             id: "new-group",
-            title: "New group",
+            title: "New folder",
             onPress: () =>
               Dialog.prompt({
-                title: "New group",
+                title: "New folder",
                 initialValue: "",
                 confirmText: "Create",
                 onConfirm: (value) => {
@@ -247,25 +247,25 @@ export function useSidebarThreadGrouping(input: {
       });
     };
     return [
-      ...(index > 0 ? [{ id: "group-up", title: "Move group up", onPress: () => move(-1) }] : []),
+      ...(index > 0 ? [{ id: "group-up", title: "Move folder up", onPress: () => move(-1) }] : []),
       ...(index >= 0 && index < displayedKeys.length - 1
-        ? [{ id: "group-down", title: "Move group down", onPress: () => move(1) }]
+        ? [{ id: "group-down", title: "Move folder down", onPress: () => move(1) }]
         : []),
       ...(editable
         ? [
             {
               id: "group-rename",
-              title: "Rename group",
+              title: "Rename folder",
               onPress: () =>
                 Dialog.prompt({
-                  title: "Rename group",
+                  title: "Rename folder",
                   initialValue: name,
                   confirmText: "Rename",
                   onConfirm: (value) => {
                     const next = value.trim();
                     if (!next || next === name) return;
                     if (groupNames.includes(next)) {
-                      Dialog.alert("Group name already used", "Choose another name.");
+                      Dialog.alert("Folder name already used", "Choose another name.");
                       return;
                     }
                     void assign(next);
@@ -274,11 +274,11 @@ export function useSidebarThreadGrouping(input: {
             },
             {
               id: "group-remove",
-              title: "Remove group",
+              title: "Remove folder",
               destructive: true,
               onPress: () =>
                 Dialog.confirm({
-                  title: "Remove group",
+                  title: "Remove folder",
                   message: "The chats move to Ungrouped.",
                   confirmText: "Remove",
                   destructive: true,

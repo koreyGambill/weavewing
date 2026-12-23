@@ -87,7 +87,7 @@ export function ThreadInitiativeChip({ thread }: { thread: ScopedThreadRef }) {
       <MenuPopup align="start">
         {memberships.length > 0 && (
           <MenuGroup>
-            <MenuGroupLabel>{firstIsInitiative ? "Arcs" : "Groups"}</MenuGroupLabel>
+            <MenuGroupLabel>{firstIsInitiative ? "Arcs" : "Thread folders"}</MenuGroupLabel>
             {memberships.map((group) => {
               const parent = groups.groups.find((candidate) => candidate.id === group.parentId);
               const path = parent ? `${parent.name} / ${group.name}` : group.name;
