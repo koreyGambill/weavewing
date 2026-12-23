@@ -260,15 +260,23 @@ const historicalSender = (message: OrchestrationV2HistoricalMessage): string | n
 const isFromUser = (message: OrchestrationV2HistoricalMessage) =>
   message.role === "user" && historicalSender(message) === null;
 
+/** Where `chars` characters were left out of a text, as an offset into what remains. */
+export type ShortenedText = NonNullable<OrchestrationV2HistoricalMessage["shortened"]>;
+
 /** What was written as one quoted line, or two around a note of what a shortened message lacks. */
-function quotedBody(body: string, shortened: OrchestrationV2HistoricalMessage["shortened"]) {
+export function quotedBody(body: string, shortened: ShortenedText | undefined): string {
   if (shortened === undefined) return quotedText(body);
   const { at, chars } = shortened;
   return `${quotedText(body.slice(0, at))}\n[${chars} characters missing here]\n${quotedText(body.slice(at))}`;
 }
 
-const missingUserMessagesNote = (count: number) =>
-  `\n[${count} later message${count === 1 ? "" : "s"} from the user missing here]`;
+/** A line of its own, outside every quote, where messages from the user were left out. */
+export const missingUserMessagesNote = (
+  count: number,
+  side: "earlier" | "later",
+  atLeast = false,
+): string =>
+  `\n[${atLeast ? "at least " : ""}${count} ${side} message${count === 1 ? "" : "s"} from the user missing here]`;
 
 /** The sender and references on one line, then what they wrote as one quoted line. */
 function renderHistoricalMessage(message: OrchestrationV2HistoricalMessage): string {
@@ -278,7 +286,7 @@ function renderHistoricalMessage(message: OrchestrationV2HistoricalMessage): str
     message.text,
     message.origin,
     (body) =>
-      `[Historical ${from}; ${message.kind}; thread=${message.threadId}; run=${message.runId ?? "imported"}; item=${message.itemId}; provider-thread=${message.providerThreadId ?? "none"}; status=${message.status}${message.runStatus === undefined ? "" : `; run-status=${message.runStatus}`}]\n${quotedBody(body, message.shortened)}${message.missingUserMessagesAfter === undefined ? "" : missingUserMessagesNote(message.missingUserMessagesAfter)}`,
+      `[Historical ${from}; ${message.kind}; thread=${message.threadId}; run=${message.runId ?? "imported"}; item=${message.itemId}; provider-thread=${message.providerThreadId ?? "none"}; status=${message.status}${message.runStatus === undefined ? "" : `; run-status=${message.runStatus}`}]\n${quotedBody(body, message.shortened)}${message.missingUserMessagesAfter === undefined ? "" : missingUserMessagesNote(message.missingUserMessagesAfter, "later")}`,
   );
 }
 
@@ -357,21 +365,26 @@ const messageCost = (message: OrchestrationV2HistoricalMessage) =>
     jsonTokens(renderHistoricalMessage(message)) + 4,
   );
 
-/** The beginning and end of a message, as much as fits in `limit` tokens, or null for too little. */
-function shortenMessage(message: OrchestrationV2HistoricalMessage, limit: number) {
-  const { text } = message;
+/**
+ * The beginning and end of a text, as much as `fits`, or null when that says too little. `limit` is
+ * the most tokens the result may take, where the search starts.
+ */
+export function shortenText(
+  text: string,
+  limit: number,
+  fits: (part: { readonly text: string; readonly shortened: ShortenedText }) => boolean,
+): { readonly text: string; readonly shortened: ShortenedText } | null {
   let chars = Math.min(text.length - 1, Math.floor(limit * BYTES_PER_TOKEN));
   for (; chars >= MIN_SHORTENED_CHARS; chars = Math.floor(chars * 0.9)) {
     let at = Math.ceil(chars / 2);
     let tail = text.length - (chars - at);
     if (/[\ud800-\udbff]/.test(text[at - 1]!)) at--;
     if (/[\udc00-\udfff]/.test(text[tail]!)) tail++;
-    const shortened = {
-      ...message,
+    const part = {
       text: text.slice(0, at) + text.slice(tail),
       shortened: { at, chars: tail - at },
     };
-    if (messageCost(shortened) <= limit) return shortened;
+    if (fits(part)) return part;
   }
   return null;
 }
@@ -443,7 +456,7 @@ function selectWithin(
     input.budget -
     // Reserve the counters, notes and ID list at maximum width so the final context cannot exceed the budget.
     historyCost([], rankedContextFor(messages.length, maxOmitted, widestIds, userMessages)) -
-    (userMessages === 0 ? 0 : jsonTokens(missingUserMessagesNote(userMessages)));
+    (userMessages === 0 ? 0 : jsonTokens(missingUserMessagesNote(userMessages, "later")));
   const keep = (index: number, message: OrchestrationV2HistoricalMessage, cost: number) => {
     selected.set(index, message);
     remaining -= cost;
@@ -465,8 +478,16 @@ function selectWithin(
       return cost <= room && keep(index, message, cost);
     },
     shorten: (index, limit) => {
-      const shortened = shortenMessage(messages[index]!, Math.min(limit, remaining));
-      return shortened !== null && keep(index, shortened, messageCost(shortened));
+      const message = messages[index]!;
+      const room = Math.min(limit, remaining);
+      const part = shortenText(
+        message.text,
+        room,
+        (candidate) => messageCost({ ...message, ...candidate }) <= room,
+      );
+      if (part === null) return false;
+      const shortened = { ...message, ...part };
+      return keep(index, shortened, messageCost(shortened));
     },
     noteMissing: (index, count) =>
       selected.set(index, { ...selected.get(index)!, missingUserMessagesAfter: count }),

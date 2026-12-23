@@ -4335,6 +4335,7 @@ export const layer: Layer.Layer<
             ? null
             : chatReplayForTurn({
                 rows: replaySource.rows,
+                hasEarlier: replaySource.hasEarlier,
                 runs: projection.runs,
                 run,
                 fromRunOrdinal: replaySource.fromRunOrdinal,

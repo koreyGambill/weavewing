@@ -8,8 +8,13 @@ import {
   type RunId,
   type TurnItemId,
 } from "@weave/contracts";
-import { estimateTextTokens } from "@weave/provider-core/server/handoffBudget";
-import { quotedText } from "@weave/provider-core/server/quotedText";
+import {
+  estimateTextTokens,
+  missingUserMessagesNote,
+  quotedBody,
+  type ShortenedText,
+  shortenText,
+} from "@weave/provider-core/server/handoffBudget";
 import {
   projectComposerContextForProvider,
   stripAttachmentOnlyBootstrapPrompt,
@@ -24,24 +29,42 @@ export interface ChatReplayMessage {
   readonly role: "user" | "assistant";
   readonly at: DateTime.Utc;
   readonly text: string;
+  /** Set when the middle of a long message was left out of `text`. */
+  readonly shortened?: ShortenedText;
 }
 
-/** The replayed messages as sent, one line each, with speaker and UTC time outside the text. */
-export function renderChatReplayMessages(messages: ReadonlyArray<ChatReplayMessage>): string {
-  return messages
-    .map(({ role, at, text }) => {
-      const time = DateTime.formatIso(at).slice(0, 16).replace("T", " ");
-      return `\n${role === "user" ? "User" : "Assistant"} ${time}: ${quotedText(text)}`;
-    })
-    .join("");
+/** Messages from the user that a replay leaves out, all of them before its first message. */
+export interface ChatReplayGap {
+  readonly count: number;
+  /** Whether older messages exist that were never read, so `count` may be too low. */
+  readonly atLeast: boolean;
+}
+
+const NO_GAP: ChatReplayGap = { count: 0, atLeast: false };
+
+/**
+ * The replayed messages as sent, one line each, with speaker and UTC time outside the text. Notes of
+ * what is missing stand on lines of their own.
+ */
+export function renderChatReplayMessages(
+  messages: ReadonlyArray<ChatReplayMessage>,
+  gap: ChatReplayGap = NO_GAP,
+): string {
+  const lines = messages.map(({ role, at, text, shortened }) => {
+    const time = DateTime.formatIso(at).slice(0, 16).replace("T", " ");
+    return `\n${role === "user" ? "User" : "Assistant"} ${time}: ${quotedBody(text, shortened)}`;
+  });
+  const note = gap.count === 0 ? "" : missingUserMessagesNote(gap.count, "earlier", gap.atLeast);
+  return note + lines.join("");
 }
 
 /** Estimated tokens of a replay with its frame, encoded as a request carries it. */
 export function chatReplayCost(
   messages: ReadonlyArray<ChatReplayMessage>,
   context: string,
+  gap: ChatReplayGap = NO_GAP,
 ): number {
-  return estimateTextTokens(JSON.stringify(context + renderChatReplayMessages(messages)));
+  return estimateTextTokens(JSON.stringify(context + renderChatReplayMessages(messages, gap)));
 }
 
 /** Why a chat item that passed the filters is not in the selection. */
@@ -66,12 +89,16 @@ export interface ChatReplayInput {
   /** Characters the rendered messages may use, when the provider limits a prompt's length. */
   readonly maxMessageChars?: number;
   readonly priority: ChatReplayPriority;
+  /** Whether the thread has older messages that `items` lacks. */
+  readonly hasEarlier?: boolean;
 }
 
 export interface ChatReplaySelection {
-  /** Whole messages in chronological order. */
+  /** Messages in chronological order, whole unless marked as shortened. */
   readonly messages: ReadonlyArray<ChatReplayMessage>;
-  /** `chatReplayCost` of the messages with the header, or zero when nothing is replayed. */
+  /** What to note ahead of the messages. */
+  readonly gap: ChatReplayGap;
+  /** `chatReplayCost` of the messages with the header and gap, or zero when nothing is replayed. */
   readonly costTokens: number;
   /** Distinct runs with a kept message; items imported without a run count as one. */
   readonly runsRepresented: number;
@@ -196,10 +223,9 @@ function replayUnits(candidates: ReadonlyArray<Candidate>): number[][] {
 }
 
 /**
- * Selects whole user and assistant chat from a bounded recent conversation for a replay, within
- * a token budget that includes the header. Tool activity, reasoning, internal and agent-sent
- * messages, attachments and the turn being started are never replayed. Context-dependent replies
- * travel with the preceding unit in a question exchange.
+ * Selects the chat to replay within the budget. A user message that is too long, or a question a
+ * short answer depends on, keeps its beginning and end. No older user message is kept once a newer
+ * one is missing, because that one may have corrected it.
  */
 export function selectChatReplay(input: ChatReplayInput): ChatReplaySelection {
   const ordinalByRunId = new Map<RunId, number>(input.runs.map((run) => [run.id, run.ordinal]));
@@ -217,23 +243,67 @@ export function selectChatReplay(input: ChatReplayInput): ChatReplaySelection {
   const units = replayUnits(candidates);
   const kept = new Set<number>();
   const reasons = new Map<number, ChatReplayOmission>();
-  const messagesOf = (indices: Iterable<number>) =>
-    [...indices].toSorted((a, b) => a - b).map((index) => candidates[index]!.message);
-  const costOf = (indices: Iterable<number>) => chatReplayCost(messagesOf(indices), input.context);
+  const shortened = new Map<number, ChatReplayMessage>();
+  const messagesOf = (indices: Iterable<number>, changed = shortened) =>
+    [...indices]
+      .toSorted((a, b) => a - b)
+      .map((index) => changed.get(index) ?? candidates[index]!.message);
+  const availableUserMessages = candidates.filter(({ message }) => message.role === "user").length;
+  const keptUserMessages = (messages: ReadonlyArray<ChatReplayMessage>) =>
+    messages.filter((message) => message.role === "user").length;
+  const gapOf = (messages: ReadonlyArray<ChatReplayMessage>): ChatReplayGap => ({
+    count: availableUserMessages - keptUserMessages(messages),
+    atLeast: input.hasEarlier === true,
+  });
+  const costOf = (messages: ReadonlyArray<ChatReplayMessage>) =>
+    chatReplayCost(messages, input.context, gapOf(messages));
+  const charsOf = (messages: ReadonlyArray<ChatReplayMessage>) =>
+    renderChatReplayMessages(messages, gapOf(messages)).length;
   const maxChars = input.maxMessageChars ?? Infinity;
-  let charsLeft = maxChars;
+  const fits = (
+    messages: ReadonlyArray<ChatReplayMessage>,
+    tokens = input.budgetTokens,
+    chars = maxChars,
+  ) => costOf(messages) <= tokens && charsOf(messages) <= chars;
 
-  const keepIfItFits = (unit: ReadonlyArray<number>) => {
-    if (input.budgetTokens <= 0) return false;
-    const chars = renderChatReplayMessages(messagesOf(unit)).length;
-    if (costOf(unit) > input.budgetTokens || chars > maxChars) {
-      for (const index of unit) reasons.set(index, "too_long");
-      return false;
-    }
-    if (chars > charsLeft || costOf([...kept, ...unit]) > input.budgetTokens) return false;
-    charsLeft -= chars;
+  const keep = (unit: ReadonlyArray<number>) => {
     for (const index of unit) kept.add(index);
     return true;
+  };
+  const keepIfItFits = (unit: ReadonlyArray<number>) => {
+    if (input.budgetTokens <= 0) return false;
+    if (fits(messagesOf([...kept, ...unit]))) return keep(unit);
+    if (!fits(messagesOf(unit))) for (const index of unit) reasons.set(index, "too_long");
+    return false;
+  };
+  // Only the first message of a unit can be long; the rest are short replies to it.
+  const keepShortened = (unit: ReadonlyArray<number>) => {
+    if (input.budgetTokens <= 0) return false;
+    const index = unit[0]!;
+    const { message } = candidates[index]!;
+    const now = messagesOf(kept);
+    const freeTokens = input.budgetTokens - costOf(now);
+    const freeChars = maxChars - charsOf(now);
+    // Half of the free room leaves space for older messages; a small remainder is used whole.
+    for (const share of [1 / 2, 1]) {
+      const tokens = input.budgetTokens - freeTokens * (1 - share);
+      const chars = share === 1 ? maxChars : maxChars - freeChars / 2;
+      const part = shortenText(message.text, freeTokens * share, (candidate) =>
+        fits(
+          messagesOf(
+            [...kept, ...unit],
+            new Map(shortened).set(index, { ...message, ...candidate }),
+          ),
+          tokens,
+          // Without a character limit both sides are infinite and leave no number to compare.
+          Number.isFinite(maxChars) ? chars : Infinity,
+        ),
+      );
+      if (part === null) continue;
+      shortened.set(index, { ...message, ...part });
+      return keep(unit);
+    }
+    return false;
   };
 
   const newestFirst = units.toReversed();
@@ -243,7 +313,7 @@ export function selectChatReplay(input: ChatReplayInput): ChatReplaySelection {
   const tryKeep = (unit: ReadonlyArray<number>) => {
     const first = unit[0]!;
     if (first < oldestEligibleIndex) return false;
-    if (keepIfItFits(unit)) return true;
+    if (keepIfItFits(unit) || (userSide(unit) && keepShortened(unit))) return true;
     // Older chat could carry instructions superseded by the missing user text.
     if (userSide(unit)) oldestEligibleIndex = unit.at(-1)! + 1;
     return false;
@@ -269,11 +339,12 @@ export function selectChatReplay(input: ChatReplayInput): ChatReplaySelection {
   const messages = messagesOf(kept);
   return {
     messages,
-    costTokens: messages.length === 0 ? 0 : costOf(kept),
+    gap: gapOf(messages),
+    costTokens: messages.length === 0 ? 0 : costOf(messages),
     runsRepresented: new Set(messages.map((message) => message.runId)).size,
     userMessages: {
-      kept: messages.filter((message) => message.role === "user").length,
-      available: candidates.filter((candidate) => candidate.message.role === "user").length,
+      kept: keptUserMessages(messages),
+      available: availableUserMessages,
     },
     omitted: candidates.flatMap((candidate, index) =>
       kept.has(index)

@@ -227,7 +227,7 @@ by itself, such as when a background command ends, and a turn that only continue
 On providers with native goal controls, all `/goal` commands leave replay for the next turn too.
 
 Set it in Settings → Threads or in a thread's Context → Handoff, which shows about how many turns
-each budget would keep of that thread's chat. The replay holds whole user and assistant messages in
+each budget would keep of that thread's chat. The replay holds your messages and the agent's replies in
 their original order, each with its speaker and time, keeps a short answer with the question it
 answers, and is marked as history
 so the agent treats only the message that started the turn as a request. It leaves out tool activity, attachments,
@@ -237,9 +237,10 @@ fresh session (`/clear`) or a rewind point, and chat inherited from the thread a
 
 Replay starts with your two most recent eligible messages, newest first. **Chat replay priority**
 then favors either the newest stretch of chat or your older messages over agent replies.
-If one of your messages and its required context cannot fit, replay leaves out that message and
-all earlier chat. This prevents replay from including an old request when its correction is too long.
-If none of your messages fit, replay sends no history.
+If one of your messages is too long to fit, replay keeps its beginning and end and says how much is
+missing between them. It does the same for a long question that a short answer of yours depends on.
+Once one of your messages cannot fit at all, replay also leaves out all earlier chat, so it never
+includes an old request without its correction, and it tells the agent how many of your messages are missing.
 
 Replay shrinks to fit the space left after compaction and reserves room for the agent’s work.
 It uses saved messages and requires no extra turn or model call. Turns that already carry a provider
