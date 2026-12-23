@@ -1,4 +1,11 @@
-import type { EnvironmentId, GoalFindingState, GoalPhase, GoalPhaseKind } from "@weave/contracts";
+import type {
+  EnvironmentId,
+  GoalEarlierFinding,
+  GoalFindingState,
+  GoalPhase,
+  GoalPhaseKind,
+  ScopedThreadRef,
+} from "@weave/contracts";
 import { formatModelSlugName } from "@weave/shared/model";
 import {
   CheckIcon,
@@ -14,7 +21,7 @@ import {
   UserIcon,
   type LucideIcon,
 } from "lucide-react";
-import { useId, useRef, useState } from "react";
+import { useId, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { cn } from "../../lib/utils";
 import { useClientSettings } from "../../hooks/useSettings";
@@ -25,17 +32,18 @@ import ChatMarkdown from "../ChatMarkdown";
 import { RelativeTime } from "../RelativeTime";
 import { ThreadGlyph } from "../ThreadGlyph";
 import { ThreadOpenLink } from "../ThreadOpenLink";
+import { ThreadSymbol } from "../ThreadTitle";
 import { WorkStatusMark } from "../WorkStatusMark";
 import { Button } from "../ui/button";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { GoalPictureGallery } from "./GoalPictureGallery";
 import {
-  contributionLabel,
   contributorName,
+  contributorOutcome,
   fileLink,
+  findingMark,
   findingsLabel,
   isPicture,
-  outcomeLabel,
   phaseDetails,
   phaseFiles,
   phaseHeadline,
@@ -43,6 +51,7 @@ import {
   phaseTone,
   phaseVerdict,
   phaseWorkedMs,
+  saidHere,
   unfixedWords,
   workedLabel,
   type PhaseFile,
@@ -157,12 +166,12 @@ function ContributorGlyphs({ contributors }: { contributors: readonly Contributo
 
 function PhaseTime({ phase }: { phase: GoalPhase }) {
   const format = useClientSettings(({ timestampFormat }) => timestampFormat);
-  const { startedAt, endedAt, contributors } = phase;
+  const { startedAt, endedAt } = phase;
   const worked = phaseWorkedMs(phase);
   const text =
     endedAt === null
       ? `since ${formatShortTimestamp(startedAt, format)}`
-      : contributors.length === 0
+      : worked === 0
         ? formatDayAwareTimestamp(startedAt, format)
         : workedLabel(worked);
   const started = new Date(startedAt).toLocaleString();
@@ -176,7 +185,7 @@ function PhaseTime({ phase }: { phase: GoalPhase }) {
         {text}
       </TooltipTrigger>
       <TooltipPopup>
-        {endedAt === null || contributors.length === 0
+        {endedAt === null || worked === 0
           ? started
           : `${started} to ${new Date(endedAt).toLocaleString()}`}
       </TooltipPopup>
@@ -188,122 +197,169 @@ const FINDING_LIMIT = 5;
 const FINDING_MARK = {
   not_fixed: { icon: null, look: "border-destructive", bar: "bg-destructive" },
   fixed: { icon: CheckIcon, look: "border-success text-success", bar: "bg-success" },
+  claimed: {
+    icon: CheckIcon,
+    look: "border-muted-foreground text-muted-foreground",
+    bar: "bg-muted-foreground",
+  },
   left_out: { icon: MinusIcon, look: "border-border text-muted-foreground", bar: "bg-border" },
 } as const;
-const FINDING_ORDER = ["not_fixed", "fixed", "left_out"] as const;
+const FINDING_ORDER = ["not_fixed", "claimed", "fixed", "left_out"] as const;
 
-/** What a review or test found. The list is the record of its moment; the marks are of today. */
-function Findings({
-  findings,
+type Finding = GoalPhase["findings"][number];
+
+const byMark = <T extends Finding>(findings: readonly T[]) =>
+  FINDING_ORDER.flatMap((mark) => findings.filter((finding) => findingMark(finding) === mark));
+
+/** A phase named inside a finding's words, which opens it; "a later phase" while it is not loaded. */
+function PhaseLink({
+  id,
   phases,
-  goalDone,
   onPhase,
+}: { id: string } & Pick<PhaseContext, "phases" | "onPhase">) {
+  const phase = phases.find((candidate) => candidate.id === id);
+  if (!phase) return "another phase";
+  return (
+    <>
+      <Tooltip>
+        <TooltipTrigger
+          render={
+            <button type="button" className={goalLinkClass} onClick={() => onPhase(phase.id)} />
+          }
+        >
+          {phaseLabel(phase)}
+        </TooltipTrigger>
+        <TooltipPopup className="max-w-80 break-words">{phaseHeadline(phase).text}</TooltipPopup>
+      </Tooltip>
+      {", "}
+      <RelativeTime timestamp={phase.endedAt ?? phase.startedAt} />
+    </>
+  );
+}
+
+/** Who gave a finding of this phase its state since, and whether a reviewer agreed. */
+function FindingSince({
+  finding: { state, settledBy, checkedBy },
+  link,
 }: {
-  findings: GoalPhase["findings"];
-  phases: readonly GoalPhase[];
+  finding: Finding;
+  link: (id: string) => ReactNode;
+}) {
+  if (state === "left_out") return "Left out on purpose";
+  if (settledBy === null) return null;
+  if (state === "not_fixed") return <>Not fixed after all in {link(settledBy)}</>;
+  if (checkedBy === settledBy) return <>Found fixed in {link(settledBy)}</>;
+  return (
+    <>
+      Fixed in {link(settledBy)}
+      {checkedBy !== undefined && <> · checked again in {link(checkedBy)}</>}
+    </>
+  );
+}
+
+/** How a finding from an earlier review stood here. Only a reviewer's own word is a check. */
+function FindingMet({
+  finding: { state, settledBy, checkedBy, later },
+  phaseId,
+  said,
+  goalDone,
+  link,
+}: {
+  finding: GoalEarlierFinding;
+  phaseId: string;
+  said: GoalFindingState | undefined;
   goalDone: boolean;
-  onPhase: (id: string) => void;
+  link: (id: string) => ReactNode;
+}) {
+  if (state === "left_out") return "Left out on purpose";
+  if (later && settledBy !== null)
+    return state === "fixed" ? (
+      <>
+        Fixed since, in {link(settledBy)}
+        {checkedBy !== undefined && checkedBy !== settledBy && (
+          <> · checked again in {link(checkedBy)}</>
+        )}
+      </>
+    ) : (
+      <>Not fixed after all in {link(settledBy)}</>
+    );
+  if (state === "not_fixed") {
+    if (said !== "not_fixed") return unfixedWords(goalDone);
+    return settledBy === phaseId ? "Not fixed after all" : "Still not fixed";
+  }
+  if (said === "fixed")
+    return settledBy === phaseId ? "Found fixed here" : "Fixed · checked again here";
+  if (checkedBy !== undefined) return <>Fixed · checked again in {link(checkedBy)}</>;
+  return "Fixed · not checked again";
+}
+
+function FindingRows<T extends Finding>({
+  label,
+  findings,
+  hidden = 0,
+  goalDone,
+  renderWords,
+}: {
+  label: string;
+  findings: readonly T[];
+  /** Findings the server left out of the list. */
+  hidden?: number;
+  goalDone: boolean;
+  renderWords: (finding: T) => ReactNode;
 }) {
   const [all, setAll] = useState(false);
-  if (findings.length === 0) return null;
-  const count = (state: GoalFindingState) =>
-    findings.filter((finding) => finding.state === state).length;
-  const sorted = FINDING_ORDER.flatMap((state) =>
-    findings.filter((finding) => finding.state === state),
-  );
-  const words = {
+  const names = {
     not_fixed: unfixedWords(goalDone),
+    claimed: "Fixed, as the agent that worked on it says",
     fixed: "Fixed",
     left_out: "Left out on purpose",
   };
   return (
-    <div className="rounded-lg border border-border bg-accent/40 px-3.5 py-3">
-      <p className="font-semibold">{findingsLabel(findings, goalDone)}</p>
-      <div aria-hidden className="my-2.5 flex h-1.5 gap-0.75">
-        {FINDING_ORDER.map(
-          (state) =>
-            count(state) > 0 && (
-              <span
-                key={state}
-                className={cn(
-                  "rounded-full",
-                  state === "not_fixed" && goalDone
-                    ? "bg-muted-foreground"
-                    : FINDING_MARK[state].bar,
-                )}
-                style={{ flexGrow: count(state) }}
-              />
-            ),
-        )}
-      </div>
-      <ul aria-label="Findings">
-        {(all ? sorted : sorted.slice(0, FINDING_LIMIT)).map(
-          ({ number, text, state, reason, settledBy }) => {
-            const { icon: Icon, look } = FINDING_MARK[state];
-            const by = phases.find(({ id }) => id === settledBy);
-            return (
-              <li
-                key={number}
-                className={cn(
-                  "flex items-start gap-2.25 py-0.75",
-                  state === "left_out" && "text-muted-foreground",
-                )}
-              >
-                <Tooltip>
-                  <TooltipTrigger
-                    render={
-                      <span
-                        role="img"
-                        aria-label={words[state]}
-                        className={cn(
-                          "mt-0.75 grid size-3.75 shrink-0 place-items-center rounded-full border",
-                          state === "not_fixed" && goalDone ? "border-muted-foreground" : look,
-                        )}
-                      />
-                    }
-                  >
-                    {Icon && <Icon className="size-2.5" strokeWidth={3} />}
-                  </TooltipTrigger>
-                  <TooltipPopup>{words[state]}</TooltipPopup>
-                </Tooltip>
-                <span className="min-w-0 flex-1 wrap-anywhere">
-                  {text}
-                  {(by || reason || state === "left_out") && (
-                    <span className="block text-xs text-muted-foreground">
-                      {state === "left_out" && "Left out on purpose"}
-                      {state === "not_fixed" && by && "Not fixed after all"}
-                      {state === "fixed" && by && "Fixed"}
-                      {by && (
-                        <>
-                          {" in "}
-                          <Tooltip>
-                            <TooltipTrigger
-                              render={
-                                <button
-                                  type="button"
-                                  className={goalLinkClass}
-                                  onClick={() => onPhase(by.id)}
-                                />
-                              }
-                            >
-                              {phaseLabel(by)}
-                            </TooltipTrigger>
-                            <TooltipPopup className="max-w-80 break-words">
-                              {phaseHeadline(by).text}
-                            </TooltipPopup>
-                          </Tooltip>
-                          {", "}
-                          <RelativeTime timestamp={by.endedAt ?? by.startedAt} />
-                        </>
+    <>
+      <ul aria-label={label}>
+        {(all ? findings : findings.slice(0, FINDING_LIMIT)).map((finding) => {
+          const { number, text, state, reason } = finding;
+          const mark = findingMark(finding);
+          const { icon: Icon, look } = FINDING_MARK[mark];
+          const said = renderWords(finding);
+          return (
+            <li
+              key={number}
+              className={cn(
+                "flex items-start gap-2.25 py-0.75",
+                state === "left_out" && "text-muted-foreground",
+              )}
+            >
+              <Tooltip>
+                <TooltipTrigger
+                  render={
+                    <span
+                      role="img"
+                      aria-label={names[mark]}
+                      className={cn(
+                        "mt-0.75 grid size-3.75 shrink-0 place-items-center rounded-full border",
+                        state === "not_fixed" && goalDone ? "border-muted-foreground" : look,
                       )}
-                      {reason && `${by || state === "left_out" ? ": " : ""}${reason}`}
-                    </span>
-                  )}
-                </span>
-              </li>
-            );
-          },
-        )}
+                    />
+                  }
+                >
+                  {Icon && <Icon className="size-2.5" strokeWidth={3} />}
+                </TooltipTrigger>
+                <TooltipPopup>{names[mark]}</TooltipPopup>
+              </Tooltip>
+              <span className="min-w-0 flex-1 wrap-anywhere">
+                {text}
+                {(said || reason) && (
+                  <span className="block text-xs text-muted-foreground">
+                    {said}
+                    {said && reason && ": "}
+                    {reason}
+                  </span>
+                )}
+              </span>
+            </li>
+          );
+        })}
       </ul>
       {findings.length > FINDING_LIMIT && (
         <div className="-ms-2">
@@ -312,38 +368,194 @@ function Findings({
           </Button>
         </div>
       )}
+      {hidden > 0 && <p className="text-xs text-muted-foreground">And {hidden} more</p>}
+    </>
+  );
+}
+
+/**
+ * What a review or test found, and how it met what earlier ones had. The lists are the record of
+ * their moment; the marks are of today.
+ */
+function Findings({ phase, phases, goalDone, onPhase }: PhaseContext & { phase: GoalPhase }) {
+  const { findings, fromEarlier } = phase;
+  const link = (id: string) => <PhaseLink {...{ id, phases, onPhase }} />;
+  const met = fromEarlier?.findings ?? [];
+  if (findings.length === 0 && met.length === 0) return null;
+  const own = (
+    <FindingRows
+      label="Findings"
+      findings={byMark(findings)}
+      goalDone={goalDone}
+      renderWords={(finding) => {
+        if (finding.state !== "not_fixed" || finding.settledBy !== null)
+          return <FindingSince finding={finding} link={link} />;
+        return met.length > 0 ? unfixedWords(goalDone) : null;
+      }}
+    />
+  );
+  const box = "rounded-lg border border-border bg-accent/40 px-3.5 py-3";
+  if (met.length === 0) {
+    const count = (mark: (typeof FINDING_ORDER)[number]) =>
+      findings.filter((finding) => findingMark(finding) === mark).length;
+    return (
+      <div className={box}>
+        <p className="font-semibold">{findingsLabel(findings, goalDone)}</p>
+        <div aria-hidden className="my-2.5 flex h-1.5 gap-0.75">
+          {FINDING_ORDER.map(
+            (state) =>
+              count(state) > 0 && (
+                <span
+                  key={state}
+                  className={cn(
+                    "rounded-full",
+                    state === "not_fixed" && goalDone
+                      ? "bg-muted-foreground"
+                      : FINDING_MARK[state].bar,
+                  )}
+                  style={{ flexGrow: count(state) }}
+                />
+              ),
+          )}
+        </div>
+        {own}
+      </div>
+    );
+  }
+  const said = saidHere(phase);
+  const heading = "pb-0.5 text-xs font-semibold";
+  const listed = met.filter(({ state }) => state !== "left_out").length;
+  return (
+    <div className={cn(box, "space-y-3")}>
+      <div>
+        <p className={heading}>{findings.length === 0 ? "Nothing new" : "New"}</p>
+        {findings.length > 0 && own}
+      </div>
+      <div>
+        <p className={heading}>From earlier reviews</p>
+        <FindingRows
+          label="From earlier reviews"
+          findings={byMark(met)}
+          hidden={fromEarlier!.fixed + fromEarlier!.notFixed - listed}
+          goalDone={goalDone}
+          renderWords={(finding) => (
+            <FindingMet
+              {...{ finding, goalDone, link }}
+              phaseId={phase.id}
+              said={said.get(finding.number)}
+            />
+          )}
+        />
+      </div>
     </div>
   );
 }
 
-function ContributorRow({ contributor, name }: { contributor: Contributor; name: string }) {
-  const { thread, state, workedMs } = contributor;
+/** A contributing thread by its symbol and name, which open it. */
+export function ContributorLink({
+  contributor: { thread, glyphSeed, subagent, title },
+  quiet = false,
+}: {
+  contributor: Contributor;
+  quiet?: boolean;
+}) {
   return (
-    <li className="flex flex-wrap items-center gap-x-2.25 gap-y-0.5 py-1">
-      <ContributorGlyph contributor={contributor} />
-      <span className="min-w-0 flex-1 wrap-anywhere">
-        <span className="font-semibold">{name}</span>{" "}
-        <span className="text-muted-foreground">{contributionLabel(contributor)}</span>
-      </span>
-      {(workedMs > 0 || !isAtWork(state)) && (
-        <span className="text-xs whitespace-nowrap tabular-nums text-muted-foreground">
-          {workedLabel(workedMs)}
-        </span>
+    <ThreadOpenLink
+      thread={thread}
+      hint={{ subagent, title }}
+      className={cn(
+        "relative z-1 inline-flex min-w-0 max-w-full items-baseline gap-1.75 rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+        quiet
+          ? "text-xs text-muted-foreground hover:text-foreground hover:underline"
+          : "underline decoration-border underline-offset-3 hover:decoration-foreground",
       )}
-      <ThreadOpenLink className={cn(goalLinkClass, "text-xs")} thread={thread}>
-        Open thread
-      </ThreadOpenLink>
+    >
+      <ThreadGlyph
+        threadId={thread.threadId}
+        seed={glyphSeed ?? undefined}
+        className={cn("shrink-0 self-start", quiet ? "size-4" : "mt-0.25 size-4.5")}
+        decorative
+        tight
+      />
+      <span className={cn("min-w-0", quiet ? "truncate" : "wrap-anywhere")}>{title}</span>
+    </ThreadOpenLink>
+  );
+}
+
+/** Who reported something outside any turn that the page knows. */
+export function ReporterName({ thread }: { thread: ScopedThreadRef | null }) {
+  if (thread === null) return <span className="text-xs text-muted-foreground">You</span>;
+  return (
+    <ThreadOpenLink
+      thread={thread}
+      className="relative z-1 inline-flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground hover:underline"
+    >
+      <ThreadSymbol thread={thread} className="size-4" />A thread
+    </ThreadOpenLink>
+  );
+}
+
+const OUTCOME_TONE = {
+  good: "text-success",
+  bad: "text-destructive",
+  quiet: "text-muted-foreground",
+} as const;
+
+function ContributorRow({
+  phase,
+  contributor,
+  model,
+  children,
+}: {
+  phase: GoalPhase;
+  contributor: Contributor;
+  model: string | null;
+  children: ReactNode;
+}) {
+  const { state, workedMs, turns } = contributor;
+  const outcome = contributorOutcome(phase, contributor);
+  return (
+    <li className="py-1">
+      <div className="flex items-baseline gap-x-3">
+        <span className="flex min-w-0 flex-1 flex-col items-start gap-x-2 @min-[33rem]/goal:flex-row @min-[33rem]/goal:flex-wrap @min-[33rem]/goal:items-baseline">
+          <ContributorLink contributor={contributor} />
+          {model && (
+            <span className="ps-6.25 text-xs text-muted-foreground @min-[33rem]/goal:ps-0">
+              {model}
+            </span>
+          )}
+        </span>
+        <span className="ms-auto flex shrink-0 items-baseline gap-3 text-xs">
+          {outcome && (
+            <span className={state === "waiting" ? "text-warning" : OUTCOME_TONE[outcome.tone]}>
+              {outcome.text}
+            </span>
+          )}
+          {workedMs > 0 && (
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <span className="min-w-12 text-end whitespace-nowrap tabular-nums text-muted-foreground" />
+                }
+              >
+                {workedLabel(workedMs)}
+              </TooltipTrigger>
+              <TooltipPopup>{turns === 1 ? "In one turn" : `In ${turns} turns`}</TooltipPopup>
+            </Tooltip>
+          )}
+        </span>
+      </div>
+      {children}
     </li>
   );
 }
 
 /** The start of what an agent wrote last, for a phase it reported no result for. */
-function ReportStart({ contributor, named }: { contributor: Contributor; named: boolean }) {
-  const { report, thread, title } = contributor;
+function ReportStart({ contributor }: { contributor: Contributor }) {
+  const { report, thread } = contributor;
   if (!report) return null;
   return (
-    <div className="rounded-lg border border-border bg-accent/40 px-3.5 py-3">
-      {named && <p className="pb-1 font-semibold wrap-anywhere">{title}</p>}
+    <div className="ms-6.25 mt-1.5 rounded-lg border border-border bg-accent/40 px-3.5 py-3">
       <ChatMarkdown text={report.text} cwd={undefined} threadRef={thread} />
       {report.partial && (
         <p className="pt-1.5 text-xs">
@@ -377,32 +589,6 @@ export function PhaseDocument({ file }: { file: PhaseFile }) {
     );
   if (path === undefined) return name;
   return <ChatMarkdown inline text={fileLink(path)} cwd={undefined} threadRef={thread} />;
-}
-
-/** What a result said of its work, and the thread that said it. */
-export function ResultSource({
-  result: { thread, report },
-  contributors,
-}: {
-  result: GoalPhase["results"][number];
-  contributors: readonly Contributor[];
-}) {
-  const author = contributors.find(
-    (contributor) => contributor.thread.threadId === thread?.threadId,
-  );
-  return (
-    <p className="text-xs text-muted-foreground wrap-anywhere">
-      {outcomeLabel(report)}
-      {" · reported by "}
-      {thread ? (
-        <ThreadOpenLink className={goalLinkClass} thread={thread}>
-          {author ? author.title : "a thread"}
-        </ThreadOpenLink>
-      ) : (
-        "you"
-      )}
-    </p>
-  );
 }
 
 const isAtWork = (state: Contributor["state"]) => state === "running" || state === "waiting";
@@ -462,40 +648,54 @@ function PhaseBody({
       </div>
     );
   const files = phaseFiles(phase);
-  const reporters = new Set(results.map(({ thread }) => thread?.threadId));
-  const silent = contributors.filter(
-    ({ thread, state }) => !isAtWork(state) && !reporters.has(thread.threadId),
-  );
+  const details = phaseDetails(phase);
+  const saidBy = ({ thread }: Contributor) =>
+    details.filter(({ result }) => result.thread?.threadId === thread.threadId);
+  const known = new Set(contributors.flatMap(saidBy));
   const changes = results.filter(({ report }) => report.revision || report.url);
   const documents = files.filter((file) => !isPicture(file));
+  const words = ({ result, text }: (typeof details)[number]) =>
+    text && (
+      <p
+        key={`${result.sequence}:${result.at}`}
+        className="max-w-[62ch] ps-6.25 pt-0.5 whitespace-pre-line wrap-anywhere"
+      >
+        {text}
+      </p>
+    );
   return (
     <div className="space-y-2.5">
-      {phaseDetails(phase).map(({ result, text }) => (
-        <div key={`${result.sequence}:${result.at}`} className="max-w-[62ch]">
-          {text && <p className="whitespace-pre-line wrap-anywhere">{text}</p>}
-          <ResultSource result={result} contributors={contributors} />
-        </div>
-      ))}
-      <Findings findings={phase.findings} {...{ phases, goalDone, onPhase }} />
-      {silent.map((contributor) => (
-        <ReportStart
-          key={contributor.thread.threadId}
-          contributor={contributor}
-          named={contributors.length > 1}
-        />
-      ))}
-      <GoalPictureGallery files={files.filter(isPicture)} environmentId={environmentId} />
-      {contributors.length > 0 && (
+      {(contributors.length > 0 || details.length > 0) && (
         <ul aria-label="Who contributed">
-          {contributors.map((contributor) => (
-            <ContributorRow
-              key={contributor.thread.threadId}
-              contributor={contributor}
-              name={modelName(contributor.model)}
-            />
-          ))}
+          {contributors.map((contributor) => {
+            const own = saidBy(contributor);
+            return (
+              <ContributorRow
+                key={contributor.thread.threadId}
+                phase={phase}
+                contributor={contributor}
+                model={contributor.model === null ? null : modelName(contributor.model)}
+              >
+                {own.map(words)}
+                {own.length === 0 && !isAtWork(contributor.state) && (
+                  <ReportStart contributor={contributor} />
+                )}
+              </ContributorRow>
+            );
+          })}
+          {details.map(
+            (detail) =>
+              !known.has(detail) && (
+                <li key={`${detail.result.sequence}:${detail.result.at}`} className="py-1">
+                  <ReporterName thread={detail.result.thread} />
+                  {words(detail)}
+                </li>
+              ),
+          )}
         </ul>
       )}
+      <Findings {...{ phase, phases, goalDone, environmentId, onPhase }} />
+      <GoalPictureGallery files={files.filter(isPicture)} environmentId={environmentId} />
       {(changes.length > 0 || documents.length > 0) && (
         <div className="flex flex-wrap gap-x-3.5 gap-y-1 text-xs">
           {changes.map(({ sequence, at, report: { revision, url } }) => {
@@ -595,6 +795,15 @@ function Phase({
               !claimed && "text-muted-foreground",
             )}
           >
+            {!claimed && phase.contributors[0] && (
+              <ThreadGlyph
+                threadId={phase.contributors[0].thread.threadId}
+                seed={phase.contributors[0].glyphSeed ?? undefined}
+                className="me-1.5 inline-block size-4 align-text-bottom"
+                decorative
+                tight
+              />
+            )}
             {text}
           </span>
           {verdict && (

@@ -107,6 +107,7 @@ export function GoalPictureGallery({
               wide={files.length === 1}
               onOpen={() => setOpen({ images, index })}
             />
+            <p className="pt-1 text-xs text-muted-foreground wrap-anywhere">{file.name}</p>
           </li>
         ))}
       </ul>

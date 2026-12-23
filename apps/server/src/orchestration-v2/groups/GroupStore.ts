@@ -28,6 +28,7 @@ import {
   type OrchestrationV2DomainEvent,
   RunId,
   ScopedThreadRef,
+  type ThreadId,
 } from "@weave/contracts";
 import * as NodeSqliteClient from "@weave/shared/nodeSqliteClient";
 import * as DateTime from "effect/DateTime";
@@ -441,6 +442,22 @@ export const readHelpedGoals = Effect.fn("GroupStore.readHelpedGoals")(function*
     ORDER BY joined_at DESC, goal_id
   `.pipe(NodeSqliteClient.readOnly);
   return yield* decodeHelpedGoals(rows);
+});
+
+/** Whether a thread was started to review or test, or by an agent that did not say for what. */
+export const mayCheck = Effect.fn("GroupStore.mayCheck")(function* (
+  sql: SqlClient.SqlClient,
+  threadId: ThreadId,
+) {
+  const rows = yield* sql`
+    SELECT 1 FROM orchestration_v2_projection_threads
+    WHERE thread_id = ${threadId}
+      AND (json_extract(payload_json, '$.lineage.relationshipToParent') IS 'subagent'
+        OR json_extract(payload_json, '$.delegatedFrom') IS NOT NULL)
+      AND COALESCE(json_extract(payload_json, '$.delegateRole'),
+        json_extract(payload_json, '$.delegatedFrom.role'), 'review') IN ('review', 'test')
+  `.pipe(NodeSqliteClient.readOnly);
+  return rows.length > 0;
 });
 
 const decodeThreadAccess = Schema.decodeUnknownEffect(

@@ -23,6 +23,7 @@ import { makeRoomBesideSideArea } from "../../toolSidebarStore";
 import { RelativeTime } from "../RelativeTime";
 import { revealApprovalInChat } from "../questions/questionReveal";
 import { ThreadOpenLink, useOpenThread } from "../ThreadOpenLink";
+import { ThreadSymbol } from "../ThreadTitle";
 import { Button } from "../ui/button";
 import { Spinner } from "../ui/spinner";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
@@ -30,6 +31,9 @@ import { workStatusTextClass } from "../WorkStatusMark";
 import { noteArcPlace } from "./arcHistory";
 import { LiveElapsed } from "./GoalAssignments";
 import { useGoalDoubts, useOpenGoalRequest } from "./GoalRequestList";
+
+/** A thread's symbol in running text, before the name it belongs to. */
+const NAME_SYMBOL = "me-1 inline-block size-3.5 align-text-bottom";
 
 const CHECK_ICON = {
   passed: { label: "Passed", icon: CheckIcon, tone: "text-success" },
@@ -153,6 +157,7 @@ function AskAnswer({ ask, amber }: { ask: GoalAsk; amber: boolean }) {
           amber ? workStatusTextClass("needs you") : "text-foreground",
         )}
       >
+        {!question && <ThreadSymbol thread={ask.thread} className={NAME_SYMBOL} />}
         {excerpt === null || whole ? text : excerpt}
       </span>{" "}
       {excerpt !== null && (
@@ -178,6 +183,7 @@ export function RunningThreads({ threads }: Pick<GoalBrief, "threads">) {
         className="text-foreground underline decoration-border underline-offset-2 hover:decoration-foreground"
         thread={first.thread}
       >
+        <ThreadSymbol thread={first.thread} className={NAME_SYMBOL} />
         {first.title}
       </ThreadOpenLink>
       {first.state !== "running" && ` ${assignmentStateLabel(first.state)}`}
@@ -383,6 +389,7 @@ export function GoalAnswers(props: GoalAnswersProps) {
                 className="text-foreground underline decoration-border underline-offset-2 hover:decoration-foreground"
                 thread={ran.thread}
               >
+                <ThreadSymbol thread={ran.thread} className={NAME_SYMBOL} />
                 {ran.title}
               </ThreadOpenLink>{" "}
               <span className={cn(ran.failed && "text-destructive-foreground")}>{ran.label}</span>{" "}

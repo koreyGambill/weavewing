@@ -3,31 +3,62 @@ import type { GroupId } from "@weave/contracts";
 import { quote } from "./goalCurationContext.ts";
 
 const MAX_GOALS = 3;
-const MAX_FINDINGS = 12;
-const MAX_FINDING_CHARS = 160;
+const MAX_FINDINGS = 8;
+const MAX_FINDING_CHARS = 100;
+const MAX_SUBJECTS = 6;
+
+type Findings = ReadonlyArray<{ readonly number: number; readonly text: string }>;
+
+function listed(heading: string, findings: Findings) {
+  const more = findings.length - MAX_FINDINGS;
+  return findings.length === 0
+    ? []
+    : [
+        heading,
+        ...findings
+          .slice(0, MAX_FINDINGS)
+          .map(({ number, text }) => `${number} ${quote(text, MAX_FINDING_CHARS)}`),
+        ...(more > 0 ? [`and ${more} more`] : []),
+      ];
+}
 
 /** Asks a thread that helps with open goals for this turn's result. Empty when it helps with none. */
 export function renderPhaseReportContext(
   goals: ReadonlyArray<{ readonly id: GroupId; readonly name: string }>,
   options: {
     readonly leads: boolean;
-    readonly unfixed: ReadonlyArray<{ readonly number: number; readonly text: string }>;
+    readonly unfixed: Findings;
+    /** Fixed as far as their fixers say; only for a thread that may check them. */
+    readonly unchecked?: Findings;
+    /** The names evidence of this goal already has, the newest first. */
+    readonly subjects?: ReadonlyArray<string>;
   },
 ): string {
   if (goals.length === 0) return "";
-  const unfixed = options.unfixed.slice(0, MAX_FINDINGS);
-  const more = options.unfixed.length - unfixed.length;
+  const { unfixed, unchecked = [], subjects = [] } = options;
   return [
     "<weave_phase>",
     ...goals.slice(0, MAX_GOALS).map(({ id, name }) => `Goal ${id} ${quote(name, 80)}`),
-    ...(unfixed.length > 0 ? ["Findings not fixed yet:"] : []),
-    ...unfixed.map(({ number, text }) => `${number} ${quote(text, MAX_FINDING_CHARS)}`),
-    ...(more > 0 ? [`and ${more} more`] : []),
+    ...listed("Findings not fixed yet:", unfixed),
+    ...listed("Said to be fixed, not checked again:", unchecked),
+    ...(subjects.length > 0
+      ? [
+          `Evidence so far: ${subjects
+            .slice(0, MAX_SUBJECTS)
+            .map((subject) => quote(subject, 60))
+            .join(", ")}`,
+        ]
+      : []),
     "</weave_phase>",
     [
       `If this turn works on ${goals.length > 1 ? "one of these goals" : "this goal"}, record its result once, right before your final message: weave_thread_group_update { action: "add_evidence", groupId, report: { kind, summary, files } }.`,
-      "kind says what the turn did: implementation (any change or fix), design, research, review, test, landing, release, install or other. summary is one plain headline of what came out, then details on new lines if needed. files are absolute paths of pictures or documents to keep, or ids of your artifacts.",
+      'kind says what the turn did: implementation (any change or fix), design, research, review, test, landing, release, install or other. summary is one plain headline of what came out, then details on new lines if needed. files are absolute paths of pictures or documents to keep, or ids of your artifacts. subject names what this evidence shows, such as "Phone screens", without a version or date; a name already used here replaces that older evidence.',
       'A review or test adds result ("passed", "failed" or "partial") and findings, each { text, state: "not_fixed", "fixed" or "left_out" }, with a reason only for left_out. A landing, release or install adds result too.',
+      ...(unfixed.length + unchecked.length > 0
+        ? [
+            'A review or test also adds { number, state } without text for each finding above that it checked: "fixed" if it is, "not_fixed" if not. Leave out what it did not check.',
+          ]
+        : []),
       ...(unfixed.length > 0
         ? [
             'If this turn fixed a finding above, whatever its kind, add findings: [{ number, state: "fixed" }] without text.',

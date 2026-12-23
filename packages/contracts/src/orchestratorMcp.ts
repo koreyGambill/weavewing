@@ -772,13 +772,16 @@ const {
   files: _keptFiles,
   findings: _findings,
   fixes: _fixes,
+  rechecked: _rechecked,
   name: _name,
+  subject: _subject,
   ...GoalReportFields
 } = GoalEvidenceReport.fields;
 /** Agents name files by path; Weavewing keeps a copy of each picture. */
 const GoalReportInput = Schema.Struct({
   ...GoalReportFields,
   name: Schema.optionalKey(Schema.String),
+  subject: Schema.optionalKey(Schema.String),
   /** A new finding has text; a number names one the goal already has. */
   findings: Schema.optionalKey(
     Schema.Array(

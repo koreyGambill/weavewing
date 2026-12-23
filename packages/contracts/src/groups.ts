@@ -439,12 +439,15 @@ const COMPLETION_REPORT_KINDS = [
 ] as const;
 
 export const GoalPhaseName = TrimmedNonEmptyString.check(Schema.isMaxLength(40));
+const GoalEvidenceSubject = TrimmedNonEmptyString.check(Schema.isMaxLength(60));
 
 /** A report is an assertion by the event actor. A link or a successful result does not verify it. */
 export const GoalEvidenceReport = Schema.Struct({
   kind: Schema.Literals([...COMPLETION_REPORT_KINDS, "design", "research"]),
   /** What the phase is called, shown instead of its kind, such as "Skeptical review". */
   name: Schema.optionalKey(GoalPhaseName),
+  /** What it shows, such as "Phone screens". A newer report on the same subject replaces it. */
+  subject: Schema.optionalKey(GoalEvidenceSubject),
   summary: TrimmedNonEmptyString.check(Schema.isMaxLength(2000)),
   result: Schema.optionalKey(Schema.Literals(["passed", "failed", "skipped", "partial"])),
   revision: Schema.optionalKey(TrimmedNonEmptyString.check(Schema.isMaxLength(256))),
@@ -454,6 +457,11 @@ export const GoalEvidenceReport = Schema.Struct({
   /** Only from a review or a test. */
   findings: Schema.optionalKey(Schema.Array(GoalFinding).check(Schema.isMaxLength(20))),
   fixes: Schema.optionalKey(Schema.Array(GoalFindingUpdate).check(Schema.isMaxLength(40))),
+  /**
+   * The earlier findings a review or test said are fixed or not, set by the server. Absent on one
+   * from before reviewers were asked, of which nobody can say what it left unchecked.
+   */
+  rechecked: Schema.optionalKey(Schema.Array(PositiveInt).check(Schema.isMaxLength(40))),
   files: Schema.optionalKey(
     Schema.Array(GoalResultFile).check(Schema.isMaxLength(MAX_GOAL_RESULT_FILES)),
   ),
@@ -501,6 +509,14 @@ export const GoalPhaseResult = Schema.Struct({
   /** Reported for a finished goal, where a delivery without an outcome has always meant it is done. */
   completion: Schema.Boolean,
   report: GoalEvidenceReport,
+  /** What took its place: a newer report on its subject, or its own agent's correction. */
+  replaced: Schema.optionalKey(
+    Schema.Struct({
+      at: IsoDateTime,
+      corrected: Schema.Boolean,
+      result: GoalEvidenceReport.fields.result,
+    }),
+  ),
 });
 export type GoalPhaseResult = typeof GoalPhaseResult.Type;
 
@@ -537,10 +553,20 @@ export const GoalPhaseAnswer = Schema.Struct({
 export const GoalPhaseFinding = Schema.Struct({
   ...GoalFinding.fields,
   number: PositiveInt,
-  /** The later phase that last spoke about it; null while only its own phase did. */
+  /** The later phase that gave it its state; null while that is its own phase. */
   settledBy: Schema.NullOr(Schema.String),
+  /** The phase whose reviewer last said that it is fixed. */
+  checkedBy: Schema.optionalKey(Schema.String),
 });
 export type GoalPhaseFinding = typeof GoalPhaseFinding.Type;
+
+/** An earlier phase's finding as a later review met it. */
+export const GoalEarlierFinding = Schema.Struct({
+  ...GoalPhaseFinding.fields,
+  /** It got its state only after this review. */
+  later: Schema.Boolean,
+});
+export type GoalEarlierFinding = typeof GoalEarlierFinding.Type;
 
 /** One stretch of work on a goal, worked out from what is recorded whenever it is read. */
 export const GoalPhase = Schema.Struct({
@@ -552,6 +578,19 @@ export const GoalPhase = Schema.Struct({
   contributors: Schema.Array(GoalPhaseContributor),
   results: Schema.Array(GoalPhaseResult),
   findings: Schema.Array(GoalPhaseFinding),
+  /**
+   * What earlier phases found and nobody had settled before this review. Absent where the reviewer
+   * was not asked about them. The counts cover the ones left out of the list too.
+   */
+  fromEarlier: Schema.optionalKey(
+    Schema.Struct({
+      findings: Schema.Array(GoalEarlierFinding),
+      fixed: NonNegativeInt,
+      notFixed: NonNegativeInt,
+    }),
+  ),
+  /** Results their own agents corrected, kept as evidence of what was said. */
+  corrected: Schema.optionalKey(Schema.Array(GoalPhaseResult)),
   answer: Schema.NullOr(GoalPhaseAnswer),
 });
 export type GoalPhase = typeof GoalPhase.Type;
@@ -564,6 +603,8 @@ export const GoalPhases = Schema.Struct({
   phases: Schema.Array(GoalPhase),
   earlier: NonNegativeInt,
   more: Schema.Boolean,
+  /** When an agent last reported a build; what is older was made from an earlier version. */
+  latestBuildAt: Schema.optionalKey(IsoDateTime),
 });
 export type GoalPhases = typeof GoalPhases.Type;
 

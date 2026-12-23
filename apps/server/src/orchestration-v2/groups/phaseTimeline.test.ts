@@ -9,15 +9,18 @@ import {
   RunId,
   ThreadId,
   type GoalEvidenceReport,
+  type GoalPhase,
   type Group,
   type ThreadQuestion,
 } from "@weave/contracts";
 
 import {
   goalPhases,
+  latestBuildAt,
   recordedStages,
-  unfixedFindings,
+  openFindings,
   withFindingNumbers,
+  withRechecks,
   type PhaseResult,
   type PhaseRun,
 } from "./phaseTimeline.ts";
@@ -81,6 +84,8 @@ const shape = (input: Partial<Parameters<typeof goalPhases>[0]>) =>
     kind,
     ...contributors.map(({ thread, turns }) => `${thread.threadId} ${turns}`),
   ]);
+
+const unfixedFindings = (results: PhaseResult[]) => openFindings(results).unfixed;
 
 describe("goalPhases", () => {
   it("joins one agent's turns of a kind until something else happens", () => {
@@ -266,6 +271,134 @@ describe("goalPhases", () => {
     );
   });
 
+  it("tells a fix that a reviewer checked again from one that only its agent claims", () => {
+    const review = run("r", "review", 1, 5);
+    const build = run("b", "implementation", 6, 9);
+    // The test began first and reported last.
+    const phone = run("t", "test", 10, 14);
+    const again = run("s", "review", 11, 13);
+    const third = run("u", "review", 20, 22);
+    const raised = result(review, 4, {
+      kind: "review",
+      findings: [1, 2, 3].map((number) => ({ number, text: `F${number}`, state: "not_fixed" })),
+    });
+    const fixed = result(build, 8, {
+      fixes: [1, 2].map((finding) => ({ finding, state: "fixed" as const })),
+    });
+    const checked = result(again, 12, {
+      kind: "review",
+      findings: [{ number: 4, text: "F4", state: "not_fixed" }],
+      fixes: [
+        { finding: 1, state: "fixed" },
+        { finding: 3, state: "not_fixed" },
+      ],
+      rechecked: [1, 3],
+    });
+    const tried = result(phone, 13, { kind: "test", result: "passed", rechecked: [] });
+    const reopened = result(third, 21, {
+      kind: "review",
+      fixes: [{ finding: 2, state: "not_fixed" }],
+      rechecked: [2],
+    });
+    const read = (runs: PhaseRun[], results: PhaseResult[]) => {
+      const all = phases({ runs, results });
+      return (id: string) => all.find((phase) => phase.id === id)!;
+    };
+    const runs = [review, build, phone, again];
+    const results = [raised, fixed, checked, tried];
+    const now = read(runs, results);
+    assert.deepEqual(
+      now(review.id).findings.map(({ number, state, settledBy, checkedBy }) => [
+        number,
+        state,
+        settledBy,
+        checkedBy,
+      ]),
+      [
+        [1, "fixed", build.id, phone.id],
+        [2, "fixed", build.id, undefined],
+        [3, "not_fixed", null, undefined],
+      ],
+    );
+    // Nobody asked the first reviewer about anything earlier, so nothing is said of it.
+    assert.notProperty(now(review.id), "fromEarlier");
+    const met = now(phone.id).fromEarlier!;
+    assert.deepEqual([met.fixed, met.notFixed], [2, 1]);
+    assert.deepEqual(
+      met.findings.map(({ number, state, checkedBy, later }) => [number, state, checkedBy, later]),
+      [
+        [1, "fixed", phone.id, false],
+        [3, "not_fixed", undefined, false],
+        [2, "fixed", undefined, false],
+      ],
+    );
+    assert.deepEqual(openFindings(results), {
+      unfixed: [
+        { number: 3, text: "F3" },
+        { number: 4, text: "F4" },
+      ],
+      unchecked: [{ number: 2, text: "F2" }],
+      subjects: [],
+    });
+    // The third review does not meet what the second had settled, and the second shows what came of it.
+    const later = read([...runs, third], [...results, reopened]);
+    assert.deepEqual(
+      later(third.id).fromEarlier!.findings.map(({ number, state }) => [number, state]),
+      [
+        [2, "not_fixed"],
+        [3, "not_fixed"],
+        [4, "not_fixed"],
+      ],
+    );
+    assert.deepInclude(later(phone.id).fromEarlier!.findings, {
+      number: 2,
+      text: "F2",
+      state: "not_fixed",
+      settledBy: third.id,
+      later: true,
+    });
+  });
+
+  it("notes what a review or test checked, and takes nobody's word for it", () => {
+    const fixes = [
+      { finding: 1, state: "fixed" as const },
+      { finding: 2, state: "left_out" as const },
+    ];
+    const report = { summary: "Done", fixes, rechecked: [9] };
+    assert.deepEqual(withRechecks({ ...report, kind: "test" }).rechecked, [1]);
+    assert.notProperty(withRechecks({ ...report, kind: "implementation" }), "rechecked");
+  });
+
+  it("replaces evidence only by newer evidence with its name, and keeps what was corrected", () => {
+    const first = run("a", "implementation", 1, 5);
+    const second = run("b", "test", 6, 9);
+    const results = [
+      result(first, 2, { summary: "Old", subject: "Phone screens" }),
+      result(first, 3, { summary: "Wide", subject: "Wide screens" }),
+      result(first, 4, { summary: "Unnamed" }),
+      result(second, 7, { kind: "test", summary: "Typo", result: "failed" }),
+      result(second, 8, { kind: "test", summary: "New", subject: "phone  Screens" }),
+      result(second, 9, { kind: "test", summary: "No typo", result: "passed" }),
+    ];
+    const [test, build] = phases({ runs: [first, second], results });
+    const shown = (all: GoalPhase["results"] = []) =>
+      all.map(({ report, replaced }) => [report.summary, replaced]);
+    assert.deepEqual(shown(build!.results), [
+      ["Old", { at: at(8), corrected: false }],
+      ["Wide", undefined],
+      ["Unnamed", undefined],
+    ]);
+    assert.deepEqual(shown(test!.results), [
+      ["New", undefined],
+      ["No typo", undefined],
+    ]);
+    assert.deepEqual(shown(test!.corrected), [
+      ["Typo", { at: at(9), corrected: true, result: "passed" }],
+    ]);
+    assert.equal(latestBuildAt(results), at(4));
+    assert.deepEqual(openFindings(results).subjects, ["phone  Screens", "Wide screens"]);
+  });
+
   it("reads past a finding without a number", () => {
     const review = run("r", "review", 1, 5);
     const [phase] = phases({
@@ -392,7 +525,7 @@ describe("goalPhases", () => {
           result(build, 8, { kind: "landing", summary: "Landed", revision: "abc" }),
         ],
       }),
-      [["landing"], ["landing"], ["implementation", "a 1"]],
+      [["landing"], ["landing", "a 1"], ["implementation", "a 1"]],
     );
   });
 

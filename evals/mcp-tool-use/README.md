@@ -717,6 +717,15 @@ it recorded nothing. Both passed the question control in every sample. The runs 
 note, as goals had them before, passed just as often, so this case guards the wording but does not show
 that it helps.
 
+`goal-phase-review-rechecks` checks that a reviewer says of each earlier fix whether it holds, by number,
+and leaves out what it did not try. `goal-phase-names-evidence` checks that a new screenshot reuses the
+name of the evidence it replaces. On 2026-12-23 Haiku 5.5 passed them in 3 of 6 and 4 of 6 samples, and
+the build and review cases in 1 of 4 and 4 of 4. Most misses recorded nothing at all. Sonnet 5.5 marked
+the fixes correctly in its one sample, which then failed on a verdict the case no longer asks for, and
+recorded nothing in its one sample of the other case. Reviewers put the revision into the evidence's name,
+which keeps it from ever replacing anything, so the request now says to leave it out. That sentence came
+after these runs and is not measured.
+
 ## Goal reporting
 
 From the eval package, run:
