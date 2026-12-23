@@ -1,5 +1,5 @@
 interface ObservedAnimation {
-  element: HTMLElement | SVGElement;
+  setRunning: (running: boolean) => void;
   intersecting: boolean;
 }
 
@@ -10,21 +10,25 @@ let reducedMotion: MediaQueryList | null = null;
 function updateAnimation(animation: ObservedAnimation) {
   const running =
     animation.intersecting && document.visibilityState === "visible" && !reducedMotion?.matches;
-  animation.element.style.setProperty("--visible-animation-state", running ? "running" : "paused");
-  animation.element.style.setProperty(
-    "--visible-animation-will-change",
-    running ? "transform" : "auto",
-  );
+  animation.setRunning(running);
 }
 
 function updateAnimations() {
   for (const animation of animations.values()) updateAnimation(animation);
 }
 
+/** Runs a CSS animation that reads the custom properties set here only while it can be seen. */
 export function observeVisibleAnimation(element: HTMLElement | SVGElement | null) {
   if (element === null) return;
-  element.style.setProperty("--visible-animation-state", "paused");
-  element.style.setProperty("--visible-animation-will-change", "auto");
+  return whileVisible(element, (running) => {
+    element.style.setProperty("--visible-animation-state", running ? "running" : "paused");
+    element.style.setProperty("--visible-animation-will-change", running ? "transform" : "auto");
+  });
+}
+
+/** Reports whether an animation on `element` should run: on screen, and motion allowed. */
+export function whileVisible(element: Element, setRunning: (running: boolean) => void) {
+  setRunning(false);
   if (typeof IntersectionObserver === "undefined") return;
 
   if (observer === null) {
@@ -42,7 +46,7 @@ export function observeVisibleAnimation(element: HTMLElement | SVGElement | null
     });
   }
 
-  const animation = { element, intersecting: false };
+  const animation = { setRunning, intersecting: false };
   animations.set(element, animation);
   observer.observe(element);
 
@@ -50,8 +54,7 @@ export function observeVisibleAnimation(element: HTMLElement | SVGElement | null
     if (animations.get(element) !== animation) return;
     animations.delete(element);
     observer?.unobserve(element);
-    element.style.setProperty("--visible-animation-state", "paused");
-    element.style.setProperty("--visible-animation-will-change", "auto");
+    setRunning(false);
     if (animations.size === 0) {
       observer?.disconnect();
       observer = null;

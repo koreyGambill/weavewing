@@ -1,7 +1,34 @@
 import { type CSSProperties } from "react";
 
-import { observeVisibleAnimation } from "../lib/visibleAnimation";
+import { whileVisible } from "../lib/visibleAnimation";
 import { resolveThreadGlyph } from "@weave/client-runtime/thread-glyphs";
+
+const ORBIT_MS = 2400;
+// Redrawing the page costs the same for one ember as for all, so every ember moves on the same
+// frames, and no more often than this whatever the display's refresh rate.
+const UPDATES_PER_SECOND = 60;
+const easing = `steps(${(ORBIT_MS / 2000) * UPDATES_PER_SECOND})`;
+const ORBIT = [
+  { transform: "rotate(0deg) scale(0.9)", opacity: 0.4, easing },
+  { transform: "rotate(180deg) scale(1.1)", opacity: 1, easing },
+  { transform: "rotate(360deg) scale(0.9)", opacity: 0.4 },
+];
+
+/** A script starts the orbit because a CSS animation wakes the page each time it repeats. */
+function orbitWhileVisible(glyph: HTMLElement | null) {
+  if (glyph === null) return;
+  let orbits: Animation[] = [];
+  return whileVisible(glyph, (running) => {
+    for (const orbit of orbits) orbit.cancel();
+    orbits = running
+      ? [...glyph.querySelectorAll(".thread-glyph-ember")].map((ember, index) => {
+          const orbit = ember.animate(ORBIT, { duration: ORBIT_MS, iterations: Infinity });
+          orbit.startTime = (index * ORBIT_MS) / -2;
+          return orbit;
+        })
+      : [];
+  });
+}
 
 export function ThreadGlyph({
   threadId,
@@ -59,7 +86,7 @@ export function ThreadGlyph({
   if (!working) return shape;
   return (
     <span
-      ref={observeVisibleAnimation}
+      ref={orbitWhileVisible}
       data-thread-glyph-working=""
       className={`relative inline-block shrink-0 ${className ?? ""}`}
       style={colors}
