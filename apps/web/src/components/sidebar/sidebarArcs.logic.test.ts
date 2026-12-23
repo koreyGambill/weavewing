@@ -3,8 +3,10 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   layoutSidebarArcs,
-  moveSidebarEntry,
+  moveSidebarEntries,
   placeShownEntries,
+  resolveSidebarEntryDrop,
+  type SidebarDropBlock,
   orderArcSymbols,
   sidebarArcSummary,
   type SidebarArcThread,
@@ -78,6 +80,7 @@ function layout(
     order?: "recency" | "fixed";
     newThreads?: "top" | "bottom";
     manualOrder?: readonly string[];
+    entryOrder?: readonly string[];
     heldOrder?: readonly string[];
     chosenArcs?: Readonly<Record<string, string>>;
     runStartsMove?: boolean;
@@ -93,6 +96,8 @@ function layout(
     order: options.order ?? "fixed",
     newThreads: options.newThreads ?? "bottom",
     manualOrder: options.manualOrder ?? [],
+    placesThreads: true,
+    entryOrder: options.entryOrder ?? options.manualOrder ?? [],
     heldOrder: options.heldOrder ?? null,
     chosenArcs: options.chosenArcs ?? {},
     runStartsMove: options.runStartsMove ?? false,
@@ -106,7 +111,15 @@ function layout(
     entries: result.entries.map((entry) =>
       entry.kind === "arc"
         ? [entry.id, ids(entry.threads)]
-        : [entry.id, entry.arcs.map((arc) => [arc.id, ids(arc.threads)]), ids(entry.threads)],
+        : entry.kind === "thread"
+          ? entry.thread.id
+          : [
+              entry.id,
+              entry.entries.map((inner) =>
+                inner.kind === "arc" ? [inner.id, ids(inner.threads)] : inner.thread.id,
+              ),
+              ids(entry.threads),
+            ],
     ),
   };
 }
@@ -258,13 +271,93 @@ describe("which folder a thread is in", () => {
   });
 });
 
+describe("threads placed among the arcs", () => {
+  const groups = [
+    { id: "folder", kind: "group" as const, members: ["in", "in2"] },
+    { id: "arc", members: ["a"] },
+    { id: "inner", parentId: "folder", members: ["b"] },
+  ];
+  const threads = ["in", "in2", "a", "b", "x", "y"].map((id, index) => thread(id, index + 1));
+  const key = (id: string) => `${environmentId}:${id}`;
+
+  it("lists them where the user put them, and the rest below", () => {
+    const entryOrder = [key("x"), "folder", key("in"), "inner", "arc"];
+    const { entries, loose } = layout(groups, threads, { entryOrder });
+    expect(entries).toEqual(["x", ["folder", ["in", ["inner", ["b"]]], ["in2"]], ["arc", ["a"]]]);
+    expect(loose).toEqual(["y"]);
+  });
+
+  it("keeps them below in Recency, which has no hand order", () => {
+    const { loose } = layout(groups, threads, { order: "recency", entryOrder: [key("x")] });
+    expect(loose).toEqual(["y", "x"]);
+  });
+});
+
+describe("where a drag lands", () => {
+  const block = (
+    id: string,
+    kind: SidebarDropBlock["kind"],
+    folderId: string | null,
+    top: number,
+    bottom: number,
+    more: Partial<SidebarDropBlock> = {},
+  ): SidebarDropBlock => ({
+    id,
+    kind,
+    folderId,
+    top,
+    headingBottom: top + 20,
+    bottom,
+    entriesBottom: bottom,
+    collapsed: false,
+    ...more,
+  });
+  // A folder with two arcs and then its threads, an arc, and a closed folder.
+  const blocks = [
+    block("open", "area", null, 0, 200, { entriesBottom: 140 }),
+    block("one", "arc", "open", 20, 80),
+    block("two", "arc", "open", 80, 140),
+    block("alone", "arc", null, 200, 260),
+    block("shut", "area", null, 260, 280, { collapsed: true }),
+    block("hidden", "arc", "shut", 280, 280),
+  ];
+  const land = (id: string, y: number, kind: SidebarDropBlock["kind"] = "arc") => {
+    const drop = resolveSidebarEntryDrop(blocks, { id, kind }, y);
+    return drop && [drop.folderId, drop.beside?.id, drop.beside?.side, drop.top];
+  };
+
+  it.each([
+    { from: "alone", y: 2, lands: [null, "open", "before", 0] },
+    { from: "alone", y: 15, lands: ["open", "one", "before", 20] },
+    { from: "alone", y: 60, lands: ["open", "one", "after", 80] },
+    { from: "alone", y: 170, lands: ["open", "two", "after", 140] },
+    { from: "alone", y: 270, lands: ["shut", "hidden", "after", 280] },
+    { from: "two", y: 250, lands: [null, "alone", "after", 260] },
+    { from: "two", y: 900, lands: [null, "shut", "after", 280] },
+  ])("puts $from at $y where the line shows it", ({ from, y, lands }) => {
+    expect(land(from, y)).toEqual(lands);
+  });
+
+  it("does nothing where the entry already is", () => {
+    expect(land("one", 60)).toBeNull();
+    expect(land("two", 60)).toBeNull();
+    expect(land("two", 170)).toBeNull();
+    expect(land("hidden", 270)).toBeNull();
+  });
+
+  it("never puts a folder inside another", () => {
+    expect(land("shut", 60, "area")).toEqual([null, "open", "before", 0]);
+    expect(land("shut", 150, "area")).toEqual([null, "open", "after", 200]);
+  });
+});
+
 describe("the order of arcs and loose threads", () => {
   const groups = [
     { id: "old", members: ["a"], created: 1 },
     { id: "new", members: ["b"], created: 5 },
   ];
   const order = (options: Parameters<typeof layout>[2], a: Partial<SidebarArcThread> = {}) =>
-    layout(groups, [thread("a", 1, a), thread("b", 5)], options).entries.map(([id]) => id);
+    layout(groups, [thread("a", 1, a), thread("b", 5)], options).entries.map((entry) => entry[0]);
 
   it("puts what has no place yet at the end the user chose", () => {
     expect(order({ newThreads: "bottom" })).toEqual(["old", "new"]);
@@ -274,8 +367,16 @@ describe("the order of arcs and loose threads", () => {
   it("follows the hand order, with arcs not placed yet last", () => {
     expect(order({ manualOrder: ["new"] })).toEqual(["new", "old"]);
     expect(order({ manualOrder: ["new"], newThreads: "top" })).toEqual(["old", "new"]);
-    expect(moveSidebarEntry(["a", "b", "c"], "c", "a", "before")).toEqual(["c", "a", "b"]);
-    expect(moveSidebarEntry(["a", "b", "c"], "a", "b", "after")).toEqual(["b", "a", "c"]);
+    expect(moveSidebarEntries(["a", "b", "c"], ["c"], { id: "a", side: "before" })).toEqual([
+      "c",
+      "a",
+      "b",
+    ]);
+    expect(moveSidebarEntries(["a", "b", "c"], ["a"], { id: "b", side: "after" })).toEqual([
+      "b",
+      "a",
+      "c",
+    ]);
   });
 
   it("gives shown entries a place without moving those a filter hides", () => {

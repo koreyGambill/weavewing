@@ -58,6 +58,10 @@ export interface SidebarThreadGroupArrangement {
 export interface SidebarGroupDropTarget {
   readonly groupId: string | null;
   readonly beforeKey: string | null;
+  /** Set when it lands among arcs and folders, beside this one. */
+  readonly beside?: { readonly id: string; readonly side: "before" | "after" } | null;
+  /** Set when a move to another folder also lands before `beforeKey`, not only somewhere in it. */
+  readonly placed?: boolean;
 }
 
 type SidebarGroupHit =

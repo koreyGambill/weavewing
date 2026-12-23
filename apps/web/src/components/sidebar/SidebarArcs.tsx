@@ -33,6 +33,7 @@ import {
   type SidebarArcSummaryPart,
   type SidebarNeed,
   orderArcSymbols,
+  sidebarEntryThreads,
   type SidebarArcSymbol,
   sidebarThreadNeed,
 } from "./sidebarArcs.logic";
@@ -285,47 +286,20 @@ function Summary({ parts }: { parts: readonly SidebarArcSummaryPart[] }) {
   );
 }
 
-export interface SidebarArcReorder {
+/** Lets a heading be picked up. The list decides where it lands. */
+export interface SidebarHeadingDrag {
   readonly onDragStart: (id: string, event: DragEvent) => void;
-  readonly onDragOver: (id: string, side: "before" | "after") => void;
-  readonly onDrop: (id: string, side: "before" | "after") => void;
   readonly onDragEnd: () => void;
 }
 
-const dropSideOf = (event: DragEvent<HTMLElement>) => {
-  const box = event.currentTarget.getBoundingClientRect();
-  return event.clientY < box.top + box.height / 2 ? ("before" as const) : ("after" as const);
-};
-
-const reorderProps = (id: string, reorder: SidebarArcReorder | null) =>
-  reorder === null
+const dragProps = (id: string, drag: SidebarHeadingDrag | null) =>
+  drag === null
     ? {}
     : {
         draggable: true,
-        onDragStart: (event: DragEvent) => reorder.onDragStart(id, event),
-        onDragOver: (event: DragEvent<HTMLElement>) => {
-          event.preventDefault();
-          reorder.onDragOver(id, dropSideOf(event));
-        },
-        onDrop: (event: DragEvent<HTMLElement>) => {
-          event.preventDefault();
-          reorder.onDrop(id, dropSideOf(event));
-        },
-        onDragEnd: reorder.onDragEnd,
+        onDragStart: (event: DragEvent) => drag.onDragStart(id, event),
+        onDragEnd: drag.onDragEnd,
       };
-
-function DropLine({ side }: { side: "before" | "after" | null }) {
-  if (side === null) return null;
-  return (
-    <span
-      aria-hidden
-      className={cn(
-        "pointer-events-none absolute inset-x-1 z-20 h-0.5 rounded-full bg-primary",
-        side === "before" ? "-top-0.5" : "-bottom-0.5",
-      )}
-    />
-  );
-}
 
 interface HeadingProps {
   collapsed: boolean;
@@ -336,8 +310,7 @@ interface HeadingProps {
   onToggle: (id: string) => void;
   /** Opens a thread at what it asks. */
   onOpenNeed: (thread: Thread) => void;
-  reorder: SidebarArcReorder | null;
-  dropSide: "before" | "after" | null;
+  drag: SidebarHeadingDrag | null;
   /** Names the drop area below the heading while threads can be ordered by hand. */
   dropGroup?: string | undefined;
 }
@@ -396,9 +369,8 @@ export const SidebarArcHeading = memo(function SidebarArcHeading(
                 : "before:-top-2.25",
           ),
       )}
-      {...reorderProps(arc.id, props.reorder)}
+      {...dragProps(arc.id, props.drag)}
     >
-      <DropLine side={props.dropSide} />
       {collapsed ? null : (
         <span
           aria-hidden
@@ -642,7 +614,7 @@ export const SidebarAreaHeading = memo(function SidebarAreaHeading(
       className="h-px min-w-3 flex-1 bg-sidebar-border @max-[11rem]/thread-list:hidden"
     />
   );
-  const threads = [...area.arcs.flatMap((arc) => arc.threads), ...area.threads];
+  const threads = [...sidebarEntryThreads(area.entries), ...area.threads];
   const facts = useNeeds(threads, props.waitingCards);
   const [part] = sidebarArcSummary({
     ...facts,
@@ -667,7 +639,6 @@ export const SidebarAreaHeading = memo(function SidebarAreaHeading(
           ),
       )}
     >
-      <DropLine side={props.dropSide} />
       {props.renaming ? (
         <div className="flex h-6 items-center bg-sidebar px-2">
           <FolderNameInput
@@ -690,7 +661,7 @@ export const SidebarAreaHeading = memo(function SidebarAreaHeading(
             event.preventDefault();
             onContextMenu(area.id, { x: event.clientX, y: event.clientY });
           }}
-          {...reorderProps(area.id, props.reorder)}
+          {...dragProps(area.id, props.drag)}
           className={cn(
             "flex h-6 w-full scroll-my-12 cursor-pointer items-center justify-center gap-2 rounded-md px-2 text-xs font-medium text-sidebar-muted-foreground outline-none hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
             activeThreadBorder(props.openThreadOutline),
@@ -753,6 +724,7 @@ export function SidebarAreaEnd({ look }: { look: SidebarLook }) {
   return (
     <li
       aria-hidden
+      data-sidebar-entry-end="folder"
       className={cn(
         "pointer-events-none -mx-1 -mt-px mb-2 h-2 list-none rounded-b-lg",
         look === "flat"

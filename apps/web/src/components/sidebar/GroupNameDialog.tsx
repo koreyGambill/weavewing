@@ -15,10 +15,12 @@ export interface GroupCreationTarget {
   readonly project: ScopedProjectRef;
   /** A thread to put in it. */
   readonly threadId?: ThreadId;
+  /** An arc to put in it. */
+  readonly arcId?: GroupId;
 }
 
 export function GroupNameDialog(props: { target: GroupCreationTarget; onClose: () => void }) {
-  const { kind, project, threadId } = props.target;
+  const { kind, project, threadId, arcId } = props.target;
   const noun = kind === "group" ? "folder" : "arc";
   const canCreate = useAtomValue(groupEnvironment.dispatch.permissionAtom(project.environmentId));
   const dispatch = useGroupMutation(`Could not create ${noun}`);
@@ -61,6 +63,16 @@ export function GroupNameDialog(props: { target: GroupCreationTarget; onClose: (
                     ...(threadId === undefined
                       ? []
                       : [{ type: "membership.add" as const, groupId, threadId }]),
+                    ...(arcId === undefined
+                      ? []
+                      : [
+                          {
+                            type: "group.move" as const,
+                            groupId: arcId,
+                            parentId: groupId,
+                            order: 0,
+                          },
+                        ]),
                   ],
                 },
               });

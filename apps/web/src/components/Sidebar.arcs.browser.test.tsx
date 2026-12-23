@@ -78,9 +78,15 @@ async function mountArcs(stack: AsyncDisposableStack) {
     updatedAt: now,
   });
   const arcs = [arc("Led arc", 0, true), arc("Second led arc", 1, true)];
+  const folder = {
+    ...arc("Shelf", 2, false),
+    kind: "group" as const,
+    status: null,
+  };
+  const groupCommands = vi.fn();
   const snapshot: GroupProjection = {
     sequence: 1,
-    groups: arcs,
+    groups: [...arcs, folder],
     memberships: arcs.map((group) => ({
       id: GroupMembershipId.make(randomUUID()),
       groupId: group.id,
@@ -96,7 +102,14 @@ async function mountArcs(stack: AsyncDisposableStack) {
     installFakeEnvironment([lead, loose], {
       acceptCommands: true,
       scopes: [...AuthStandardClientScopes],
-      groups: { snapshot, importGroups: () => snapshot, dispatch: () => snapshot },
+      groups: {
+        snapshot,
+        importGroups: () => snapshot,
+        dispatch: ({ commands }) => {
+          groupCommands(commands);
+          return snapshot;
+        },
+      },
     }),
   );
   __setClientSettingsForTests({
@@ -108,7 +121,7 @@ async function mountArcs(stack: AsyncDisposableStack) {
   );
   await router.load();
   stack.use(await render(<AppRoot router={router} />, { router: false }));
-  return { lead, loose, router };
+  return { lead, loose, router, arcs, folder, groupCommands };
 }
 
 it("lists a thread under one of its arcs, names the others, and opens it from what it needs", async () => {
@@ -147,4 +160,51 @@ it("lists a thread under one of its arcs, names the others, and opens it from wh
   await expect.element(need).toBeVisible();
   await act(() => (need.element() as HTMLElement).click());
   await expect.poll(() => router.state.location.pathname).toContain(lead.id);
+});
+
+it("moves an arc into the folder it is dropped on, and shows where first", async () => {
+  await using stack = new AsyncDisposableStack();
+  const { arcs, folder, groupCommands } = await mountArcs(stack);
+  const heading = (testId: string, name: string) =>
+    page.getByTestId(testId).filter({ hasText: name });
+  const shelf = heading("sidebar-area-heading", "Shelf");
+  await expect.element(shelf).toBeVisible();
+  // Folders take drops once the server has said the user may change them.
+  await expect
+    .element(page.getByRole("button", { name: "Shelf folder actions" }))
+    .toBeInTheDocument();
+  // The list slides rows into place as it loads.
+  const restsInPlace = (row: HTMLElement) =>
+    row.getBoundingClientRect().top - row.parentElement!.getBoundingClientRect().top ===
+    row.offsetTop;
+  await expect.poll(() => restsInPlace(shelf.element() as HTMLElement)).toBe(true);
+  const arc = heading("sidebar-arc-heading", "Second led arc").element();
+  const drag = (type: string, target: Element) => {
+    const box = target.getBoundingClientRect();
+    return act(() =>
+      target.dispatchEvent(
+        new DragEvent(type, {
+          bubbles: true,
+          cancelable: true,
+          clientX: box.x + 40,
+          clientY: box.y + box.height / 2,
+          dataTransfer: new DataTransfer(),
+        }),
+      ),
+    );
+  };
+  await drag("dragstart", arc);
+  await drag("dragover", shelf.element());
+  const line = page.getByTestId("sidebar-group-drop-indicator").element();
+  expect(line.getBoundingClientRect().top).toBeCloseTo(
+    shelf.element().getBoundingClientRect().bottom,
+    -1,
+  );
+  await drag("drop", shelf.element());
+  expect(document.querySelector('[data-testid="sidebar-group-drop-indicator"]')).toBeNull();
+  await vi.waitFor(() =>
+    expect(groupCommands).toHaveBeenLastCalledWith([
+      { type: "group.move", groupId: arcs[1]!.id, parentId: folder.id, order: 0 },
+    ]),
+  );
 });

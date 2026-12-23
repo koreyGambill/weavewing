@@ -30,6 +30,14 @@ export interface SidebarArc<T> {
   readonly goals: { readonly done: number; readonly total: number };
 }
 
+/** A thread the user placed among the arcs, rather than below them. */
+export interface SidebarPlacedThread<T> {
+  readonly kind: "thread";
+  /** The thread's key. */
+  readonly id: string;
+  readonly thread: T;
+}
+
 /** A folder: a label over the arcs and threads it holds. */
 export interface SidebarArcArea<T> {
   readonly kind: "area";
@@ -37,12 +45,30 @@ export interface SidebarArcArea<T> {
   readonly group: Group;
   /** The name, after the folder it is in. */
   readonly name: string;
-  readonly arcs: readonly SidebarArc<T>[];
+  readonly entries: ReadonlyArray<SidebarArc<T> | SidebarPlacedThread<T>>;
+  /** The threads below its entries. */
   readonly threads: readonly T[];
 }
 
+export type SidebarEntry<T> = SidebarArc<T> | SidebarArcArea<T> | SidebarPlacedThread<T>;
+
+export const sidebarArcsOf = <T>(entries: ReadonlyArray<SidebarEntry<T>>): SidebarArc<T>[] =>
+  entries.flatMap((entry) =>
+    entry.kind === "arc" ? [entry] : entry.kind === "area" ? sidebarArcsOf(entry.entries) : [],
+  );
+
+/** The threads whose rows these entries list. */
+export const sidebarEntryThreads = <T>(entries: ReadonlyArray<SidebarEntry<T>>): T[] =>
+  entries.flatMap((entry) =>
+    entry.kind === "thread"
+      ? [entry.thread]
+      : entry.kind === "arc"
+        ? entry.threads
+        : [...sidebarEntryThreads(entry.entries), ...entry.threads],
+  );
+
 export interface SidebarArcLayout<T> {
-  readonly entries: ReadonlyArray<SidebarArc<T> | SidebarArcArea<T>>;
+  readonly entries: ReadonlyArray<SidebarEntry<T>>;
   /** The arc that lists each thread, by thread key. */
   readonly homes: ReadonlyMap<string, string>;
   /** Threads under no arc and in no folder. */
@@ -124,6 +150,10 @@ export function layoutSidebarArcs<T extends SidebarArcThread>(input: {
   /** Where Fixed puts what it has no place for yet. */
   readonly newThreads: "top" | "bottom";
   readonly manualOrder: readonly string[];
+  /** The hand order of arcs and folders, and of the threads the user placed among them. */
+  readonly entryOrder: readonly string[];
+  /** Whether threads may sit among the arcs, which sections of threads leave no room for. */
+  readonly placesThreads: boolean;
   /** Recency also counts a run starting, for one plain list that shows how long each has worked. */
   readonly runStartsMove: boolean;
   /** The arc the user chose to list a thread under, by thread key. */
@@ -227,19 +257,36 @@ export function layoutSidebarArcs<T extends SidebarArcThread>(input: {
       ...threads.map((thread) => sidebarThreadMovedAt(thread, input.runStartsMove)),
     ),
   });
-  const sorted = <E extends { id: string; group: Group }>(
-    entries: readonly E[],
-    threadsOf: (entry: E) => readonly T[],
-  ) =>
+  const arcThreads = (arc: SidebarArc<T>) => (arc.threads.length > 0 ? arc.threads : arc.elsewhere);
+  const threadsOf = (entry: SidebarEntry<T>): readonly T[] =>
+    entry.kind === "thread"
+      ? [entry.thread]
+      : entry.kind === "arc"
+        ? arcThreads(entry)
+        : [...entry.entries.flatMap(threadsOf), ...entry.threads];
+  const sorted = <E extends SidebarEntry<T>>(entries: readonly E[]) =>
     settle(
       orderSidebarEntries(
         entries.map((entry) => ({
-          ...sortable(entry.id, entry.group.createdAt, threadsOf(entry)),
+          ...sortable(
+            entry.id,
+            entry.kind === "thread" ? entry.thread.createdAt : entry.group.createdAt,
+            threadsOf(entry),
+          ),
           entry,
         })),
-        input,
+        { ...input, manualOrder: input.entryOrder },
       ),
     ).map(({ entry }) => entry);
+  const placedIds = new Set(order === "fixed" && input.placesThreads ? input.entryOrder : []);
+  // Splits what no arc lists into the threads placed among the arcs and the ones below them.
+  const level = (threads: readonly T[]) => ({
+    placed: threads.flatMap((thread): SidebarPlacedThread<T>[] => {
+      const id = threadKeyOf(thread);
+      return placedIds.has(id) ? [{ kind: "thread", id, thread }] : [];
+    }),
+    below: sortedThreads(threads.filter((thread) => !placedIds.has(threadKeyOf(thread)))),
+  });
   const sortedThreads = (threads: readonly T[]) =>
     settle(
       orderSidebarEntries(
@@ -301,13 +348,13 @@ export function layoutSidebarArcs<T extends SidebarArcThread>(input: {
     const arc = arcs.find(({ id }) => id === home.get(key));
     return ownFolder(key) ?? (arc === undefined ? null : areaOf(arc));
   };
-  const arcThreads = (arc: SidebarArc<T>) => (arc.threads.length > 0 ? arc.threads : arc.elsewhere);
   const unplaced = input.threads.filter((thread) => !input.byArc || !home.has(threadKeyOf(thread)));
   const areas = folders.flatMap((group): SidebarArcArea<T>[] => {
     const { id } = group;
     const parentId = areaOf(group);
     const held = shownArcs.filter((arc) => areaOf(arc.group) === id);
     const threads = unplaced.filter((thread) => folderOf(threadKeyOf(thread)) === id);
+    const inside = level(threads);
     if (held.length + threads.length === 0 && input.folders !== "all") return [];
     return [
       {
@@ -315,21 +362,20 @@ export function layoutSidebarArcs<T extends SidebarArcThread>(input: {
         id,
         group,
         name: parentId === null ? group.name : `${groups.get(parentId)!.name} / ${group.name}`,
-        arcs: sorted(held, arcThreads),
-        threads: sortedThreads(threads),
+        entries: sorted<SidebarArc<T> | SidebarPlacedThread<T>>([...held, ...inside.placed]),
+        threads: inside.below,
       },
     ];
   });
+  const outside = level(unplaced.filter((thread) => folderOf(threadKeyOf(thread)) === null));
   return {
     homes: home,
-    entries: sorted<SidebarArc<T> | SidebarArcArea<T>>(
-      [...areas, ...shownArcs.filter((arc) => areaOf(arc.group) === null)],
-      (entry) =>
-        entry.kind === "arc"
-          ? arcThreads(entry)
-          : [...entry.arcs.flatMap(arcThreads), ...entry.threads],
-    ),
-    loose: sortedThreads(unplaced.filter((thread) => folderOf(threadKeyOf(thread)) === null)),
+    entries: sorted<SidebarEntry<T>>([
+      ...areas,
+      ...shownArcs.filter((arc) => areaOf(arc.group) === null),
+      ...outside.placed,
+    ]),
+    loose: outside.below,
   };
 }
 
@@ -356,18 +402,94 @@ export function placeShownEntries(order: readonly string[], shown: readonly stri
   return next;
 }
 
-/** Moves one id beside another in a hand order. */
-export function moveSidebarEntry(
+/** What a drag can land beside or in, measured down the list. */
+export interface SidebarDropBlock {
+  readonly id: string;
+  readonly kind: "arc" | "area" | "thread";
+  /** The folder it is in, or null outside every folder. */
+  readonly folderId: string | null;
+  readonly top: number;
+  /** Where its own heading or row ends. */
+  readonly headingBottom: number;
+  /** Where everything it shows ends. */
+  readonly bottom: number;
+  /** A folder only: where the arcs it shows end and its threads start. */
+  readonly entriesBottom: number;
+  readonly collapsed: boolean;
+}
+
+export interface SidebarEntryDrop {
+  readonly folderId: string | null;
+  /** The entry it lands beside, or null in a folder with no entries. */
+  readonly beside: { readonly id: string; readonly side: "before" | "after" } | null;
+  /** Where the line that shows it goes. */
+  readonly top: number;
+}
+
+/**
+ * Where an arc, a folder or a thread lands for a pointer at `y`: beside the entry under it, or in
+ * the folder whose name or threads are under it. Null where it already is.
+ */
+export function resolveSidebarEntryDrop(
+  blocks: readonly SidebarDropBlock[],
+  dragged: { readonly id: string; readonly kind: SidebarDropBlock["kind"] },
+  y: number,
+): SidebarEntryDrop | null {
+  const level = (folderId: string | null) => blocks.filter((block) => block.folderId === folderId);
+  const at = (candidates: readonly SidebarDropBlock[]) =>
+    candidates.find((block) => y < block.bottom) ?? candidates.at(-1);
+  const beside = (block: SidebarDropBlock, side: "before" | "after"): SidebarEntryDrop | null => {
+    const siblings = level(block.folderId);
+    const index = siblings.indexOf(block);
+    const other = siblings[index + (side === "before" ? -1 : 1)];
+    if (block.id === dragged.id || other?.id === dragged.id) return null;
+    return {
+      folderId: block.folderId,
+      beside: { id: block.id, side },
+      top: side === "before" ? block.top : block.bottom,
+    };
+  };
+  const outer = at(level(null));
+  if (outer === undefined) return null;
+  const middle = (block: SidebarDropBlock, bottom: number) => block.top + (bottom - block.top) / 2;
+  if (outer.kind !== "area" || y >= outer.bottom) {
+    return beside(outer, y < middle(outer, outer.headingBottom) ? "before" : "after");
+  }
+  if (dragged.kind === "area") {
+    return beside(outer, y < middle(outer, outer.bottom) ? "before" : "after");
+  }
+  const edge = (outer.headingBottom - outer.top) / 4;
+  if (y < outer.top + edge) return beside(outer, "before");
+  if (outer.collapsed && y >= outer.headingBottom - edge) return beside(outer, "after");
+  const inside = level(outer.id);
+  const first = inside[0];
+  if (first === undefined) return { folderId: outer.id, beside: null, top: outer.headingBottom };
+  if (outer.collapsed) {
+    // Its entries are out of sight, so it goes to their end.
+    return inside.some(({ id }) => id === dragged.id)
+      ? null
+      : {
+          folderId: outer.id,
+          beside: { id: inside.at(-1)!.id, side: "after" },
+          top: outer.headingBottom,
+        };
+  }
+  if (y < first.top) return beside(first, "before");
+  if (y >= outer.entriesBottom) return beside(inside.at(-1)!, "after");
+  const inner = at(inside)!;
+  return beside(inner, y < middle(inner, inner.headingBottom) ? "before" : "after");
+}
+
+/** Moves entries beside another in a hand order, together and in the order given. */
+export function moveSidebarEntries(
   order: readonly string[],
-  id: string,
-  target: string,
-  side: "before" | "after",
+  ids: readonly string[],
+  beside: SidebarEntryDrop["beside"],
 ): string[] {
-  if (id === target) return [...order];
-  const next = order.filter((candidate) => candidate !== id);
-  const at = next.indexOf(target);
-  next.splice(at === -1 ? next.length : at + (side === "after" ? 1 : 0), 0, id);
-  return next;
+  const others = order.filter((id) => !ids.includes(id));
+  const at = beside === null ? -1 : others.indexOf(beside.id);
+  const index = at === -1 ? others.length : at + (beside?.side === "after" ? 1 : 0);
+  return [...others.slice(0, index), ...ids, ...others.slice(index)];
 }
 
 /** Keeps entries where they are on screen; ones that were not there go last. */

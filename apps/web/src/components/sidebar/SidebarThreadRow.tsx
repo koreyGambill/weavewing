@@ -535,6 +535,7 @@ export function SortableThreadRow(
     data: {
       threadKey: scopedThreadKey(scopeThreadRef(rowProps.thread.environmentId, rowProps.thread.id)),
       membershipGroupId: rowProps.membershipGroupId,
+      title: rowProps.thread.title,
     },
     disabled:
       sortableDisabled || !canOperateThread

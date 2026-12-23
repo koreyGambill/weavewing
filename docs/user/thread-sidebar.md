@@ -60,9 +60,11 @@ where the row is. Choose **Also in**, or the number that appears when you point 
 list it under another arc or go to one. A thread shows in its own folder, or else in the folder
 of its arc.
 
-Drag a thread onto a folder's name to move it there, and out of the folder to remove it. Point at
-a folder's name and open its menu to rename,
-move, or delete it. Deleting a folder keeps its threads and arcs.
+Drag a thread or an arc into a folder to move it there, and out of the folder to remove it. A line
+shows where it will land. **Move to folder…** in an arc's or folder's menu does the same, and
+**No folder** there takes it out. With **Fixed**, arcs, folders and the threads outside arcs share
+one order, so a thread can sit above an arc or at the very top. A folder's menu also renames and
+deletes it. Deleting a folder keeps its threads and arcs.
 
 A thread that needs you says what it needs under its title. Choose that line under a closed arc or
 folder to open the thread there. When threads that need you are scrolled out of view, a strip at

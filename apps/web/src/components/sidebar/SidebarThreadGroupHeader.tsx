@@ -7,6 +7,7 @@ import { cn } from "~/lib/utils";
 import { useUiStateStore } from "../../uiStateStore";
 import { resolveSidebarFolderDot, resolveThreadLastVisitedAt } from "../Sidebar.logic";
 import type { SidebarDropVerb } from "../Sidebar.logic";
+import type { SidebarDropBlock } from "./sidebarArcs.logic";
 import type {
   SidebarGroupDropTarget,
   SidebarGroupHitRow,
@@ -153,6 +154,7 @@ export function createSidebarGroupDropStore() {
   let current: SidebarGroupDropState | null = null;
   let shelf: SidebarShelfDrop | null = null;
   let geometry: SidebarGroupGeometry | null = null;
+  let blocks: readonly SidebarDropBlock[] | null = null;
   let pointerY: number | null = null;
   const listeners = new Set<() => void>();
   return {
@@ -164,7 +166,10 @@ export function createSidebarGroupDropStore() {
           current !== null &&
           next.top === current.top &&
           next.target.groupId === current.target.groupId &&
-          next.target.beforeKey === current.target.beforeKey)
+          next.target.beforeKey === current.target.beforeKey &&
+          next.target.placed === current.target.placed &&
+          next.target.beside?.id === current.target.beside?.id &&
+          next.target.beside?.side === current.target.beside?.side)
       ) {
         return;
       }
@@ -184,8 +189,15 @@ export function createSidebarGroupDropStore() {
       pointerY = next;
     },
     geometry: () => geometry,
+    /** Null when rows moved, which makes every measurement stale. */
     setGeometry(next: SidebarGroupGeometry | null) {
       geometry = next;
+      if (next === null) blocks = null;
+    },
+    /** What a drag can land beside among the arcs, measured when a drag first needs it. */
+    blocks: () => blocks,
+    setBlocks(next: readonly SidebarDropBlock[]) {
+      blocks = next;
     },
     subscribe(listener: () => void) {
       listeners.add(listener);

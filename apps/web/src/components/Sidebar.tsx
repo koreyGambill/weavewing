@@ -33,6 +33,7 @@ import {
   useSensors,
   type AutoScrollOptions,
   type CollisionDetection,
+  type Active,
   type DragEndEvent,
   type DragStartEvent,
   type Modifier,
@@ -159,9 +160,16 @@ import { useLocalStorage } from "../hooks/useLocalStorage";
 import { updateSidebarSetting, useSidebarList, useSidebarLook } from "../hooks/useSidebarList";
 import {
   layoutSidebarArcs,
-  moveSidebarEntry,
+  moveSidebarEntries,
   placeShownEntries,
+  resolveSidebarEntryDrop,
+  sidebarArcsOf,
+  sidebarEntryThreads,
   type SidebarArc,
+  type SidebarDropBlock,
+  type SidebarEntry,
+  type SidebarEntryDrop,
+  type SidebarPlacedThread,
 } from "./sidebar/sidebarArcs.logic";
 import {
   SidebarArcHeading,
@@ -351,6 +359,7 @@ import {
   resolveSidebarGroupHit,
   resolveSidebarShelfHit,
   stepSidebarFolderThread,
+  type SidebarGroupDropTarget,
   type SidebarGroupHitRow,
   type SidebarThreadGroupArrangement,
 } from "./sidebar/sidebarThreadGroups.logic";
@@ -485,8 +494,114 @@ const PIN_REACH_PX = 14;
 const LOOSE_THREADS_ID = "loose";
 // Each heading's rows are one container for a drag. Its id is not a stored group's id.
 const arcDropId = (arcId: string) => `arc:${arcId}`;
+const placedDropId = (threadKey: string) => `placed:${threadKey}`;
 const folderDropId = (folderId: string | null) =>
   folderId === null ? LOOSE_THREADS_ID : `in-folder:${folderId}`;
+
+const draggedTitle = (active: Active) => {
+  const title: unknown = active.data.current?.title;
+  return typeof title === "string" ? title : "the thread";
+};
+// dnd-kit would read out ids, and finds no target since the list works out the drop itself.
+const DRAG_ACCESSIBILITY = {
+  announcements: {
+    onDragStart: ({ active }: { active: Active }) => `Picked up ${draggedTitle(active)}.`,
+    onDragOver: () => undefined,
+    onDragEnd: ({ active }: { active: Active }) => `Let go of ${draggedTitle(active)}.`,
+    onDragCancel: ({ active }: { active: Active }) => `${draggedTitle(active)} stays where it was.`,
+  },
+};
+
+/** Measures what a drag can land beside, in list coordinates. */
+function measureDropBlocks(
+  list: HTMLElement,
+  entries: ReadonlyArray<SidebarEntry<EnvironmentThreadShell>>,
+  closedIds: readonly string[],
+): SidebarDropBlock[] {
+  const items = [...list.children].filter(
+    (item): item is HTMLElement => item instanceof HTMLElement,
+  );
+  // Where a row settles, not where it is while the list still slides it there.
+  const bottomOf = (item: HTMLElement) => item.offsetTop + item.offsetHeight;
+  const startOf = (id: string) =>
+    items.findIndex(
+      ({ dataset }) => dataset.sidebarGroupHeader === id || dataset.threadGroup === id,
+    );
+  const headingId = (entry: SidebarEntry<EnvironmentThreadShell>) =>
+    entry.kind === "arc"
+      ? arcDropId(entry.id)
+      : entry.kind === "thread"
+        ? placedDropId(entry.id)
+        : folderDropId(entry.id);
+  // An entry runs until the next one, or whatever closes its level.
+  const ends = (item: HTMLElement) =>
+    item.dataset.sidebarGroupHeader !== undefined ||
+    item.dataset.sidebarEntryEnd !== undefined ||
+    item.dataset.threadGroup?.startsWith("placed:") === true ||
+    item.dataset.threadGroup?.startsWith("in-folder:") === true;
+  const measure = (
+    entry: SidebarEntry<EnvironmentThreadShell>,
+    folderId: string | null,
+  ): SidebarDropBlock[] => {
+    const start = startOf(headingId(entry));
+    const heading = items[start];
+    if (heading === undefined) return [];
+    const top = heading.offsetTop;
+    const headingBottom = bottomOf(heading);
+    const base = { id: entry.id, kind: entry.kind, folderId, top, headingBottom };
+    if (entry.kind !== "area") {
+      const next = items.findIndex((item, index) => index > start && ends(item));
+      const bottom = bottomOf(items[(next === -1 ? items.length : next) - 1]!);
+      return [{ ...base, bottom, entriesBottom: bottom, collapsed: false }];
+    }
+    if (closedIds.includes(entry.id)) {
+      const hidden = entry.entries.map((inner) => ({
+        ...base,
+        id: inner.id,
+        kind: inner.kind,
+        folderId: entry.id,
+        top: headingBottom,
+        bottom: headingBottom,
+        entriesBottom: headingBottom,
+        collapsed: false,
+      }));
+      return [
+        { ...base, bottom: headingBottom, entriesBottom: headingBottom, collapsed: true },
+        ...hidden,
+      ];
+    }
+    const inside = entry.entries.flatMap((inner) => measure(inner, entry.id));
+    const end = items.find(
+      (item, index) => index > start && item.dataset.sidebarEntryEnd === "folder",
+    );
+    return [
+      {
+        ...base,
+        bottom: bottomOf(end ?? heading),
+        entriesBottom: inside.at(-1)?.bottom ?? headingBottom,
+        collapsed: false,
+      },
+      ...inside,
+    ];
+  };
+  return entries.flatMap((entry) => measure(entry, null));
+}
+
+/** Where a thread placed among the arcs lands when dropped on the threads below them. */
+function belowEntriesDrop(
+  arrangement: SidebarThreadGroupArrangement,
+  hit: NonNullable<ReturnType<typeof resolveSidebarGroupHit>>,
+) {
+  const families = arrangement.groups.find(({ group }) => group.id === hit.groupId)?.families;
+  if (families === undefined || hit.groupId == null) return null;
+  const heads = families.map((family) => family[0]!);
+  if (hit.kind === "header") return { groupId: hit.groupId, beforeKey: heads[0] ?? null };
+  const index = families.findIndex((family) => family.includes(hit.key));
+  return {
+    groupId: hit.groupId,
+    beforeKey: hit.after ? (heads[index + 1] ?? null) : heads[index]!,
+  };
+}
 
 /** Rows that share a heading: an arc's, a section's, or a folder's own. */
 interface SidebarContainer {
@@ -610,6 +725,8 @@ function useSidebarThreads(input: {
     // Where Fixed puts a thread it has no place for yet.
     readonly newThreads: "top" | "bottom";
     readonly manualOrder: readonly string[];
+    readonly entryOrder: readonly string[];
+    readonly placesThreads: boolean;
     readonly heldOrder: readonly string[] | null;
     readonly chosenArcs: Readonly<Record<string, string>>;
     readonly runStartsMove: boolean;
@@ -792,16 +909,23 @@ function useSidebarThreads(input: {
       { id: folderDropId(folderId), folderId, ...foldThreads(closed, body.threads) },
     ];
   };
+  const entryContainers = (
+    entry: SidebarEntry<EnvironmentThreadShell>,
+    folderId: string | null,
+  ): SidebarContainer[] => {
+    if (entry.kind === "arc") return [arcContainer(entry, folderId)];
+    if (entry.kind === "thread") {
+      const closed = folderId !== null && closedIds.has(folderId);
+      return [{ id: placedDropId(entry.id), folderId, ...foldThreads(closed, [entry.thread]) }];
+    }
+    return [
+      ...entry.entries.flatMap((inner) => entryContainers(inner, entry.id)),
+      ...bodyContainers(entry.id, folderBodies.get(entry.id)!),
+    ];
+  };
   // In the order the list shows them.
   const containers: readonly SidebarContainer[] = [
-    ...layout.entries.flatMap((entry) =>
-      entry.kind === "arc"
-        ? [arcContainer(entry, null)]
-        : [
-            ...entry.arcs.map((arc) => arcContainer(arc, entry.id)),
-            ...bodyContainers(entry.id, folderBodies.get(entry.id)!),
-          ],
-    ),
+    ...layout.entries.flatMap((entry) => entryContainers(entry, null)),
     ...bodyContainers(null, looseBody),
   ];
   const dragArrangement: SidebarThreadGroupArrangement = {
@@ -1874,10 +1998,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       // A filter would otherwise leave a column of empty folders.
       folders: !list.folders ? "hidden" : isFiltered ? "with-threads" : "all",
       newThreads: list.newThreads,
-      manualOrder: [
-        ...arcManualOrder,
-        ...(threadHandOrder.length > 0 ? threadHandOrder : memberOrder),
-      ],
+      manualOrder: threadHandOrder.length > 0 ? threadHandOrder : memberOrder,
+      entryOrder: arcManualOrder,
+      placesThreads: arcView,
       heldOrder: heldArcOrder,
       chosenArcs,
       runStartsMove: list.group !== "arcs",
@@ -1888,9 +2011,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const isArcClosed = (arc: SidebarArc<EnvironmentThreadShell>) =>
     arcFold(arc, collapsedArcs).closed;
   const toggleArc = useStableCallback((id: string) => {
-    const arc = listLayout.entries
-      .flatMap((entry) => (entry.kind === "arc" ? [entry] : entry.arcs))
-      .find((candidate) => candidate.id === id);
+    const arc = sidebarArcsOf(listLayout.entries).find((candidate) => candidate.id === id);
     const key = arc ? arcFold(arc, collapsedArcs).key : id;
     updateSidebarSetting("sidebarClosedArcs", (current = NO_IDS) =>
       current.includes(key) ? current.filter((candidate) => candidate !== key) : [...current, key],
@@ -1904,9 +2025,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     if (container) {
       const { folderId, id } = container;
       if (folderId !== null && collapsedArcs.has(folderId)) toggleArc(folderId);
-      const arc = listLayout.entries
-        .flatMap((entry) => (entry.kind === "arc" ? [entry] : entry.arcs))
-        .find((candidate) => arcDropId(candidate.id) === id);
+      const arc = sidebarArcsOf(listLayout.entries).find(
+        (candidate) => arcDropId(candidate.id) === id,
+      );
       if (arc && isArcClosed(arc)) toggleArc(arc.id);
     }
     setTimeout(() => {
@@ -1930,7 +2051,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   );
   const goToArc = useStableCallback((arcId: string) => {
     const area = listLayout.entries.find(
-      (entry) => entry.kind === "area" && entry.arcs.some(({ id }) => id === arcId),
+      (entry) => entry.kind === "area" && entry.entries.some(({ id }) => id === arcId),
     );
     if (area && collapsedArcIds.includes(area.id)) toggleArc(area.id);
     // The closing menu returns focus to its row, and an opened group has to draw first.
@@ -1943,7 +2064,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     }, ARC_FOCUS_DELAY_MS);
   });
   const shownArcIds = listLayout.entries.flatMap((entry) =>
-    entry.kind === "arc" ? [entry.id] : [entry.id, ...entry.arcs.map((arc) => arc.id)],
+    entry.kind === "area" ? [entry.id, ...entry.entries.map(({ id }) => id)] : [entry.id],
   );
   const holdReleaseRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const releaseArcOrder = useStableCallback(() => {
@@ -1958,17 +2079,17 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       setHeldArcOrder([
         ...shownArcIds,
         ...containers.flatMap(({ id, threads }) =>
-          id.startsWith("arc:") ? [] : threads.map(threadShellKey),
+          id.startsWith("arc:") || id.startsWith("placed:") ? [] : threads.map(threadShellKey),
         ),
       ]);
     }
   });
-  // Arcs are ordered among their neighbours, so each level is placed on its own.
-  const placedArcOrder = () => {
+  // Entries are ordered among their neighbours, so each level is placed on its own.
+  const placedEntryOrder = () => {
     const entries = listLayout.entries;
     return [
       entries.map(({ id }) => id),
-      ...entries.map((entry) => (entry.kind === "area" ? entry.arcs.map(({ id }) => id) : [])),
+      ...entries.map((entry) => (entry.kind === "area" ? entry.entries.map(({ id }) => id) : [])),
     ].reduce(placeShownEntries, [...arcManualOrder]);
   };
   // Fixed starts from what is on screen, so choosing it, or where new threads go, moves nothing.
@@ -1979,43 +2100,119 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     updateSidebarSetting("sidebarThreadOrder", (current = NO_IDS) =>
       [...shown, activeKeys].reduce(placeShownEntries, [...current]),
     );
-    updateSidebarSetting("sidebarArcOrder", placedArcOrder);
+    updateSidebarSetting("sidebarArcOrder", placedEntryOrder);
     if (byProject && !fixedProjectOrder) freezeProjectOrder();
     setHeldArcOrder(null);
   };
-  const [arcDrop, setArcDrop] = useState<{
-    readonly id: string;
-    readonly side: "before" | "after";
-  } | null>(null);
-  const draggedArcRef = useRef<string | null>(null);
-  const endArcDrag = useStableCallback(() => {
-    draggedArcRef.current = null;
-    setArcDrop(null);
-  });
-  const placeArc = (id: string, target: string, side: "before" | "after") => {
+  const levelEntries = (folderId: string | null) =>
+    folderId === null
+      ? listLayout.entries
+      : listLayout.entries.flatMap((entry) =>
+          entry.kind === "area" && entry.id === folderId ? entry.entries : [],
+        );
+  const folderOfEntry = (id: string) =>
+    listLayout.entries.find(
+      (entry) => entry.kind === "area" && entry.entries.some((inner) => inner.id === id),
+    )?.id ?? null;
+  /** Gives entries a place in the hand order, together and in the order given. */
+  const placeEntries = (ids: readonly string[], beside: SidebarEntryDrop["beside"]) => {
     setHeldArcOrder(null);
     updateSidebarSetting("sidebarArcOrder", () =>
-      moveSidebarEntry(placedArcOrder(), id, target, side),
+      moveSidebarEntries(placedEntryOrder(), ids, beside),
     );
   };
-  const startArcDrag = useStableCallback((id: string, event: DragEvent) => {
-    draggedArcRef.current = id;
+  /** Puts threads below the arcs of their folder again. */
+  const unplaceThreads = (keys: readonly string[]) => {
+    if (keys.some((key) => arcManualOrder.includes(key))) {
+      updateSidebarSetting("sidebarArcOrder", (current = NO_IDS) =>
+        current.filter((id) => !keys.includes(id)),
+      );
+    }
+  };
+  /** Whether the user may move an arc to a folder on the arc's own server. */
+  const canMoveArc = (arc: Group, folderId: string | null) => {
+    const { environmentId } = arc.homeProject;
+    const folder = plainFolder(folderId);
+    return (
+      serverGroups.writable.has(environmentId) &&
+      (folderId === null || folder?.homeProject.environmentId === environmentId)
+    );
+  };
+  const moveToFolder = (group: Group, folderId: string | null) =>
+    void serverGroups.send(group.homeProject.environmentId, [
+      {
+        type: "group.move",
+        groupId: group.id,
+        parentId: plainFolder(folderId)?.id ?? null,
+        order: groupRecords.filter((candidate) => candidate.parentId === folderId).length,
+      },
+    ]);
+  const dropBlocks = (list: HTMLElement) => {
+    const measured = groupDropStore.blocks();
+    if (measured !== null) return measured;
+    const blocks = measureDropBlocks(list, listLayout.entries, collapsedArcIds);
+    groupDropStore.setBlocks(blocks);
+    return blocks;
+  };
+  const draggedHeadingRef = useRef<string | null>(null);
+  const endHeadingDrag = useStableCallback(() => {
+    draggedHeadingRef.current = null;
+    groupDropStore.setGeometry(null);
+    groupDropStore.set(null);
+  });
+  const startHeadingDrag = useStableCallback((id: string, event: DragEvent) => {
+    draggedHeadingRef.current = id;
+    groupDropStore.setGeometry(null);
     event.dataTransfer.effectAllowed = "move";
     event.dataTransfer.setData(ARC_DRAG_TYPE, id);
   });
-  const overArc = useStableCallback((id: string, side: "before" | "after") => {
-    if (draggedArcRef.current === null || draggedArcRef.current === id) return;
-    if (arcDrop?.id !== id || arcDrop.side !== side) setArcDrop({ id, side });
-  });
-  const dropArc = useStableCallback((id: string, side: "before" | "after") => {
-    const dragged = draggedArcRef.current;
-    endArcDrag();
-    if (dragged !== null && dragged !== id) placeArc(dragged, id, side);
-  });
-  const arcReorder =
-    threadOrder === "fixed"
-      ? { onDragStart: startArcDrag, onDragOver: overArc, onDrop: dropArc, onDragEnd: endArcDrag }
-      : null;
+  const headingDropAt = (id: string, y: number): SidebarEntryDrop | null => {
+    const list = threadListRef.current;
+    const group = groupRecordsById.get(id);
+    if (list === null || group === undefined) return null;
+    const isFolder = listLayout.entries.some((entry) => entry.kind === "area" && entry.id === id);
+    const drop = resolveSidebarEntryDrop(
+      dropBlocks(list),
+      { id, kind: isFolder ? "area" : "arc" },
+      y - list.getBoundingClientRect().top,
+    );
+    if (drop === null) return null;
+    if (drop.folderId === folderOfEntry(id)) return threadOrder === "fixed" ? drop : null;
+    return canMoveArc(group, drop.folderId) ? drop : null;
+  };
+  // An arc or folder can be dropped anywhere in the list, not only on a heading.
+  const headingDropTarget = {
+    onDragOver: (event: DragEvent) => {
+      const id = draggedHeadingRef.current;
+      if (id === null) return;
+      event.preventDefault();
+      const drop = headingDropAt(id, event.clientY);
+      event.dataTransfer.dropEffect = drop === null ? "none" : "move";
+      groupDropStore.set(
+        drop && {
+          top: drop.top,
+          target: { groupId: folderDropId(drop.folderId), beforeKey: null, beside: drop.beside },
+        },
+      );
+    },
+    onDragLeave: (event: DragEvent) => {
+      if (draggedHeadingRef.current === null) return;
+      if (!event.currentTarget.contains(event.relatedTarget as Node | null))
+        groupDropStore.set(null);
+    },
+    onDrop: (event: DragEvent) => {
+      const id = draggedHeadingRef.current;
+      if (id === null) return;
+      event.preventDefault();
+      const drop = headingDropAt(id, event.clientY);
+      const group = groupRecordsById.get(id);
+      endHeadingDrag();
+      if (drop === null || group === undefined) return;
+      if (drop.folderId !== folderOfEntry(id)) moveToFolder(group, drop.folderId);
+      if (threadOrder === "fixed") placeEntries([id], drop.beside);
+    },
+  };
+  const headingDrag = { onDragStart: startHeadingDrag, onDragEnd: endHeadingDrag };
   const toggleGroupBySection = useStableCallback((key: string | null) => {
     if (key === null) return;
     const entry = `${groupBy}:${key}`;
@@ -2126,14 +2323,51 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   );
   const readSectionByThreadKey = useStableCallback(() => sectionByThreadKey);
   const handOrder = { ...EMPTY_SIDEBAR_THREAD_GROUPS, ungroupedOrder: threadHandOrder };
-  const steppedThreadOrder = (threadKey: string, delta: -1 | 1, containerId?: string) =>
-    threadOrder === "fixed"
-      ? (stepSidebarFolderThread(handOrder, dragArrangement, threadKey, delta, containerId)
-          ?.ungroupedOrder ?? null)
+  /** Moves a thread one place, among the arcs too; null at either end. */
+  const threadStep = (threadKey: string, delta: -1 | 1, containerId?: string) => {
+    if (threadOrder !== "fixed") return null;
+    const container = containers.find(({ id }) => id === containerId);
+    const siblings = levelEntries(container?.folderId ?? null).map(({ id }) => id);
+    const plain = dragArrangement.groups.find(
+      ({ group }) => group.id === folderDropId(container?.folderId ?? null),
+    );
+    if (container?.id === placedDropId(threadKey)) {
+      const beside = siblings[siblings.indexOf(threadKey) + delta];
+      if (beside !== undefined) {
+        const side = delta === -1 ? ("before" as const) : ("after" as const);
+        return () => placeEntries([threadKey], { id: beside, side });
+      }
+      const first = plain?.families[0]?.[0];
+      return delta === -1 || first === undefined
+        ? null
+        : () => placeBelowEntries([threadKey], container.folderId, first);
+    }
+    const next = stepSidebarFolderThread(handOrder, dragArrangement, threadKey, delta, containerId);
+    if (next !== null) {
+      return () => updateSidebarSetting("sidebarThreadOrder", () => next.ungroupedOrder);
+    }
+    const last = siblings.at(-1);
+    return arcView &&
+      delta === -1 &&
+      last !== undefined &&
+      container?.id === plain?.group.id &&
+      plain?.families[0]?.[0] === threadKey
+      ? () => placeEntries([threadKey], { id: last, side: "after" })
       : null;
-  const stepThread = (threadKey: string, delta: -1 | 1, containerId?: string) => {
-    const next = steppedThreadOrder(threadKey, delta, containerId);
-    if (next !== null) updateSidebarSetting("sidebarThreadOrder", () => next);
+  };
+  /** Places threads among the ones below a folder's arcs, or below every arc outside folders. */
+  const placeBelowEntries = (
+    keys: readonly string[],
+    folderId: string | null,
+    beforeKey: string | null,
+  ) => {
+    const plain = dragArrangement.groups.find(({ group }) => group.id === folderDropId(folderId));
+    unplaceThreads(keys);
+    updateSidebarSetting(
+      "sidebarThreadOrder",
+      () =>
+        placeSidebarFolderThreads(handOrder, plain?.families ?? [], keys, beforeKey).ungroupedOrder,
+    );
   };
   const plainFolder = (folderId: string | null) =>
     plainGroups.find((group) => group.id === folderId) ?? null;
@@ -2210,17 +2444,15 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       const record = groupRecords.find((group) => group.id === groupId);
       if (!api || !record || !serverGroups.writable.has(record.homeProject.environmentId)) return;
       void (async () => {
-        const hasChildren = groupRecords.some((group) => group.parentId === groupId);
-        const parentChoices = !hasChildren
-          ? groupRecords.filter(
+        // One level of folders, so one that holds others stays outside.
+        const parentChoices = plainGroups.some((group) => group.parentId === groupId)
+          ? []
+          : plainGroups.filter(
               (candidate) =>
                 candidate.id !== record.id &&
-                isSidebarGroupSection(candidate, initiativesEnabled) &&
                 candidate.parentId === null &&
-                candidate.homeProject.environmentId === record.homeProject.environmentId &&
-                candidate.homeProject.projectId === record.homeProject.projectId,
-            )
-          : [];
+                canMoveArc(record, candidate.id),
+            );
         const siblings = listLayout.entries.map(({ id }) => id);
         const siblingIndex = siblings.indexOf(record.id);
         const clicked = await settlePromise(() =>
@@ -2233,19 +2465,20 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 ? [
                     {
                       id: "nest",
-                      label: "Move under…",
+                      label: "Move to folder…",
                       children: [
-                        { id: "nest:root", label: "Project root" },
+                        { id: "nest:root", label: "No folder", checked: record.parentId === null },
                         ...parentChoices.map((parent) => ({
                           id: `nest:${parent.id}`,
                           label: parent.name,
+                          checked: parent.id === record.parentId,
                         })),
                       ],
                     },
                   ]
                 : []),
               { id: "rename", label: "Rename folder", icon: "pencil" },
-              ...(arcReorder === null
+              ...(threadOrder !== "fixed"
                 ? []
                 : [
                     { id: "move-up", label: "Move folder up", disabled: siblingIndex <= 0 },
@@ -2285,14 +2518,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         if (choice.startsWith("nest:")) {
           const parentId =
             parentChoices.find((parent) => `nest:${parent.id}` === choice)?.id ?? null;
-          void serverGroups.send(environmentId, [
-            {
-              type: "group.move",
-              groupId: record.id,
-              parentId,
-              order: groupRecords.filter((group) => group.parentId === parentId).length,
-            },
-          ]);
+          if (parentId !== record.parentId) moveToFolder(record, parentId);
           return;
         }
         switch (choice) {
@@ -2306,7 +2532,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           case "move-down": {
             const up = choice === "move-up";
             const sibling = siblings[siblingIndex + (up ? -1 : 1)];
-            if (sibling) placeArc(record.id, sibling, up ? "before" : "after");
+            if (sibling) placeEntries([record.id], { id: sibling, side: up ? "before" : "after" });
             return;
           }
           case "delete":
@@ -2527,14 +2753,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     (arc: SidebarArc<EnvironmentThreadShell>, position: { x: number; y: number }) => {
       const api = readLocalApi();
       if (!api) return;
-      const siblings =
-        listLayout.entries.some((entry) => entry.id === arc.id) === true
-          ? listLayout.entries.map((entry) => entry.id)
-          : (listLayout.entries.flatMap((entry) =>
-              entry.kind === "area" && entry.arcs.some(({ id }) => id === arc.id)
-                ? entry.arcs.map(({ id }) => id)
-                : [],
-            ) ?? []);
+      const folderId = folderOfEntry(arc.id);
+      const siblings = levelEntries(folderId).map(({ id }) => id);
+      const folderChoices = plainGroups.filter((folder) => canMoveArc(arc.group, folder.id));
+      const { environmentId } = arc.group.homeProject;
       const index = siblings.indexOf(arc.id);
       void (async () => {
         const clicked = await settlePromise(() =>
@@ -2542,7 +2764,29 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             [
               { id: "open", label: "Open arc" },
               { id: "only", label: "Show only this arc" },
-              ...(arcReorder === null
+              ...(serverGroups.writable.has(environmentId)
+                ? [
+                    {
+                      id: "folder",
+                      label: "Move to folder…",
+                      children: [
+                        { id: "folder:none", label: "No folder", checked: folderId === null },
+                        ...folderChoices.map((folder) => ({
+                          id: `folder:${folder.id}`,
+                          label: folder.name,
+                          checked: folder.id === folderId,
+                        })),
+                        {
+                          id: "folder:new",
+                          label: "New folder…",
+                          icon: "folder-plus",
+                          separatorBefore: true,
+                        },
+                      ],
+                    },
+                  ]
+                : []),
+              ...(threadOrder !== "fixed"
                 ? []
                 : [
                     { id: "up", label: "Move up", disabled: index <= 0, separatorBefore: true },
@@ -2553,6 +2797,15 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           ),
         );
         if (clicked._tag === "Failure") return;
+        if (clicked.value === "folder:new") {
+          setGroupCreation({ kind: "group", project: arc.group.homeProject, arcId: arc.group.id });
+          return;
+        }
+        if (clicked.value?.startsWith("folder:")) {
+          const chosen = folderChoices.find((folder) => `folder:${folder.id}` === clicked.value);
+          if ((chosen?.id ?? null) !== folderId) moveToFolder(arc.group, chosen?.id ?? null);
+          return;
+        }
         switch (clicked.value) {
           case "open":
             openInitiative(arc.group.homeProject.environmentId, arc.id);
@@ -2561,10 +2814,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             setInitiativeFilter(arc.id);
             return;
           case "up":
-            placeArc(arc.id, siblings[index - 1]!, "before");
+            placeEntries([arc.id], { id: siblings[index - 1]!, side: "before" });
             return;
           case "down":
-            placeArc(arc.id, siblings[index + 1]!, "after");
+            placeEntries([arc.id], { id: siblings[index + 1]!, side: "after" });
             return;
         }
       })();
@@ -2878,6 +3131,31 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     }
     return { ...hit, verb: from === undefined ? null : resolveSidebarDropVerb(from, hit.section) };
   };
+  /** Where a thread lands among the arcs, or null where it belongs with other threads. */
+  const threadEntryDrop = useStableCallback(
+    (
+      list: HTMLElement,
+      draggedKey: string,
+      source: string | null,
+      hit: NonNullable<ReturnType<typeof resolveSidebarGroupHit>>,
+      listY: number,
+    ): SidebarEntryDrop | null => {
+      // Rows under an arc belong to it, and a fork moves with its parent.
+      if (threadOrder !== "fixed" || !arcView || source?.startsWith("arc:")) return null;
+      if ((familyDepthByKey.get(draggedKey) ?? 0) > 0) return null;
+      const over = hit.groupId ?? null;
+      const overThreads = containers.some(
+        ({ id, folderId }) => id === over && id === folderDropId(folderId),
+      );
+      if (overThreads && (hit.kind === "thread" || over === LOOSE_THREADS_ID)) return null;
+      const drop = resolveSidebarEntryDrop(
+        dropBlocks(list),
+        { id: draggedKey, kind: "thread" },
+        listY,
+      );
+      return drop?.beside ? drop : null;
+    },
+  );
   const updateGroupDrop = (y: number) => {
     groupDropStore.setPointerY(y);
     const list = threadListRef.current;
@@ -2902,9 +3180,37 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     groupDropStore.setShelf(hit === null ? readShelfDrop(geometry, listY, draggedKey) : null);
     const source = draggedGroupIdRef.current;
     const from = readContainerFolder(source);
+    const beside = hit === null ? null : threadEntryDrop(list, draggedKey, source, hit, listY);
+    if (beside !== null) {
+      groupDropStore.set(
+        beside.folderId === from || folderMove([draggedKey], from ?? null, beside.folderId)
+          ? {
+              top: beside.top,
+              target: {
+                groupId: folderDropId(beside.folderId),
+                beforeKey: null,
+                beside: beside.beside,
+              },
+            }
+          : null,
+      );
+      return;
+    }
     const to = hit === null ? undefined : readContainerFolder(hit.groupId ?? null);
+    const anchorOf = (target: SidebarGroupDropTarget) =>
+      geometry.rows.find(
+        (row) =>
+          row.kind === "thread" && row.key === target.beforeKey && row.groupId === target.groupId,
+      ) ?? geometry.rows.find((row) => row.kind === "end" && row.groupId === target.groupId);
     if (from !== undefined && to !== undefined && from !== to) {
       const id = folderDropId(to);
+      const place =
+        threadOrder === "fixed" && hit?.groupId === id ? belowEntriesDrop(arrangement, hit) : null;
+      const placeAnchor = place === null ? undefined : anchorOf(place);
+      if (place !== null && placeAnchor !== undefined && folderMove([draggedKey], from, to)) {
+        groupDropStore.set({ top: placeAnchor.top - 0.5, target: { ...place, placed: true } });
+        return;
+      }
       const heading = geometry.rows.find((row) => row.kind === "header" && row.groupId === id);
       groupDropStore.set(
         heading === undefined || folderMove([draggedKey], from, to) === null
@@ -2916,16 +3222,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     const target =
       hit === null || threadOrder !== "fixed"
         ? null
-        : resolveSidebarFolderDrop(arrangement, draggedKey, hit, source);
-    const anchor =
-      target === null
-        ? undefined
-        : (geometry.rows.find(
-            (row) =>
-              row.kind === "thread" &&
-              row.key === target.beforeKey &&
-              row.groupId === target.groupId,
-          ) ?? geometry.rows.find((row) => row.kind === "end" && row.groupId === target.groupId));
+        : source === placedDropId(draggedKey)
+          ? belowEntriesDrop(arrangement, hit)
+          : resolveSidebarFolderDrop(arrangement, draggedKey, hit, source);
+    const anchor = target === null ? undefined : anchorOf(target);
     if (target === null || anchor === undefined) {
       groupDropStore.set(null);
       return;
@@ -3236,12 +3536,19 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       setHeldArcOrder(null);
       const from = readContainerFolder(source);
       const to = readContainerFolder(target);
+      const { beside = null } = placed.target;
+      if (beside !== null) placeEntries(keys, beside);
+      else if (from !== to) unplaceThreads(keys);
       if (from !== undefined && to !== undefined && from !== to) {
         const move = folderMove(keys, from, to);
         if (move) void serverGroups.send(move.environmentId, move.commands);
+        if (placed.target.placed) placeBelowEntries(keys, to, placed.target.beforeKey);
         return;
       }
-      if (container !== undefined) {
+      if (beside !== null) return;
+      if (target === folderDropId(from ?? null)) {
+        placeBelowEntries(keys, from ?? null, placed.target.beforeKey);
+      } else if (container !== undefined) {
         updateSidebarSetting(
           "sidebarThreadOrder",
           () =>
@@ -3836,8 +4143,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   threadOrder !== "fixed"
                     ? null
                     : {
-                        canMoveUp: steppedThreadOrder(threadKey, -1, groupRow) !== null,
-                        canMoveDown: steppedThreadOrder(threadKey, 1, groupRow) !== null,
+                        canMoveUp: threadStep(threadKey, -1, groupRow) !== null,
+                        canMoveDown: threadStep(threadKey, 1, groupRow) !== null,
                       },
                 supports: {
                   settlement: configLoaded,
@@ -3998,7 +4305,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             return;
           case "move-up":
           case "move-down":
-            stepThread(threadKey, clicked.value === "move-up" ? -1 : 1, groupRow);
+            threadStep(threadKey, clicked.value === "move-up" ? -1 : 1, groupRow)?.();
             return;
           case "auto-settle:enabled":
           case "auto-settle:disabled": {
@@ -4737,6 +5044,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 <DndContext
                   sensors={dndSensors}
                   autoScroll={false}
+                  accessibility={DRAG_ACCESSIBILITY}
                   onDragStart={(event) => {
                     contextDragKeyRef.current = String(event.active.id);
                   }}
@@ -4866,6 +5174,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 autoScroll={SIDEBAR_AUTO_SCROLL}
                 collisionDetection={NO_COLLISIONS}
                 modifiers={dndModifiers}
+                accessibility={DRAG_ACCESSIBILITY}
                 onDragStart={handleThreadDragStart}
                 onDragEnd={handleThreadDragEnd}
                 onDragCancel={() => {
@@ -4878,6 +5187,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                     <SidebarHiddenNeeds listRef={threadListRef} onReveal={revealThreadRow} />
                   ) : null}
                   <ul
+                    {...headingDropTarget}
                     ref={attachTreeRef}
                     onPointerMove={holdArcOrder}
                     onPointerLeave={releaseArcOrder}
@@ -5068,8 +5378,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             onOpenNeed={openArcNeed}
                             dropGroup={arcDropId(arc.id)}
                             onContextMenu={handleArcContextMenu}
-                            reorder={arcReorder}
-                            dropSide={arcDrop?.id === arc.id ? arcDrop.side : null}
+                            drag={headingDrag}
                           />,
                         );
                         if (closed) return;
@@ -5125,6 +5434,42 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             />,
                           );
                         }
+                      };
+                      const renderEntry = (
+                        entry:
+                          | SidebarArc<EnvironmentThreadShell>
+                          | SidebarPlacedThread<EnvironmentThreadShell>,
+                        folderId: string | null,
+                      ) => {
+                        const parentRow = folderId === null ? undefined : `group:${folderId}`;
+                        if (entry.kind === "arc") {
+                          renderArc(entry, parentRow);
+                          return;
+                        }
+                        const inArea = folderId !== null;
+                        items.push(
+                          // Keeps the row clear of the arc above, which it is not part of.
+                          <li
+                            key={`placed-gap:${entry.id}`}
+                            aria-hidden
+                            data-sidebar-entry-end=""
+                            className={cn(
+                              "pointer-events-none relative h-1.5 list-none",
+                              inArea && sidebarAreaPart(look),
+                            )}
+                          />,
+                          renderThreadRow(
+                            entry.thread,
+                            "active",
+                            undefined,
+                            parentRow,
+                            placedDropId(entry.id),
+                            null,
+                            commonPlace,
+                            undefined,
+                            inArea,
+                          ),
+                        );
                       };
                       const renderBody = (folderId: string | null, body: typeof looseBody) => {
                         const inArea = folderId !== null;
@@ -5244,16 +5589,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             />,
                           );
                           for (const entry of listLayout.entries) {
-                            if (entry.kind === "arc") {
-                              renderArc(entry);
+                            if (entry.kind !== "area") {
+                              renderEntry(entry, null);
                               continue;
                             }
                             const closed = collapsedArcIds.includes(entry.id);
                             const body = folderBodies.get(entry.id)!;
-                            const held = [
-                              ...entry.arcs.flatMap((arc) => arc.threads),
-                              ...entry.threads,
-                            ];
+                            const held = [...sidebarEntryThreads(entry.entries), ...entry.threads];
                             items.push(
                               <SidebarAreaHeading
                                 key={`area:${entry.id}`}
@@ -5274,13 +5616,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                 }
                                 onOpenNeed={openArcNeed}
                                 onToggle={toggleArc}
-                                reorder={arcReorder}
-                                dropSide={arcDrop?.id === entry.id ? arcDrop.side : null}
+                                drag={threadOrder === "fixed" ? headingDrag : null}
                               />,
                             );
                             if (closed) continue;
-                            for (const arc of entry.arcs) renderArc(arc, `group:${entry.id}`);
-                            if (held.length + entry.arcs.length === 0) {
+                            for (const inner of entry.entries) renderEntry(inner, entry.id);
+                            if (held.length + entry.entries.length === 0) {
                               items.push(
                                 <li
                                   key={`folder-empty:${entry.id}`}
@@ -5300,12 +5641,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           // The end of an open group already sets the loose threads apart.
                           const needsRule =
                             lastEntry?.kind === "arc" ||
-                            (lastEntry !== undefined && collapsedArcIds.includes(lastEntry.id));
+                            (lastEntry?.kind === "area" && collapsedArcIds.includes(lastEntry.id));
                           if (looseBody.threads.length > 0 && needsRule) {
                             items.push(
                               <li
                                 key="arc-loose-rule"
                                 aria-hidden
+                                data-sidebar-entry-end=""
                                 className="mx-2 mt-2.5 mb-1.5 h-px list-none bg-sidebar-border"
                               />,
                             );
