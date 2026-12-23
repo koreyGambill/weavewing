@@ -13,7 +13,7 @@ export function SidebarFilterPills({
     <div className="flex flex-wrap gap-1 px-2 pt-1">
       {active.map(({ kind, name, onClear }) => (
         <Badge
-          key={kind}
+          key={`${kind}:${name}`}
           variant="info-outline"
           className="max-w-full min-w-0"
           aria-label={`Clear ${kind.toLowerCase()} filter ${name}`}
