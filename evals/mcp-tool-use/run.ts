@@ -90,7 +90,10 @@ import {
   replayGroupLayout,
 } from "./groupLayout.ts";
 import { renderGoalCurationContext } from "../../apps/server/src/orchestration-v2/groups/goalCurationContext.ts";
-import { withInlineContext } from "../../apps/server/src/orchestration-v2/ContextHandoffDelivery.ts";
+import {
+  inputHeading,
+  withInlineContext,
+} from "../../apps/server/src/orchestration-v2/ContextHandoffDelivery.ts";
 import { chatReplayForTurn } from "../../apps/server/src/orchestration-v2/chatReplayDelivery.ts";
 import {
   briefUpkeepNote,
@@ -807,10 +810,11 @@ export const McpToolUseCase = Schema.Struct({
     Schema.Struct({ turns: Schema.Number, replyExcerpt: Schema.String }),
   ),
   /**
-   * Another thread sent `prompt`: Weave's origin tag for this sender, rendered by this checkout,
-   * goes ahead of it, as on the same machine.
+   * Someone other than the user sent `prompt`, such as another thread or a schedule: Weave's origin
+   * tag for this sender goes ahead of any inline context, and its heading right above `prompt`,
+   * both rendered by this checkout.
    */
-  origin: Schema.optional(Contracts.ThreadTurnOrigin),
+  origin: Schema.optional(Contracts.TurnOrigin),
   expect: McpToolUseExpect,
   /** Model calls this case may need. Overrides `--max-steps`. */
   maxSteps: Schema.optional(Schema.Number),
@@ -2159,7 +2163,19 @@ export const buildMessages = (sample: Sample) => {
   ]
     .filter((part) => part !== "")
     .join("\n\n");
-  const prompt = inlineContext === "" ? userText : withInlineContext(inlineContext, userText);
+  const heading = inputHeading([
+    { createdBy: testCase.origin === undefined ? "user" : "agent", origin: testCase.origin },
+  ]);
+  const withContext = withInlineContext(inlineContext, userText, heading);
+  // The sender's tag leads the whole prompt, as Weave sends it.
+  const prompt =
+    testCase.origin === undefined
+      ? withContext
+      : renderTurnOriginText(
+          testCase.origin,
+          withContext,
+          "environmentId" in testCase.origin ? (testCase.origin.environmentId ?? null) : null,
+        );
   // A case with a thread record models a top-level Claude thread just after compaction.
   const record =
     testCase.setup.threadRecord === undefined
@@ -4447,14 +4463,6 @@ const main = Effect.gen(function* () {
       item.idleCheckinTaskId === undefined
         ? item
         : { ...item, prompt: idleCheckinPrompt(ScheduledTaskId.make(item.idleCheckinTaskId)) },
-    )
-    .map((item) =>
-      item.origin === undefined
-        ? item
-        : {
-            ...item,
-            prompt: renderTurnOriginText(item.origin, item.prompt, item.origin.environmentId),
-          },
     )
     .map((item) =>
       item.rewindSummary === undefined

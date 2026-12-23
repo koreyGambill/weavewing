@@ -59,6 +59,7 @@ import type {
   OrchestrationV2ProviderThread,
   OrchestrationV2ProviderTurn,
   OrchestrationV2Run,
+  OrchestrationV2RunAttempt,
   OrchestrationV2RuntimeRequest,
   OrchestrationV2Subagent,
   OrchestrationV2ThreadShellSnapshot,
@@ -1055,6 +1056,16 @@ function preserveRunRecordedFields(
   };
 }
 
+/** Later writers start from an attempt read before its prompt was accepted. */
+function keepReplayedCompaction(
+  current: OrchestrationV2RunAttempt | undefined,
+  next: OrchestrationV2RunAttempt,
+): OrchestrationV2RunAttempt {
+  return current?.replayedCompactionId === undefined || next.replayedCompactionId !== undefined
+    ? next
+    : { ...next, replayedCompactionId: current.replayedCompactionId };
+}
+
 function preserveCompletionDelivery(
   current: OrchestrationV2Subagent | undefined,
   next: OrchestrationV2Subagent,
@@ -1199,7 +1210,13 @@ export function applyToProjection(
     case "run-attempt.updated":
       return withLocalVisibleTurnItems({
         ...base,
-        attempts: upsertById(base.attempts, event.payload),
+        attempts: upsertById(
+          base.attempts,
+          keepReplayedCompaction(
+            base.attempts.find((attempt) => attempt.id === event.payload.id),
+            event.payload,
+          ),
+        ),
       });
     case "node.updated":
       return {
@@ -2992,7 +3009,15 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                 provider_thread_id = excluded.provider_thread_id,
                 provider_turn_id = excluded.provider_turn_id,
                 status = excluded.status,
-                payload_json = excluded.payload_json
+                payload_json = CASE
+                  WHEN json_extract(excluded.payload_json, '$.replayedCompactionId') IS NULL
+                    AND json_extract(orchestration_v2_projection_run_attempts.payload_json,
+                      '$.replayedCompactionId') IS NOT NULL
+                  THEN json_set(excluded.payload_json, '$.replayedCompactionId',
+                    json_extract(orchestration_v2_projection_run_attempts.payload_json,
+                      '$.replayedCompactionId'))
+                  ELSE excluded.payload_json
+                END
             `;
               break;
             }

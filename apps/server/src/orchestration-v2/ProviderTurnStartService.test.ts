@@ -5921,14 +5921,16 @@ effectIt.effect.each([
     const input = harness.startTurn.mock.calls[0]?.[0];
     expect(input?.message.text).toBe(
       '<weave_origin n="1" from="thread" title="Peer" thread="thread:peer" environment="environment:peer">An agent, not the user.</weave_origin>\n\n' +
-        (sideChat ? withInlineContext("SIDE_CHAT_CONTEXT", userText) : userText),
+        (sideChat
+          ? `SIDE_CHAT_CONTEXT\n\nMessage from another agent, not the user:\n${userText}`
+          : userText),
     );
     // Skill mentions are read only after this prefix, so the header never counts as user words.
     expect(input?.message.text.slice(input.inlineContextLength ?? 0)).toBe(userText);
   }),
 );
 
-effectIt.effect("numbers merged origins in input delivery order, excluding user messages", () =>
+effectIt.effect("numbers and names each sender of a merged turn in input delivery order", () =>
   Effect.gen(function* () {
     const harness = makeLocalCommandHarness({
       text: "Proceed.",
@@ -5961,11 +5963,11 @@ effectIt.effect("numbers merged origins in input delivery order, excluding user 
     yield* harness.start;
     const text = harness.startTurn.mock.calls[0]?.[0].message.text;
     expect(text).toBe(
-      "Proceed.\n\n---\n\n" +
+      "User message:\nProceed.\n\n---\n\n" +
         peers
           .map(
             (peer, index) =>
-              `<weave_origin n="${index + 1}" from="thread" title="${peer.origin.title}" thread="${peer.origin.threadId}" environment="environment:peer">An agent, not the user.</weave_origin>\n\n${peer.text}`,
+              `<weave_origin n="${index + 1}" from="thread" title="${peer.origin.title}" thread="${peer.origin.threadId}" environment="environment:peer">An agent, not the user.</weave_origin>\n\nMessage from another agent, not the user:\n${peer.text}`,
           )
           .join("\n\n---\n\n"),
     );

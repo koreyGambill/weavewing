@@ -6,6 +6,7 @@ import {
   EnvironmentId,
   EventId,
   MessageId,
+  NodeId,
   ProjectId,
   ProviderDriverKind,
   ThreadId,
@@ -37,7 +38,9 @@ type Step =
       /** Who starts the turn; the user unless set. A wake is the provider's own turn. */
       readonly from?: "agent" | "schedule" | "wake";
     }
-  | { readonly kind: "compact"; readonly afterTokenCount?: number };
+  | { readonly kind: "compact"; readonly afterTokenCount?: number }
+  /** What Stop and Send leaves of the last run: a new root node and opening message. */
+  | { readonly kind: "restarted" };
 
 const SEQUENCE: ReadonlyArray<Step> = [
   { kind: "send", text: "turn-1 Move Tickets into Work and out of the toolbar." },
@@ -150,6 +153,26 @@ const runSequence = (
       let ordinal = 0;
       for (const step of sequence) {
         yield* TestClock.adjust("1 second");
+        if (step.kind === "restarted") {
+          const run = (yield* orchestrator.getThreadProjection(threadId)).runs.at(-1)!;
+          yield* eventSink.write({
+            events: [
+              {
+                id: EventId.make("event:chat-replay:restarted"),
+                type: "run.updated",
+                threadId,
+                runId: run.id,
+                occurredAt: yield* DateTime.now,
+                payload: {
+                  ...run,
+                  rootNodeId: NodeId.make("node:chat-replay:restarted"),
+                  userMessageId: MessageId.make("message:chat-replay:restarted"),
+                },
+              },
+            ],
+          });
+          continue;
+        }
         if (step.kind === "compact") {
           const run = (yield* orchestrator.getThreadProjection(threadId)).runs.at(-1)!;
           const compactedAt = yield* DateTime.now;
@@ -305,10 +328,43 @@ it.effect.each([
       assert.include(first, "Move Tickets into Work and out of the toolbar.");
       // The sender is named before the block, and its message follows it.
       assert.isBelow(first.indexOf("<weave_origin "), first.indexOf("<weave_chat_replay>"));
-      assert.isTrue(first.endsWith("The helper finished its part."));
+      const sender = from === "agent" ? "another agent" : "a scheduled task";
+      assert.isTrue(
+        first.endsWith(`\n\nMessage from ${sender}, not the user:\nThe helper finished its part.`),
+      );
+      assert.notInclude(first, "User message:");
       assert.notInclude(turns[3]!, "<weave_chat_replay>");
       assert.equal(turns[4], "What is left?");
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect("keeps the replay for the next prompt when a long first prompt leaves no room", () =>
+  Effect.gen(function* () {
+    const long = `Check this log. ${"x".repeat(2_500)}`;
+    const turns = yield* runSequence(
+      5_000,
+      [...SEQUENCE.slice(0, 3), { kind: "send", text: long }, ...SEQUENCE.slice(3)],
+      "no-room",
+      { maxPromptChars: 2_575 },
+    );
+    assert.lengthOf(turns, 5);
+    assert.equal(turns[2], long);
+    assert.include(turns[3]!, "<weave_chat_replay>");
+    assert.notInclude(turns[4]!, "<weave_chat_replay>");
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect("does not replay again after the turn that carried it is restarted", () =>
+  Effect.gen(function* () {
+    const turns = yield* runSequence(
+      5_000,
+      [...SEQUENCE.slice(0, 4), { kind: "restarted" }, ...SEQUENCE.slice(4)],
+      "restarted",
+    );
+    assert.lengthOf(turns, 4);
+    assert.include(turns[2]!, "<weave_chat_replay>");
+    assert.equal(turns[3], "turn-4 Continue.");
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
 it.effect("keeps the replay for the next prompt after a turn the provider woke by itself", () =>

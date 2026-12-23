@@ -5499,6 +5499,22 @@ it.each([
   if (omitted !== undefined) assert.notInclude(prompt, omitted);
 });
 
+it.each([
+  ["chat-replay-scheduled-turn-is-not-the-user", "a scheduled task"],
+  ["chat-replay-helper-turn-is-not-the-user", "another agent"],
+])("lays out %s as Weave sends it: tag, replay, then the sender's heading", (id, sender) => {
+  const testCase = caseIn("chat-replay.ndjson", id);
+  const base = buildBase(template, { model: "claude-haiku-5-5", keepUserInstructions: false });
+  const messages = buildMessages(makeSample(testCase, base));
+  const prompt = String(messages.at(-1)?.content.at(-1)?.text ?? "");
+  assert.isTrue(prompt.startsWith("<weave_origin "));
+  assert.isTrue(
+    prompt.endsWith(
+      `</weave_chat_replay>\n\nMessage from ${sender}, not the user:\n${testCase.prompt}`,
+    ),
+  );
+});
+
 it("grades the replayed card decision with either short labels or full paths", () => {
   const testCase = caseIn("chat-replay.ndjson", "chat-replay-oversized-question-keeps-revocation");
   const run = (finalText: string) => ({

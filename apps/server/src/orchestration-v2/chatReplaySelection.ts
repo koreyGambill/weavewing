@@ -25,23 +25,22 @@ export interface ChatReplayMessage {
   readonly text: string;
 }
 
-const CLOSE_TAG = "</weave_chat_replay>";
-
 /**
- * Message text that cannot pass for the block's own structure: a quoted closing tag must not end
- * the block, and a line that looks like a speaker label must not start another speaker's message.
+ * Text as one quoted JSON value on one line, so nothing in it can end the block, start a line or
+ * pass for another speaker's label.
  */
-const inlineText = (text: string) =>
-  text
-    .replaceAll(CLOSE_TAG, "<\\/weave_chat_replay>")
-    .replace(/^\[(?=(?:User|Assistant), )/gm, "\\[");
+const quoted = (text: string) =>
+  JSON.stringify(text).replace(
+    /[<\u007f-\u009f\u2028\u2029]/g,
+    (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`,
+  );
 
-/** The replayed messages as sent, each under a label with its speaker and UTC time. */
+/** The replayed messages as sent, one line each, with speaker and UTC time outside the text. */
 export function renderChatReplayMessages(messages: ReadonlyArray<ChatReplayMessage>): string {
   return messages
     .map(({ role, at, text }) => {
       const time = DateTime.formatIso(at).slice(0, 16).replace("T", " ");
-      return `\n\n[${role === "user" ? "User" : "Assistant"}, ${time}]\n${inlineText(text)}`;
+      return `\n${role === "user" ? "User" : "Assistant"} ${time}: ${quoted(text)}`;
     })
     .join("");
 }
