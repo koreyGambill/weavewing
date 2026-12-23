@@ -727,7 +727,7 @@ const make = Effect.gen(function* () {
   // caller learns nothing about groups it could not tag.
   const requireTarget = (groupId: GroupId) =>
     Option.match(targets, {
-      onNone: () => Effect.fail(invalid("Initiatives and goals are unavailable here.")),
+      onNone: () => Effect.fail(invalid("Arcs and goals are unavailable here.")),
       onSome: (service) =>
         service
           .require(groupId)
@@ -735,7 +735,7 @@ const make = Effect.gen(function* () {
             Effect.mapError((error) =>
               error.reason === "storage"
                 ? storage(error)
-                : invalid(`${groupId} is not an open initiative or goal in this environment.`),
+                : invalid(`${groupId} is not an open arc or goal in this environment.`),
             ),
           ),
     });

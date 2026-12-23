@@ -18,21 +18,93 @@ chat you opened. Touch and hold either arrow to open Recent chats. Inside a
 chat, tap **Thread actions and details** to open Terminal, Git controls, Files,
 or Waiting and history.
 
-Open **View** in Chats, or the filter menu in the sidebar, to group
-active chats by named group, project, computer, provider, model, or label. Choose **Ungrouped**
-to see one list. **Recency** orders
-them by the latest message you sent. **Fixed** keeps their saved order and lets
-you move chats from the row menu. In **Named groups**, choose **New group** to
-create one. Touch and hold a chat to move it to a named
-group, or touch and hold a named group heading to manage it. Tap a heading to
-collapse the group.
+On mobile, open **View** in Chats to group active chats by folder, project, computer, provider,
+model, or label. Choose **Ungrouped** to see one list. **Recency** orders them by the latest
+message you sent. **Fixed** keeps their saved order and lets you move chats from the row menu. In
+**Folders**, choose **New folder** to create one. Touch and hold a chat to move it to a folder, or
+touch and hold a folder heading to manage it. Tap a heading to collapse the folder. Folders are the
+same ones that web and desktop show, which [arrange the list](#arrange-the-thread-list)
+differently.
 
 To label a thread, open its row menu and choose **Edit labels** on web or desktop,
 or **Labels** on mobile. The labels appear at the bottom of its row, each with
 a color based on its name. In the thread sidebar, a thin colored bar on a row's edge marks its environment when you
 have given that environment a [color](./appearance.md#environment-colors). Open the thread filter
 and choose a label to see threads with that label. Under
-**Group by → Label**, an active thread appears in every group it belongs to.
+**Group → More → Label** (**Group by → Label** on mobile), an active thread appears under every
+label it has.
+
+## Arrange the thread list
+
+On web and desktop, the eye button above the list opens its options. They stay open beside the
+list while you use it, and your choices are kept on this device.
+
+- **Group** lists threads under their arcs, in one list with **None**, or under **More** by
+  project, computer, provider, model, or label.
+- **Folders** shows or hides your folders. A folder is a named heading that holds threads and
+  arcs, whatever the list is grouped by. It can also hold other folders, one level deep. It does not
+  change where files are on disk. Choose the button beside Show and Hide to make one.
+- **Density** switches between **Compact**, with one line for most threads, and **Detailed**.
+- **Order** is **Recency** or **Fixed**. Recency raises a thread when you write to it, when its
+  work ends, or when it asks you something. Fixed keeps the order you drag things into, and lets
+  you choose whether new threads go to the top or the bottom.
+- **Fields** turns each detail on a row on or off. Compact and Detailed each remember their own.
+  A dot marks a field you changed, and **Reset** puts them all back.
+
+**Save view** keeps the group, folders, density, order, and fields under a name. Choose a
+saved view to go back to it; what the list is filtered to stays as it is. If you change something afterwards, **Update** saves the change to
+that view and **Save as new** makes another. All views share the order you dragged.
+
+A thread in several arcs has one full row, under its main arc. The others show it as a symbol and say
+where the row is. To choose the main arc, right-click the thread or choose **Also in**, or the number
+that appears when you point at the row. **Go to** there opens another of its arcs. A thread shows in
+its own folder, or else in the folder of its arc.
+
+The ring before an arc's name closes as its goals get done, and is dotted while it has none.
+
+Drag a thread, an arc or a folder into a folder to move it there, and out of the folder to remove it.
+A thread that is in a folder only because its arc is there stays with its arc. Selected threads move
+together, or not at all.
+A thick edge runs beside everything in a folder, and a thinner colored line beside what an arc lists.
+A folder that already holds another cannot go into one.
+**Move to folder…** in an arc's or folder's menu does the same, and **No folder** there takes it
+out. With **Recency**, the folder you are over is highlighted, because recent activity decides the
+place inside it. With **Fixed**, a line shows where it will land. Arcs, folders and the threads
+outside arcs share one order there, so any of them can sit above or below another. Press Escape to
+cancel a drag. A folder's menu also renames and deletes it. Deleting a folder keeps its threads and
+arcs.
+
+A thread that needs you says what it needs under its title. A closed arc or folder shows the threads
+in it as symbols, with a dot on each that needs you, and says how many do. Turn on **Question when
+closed** under Fields to read the question there too, and choose it to open the thread. When threads that need you are scrolled out of view, a strip at
+the edge of the list counts them; choose it to go to the nearest one.
+
+### Filter the list
+
+The filter button, beside the eye, opens a panel that decides which threads the list holds. It stays
+open while you use the list, and says how many of your open threads are shown.
+
+- **Projects** and **Computers** can each have several on. **Arcs** and **Labels** have one at a
+  time. With only one
+  project or computer, its row is left out.
+- Each row shows what is on and the five used last. Choose the number after them, such as **+12**,
+  to search the rest. In the project list you can also pin a project, with its pin or `mod+shift+p`,
+  and open its settings.
+- **Automations** and **Remote agents** are each **Show**, **Hide** or **Only**. Remote agents are
+  threads that an agent in another environment started, and are hidden until you show them.
+
+The filters that are on also sit in one line under the search field. Choose one to take it off, or
+the number at the end to see the rest. **Clear** in the panel takes them all off. The filter button
+is green while any filter is on, and threads a filter hides keep their places. When a hidden thread
+needs you, a line there says so; choose it to take the filters off and go to that thread.
+
+Opening a thread from outside the list, such as from a search or a link, takes off a project filter
+that would hide it. Reloading keeps your filters. A chosen project that you archived, or an arc that is done, no longer
+filters anything and is marked as unavailable until you take it off.
+
+**Save filter** keeps the filters that are on under a name. Choose a saved filter to go back to it,
+whatever view the list is in. Renaming, deleting, **Update** and **Save as new** work as they do for
+views.
 
 ## Start a thread
 
@@ -238,8 +310,8 @@ place. For more room, **Maximize side panel** expands any view below the title b
 tile** moves it into the workspace. In the command palette, **Work** opens the side panel, and
 **Workmap**, **Activity**, **Pull requests** and, where it is on, **Bitwing** open their tabs there. A pull request link opened
 outside any thread opens in Work's **Pull requests** tab. Older links to a tool's page, such as
-`/view/calendar`, `/view/bitwing`, `/pull-requests` or an initiative's page, open that tool in the
-side panel and keep the thread you were on; Initiative and Bitwing links open their Work tab, and
+`/view/calendar`, `/view/bitwing`, `/pull-requests` or an arc's page, open that tool in the
+side panel and keep the thread you were on; Arc and Bitwing links open their Work tab, and
 saved tiles and layouts of either reopen as that Work tab.
 
 While the left sidebar is hidden, its toggle shows when something needs you, such as
@@ -330,16 +402,16 @@ restored tile says the view is not available.
 
 ### Work
 
-**Work** brings together **Workmap**, **Initiative**, **Environments**, **Activity**, **Pull requests**
+**Work** brings together **Workmap**, **Arc**, **Environments**, **Activity**, **Pull requests**
 and **Bitwing**. The side panel and
 each Work tile remember their own tab, and a Work tile is named for its tab. **Open as
 tile** opens the side panel's tab as its own tile beside any other Work tiles, or selects
-the tile already showing it. A tab this connection may not read is disabled. **Initiative**
-shows only while initiatives are turned on, and **Bitwing** only where this connection may
+the tile already showing it. A tab this connection may not read is disabled. **Arc**
+shows only while arcs are turned on, and **Bitwing** only where this connection may
 read Bitwing and it is turned on under **Settings > Tools**. In a narrow panel the tabs use
 short names and wrap onto a second row.
 
-In **Work → Workmap**, expand an initiative and a goal to see its checks and
+In **Work → Workmap**, expand an arc and a goal to see its checks and
 agent activity. Choose **Open in Workmap** from a thread to locate it on the
 canvas. Switch to **List** to follow threads and what they are waiting for.
 
@@ -354,7 +426,7 @@ Changing the defaults leaves existing goals alone.
 
 Select a review and choose **Edit details** to record its outcome, findings,
 revision, evidence link and related decisions. Waiving a check requires a
-reason. The initiative lead or a member of the goal can report a pass or
+reason. The arc lead or a member of the goal can report a pass or
 failure on a pending step you added. Agents cannot waive your checks.
 
 If a reviewer could not reach a verdict, select the pending code or security
@@ -376,23 +448,26 @@ Token counts cover that run, which might be only part of the review.
 **Withdraw check** removes a step from the active list. Expand **Withdrawn
 checks** to inspect its history or restore it.
 
-Open **Work → Initiative** or **Goals** above the composer. **By initiative**
+An arc is an outcome with any number of threads. An arc can have its own lead, one agent can
+carry several arcs, and a thread needs no arc.
+
+Open **Work → Arc** or **Goals** above the composer. **By arc**
 shows goal counts and current activity before you expand a row. **Recent goals**
-lists goals across initiatives with the most recently updated first. Choose
-**This thread** to limit the list to initiatives this thread leads, belongs to
+lists goals across arcs with the most recently updated first. Choose
+**This thread** to limit the list to arcs this thread leads, belongs to
 or watches. **Working** shows current activity and **Finished** shows closed work.
 
-Ask an agent to reorganize this for you. It can rename or close an initiative, move a
-goal and its subgoals to another initiative, and create a group to put initiatives under.
+Ask an agent to reorganize this for you. It can rename or close an arc, move a
+goal and its subgoals to another arc, and create a folder to put arcs under.
 Checks, decisions, documents and helpers move with a goal. Its earlier history, including
-evidence for past completions, stays with the initiative it left. The history shows which
-thread moved it, and you can ask an agent to move it back. Only you can delete a group.
+evidence for past completions, stays with the arc it left. The history shows which
+thread moved it, and you can ask an agent to move it back. Only you can delete a folder.
 
 Search also checks current goal notes, status reasons, ticket links, assigned
 session titles and current decisions. It skips withdrawn choices and earlier
 versions. Open the goal to inspect its history.
 
-To share a design with the agents working on it, open the initiative or expand
+To share a design with the agents working on it, open the arc or expand
 a goal. Under **Documents**, choose **Add document** and enter the Markdown
 file’s path relative to the home project, such as `docs/design.md`, or enter an
 absolute or `~/` path on the machine hosting the environment. The form shows
@@ -402,7 +477,7 @@ operate access and display the filename while keeping the host path private.
 A new link starts as a reference. Choose **Manage → Pin full text** to give the
 document priority when context is restored. It still has to fit. Pausing the
 work suspends automatic loading through that link. Detaching it keeps the file.
-External links can be added to open initiatives and goals, including paused work.
+External links can be added to open arcs and goals, including paused work.
 Use a local Markdown file on a supported Linux filesystem or on macOS.
 Only Codex can attach external files through agent tools or load them
 automatically. With the standard settings, both require **Full access**.
@@ -485,9 +560,9 @@ Pull requests and tickets attached to touched Xwing environments also appear on 
 piece and in the **Links** tab of the thread's **Library**.
 
 The **Activity** tab follows the thread beside the panel and starts with the threads it
-delegated to, forked from or opened as side chats. While Initiative, Environments, Activity or
+delegated to, forked from or opened as side chats. While Arc, Environments, Activity or
 Bitwing is selected, **Lock to thread** keeps them on one thread, as in the thread views.
-On the other tabs the panel says **Initiative, Environments and Activity are locked to** that
+On the other tabs the panel says **Arc, Environments and Activity are locked to** that
 thread, naming Bitwing too where it is on, and **Unlock from thread** still works. When the
 thread has a piece on the map, the tab also shows its stage, gate status and pull
 requests. Select **Runs** on a map
@@ -621,9 +696,9 @@ or **Settled** to drag a parked thread back into either live section. Each drop 
 saves the order, so it survives a refresh and appears on your other connected devices.
 
 To move several threads at once, Ctrl-click (Cmd-click on Mac) or Shift-click to select them,
-then drag one of them. In named groups, the selected active threads land together where you drop.
+then drag one of them. In folders, the selected active threads land together where you drop.
 
-When the sidebar is grouped by project and **Fixed** is chosen under the View menu, project
+When the list is grouped by project and its order is **Fixed**, project
 folders stay where you put them instead of following recent activity. Drag a folder header to
 move it, or select several headers with Ctrl-click (Cmd-click on Mac) or Shift-click and drag
 them together. Folder order is saved on this device.

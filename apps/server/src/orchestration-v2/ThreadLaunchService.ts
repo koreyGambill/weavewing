@@ -1250,7 +1250,10 @@ const make = Effect.gen(function* () {
         )("Reusing an existing thread requires a thread id.");
       }
       if (input.reuseExistingThread === true && input.groupSource !== undefined) {
-        return yield* mapError(input, "update-thread")("A group source is only for a new thread.");
+        return yield* mapError(
+          input,
+          "update-thread",
+        )("Only a new thread can start in an arc, goal or folder.");
       }
       if (input.initialMessage?.refreshSideChatContext && input.reuseExistingThread !== true) {
         return yield* mapError(

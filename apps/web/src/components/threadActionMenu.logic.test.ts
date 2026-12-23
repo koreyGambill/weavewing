@@ -30,23 +30,14 @@ const baseState: ThreadActionMenuState = {
 };
 
 describe("buildThreadActionMenuItems", () => {
-  it.each([
-    [[], false, false],
-    [[], true, true],
-    [[{ id: "g", name: "G" }], true, true],
-    [null, true, true],
-  ])(
-    "offers Move up and down only when the list is reorderable, with or without groups (%j, %s)",
-    (options, reorderable, shown) => {
-      const items = buildThreadActionMenuItems({
-        ...baseState,
-        groups: options && { options, current: null, ungroupedName: "Ungrouped" },
-        order: reorderable ? { canMoveUp: true, canMoveDown: false } : null,
-      });
-      const ids = items.map((item) => item.id);
-      expect(ids.includes("move-up") && ids.includes("move-down")).toBe(shown);
-    },
-  );
+  it.each([false, true])("offers Move up and down only in a hand order (%s)", (byHand) => {
+    const items = buildThreadActionMenuItems({
+      ...baseState,
+      order: byHand ? { canMoveUp: true, canMoveDown: false } : null,
+    });
+    const ids = items.map((item) => item.id);
+    expect(ids.includes("move-up") && ids.includes("move-down")).toBe(byHand);
+  });
 
   it.each([false, true])(
     "disables both lifecycle directions without permission (reversed: %s)",

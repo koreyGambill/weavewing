@@ -183,6 +183,10 @@
       "types": "./src/schemaYaml.ts",
       "import": "./src/schemaYaml.ts"
     },
+    "./waitingApprovals": {
+      "types": "./src/waitingApprovals.ts",
+      "import": "./src/waitingApprovals.ts"
+    },
     "./toolActivity": {
       "types": "./src/toolActivity.ts",
       "import": "./src/toolActivity.ts"

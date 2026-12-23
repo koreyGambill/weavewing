@@ -122,7 +122,7 @@ export function ThreadGoalsArea({
       threadRef={threadRef}
       id={id}
       label="Goals"
-      regionLabel="Initiative goals"
+      regionLabel="Arc goals"
       icon={<FlagIcon />}
       note={
         goals.kind === "helping" ? undefined : (
@@ -179,7 +179,7 @@ export function ThreadGoalsArea({
         initialKey={goals.kind === "lead" ? currentKey : undefined}
         focusedGoal={focusedGoal}
         onSelect={openInitiative}
-        empty="No initiatives yet."
+        empty="No arcs yet."
       />
     </ComposerLocalArea>
   );

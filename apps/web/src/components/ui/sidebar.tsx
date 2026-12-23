@@ -490,7 +490,9 @@ function SidebarRail({
     if (!wrapper || !sidebarRoot || !sidebarContainer) return null;
 
     const side = sidebarInstance?.side ?? "left";
-    let width = clampSidebarWidth(sidebarContainer.getBoundingClientRect().width, options);
+    const live = {
+      width: clampSidebarWidth(sidebarContainer.getBoundingClientRect().width, options),
+    };
     // Keep live width local to the pane and its followers; changing the wrapper restyles the app.
     const widthTargets = [
       sidebarRoot.querySelector<HTMLElement>("[data-slot='sidebar-gap']"),
@@ -511,28 +513,28 @@ function SidebarRail({
     resizeElements.forEach((element) => {
       element.style.setProperty("transition-duration", "0ms");
     });
-    setTargetWidth(width);
+    setTargetWidth(live.width);
     wrapper.setAttribute("data-sidebar-resizing", "");
 
     return {
-      width,
+      width: live.width,
       edge: side === "left" ? "right" : "left",
       bounds: { min: options.minWidth, max: options.maxWidth },
       resize(nextWidth) {
         const accepted =
           options.shouldAcceptWidth?.({
-            currentWidth: width,
+            currentWidth: live.width,
             nextWidth,
             rail,
             side,
             sidebarRoot,
             wrapper,
           }) ?? true;
-        if (accepted && nextWidth !== width) {
+        if (accepted && nextWidth !== live.width) {
           setTargetWidth(nextWidth);
-          width = nextWidth;
+          live.width = nextWidth;
         }
-        return width;
+        return live.width;
       },
       finish(finalWidth, moved) {
         wrapper.style.setProperty("--sidebar-width", `${finalWidth}px`);
@@ -783,6 +785,9 @@ const sidebarMenuButtonVariants = cva(
       variant: {
         default: "font-medium text-sidebar-muted-foreground/80",
         outline: "bg-sidebar-control-surface ring-1 ring-sidebar-border",
+        // The green the tool rail gives its open tool.
+        pressed:
+          "[--sidebar-icon-color:currentColor] bg-success/12 font-medium text-success-foreground hover:bg-success/20 hover:text-success-foreground active:bg-success/20 active:text-success-foreground hover:[&>svg]:text-success-foreground active:[&>svg]:text-success-foreground",
       },
     },
   },

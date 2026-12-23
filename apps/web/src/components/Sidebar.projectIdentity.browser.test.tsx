@@ -22,6 +22,7 @@ import {
 } from "../state/environments";
 import { projectFaviconUrlAtom } from "../state/assets";
 import type { Project } from "../types";
+import { DEFAULT_SIDEBAR_LIST } from "./sidebar/sidebarFields";
 import Sidebar from "./Sidebar";
 import { Sidebar as SidebarFrame, SidebarProvider } from "./ui/sidebar";
 
@@ -304,8 +305,14 @@ describe("sidebar cross-machine project identity", () => {
   it("renders the same icon and short label on thread rows across machines", async () => {
     await page.viewport(380, 620);
     const previousSettings = getClientSettings();
-    localStorage.setItem("weave:sidebar:group-by:v1", JSON.stringify("named"));
-    __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, boringSidebarEnabled: false });
+    __setClientSettingsForTests({
+      ...DEFAULT_CLIENT_SETTINGS,
+      sidebarList: {
+        ...DEFAULT_SIDEBAR_LIST,
+        density: "detailed",
+        changes: { compact: {}, detailed: { project: true } },
+      },
+    });
     setupMocks(LINUX);
     try {
       await using screen = await render(
@@ -339,7 +346,6 @@ describe("sidebar cross-machine project identity", () => {
       expect(codeLaptopRow?.textContent).toContain("code");
       expect(codeLaptopRow?.textContent).not.toContain("No project");
     } finally {
-      localStorage.removeItem("weave:sidebar:group-by:v1");
       __setClientSettingsForTests(previousSettings);
     }
   });
@@ -352,10 +358,10 @@ describe("sidebar cross-machine project identity", () => {
     async ({ primary }) => {
       await page.viewport(380, 620);
       const previousSettings = getClientSettings();
-      localStorage.setItem("weave:sidebar:group-by:v1", JSON.stringify("project"));
-      // This test asserts the activity order; the default is the fixed one.
-      localStorage.setItem("weave:sidebar:thread-order", JSON.stringify("recency"));
-      __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, boringSidebarEnabled: true });
+      __setClientSettingsForTests({
+        ...DEFAULT_CLIENT_SETTINGS,
+        sidebarList: { ...DEFAULT_SIDEBAR_LIST, group: "project" },
+      });
       setupMocks(primary);
       try {
         await using screen = await render(
@@ -386,8 +392,6 @@ describe("sidebar cross-machine project identity", () => {
         );
         expect(weavewingFolder?.querySelector("img")?.getAttribute("src")).toBe(MARK_DATA_URL);
       } finally {
-        localStorage.removeItem("weave:sidebar:group-by:v1");
-        localStorage.removeItem("weave:sidebar:thread-order");
         __setClientSettingsForTests(previousSettings);
       }
     },

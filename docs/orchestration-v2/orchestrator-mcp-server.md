@@ -301,6 +301,12 @@ environment reads its run's status there for this. `workState` distinguishes
 active work, a finished turn waiting for children, and an available result. The
 task remains nonterminal until its known work finishes. Its published `summary`
 and result transfer then remain stable across later follow-ups.
+
+Every task's result is sent to the parent, with the time the task finished. If the
+child's other work held the task open for more than a minute after its report, the
+result also starts with the time the report was written. Results of one parent run
+that are ready together share a message, newest first.
+
 `hasPendingChildRuns` reports later queued or executing turns; `latestTerminal*`
 exposes later executed, non-monitor results without replacing the published task
 result.
@@ -441,6 +447,12 @@ Sends a message to any ordinary or delegated thread in the environment:
   that survives the stop still runs first. It is rejected when neither path
   applies: the provider cannot stop a turn, Stop has already reached the turn,
   or the turn or the new message is `/compact` or `/logout`.
+
+An agent's send never closes an approval the user has not answered. Where a steer would close it,
+because the provider stops the pending tool or restarts the turn, `auto` queues and names the
+approval in `waitingApproval`, and `steer` fails with `thread_not_sendable`. `restart` always fails
+while an approval waits. The same holds for a `/goal` command that would stop the turn. A
+refusal is final: a send to a linked environment is not retried after one.
 
 The target runtime and interaction modes may not be broader than the caller's.
 Stable command and message IDs are derived from `clientRequestId` for

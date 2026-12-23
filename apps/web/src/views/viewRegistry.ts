@@ -266,7 +266,7 @@ const DEFINITIONS: { readonly [Id in RegisteredViewId]: ViewDefinition & { reado
     title: VIEW_TITLES["work-map"],
     icon: VIEW_ICONS["work-map"],
     about:
-      "Workmap draws each initiative as a lane of its threads, with their subagents, goals, open questions and what each waits on, as a canvas or a list; settled threads stay hidden until you show them. Initiative shows this thread's initiative: its objective, threads, goals and open questions. Environments shows this thread's workspace, branch, changes, servers and Xwing environments above the work in flight across environments; Activity shows the threads it is related to and when it and its delegates ran; Pull requests checks reviews and checks; and Bitwing, where this connection may read it, shows the tickets this thread links, the group tree, search across every ticket and each ticket's description and comments, read-only.",
+      "Workmap draws each arc as a lane of its threads, with their subagents, goals, open questions and what each waits on, as a canvas or a list; settled threads stay hidden until you show them. Arc shows this thread's arc: its objective, threads, goals and open questions. Environments shows this thread's workspace, branch, changes, servers and Xwing environments above the work in flight across environments; Activity shows the threads it is related to and when it and its delegates ran; Pull requests checks reviews and checks; and Bitwing, where this connection may read it, shows the tickets this thread links, the group tree, search across every ticket and each ticket's description and comments, read-only.",
     scope: "global",
     compactBelowPx: 520,
     minWidthPx: 280,

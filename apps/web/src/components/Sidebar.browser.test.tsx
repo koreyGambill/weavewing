@@ -1,5 +1,6 @@
 import appCss from "../index.css?inline";
 import { useSensor } from "@dnd-kit/core";
+import type { Atom } from "effect/reactivity";
 import {
   BearerConnectionTarget,
   type EnvironmentServerConfig,
@@ -29,11 +30,7 @@ import { makeThreadFixture } from "../test-fixtures";
 import { useHandleNewThread } from "../hooks/useHandleNewThread";
 import * as scratchProject from "../hooks/useScratchProject";
 import { useNowMinute } from "../hooks/useNowMinute";
-import {
-  __setClientSettingsForTests,
-  getClientSettings,
-  updateClientSettings,
-} from "../hooks/useSettings";
+import { __setClientSettingsForTests, getClientSettings } from "../hooks/useSettings";
 import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
 import { AppAtomRegistryProvider, appAtomRegistry } from "../rpc/atomRegistry";
 import { useProjects, useServerConfigs, useQuietThreadShells } from "../state/entities";
@@ -47,6 +44,8 @@ import { readEnvironmentScope, useEnvironmentScope } from "../state/session";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
 import type { Project } from "../types";
+import { DEFAULT_SIDEBAR_LIST } from "./sidebar/sidebarFields";
+import { updateSidebarSetting } from "../hooks/useSidebarList";
 import Sidebar from "./Sidebar";
 import { THREAD_JUMP_HINT_SHOW_DELAY_MS } from "./Sidebar.logic";
 import { THREAD_SIDEBAR_MIN_WIDTH } from "./threadSidebarWidth";
@@ -54,8 +53,6 @@ import { useThreadRunningTerminalIds } from "../state/terminalSessions";
 import { SortableThreadRow } from "./sidebar/SidebarThreadRow";
 import { groupProjectionsAtom } from "../state/groups";
 import { waitingCardsEnvironmentIdsAtom } from "../state/threadQuestions";
-import { useThreadHasUnsentDraft } from "../composerDraftStore";
-import { SidebarRowSettings } from "./settings/SidebarRowSettings";
 import { Sidebar as SidebarFrame, SidebarProvider } from "./ui/sidebar";
 
 vi.mock(import("../state/olderSettledShelf"), async (original) => {
@@ -167,13 +164,6 @@ function installGroupProjection(
     typeof import("effect/reactivity").Atom.make<Map<EnvironmentId, GroupProjection>>
   >;
   stack.defer(appAtomRegistry.mount(atom));
-  const presentationKey = "weave:sidebar:group-presentation:v1";
-  const previous = localStorage.getItem(presentationKey);
-  stack.defer(() => {
-    if (previous === null) localStorage.removeItem(presentationKey);
-    else localStorage.setItem(presentationKey, previous);
-  });
-  localStorage.removeItem(presentationKey);
   appAtomRegistry.set(atom, new Map([[host.environmentId, projection]]));
   stack.defer(() => appAtomRegistry.set(atom, new Map()));
 }
@@ -188,21 +178,21 @@ describe("sidebar header new thread", () => {
       opens: "default place",
     },
     {
-      mode: "boring",
+      mode: "by project",
       current: false,
       button: "New thread in idle",
       tooltip: "New thread in idle",
       opens: "default place",
     },
     {
-      mode: "boring",
+      mode: "by project",
       current: true,
       button: "New thread in active",
       tooltip: "New thread in active",
       opens: "current project",
     },
     {
-      mode: "boring",
+      mode: "by project",
       current: false,
       button: "New thread in current project",
       tooltip: "No current project, so this starts in idle",
@@ -214,7 +204,10 @@ describe("sidebar header new thread", () => {
     stack.defer(() => __setClientSettingsForTests(previousSettings));
     __setClientSettingsForTests({
       ...DEFAULT_CLIENT_SETTINGS,
-      boringSidebarEnabled: scenario.mode === "boring",
+      sidebarList: {
+        ...DEFAULT_SIDEBAR_LIST,
+        group: scenario.mode === "by project" ? "project" : "arcs",
+      },
     });
     const projects = [project("active"), project("idle")];
     const currentProjectRef = {
@@ -323,549 +316,72 @@ it("opens the detail stream on row intent and releases it after leaving", async 
   expect(release).toHaveBeenCalledTimes(2);
 });
 
-it("lets the View menu hide and restore the thread icon", async () => {
-  const activeProject = project("active");
-  vi.mocked(useProjects).mockReturnValue([activeProject]);
-  vi.mocked(useQuietThreadShells).mockReturnValue([threadShell(activeProject.id, 0)]);
-  vi.mocked(useThreadRouteTarget).mockReturnValue(null);
-
-  const previousSettings = getClientSettings();
-  using settings = new DisposableStack();
-  settings.defer(() => __setClientSettingsForTests(previousSettings));
-  const groupByKey = "weave:sidebar:group-by";
-  const previousGroupBy = localStorage.getItem(groupByKey);
-  settings.defer(() => {
-    if (previousGroupBy === null) localStorage.removeItem(groupByKey);
-    else localStorage.setItem(groupByKey, previousGroupBy);
-  });
-  __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
-
-  await using screen = await render(
-    <SidebarProvider>
-      <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
-    </SidebarProvider>,
-  );
-  const row = screen.getByRole("button", { name: /^Thread 0/ }).element();
-  const icon = () => row.querySelector("svg[role=img]");
-  expect(icon()).not.toBeNull();
-  await userEvent.click(screen.getByRole("button", { name: /^View:/ }));
-  const showIcon = screen.getByRole("menuitemcheckbox", { name: "Thread icon" });
-  await expect.element(showIcon).toHaveAttribute("aria-checked", "true");
-  await userEvent.click(showIcon);
-  await expect.element(showIcon).toHaveAttribute("aria-checked", "false");
-  await vi.waitFor(() => expect(icon()).toBeNull());
-
-  await userEvent.click(showIcon);
-  await expect.element(showIcon).toHaveAttribute("aria-checked", "true");
-  await userEvent.keyboard("{Escape}");
-  await vi.waitFor(() => expect(icon()).not.toBeNull());
-  await userEvent.click(screen.getByRole("button", { name: /^View:/ }));
-  await userEvent.click(screen.getByRole("menuitemradio", { name: "Project", exact: true }));
-  await userEvent.click(screen.getByRole("button", { name: /^View: grouped by project/ }));
-  await expect.element(showIcon).toHaveAttribute("aria-checked", "true");
-  await expect.element(screen.getByRole("menuitemcheckbox", { name: "Dense rows" })).toBeDisabled();
-  await expect
-    .element(screen.getByRole("menuitemcheckbox", { name: "Ungrouped header" }))
-    .toBeDisabled();
-});
-
-it("keeps each group disclosure before its name when toggled", async () => {
-  const activeProject = project("active");
-  const thread = threadShell(activeProject.id, 0);
-  vi.mocked(useProjects).mockReturnValue([activeProject]);
-  vi.mocked(useQuietThreadShells).mockReturnValue([thread]);
-  vi.mocked(useThreadRouteTarget).mockReturnValue(null);
-
-  using storage = new DisposableStack();
-  installGroupProjection(storage, activeProject, thread.id, "Planning");
-  const key = "weave:sidebar:group-by";
-  const previous = localStorage.getItem(key);
-  storage.defer(() => {
-    if (previous === null) localStorage.removeItem(key);
-    else localStorage.setItem(key, previous);
-  });
-  localStorage.setItem(key, JSON.stringify("named"));
-
-  await using screen = await render(
-    <AppAtomRegistryProvider>
-      <style>{appCss}</style>
-      <SidebarProvider>
-        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
-      </SidebarProvider>
-    </AppAtomRegistryProvider>,
-  );
-  for (const [name, grouping] of [
-    ["Planning", null],
-    ["active", "Project"],
-    ["Unlabeled", "Label"],
-  ] as const) {
-    if (grouping !== null) {
-      await userEvent.click(screen.getByRole("button", { name: /^View:/ }));
-      await userEvent.click(screen.getByRole("menuitemradio", { name: grouping, exact: true }));
-    }
-    const toggle = screen.getByRole("button", { name: new RegExp(`^${name}(?: [0-9]+)?$`, "i") });
-    await expect.element(toggle).toBeVisible();
-    const button = toggle.element();
-    const disclosureCenter = () => {
-      const icon = button.querySelector("svg.lucide-chevron-down")!.getBoundingClientRect();
-      return icon.left + icon.width / 2 - button.getBoundingClientRect().left;
-    };
-    const nameLeft = () =>
-      toggle.getByText(name, { exact: true }).element().getBoundingClientRect().left -
-      button.getBoundingClientRect().left;
-    const initialCenter = disclosureCenter();
-    expect(initialCenter).toBeLessThan(nameLeft());
-    const expanded = button.getAttribute("aria-expanded");
-    (button as HTMLElement).focus();
-    await userEvent.keyboard("{Enter}");
-    await expect
-      .element(toggle)
-      .toHaveAttribute("aria-expanded", expanded === "true" ? "false" : "true");
-    expect(disclosureCenter()).toBeCloseTo(initialCenter, 0);
-    expect(disclosureCenter()).toBeLessThan(nameLeft());
-  }
-});
-
-it("shows mutually exclusive row display options in the View menu", async () => {
-  const activeProject = project("active");
-  vi.mocked(useProjects).mockReturnValue([activeProject]);
-  vi.mocked(useQuietThreadShells).mockReturnValue([threadShell(activeProject.id, 0)]);
-  vi.mocked(useThreadRouteTarget).mockReturnValue(null);
-
-  using storage = new DisposableStack();
-  const previousSettings = getClientSettings();
-  storage.defer(() => __setClientSettingsForTests(previousSettings));
-  for (const key of [
-    "weave:client-settings:v1",
-    "weave:sidebar:group-by",
-    "weave:sidebar:dense-rows",
-  ]) {
-    const previous = localStorage.getItem(key);
-    storage.defer(() => {
-      if (previous === null) localStorage.removeItem(key);
-      else localStorage.setItem(key, previous);
+it.each(["compact", "detailed"] as const)(
+  "fits %s rows and the search field inside the narrowest sidebar",
+  async (density) => {
+    const activeProject = project("Project with a long workspace name");
+    const threads = [0, 1, 2].map((index) => ({
+      ...threadShell(activeProject.id, index),
+      title: `Late billing hold ${index}: close the mid-heartbeat gap`,
+      hasPendingUserInput: index === 1,
+    }));
+    vi.mocked(useProjects).mockReturnValue([activeProject]);
+    vi.mocked(useQuietThreadShells).mockReturnValue(threads);
+    vi.mocked(useThreadRouteTarget).mockReturnValue(null);
+    using restore = new DisposableStack();
+    const previousSettings = getClientSettings();
+    restore.defer(() => __setClientSettingsForTests(previousSettings));
+    __setClientSettingsForTests({
+      ...DEFAULT_CLIENT_SETTINGS,
+      sidebarList: { ...DEFAULT_SIDEBAR_LIST, density },
     });
-    localStorage.removeItem(key);
-  }
-  __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
 
-  await using screen = await render(
-    <>
-      <style>{appCss}</style>
-      <SidebarRowSettings />
-      <SidebarProvider>
-        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
-      </SidebarProvider>
-    </>,
-  );
-  await userEvent.click(screen.getByRole("button", { name: /^View:/ }));
-  const wrap = screen.getByRole("menuitemcheckbox", { name: "Wrap thread titles" });
-  const dense = screen.getByRole("menuitemcheckbox", { name: "Dense rows" });
-  await userEvent.click(dense);
-  await expect.element(dense).toHaveAttribute("aria-checked", "true");
-  await userEvent.click(wrap);
-  expect(wrap.element()).toHaveAttribute("aria-checked", "true");
-  expect(dense.element()).toHaveAttribute("aria-checked", "false");
-  await userEvent.click(dense);
-  expect(dense.element()).toHaveAttribute("aria-checked", "true");
-  expect(wrap.element()).toHaveAttribute("aria-checked", "false");
-
-  await userEvent.keyboard("{Escape}");
-  const settingsWrap = screen.getByRole("switch", { name: "Wrap thread titles" });
-  await expect.element(settingsWrap).not.toBeChecked();
-  await userEvent.click(settingsWrap);
-  await expect.element(settingsWrap).toBeChecked();
-  const settingsDense = screen.getByRole("switch", { name: "Dense rows" });
-  await expect.element(settingsDense).not.toBeChecked();
-  await userEvent.click(settingsDense);
-  await expect.element(settingsDense).toBeChecked();
-  await expect.element(settingsWrap).not.toBeChecked();
-  await userEvent.click(settingsWrap);
-  await expect.element(settingsDense).not.toBeChecked();
-  await userEvent.click(screen.getByRole("button", { name: /^View:/ }));
-  await expect.element(wrap).toHaveAttribute("aria-checked", "true");
-  await expect.element(dense).toHaveAttribute("aria-checked", "false");
-
-  await userEvent.click(screen.getByRole("menuitemradio", { name: "Project", exact: true }));
-  await userEvent.click(screen.getByRole("button", { name: /^View: grouped by project/ }));
-  await expect.element(dense).toHaveAttribute("aria-checked", "false");
-  await userEvent.keyboard("{Escape}");
-  await expect.element(settingsDense).toBeDisabled();
-  await expect.element(screen.getByText("Project folders use standard rows.")).toBeVisible();
-});
-
-it("keeps thread titles readable across grouping, display, and shelf combinations", async () => {
-  const activeProject = project("Project with a long workspace name");
-  const longTitle =
-    "Review the project layout and verify that the sidebar title wraps across ordinary words";
-  const threads = [
-    { ...threadShell(activeProject.id, 0), title: `Active: ${longTitle}` },
-    {
-      ...threadShell(activeProject.id, 1),
-      title: `Snoozed: ${longTitle}`,
-      snoozedUntil: "2099-01-01T00:00:00.000Z",
-      snoozedAt: "2026-01-01T00:00:00.000Z",
-    },
-    {
-      ...threadShell(activeProject.id, 2),
-      title: `Settled: ${longTitle}`,
-      settledOverride: "settled" as const,
-      settledAt: "2026-01-01T00:00:00.000Z",
-    },
-  ];
-  vi.mocked(useProjects).mockReturnValue([activeProject]);
-  vi.mocked(useQuietThreadShells).mockReturnValue(threads);
-  vi.mocked(useThreadRouteTarget).mockReturnValue(null);
-  vi.mocked(useServerConfigs).mockReturnValue(
-    new Map([
-      [
-        activeProject.environmentId,
-        {
-          scratchWorkspaceRoot: null,
-          shellThreadFamilies: false,
-        } as unknown as EnvironmentServerConfig,
-      ],
-    ]),
-  );
-
-  using restore = new DisposableStack();
-  installGroupProjection(restore, activeProject, threads[0]!.id, "Matrix planning");
-  const previousSettings = getClientSettings();
-  restore.defer(() => __setClientSettingsForTests(previousSettings));
-  for (const [key, value] of [
-    ["weave:client-settings:v1", DEFAULT_CLIENT_SETTINGS],
-    ["weave:sidebar:group-by", "none"],
-    ["weave:sidebar:snoozed-expanded", true],
-    ["weave:sidebar:settled-expanded", true],
-  ] as const) {
-    const previous = localStorage.getItem(key);
-    restore.defer(() => {
-      if (previous === null) localStorage.removeItem(key);
-      else localStorage.setItem(key, previous);
-    });
-    localStorage.setItem(key, JSON.stringify(value));
-  }
-  __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
-
-  await using screen = await render(
-    <AppAtomRegistryProvider>
-      <style>{appCss}</style>
-      <SidebarProvider
-        style={{ height: 700, minHeight: 700, "--sidebar-width": "300px" } as React.CSSProperties}
-      >
-        <SidebarFrame collapsible="none">
-          <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
-        </SidebarFrame>
-      </SidebarProvider>
-    </AppAtomRegistryProvider>,
-  );
-
-  const view = screen.getByRole("button", { name: /^View:/ });
-  const dense = screen.getByRole("menuitemcheckbox", { name: "Dense rows" });
-  for (const grouping of ["Ungrouped", "Named groups", "Project"]) {
-    if (grouping !== "Ungrouped") {
-      await view.click();
-      await screen.getByRole("menuitemradio", { name: grouping, exact: true }).click();
-    }
-    if (grouping === "Named groups") {
-      await expect
-        .element(screen.getByRole("button", { name: /^Matrix planning(?: \d+)?$/ }))
-        .toBeVisible();
-    }
-    if (grouping === "Project") {
-      const folder = screen.getByRole("button", { name: /^Project with a long workspace name/ });
-      if (folder.element().getAttribute("aria-expanded") === "false") {
-        await act(() => (folder.element() as HTMLElement).click());
-      }
-      await view.click();
-      await expect.element(dense).toBeDisabled();
-      await userEvent.keyboard("{Escape}");
-    }
-    for (const display of ["standard", "wrap", "dense"]) {
-      await act(() =>
-        updateClientSettings({
-          sidebarThreadTitleWrap: display === "wrap",
-          sidebarThreadDenseRows: display === "dense",
-        }),
-      );
-      for (const [index, thread] of threads.entries()) {
-        const cell = `${grouping} / ${display} / ${thread.title.split(":")[0]}`;
-        const title = screen.getByText(thread.title, { exact: true });
-        const liveTitle = () =>
-          title.elements().find((element) => element.closest("[data-sidebar-row]"))!;
-        await vi.waitFor(() =>
-          expect(getComputedStyle(liveTitle()).whiteSpace).toBe(
-            display === "wrap" ? "normal" : "nowrap",
-          ),
-        );
-        const node = liveTitle();
-        const row = node.closest("[data-sidebar-row]")!;
-        expect.soft(node, cell).toBeVisible();
-        expect
-          .soft(node.getBoundingClientRect().width, cell)
-          .toBeGreaterThanOrEqual(index === 0 ? 120 : 100);
-        expect.soft(row.getBoundingClientRect().height, cell).toBeLessThan(140);
-        if (grouping === "Project" && display === "dense") {
-          expect.soft(row, cell).toHaveAttribute("data-testid", "sidebar-row-card");
-        }
-        const range = document.createRange();
-        range.selectNodeContents(node);
-        const lines = new Set(Array.from(range.getClientRects(), (rect) => rect.top));
-        if (display === "wrap") {
-          expect.soft(lines.size, cell).toBeGreaterThan(1);
-          for (const word of thread.title.matchAll(/\S+/g)) {
-            range.setStart(node.firstChild!, word.index);
-            range.setEnd(node.firstChild!, word.index + word[0].length);
-            const fragments = Array.from(range.getClientRects());
-            const wordWidth = fragments.reduce((width, rect) => width + rect.width, 0);
-            if (wordWidth <= node.clientWidth) {
-              expect
-                .soft(new Set(fragments.map((rect) => rect.top)).size, `${cell}: ${word[0]}`)
-                .toBe(1);
-            }
+    await using screen = await render(
+      <AppAtomRegistryProvider>
+        <style>{appCss}</style>
+        <SidebarProvider
+          style={
+            {
+              height: 700,
+              minHeight: 700,
+              "--sidebar-width": `${THREAD_SIDEBAR_MIN_WIDTH}px`,
+            } as React.CSSProperties
           }
-        } else {
-          expect.soft(lines.size, cell).toBe(1);
-        }
+        >
+          <SidebarFrame collapsible="none">
+            <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+          </SidebarFrame>
+        </SidebarProvider>
+      </AppAtomRegistryProvider>,
+    );
+    await expect.element(screen.getByText(threads[2]!.title, { exact: true })).toBeVisible();
+    await expect.element(screen.getByText("Waiting for your answer")).toBeVisible();
+    for (const thread of threads) {
+      const row = screen
+        .getByText(thread.title, { exact: true })
+        .element()
+        .closest<HTMLElement>("[data-sidebar-row]")!;
+      const edge = row.getBoundingClientRect().right;
+      for (const element of row.querySelectorAll<HTMLElement>("*")) {
+        const box = element.getBoundingClientRect();
+        if (box.width === 0) continue;
+        expect
+          .soft(box.right, `${thread.title}: ${element.tagName} ${element.className}`)
+          .toBeLessThanOrEqual(edge + 0.5);
       }
     }
-  }
-});
-
-it("fits dense rows and the search field inside the narrowest sidebar", async () => {
-  const activeProject = project("Project with a long workspace name");
-  // Dense rows put a status where the time goes; Input is the widest a row commonly shows.
-  const threads = [0, 1, 2].map((index) => ({
-    ...threadShell(activeProject.id, index),
-    title: `Late billing hold ${index}: close the mid-heartbeat gap`,
-    hasPendingUserInput: index === 1,
-  }));
-  vi.mocked(useProjects).mockReturnValue([activeProject]);
-  vi.mocked(useQuietThreadShells).mockReturnValue(threads);
-  vi.mocked(useThreadRouteTarget).mockReturnValue(null);
-  using restore = new DisposableStack();
-  const previousSettings = getClientSettings();
-  restore.defer(() => __setClientSettingsForTests(previousSettings));
-  const previousGroupBy = localStorage.getItem("weave:sidebar:group-by");
-  restore.defer(() => {
-    if (previousGroupBy === null) localStorage.removeItem("weave:sidebar:group-by");
-    else localStorage.setItem("weave:sidebar:group-by", previousGroupBy);
-  });
-  localStorage.setItem("weave:sidebar:group-by", JSON.stringify("none"));
-  __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, sidebarThreadDenseRows: true });
-
-  await using screen = await render(
-    <AppAtomRegistryProvider>
-      <style>{appCss}</style>
-      <SidebarProvider
-        style={
-          {
-            height: 700,
-            minHeight: 700,
-            "--sidebar-width": `${THREAD_SIDEBAR_MIN_WIDTH}px`,
-          } as React.CSSProperties
-        }
-      >
-        <SidebarFrame collapsible="none">
-          <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
-        </SidebarFrame>
-      </SidebarProvider>
-    </AppAtomRegistryProvider>,
-  );
-  await expect.element(screen.getByText(threads[2]!.title, { exact: true })).toBeVisible();
-  await expect.element(screen.getByText("Input", { exact: true })).toBeInTheDocument();
-  for (const thread of threads) {
-    const row = screen
-      .getByText(thread.title, { exact: true })
-      .element()
-      .closest<HTMLElement>("[data-sidebar-row]")!;
-    expect.soft(row, thread.title).toHaveAttribute("data-testid", "sidebar-row-folder");
-    const edge = row.getBoundingClientRect().right;
-    for (const element of row.querySelectorAll<HTMLElement>("*")) {
-      const box = element.getBoundingClientRect();
-      if (box.width === 0) continue;
-      expect
-        .soft(box.right, `${thread.title}: ${element.tagName} ${element.className}`)
-        .toBeLessThanOrEqual(edge + 0.5);
-    }
-  }
-  const search = screen
-    .getByRole("combobox", { name: "Search threads" })
-    .element() as HTMLInputElement;
-  const probe = document.createElement("span");
-  probe.style.font = getComputedStyle(search).font;
-  probe.style.whiteSpace = "pre";
-  probe.textContent = search.placeholder;
-  document.body.append(probe);
-  restore.defer(() => probe.remove());
-  expect(probe.getBoundingClientRect().width).toBeLessThanOrEqual(search.clientWidth);
-});
-
-it("keeps the project label readable beside a draft and mixed collaboration icons", async () => {
-  const activeProject = project("design-demo-workspace");
-  const thread = {
-    ...threadShell(activeProject.id, 0),
-    title: "Design choices demo",
-    waitingCounts: { question: 2, task: 1, answer: 1 },
-    recordDraftCount: 3,
-  };
-  vi.mocked(useProjects).mockReturnValue([activeProject]);
-  vi.mocked(useQuietThreadShells).mockReturnValue([thread]);
-  vi.mocked(useThreadRouteTarget).mockReturnValue(null);
-  using _draft = vi.mocked(useThreadHasUnsentDraft).mockReturnValue(true);
-  using restore = new DisposableStack();
-  const waitingCards = waitingCardsEnvironmentIdsAtom as ReturnType<
-    typeof import("effect/reactivity").Atom.make<ReadonlyArray<EnvironmentId>>
-  >;
-  restore.defer(appAtomRegistry.mount(waitingCards));
-  appAtomRegistry.set(waitingCards, [EnvironmentId.make("local")]);
-  restore.defer(() => appAtomRegistry.set(waitingCards, []));
-  const previousGroupBy = localStorage.getItem("weave:sidebar:group-by");
-  restore.defer(() => {
-    if (previousGroupBy === null) localStorage.removeItem("weave:sidebar:group-by");
-    else localStorage.setItem("weave:sidebar:group-by", previousGroupBy);
-  });
-  localStorage.setItem("weave:sidebar:group-by", JSON.stringify("none"));
-
-  await using screen = await render(
-    <AppAtomRegistryProvider>
-      <style>{appCss}</style>
-      <SidebarProvider
-        style={{ height: 700, minHeight: 700, "--sidebar-width": "256px" } as React.CSSProperties}
-      >
-        <SidebarFrame collapsible="none">
-          <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
-        </SidebarFrame>
-      </SidebarProvider>
-    </AppAtomRegistryProvider>,
-  );
-  await expect.element(screen.getByText("Decision", { exact: true })).not.toBeInTheDocument();
-  await expect.element(screen.getByLabelText("Unsent draft")).toBeInTheDocument();
-  const row = screen.getByTestId("sidebar-row-card").element();
-  for (const name of ["Open Questions (2)", "Open Answers (1)", "Open Tasks (1)"]) {
-    await expect.element(screen.getByRole("button", { name })).toBeVisible();
-  }
-  // Record proposals stay in Overrides, with no mark on the row.
-  await expect
-    .element(screen.getByRole("button", { name: /^Open Decisions/ }))
-    .not.toBeInTheDocument();
-  // Every icon shows whole or not at all, never cut to a sliver by a clipping parent.
-  for (const icon of row.querySelectorAll<SVGElement>("svg")) {
-    const box = icon.getBoundingClientRect();
-    if (box.width === 0) continue;
-    let clip = icon.parentElement;
-    while (clip && clip !== row && getComputedStyle(clip).overflow === "visible") {
-      clip = clip.parentElement;
-    }
-    if (!clip || clip === row) continue;
-    const bounds = clip.getBoundingClientRect();
-    const inside =
-      box.left >= bounds.left - 0.5 &&
-      box.right <= bounds.right + 0.5 &&
-      box.top >= bounds.top - 0.5 &&
-      box.bottom <= bounds.bottom + 0.5;
-    const outside =
-      box.right <= bounds.left + 0.5 ||
-      box.left >= bounds.right - 0.5 ||
-      box.bottom <= bounds.top + 0.5 ||
-      box.top >= bounds.bottom - 0.5;
-    expect
-      .soft(
-        inside || outside,
-        `${icon.getAttribute("class")} in ${clip.className}: ${JSON.stringify([box, bounds])}`,
-      )
-      .toBe(true);
-  }
-  const label = Array.from(row.querySelectorAll<HTMLElement>("span")).find(
-    (element) => element.textContent === activeProject.title,
-  )!;
-  // Wide enough for a few characters, never a lone letter.
-  expect(label.getBoundingClientRect().width).toBeGreaterThanOrEqual(40);
-  const edge = row.getBoundingClientRect().right;
-  for (const element of row.querySelectorAll<HTMLElement>("*")) {
-    const box = element.getBoundingClientRect();
-    if (box.width === 0) continue;
-    expect
-      .soft(box.right, `${element.tagName} ${element.className}`)
-      .toBeLessThanOrEqual(edge + 0.5);
-  }
-});
-
-it("lays wrapped snoozed and settled titles out in standard thread cards", async () => {
-  await page.viewport(1280, 800);
-  const activeProject = project("active");
-  const longTitle = "A long title with enough words to wrap across several lines of the sidebar";
-  const threads = [
-    { ...threadShell(activeProject.id, 0), title: `Active: ${longTitle}` },
-    {
-      ...threadShell(activeProject.id, 1),
-      title: `Snoozed: ${longTitle}`,
-      snoozedUntil: "2099-01-01T00:00:00.000Z",
-      snoozedAt: "2026-01-01T00:00:00.000Z",
-    },
-    {
-      ...threadShell(activeProject.id, 2),
-      title: `Settled: ${longTitle}`,
-      settledOverride: "settled" as const,
-      settledAt: "2026-01-01T00:00:00.000Z",
-    },
-  ];
-  vi.mocked(useProjects).mockReturnValue([activeProject]);
-  vi.mocked(useQuietThreadShells).mockReturnValue(threads);
-  vi.mocked(useThreadRouteTarget).mockReturnValue(null);
-  vi.mocked(useServerConfigs).mockReturnValue(
-    new Map([
-      [
-        activeProject.environmentId,
-        {
-          scratchWorkspaceRoot: null,
-          shellThreadFamilies: false,
-        } as unknown as EnvironmentServerConfig,
-      ],
-    ]),
-  );
-
-  const previousSettings = getClientSettings();
-  using settings = new DisposableStack();
-  settings.defer(() => __setClientSettingsForTests(previousSettings));
-  __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, sidebarThreadTitleWrap: true });
-
-  await using screen = await render(
-    <>
-      <style>{appCss}</style>
-      <SidebarProvider style={{ height: 700, minHeight: 700 }}>
-        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
-      </SidebarProvider>
-    </>,
-  );
-  for (const shelf of ["snoozed", "settled"]) {
-    const header = screen.container.querySelector<HTMLElement>(
-      `[data-sidebar-row="shelf:${shelf}"]`,
-    );
-    expect(header?.firstElementChild).toHaveClass("lucide-chevron-down");
-    if (header?.getAttribute("aria-expanded") === "false") await act(() => header.click());
-  }
-
-  for (const thread of threads) {
-    const title = screen.getByText(thread.title, { exact: true });
-    await expect.element(title).toBeVisible();
-    const row = title.element().closest("[data-sidebar-row]");
-    if (thread.title.startsWith("Snoozed:")) {
-      expect(row).toHaveAttribute("data-sidebar-parent", "shelf:snoozed");
-    }
-    if (thread.title.startsWith("Settled:")) {
-      expect(row).toHaveAttribute("data-sidebar-parent", "shelf:settled");
-    }
-    expect(row).toHaveAttribute("data-testid", "sidebar-row-card");
-    const lines = document.createRange();
-    lines.selectNodeContents(title.element());
-    expect(lines.getClientRects().length).toBeGreaterThan(1);
-  }
-  await expect.element(screen.getByRole("button", { name: "Wake thread now" })).toBeInTheDocument();
-  await expect
-    .element(screen.getByRole("button", { name: "Un-settle thread" }))
-    .toBeInTheDocument();
-});
+    const search = screen
+      .getByRole("combobox", { name: "Search threads" })
+      .element() as HTMLInputElement;
+    const probe = document.createElement("span");
+    probe.style.font = getComputedStyle(search).font;
+    probe.style.whiteSpace = "pre";
+    probe.textContent = search.placeholder;
+    document.body.append(probe);
+    restore.defer(() => probe.remove());
+    expect(probe.getBoundingClientRect().width).toBeLessThanOrEqual(search.clientWidth);
+  },
+);
 
 it("alternates the current thread border color only on ordinary row clicks", async () => {
   await page.viewport(1280, 800);
@@ -1066,6 +582,11 @@ describe("sidebar computer filter", () => {
       routeThreadRef?: ScopedThreadRef;
       chosen?: readonly string[];
       desktop?: boolean;
+      laptopTags?: readonly string[];
+      deskNeedsYou?: boolean;
+      /** Makes the desk thread a remote helper of the laptop one. */
+      deskHelps?: boolean;
+      noDeskThread?: boolean;
     } = {},
   ) {
     const projects = [
@@ -1080,13 +601,28 @@ describe("sidebar computer filter", () => {
         id: laptopThreadId,
         projectId: projects[0]!.id,
         title: "Laptop thread",
+        tags: [...(options.laptopTags ?? [])],
       }),
-      makeThreadFixture({
-        environmentId: desk,
-        id: deskThreadId,
-        projectId: projects[1]!.id,
-        title: "Desk thread",
-      }),
+      ...(options.noDeskThread
+        ? []
+        : [
+            makeThreadFixture({
+              environmentId: desk,
+              id: deskThreadId,
+              projectId: projects[1]!.id,
+              title: "Desk thread",
+              hasPendingUserInput: options.deskNeedsYou === true,
+              ...(options.deskHelps
+                ? {
+                    delegatedFrom: {
+                      environmentId: laptop,
+                      threadId: laptopThreadId,
+                      title: "Laptop thread",
+                    },
+                  }
+                : {}),
+            }),
+          ]),
     ]);
     const routeThreadRef = options.routeThreadRef ?? {
       environmentId: laptop,
@@ -1178,7 +714,8 @@ describe("sidebar computer filter", () => {
   );
   // The filter's popup renders in a portal, outside the sidebar's container.
   const openFilter = (screen: { getByRole: typeof page.getByRole }) =>
-    userEvent.click(screen.getByRole("combobox", { name: /^Filter threads by project/ }));
+    userEvent.click(screen.getByRole("button", { name: /^Filter threads/ }));
+  const filterRow = (name: string) => page.getByRole("region", { name });
 
   it("lists servers under their computer and hides threads from servers left out", async () => {
     using stack = new DisposableStack();
@@ -1205,22 +742,24 @@ describe("sidebar computer filter", () => {
     await userEvent.keyboard("{Escape}");
 
     await openFilter(screen);
-    const computers = page.getByRole("group", { name: "Computers" });
-    await expect.element(computers.getByText("laptop")).toBeVisible();
-    await expect.element(computers.getByText("desk-pc")).toBeVisible();
+    const computers = filterRow("Computers");
     const local = computers.getByRole("button", { name: "WSL", exact: true });
-    expect(local.element()).toHaveAttribute("aria-description", "On this computer");
+    await expect.element(local).toHaveAttribute("aria-description", "On this computer");
     expect(computers.getByRole("button", { name: "Remote WSL" }).element()).toHaveAttribute(
       "aria-description",
       "On another computer",
     );
+    await userEvent.click(computers.getByRole("combobox", { name: "All computers" }));
+    await expect.element(page.getByText("laptop", { exact: true })).toBeVisible();
+    await expect.element(page.getByText("desk-pc", { exact: true })).toBeVisible();
+    await userEvent.keyboard("{Escape}");
     await userEvent.click(local);
 
     await expect.element(screen.getByText("Desk thread")).not.toBeInTheDocument();
     await expect.element(screen.getByText("Laptop thread").first()).toBeVisible();
     expect(useUiStateStore.getState().sidebarEnvironmentScopeIds).toEqual([laptop]);
     await expect
-      .element(screen.getByRole("combobox", { name: /computers: WSL/ }))
+      .element(screen.getByRole("button", { name: /^Filter threads.*computers: WSL/ }))
       .toBeInTheDocument();
   });
 
@@ -1232,13 +771,12 @@ describe("sidebar computer filter", () => {
     expect(row).toHaveAttribute("aria-label", expect.stringContaining("Computer locality unknown"));
 
     await openFilter(screen);
-    const computers = page.getByRole("group", { name: "Computers" });
     await expect
-      .element(computers.getByRole("button", { name: "WSL", exact: true }))
+      .element(filterRow("Computers").getByRole("button", { name: "WSL", exact: true }))
       .toHaveAttribute("aria-description", "Computer locality unknown");
   });
 
-  it("keeps a remembered choice, needs the project filter to match too, and clears on Show all", async () => {
+  it("keeps a remembered choice, needs the project filter to match too, and clears it all", async () => {
     using stack = new DisposableStack();
     computerFixture(stack, { chosen: [laptop] });
     await using screen = await render(sidebar());
@@ -1247,21 +785,114 @@ describe("sidebar computer filter", () => {
 
     // beta lives on the desk server, which the computer filter leaves out: nothing matches both.
     await openFilter(screen);
-    await userEvent.click(page.getByRole("option", { name: /^beta/ }));
-    await expect.element(screen.getByText("Laptop thread")).not.toBeInTheDocument();
-    await expect.element(screen.getByText("Desk thread")).not.toBeInTheDocument();
-    await openFilter(screen);
-    await userEvent.click(page.getByRole("option", { name: /^alpha/ }));
+    const count = page.getByRole("dialog", { name: "Filter threads" }).getByRole("status");
+    await expect.element(count).toHaveTextContent("1 of 2 open threads");
+    await userEvent.click(filterRow("Projects").getByRole("button", { name: "beta" }));
+    await expect.element(count).toHaveTextContent("0 of 2 open threads");
+    await expect.element(screen.getByText("No open threads match the filters")).toBeVisible();
+    await userEvent.click(filterRow("Projects").getByRole("button", { name: "alpha" }));
     await expect.element(screen.getByText("Laptop thread").first()).toBeVisible();
 
-    await openFilter(screen);
-    await userEvent.click(page.getByRole("option", { name: /^All projects/ }));
-    await openFilter(screen);
-    await userEvent.click(
-      page.getByRole("group", { name: "Computers" }).getByRole("button", { name: "Show all" }),
-    );
+    await userEvent.click(page.getByRole("button", { name: "Clear", exact: true }));
     await expect.element(screen.getByText("Desk thread").first()).toBeVisible();
     expect(useUiStateStore.getState().sidebarEnvironmentScopeIds).toEqual([]);
+    expect(useUiStateStore.getState().sidebarProjectScopeKeys).toEqual([]);
+  });
+
+  it("filters by the only label there is", async () => {
+    using stack = new DisposableStack();
+    computerFixture(stack, { laptopTags: ["urgent"] });
+    stack.defer(() => localStorage.removeItem("weave:sidebar:label-filter"));
+    await using screen = await render(sidebar());
+    await openFilter(screen);
+    await userEvent.click(filterRow("Labels").getByRole("button", { name: "urgent" }));
+    await expect.element(screen.getByText("Desk thread")).not.toBeInTheDocument();
+    await expect.element(screen.getByText("Laptop thread").first()).toBeVisible();
+  });
+
+  it("says that the filter hides a thread that needs you, and shows it", async () => {
+    using stack = new DisposableStack();
+    computerFixture(stack, { chosen: [laptop], deskNeedsYou: true });
+    await using screen = await render(sidebar());
+    await expect.element(screen.getByText("Laptop thread").first()).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: "1 hidden thread needs you" }));
+    await expect.element(screen.getByText("Desk thread").first()).toBeVisible();
+    await expect.element(screen.getByText("1 hidden thread needs you")).not.toBeInTheDocument();
+  });
+
+  it("goes to the listed parent of a hidden helper that needs you, also from a search", async () => {
+    using stack = new DisposableStack();
+    computerFixture(stack, { chosen: [desk], deskNeedsYou: true, deskHelps: true });
+    await using screen = await render(sidebar());
+    await userEvent.fill(screen.getByRole("combobox", { name: "Search threads" }), "zzz");
+    await expect.element(screen.getByText("No threads found")).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: "1 hidden thread needs you" }));
+    await expect.element(screen.getByText("Laptop thread").first()).toBeVisible();
+  });
+
+  it("keeps remote agents shown to go to one that needs you", async () => {
+    using stack = new DisposableStack();
+    localStorage.setItem("weave:sidebar:remote-subagents", JSON.stringify("show"));
+    stack.defer(() => localStorage.removeItem("weave:sidebar:remote-subagents"));
+    computerFixture(stack, { chosen: [laptop], deskNeedsYou: true, deskHelps: true });
+    await using screen = await render(sidebar());
+    await userEvent.click(screen.getByRole("button", { name: "1 hidden thread needs you" }));
+    await expect.element(screen.getByText("Desk thread").first()).toBeVisible();
+  });
+
+  it("lets go of a saved filter by a project with no threads", async () => {
+    using stack = new DisposableStack();
+    const settings = getClientSettings();
+    stack.defer(() => __setClientSettingsForTests(settings));
+    computerFixture(stack, { noDeskThread: true });
+    await using screen = await render(sidebar());
+    await openFilter(screen);
+    await userEvent.click(filterRow("Projects").getByRole("button", { name: "beta" }));
+    await userEvent.click(page.getByRole("button", { name: "Save filter" }));
+    await userEvent.fill(page.getByRole("textbox", { name: "Name of the filter" }), "Beta");
+    await userEvent.keyboard("{Enter}");
+    // The panel covers the button in a window this narrow.
+    (screen.getByRole("button", { name: "Show all projects" }).element() as HTMLElement).focus();
+    await userEvent.keyboard("{Enter}");
+    await userEvent.click(filterRow("Projects").getByRole("button", { name: "alpha" }));
+    await expect.element(page.getByRole("button", { name: "Save filter" })).toBeVisible();
+  });
+
+  it("lets go of a saved filter cleared from the empty list", async () => {
+    using stack = new DisposableStack();
+    const settings = getClientSettings();
+    stack.defer(() => __setClientSettingsForTests(settings));
+    computerFixture(stack, { chosen: [laptop] });
+    await using screen = await render(sidebar());
+    await openFilter(screen);
+    await userEvent.click(filterRow("Projects").getByRole("button", { name: "beta" }));
+    await userEvent.click(page.getByRole("button", { name: "Save filter" }));
+    await userEvent.fill(page.getByRole("textbox", { name: "Name of the filter" }), "Nothing");
+    await userEvent.keyboard("{Enter}");
+    await userEvent.click(screen.getByRole("button", { name: "Clear filters" }));
+    await userEvent.click(filterRow("Projects").getByRole("button", { name: "alpha" }));
+    await expect.element(page.getByRole("button", { name: "Save filter" })).toBeVisible();
+    await expect
+      .element(page.getByRole("button", { name: "Nothing", exact: true }))
+      .toHaveAttribute("aria-pressed", "false");
+  });
+
+  it("goes back to a saved filter and leaves how the list looks alone", async () => {
+    using stack = new DisposableStack();
+    computerFixture(stack, { chosen: [desk] });
+    await using screen = await render(sidebar());
+    await openFilter(screen);
+    await userEvent.click(page.getByRole("button", { name: "Save filter" }));
+    await userEvent.fill(page.getByRole("textbox", { name: "Name of the filter" }), "Desk only");
+    await userEvent.keyboard("{Enter}");
+    await userEvent.click(page.getByRole("button", { name: "Clear", exact: true }));
+    await expect.element(screen.getByText("Laptop thread").first()).toBeVisible();
+
+    updateSidebarSetting("sidebarList", () => ({ ...DEFAULT_SIDEBAR_LIST, density: "detailed" }));
+    await userEvent.click(page.getByRole("button", { name: "Desk only", exact: true }));
+    await expect.element(screen.getByText("Laptop thread")).not.toBeInTheDocument();
+    expect(useUiStateStore.getState().sidebarEnvironmentScopeIds).toEqual([desk]);
+    expect(getClientSettings().sidebarList?.density).toBe("detailed");
   });
 
   it("shows the group projection for the chosen server while filtered", async () => {
@@ -1277,7 +908,7 @@ describe("sidebar computer filter", () => {
       <AppAtomRegistryProvider>{sidebar()}</AppAtomRegistryProvider>,
     );
 
-    await expect.element(screen.getByRole("button", { name: /^Mixed\s*1$/ })).toBeVisible();
+    await expect.element(screen.getByRole("button", { name: "Mixed", exact: true })).toBeVisible();
     await expect.element(screen.getByText("Laptop thread").first()).toBeVisible();
     await expect.element(screen.getByText("Desk thread")).not.toBeInTheDocument();
   });
@@ -1293,7 +924,7 @@ describe("sidebar computer filter", () => {
     await expect.element(screen.getByText("Desk thread").first()).toBeVisible();
     expect(useUiStateStore.getState().sidebarEnvironmentScopeIds).toEqual([laptop]);
     await expect
-      .element(screen.getByRole("combobox", { name: /computers: WSL/ }))
+      .element(screen.getByRole("button", { name: /^Filter threads.*computers: WSL/ }))
       .toBeInTheDocument();
   });
 });
@@ -1343,6 +974,156 @@ describe("sidebar thread rename", () => {
 
       await expect.element(input).not.toBeInTheDocument();
       expect(updateMetadata).not.toHaveBeenCalled();
+    },
+  );
+});
+
+it("keeps a row's details on one line while its title wraps", async () => {
+  const activeProject = project("active");
+  const branch = "feature/late-billing-hold-close-the-mid-heartbeat-gap";
+  const thread = {
+    ...threadShell(activeProject.id, 0),
+    title: "Late billing hold: close the mid-heartbeat gap before the next invoice run",
+    branch,
+    tags: ["design", "web"],
+  };
+  vi.mocked(useProjects).mockReturnValue([activeProject]);
+  vi.mocked(useQuietThreadShells).mockReturnValue([thread]);
+  vi.mocked(useThreadRouteTarget).mockReturnValue(null);
+  using restore = new DisposableStack();
+  const previousSettings = getClientSettings();
+  restore.defer(() => __setClientSettingsForTests(previousSettings));
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    sidebarList: {
+      ...DEFAULT_SIDEBAR_LIST,
+      density: "detailed",
+      changes: { compact: {}, detailed: { wrap: true, labels: true, branch: true } },
+    },
+  });
+  await using screen = await render(
+    <AppAtomRegistryProvider>
+      <style>{appCss}</style>
+      <SidebarProvider style={{ "--sidebar-width": "285px" } as React.CSSProperties}>
+        <SidebarFrame collapsible="none">
+          <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+        </SidebarFrame>
+      </SidebarProvider>
+    </AppAtomRegistryProvider>,
+  );
+  const heightOf = (text: string) =>
+    screen.getByText(text, { exact: true }).element().getBoundingClientRect().height;
+  await expect.element(screen.getByText(branch, { exact: true })).toBeVisible();
+  expect(heightOf(thread.title)).toBeGreaterThan(24);
+  expect(heightOf(branch)).toBeLessThan(24);
+  expect(heightOf("design, web")).toBeLessThan(24);
+});
+
+it.each(["computer", "project"] as const)(
+  "says on a closed %s heading that a thread in it waits for the user",
+  async (group) => {
+    const activeProject = project("active");
+    // Only the card says so; the thread's own status is quiet.
+    const waiting: EnvironmentThreadShell = {
+      ...threadShell(activeProject.id, 0),
+      waiting: [
+        {
+          kind: "question",
+          ref: "Q1",
+          key: "Q1",
+          title: "Pick a color",
+          state: "open",
+          since: "2026-01-01T00:00:00.000Z",
+        },
+      ],
+    } as unknown as EnvironmentThreadShell;
+    vi.mocked(useProjects).mockReturnValue([activeProject]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([waiting]);
+    vi.mocked(useThreadRouteTarget).mockReturnValue(null);
+    using restore = new DisposableStack();
+    const previousSettings = getClientSettings();
+    restore.defer(() => __setClientSettingsForTests(previousSettings));
+    restore.defer(() => localStorage.removeItem("weave:sidebar:group-by-collapsed"));
+    const cards = waitingCardsEnvironmentIdsAtom as Atom.Writable<ReadonlyArray<EnvironmentId>>;
+    appAtomRegistry.set(cards, [activeProject.environmentId]);
+    restore.defer(() => appAtomRegistry.set(cards, []));
+    __setClientSettingsForTests({
+      ...previousSettings,
+      sidebarList: { ...DEFAULT_SIDEBAR_LIST, group },
+    });
+    await using screen = await render(
+      <AppAtomRegistryProvider>
+        <SidebarProvider>
+          <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+        </SidebarProvider>
+      </AppAtomRegistryProvider>,
+    );
+    const row = screen.getByRole("button", { name: /^Thread 0/ });
+    await expect.element(row).toBeVisible();
+    const heading = screen.container.querySelector("li[data-sidebar-group-header] > button")!;
+    expect(heading.textContent).not.toContain("needs you");
+    await act(() => (heading as HTMLElement).click());
+    await expect.element(row).not.toBeInTheDocument();
+    expect(heading.textContent).toContain("needs you");
+    // The strip that counts needs out of view reads this mark.
+    expect(heading.parentElement!.dataset.sidebarNeeds).toContain("thread-0");
+    await act(() => (heading as HTMLElement).click());
+  },
+);
+
+describe("the open thread in a shelf", () => {
+  const activeProject = project("active");
+  const parked = (state: "settled" | "snoozed", index: number) =>
+    makeThreadFixture({
+      environmentId: activeProject.environmentId,
+      projectId: activeProject.id,
+      id: ThreadId.make(`${state}-${index}`),
+      title: `Parked ${state} ${index}`,
+      ...(state === "settled"
+        ? { settledOverride: "settled", settledAt: "2026-01-01T00:00:00.000Z" }
+        : { snoozedAt: "2026-01-01T00:00:00.000Z", snoozedUntil: "2999-01-01T00:00:00.000Z" }),
+    });
+
+  it.each(["settled", "snoozed"] as const)(
+    "stays visible while %s is closed, and past its first page",
+    async (state) => {
+      const threads = Array.from({ length: 40 }, (_, index) => parked(state, index));
+      const open = threads[39]!;
+      vi.mocked(useProjects).mockReturnValue([activeProject]);
+      vi.mocked(useQuietThreadShells).mockReturnValue(threads);
+      vi.mocked(useThreadRouteTarget).mockReturnValue({
+        kind: "server",
+        threadRef: { environmentId: activeProject.environmentId, threadId: open.id },
+      });
+      vi.mocked(useServerConfigs).mockReturnValue(
+        new Map([
+          [
+            activeProject.environmentId,
+            {
+              scratchWorkspaceRoot: null,
+              shellThreadFamilies: false,
+            } as unknown as EnvironmentServerConfig,
+          ],
+        ]),
+      );
+      await using screen = await render(
+        <SidebarProvider>
+          <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+        </SidebarProvider>,
+      );
+      const rows = () =>
+        [...screen.container.querySelectorAll("[data-thread-item]")].map((row) =>
+          row.getAttribute("data-thread-item"),
+        );
+      const shelf = screen.container.querySelector<HTMLElement>(
+        `[data-sidebar-row="shelf:${state}"]`,
+      )!;
+      if (shelf.getAttribute("aria-expanded") === "true") await act(() => shelf.click());
+      expect(rows()).toEqual([expect.stringContaining(open.id)]);
+      await act(() => shelf.click());
+      expect(rows().length).toBeGreaterThan(1);
+      expect(rows()).toContainEqual(expect.stringContaining(open.id));
+      await act(() => shelf.click());
     },
   );
 });

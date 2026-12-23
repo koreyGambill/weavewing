@@ -24,7 +24,7 @@ import {
   selectSidebarDraftRows,
   type FrozenRouteDraftRow,
 } from "./SidebarDraftBlock.logic";
-import { draftPenClassName, draftSurfaceClassName } from "./SidebarThreadRow";
+import { draftPenClassName, draftSurfaceClassName } from "./sidebarRowStyles";
 
 const SidebarDraftRow = memo(function SidebarDraftRow(props: {
   draftId: DraftId;

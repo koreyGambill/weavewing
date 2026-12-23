@@ -470,15 +470,15 @@ it("holds Initiative and optional Bitwing as Work tabs, with no rail buttons of 
   const rail = page.getByRole("toolbar", { name: "Side panel views" });
   await expect.element(rail.getByRole("button", { name: "Work", exact: true })).toBeVisible();
   expect(rail.getByRole("button", { name: "Work", exact: true }).elements()).toHaveLength(1);
-  expect(rail.getByRole("button", { name: /^Initiative/ }).elements()).toHaveLength(0);
+  expect(rail.getByRole("button", { name: /^Arc/ }).elements()).toHaveLength(0);
   expect(rail.getByRole("button", { name: /^Bitwing/ }).elements()).toHaveLength(0);
 
   await act(() => openInitiative(ENVIRONMENT_ID, "missing-initiative"));
   const side = page.getByRole("complementary", { name: "Side panel" });
   const tabs = side.getByRole("tablist", { name: "Work tabs" });
   const tab = (name: string) => tabs.getByRole("tab", { name, exact: true });
-  await expect.element(tab("Initiative")).toHaveAttribute("aria-selected", "true");
-  await expect.element(side.getByText("Initiative not found.")).toBeVisible();
+  await expect.element(tab("Arc")).toHaveAttribute("aria-selected", "true");
+  await expect.element(side.getByText("Arc not found.")).toBeVisible();
   expect(tab("Bitwing").elements()).toHaveLength(0);
 
   await act(() => appAtomRegistry.set(bitwing.on!, true));
@@ -488,7 +488,7 @@ it("holds Initiative and optional Bitwing as Work tabs, with no rail buttons of 
   await expect.element(tab("Bitwing")).toHaveAttribute("aria-selected", "true");
   expect(router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${lead.id}`);
   await act(() => useToolSidebarStore.getState().dispatch({ type: "pin" }));
-  const names = ["Workmap", "Initiative", "Environments", "Activity", "Pull requests", "Bitwing"];
+  const names = ["Workmap", "Arc", "Environments", "Activity", "Pull requests", "Bitwing"];
   for (const width of [280, 300, 390, 480, 640]) {
     await act(() => useToolSidebarStore.getState().dispatch({ type: "resize", width }));
     expect(side.element().getBoundingClientRect().width).toBeCloseTo(width, 2);
@@ -559,7 +559,7 @@ it("offers Bitwing from the palette and names it in the lock only where the lock
     .toHaveAttribute("aria-selected", "true");
   await vi.waitFor(() =>
     expect(sideText()).toContain(
-      `Initiative, Environments, Activity and Bitwing are locked to ${other.title}`,
+      `Arc, Environments, Activity and Bitwing are locked to ${other.title}`,
     ),
   );
   await act(() => dispatchCommandPalette({ _tag: "ToggleMode", mode: "command" }));
@@ -578,7 +578,7 @@ it("offers Bitwing from the palette and names it in the lock only where the lock
     }),
   );
   await vi.waitFor(() =>
-    expect(sideText()).toContain("Initiative, Environments and Activity are locked to"),
+    expect(sideText()).toContain("Arc, Environments and Activity are locked to"),
   );
   expect(tabs.getByRole("tab", { name: "Bitwing", exact: true }).elements()).toHaveLength(0);
   await act(() => dispatchCommandPalette({ _tag: "ToggleMode", mode: "command" }));
@@ -655,9 +655,7 @@ it("treats a stored Bitwing tab as the Workmap the panel shows where Bitwing is 
       .dispatch({ type: "lock", thread: { environmentId: ENVIRONMENT_ID, threadId: other.id } }),
   );
   await vi.waitFor(() =>
-    expect(sideText()).toContain(
-      `Initiative, Environments and Activity are locked to ${other.title}`,
-    ),
+    expect(sideText()).toContain(`Arc, Environments and Activity are locked to ${other.title}`),
   );
   await expect
     .element(tabs.getByRole("tab", { name: "Workmap", exact: true }))

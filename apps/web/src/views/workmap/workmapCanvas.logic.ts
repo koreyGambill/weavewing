@@ -117,7 +117,7 @@ export function layoutWorkmapCanvas(model: WorkmapModel): WorkmapCanvasLayout {
     y += c.lanePadding - c.rowGap;
     lanes.push({
       key: lane.key,
-      title: lane.initiative?.name ?? "No initiative",
+      title: lane.initiative?.name ?? "Not in an arc",
       muted: lane.initiative === null || lane.initiative.status !== "active",
       y: laneTop,
       height: y - laneTop,
