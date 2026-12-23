@@ -13,6 +13,8 @@ import * as Schema from "effect/Schema";
 import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
+import { assertSchemaPartLength, splitSchemaEntries } from "./schemaParts.ts";
+
 const UPSTREAM_REF = "687a119f0fcaace47e1f1abcc77cec6c813fd6da";
 const USER_AGENT = "effect-codex-app-server-generator";
 const GITHUB_API_BASE =
@@ -27,6 +29,8 @@ const GithubContentEntries = Schema.Array(
   }),
 );
 type GithubContentEntry = (typeof GithubContentEntries.Type)[number];
+
+const SCHEMA_PART_COUNT = 5;
 
 const JsonSchemaDocument = Schema.StructWithRest(
   Schema.Struct({
@@ -790,11 +794,22 @@ const generateFiles = Effect.fn("generateFiles")(function* () {
     "",
   ];
 
+  const schemaParts = splitSchemaEntries(generatedEntries, aggregateSchemas, SCHEMA_PART_COUNT).map(
+    (entries, index) => ({
+      fileName: `schema-${index + 1}.gen.ts`,
+      output: [
+        ...prelude,
+        'import * as Schema from "effect/Schema";',
+        "",
+        entries.join("\n\n"),
+        "",
+      ].join("\n"),
+    }),
+  );
+
   const schemaOutput = [
     ...prelude,
-    'import * as Schema from "effect/Schema";',
-    "",
-    [...generatedEntries.values()].join("\n\n"),
+    ...schemaParts.map(({ fileName }) => `export * from "./${fileName}";`),
     "",
   ].join("\n");
 
@@ -896,6 +911,13 @@ const generateFiles = Effect.fn("generateFiles")(function* () {
   const fs = yield* FileSystem.FileSystem;
   const { generatedDir, metaOutputPath, namespacesOutputPath, schemaOutputPath } =
     yield* getGeneratedPaths();
+  const path = yield* Path.Path;
+  for (const fileName of yield* fs.readDirectory(generatedDir)) {
+    if (/^schema-\d+\.gen\.ts$/.test(fileName)) yield* fs.remove(path.join(generatedDir, fileName));
+  }
+  for (const { fileName, output } of schemaParts) {
+    yield* fs.writeFileString(path.join(generatedDir, fileName), output);
+  }
   yield* fs.writeFileString(schemaOutputPath, schemaOutput);
   yield* fs.writeFileString(metaOutputPath, metaOutput);
   yield* fs.writeFileString(namespacesOutputPath, namespacesOutput);
@@ -917,6 +939,10 @@ const generateFiles = Effect.fn("generateFiles")(function* () {
           ),
     ),
   );
+
+  for (const { fileName } of schemaParts) {
+    assertSchemaPartLength(fileName, yield* fs.readFileString(path.join(generatedDir, fileName)));
+  }
 });
 
 generateFiles().pipe(
