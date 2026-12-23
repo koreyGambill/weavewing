@@ -1744,7 +1744,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       );
     };
 
-    measureCompactLayouts();
+    // Its first call comes with the frame's own layout; measuring here would force an extra one.
     return observeResize(composerForm, measureCompactLayouts);
   }, [composerFooterHasWideActions]);
 

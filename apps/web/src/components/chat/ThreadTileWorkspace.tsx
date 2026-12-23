@@ -3594,9 +3594,6 @@ function FittedTileBar(props: {
     const controls = (controlKey ? controlKey.split(" ") : []) as TileControlKey[];
     const tabs = [...list.querySelectorAll<HTMLElement>(":scope > [data-fit-tab]")];
     const titles = tabs.map((tab) => tab.querySelector<HTMLElement>("[data-fit-title]"));
-    const maxTab = tabs[0]
-      ? Number.parseFloat(getComputedStyle(tabs[0]).maxWidth) || Infinity
-      : Infinity;
     const grip = bar.querySelector<HTMLElement>("[data-tile-move-handle]");
     const overflow = bar.querySelector<HTMLElement>("[data-fit-auxiliary]");
     const fixed = bar.querySelector<HTMLElement>("[data-fit-fixed]");
@@ -3629,6 +3626,9 @@ function FittedTileBar(props: {
       const rootFontSize = Number.parseFloat(getComputedStyle(document.documentElement).fontSize);
       const minTab = 2.5 * rootFontSize;
       if (measured.tabWidths.length === 0 || entries.some(({ target }) => target !== bar)) {
+        const maxTab = tabs[0]
+          ? Number.parseFloat(getComputedStyle(tabs[0]).maxWidth) || Infinity
+          : Infinity;
         measured.tabWidths = tabs.map((tab, index) =>
           Math.min(
             maxTab,
@@ -3687,7 +3687,7 @@ function FittedTileBar(props: {
             },
       );
     };
-    update();
+    // Its first call comes with the frame's own layout; measuring here would force an extra one.
     // Only boxes a fit cannot resize, so applying one inside the callback never loops: the bar
     // for its width, and each title's off-flow copy for its natural width.
     return observeResize([bar, ...titles.filter((title) => title !== null)], update);

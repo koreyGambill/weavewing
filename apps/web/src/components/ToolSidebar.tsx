@@ -671,7 +671,6 @@ function SideArea({
     const watch = () => {
       clear();
       targets = clearanceTargets.current();
-      measure();
       stopResize = observeResize([workspace, panel, ...targets], measure);
     };
     watch();
