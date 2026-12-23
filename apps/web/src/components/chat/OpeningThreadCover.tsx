@@ -3,10 +3,12 @@ import { scopeProjectRef } from "@weave/client-runtime/environment";
 import { threadKey } from "@weave/client-runtime/state/entities";
 import type { ScopedThreadRef } from "@weave/contracts";
 
+import { cn } from "~/lib/utils";
 import { useProject, useThreadShell } from "../../state/entities";
 import { environmentThreadShells } from "../../state/threads";
 import { ChatHeader } from "./ChatHeader";
 import { ChatHeaderBar } from "./ChatHeaderBar";
+import { tileGutter, useComfyTileSpacing } from "./tileSpacing";
 
 const ignoreNewThread = () => {};
 
@@ -23,12 +25,13 @@ export function OpeningThreadCover({ threadRef }: { threadRef: ScopedThreadRef }
   const project = useProject(
     thread === null ? null : scopeProjectRef(thread.environmentId, thread.projectId),
   );
+  const [comfyTileSpacing] = useComfyTileSpacing();
   return (
     <div
       className="absolute inset-0 z-20 flex flex-col bg-background"
       data-opening-thread={threadRef.threadId}
     >
-      <ChatHeaderBar tiled reserveTitleBarControlInset>
+      <ChatHeaderBar tiled covering reserveTitleBarControlInset>
         {thread === null ? null : (
           <ChatHeader
             activeThreadEnvironmentId={threadRef.environmentId}
@@ -44,9 +47,12 @@ export function OpeningThreadCover({ threadRef }: { threadRef: ScopedThreadRef }
           />
         )}
       </ChatHeaderBar>
-      <div className="min-h-0 flex-1 py-0.75 wco:pt-0">
+      <div className={cn("min-h-0 flex-1", comfyTileSpacing && "py-0.75 wco:pt-0")}>
         <div className="workspace-tile-canvas relative h-full">
-          <div className="workspace-tile-frame absolute inset-(--tile-inset) bg-background" />
+          <div
+            className="workspace-tile-frame absolute bg-background"
+            style={{ inset: tileGutter(comfyTileSpacing) / 2 }}
+          />
         </div>
       </div>
     </div>

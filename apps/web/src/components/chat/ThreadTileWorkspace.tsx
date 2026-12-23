@@ -1,4 +1,4 @@
-import * as Schema from "effect/Schema";
+import { tileGutter, useComfyTileSpacing } from "./tileSpacing";
 import { useAtomValue } from "@effect/atom-react";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { Dialog, DialogPopup, DialogHeader, DialogTitle } from "../ui/dialog";
@@ -432,13 +432,9 @@ export function ThreadTileWorkspace(props: {
   overlay?: boolean;
 }) {
   const compact = useMediaQuery(RIGHT_PANEL_INLINE_LAYOUT_MEDIA_QUERY);
-  const [comfyTileSpacing, setComfyTileSpacing] = useLocalStorage(
-    "weave:comfy-tile-spacing",
-    true,
-    Schema.Boolean,
-  );
+  const [comfyTileSpacing, setComfyTileSpacing] = useComfyTileSpacing();
   const paddedTiles = comfyTileSpacing && !props.terminalsOnly;
-  const gutter = paddedTiles ? 10 : TILE_GUTTER_PX;
+  const gutter = tileGutter(paddedTiles);
   const minimumTileWidth = TILE_MIN_WIDTH_PX + gutter - TILE_GUTTER_PX;
   const sharedTitlebarEnabled = props.sharedTitlebar !== undefined && !compact;
   const savedLayout = useRightPanelStore((state) =>
