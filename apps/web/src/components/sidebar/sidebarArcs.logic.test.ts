@@ -8,7 +8,6 @@ import {
 } from "@weave/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { mainArcOf } from "./mainArc";
 import {
   layoutSidebarArcs,
   planSidebarFiling,
@@ -196,25 +195,6 @@ describe("which arc a thread appears under", () => {
       ["led", ["helper", "lead"]],
       ["chosen", []],
     ]);
-  });
-
-  it("names the same arc for a fork, unless arcs are off or finished", () => {
-    const main = (
-      groups: readonly ArcInput[],
-      settings: Partial<Parameters<typeof mainArcOf>[3]>,
-    ) =>
-      mainArcOf("env:a", projection(groups), [thread("a", 1)], {
-        initiativesEnabled: true,
-        ...settings,
-      });
-    const both = [
-      { id: "one", members: ["a"] },
-      { id: "two", members: ["a"] },
-    ];
-    expect(main(both, { sidebarArcHomes: { "env:a": "two" } })).toBe("two");
-    expect(main(both, {})).toBe("one");
-    expect(main(both, { initiativesEnabled: false })).toBeUndefined();
-    expect(main([{ id: "one", members: ["a"], status: "done" }], {})).toBeUndefined();
   });
 
   it("keeps the heading of an arc whose lead is pinned", () => {

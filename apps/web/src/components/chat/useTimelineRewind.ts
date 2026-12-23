@@ -42,7 +42,7 @@ import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import { useAtomQueryRunner } from "../../state/use-atom-query-runner";
 import { rewindToMessage } from "./chatViewSend";
 import { makeThreadErrorSetter } from "../ChatView.logic";
-import { readMainArc } from "../sidebar/mainArc";
+import { shownArcOf } from "../sidebar/shownArc";
 export interface RewindToReply {
   readonly disabledReason: (runId: RunId, messageId: MessageId) => string | null;
   readonly run: (runId: RunId, messageId: MessageId) => Promise<void>;
@@ -274,7 +274,7 @@ export function useTimelineRewind(input: TimelineRewindInput) {
     const targetThreadId = newThreadId();
     const targetThreadRef = scopeThreadRef(environmentId, targetThreadId);
     const title = `${activeThread.title} fork`;
-    const initiativeId = readMainArc(routeThreadRef);
+    const initiativeId = shownArcOf(routeThreadKey);
     const result = await forkThreadFromRun({
       environmentId,
       input: {

@@ -176,6 +176,7 @@ import {
   type SidebarEntryDrop,
   type SidebarArcArea,
 } from "./sidebar/sidebarArcs.logic";
+import { registerShownArc } from "./sidebar/shownArc";
 import {
   SidebarArcHeading,
   type SidebarArcLinkGroup,
@@ -2131,6 +2132,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       closedIds: new Set(collapsedArcIds),
     },
   });
+  const shownArcOf = useStableCallback((threadKey: string) =>
+    list.group === "arcs" && initiativesEnabled ? listLayout.homes.get(threadKey) : undefined,
+  );
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- registers this sidebar's layout in the module-level shownArc registry
+  useEffect(() => registerShownArc(shownArcOf), [shownArcOf]);
   const shownFolders = sidebarAreasOf(listLayout.entries);
   const folderOfEntry = (id: string) =>
     shownFolders.find((folder) => folder.entries.some((inner) => inner.id === id))?.id ?? null;
