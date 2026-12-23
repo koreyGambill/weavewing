@@ -43,6 +43,18 @@ const selectFields = ({ sidebarList: list = DEFAULT_SIDEBAR_LIST }: ClientSettin
   ) as SidebarFields;
 };
 
+const withField = (list: SidebarList, id: SidebarFieldId, shown: boolean): SidebarList => {
+  const { [id]: _, ...others } = list.changes[list.density];
+  const starts = SIDEBAR_FIELDS.find((field) => field.id === id)![list.density];
+  return {
+    ...list,
+    changes: {
+      ...list.changes,
+      [list.density]: shown === starts ? others : { ...others, [id]: shown },
+    },
+  };
+};
+
 /** How the thread list is grouped, how dense it is, how it is ordered and what each row shows. */
 export function useSidebarList() {
   const list = useClientSettings((settings) => settings.sidebarList) ?? DEFAULT_SIDEBAR_LIST;
@@ -65,17 +77,7 @@ export function useSidebarList() {
     isChanged: (id: SidebarFieldId) =>
       fields[id] !== SIDEBAR_FIELDS.find((field) => field.id === id)![list.density],
     setField: (id: SidebarFieldId, shown: boolean) =>
-      setList((current) => {
-        const { [id]: _, ...others } = current.changes[current.density];
-        const starts = SIDEBAR_FIELDS.find((field) => field.id === id)![current.density];
-        return {
-          ...current,
-          changes: {
-            ...current.changes,
-            [current.density]: shown === starts ? others : { ...others, [id]: shown },
-          },
-        };
-      }),
+      setList((current) => withField(current, id, shown)),
     resetFields: () =>
       setList((current) => ({
         ...current,

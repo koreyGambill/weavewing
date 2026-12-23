@@ -1300,9 +1300,7 @@ it.effect("shows no goals strip for a lead whose initiatives have no goals", () 
     yield* Effect.promise(async () => {
       await using _app = await openApp(`/${ENVIRONMENT_ID}/${fixture.lead.id}`);
       await expect
-        .element(
-          page.getByRole("button", { name: "Show only initiative Improve navigation" }).first(),
-        )
+        .element(page.getByTestId("sidebar-arc-heading").filter({ hasText: "Improve navigation" }))
         .toBeVisible();
       expect(goalsButton().query()).toBeNull();
     });

@@ -175,6 +175,8 @@ export interface SidebarDropPlan {
 
 export interface SidebarGroupDropState {
   readonly top: number;
+  /** Whether the line lands in a folder that is in another. */
+  readonly nested?: boolean | undefined;
   /** Set to highlight these instead of drawing a line at `top`. */
   readonly regions?: readonly SidebarDropRegion[] | undefined;
   readonly plan: SidebarDropPlan;
@@ -191,7 +193,10 @@ export function createSidebarGroupDropStore() {
   return {
     get: () => current,
     set(next: SidebarGroupDropState | null) {
-      const moved = next?.top !== current?.top || next?.regions !== current?.regions;
+      const moved =
+        next?.top !== current?.top ||
+        next?.nested !== current?.nested ||
+        next?.regions !== current?.regions;
       current = next;
       if (!moved) return;
       for (const listener of listeners) listener();
@@ -245,7 +250,11 @@ export function SidebarGroupDropIndicator(props: { store: SidebarGroupDropStore 
     <li
       aria-hidden
       data-testid="sidebar-group-drop-indicator"
-      className="pointer-events-none absolute inset-x-1 z-10 h-0.5 -translate-y-1/2 list-none rounded-full bg-primary"
+      className={cn(
+        "pointer-events-none absolute end-1 z-10 h-0.5 -translate-y-1/2 list-none rounded-full bg-primary",
+        // Starts where the rows it lands among do.
+        drop.nested ? "start-3" : "start-1",
+      )}
       style={{ top: drop.top }}
     />
   );

@@ -196,7 +196,6 @@ export function SidebarCustomize(props: {
   onChooseFixed: () => void;
   /** Keeps every thread where it is as the rule for new threads is chosen. */
   onKeepOrder: () => void;
-  hasFolders: boolean;
   /** Absent where the user may not create one. */
   onNewFolder: (() => void) | undefined;
 }) {
@@ -302,21 +301,19 @@ export function SidebarCustomize(props: {
             <div className="flex min-h-8 items-center justify-between gap-2 text-sm">
               Folders
               <span className="flex items-center gap-1">
-                {props.hasFolders ? (
-                  <ToggleGroup
-                    aria-label="Folders"
-                    value={[list.folders ? "show" : "hide"]}
-                    onValueChange={([value]) => {
-                      if (value) choose({ folders: value === "show" });
-                    }}
-                  >
-                    <Toggle value="show">Show</Toggle>
-                    <Toggle value="hide">Hide</Toggle>
-                  </ToggleGroup>
-                ) : null}
+                <ToggleGroup
+                  aria-label="Folders"
+                  value={[list.folders ? "show" : "hide"]}
+                  onValueChange={([value]) => {
+                    if (value) choose({ folders: value === "show" });
+                  }}
+                >
+                  <Toggle value="show">Show</Toggle>
+                  <Toggle value="hide">Hide</Toggle>
+                </ToggleGroup>
                 {onNewFolder ? (
                   <Button
-                    size={props.hasFolders ? "icon-xs" : "xs"}
+                    size="icon-xs"
                     variant="ghost-muted"
                     aria-label="New folder"
                     onClick={() => {
@@ -325,7 +322,6 @@ export function SidebarCustomize(props: {
                     }}
                   >
                     <FolderPlusIcon />
-                    {props.hasFolders ? null : "New folder"}
                   </Button>
                 ) : null}
               </span>

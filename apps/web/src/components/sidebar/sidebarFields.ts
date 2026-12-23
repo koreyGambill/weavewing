@@ -20,6 +20,13 @@ export const SIDEBAR_FIELDS = [
   { id: "labels", label: "Labels", part: "Details", compact: false, detailed: false },
   { id: "summary", label: "How it is going", part: "Arcs", compact: true, detailed: true },
   { id: "symbols", label: "Symbols when closed", part: "Arcs", compact: true, detailed: true },
+  {
+    id: "closedNeed",
+    label: "Question when closed",
+    part: "Arcs",
+    compact: false,
+    detailed: false,
+  },
 ] as const;
 export type SidebarFieldId = (typeof SIDEBAR_FIELDS)[number]["id"];
 export type SidebarFields = Readonly<Record<SidebarFieldId, boolean>>;

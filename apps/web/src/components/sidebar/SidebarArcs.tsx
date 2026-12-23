@@ -38,7 +38,13 @@ import {
 } from "./sidebarArcs.logic";
 import type { SidebarFields } from "./sidebarFields";
 import { MAX_SIDEBAR_THREAD_GROUP_NAME_LENGTH } from "./sidebarThreadGroups.logic";
-import { activeThreadBorder, SIDEBAR_NEED_CLASS_NAME, sidebarAreaPart } from "./sidebarRowStyles";
+import {
+  activeThreadBorder,
+  SIDEBAR_ARC_LINE,
+  SIDEBAR_NEED_CLASS_NAME,
+  type SidebarFolderDepth,
+  sidebarFolderEdge,
+} from "./sidebarRowStyles";
 
 type Thread = EnvironmentThreadShell;
 
@@ -162,6 +168,7 @@ function SymbolGlyph({ thread, state }: SidebarArcSymbol<Thread>) {
 
 const SYMBOLS_SHOWN = 4;
 const SYMBOLS_SHOWN_NARROW = 3;
+const SYMBOLS_SHOWN_FOLDER = 6;
 
 /** The threads of an arc whose rows are not showing: who is in it, and who is busy. */
 function ArcSymbols({
@@ -251,8 +258,6 @@ interface HeadingProps {
   openThreadOutline?: "green" | "yellow" | undefined;
   revealOpenThread?: ((row: HTMLElement) => (() => void) | undefined) | undefined;
   onToggle: (id: string) => void;
-  /** Opens a thread at what it asks. */
-  onOpenNeed: (thread: Thread) => void;
   drag: SidebarHeadingDrag | null;
   /** Names the drop area below the heading while threads can be ordered by hand. */
   dropGroup?: string | undefined;
@@ -268,8 +273,11 @@ export const SidebarArcHeading = memo(function SidebarArcHeading(
     compact: boolean;
     /** The tree row of the open folder it is in. */
     parentRow: string | undefined;
+    depth: SidebarFolderDepth;
     fields: SidebarFields;
     onOpenThread: (thread: Thread) => void;
+    /** Opens a thread at what it asks. */
+    onOpenNeed: (thread: Thread) => void;
     onContextMenu: (arc: SidebarArc<Thread>, position: { x: number; y: number }) => void;
   },
 ) {
@@ -300,8 +308,7 @@ export const SidebarArcHeading = memo(function SidebarArcHeading(
         "relative list-none first:mt-0",
         // Nothing indents its rows, so space above sets a heading apart.
         compact ? "mt-2" : "mt-3",
-        props.parentRow !== undefined &&
-          sidebarAreaPart(compact ? "before:-top-2.5" : "before:-top-3.5"),
+        sidebarFolderEdge(props.depth, compact ? "before:-top-3.5" : "before:-top-4.5"),
       )}
       {...dragProps(arc.id, props.drag)}
     >
@@ -357,12 +364,14 @@ export const SidebarArcHeading = memo(function SidebarArcHeading(
             // In a narrow list the words take their own line, so symbols never push them out.
             <div className="flex min-w-0 flex-wrap items-center gap-x-2">
               <ArcSymbols symbols={symbols} shown={SYMBOLS_SHOWN} onOpenThread={onOpenThread} />
-              <Summary parts={words.length > 0 ? words : parts.slice(0, 1)} />
+              {parts.length > 0 ? (
+                <Summary parts={words.length > 0 ? words : parts.slice(0, 1)} />
+              ) : null}
             </div>
           ) : parts.length > 0 ? (
             <Summary parts={parts} />
           ) : null}
-          {urgent && fields.need ? (
+          {urgent && fields.closedNeed ? (
             <SidebarNeedLine
               need={urgent.need}
               onOpen={() => props.onOpenNeed(urgent.of)}
@@ -385,7 +394,9 @@ export const SidebarArcHeading = memo(function SidebarArcHeading(
             ) : null}
           </span>
         ) : null}
-        {urgent && !fields.need && symbols.length === 0 && parts.length === 0 ? <NeedDot /> : null}
+        {urgent && !fields.closedNeed && symbols.length === 0 && parts.length === 0 ? (
+          <NeedDot />
+        ) : null}
       </div>
     </li>
   );
@@ -401,12 +412,12 @@ export interface SidebarArcLinkGroup {
 /** An arc's threads whose full rows are elsewhere: quiet lines under a note that says where. */
 export const SidebarArcLinks = memo(function SidebarArcLinks({
   groups,
-  inArea,
+  depth,
   parentRow,
   waitingCards,
   onOpenThread,
 }: {
-  inArea: boolean;
+  depth: SidebarFolderDepth;
   groups: readonly SidebarArcLinkGroup[];
   parentRow: string;
   waitingCards: ReadonlySet<string>;
@@ -417,10 +428,10 @@ export const SidebarArcLinks = memo(function SidebarArcLinks({
     waitingCards,
   );
   const stateOf = new Map(symbols.map(({ thread, state }) => [thread, state]));
-  const area = inArea && sidebarAreaPart();
+  const edges = cn(sidebarFolderEdge(depth), SIDEBAR_ARC_LINE);
   return groups.map(({ place, threads, onGoToPlace }) => (
     <Fragment key={place}>
-      <li className={cn("relative flex h-5 list-none items-end ps-8 pe-2", area)}>
+      <li className={cn("relative flex h-5 list-none items-end ps-9 pe-2", edges)}>
         <button
           type="button"
           disabled={onGoToPlace === undefined}
@@ -437,7 +448,7 @@ export const SidebarArcLinks = memo(function SidebarArcLinks({
           <li
             key={`${thread.environmentId}:${thread.id}`}
             data-testid="sidebar-arc-link"
-            className={cn("relative list-none", area)}
+            className={cn("relative list-none", edges)}
           >
             <button
               type="button"
@@ -447,7 +458,7 @@ export const SidebarArcLinks = memo(function SidebarArcLinks({
               aria-label={[thread.title, label?.toLowerCase(), `listed in ${place}`]
                 .filter(Boolean)
                 .join(", ")}
-              className="flex h-6 w-full cursor-pointer items-center gap-1.5 rounded-md px-2 text-start text-xs text-sidebar-muted-foreground outline-none hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+              className="flex h-6 w-full cursor-pointer items-center gap-1.5 rounded-md ps-3 pe-2 text-start text-xs text-sidebar-muted-foreground outline-none hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
             >
               <span className="-mx-0.5 flex">
                 <SymbolGlyph thread={thread} state={state} />
@@ -501,7 +512,14 @@ function FolderNameInput(props: {
 export const SidebarAreaHeading = memo(function SidebarAreaHeading(
   props: HeadingProps & {
     area: SidebarArcArea<Thread>;
+    /** How many folders it is in; 1 once the folder is itself in one. */
+    depth: SidebarFolderDepth;
+    /** The tree row of the folder it is in. */
+    parentRow: string | undefined;
     fields: SidebarFields;
+    onOpenThread: (thread: Thread) => void;
+    /** Opens a thread at what it asks. */
+    onOpenNeed: (thread: Thread) => void;
     renaming: boolean;
     onCommitRename: (folderId: string, name: string) => void;
     onCancelRename: () => void;
@@ -509,7 +527,8 @@ export const SidebarAreaHeading = memo(function SidebarAreaHeading(
     onContextMenu: ((folderId: string, position: { x: number; y: number }) => void) | undefined;
   },
 ) {
-  const { area, collapsed, fields, onContextMenu } = props;
+  const { area, collapsed, depth, fields, onContextMenu } = props;
+  const { name } = area.group;
   const rowId = `group:${area.id}`;
   const rule = (
     <span
@@ -525,6 +544,13 @@ export const SidebarAreaHeading = memo(function SidebarAreaHeading(
     paused: false,
   });
   const urgent = collapsed ? facts.urgent : null;
+  const symbols = collapsed && fields.symbols ? orderArcSymbols(facts.symbols) : [];
+  const status =
+    collapsed && fields.summary && part ? (
+      <span className={cn("shrink-0 text-xs leading-5", SUMMARY_CLASS_NAME[part.tone])}>
+        {part.text}
+      </span>
+    ) : null;
   return (
     <li
       data-testid="sidebar-area-heading"
@@ -532,15 +558,20 @@ export const SidebarAreaHeading = memo(function SidebarAreaHeading(
       data-sidebar-needs={urgent ? JSON.stringify(facts.needKeys) : undefined}
       className={cn(
         "group/folder relative mt-3 list-none first:mt-0",
-        !collapsed &&
-          // The frame's top edge runs through the name.
-          sidebarAreaPart("before:top-3 before:rounded-t-lg before:border-t"),
+        // Its own edge starts at its name; the one of the folder around it runs past.
+        depth === 0
+          ? !collapsed && sidebarFolderEdge(1, "before:top-0.5 before:rounded-ss-sm")
+          : [
+              "ms-2 before:pointer-events-none before:absolute before:-start-3 before:-top-3.5 before:bottom-0 before:-z-10 before:border-s-4 before:border-sidebar-folder-edge",
+              !collapsed &&
+                "after:pointer-events-none after:absolute after:-start-1 after:top-0.5 after:bottom-0 after:rounded-ss-sm after:border-s-4 after:border-sidebar-folder-edge",
+            ],
       )}
     >
       {props.renaming ? (
         <div className="flex h-6 items-center bg-sidebar px-2">
           <FolderNameInput
-            name={area.group.name}
+            name={name}
             onCommit={(name) => props.onCommitRename(area.id, name)}
             onCancel={props.onCancelRename}
           />
@@ -550,10 +581,11 @@ export const SidebarAreaHeading = memo(function SidebarAreaHeading(
           type="button"
           ref={(row) => (row === null ? undefined : props.revealOpenThread?.(row))}
           data-sidebar-row={rowId}
+          data-sidebar-parent={props.parentRow}
           aria-expanded={!collapsed}
           aria-current={props.openThreadOutline !== undefined || undefined}
-          aria-label={area.name}
-          aria-description={urgent ? `Needs you: ${urgent.need.text}` : undefined}
+          aria-label={name}
+          aria-description={urgent ? "Needs you" : undefined}
           onClick={() => props.onToggle(area.id)}
           onContextMenu={(event: MouseEvent) => {
             if (!onContextMenu) return;
@@ -566,29 +598,22 @@ export const SidebarAreaHeading = memo(function SidebarAreaHeading(
             activeThreadBorder(props.openThreadOutline),
           )}
         >
-          {collapsed ? rule : null}
+          {rule}
           {/* The count wraps out of sight before the name loses a letter. */}
           <span className="flex h-6 min-w-0 flex-wrap items-center justify-center gap-x-2 overflow-hidden leading-6">
-            <span
-              className={cn(
-                "flex max-w-full min-w-0 items-center gap-1.5 px-1",
-                // Interrupts the frame.
-                !collapsed && "bg-sidebar",
-              )}
-            >
-              <span className="min-w-0 truncate">{area.name}</span>
-              {urgent && !fields.need ? <NeedDot /> : null}
+            <span className="flex max-w-full min-w-0 items-center gap-1.5 px-1">
+              <span className="min-w-0 truncate">{name}</span>
+              {urgent && symbols.length === 0 && status === null && !fields.closedNeed ? (
+                <NeedDot />
+              ) : null}
               <ChevronDownIcon
                 aria-hidden
                 className={cn("size-3 shrink-0", collapsed && "-rotate-90")}
               />
             </span>
-            {/* The question below already says that something needs the user. */}
-            {collapsed && fields.summary && part && !(urgent && fields.need) ? (
-              <span className={cn("shrink-0", SUMMARY_CLASS_NAME[part.tone])}>{part.text}</span>
-            ) : null}
+            {symbols.length === 0 ? status : null}
           </span>
-          {collapsed ? rule : null}
+          {rule}
         </button>
       )}
       {onContextMenu && !props.renaming ? (
@@ -597,7 +622,7 @@ export const SidebarAreaHeading = memo(function SidebarAreaHeading(
             data-sidebar-action-for={rowId}
             size="icon-micro"
             variant="ghost-muted"
-            aria-label={`${area.name} folder actions`}
+            aria-label={`${name} folder actions`}
             onClick={(event) => {
               const rect = event.currentTarget.getBoundingClientRect();
               onContextMenu(area.id, { x: rect.left, y: rect.bottom });
@@ -607,7 +632,17 @@ export const SidebarAreaHeading = memo(function SidebarAreaHeading(
           </Button>
         </span>
       ) : null}
-      {urgent && fields.need ? (
+      {symbols.length > 0 ? (
+        <div className="flex min-w-0 flex-wrap items-center justify-center gap-x-2 px-2 pb-1">
+          <ArcSymbols
+            symbols={symbols}
+            shown={SYMBOLS_SHOWN_FOLDER}
+            onOpenThread={props.onOpenThread}
+          />
+          {status}
+        </div>
+      ) : null}
+      {urgent && fields.closedNeed ? (
         <SidebarNeedLine
           need={urgent.need}
           onOpen={() => props.onOpenNeed(urgent.of)}
@@ -618,13 +653,18 @@ export const SidebarAreaHeading = memo(function SidebarAreaHeading(
   );
 });
 
-/** Closes the frame around an open folder. */
-export function SidebarAreaEnd() {
+/** Rounds off the edge of an open folder, and of one in it beside the outer edge going on. */
+export function SidebarAreaEnd({ id, nested }: { id: string; nested: boolean }) {
   return (
     <li
       aria-hidden
-      data-sidebar-entry-end="folder"
-      className="pointer-events-none -mx-1 -mt-0.5 mb-2 h-2.25 list-none rounded-b-lg border-x border-b border-sidebar-frame"
+      data-sidebar-entry-end={id}
+      className={cn(
+        "pointer-events-none relative list-none before:absolute before:-top-1.5 before:-z-10 before:h-3 before:rounded-es-sm before:border-s-4 before:border-sidebar-folder-edge",
+        nested
+          ? "ms-2 h-3.5 before:-start-1 after:absolute after:-start-3 after:-top-1.5 after:bottom-0 after:-z-10 after:border-s-4 after:border-sidebar-folder-edge"
+          : "mb-2 h-1.5 before:-start-1",
+      )}
     />
   );
 }

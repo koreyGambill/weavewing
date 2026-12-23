@@ -116,7 +116,7 @@ function layout(
           : [
               entry.id,
               entry.entries.map((inner) =>
-                inner.kind === "arc" ? [inner.id, ids(inner.threads)] : inner.thread.id,
+                inner.kind === "thread" ? inner.thread.id : [inner.id, ids(inner.threads)],
               ),
               ids(entry.threads),
             ],
@@ -241,16 +241,21 @@ describe("which folder a thread is in", () => {
 
   it("puts a thread in its own folder, or else the folder of its arc", () => {
     expect(shown({ byArc: false }).entries).toEqual([
-      ["work", [], ["note", "both", "a"]],
-      ["inner", [], ["deep"]],
+      ["work", [["inner", ["deep"]]], ["note", "both", "a"]],
     ]);
     expect(shown({ byArc: false }).loose).toEqual(["b", "loose"]);
   });
 
   it("keeps each thread in that folder when the list groups by arc", () => {
     expect(shown({}).entries).toEqual([
-      ["work", [["arc", ["a"]]], ["note", "both"]],
-      ["inner", [], ["deep"]],
+      [
+        "work",
+        [
+          ["inner", ["deep"]],
+          ["arc", ["a"]],
+        ],
+        ["note", "both"],
+      ],
       ["outside", ["b"]],
     ]);
   });
@@ -390,7 +395,24 @@ describe("where a drag lands", () => {
     expect(land("hidden", 270)).toBeNull();
   });
 
-  it("never puts a folder inside another", () => {
+  it("puts a folder that holds none into another, and beside the ones in it", () => {
+    const nested = [
+      ...blocks.slice(0, 3),
+      block("inner", "area", "open", 140, 180),
+      ...blocks.slice(3),
+    ].map((item) => (item.id === "open" ? { ...item, entriesBottom: 180 } : item));
+    const landing = (id: string, y: number) => {
+      const drop = resolveSidebarEntryDrop(nested, { id, kind: "area", nests: true }, y);
+      return drop && [drop.folderId, drop.beside?.id, drop.beside?.side];
+    };
+    expect(landing("shut", 15)).toEqual(["open", "one", "before"]);
+    expect(landing("shut", 145)).toEqual(["open", "inner", "before"]);
+    expect(landing("shut", 175)).toEqual(["open", "inner", "after"]);
+    expect(landing("inner", 250)).toEqual([null, "alone", "after"]);
+    expect(landing("open", 60)).toBeNull();
+  });
+
+  it("never puts a folder that holds one inside another", () => {
     expect(land("shut", 60, "area")).toEqual([null, "open", "before", 0]);
     expect(land("shut", 150, "area")).toEqual([null, "open", "after", 200]);
   });

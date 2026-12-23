@@ -46,9 +46,8 @@ export interface SidebarArcArea<T> {
   readonly kind: "area";
   readonly id: string;
   readonly group: Group;
-  /** The name, after the folder it is in. */
-  readonly name: string;
-  readonly entries: ReadonlyArray<SidebarArc<T> | SidebarPlacedThread<T>>;
+  /** Its arcs, the folders in it, and the threads placed among them. */
+  readonly entries: ReadonlyArray<SidebarEntry<T>>;
   /** The threads below its entries. */
   readonly threads: readonly T[];
 }
@@ -58,6 +57,12 @@ export type SidebarEntry<T> = SidebarArc<T> | SidebarArcArea<T> | SidebarPlacedT
 export const sidebarArcsOf = <T>(entries: ReadonlyArray<SidebarEntry<T>>): SidebarArc<T>[] =>
   entries.flatMap((entry) =>
     entry.kind === "arc" ? [entry] : entry.kind === "area" ? sidebarArcsOf(entry.entries) : [],
+  );
+
+/** Every folder, each before the ones in it. */
+export const sidebarAreasOf = <T>(entries: ReadonlyArray<SidebarEntry<T>>): SidebarArcArea<T>[] =>
+  entries.flatMap((entry) =>
+    entry.kind === "area" ? [entry, ...sidebarAreasOf(entry.entries)] : [],
   );
 
 /** The threads whose rows these entries list. */
@@ -370,29 +375,30 @@ export function layoutSidebarArcs<T extends SidebarArcThread>(input: {
     return here.has(parent) ? folderOf(parent, new Set([...seen, key])) : null;
   };
   const unplaced = input.threads.filter((thread) => !input.byArc || !home.has(threadKeyOf(thread)));
-  const areas = folders.flatMap((group): SidebarArcArea<T>[] => {
-    const { id } = group;
-    const parentId = areaOf(group);
-    const held = shownArcs.filter((arc) => areaOf(arc.group) === id);
-    const threads = unplaced.filter((thread) => folderOf(threadKeyOf(thread)) === id);
-    const inside = level(threads);
-    if (held.length + threads.length === 0 && input.folders !== "all") return [];
-    return [
-      {
-        kind: "area",
-        id,
-        group,
-        name: parentId === null ? group.name : `${groups.get(parentId)!.name} / ${group.name}`,
-        entries: sorted<SidebarArc<T> | SidebarPlacedThread<T>>([...held, ...inside.placed]),
-        threads: inside.below,
-      },
-    ];
-  });
+  const areasIn = (parentId: string | null): SidebarArcArea<T>[] =>
+    folders
+      .filter((group) => areaOf(group) === parentId)
+      .flatMap((group): SidebarArcArea<T>[] => {
+        const { id } = group;
+        const held = [...shownArcs.filter((arc) => areaOf(arc.group) === id), ...areasIn(id)];
+        const threads = unplaced.filter((thread) => folderOf(threadKeyOf(thread)) === id);
+        const inside = level(threads);
+        if (held.length + threads.length === 0 && input.folders !== "all") return [];
+        return [
+          {
+            kind: "area",
+            id,
+            group,
+            entries: sorted<SidebarEntry<T>>([...held, ...inside.placed]),
+            threads: inside.below,
+          },
+        ];
+      });
   const outside = level(unplaced.filter((thread) => folderOf(threadKeyOf(thread)) === null));
   return {
     homes: home,
     entries: sorted<SidebarEntry<T>>([
-      ...areas,
+      ...areasIn(null),
       ...shownArcs.filter((arc) => areaOf(arc.group) === null),
       ...outside.placed,
     ]),
@@ -453,7 +459,12 @@ export interface SidebarEntryDrop {
  */
 export function resolveSidebarEntryDrop(
   blocks: readonly SidebarDropBlock[],
-  dragged: { readonly id: string; readonly kind: SidebarDropBlock["kind"] },
+  dragged: {
+    readonly id: string;
+    readonly kind: SidebarDropBlock["kind"];
+    /** Whether a dragged folder may go into another; one that holds a folder may not. */
+    readonly nests?: boolean;
+  },
   y: number,
 ): SidebarEntryDrop | null {
   const level = (folderId: string | null) => blocks.filter((block) => block.folderId === folderId);
@@ -470,35 +481,39 @@ export function resolveSidebarEntryDrop(
       top: side === "before" ? block.top : block.bottom,
     };
   };
-  const outer = at(level(null));
-  if (outer === undefined) return null;
   const middle = (block: SidebarDropBlock, bottom: number) => block.top + (bottom - block.top) / 2;
-  if (outer.kind !== "area" || y >= outer.bottom) {
-    return beside(outer, y < middle(outer, outer.headingBottom) ? "before" : "after");
-  }
-  if (dragged.kind === "area") {
-    return beside(outer, y < middle(outer, outer.bottom) ? "before" : "after");
-  }
-  const edge = (outer.headingBottom - outer.top) / 4;
-  if (y < outer.top + edge) return beside(outer, "before");
-  if (outer.collapsed && y >= outer.headingBottom - edge) return beside(outer, "after");
-  const inside = level(outer.id);
-  const first = inside[0];
-  if (first === undefined) return { folderId: outer.id, beside: null, top: outer.headingBottom };
-  if (outer.collapsed) {
-    // Its entries are out of sight, so it goes to their end.
-    return inside.some(({ id }) => id === dragged.id)
-      ? null
-      : {
-          folderId: outer.id,
-          beside: { id: inside.at(-1)!.id, side: "after" },
-          top: outer.headingBottom,
-        };
-  }
-  if (y < first.top) return beside(first, "before");
-  if (y >= outer.entriesBottom) return beside(inside.at(-1)!, "after");
-  const inner = at(inside)!;
-  return beside(inner, y < middle(inner, inner.headingBottom) ? "before" : "after");
+  const resolveIn = (folderId: string | null): SidebarEntryDrop | null => {
+    const outer = at(level(folderId));
+    if (outer === undefined) return null;
+    if (outer.kind !== "area" || y >= outer.bottom) {
+      return beside(outer, y < middle(outer, outer.headingBottom) ? "before" : "after");
+    }
+    // Folders go one level deep.
+    const enters =
+      dragged.kind !== "area" ||
+      (dragged.nests === true && folderId === null && outer.id !== dragged.id);
+    if (!enters) return beside(outer, y < middle(outer, outer.bottom) ? "before" : "after");
+    const edge = (outer.headingBottom - outer.top) / 4;
+    if (y < outer.top + edge) return beside(outer, "before");
+    if (outer.collapsed && y >= outer.headingBottom - edge) return beside(outer, "after");
+    const inside = level(outer.id);
+    const first = inside[0];
+    if (first === undefined) return { folderId: outer.id, beside: null, top: outer.headingBottom };
+    if (outer.collapsed) {
+      // Its entries are out of sight, so it goes to their end.
+      return inside.some(({ id }) => id === dragged.id)
+        ? null
+        : {
+            folderId: outer.id,
+            beside: { id: inside.at(-1)!.id, side: "after" },
+            top: outer.headingBottom,
+          };
+    }
+    if (y < first.top) return beside(first, "before");
+    if (y >= outer.entriesBottom) return beside(inside.at(-1)!, "after");
+    return resolveIn(outer.id);
+  };
+  return resolveIn(null);
 }
 
 const insertEntries = (

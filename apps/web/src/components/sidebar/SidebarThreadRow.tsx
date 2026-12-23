@@ -149,7 +149,9 @@ import {
   draftPenClassName,
   draftSurfaceClassName,
   SIDEBAR_NEED_CLASS_NAME,
-  sidebarAreaPart,
+  SIDEBAR_ARC_LINE,
+  type SidebarFolderDepth,
+  sidebarFolderEdge,
   SIDEBAR_SORTABLE_DRAG_DISABLED,
 } from "./sidebarRowStyles";
 import { SidebarArcChoice } from "./SidebarArcChoice";
@@ -613,8 +615,8 @@ function TopStatusIcon(props: { icon: keyof typeof TOP_STATUS_ICONS; className: 
 type SidebarThreadRowProps = {
   navigationRowId?: string;
   thread: SidebarThreadSummary;
-  /** Part of an open group. */
-  inArea: boolean;
+  /** How many open folders it is in. */
+  folderDepth: SidebarFolderDepth;
   /** What the row shows. */
   fields: SidebarFields;
   /** One short line, with the details beside the title instead of under it. */
@@ -1448,9 +1450,14 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
       data-thread-group={props.membershipGroupId}
       data-sidebar-needs={need ? JSON.stringify([threadKey]) : undefined}
       {...sortableRootProps}
-      style={{ marginInlineStart: underArc ? undefined : familyIndent }}
+      // Padding, so the folder edges beside a fork stay in line.
+      style={{ paddingInlineStart: underArc ? undefined : familyIndent }}
       {...(fileDropHandlers ?? {})}
-      className={cn("relative list-none", props.inArea && sidebarAreaPart())}
+      className={cn(
+        "relative list-none",
+        sidebarFolderEdge(props.folderDepth),
+        underArc && SIDEBAR_ARC_LINE,
+      )}
     >
       <Tooltip disabled={isRenaming || snoozeMenuOpen || arcMenuOpen}>
         <TooltipTrigger
@@ -1468,7 +1475,8 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
               aria-busy={isRegeneratingTitle || undefined}
               className={cn(
                 rowSurfaceClassName,
-                "scroll-my-12 px-2 opacity-100",
+                "scroll-my-12 pe-2 opacity-100",
+                underArc ? "ps-3" : "ps-2",
                 compact ? "py-0.5" : "py-1.5",
               )}
               onClick={handleClick}
