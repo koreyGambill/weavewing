@@ -320,7 +320,7 @@ describe("moving a thread to another folder", () => {
 });
 
 describe("where a dragged thread's row lands", () => {
-  const groups: ArcInput[] = [
+  const arranged: ArcInput[] = [
     { id: "a", kind: "group" },
     { id: "b", kind: "group", members: ["filed"] },
     { id: "in-a", parentId: "a", members: ["filed", "held"] },
@@ -335,8 +335,8 @@ describe("where a dragged thread's row lands", () => {
   } as Partial<SidebarArcThread>);
   const threads = [thread("filed", 1), thread("held", 2), thread("parent", 3), fork];
   const key = (id: string) => `${environmentId}:${id}`;
-  const folderIds = ["a", "b"];
-  const plan = (ids: readonly string[], toId: string | null) => {
+  const folderIds = ["a", "b", "c"];
+  const plan = (ids: readonly string[], toId: string | null, groups = arranged) => {
     const projections = [projection(groups)];
     const result = planSidebarFiling({
       keys: ids.map(key),
@@ -387,6 +387,17 @@ describe("where a dragged thread's row lands", () => {
       moves: ["membership.add a parent", "membership.add a fork"],
       folderId: "a",
     });
+  });
+
+  it("is nowhere when a fork's own arc would take it to another folder", () => {
+    const parted = [
+      { id: "a", kind: "group" as const },
+      { id: "b", kind: "group" as const, members: ["parent", "fork"] },
+      { id: "c", kind: "group" as const },
+      { id: "in-a", parentId: "a", members: ["parent"] },
+      { id: "in-c", parentId: "c", members: ["fork"] },
+    ];
+    expect(plan(["parent"], null, parted)).toBeNull();
   });
 
   it("is nowhere for threads that would part", () => {

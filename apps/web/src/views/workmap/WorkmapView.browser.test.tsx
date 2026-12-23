@@ -336,13 +336,14 @@ it("preserves the chat draft and scroll when opening and closing Workmap", async
   await expect.element(strip).not.toBeInTheDocument();
   expect(router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${lead.id}`);
   expect(getTimeline()).toBe(timeline);
-  expect(timeline.scrollTop).toBe(scrollTop);
+  // The timeline gives back the goal strip's space after the strip leaves.
+  await vi.waitFor(() => expect(timeline.scrollTop).toBe(scrollTop));
   await expect.element(editor).toHaveTextContent("Draft for the release");
   panel.getByRole("button", { name: "Close side panel" }).element().focus();
   await userEvent.keyboard("{Enter}");
   await expect.element(editor).toHaveTextContent("Draft for the release");
   expect(getTimeline()).toBe(timeline);
-  expect(timeline.scrollTop).toBe(scrollTop);
+  await vi.waitFor(() => expect(timeline.scrollTop).toBe(scrollTop));
 });
 
 it("maps goal members and their latest runs, and filters initiatives by project", async () => {

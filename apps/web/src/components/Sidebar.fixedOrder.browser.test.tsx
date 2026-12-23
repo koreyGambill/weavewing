@@ -149,6 +149,8 @@ interface Fixture {
   readonly order: "fixed" | "recency";
   /** Puts the threads in a folder, with a fourth outside it. */
   readonly inFolder?: boolean;
+  /** Puts the first thread in a second folder too. */
+  readonly inSecondFolder?: boolean;
   /** Runs the last thread on another model, so Model shows two sections. */
   readonly otherModel?: boolean;
   /** Labels each thread, by position. */
@@ -183,7 +185,7 @@ async function setup(stack: AsyncDisposableStack, fixture: Fixture) {
   };
   const now = IsoDateTime.make("2026-01-01T00:00:00.000Z");
   const groupId = GroupId.make("5b0d4f0e-2f63-4d8e-9a55-1b2f3c4d5e6f");
-  const snapshot: GroupProjection = fixture.inFolder
+  let snapshot: GroupProjection = fixture.inFolder
     ? {
         sequence: 1,
         groups: [
@@ -217,6 +219,18 @@ async function setup(stack: AsyncDisposableStack, fixture: Fixture) {
         })),
       }
     : { sequence: 0, groups: [], memberships: [] };
+  if (fixture.inSecondFolder) {
+    const second = GroupId.make("7c1e5a10-3a74-4e9f-8b66-2c3a4d5e6f70");
+    const [folder, membership] = [snapshot.groups[0]!, snapshot.memberships[0]!];
+    snapshot = {
+      ...snapshot,
+      groups: [folder, { ...folder, id: second, name: "Second", order: 1 }],
+      memberships: [
+        ...snapshot.memberships,
+        { ...membership, id: GroupMembershipId.make(randomUUID()), groupId: second },
+      ],
+    };
+  }
   const groupCommands = vi.fn();
   stack.use(
     installFakeEnvironment(fixture.inFolder ? [...threads, outside] : threads, {
@@ -440,6 +454,22 @@ it("puts a pinned thread in the folder and place it is dropped on", async () => 
       ["alpha", "delta", "bravo", "charlie"].map((name) => `Thread ${name}`),
     ),
   );
+});
+
+it("keeps a thread in both its folders when it is dragged out of one", async () => {
+  await using stack = new AsyncDisposableStack();
+  const { threads, outside, groupCommands } = await setup(stack, {
+    group: "none",
+    order: "recency",
+    inFolder: true,
+    inSecondFolder: true,
+  });
+  await using _sidebar = await mountSidebar(stack, [...threads, outside]);
+  await dragAbove(threads[0]!, outside);
+  expect(groupCommands).not.toHaveBeenCalled();
+  // A thread in one folder still leaves it.
+  await dragAbove(threads[1]!, outside);
+  await vi.waitFor(() => expect(groupCommands).toHaveBeenCalledTimes(1));
 });
 
 it("changes no order when the server refuses the move to a folder", async () => {

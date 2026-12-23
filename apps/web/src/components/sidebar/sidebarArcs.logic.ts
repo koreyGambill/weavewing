@@ -529,7 +529,10 @@ export function planSidebarFiling(input: {
     places = placesAfter(change);
   }
   const folderId = places.get(keys[0]!)?.folderId;
-  if (folderId === undefined || keys.some((key) => places.get(key)?.folderId !== folderId))
+  if (
+    folderId === undefined ||
+    [...keys, ...moved].some((key) => places.get(key)?.folderId !== folderId)
+  )
     return null;
   const stays = keys.every((key) => before.get(key)?.folderId === folderId);
   return { change: stays ? null : change, folderId, places };
