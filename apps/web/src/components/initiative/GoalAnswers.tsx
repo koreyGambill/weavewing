@@ -17,15 +17,18 @@ import { scopedThreadKey } from "@weave/client-runtime/environment";
 import { assignmentStateLabel } from "@weave/client-runtime/goal-runtime";
 import type { InitiativeGoalRow } from "@weave/client-runtime/goals";
 import { CheckIcon, ChevronDownIcon, CircleIcon, ClockIcon, MinusIcon, XIcon } from "lucide-react";
+import { useRouter } from "@tanstack/react-router";
 import { useId, useState, type ReactNode } from "react";
 import { cn } from "../../lib/utils";
 import { useThreadQuestionsWorkspace } from "../../state/threadQuestions";
+import { makeRoomBesideSideArea } from "../../toolSidebarStore";
 import { RelativeTime } from "../RelativeTime";
 import { revealApprovalInChat } from "../questions/questionReveal";
 import { ThreadOpenLink, useOpenThread } from "../ThreadOpenLink";
 import { Button } from "../ui/button";
 import { Spinner } from "../ui/spinner";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { noteArcPlace } from "./arcHistory";
 import { LiveElapsed } from "./GoalAssignments";
 import { useGoalDoubts, useOpenGoalRequest } from "./GoalRequestList";
 
@@ -102,11 +105,14 @@ export function CheckEvidenceLink({ check }: { check: GoalCheck }) {
 export function useOpenAsk() {
   const openRequest = useOpenGoalRequest();
   const openThread = useOpenThread();
+  const router = useRouter();
   return (ask: GoalAsk) => {
     if (ask.kind === "question") {
       openRequest(ask.request);
       return;
     }
+    noteArcPlace(router);
+    makeRoomBesideSideArea();
     openThread(ask.thread);
     if (ask.kind === "approval" && ask.requestId !== null)
       revealApprovalInChat(scopedThreadKey(ask.thread), ask.requestId);
@@ -441,7 +447,7 @@ export function GoalAnswers({ proof = true, ...props }: GoalAnswersProps) {
           )}
         </Answer>
       </AnswerRow>
-      {!brief.closed && <You {...props} />}
+      {(!brief.closed || brief.asks.length > 0) && <You {...props} />}
       {proof && <Proof {...props} />}
     </dl>
   );

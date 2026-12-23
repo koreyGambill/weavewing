@@ -1,12 +1,6 @@
 import type { Atom } from "effect/reactivity";
 import { scopedThreadKey } from "@weave/client-runtime/environment";
-import type { GoalAsk } from "@weave/client-runtime/goal-brief";
-import type { GoalRequestScope } from "@weave/client-runtime/goal-requests";
-import {
-  initiativeRequests,
-  sameThread,
-  type InitiativeGoalRow,
-} from "@weave/client-runtime/goals";
+import { sameThread, type InitiativeGoalRow } from "@weave/client-runtime/goals";
 import type { EnvironmentThreadShell } from "@weave/client-runtime/state/models";
 import { resolveThreadActivityTimestamp } from "@weave/client-runtime/state/thread-sort";
 import type {
@@ -20,7 +14,6 @@ import { arcGoalsText } from "../sidebar/SidebarHeadingMarks";
 import type { EnvironmentPresentation } from "../../state/environments";
 import type { connectedGroupReadStatesAtom } from "../../state/groups";
 import type { ArcPlace } from "./arcSection";
-import type { InitiativeSection } from "./initiativeBrowser.logic";
 
 export type ReadStates = Atom.Type<typeof connectedGroupReadStatesAtom>;
 type ArcComputer = Pick<EnvironmentPresentation, "environmentId" | "label"> & {
@@ -100,25 +93,6 @@ export function arcProgress(rows: ReadonlyArray<Pick<InitiativeGoalRow, "goal">>
     total: counted.length,
   };
   return { ...progress, text: arcGoalsText(progress) };
-}
-
-/** Questions tagged with the arc itself, which none of its goals shows. */
-export function arcOwnAsks(
-  { projection, environmentId, initiative, rows }: InitiativeSection,
-  threads: Parameters<typeof initiativeRequests>[3],
-  scope: GoalRequestScope,
-): GoalAsk[] {
-  const ofGoals = new Set(rows.flatMap(({ requests }) => requests.map(({ id }) => id)));
-  return initiativeRequests(projection, environmentId, initiative, threads, scope)
-    .requests.filter(({ id }) => !ofGoals.has(id))
-    .map((request) => ({
-      kind: "question",
-      id: request.id,
-      text: request.title,
-      at: request.since,
-      thread: request.thread,
-      request,
-    }));
 }
 
 /** The home project first, then each other project an initiative thread belongs to. */
@@ -213,6 +187,8 @@ export function missingMessage(
   { groupId, environmentId }: ArcPlace,
   connected: ReadStates,
   environments: readonly ArcComputer[],
+  /** False until every computer this app knows is listed. */
+  knowsComputers: boolean,
 ) {
   if (groupId === null) return "Arc not found.";
   const candidates =
@@ -220,6 +196,10 @@ export function missingMessage(
       ? connected
       : connected.filter((candidate) => candidate.environmentId === environmentId);
   const home = environments.find((candidate) => candidate.environmentId === environmentId);
+  if (environmentId !== null && !home && knowsComputers)
+    return "This arc is on a computer that is no longer in this app.";
+  if (home && !home.entry.enabled)
+    return `${home.label} is turned off in this app, so this arc can't be shown.`;
   const away = home ? unreachable(home) : null;
   if (candidates.length === 0 && away !== null)
     return `${away}. This arc shows once that computer is back.`;

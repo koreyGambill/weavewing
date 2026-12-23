@@ -8,6 +8,7 @@ import { useEnvironmentQuery } from "../../state/query";
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "../ui/alert";
 import { Button } from "../ui/button";
 import { closeOffer } from "./arcPage.logic";
+import { confirmCloseArc } from "./closeArc";
 import { groupTicketStates, useGoalMutation } from "./state";
 
 const DismissedSignature = Schema.NullOr(Schema.String);
@@ -55,18 +56,24 @@ export function InitiativeCloseBanner({
       </AlertTitle>
       <AlertDescription>
         Closing removes it from the sidebar and the list of open arcs.
+        {mutation.error && (
+          <span role="alert" className="block text-destructive-foreground">
+            {mutation.error}
+          </span>
+        )}
       </AlertDescription>
       <AlertAction>
         <Button
           size="xs"
           disabled={mutation.pending}
-          onClick={() =>
-            void mutation.change({
-              type: "group.set-status",
-              groupId: initiative.id,
-              status: "done",
-            })
-          }
+          onClick={async () => {
+            if (await confirmCloseArc(environmentId, initiative.id))
+              void mutation.change({
+                type: "group.set-status",
+                groupId: initiative.id,
+                status: "done",
+              });
+          }}
         >
           Close arc
         </Button>

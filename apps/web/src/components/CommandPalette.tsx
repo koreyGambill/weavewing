@@ -1,3 +1,4 @@
+import { confirmCloseArc } from "./initiative/closeArc";
 import { openInitiative } from "./initiative/openInitiative";
 import { canOpenThreadInWorkmap, openThreadInWorkmap } from "../views/workmap/openInWorkmap";
 import { useCanEditGoals, useGroupProjection } from "./initiative/state";
@@ -1535,7 +1536,10 @@ function OpenCommandPaletteDialog(props: {
       ) : (
         <CheckIcon className={ITEM_ICON_CLASS} />
       ),
-      run: () => setInitiativeStatus(environmentId, group.id, done ? "active" : "done"),
+      run: async () => {
+        if (done || (await confirmCloseArc(environmentId, group.id)))
+          await setInitiativeStatus(environmentId, group.id, done ? "active" : "done");
+      },
     });
   }
   if (activeThread && writableGroupEnvironments.has(activeThread.environmentId)) {

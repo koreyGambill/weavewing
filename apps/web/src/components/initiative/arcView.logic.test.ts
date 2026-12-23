@@ -1,0 +1,194 @@
+import type { GoalRequestScope } from "@weave/client-runtime/goal-requests";
+import type { EnvironmentThreadShell } from "@weave/client-runtime/state/models";
+import {
+  EnvironmentId,
+  GoalCheckId,
+  GroupId,
+  GroupMembershipId,
+  ProjectId,
+  ThreadId,
+  type GoalCheck,
+  type Group,
+  type GroupMembership,
+} from "@weave/contracts";
+import { expect, it } from "vite-plus/test";
+import { arcAskCount, arcView, keepArcViews, listedGoals } from "./arcView.logic";
+import { closeArcQuestion } from "./closeArc";
+import { initiativeSections } from "./initiativeBrowser.logic";
+
+const environmentId = EnvironmentId.make("env");
+const at = "2026-12-01T00:00:00.000Z";
+const scope: GoalRequestScope = { live: new Set([environmentId]), questionsOn: [environmentId] };
+const idOf = (id: number) =>
+  GroupId.make(`00000000-0000-4000-8000-${String(id).padStart(12, "0")}`);
+const group = (id: number, parent: number | null, extra: Partial<Group> = {}): Group => ({
+  id: idOf(id),
+  name: `Goal ${id}`,
+  parentId: parent === null ? null : idOf(parent),
+  homeProject: { environmentId, projectId: ProjectId.make("project") },
+  kind: parent === null ? "initiative" : "goal",
+  order: id,
+  notes: "",
+  notesEditedAt: null,
+  status: null,
+  statusChangedAt: null,
+  leadThread: null,
+  briefRef: null,
+  trackerLinks: [],
+  createdAt: at,
+  updatedAt: at,
+  ...extra,
+});
+const check = (id: number, title: string, status: GoalCheck["status"]): GoalCheck => ({
+  id: GoalCheckId.make(`00000000-0000-4000-8000-${String(id).padStart(12, "0")}`),
+  title,
+  kind: "verification",
+  status,
+  version: 1,
+  recordedBy: { kind: "user" },
+  recordedAt: at,
+  withdrawn: false,
+});
+/** A thread that asks about each of these goals; `hidden` more wait than it lists. */
+const asker = (id: string, goals: readonly number[], hidden = 0) =>
+  ({
+    environmentId,
+    id: ThreadId.make(id),
+    title: id,
+    archivedAt: null,
+    runtime: null,
+    hasQueuedRun: false,
+    updatedAt: at,
+    lineage: { parentThreadId: null },
+    waiting: goals.map((goal, index) => ({
+      kind: "question",
+      ref: `Q${index + 1}`,
+      key: `${id}-${index}`,
+      title: `About ${goal}?`,
+      state: "open",
+      since: at,
+      targetGroupId: idOf(goal),
+    })),
+    waitingCounts: { question: goals.length + hidden, task: 0 },
+  }) as unknown as EnvironmentThreadShell;
+const member = (goal: number, thread: string): GroupMembership => ({
+  id: GroupMembershipId.make(`00000000-0000-4000-8000-9${String(goal).padStart(11, "0")}`),
+  groupId: idOf(goal),
+  thread: { environmentId, threadId: ThreadId.make(thread) },
+  relation: "member",
+  order: 0,
+  addedBy: { kind: "user" },
+  createdAt: at,
+  updatedAt: at,
+});
+
+const viewsOf = (
+  groups: readonly Group[],
+  threads: readonly EnvironmentThreadShell[] = [],
+  memberships: readonly GroupMembership[] = [],
+) =>
+  initiativeSections(
+    environmentId,
+    // Every snapshot comes from the server as new objects.
+    structuredClone({ sequence: 1, groups: [...groups], memberships: [...memberships] }),
+    threads,
+    scope,
+    null,
+    undefined,
+  ).map((section) => arcView(section, threads, scope));
+const listed = (
+  view: ReturnType<typeof arcView>,
+  options: Partial<Parameters<typeof listedGoals>[1]> = {},
+) => {
+  const ids = listedGoals(view, {
+    matching: null,
+    finishedShown: false,
+    selected: null,
+    ...options,
+  });
+  return view.lines.filter(({ row }) => ids.has(row.goal.id)).map(({ row }) => row.goal.name);
+};
+
+it("counts what waits in an arc by question, on finished goals and in a closed arc too", () => {
+  const goals = [
+    group(2, 1),
+    group(3, 1, { status: "done" }),
+    group(4, 1, { status: "needs_you" }),
+  ];
+  const threads = [asker("a", [2, 2, 3, 1])];
+  for (const status of ["active", "done"] as const) {
+    const [view] = viewsOf([group(1, null, { status }), ...goals], threads);
+    // Two on goal 2, one on the finished goal, one about the arc, and one mark that names nothing.
+    expect(arcAskCount(view!)).toBe(5);
+    expect(view!.own).toHaveLength(1);
+    // The finished goal asks, so it does not wait behind the finished ones.
+    expect(listed(view!)).toEqual(["Goal 2", "Goal 3", "Goal 4"]);
+  }
+});
+
+it("says the count may be short when a thread lists fewer questions than wait", () => {
+  const groups = [group(1, null), group(2, 1)];
+  const sure = viewsOf(groups, [asker("a", [2])], [member(2, "a")])[0]!;
+  expect(sure).toMatchObject({ unsure: false, unloaded: false });
+  const cut = viewsOf(groups, [asker("a", [2], 3)], [member(2, "a")])[0]!;
+  expect(cut).toMatchObject({ unsure: true });
+  const missing = viewsOf(groups, [], [member(2, "a")])[0]!;
+  expect(missing).toMatchObject({ unsure: false, unloaded: true });
+});
+
+it("sets a goal apart by its question, then its hold-up, then its failed check", () => {
+  const failing = { checks: [check(1, "Prints", "failed"), check(2, "Cuts", "failed")] };
+  const held = { status: "blocked" as const, statusReason: "No printer." };
+  const [view] = viewsOf(
+    [
+      group(1, null),
+      group(2, 1, { ...failing, ...held }),
+      group(3, 1, { ...failing, ...held }),
+      group(4, 1, failing),
+      group(5, 1, { ...failing, status: "done" }),
+      group(6, 1),
+    ],
+    [asker("a", [2])],
+  );
+  expect(view!.lines.map(({ note }) => note)).toEqual([
+    expect.objectContaining({ kind: "ask" }),
+    { kind: "halted", text: "No printer." },
+    { kind: "failed", text: "Prints", more: 1 },
+    null,
+    null,
+  ]);
+});
+
+it("lists what a search finds with the goals above it", () => {
+  const [view] = viewsOf([group(1, null), group(2, 1), group(3, 2), group(4, 3), group(5, 1)]);
+  expect(listed(view!, { matching: new Set([idOf(4)]) })).toEqual(["Goal 2", "Goal 3", "Goal 4"]);
+});
+
+it("keeps every arc but the one that changed", () => {
+  const groups = [group(1, null), group(2, 1), group(10, null), group(11, 10)];
+  const before = viewsOf(groups);
+  expect(keepArcViews(before, viewsOf(groups))).toBe(before);
+  const renamed = groups.map((entry) =>
+    entry.id === idOf(11) ? { ...entry, name: "Renamed" } : entry,
+  );
+  const after = keepArcViews(before, viewsOf(renamed));
+  expect(after[0]).toBe(before[0]);
+  expect(after[1]!.section.rows[0]!.goal.name).toBe("Renamed");
+  const asked = keepArcViews(before, viewsOf(groups, [asker("a", [2])]));
+  expect(asked[0]).not.toBe(before[0]);
+  expect(asked[1]).toBe(before[1]);
+});
+
+it("asks before closing an arc only when something is left, and says how much", () => {
+  const nothing = { goals: 0, asks: 0, unsure: false };
+  expect(closeArcQuestion("Labels", nothing)).toBeNull();
+  expect(closeArcQuestion("Labels", { goals: 5, asks: 1, unsure: false })).toBe(
+    'Close "Labels"?\n5 goals are not finished, and 1 question waits for you. They stay in the arc, and you can reopen it.',
+  );
+  expect(closeArcQuestion("Labels", { ...nothing, asks: 2, unsure: true })).toContain(
+    "At least 2 questions wait for you.",
+  );
+  expect(closeArcQuestion("Labels", { ...nothing, unsure: true })).toContain(
+    "not every thread can be checked",
+  );
+});

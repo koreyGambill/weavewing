@@ -256,8 +256,6 @@ export function initiativeGoals<T extends GoalThread & GoalRequestThread>(
     ref && scope.live.has(ref.environmentId) ? lookup(ref) : undefined;
   const index = goalRequestIndex(threads, scope);
   const unreadable = unreadableReason(scope, environmentId);
-  // A finished initiative's goals ask nothing more of the user, whatever their own status.
-  const initiativeClosed = goalFinished(initiative.status);
   const tree = initiativeGoalTree(projection.groups, initiative);
   const ids = new Set([initiative.id, ...tree.map(({ goal }) => goal.id)]);
   const activityAt =
@@ -277,11 +275,8 @@ export function initiativeGoals<T extends GoalThread & GoalRequestThread>(
         shell: lookup(link.thread),
         live: current(link.thread),
       }));
-    // A tag on a finished goal is stale. An open goal under a finished parent goal still asks.
-    const requests =
-      initiativeClosed || goalFinished(goal.status)
-        ? []
-        : groupRequests(index, environmentId, goal.id);
+    // Finishing a goal or its initiative answers nothing, so what waits there still does.
+    const requests = groupRequests(index, environmentId, goal.id);
     const unavailable = goalUnavailableLinks(
       links.map(({ link, live }) => ({ thread: link.thread, loaded: live !== undefined })),
       scope,
@@ -400,9 +395,10 @@ export function siblingOrders(
 }
 
 /**
- * Open questions tagged with the initiative itself or any of its open goals, each once. A question
- * tagged only with the initiative stays here and never reaches a goal line. `incomplete` says some
- * of them may be missing: the environment cannot be read, or a lead or linked thread cannot.
+ * Questions tagged with the initiative itself or any of its goals, each once, also once they are
+ * finished. A question tagged only with the initiative never reaches a goal line. `unreadable` and
+ * `unavailable` say why some may be missing: the environment, or a lead or linked thread, cannot be
+ * read in full.
  */
 export function initiativeRequests(
   projection: GroupProjection,
@@ -412,12 +408,15 @@ export function initiativeRequests(
   scope: GoalRequestScope,
 ) {
   const index = goalRequestIndex(threads, scope);
-  const goals = initiativeGoalTree(projection.groups, initiative).map(({ goal }) => goal);
-  const linked = goalLinkedThreads(projection, initiative);
-  const incomplete =
-    unreadableReason(scope, environmentId) !== null ||
-    goalUnavailableLinks(
-      linked.map((thread) => ({
+  const groups = [
+    initiative,
+    ...initiativeGoalTree(projection.groups, initiative).map(({ goal }) => goal),
+  ];
+  return {
+    requests: distinctRequests(groups.map(({ id }) => groupRequests(index, environmentId, id))),
+    unreadable: unreadableReason(scope, environmentId),
+    unavailable: goalUnavailableLinks(
+      goalLinkedThreads(projection, initiative).map((thread) => ({
         thread,
         loaded: threads.some((shell) =>
           sameThread(thread, { environmentId: shell.environmentId, threadId: shell.id }),
@@ -425,15 +424,7 @@ export function initiativeRequests(
       })),
       scope,
       index,
-    ).length > 0;
-  if (goalFinished(initiative.status)) return { requests: [], incomplete: false };
-  const open = [
-    initiative.id,
-    ...goals.filter((goal) => !goalFinished(goal.status)).map((goal) => goal.id),
-  ];
-  return {
-    requests: distinctRequests(open.map((id) => groupRequests(index, environmentId, id))),
-    incomplete,
+    ),
   };
 }
 

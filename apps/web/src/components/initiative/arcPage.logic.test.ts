@@ -124,18 +124,29 @@ describe("arcs that cannot show", () => {
 
   it("says an arc's computer is offline, and loads while it is only starting", () => {
     const offline = "Workshop is offline. This arc shows once that computer is back.";
-    expect(missingMessage(place(away), [], [computer("offline")])).toBe(offline);
-    expect(missingMessage(place(away), [], [computer("reconnecting")])).toBe(offline);
-    expect(missingMessage(place(away), [], [computer("error")])).toBe(
+    expect(missingMessage(place(away), [], [computer("offline")], true)).toBe(offline);
+    expect(missingMessage(place(away), [], [computer("reconnecting")], true)).toBe(offline);
+    expect(missingMessage(place(away), [], [computer("error")], true)).toBe(
       "Workshop can't be reached. This arc shows once that computer is back.",
     );
-    expect(missingMessage(place(away), [], [computer("connecting")])).toBe("Loading arc…");
-    expect(missingMessage(place(null), [], [computer("offline")])).toBe("Loading arc…");
+    expect(missingMessage(place(away), [], [computer("connecting")], true)).toBe("Loading arc…");
+    expect(missingMessage(place(null), [], [computer("offline")], true)).toBe("Loading arc…");
+  });
+
+  it("does not wait for a computer that was removed or turned off", () => {
+    const gone = "This arc is on a computer that is no longer in this app.";
+    expect(missingMessage(place(away), [], [], true)).toBe(gone);
+    // Until every computer is listed, a missing one may still come.
+    expect(missingMessage(place(away), [], [], false)).toBe("Loading arc…");
+    const off = { ...computer("offline"), entry: { enabled: false } };
+    expect(missingMessage(place(away), [], [off], true)).toBe(
+      "Workshop is turned off in this app, so this arc can't be shown.",
+    );
   });
 
   it("tells a missing right to read from a missing arc", () => {
     const denied = readable({ kind: "denied" });
-    expect(missingMessage(place(away), denied, [computer("connected")])).toBe(
+    expect(missingMessage(place(away), denied, [computer("connected")], true)).toBe(
       "You need read access to view this arc.",
     );
     expect(emptyMessage(denied)).toBe("You need read access to view arcs.");
@@ -143,7 +154,9 @@ describe("arcs that cannot show", () => {
       kind: "readable",
       result: AsyncResult.success({ sequence: 0, groups: [], memberships: [] }),
     });
-    expect(missingMessage(place(away), empty, [computer("connected")])).toBe("Arc not found.");
+    expect(missingMessage(place(away), empty, [computer("connected")], true)).toBe(
+      "Arc not found.",
+    );
     expect(emptyMessage(empty)).toBe("No arcs yet.");
   });
 });

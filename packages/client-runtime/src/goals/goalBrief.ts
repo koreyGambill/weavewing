@@ -351,17 +351,20 @@ function goalStops(
   return [...oldest("approval"), ...oldest("input")];
 }
 
-function goalAsks(
+/**
+ * What a goal asks of the user, approvals first. A finished goal's threads no longer stop for it,
+ * but a question tagged with it waits until it is answered.
+ */
+export function goalAsks(
   row: Pick<GoalBriefRow, "goal" | "assignments" | "requests">,
   context: Pick<GoalBriefContext, "threads" | "live">,
 ): GoalAsk[] {
-  if (goalFinished(row.goal.status)) return [];
   // A question whose thread has stopped on it comes first, then the newest.
   const questions = [...row.requests].sort(
     (a, b) => Number(b.blocking) - Number(a.blocking) || time(b.since) - time(a.since),
   );
   return [
-    ...goalStops(row, context),
+    ...(goalFinished(row.goal.status) ? [] : goalStops(row, context)),
     ...questions.map((request): GoalAsk => ({
       kind: "question",
       id: request.id,
@@ -373,13 +376,18 @@ function goalAsks(
   ];
 }
 
-/** Everything several goals ask of the user, each once, for a count that matches their lists. */
+/** Everything several open goals ask of the user, each once, for a count that matches their lists. */
 export function goalsAsks(
   rows: ReadonlyArray<Pick<GoalBriefRow, "goal" | "assignments" | "requests">>,
   context: Pick<GoalBriefContext, "threads" | "live">,
 ): readonly GoalAsk[] {
   return [
-    ...new Map(rows.flatMap((row) => goalAsks(row, context)).map((ask) => [ask.id, ask])).values(),
+    ...new Map(
+      rows
+        .filter(({ goal }) => !goalFinished(goal.status))
+        .flatMap((row) => goalAsks(row, context))
+        .map((ask) => [ask.id, ask]),
+    ).values(),
   ];
 }
 

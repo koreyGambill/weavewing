@@ -97,7 +97,7 @@ export function GoalHistory({
           const date = new Date(entry.occurredAt);
           const actor =
             entry.actor.kind === "user"
-              ? "A user"
+              ? "You"
               : entry.actor.kind === "system"
                 ? "System"
                 : renderThread(entry.actor);
@@ -123,10 +123,14 @@ export function GoalHistory({
                   <TooltipTrigger
                     render={
                       <time className="text-muted-foreground" dateTime={entry.occurredAt}>
-                        {date.toLocaleString(
-                          undefined,
-                          utc ? { timeZone: "UTC", timeZoneName: "short" } : undefined,
-                        )}
+                        {date.toLocaleString(undefined, {
+                          year: "numeric",
+                          month: "short",
+                          day: "numeric",
+                          hour: "numeric",
+                          minute: "2-digit",
+                          ...(utc ? { timeZone: "UTC", timeZoneName: "short" } : {}),
+                        })}
                       </time>
                     }
                   />

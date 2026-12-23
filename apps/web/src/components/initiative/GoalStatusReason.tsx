@@ -1,7 +1,14 @@
 import type { EnvironmentId, Group } from "@weave/contracts";
 import { useState } from "react";
 import { Button } from "../ui/button";
-import { Dialog, DialogContent, DialogFooter, DialogTitle } from "../ui/dialog";
+import {
+  Dialog,
+  DialogContent,
+  DialogFooter,
+  DialogHeader,
+  DialogPanel,
+  DialogTitle,
+} from "../ui/dialog";
 import { Textarea } from "../ui/textarea";
 import { goalReason, type ReasonStatus } from "@weave/client-runtime/goals";
 import { useGoalMutation } from "./state";
@@ -41,9 +48,11 @@ export function GoalReasonDialog({
       }}
     >
       <DialogContent>
-        <DialogTitle>{goal.status === status ? "Edit reason" : DIALOG_TITLE[status]}</DialogTitle>
+        <DialogHeader>
+          <DialogTitle>{goal.status === status ? "Edit reason" : DIALOG_TITLE[status]}</DialogTitle>
+        </DialogHeader>
         <form
-          className="space-y-3"
+          className="flex min-h-0 flex-col"
           onSubmit={async (event) => {
             event.preventDefault();
             if (!trimmed) return;
@@ -56,16 +65,20 @@ export function GoalReasonDialog({
             if (saved) onClose();
           }}
         >
-          <label className="block text-sm">
-            {PROMPT[status]}
-            <Textarea
-              required
-              maxLength={280}
-              value={reason}
-              onChange={(event) => setReason(event.target.value)}
-            />
-          </label>
-          {mutation.error && <p role="alert">{mutation.error}</p>}
+          <DialogPanel>
+            <div className="space-y-3">
+              <label className="block text-sm">
+                {PROMPT[status]}
+                <Textarea
+                  required
+                  maxLength={280}
+                  value={reason}
+                  onChange={(event) => setReason(event.target.value)}
+                />
+              </label>
+              {mutation.error && <p role="alert">{mutation.error}</p>}
+            </div>
+          </DialogPanel>
           <DialogFooter>
             <Button type="submit" disabled={!mutation.allowed || mutation.pending || !trimmed}>
               {goal.status === status ? "Save" : SUBMIT[status]}

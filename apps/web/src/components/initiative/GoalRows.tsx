@@ -23,7 +23,14 @@ import { RelativeTime } from "../RelativeTime";
 import { Alert, AlertAction, AlertTitle } from "../ui/alert";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
-import { Dialog, DialogContent, DialogFooter, DialogTitle } from "../ui/dialog";
+import {
+  Dialog,
+  DialogContent,
+  DialogFooter,
+  DialogHeader,
+  DialogPanel,
+  DialogTitle,
+} from "../ui/dialog";
 import { Menu, MenuGroup, MenuGroupLabel, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Input } from "../ui/input";
@@ -98,12 +105,14 @@ export function GoalEditor({
       }}
     >
       <DialogContent>
-        <DialogTitle>{goal ? "Edit goal" : parentGoal ? "Add part" : "Add goal"}</DialogTitle>
-        {!goal && parentGoal && (
-          <p className="break-words text-sm text-muted-foreground">Under {parentGoal.name}</p>
-        )}
+        <DialogHeader>
+          <DialogTitle>{goal ? "Edit goal" : parentGoal ? "Add part" : "Add goal"}</DialogTitle>
+          {!goal && parentGoal && (
+            <p className="break-words text-sm text-muted-foreground">Under {parentGoal.name}</p>
+          )}
+        </DialogHeader>
         <form
-          className="space-y-3"
+          className="flex min-h-0 flex-col"
           onSubmit={async (event) => {
             event.preventDefault();
             if (!name.trim()) return;
@@ -125,24 +134,28 @@ export function GoalEditor({
             if (saved) onClose();
           }}
         >
-          <label className="block text-sm">
-            Name
-            <Input
-              required
-              maxLength={512}
-              value={name}
-              onChange={(event) => setName(event.target.value)}
-            />
-          </label>
-          <label className="block text-sm">
-            Summary
-            <Textarea
-              maxLength={2000}
-              value={notes}
-              onChange={(event) => setNotes(event.target.value)}
-            />
-          </label>
-          {mutation.error && <p role="alert">{mutation.error}</p>}
+          <DialogPanel>
+            <div className="space-y-3">
+              <label className="block text-sm">
+                Name
+                <Input
+                  required
+                  maxLength={512}
+                  value={name}
+                  onChange={(event) => setName(event.target.value)}
+                />
+              </label>
+              <label className="block text-sm">
+                Summary
+                <Textarea
+                  maxLength={2000}
+                  value={notes}
+                  onChange={(event) => setNotes(event.target.value)}
+                />
+              </label>
+              {mutation.error && <p role="alert">{mutation.error}</p>}
+            </div>
+          </DialogPanel>
           <DialogFooter>
             <Button type="submit" disabled={!mutation.allowed || mutation.pending || !name.trim()}>
               {goal ? "Save" : parentGoal ? "Add part" : "Add goal"}
@@ -910,9 +923,11 @@ function LinkThreadDialog({
       }}
     >
       <DialogContent>
-        <DialogTitle>Link a thread</DialogTitle>
+        <DialogHeader>
+          <DialogTitle>Link a thread</DialogTitle>
+        </DialogHeader>
         <form
-          className="space-y-3"
+          className="flex min-h-0 flex-col"
           onSubmit={async (event) => {
             event.preventDefault();
             if (
@@ -927,35 +942,39 @@ function LinkThreadDialog({
               onClose();
           }}
         >
-          <Select items={items} value={thread?.id ?? null} onValueChange={setSelected}>
-            <SelectTrigger aria-label="Thread">
-              <SelectValue placeholder="Choose a thread" />
-            </SelectTrigger>
-            <SelectPopup>
-              {items.map(({ value, label }) => (
-                <SelectItem key={value} value={value}>
-                  {label}
-                </SelectItem>
-              ))}
-            </SelectPopup>
-          </Select>
-          <Select
-            items={[
-              { value: "member", label: "Helping" },
-              { value: "watches", label: "Watching" },
-            ]}
-            value={relation}
-            onValueChange={(value) => setRelation(value === "watches" ? "watches" : "member")}
-          >
-            <SelectTrigger aria-label="Relationship">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectPopup>
-              <SelectItem value="member">Helping</SelectItem>
-              <SelectItem value="watches">Watching</SelectItem>
-            </SelectPopup>
-          </Select>
-          {mutation.error && <p role="alert">{mutation.error}</p>}
+          <DialogPanel>
+            <div className="space-y-3">
+              <Select items={items} value={thread?.id ?? null} onValueChange={setSelected}>
+                <SelectTrigger aria-label="Thread">
+                  <SelectValue placeholder="Choose a thread" />
+                </SelectTrigger>
+                <SelectPopup>
+                  {items.map(({ value, label }) => (
+                    <SelectItem key={value} value={value}>
+                      {label}
+                    </SelectItem>
+                  ))}
+                </SelectPopup>
+              </Select>
+              <Select
+                items={[
+                  { value: "member", label: "Helping" },
+                  { value: "watches", label: "Watching" },
+                ]}
+                value={relation}
+                onValueChange={(value) => setRelation(value === "watches" ? "watches" : "member")}
+              >
+                <SelectTrigger aria-label="Relationship">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectPopup>
+                  <SelectItem value="member">Helping</SelectItem>
+                  <SelectItem value="watches">Watching</SelectItem>
+                </SelectPopup>
+              </Select>
+              {mutation.error && <p role="alert">{mutation.error}</p>}
+            </div>
+          </DialogPanel>
           <DialogFooter>
             <Button type="submit" disabled={!thread || !mutation.allowed || mutation.pending}>
               Link thread

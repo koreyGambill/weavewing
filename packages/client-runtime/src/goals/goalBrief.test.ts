@@ -347,11 +347,24 @@ describe("goalBrief", () => {
     expect(goalHiddenAsksLabel(mixed.asks)).toBe("2 more requests");
   });
 
+  it("still asks a finished goal's question, though its threads no longer stop for it", () => {
+    const finished = brief(
+      {
+        goal: goal({ status: "done" }),
+        requests: [question],
+        assignments: [thread("Switch", "needs approval", ago(9))],
+      },
+      [shell("Switch", "approval")],
+    );
+    expect(finished.status).toBe("done");
+    expect(finished.asks.map(({ kind }) => kind)).toEqual(["question"]);
+  });
+
   it("counts across goals exactly what their lists show, each once", () => {
     const threads = [shell("Switch", "approval")];
     const switching = { assignments: [thread("Switch", "needs approval", ago(9))] };
     const open = [row({ ...switching, requests: [question] }), row(switching)];
-    const closed = row({ ...switching, goal: goal({ status: "done" }) });
+    const closed = row({ ...switching, requests: [question], goal: goal({ status: "done" }) });
     expect(goalsAsks([...open, closed], context(threads)).map(({ kind }) => kind)).toEqual([
       "approval",
       "question",

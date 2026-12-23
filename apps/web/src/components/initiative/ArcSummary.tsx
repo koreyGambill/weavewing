@@ -41,8 +41,9 @@ import { Textarea } from "../ui/textarea";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { WorkStatusMark } from "../WorkStatusMark";
 import { latestArcChanges, type ArcChange } from "./arcChanges.logic";
+import { arcView } from "./arcView.logic";
+import { confirmCloseArc } from "./closeArc";
 import {
-  arcOwnAsks,
   arcProgress,
   initiativeProjects,
   initiativeThreadRows,
@@ -129,6 +130,7 @@ export function ArcSummary({
     )
     .toSorted((a, b) => Date.parse(b.record.recordedAt) - Date.parse(a.record.recordedAt));
   const offline = section.activity === "Activity offline";
+  const { own, unsure, unloaded } = arcView(section, threads, scope);
   return (
     <article aria-label={initiative.name} className="min-w-0 space-y-6">
       <header>
@@ -148,12 +150,19 @@ export function ArcSummary({
             {working > 0 &&
               ` · ${working === 1 ? "1 thread working" : `${working} threads working`} now`}
           </p>
-          {offline && (
+          {offline ? (
             <p className="pt-1 text-sm text-muted-foreground">
-              Some of its threads are on a computer that is offline, so what they do now is unknown.
+              Some of its threads are on a computer that is offline, so what they do and ask now is
+              unknown.
             </p>
+          ) : (
+            (unsure || (unloaded && !section.closed)) && (
+              <p className="pt-1 text-sm text-muted-foreground">
+                Some threads here can't be checked, so questions may be missing.
+              </p>
+            )
           )}
-          {arcOwnAsks(section, threads, scope).map((ask) => (
+          {own.map((ask) => (
             <OwnAsk key={ask.id} ask={ask} />
           ))}
         </div>
@@ -313,8 +322,10 @@ function ArcControls({
   const mutation = useGoalMutation(environmentId);
   const [renaming, setRenaming] = useState(false);
   const status = initiative.status ?? "active";
-  const setStatus = (next: "active" | "paused" | "done") =>
+  const setStatus = async (next: "active" | "paused" | "done") => {
+    if (next === "done" && !(await confirmCloseArc(environmentId, initiative.id))) return;
     void mutation.change({ type: "group.set-status", groupId: initiative.id, status: next });
+  };
   return (
     <div className="flex min-h-7 shrink-0 items-center gap-1 @max-lg/detail:order-last @max-lg/detail:w-full @max-lg/detail:ps-4.5">
       {(!canEdit || status === "done") && (
@@ -328,7 +339,7 @@ function ArcControls({
             size="xs"
             variant="outline"
             disabled={mutation.pending}
-            onClick={() => setStatus("active")}
+            onClick={() => void setStatus("active")}
           >
             Reopen arc
           </Button>
@@ -338,7 +349,8 @@ function ArcControls({
             value={status}
             disabled={mutation.pending}
             onValueChange={(value) => {
-              if (value === "active" || value === "paused" || value === "done") setStatus(value);
+              if (value === "active" || value === "paused" || value === "done")
+                void setStatus(value);
             }}
           >
             <SelectTrigger size="xs" variant="ghost" aria-label="Arc status">

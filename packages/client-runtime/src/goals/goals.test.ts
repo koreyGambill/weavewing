@@ -536,7 +536,7 @@ describe("initiative goals", () => {
     expect(row?.status).toEqual({ kind: "on you", count: 1 });
     const page = initiativeRequests(led, environmentId, led.groups[0]!, threads, scope);
     expect(page.requests.map((request) => request.ref).toSorted()).toEqual(["Q2", "Q7"]);
-    expect(page.incomplete).toBe(false);
+    expect(page).toMatchObject({ unreadable: null, unavailable: [] });
     // The same tags read from another environment's projection name other groups.
     const elsewhere = EnvironmentId.make("env-2");
     expect(
@@ -616,7 +616,7 @@ describe("initiative goals", () => {
     expect(goalStripCounts(rows)).toMatchObject({ working: 1, open: 2 });
   });
 
-  it("leaves tags on closed or unknown groups out of goals and counts", () => {
+  it("keeps a finished goal's question on its row and out of open counts, and unknown tags out", () => {
     const done = { ...projection.groups[1]!, status: "done" as const };
     const closedTag = shellOf(ThreadId.make("closed"), idle, [{ ref: "Q4", tag: goalId }]);
     const unknownTag = shellOf(ThreadId.make("unknown"), idle, [
@@ -626,11 +626,13 @@ describe("initiative goals", () => {
     const threads = [finished, closedTag, unknownTag];
     const rows = initiativeGoals(closed, environmentId, initiative, threads, scope);
     expect(rows[0]?.status.kind).toBe("done");
-    expect(rows[0]?.requests).toEqual([]);
+    expect(rows[0]?.requests.map(({ ref }) => ref)).toEqual(["Q4"]);
     expect(onYou(rows)).toBe(0);
-    expect(initiativeRequests(closed, environmentId, initiative, threads, scope).requests).toEqual(
-      [],
-    );
+    expect(
+      initiativeRequests(closed, environmentId, initiative, threads, scope).requests.map(
+        ({ ref }) => ref,
+      ),
+    ).toEqual(["Q4"]);
   });
 
   it("counts an open grandchild under a finished parent once, apart from another initiative", () => {
@@ -680,7 +682,7 @@ describe("initiative goals", () => {
     ).toEqual(["Q2"]);
   });
 
-  it("drops every tag of a finished initiative, even on its open goals", () => {
+  it("keeps every question of a finished initiative, as closing it answers none", () => {
     const shipped = { ...initiative, status: "done" as const };
     const tagged = shellOf(ThreadId.make("tagged"), idle, [
       { ref: "Q1", tag: goalId },
@@ -688,8 +690,13 @@ describe("initiative goals", () => {
     ]);
     const done = { ...projection, groups: [shipped, projection.groups[1]!] };
     const threads = [finished, tagged];
-    expect(initiativeGoals(done, environmentId, shipped, threads, scope)[0]?.requests).toEqual([]);
-    expect(initiativeRequests(done, environmentId, shipped, threads, scope).requests).toEqual([]);
+    const [row] = initiativeGoals(done, environmentId, shipped, threads, scope);
+    expect(row?.status).toEqual({ kind: "on you", count: 1 });
+    expect(
+      initiativeRequests(done, environmentId, shipped, threads, scope)
+        .requests.map(({ ref }) => ref)
+        .toSorted(),
+    ).toEqual(["Q1", "Q2"]);
   });
 
   it("says counts may be short when questions are off or the lead cannot be read", () => {
@@ -702,12 +709,16 @@ describe("initiative goals", () => {
     expect(onYou(rows)).toBe(0);
     expect(
       initiativeRequests(projection, environmentId, initiative, [finished, tagged], off),
-    ).toEqual({ requests: [], incomplete: true });
+    ).toMatchObject({ requests: [], unreadable: "questions off" });
     const led = { ...initiative, leadThread: { environmentId, threadId: ThreadId.make("gone") } };
     const withLead = { ...projection, groups: [led, projection.groups[1]!] };
     expect(
       initiativeRequests(withLead, environmentId, led, [finished, tagged], scope),
-    ).toMatchObject({ requests: [expect.objectContaining({ ref: "Q1" })], incomplete: true });
+    ).toMatchObject({
+      requests: [{ ref: "Q1" }],
+      unreadable: null,
+      unavailable: [{ thread: led.leadThread, reason: "not loaded" }],
+    });
   });
 });
 

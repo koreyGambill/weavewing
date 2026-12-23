@@ -1,17 +1,19 @@
 import { useAtomValue } from "@effect/atom-react";
-import { siblingOrders } from "@weave/client-runtime/goals";
+import { goalLinkedThreads, siblingOrders } from "@weave/client-runtime/goals";
 import { goalWorkStatus, goalWorkStatusText } from "@weave/client-runtime/goal-brief";
 import type { GoalRequestScope } from "@weave/client-runtime/goal-requests";
 import type { EnvironmentThreadShell } from "@weave/client-runtime/state/models";
 import type { EnvironmentId, Group, GroupId } from "@weave/contracts";
+import { useRouter } from "@tanstack/react-router";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { ChevronLeftIcon } from "lucide-react";
-import { useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { flushSync } from "react-dom";
 import { useStableCallback } from "../../hooks/useStableCallback";
+import { observeResize } from "../../lib/observeResize";
 import { cn } from "../../lib/utils";
 import { useThreadShells } from "../../state/entities";
-import { environmentsAtom, type EnvironmentPresentation } from "../../state/environments";
+import { useEnvironments, type EnvironmentPresentation } from "../../state/environments";
 import { connectedGroupReadStatesAtom } from "../../state/groups";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
@@ -20,24 +22,33 @@ import { ArcBranch, arcRowId } from "./ArcList";
 import { emptyMessage, missingMessage, unreachable, type ReadStates } from "./arcPage.logic";
 import { arcPlace, arcSection, type ArcSection } from "./arcSection";
 import { ArcSummary } from "./ArcSummary";
+import { backToArcList, pushArcPlace } from "./arcHistory";
+import { arcView, keepArcViews, listedGoals, type ArcView } from "./arcView.logic";
 import { GoalRow } from "./GoalRows";
 import {
   filterInitiatives,
   initiativeSections,
   type InitiativeSection,
 } from "./initiativeBrowser.logic";
-import { useGoalRequestScope, useInitiativesEnabled, useLiveShellEnvironments } from "./state";
-import { useArcHistory } from "./useArcHistory";
+import {
+  useGoalRequestScope,
+  useInitiativesEnabled,
+  useLinkedThreadFamilies,
+  useLiveShellEnvironments,
+} from "./state";
 
 const noConnections = Atom.make<ReadStates>([]);
+/** From here on both sides show, as the `@min-[44rem]/arcs` classes say. */
+const SIDE_BY_SIDE_REM = 44;
 
 /** Every arc with its goals on one side, and the arc or goal chosen there on the other. */
 export function ArcPage(props: ArcPageProps) {
   const enabled = useInitiativesEnabled();
   const connected = useAtomValue(enabled ? connectedGroupReadStatesAtom : noConnections);
-  const environments = useAtomValue(environmentsAtom);
+  const { environments, isReady } = useEnvironments();
   const threads = useThreadShells(enabled);
   const scope = useGoalRequestScope();
+  const [kept, setKept] = useState<readonly ArcView[]>([]);
   if (!enabled)
     return (
       <p role="status" className="p-3 text-sm text-muted-foreground">
@@ -54,13 +65,24 @@ export function ArcPage(props: ArcPageProps) {
       : undefined;
     return initiativeSections(environmentId, projection, threads, scope, null, label);
   });
+  const views = keepArcViews(
+    kept,
+    arcs.map((arc) => arcView(arc, threads, scope)),
+  );
+  if (views !== kept) setKept(views);
   // Choosing something renders the panes again, but must not work out every arc again.
-  return <ArcPanes {...props} {...{ arcs, connected, environments, threads, scope }} />;
+  return (
+    <ArcPanes
+      {...props}
+      {...{ arcs, views, connected, environments, threads, scope }}
+      knowsComputers={isReady}
+    />
+  );
 }
 
 interface ArcPageProps {
-  /** Tells this page's entries in the browser's history from those of another panel or tile. */
-  host: string;
+  /** Back and Forward walk through what it shows, which only one place in a window can do. */
+  inHistory: boolean;
   section: ArcSection | null;
   /** Opens with the form that adds a goal to the arc. */
   addsGoal?: boolean;
@@ -68,23 +90,33 @@ interface ArcPageProps {
 }
 
 function ArcPanes({
-  host,
+  inHistory,
   section,
   addsGoal = false,
   onSection,
   arcs,
+  views,
   connected,
   environments,
+  knowsComputers,
   threads,
   scope,
 }: ArcPageProps & {
   arcs: readonly InitiativeSection[];
+  /** The same arcs as their lines show them. */
+  views: readonly ArcView[];
   connected: ReadStates;
   environments: readonly EnvironmentPresentation[];
+  /** False until every computer this app knows is listed. */
+  knowsComputers: boolean;
   threads: readonly EnvironmentThreadShell[];
   scope: GoalRequestScope;
 }) {
+  const router = useRouter();
   const [search, setSearch] = useState("");
+  const [finishedShown, setFinishedShown] = useState<ReadonlySet<string>>(new Set());
+  /** One side shows at a time. */
+  const [narrow, setNarrow] = useState(false);
   const [folds, setFolds] = useState<ReadonlyMap<string, boolean>>(new Map());
   /** The arc last unfolded because it was chosen. */
   const [arrived, setArrived] = useState<string>();
@@ -94,15 +126,15 @@ function ArcPanes({
   const panel = useRef<HTMLDivElement>(null);
 
   const place = section === null ? null : arcPlace(section);
-  const chosen =
-    place === null
-      ? undefined
-      : arcs.find(
-          ({ initiative, environmentId }) =>
-            initiative.id === place.groupId &&
-            (place.environmentId === null || environmentId === place.environmentId),
-        );
   const chosenGoalId = place?.view.kind === "goal" ? place.view.id : null;
+  const there = arcs.filter(
+    ({ environmentId }) =>
+      place !== null && (place.environmentId === null || environmentId === place.environmentId),
+  );
+  // A goal can move to another arc after it was linked to or opened.
+  const chosen =
+    there.find(({ rows }) => rows.some(({ goal }) => goal.id === chosenGoalId)) ??
+    there.find(({ initiative }) => initiative.id === place?.groupId);
   const chosenGoal = chosen?.rows.find(({ goal }) => goal.id === chosenGoalId);
   if (arrived !== chosen?.key) {
     setArrived(chosen?.key);
@@ -122,22 +154,46 @@ function ArcPanes({
             new Set(rows.map(({ goal }) => goal.id)),
           ]),
         );
-  const matches = matching === null ? arcs : arcs.filter(({ key }) => matching.has(key));
+  const matches =
+    matching === null ? views : views.filter(({ section }) => matching.has(section.key));
   const listed = [
-    ...matches.filter(({ closed }) => !closed),
-    ...matches.filter(({ closed }) => closed),
+    ...matches.filter(({ section }) => !section.closed),
+    ...matches.filter(({ section }) => section.closed),
   ];
   const isOpen = (key: string) => query !== "" || folds.get(key) === true;
+  const digests = narrow && !detail;
+  const selectedIn = (key: string) => (key === chosen?.key ? (chosenGoal?.goal.id ?? "arc") : null);
+  function hasRow(row: string) {
+    const view = listed.find(({ section }) => row.startsWith(section.key));
+    if (!view) return false;
+    const { key, rows } = view.section;
+    const line = row.slice(key.length + 1);
+    if (line === "" || !isOpen(key)) return line === "";
+    if (line === "summary") return digests || rows.length === 0;
+    if (line === "finished") return matching === null;
+    return listedGoals(view, {
+      matching: matching?.get(key) ?? null,
+      finishedShown: finishedShown.has(key),
+      selected: selectedIn(key),
+    }).has(line);
+  }
   const chosenRow =
-    chosen && listed.some(({ key }) => key === chosen.key)
+    chosen && listed.some(({ section }) => section.key === chosen.key)
       ? arcRowId(chosen.key, isOpen(chosen.key) ? (chosenGoal?.goal.id ?? "") : "")
       : null;
-  const tabRow = focusedRow ?? chosenRow ?? (listed[0] ? arcRowId(listed[0].key) : null);
+  // A row can leave while it has focus, as when its goal finishes. Tab must still reach the list.
+  const tabRow =
+    focusedRow !== null && hasRow(focusedRow)
+      ? focusedRow
+      : (chosenRow ?? (listed[0] ? arcRowId(listed[0].section.key) : null));
+  useLinkedThreadFamilies(
+    listed.flatMap(({ section }) =>
+      isOpen(section.key) ? goalLinkedThreads(section.projection, section.initiative) : [],
+    ),
+    threads,
+    scope.live,
+  );
 
-  function holdsFocus() {
-    const { activeElement } = document;
-    return activeElement === document.body || root.current?.contains(activeElement) === true;
-  }
   const sideBySide = () =>
     panel.current?.offsetParent != null && list.current?.offsetParent != null;
   function rowElement(id: string | null) {
@@ -164,23 +220,36 @@ function ArcPanes({
     if (list.current?.offsetParent != null) focusRow();
     else panel.current?.focus();
   }
-  const history = useArcHistory(host, section, (returned) => {
-    const held = holdsFocus();
-    flushSync(() => onSection(returned));
-    if (held) focusVisibleSide();
+  const followSide = useStableCallback(() => {
+    const { activeElement } = document;
+    if (activeElement && root.current?.contains(activeElement) && !activeElement.checkVisibility())
+      focusVisibleSide();
   });
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- Back and Forward can hide the side that has focus
+  useLayoutEffect(followSide, [detail, followSide]);
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- measures the page, which its panel, tile or window can resize
+  useEffect(() => {
+    const page = root.current;
+    if (!page) return;
+    const measure = () => {
+      const rem = Number.parseFloat(getComputedStyle(document.documentElement).fontSize);
+      setNarrow(page.clientWidth < SIDE_BY_SIDE_REM * rem);
+    };
+    measure();
+    return observeResize(page, measure);
+  }, []);
 
   function show(next: ArcSection) {
-    if (next !== section) history.push(next, !detail);
+    if (inHistory && next !== section) pushArcPlace(router, next, !detail);
     flushSync(() => onSection(next));
     if (panel.current) panel.current.scrollTop = 0;
     focusVisibleSide();
   }
   function back() {
     if (sideBySide()) focusRow();
-    else if (!history.backToList() && chosen)
-      show(arcSection(chosen.environmentId, chosen.initiative.id));
-    else if (!chosen) {
+    else if (inHistory && backToArcList(router)) return;
+    else if (chosen) show(arcSection(chosen.environmentId, chosen.initiative.id));
+    else {
       flushSync(() => onSection(null));
       focusVisibleSide();
     }
@@ -209,7 +278,27 @@ function ArcPanes({
   const pressSummary = useStableCallback(({ environmentId, initiative }: InitiativeSection) =>
     show(arcSection(environmentId, initiative.id, { kind: "summary" })),
   );
+  const pressFinished = useStableCallback(({ key }: InitiativeSection, shown: boolean) => {
+    const next = new Set(finishedShown);
+    if (shown) next.add(key);
+    else next.delete(key);
+    setFinishedShown(next);
+  });
   const focused = useStableCallback((row: string) => setFocusedRow(row));
+
+  function onSearchKey(event: KeyboardEvent<HTMLInputElement>) {
+    if (event.nativeEvent.isComposing) return;
+    if (event.key === "Escape") {
+      // The panel around the page closes on Escape, which is not what clearing a search asks for.
+      if (search === "") focusRow();
+      else setSearch("");
+    } else if (event.key === "Enter" || event.key === "ArrowDown") {
+      const rows = [...(list.current?.querySelectorAll<HTMLElement>("[data-row]") ?? [])];
+      const found = rows.find((row) => query && row.ariaLabel?.toLowerCase().includes(query));
+      (found ?? rows[0])?.focus();
+    } else return;
+    event.preventDefault();
+  }
 
   function onListKey(event: KeyboardEvent<HTMLDivElement>) {
     if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
@@ -260,7 +349,7 @@ function ArcPanes({
     event.preventDefault();
   }
 
-  const firstClosed = listed.findIndex(({ closed }) => closed);
+  const firstClosed = listed.findIndex(({ section }) => section.closed);
   return (
     <section ref={root} aria-label="Arc" className="@container/arcs flex min-h-0 min-w-0 flex-1">
       <div
@@ -277,6 +366,7 @@ function ArcPanes({
             placeholder="Search arcs and goals"
             maxLength={512}
             value={search}
+            onKeyDown={onSearchKey}
             onChange={(event) => {
               setSearch(event.currentTarget.value);
               setFocusedRow(null);
@@ -285,8 +375,8 @@ function ArcPanes({
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-8">
           <div ref={list} role="tree" aria-label="Arcs and goals" onKeyDown={onListKey}>
-            {listed.map((arc, index) => (
-              <div key={arc.key} role="presentation">
+            {listed.map((view, index) => (
+              <div key={view.section.key} role="presentation">
                 {index === firstClosed && (
                   <p
                     aria-hidden
@@ -296,17 +386,18 @@ function ArcPanes({
                   </p>
                 )}
                 <ArcBranch
-                  section={arc}
-                  open={isOpen(arc.key)}
-                  matching={matching?.get(arc.key) ?? null}
-                  selected={arc.key !== chosen?.key ? null : (chosenGoal?.goal.id ?? "arc")}
-                  tabRow={tabRow?.startsWith(arc.key) ? tabRow : null}
-                  threads={threads}
-                  scope={scope}
+                  view={view}
+                  open={isOpen(view.section.key)}
+                  matching={matching?.get(view.section.key) ?? null}
+                  finishedShown={finishedShown.has(view.section.key)}
+                  digest={digests}
+                  selected={selectedIn(view.section.key)}
+                  tabRow={tabRow?.startsWith(view.section.key) ? tabRow : null}
                   onArc={pressArc}
                   onFold={fold}
                   onGoal={pressGoal}
                   onSummary={pressSummary}
+                  onFinished={pressFinished}
                   onFocusRow={focused}
                 />
               </div>
@@ -346,7 +437,7 @@ function ArcPanes({
           back();
         }}
         className={cn(
-          "@container/detail min-h-0 min-w-0 flex-1 overflow-y-auto outline-none @min-[44rem]/arcs:block",
+          "@container/detail min-h-0 min-w-0 flex-1 overflow-y-auto outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring @min-[44rem]/arcs:block",
           !detail && "hidden",
         )}
       >
@@ -408,7 +499,7 @@ function ArcPanes({
             <p role="status" className="text-sm text-muted-foreground">
               {place === null
                 ? "Choose an arc to see how it is going."
-                : missingMessage(place, connected, environments)}
+                : missingMessage(place, connected, environments, knowsComputers)}
             </p>
           )}
         </div>

@@ -9,7 +9,7 @@ import {
 } from "@weave/client-runtime/goals";
 import type { GoalRequestScope } from "@weave/client-runtime/goal-requests";
 import type { EnvironmentThreadShell } from "@weave/client-runtime/state/models";
-import { useId, useState, type ReactNode, type Ref } from "react";
+import { useId, useState, type ReactNode } from "react";
 import { cn } from "../../lib/utils";
 import { RelativeTime } from "../RelativeTime";
 import { GoalFlagList } from "../flags/GoalFlagList";
@@ -41,22 +41,18 @@ export function InitiativeBrowser({
   threads,
   scope,
   scoped,
-  selectedKey,
   initialKey,
   focusedGoal,
   onSelect,
-  searchRef,
   empty,
 }: {
   sections: readonly InitiativeSection[];
   threads: readonly EnvironmentThreadShell[];
   scope: GoalRequestScope;
   scoped: boolean;
-  selectedKey?: string | undefined;
   initialKey?: string | undefined;
   focusedGoal?: string | undefined;
   onSelect: (environmentId: EnvironmentId, groupId: GroupId) => void;
-  searchRef?: Ref<HTMLInputElement>;
   empty: ReactNode;
 }) {
   const [mode, setMode] = useState<"grouped" | "recent">("grouped");
@@ -156,7 +152,6 @@ export function InitiativeBrowser({
         </Select>
         <div className="min-w-28 max-w-56 flex-1">
           <Input
-            ref={searchRef}
             type="search"
             size="compact"
             aria-label="Search arcs and goals"
@@ -218,7 +213,6 @@ export function InitiativeBrowser({
                   <InitiativeSummary
                     section={section}
                     expanded={expanded}
-                    selected={section.key === selectedKey}
                     onToggle={() =>
                       setDisclosures(new Map(disclosures).set(section.key, !expanded))
                     }
@@ -248,13 +242,11 @@ export function InitiativeBrowser({
 function InitiativeSummary({
   section,
   expanded,
-  selected,
   onToggle,
   onSelect,
 }: {
   section: InitiativeSection;
   expanded: boolean;
-  selected: boolean;
   onToggle: () => void;
   onSelect: () => void;
 }) {
@@ -268,8 +260,7 @@ function InitiativeSummary({
         aria-label={initiative.name}
         aria-describedby={description}
         aria-expanded={expanded}
-        aria-current={selected || undefined}
-        className="flex min-w-0 flex-1 items-start gap-1.5 rounded-md px-1.5 py-1 text-start hover:bg-accent/60 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring aria-[current=true]:bg-accent"
+        className="flex min-w-0 flex-1 items-start gap-1.5 rounded-md px-1.5 py-1 text-start hover:bg-accent/60 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
         onClick={onToggle}
       >
         <ChevronDownIcon

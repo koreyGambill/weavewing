@@ -1,7 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { AuthOrchestrationReadScope, type ScopedThreadRef } from "@weave/contracts";
 import { Tabs } from "@base-ui/react/tabs";
-import { scopedThreadKey } from "@weave/client-runtime/environment";
 import { lazy, Suspense, type ReactNode } from "react";
 
 import { PullRequestListGhost } from "../components/pullRequest/PullRequestGhosts";
@@ -212,7 +211,7 @@ export function WorkView({
           <Suspense fallback={<TabLoading />}>
             {host === "panel" ? (
               <ArcPage
-                host="panel"
+                inHistory
                 section={panelArc}
                 addsGoal={panelAddsGoal}
                 onSection={(arc) =>
@@ -221,8 +220,7 @@ export function WorkView({
               />
             ) : (
               <ArcPage
-                // Another thread's tile is another page, so going back to it does not change this one.
-                host={`tile:${thread ? scopedThreadKey(thread) : ""}`}
+                inHistory={false}
                 section={initiative}
                 onSection={(arc) => onInitiativeChange?.(arc)}
               />

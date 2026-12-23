@@ -1,8 +1,13 @@
-import { useNavigate } from "@tanstack/react-router";
+import { useNavigate, useRouter } from "@tanstack/react-router";
+import { scopedThreadKey } from "@weave/client-runtime/environment";
 import type { EnvironmentId, ScopedThreadRef } from "@weave/contracts";
 import { useEnvironments } from "../../state/environments";
 import { buildThreadRouteParams } from "../../threadRoutes";
+import { makeRoomBesideSideArea } from "../../toolSidebarStore";
 import { openThreadQuestions } from "../questions/openThreadQuestions";
+import { revealQuestionInChat } from "../questions/questionReveal";
+import { SIDE_AREA_WIDE_MEDIA_QUERY } from "../ToolSidebar.logic";
+import { noteArcPlace } from "./arcHistory";
 import type { GoalRequest, GoalUnavailableLink } from "@weave/client-runtime/goal-requests";
 import type { goalStatus } from "@weave/client-runtime/goals";
 
@@ -54,14 +59,25 @@ export function useGoalDoubts({ environmentId, unreadable, unavailable, links }:
   return reasons;
 }
 
-/** Opens a request's question in its thread's Waiting, on that question's own row and choice. */
+/**
+ * Opens a request's question where it can be answered: beside its thread, whose message box sends
+ * the answer. Where the panel would cover that box, the question shows in the chat instead. Back
+ * returns to the arc page it was opened from.
+ */
 export function useOpenGoalRequest() {
   const navigate = useNavigate();
+  const router = useRouter();
   return (request: GoalRequest) => {
+    noteArcPlace(router);
+    makeRoomBesideSideArea();
     void navigate({
       to: "/$environmentId/$threadId",
       params: buildThreadRouteParams(request.thread),
     });
+    if (!window.matchMedia(SIDE_AREA_WIDE_MEDIA_QUERY).matches) {
+      revealQuestionInChat(scopedThreadKey(request.thread), request.ref);
+      return;
+    }
     openThreadQuestions(request.thread, true, {
       tab: "questions",
       key: request.rowKey,
