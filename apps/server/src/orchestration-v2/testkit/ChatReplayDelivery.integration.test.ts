@@ -402,17 +402,18 @@ it.effect("keeps the newer correction when older ASCII chat exceeds the prompt l
         { kind: "send", text: prompt },
       ],
       "character-limit",
-      { maxPromptChars: 2_575 },
+      { maxPromptChars: 2_700 },
     );
     assert.lengthOf(turns, 3);
     assert.include(turns[2]!, correction);
-    assert.notInclude(turns[2]!, older);
-    assert.isAtMost(turns[2]!.length, 2_575);
+    assert.notInclude(turns[2]!, "Earlier instructions");
+    assert.include(turns[2]!, "[1 earlier message from the user missing here]");
+    assert.isAtMost(turns[2]!.length, 2_700);
     assert.isTrue(turns[2]!.endsWith(prompt));
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
-it.effect("sends Continue alone when a later withdrawal exceeds the inline budget", () =>
+it.effect("shortens a withdrawal that exceeds the inline budget", () =>
   Effect.gen(function* () {
     const turns = yield* runSequence(
       5_000,
@@ -426,7 +427,10 @@ it.effect("sends Continue alone when a later withdrawal exceeds the inline budge
       { maxPromptChars: 2_575, replies: { 1: "I can remove the shortcut." } },
     );
     assert.lengthOf(turns, 3);
-    assert.equal(turns[2], "Continue");
+    assert.include(turns[2]!, '"Keep the shortcut. It is still in use.');
+    assert.match(turns[2]!, /"\n\[\d+ characters missing here\]\n"/);
+    assert.isAtMost(turns[2]!.length, 2_575);
+    assert.isTrue(turns[2]!.endsWith("Continue"));
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
