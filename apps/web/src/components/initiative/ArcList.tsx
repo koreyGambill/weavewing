@@ -390,7 +390,7 @@ function Row({
         // The fill marks what stands beside the list, so it leaves with that side.
         selected ? "hover:bg-accent @min-[44rem]/arcs:bg-primary/12" : "hover:bg-accent",
       )}
-      style={level > 1 ? { paddingInlineStart: `${2.25 + depth * INDENT_REM}rem` } : undefined}
+      style={level > 1 ? { paddingInlineStart: `${1.25 + depth * INDENT_REM}rem` } : undefined}
     >
       <div className="flex items-start gap-2.5">{children}</div>
       {note && (
