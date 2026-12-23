@@ -1,9 +1,22 @@
 import type { OrchestrationV2Run, OrchestrationV2ThreadProjection } from "@weave/contracts";
 
-export function unsentManualContinuationSource(
-  run: OrchestrationV2Run | undefined,
-  projection: Pick<OrchestrationV2ThreadProjection, "runs" | "attempts" | "providerTurns">,
-) {
+export function unsentManualContinuationSource<
+  Run extends Pick<OrchestrationV2Run, "id" | "manualContinuationOfRunId">,
+>(
+  run: Pick<OrchestrationV2Run, "manualContinuationOfRunId"> | undefined,
+  projection: {
+    readonly runs: ReadonlyArray<Run>;
+    readonly attempts: ReadonlyArray<
+      Pick<
+        OrchestrationV2ThreadProjection["attempts"][number],
+        "id" | "runId" | "attemptOrdinal" | "reason"
+      >
+    >;
+    readonly providerTurns: ReadonlyArray<
+      Pick<OrchestrationV2ThreadProjection["providerTurns"][number], "runAttemptId">
+    >;
+  },
+): Run | undefined {
   let sourceId = run?.manualContinuationOfRunId;
   if (sourceId === undefined) return undefined;
   const runs = new Map(projection.runs.map((source) => [source.id, source]));

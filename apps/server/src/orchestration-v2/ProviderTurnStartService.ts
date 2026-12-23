@@ -140,7 +140,8 @@ import {
   chatReplayConsumed,
   chatReplayForTurn,
   chatReplayFreshUsage,
-  runPromptIds,
+  openingPromptId,
+  promptCarriesChatReplay,
 } from "./chatReplayDelivery.ts";
 import { unsentManualContinuationSource } from "./manualContinuation.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
@@ -3812,13 +3813,18 @@ export const layer: Layer.Layer<
         })),
         Effect.orElseSucceed(() => ({ tokens: null, priority: "chronological" as const })),
       );
-      // Only a prompt the user wrote carries a replay; a schedule or a delegating agent sends its own.
+      // Documents and transferred goals ride only a prompt the user wrote.
       const ordinaryRecovery =
         !isCompactionCommandMessage(providerMessage) &&
         !goalCommand &&
         ordinaryUserPrompt &&
         !isDelegatedAppThread(projection.thread);
-      const replayWanted = replaySettings.tokens !== null && ordinaryRecovery;
+      // The first turn after a compaction carries the replay, whoever starts it.
+      const replayWanted =
+        replaySettings.tokens !== null &&
+        !isDelegatedAppThread(projection.thread) &&
+        openingPromptId(run, projection) !== undefined &&
+        promptCarriesChatReplay(providerMessage, goalDriver);
       const transferredGoalsWanted =
         projection.thread.continuedFrom !== undefined &&
         available.lists &&
@@ -3974,7 +3980,7 @@ export const layer: Layer.Layer<
       const compactionTimes = (target: OrchestrationV2ProviderThread) =>
         compactions(target).map(({ at }) => at);
       // The replay rides only the conversation the turn continues, so only its latest compaction
-      // counts, and only until a prompt the user wrote has carried it.
+      // counts, and only until a prompt has carried it.
       const conversationStart = conversationStartedAt(projection, providerThread) ?? Infinity;
       const replayCompaction = replayWanted
         ? compactions(providerThread)
@@ -3984,7 +3990,7 @@ export const layer: Layer.Layer<
               undefined,
             )
         : undefined;
-      const replayCarriers =
+      const replayCarrierPromptIds =
         replayCompaction === undefined
           ? []
           : chatReplayAcceptedRuns({
@@ -3992,22 +3998,26 @@ export const layer: Layer.Layer<
               target: providerThread,
               compactedAt: replayCompaction.at,
               attemptId: run.activeAttemptId,
-            });
+            }).flatMap((carrier) => openingPromptId(carrier, projection) ?? []);
       const loadedPrompts = new Map(projection.messages.map((message) => [message.id, message]));
       const consumedByLoadedPrompt = chatReplayConsumed({
-        runs: replayCarriers,
+        promptIds: replayCarrierPromptIds,
         prompts: loadedPrompts,
         nativeGoals: goalDriver,
       });
       const unreadPromptIds = consumedByLoadedPrompt
         ? []
-        : replayCarriers.flatMap(runPromptIds).filter((id) => !loadedPrompts.has(id));
+        : replayCarrierPromptIds.filter((id) => !loadedPrompts.has(id));
       const replayConsumed =
         unreadPromptIds.length === 0
           ? consumedByLoadedPrompt
           : yield* projectionStore.getMessagesById(projection.thread.id, unreadPromptIds).pipe(
               Effect.map((prompts) =>
-                chatReplayConsumed({ runs: replayCarriers, prompts, nativeGoals: goalDriver }),
+                chatReplayConsumed({
+                  promptIds: replayCarrierPromptIds,
+                  prompts,
+                  nativeGoals: goalDriver,
+                }),
               ),
               // Unknown counts as sent, since replaying chat the agent already has misleads it.
               Effect.catch((cause) =>

@@ -21,6 +21,7 @@ import {
   chatReplayConsumed,
   chatReplayForTurn,
   chatReplayPreview,
+  openingPromptId,
 } from "./chatReplayDelivery.ts";
 
 const threadId = ThreadId.make("thread:replay");
@@ -232,6 +233,8 @@ const started = (ordinal: number, startedMinute: number | null, attempt = 1) => 
   attempt: {
     id: RunAttemptId.make(`attempt:${ordinal}:${attempt}`),
     runId: RunId.make(`run:${ordinal}`),
+    attemptOrdinal: attempt,
+    reason: "initial" as const,
   },
   turn: {
     providerThreadId: target.id,
@@ -241,44 +244,52 @@ const started = (ordinal: number, startedMinute: number | null, attempt = 1) => 
   },
 });
 
-const prompt = (ordinal: number, text: string, extra: { readonly scheduled?: boolean } = {}) =>
+const prompt = (
+  ordinal: number,
+  text: string,
+  creationSource: "web" | "server" | "provider" = "web",
+) =>
   [
     MessageId.make(`message:${ordinal}:1`),
-    {
-      createdBy: "user" as const,
-      text,
-      attachments: [],
-      ...(extra.scheduled === true
-        ? { scheduledTaskId: ScheduledTaskId.make("schedule:daily") }
-        : {}),
-    },
+    { role: "user" as const, text, attachments: [], creationSource },
   ] as const;
 
 /** Whether the replay of the compaction at minute 10 was already sent, as turn start decides it. */
 const consumed = (input: {
+  readonly runs?: ReadonlyArray<
+    ReturnType<typeof run> & {
+      readonly restartContinuationOfRunId?: RunId;
+      readonly manualContinuationOfRunId?: RunId;
+    }
+  >;
   readonly turns: ReadonlyArray<ReturnType<typeof started>>;
   readonly prompts: ReadonlyArray<ReturnType<typeof prompt>>;
   readonly attemptId?: RunAttemptId;
   readonly nativeGoals?: boolean;
-}) =>
-  chatReplayConsumed({
-    runs: chatReplayAcceptedRuns({
-      projection: {
-        runs: [run(1), run(2), run(3), run(4)],
-        attempts: input.turns.map((entry) => entry.attempt),
-        providerTurns: input.turns.map((entry) => entry.turn),
-      },
+}) => {
+  const projection = {
+    runs: input.runs ?? [run(1), run(2), run(3), run(4)],
+    attempts: input.turns.map((entry) => entry.attempt),
+    providerTurns: input.turns.map((entry) => entry.turn),
+  };
+  return chatReplayConsumed({
+    promptIds: chatReplayAcceptedRuns({
+      projection,
       target,
       compactedAt: at(10),
       attemptId: input.attemptId ?? RunAttemptId.make("attempt:4:1"),
-    }),
+    }).flatMap((carrier) => openingPromptId(carrier, projection) ?? []),
     prompts: new Map(input.prompts),
     nativeGoals: input.nativeGoals ?? true,
   });
+};
 
 describe("chatReplayConsumed", () => {
-  it("is consumed once a prompt the user wrote reaches the provider after the compaction", () => {
+  it("is consumed once a prompt reaches the provider after the compaction, whoever sent it", () => {
     assert.isTrue(consumed({ turns: [started(3, 12)], prompts: [prompt(3, "next request")] }));
+    assert.isTrue(
+      consumed({ turns: [started(3, 12)], prompts: [prompt(3, "helper finished", "server")] }),
+    );
     assert.isFalse(consumed({ turns: [started(3, 8)], prompts: [prompt(3, "before compaction")] }));
   });
 
@@ -286,10 +297,27 @@ describe("chatReplayConsumed", () => {
     assert.isFalse(consumed({ turns: [started(3, null)], prompts: [prompt(3, "next request")] }));
   });
 
-  it("stays due after a scheduled prompt or a control command reached the provider", () => {
+  it("stays due after a turn that sent the provider no prompt", () => {
+    const runs = [run(1), run(2), run(4)];
+    const source = { restartContinuationOfRunId: RunId.make("run:2") };
     assert.isFalse(
-      consumed({ turns: [started(3, 12)], prompts: [prompt(3, "daily", { scheduled: true })] }),
+      consumed({ turns: [started(3, 12)], prompts: [prompt(3, "finished", "provider")] }),
     );
+    assert.isFalse(
+      consumed({
+        runs: [...runs, { ...run(3), ...source }],
+        turns: [started(3, 12)],
+        prompts: [prompt(3, "Continue where you left off.", "server")],
+      }),
+    );
+    // Resume continues run 2's accepted turn, but sends its message when run 2 never started.
+    const resumed = [...runs, { ...run(3), manualContinuationOfRunId: RunId.make("run:2") }];
+    const prompts = [prompt(2, "my request"), prompt(3, "Continue")];
+    assert.isFalse(consumed({ runs: resumed, turns: [started(2, 8), started(3, 12)], prompts }));
+    assert.isTrue(consumed({ runs: resumed, turns: [started(3, 12)], prompts }));
+  });
+
+  it("stays due after a control command reached the provider", () => {
     assert.isFalse(consumed({ turns: [started(3, 12)], prompts: [prompt(3, "/goal")] }));
     assert.isFalse(consumed({ turns: [started(3, 12)], prompts: [prompt(3, "/compact")] }));
     // Without native goals, /goal goes out as ordinary text and carries the replay.

@@ -105,7 +105,7 @@ type PromptFields = Pick<
  * Whether a prompt is one the user wrote themselves, rather than one a schedule, another agent, a
  * workflow or a compaction command sent.
  */
-export function isOrdinaryUserPrompt(item: PromptFields): boolean {
+function isOrdinaryUserPrompt(item: PromptFields): boolean {
   return (
     item.createdBy === "user" &&
     (item.origin === undefined || item.origin.kind === "user") &&
