@@ -855,7 +855,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
       isActive: props.isActive,
       isSelected,
     });
-  const need = sidebarThreadNeed(thread, status, props.waitingCardsEnabled);
+  const need = sidebarThreadNeed({ ...thread, lastVisitedAt }, status, props.waitingCardsEnabled);
   const isBusy = status === "preparing" || status === "working";
   const goals = useOpenGoals(thread);
   const mark = threadWorkStatus({

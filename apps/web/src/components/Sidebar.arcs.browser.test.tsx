@@ -25,6 +25,7 @@ import { getRouter } from "~/router";
 import { useToolSidebarStore } from "~/toolSidebarStore";
 import {
   dispatchedCommands,
+  emitThreadShell,
   ENVIRONMENT_ID,
   type FakeDriver,
   type FakeThread,
@@ -63,6 +64,38 @@ vi.mock(import("~/components/sidebar/useThreadWait"), async (original) => {
   };
 });
 
+// Each heading asks what its arc, or its folder's arcs, need, once per render.
+const headingRenders = { arc: 0, folder: 0 };
+vi.mock(import("~/state/threadStandings"), async (original) => {
+  const actual = await original();
+  return {
+    ...actual,
+    useArcAttention: (environmentId, arcId) => {
+      headingRenders.arc += 1;
+      return actual.useArcAttention(environmentId, arcId);
+    },
+    useAttentionAmong: (arcKeys) => {
+      headingRenders.folder += 1;
+      return actual.useAttentionAmong(arcKeys);
+    },
+  };
+});
+
+/** Resolves once two looks in a row, half a second apart, read the same. */
+async function untilAtRest(read: () => string) {
+  let last = "";
+  await expect
+    .poll(
+      () => {
+        const before = last;
+        last = read();
+        return last === before;
+      },
+      { interval: 500, timeout: 8000 },
+    )
+    .toBe(true);
+}
+
 async function mountArcs(
   stack: AsyncDisposableStack,
   options: {
@@ -73,6 +106,8 @@ async function mountArcs(
     pinnedLead?: boolean;
     /** Gives the first arc a blocked goal, with or without the open thread on it. */
     blockedGoal?: "with thread" | "alone";
+    /** Adds a thread that is in no arc, with a helper under it. */
+    aside?: boolean;
     /** How many goals of the first arc are marked for the user with no thread on them. */
     markedGoals?: number;
   } = {},
@@ -90,6 +125,8 @@ async function mountArcs(
     },
   };
   const loose = threadWithHistory("loose", 1);
+  const aside = threadWithHistory("aside", 1);
+  const asideHelper = { ...threadWithHistory("helper", 1), subagentOf: aside.id };
   const now = IsoDateTime.make("2026-01-01T00:00:00.000Z");
   const arc = (name: string, order: number, led: boolean, parentId: GroupId | null = null) => ({
     id: GroupId.make(randomUUID()),
@@ -160,7 +197,7 @@ async function mountArcs(
         ],
   };
   stack.use(
-    installFakeEnvironment([lead, loose], {
+    installFakeEnvironment([lead, loose, ...(options.aside ? [aside, asideHelper] : [])], {
       acceptCommands: true,
       scopes: [...AuthStandardClientScopes],
       groups: {
@@ -186,7 +223,7 @@ async function mountArcs(
   );
   await router.load();
   stack.use(await render(<AppRoot router={router} />, { router: false }));
-  return { lead, loose, router, arcs, folder, groupCommands, snapshot, stuck };
+  return { lead, loose, asideHelper, router, arcs, folder, groupCommands, snapshot, stuck };
 }
 
 it("lists a thread under one of its arcs, names the others, and opens it from what it needs", async () => {
@@ -275,7 +312,7 @@ function readArcLine() {
     );
   };
   const name = line.querySelector<HTMLElement>("button span")!;
-  const symbols = [...line.querySelectorAll("[data-arc-symbols] > button")];
+  const symbols = [...line.querySelectorAll("[data-arc-symbols] button")];
   return {
     height: heading.getBoundingClientRect().height,
     first: line.firstElementChild!.textContent,
@@ -408,17 +445,7 @@ it("renders no row when a goal's note changes, and only its own when a goal is u
     groups: snapshot.groups.map((group) => (group.id === stuck.id ? { ...group, ...over } : group)),
   });
   // Rows still draw while the app starts, so the count begins once they rest.
-  let drawn = "";
-  await expect
-    .poll(
-      () => {
-        const before = drawn;
-        drawn = JSON.stringify([...rowRenders]);
-        return drawn === before;
-      },
-      { interval: 500, timeout: 8000 },
-    )
-    .toBe(true);
+  await untilAtRest(() => JSON.stringify([...rowRenders]));
   rowRenders.clear();
   await act(() => publishGroups(change({ notes: "Sent it in." })));
   console.info(`row renders after a note: ${JSON.stringify([...rowRenders])}`);
@@ -428,6 +455,41 @@ it("renders no row when a goal's note changes, and only its own when a goal is u
     .element(page.getByRole("img", { name: "Blocked: Waits for the app store" }))
     .not.toBeInTheDocument();
   expect([...rowRenders.keys()]).toEqual([loose.id]);
+});
+
+it("redraws no heading when a helper of a thread outside it starts", async () => {
+  await using stack = new AsyncDisposableStack();
+  const { asideHelper } = await mountArcs(stack, { blockedGoal: "with thread", aside: true });
+  await expect.element(page.getByTestId("sidebar-arc-heading").first()).toBeVisible();
+  await untilAtRest(() => JSON.stringify(headingRenders));
+  Object.assign(headingRenders, { arc: 0, folder: 0 });
+  await act(() => emitThreadShell({ ...asideHelper, shell: { status: "running" } }));
+  await expect
+    .element(
+      page
+        .getByTestId(/^sidebar-row/)
+        .filter({ hasText: "aside" })
+        .getByRole("img", { name: "Working", exact: true }),
+    )
+    .toBeVisible();
+  console.info(`heading renders after a helper starts: ${JSON.stringify(headingRenders)}`);
+  expect(headingRenders).toEqual({ arc: 0, folder: 0 });
+});
+
+it("hides a closed arc's symbols from screen readers while they do not fit", async () => {
+  await using stack = new AsyncDisposableStack();
+  await mountArcs(stack, { blockedGoal: "with thread", markedGoals: 2 });
+  const heading = page.getByTestId("sidebar-arc-heading").filter({ hasText: /^Led arc/ });
+  const arc = heading.getByRole("button", { name: "Led arc", exact: true });
+  await act(() => (arc.element() as HTMLElement).click());
+  const symbols = heading.getByRole("button", { name: /^Open Thread/ });
+  const list = arc.element().closest<HTMLElement>(".\\@container\\/thread-list")!;
+  list.style.width = "420px";
+  await expect.poll(() => symbols.elements().length).toBe(2);
+  list.style.width = "150px";
+  await expect.poll(() => symbols.elements().length).toBe(0);
+  list.style.width = "420px";
+  await expect.poll(() => symbols.elements().length).toBe(2);
 });
 
 it("counts what an arc needs the same in the sidebar, the goal list and Workmap", async () => {

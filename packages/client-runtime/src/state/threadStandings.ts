@@ -122,15 +122,34 @@ export function createThreadStandingAtoms(input: {
 
   const point = <V, D>(source: Atom.Atom<ReadonlyMap<string, V>>, absent: D) =>
     Atom.family((key: string) => Atom.make((get): V | D => get(source).get(key) ?? absent));
+  // One result for a set of keys, so a heading wakes only for what its own threads or arcs say.
+  const among = <V>(source: Atom.Atom<ReadonlyMap<string, V>>) => {
+    const family = Atom.family((joined: string) => {
+      const keys = JSON.parse(joined) as readonly string[];
+      let previous: ReadonlyMap<string, V> = new Map();
+      return Atom.make((get) => {
+        const all = get(source);
+        const next = new Map<string, V>();
+        for (const key of keys) {
+          const value = all.get(key);
+          if (value !== undefined) next.set(key, value);
+        }
+        return (previous = steadyMap(previous, next, Object.is));
+      });
+    });
+    return (keys: Iterable<string>) => family(JSON.stringify([...new Set(keys)].sort()));
+  };
   const activity = point(activitiesAtom, undefined);
   const goals = point(goalsAtom, NO_GOALS);
   const arcs = point(arcsAtom, NO_ARCS);
   const attention = point(attentionAtom, NO_ATTENTION);
   return {
-    /** By thread key, for a heading that reads many threads. */
+    /** Every thread's, for a view that shows them all. */
     activitiesAtom,
-    goalsAtom,
-    attentionAtom,
+    /** Those of the threads, or arcs, with these keys. */
+    activitiesAmong: among(activitiesAtom),
+    goalsAmong: among(goalsAtom),
+    attentionAmong: among(attentionAtom),
     activityAtom: (thread: ScopedThreadRef) => activity(scopedThreadKey(thread)),
     openGoalsAtom: (thread: ScopedThreadRef) => goals(scopedThreadKey(thread)),
     arcsAtom: (thread: ScopedThreadRef) => arcs(scopedThreadKey(thread)),

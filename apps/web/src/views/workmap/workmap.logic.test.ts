@@ -12,9 +12,11 @@ import {
 } from "@weave/contracts";
 import { recordServerClock } from "@weave/client-runtime/clock";
 import type { EnvironmentThreadShell } from "@weave/client-runtime/state/models";
-import { threadActivities } from "@weave/client-runtime/thread-activity";
+import { threadActivities, withThreadActivity } from "@weave/client-runtime/thread-activity";
 import { describe, expect, it } from "vite-plus/test";
 
+import { resolveSidebarRowStatus } from "../../components/Sidebar.logic";
+import { sidebarThreadNeed } from "../../components/sidebar/sidebarArcs.logic";
 import {
   buildInitiativeRows,
   buildWorkmap,
@@ -141,6 +143,7 @@ function build(
   return buildWorkmap({
     threads,
     activities: activitiesOf(threads),
+    questionsOn: [home, remote],
     groups: new Map(),
     scope: null,
     showSettled: false,
@@ -392,6 +395,50 @@ describe("buildWorkmap thread state", () => {
     expect(row(build([input]), "t").state).toBe(state);
   });
 
+  it("shows an open question over whatever runs, just where the sidebar does", () => {
+    const asking = {
+      waitingCounts: { question: 1, task: 0 },
+      latestRun: { status: "failed", completedAt: "2026-01-01T02:00:00.000Z" } as never,
+    };
+    const seen = "2026-01-01T03:00:00.000Z";
+    const cases = [
+      [thread("t", asking)],
+      [thread("t", { ...asking, runtime: runtime("completed") }), subagentOf("t", "helper")],
+      [thread("t", { blockedOnThreadWait: true, waitingCounts: { question: 0, task: 1 } })],
+      [thread("t", { pendingSubagentRequest: "user_input" })],
+      [thread("t", { runtime: runtime("failed"), latestRun: asking.latestRun })],
+      [
+        thread("t", {
+          runtime: runtime("failed"),
+          latestRun: asking.latestRun,
+          lastVisitedAt: seen,
+        }),
+      ],
+      [
+        thread("t", {
+          runtime: runtime("failed", time, { lastErrorClass: "usage_limit" }),
+          latestRun: asking.latestRun,
+          lastVisitedAt: seen,
+        }),
+      ],
+      [thread("t")],
+    ];
+    const needs = (questionsOn: EnvironmentId[]) =>
+      cases.map((threads) => {
+        const [subject] = threads as [EnvironmentThreadShell];
+        const status = withThreadActivity(
+          resolveSidebarRowStatus(subject),
+          activitiesOf(threads).get("home:t"),
+        );
+        const sidebar = sidebarThreadNeed(subject, status, questionsOn.length > 0) !== null;
+        const workmap = row(build(threads, { questionsOn }), "t").status === "needs you";
+        expect(workmap).toBe(sidebar);
+        return workmap;
+      });
+    expect(needs([home])).toEqual([true, true, true, true, true, false, true, false]);
+    expect(needs([])).toEqual([false, false, false, true, true, false, true, false]);
+  });
+
   it("claims no work on a computer out of reach", () => {
     const threads = [thread("t")];
     expect(row(build(threads, { activities: activitiesOf(threads, [remote]) }), "t")).toMatchObject(
@@ -423,9 +470,17 @@ it("marks an idle thread with what holds its goal up, and only while the goal is
     group(n, { kind: "goal", parentId: arc.id, status });
   const goals = [goal(2, "blocked"), goal(3, "paused"), goal(4, "active"), goal(5, "done")];
   const { lanes } = buildWorkmap({
-    threads: goals.map(({ name }) => thread(name, { runtime: null })),
+    threads: goals.map(({ name }) =>
+      thread(name, {
+        runtime: null,
+        ...(name === "Group 5" && {
+          latestRun: { status: "completed", completedAt: "2026-01-01T02:00:00.000Z" } as never,
+          lastVisitedAt: time,
+        }),
+      }),
+    ),
     activities: new Map(),
-    unread: new Set(["home:Group 5"]),
+    questionsOn: [],
     groups: projection(
       [arc, ...goals],
       goals.map((entry) => member(entry, entry.name)),
@@ -457,6 +512,21 @@ describe("buildWorkmap waits", () => {
     expect(
       row(build([thread("t", { ...stuck, pendingSubagentRequest: "approval" })]), "t"),
     ).toMatchObject({ state: "needs-you", status: "needs you", stalled: true });
+  });
+
+  it("calls a wait stalled only while nothing runs below it and its computer answers", () => {
+    const long = { blockedOnThreadWait: true, runtime: blockedSince(2 * WORKMAP_STALL_LIMIT_MS) };
+    const helped = build([thread("t", long), subagentOf("t", "helper")]);
+    expect(row(helped, "t")).toMatchObject({ status: "working", stalled: false });
+    const asking = { ...long, waitingCounts: { question: 1, task: 0 } };
+    expect(row(build([thread("t", asking), subagentOf("t", "helper")]), "t")).toMatchObject({
+      status: "needs you",
+      stalled: false,
+    });
+    const alone = [thread("t", long)];
+    const away = build(alone, { activities: activitiesOf(alone, [remote]) });
+    expect(row(away, "t")).toMatchObject({ state: "unknown", status: "open", stalled: false });
+    expect([helped.stalledCount, away.stalledCount]).toEqual([0, 0]);
   });
 
   it("names the threads a blocked run waits on and links the ones on the map", () => {

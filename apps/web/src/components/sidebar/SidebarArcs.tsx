@@ -1,9 +1,9 @@
-import { useAtomValue } from "@effect/atom-react";
 import { scopedThreadKey, scopeThreadRef } from "@weave/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@weave/client-runtime/state/models";
 import { arcKey } from "@weave/client-runtime/state/thread-standings";
 import { withThreadActivity } from "@weave/client-runtime/thread-activity";
 import { threadWorkStatus, WORK_STATUS } from "@weave/client-runtime/work-status";
+import * as Equal from "effect/Equal";
 import { ArrowDownIcon, ArrowUpIcon, ChevronDownIcon, EllipsisIcon } from "lucide-react";
 import {
   type DragEvent,
@@ -16,6 +16,7 @@ import {
   useState,
 } from "react";
 
+import { observeIntersection } from "~/lib/observeIntersection";
 import { observeResize } from "~/lib/observeResize";
 import { cn } from "~/lib/utils";
 import { useUiStateStore } from "../../uiStateStore";
@@ -46,7 +47,8 @@ import {
   type SidebarArcSymbol,
   sidebarThreadNeed,
 } from "./sidebarArcs.logic";
-import { threadStandings, useArcAttention } from "../../state/threadStandings";
+import { useLiveShellEnvironments } from "../initiative/state";
+import { useArcAttention, useAttentionAmong, useStandingsAmong } from "../../state/threadStandings";
 import type { SidebarFields } from "./sidebarFields";
 import { SidebarArcMark, SidebarFolderMark } from "./SidebarHeadingMarks";
 import { MAX_SIDEBAR_THREAD_GROUP_NAME_LENGTH } from "./sidebarThreadGroups.logic";
@@ -59,6 +61,9 @@ import {
 } from "./sidebarRowStyles";
 
 type Thread = EnvironmentThreadShell;
+
+const threadKeyOf = (thread: Thread) =>
+  scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
 
 const SUMMARY_CLASS_NAME: Record<SidebarArcSummaryPart["tone"], string> = {
   need: `font-medium ${workStatusTextClass("needs you")}`,
@@ -130,11 +135,10 @@ const needsText = (count: number) => `${count} ${count === 1 ? "needs" : "need"}
 
 export function useThreadStates(threads: readonly Thread[], waitingCards: ReadonlySet<string>) {
   const visitedLocally = useUiStateStore((state) => state.threadLastVisitedAtById);
-  const goals = useAtomValue(threadStandings.goalsAtom);
-  const activities = useAtomValue(threadStandings.activitiesAtom);
+  const { activities, goals } = useStandingsAmong(threads.map(threadKeyOf));
   const arcsOn = useClientSettings((settings) => settings.initiativesEnabled);
   return threads.map((thread) => {
-    const key = scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
+    const key = threadKeyOf(thread);
     const seen = {
       ...thread,
       lastVisitedAt: resolveThreadLastVisitedAt(thread.lastVisitedAt, visitedLocally[key]),
@@ -142,7 +146,7 @@ export function useThreadStates(threads: readonly Thread[], waitingCards: Readon
     const activity = activities.get(key);
     const status = withThreadActivity(resolveSidebarRowStatus(seen), activity);
     const running = status === "working" || status === "preparing";
-    const need = sidebarThreadNeed(thread, status, waitingCards.has(thread.environmentId));
+    const need = sidebarThreadNeed(seen, status, waitingCards.has(thread.environmentId));
     return {
       of: thread,
       need,
@@ -165,7 +169,7 @@ export function useNeeds(threads: readonly Thread[], waitingCards: ReadonlySet<s
     symbols: states.map(({ of, state, running }) => ({ thread: of, state, running })),
     needs,
     urgent: mostUrgentNeed(needs),
-    needKeys: needs.map(({ of }) => scopedThreadKey(scopeThreadRef(of.environmentId, of.id))),
+    needKeys: needs.map(({ of }) => threadKeyOf(of)),
     needsYou: needs.length,
     working: states.filter(({ state }) => state === "working").length,
     finished: states.filter(({ state }) => state === "new reply").length,
@@ -244,6 +248,29 @@ function SymbolButton({
   );
 }
 
+/** A symbol on an arc's line, which nothing reads out while it is wrapped out of sight. */
+function ArcSymbol(props: {
+  symbol: SidebarArcSymbol<Thread>;
+  onOpenThread: (thread: Thread) => void;
+}) {
+  const [cut, setCut] = useState(false);
+  return (
+    <span
+      ref={(node) =>
+        node === null
+          ? undefined
+          : observeIntersection(node, (entry) => setCut(entry.intersectionRatio < 0.5), {
+              root: node.parentElement,
+              threshold: 0.5,
+            })
+      }
+      className={cn("flex h-5 shrink-0", cut && "invisible")}
+    >
+      <SymbolButton {...props} inHeading />
+    </span>
+  );
+}
+
 /** The threads of a closed folder: who is in it, and who is busy. */
 function FolderSymbols({
   symbols,
@@ -292,6 +319,7 @@ const dragProps = (id: string, drag: SidebarHeadingDrag | null) =>
         onDragEnd: drag.onDragEnd,
       };
 
+// The list rebuilds its arcs whenever any thread changes, so headings compare what is in them.
 interface HeadingProps {
   collapsed: boolean;
   waitingCards: ReadonlySet<string>;
@@ -369,8 +397,11 @@ export const SidebarArcHeading = memo(function SidebarArcHeading(
     goals: arc.goals,
     paused: group.status === "paused",
   }).map(({ text }) => text);
+  const live = useLiveShellEnvironments();
   const details = sidebarArcDetails({
-    needs: facts.needs.map(({ of, need }) => ({ title: of.title, need })),
+    needs: facts.needs
+      .filter(({ of }) => live.has(of.environmentId))
+      .map(({ of, need }) => ({ title: of.title, need })),
     goals: arc.goals.open,
   });
   const holdsOpenThread = props.openThreadOutline !== undefined;
@@ -441,11 +472,10 @@ export const SidebarArcHeading = memo(function SidebarArcHeading(
         >
           <span className="h-5 w-0" />
           {symbols.slice(0, SYMBOLS_SHOWN_ARC).map((symbol) => (
-            <SymbolButton
+            <ArcSymbol
               key={`${symbol.thread.environmentId}:${symbol.thread.id}`}
               symbol={symbol}
               onOpenThread={onOpenThread}
-              inHeading
             />
           ))}
         </span>
@@ -455,7 +485,7 @@ export const SidebarArcHeading = memo(function SidebarArcHeading(
       </div>
     </li>
   );
-});
+}, Equal.equals);
 
 export interface SidebarArcLinkGroup {
   /** The arc the rows are in, as two can share a name, or the section. */
@@ -522,7 +552,7 @@ export const SidebarArcLinks = memo(function SidebarArcLinks({
       ))}
     </li>
   );
-});
+}, Equal.equals);
 
 function FolderNameInput(props: {
   name: string;
@@ -590,17 +620,18 @@ export const SidebarAreaHeading = memo(function SidebarAreaHeading(
   );
   const threads = [...sidebarEntryThreads(area.entries), ...area.threads];
   const facts = useNeeds(threads, props.waitingCards);
-  const attention = useAtomValue(threadStandings.attentionAtom);
-  const asks = sidebarArcsOf(area.entries).flatMap(
-    ({ group }) => attention.get(arcKey(group.homeProject.environmentId, group.id)) ?? [],
-  );
+  const asks = [
+    ...useAttentionAmong(
+      sidebarArcsOf(area.entries).map(({ group }) =>
+        arcKey(group.homeProject.environmentId, group.id),
+      ),
+    ).values(),
+  ];
   // Two arcs can share a thread, and a thread outside every arc speaks for itself.
   const inArcs = new Set(sidebarArcsOf(area.entries).flatMap(({ threads }) => threads));
   const needsYou = new Set([
     ...asks.flatMap((arc) => arc.needsYou),
-    ...facts.needs.flatMap(({ of }) =>
-      inArcs.has(of) ? [] : [scopedThreadKey(scopeThreadRef(of.environmentId, of.id))],
-    ),
+    ...facts.needs.flatMap(({ of }) => (inArcs.has(of) ? [] : [threadKeyOf(of)])),
   ]).size;
   const blocked = new Set(asks.flatMap((arc) => arc.blocked)).size;
   const [part] = sidebarArcSummary({
@@ -731,7 +762,7 @@ export const SidebarAreaHeading = memo(function SidebarAreaHeading(
       ) : null}
     </li>
   );
-});
+}, Equal.equals);
 
 /** Rounds off the edge of an open folder, and of one in it beside the outer edge going on. */
 export function SidebarAreaEnd({ id, nested }: { id: string; nested: boolean }) {

@@ -199,7 +199,7 @@ export function threadFamily(root: ScopedThreadRef, { helpers }: ThreadIndex) {
 }
 
 /** Whether a thread in the family was asking for something when its computer went out of reach. */
-function offlineAsk(
+export function offlineAsk(
   family: ReadonlyMap<string, ScopedThreadRef>,
   { shells }: ThreadIndex,
   live: ReadonlySet<EnvironmentId>,

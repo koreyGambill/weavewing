@@ -4,7 +4,7 @@ import { scopedThreadKey } from "../environment/index.ts";
 import type { EnvironmentThreadShell } from "../state/models.ts";
 import { hasUnseenRunFailure } from "../state/threadSettled.ts";
 import { threadWaitingAttention } from "../waitingAttention.ts";
-import { goalWorkStatus, threadFamily, threadIndex } from "./goalBrief.ts";
+import { goalWorkStatus, offlineAsk, threadFamily, threadIndex } from "./goalBrief.ts";
 import type { GoalRequestScope } from "./goalRequests.ts";
 import {
   assignmentIsLive,
@@ -73,13 +73,33 @@ export function withThreadActivity<S extends string>(
   return activity === "waiting" ? "waiting" : "ready";
 }
 
-/** Whether a thread waits on the user, as its row says it: a request, a failure or an open card. */
-function threadNeedsUser(thread: EnvironmentThreadShell, waitingCardsOn: boolean) {
+type NeedingThread = Partial<
+  Pick<
+    EnvironmentThreadShell,
+    | "hasPendingApprovals"
+    | "hasPendingUserInput"
+    | "pendingSubagentRequest"
+    | "waiting"
+    | "waitingCounts"
+    | "runtime"
+    | "latestRun"
+  >
+> & { readonly lastVisitedAt?: string | null | undefined };
+
+/**
+ * Whether a thread waits on the user: a request, an open card, or a failure they have not seen.
+ * Every surface asks this, whatever else the thread does meanwhile.
+ */
+export function threadNeedsUser(thread: NeedingThread, waitingCardsOn: boolean): boolean {
   if (thread.hasPendingApprovals || thread.hasPendingUserInput) return true;
   if (thread.pendingSubagentRequest != null) return true;
   if (threadWaitingAttention(thread, waitingCardsOn).total > 0) return true;
+  if (waitingCardsOn && thread.waiting?.some((item) => item.state === "open" && !item.sent))
+    return true;
   if (thread.runtime?.status !== "failed") return false;
-  return thread.latestRun?.status !== "failed" || hasUnseenRunFailure(thread);
+  if (thread.runtime.lastErrorClass === "usage_limit") return true;
+  const { latestRun, lastVisitedAt } = thread;
+  return latestRun?.status !== "failed" || hasUnseenRunFailure({ latestRun, lastVisitedAt });
 }
 
 /** What an arc asks for, each thing once: goals by id, and threads no such goal speaks for by key. */
@@ -121,7 +141,15 @@ export function arcAttention(
     if (shell === undefined || spokenFor.has(key)) continue;
     spokenFor.add(key);
     if (shell.archivedAt !== null || shell.settledOverride === "settled") continue;
-    if (threadNeedsUser(shell, scope.questionsOn.includes(shell.environmentId))) needsYou.push(key);
+    // What a computer out of reach last asked may be answered by now, also when a helper asked it.
+    if (!scope.live.has(shell.environmentId)) continue;
+    const asking =
+      shell.pendingSubagentRequest != null &&
+      offlineAsk(threadFamily(ref, index), index, scope.live)
+        ? { ...shell, pendingSubagentRequest: null }
+        : shell;
+    if (threadNeedsUser(asking, scope.questionsOn.includes(shell.environmentId)))
+      needsYou.push(key);
   }
   return needsYou.length + blocked.length === 0 ? NO_ATTENTION : { needsYou, blocked };
 }

@@ -30,6 +30,19 @@ export function useThreadActivity(thread: ThreadIdentity | null | undefined) {
   );
 }
 
+/** What these threads do now and the open goals they work on, by thread key. */
+export function useStandingsAmong(threadKeys: readonly string[]) {
+  return {
+    activities: useAtomValue(threadStandings.activitiesAmong(threadKeys)),
+    goals: useAtomValue(threadStandings.goalsAmong(threadKeys)),
+  };
+}
+
+/** What the arcs with these keys ask of the user, for the folder that holds them. */
+export function useAttentionAmong(arcKeys: readonly string[]) {
+  return useAtomValue(threadStandings.attentionAmong(arcKeys));
+}
+
 /** What the arc asks of the user and what is blocked in it, counted the same on every surface. */
 export function useArcAttention(environmentId: EnvironmentId, arcId: string) {
   return useAtomValue(threadStandings.arcAttentionAtom(environmentId, arcId));

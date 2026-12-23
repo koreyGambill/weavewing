@@ -10,7 +10,7 @@ import { describe, expect, it, onTestFinished } from "vite-plus/test";
 
 import { scopeThreadRef, scopedThreadKey } from "../environment/index.ts";
 import type { EnvironmentThreadShell } from "../state/models.ts";
-import { createThreadStandingAtoms } from "../state/threadStandings.ts";
+import { arcKey, createThreadStandingAtoms } from "../state/threadStandings.ts";
 import { arcAttention, threadActivities, withThreadActivity } from "./threadActivity.ts";
 
 const home = EnvironmentId.make("home");
@@ -167,12 +167,65 @@ describe("what an arc asks for", () => {
     ).toEqual({ needsYou: [groupId(2), key("b")], blocked: [groupId(3)] });
   });
 
+  it("leaves out what a computer out of reach last asked, its own or passed up", () => {
+    const projection = project([group(1, "active")], [member(1, "a"), member(1, "b")]);
+    const threads = [
+      shell("a", "running", { hasPendingApprovals: true }),
+      shell("b", "running", { blockedOnThreadWait: true, pendingSubagentRequest: "approval" }),
+      shell("helper", "running", {
+        environmentId: away,
+        hasPendingApprovals: true,
+        delegatedFrom: { environmentId: home, threadId: "b" },
+      }),
+    ];
+    const needs = (reachable: EnvironmentId[]) =>
+      arcAttention(projection, home, projection.groups[0]!, threads, {
+        live: new Set(reachable),
+        questionsOn: [],
+      }).needsYou;
+    expect(needs([home, away])).toEqual([key("a"), key("b")]);
+    expect(needs([home])).toEqual([key("a")]);
+    expect(needs([away])).toEqual([]);
+  });
+
   it("asks nothing once the arc is finished", () => {
     expect(asks(project([group(1, "done"), group(2, "needs_you")], []))).toEqual({
       needsYou: [],
       blocked: [],
     });
   });
+});
+
+it("wakes a heading only when one of its own threads or arcs says something new", () => {
+  const threadShellsAtom = Atom.make([shell("a", null), shell("b", null)]);
+  const projection = (status: string) =>
+    project([group(1, "active"), group(2, status)], [member(1, "a"), member(2, "a")]);
+  const projectionsAtom = Atom.make<ReadonlyMap<EnvironmentId, GroupProjection>>(
+    new Map([[home, projection("active")]]),
+  );
+  const standings = createThreadStandingAtoms({
+    threadShellsAtom,
+    liveEnvironmentIdsAtom: Atom.make<ReadonlySet<EnvironmentId>>(live),
+    projectionsAtom,
+    waitingCardsEnvironmentIdsAtom: Atom.make<ReadonlyArray<EnvironmentId>>([]),
+  });
+  const registry = AtomRegistry.make();
+  onTestFinished(() => registry.dispose());
+  const wakes = [0, 0, 0, 0];
+  for (const [index, atom] of [
+    standings.activitiesAmong([key("a")]),
+    standings.goalsAmong([key("b")]),
+    standings.attentionAmong([arcKey(home, "another")]),
+    standings.attentionAmong([arcKey(home, groupId(1))]),
+  ].entries()) {
+    onTestFinished(registry.subscribe<unknown>(atom, () => (wakes[index]! += 1)));
+    registry.get<unknown>(atom);
+  }
+  registry.set(threadShellsAtom, [shell("a", null), shell("b", "running")]);
+  registry.set(projectionsAtom, new Map([[home, projection("blocked")]]));
+  expect(wakes).toEqual([0, 0, 0, 1]);
+  registry.set(threadShellsAtom, [shell("a", "running"), shell("b", "running")]);
+  expect(wakes).toEqual([1, 0, 0, 1]);
 });
 
 it("wakes a row only when its own thread's goals or arcs say something new", () => {
