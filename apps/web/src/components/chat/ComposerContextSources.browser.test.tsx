@@ -42,9 +42,14 @@ vi.mock(
       useThreadToolsSource: () => null,
     }) as never,
 );
-vi.mock(import("../../connection/runtime"), () => ({
-  connectionAtomRuntime: {} as never,
-}));
+// The real connection runtime opens every saved environment; this one offers no services.
+vi.mock(import("../../connection/runtime"), async () => {
+  const [Layer, { Atom }] = await Promise.all([
+    import("effect/Layer"),
+    import("effect/reactivity"),
+  ]);
+  return { connectionAtomRuntime: Atom.runtime(Layer.empty) as never };
+});
 vi.mock(import("../../state/session"), () => ({
   useEnvironmentScope: () => state.canRead,
 }));
