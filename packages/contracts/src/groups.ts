@@ -345,6 +345,8 @@ export const Group = Schema.Struct({
   ),
   documentLinkRevision: Schema.optionalKey(PositiveInt),
   trackerLinks: Schema.Array(GroupTrackerLink).check(Schema.isMaxLength(MAX_GROUP_TRACKER_LINKS)),
+  /** Changes with every report on the goal, so an open page knows to read its phases again. */
+  reportedSequence: Schema.optionalKey(NonNegativeInt),
   /** When and by whom a goal was last confirmed or updated. Absent until the first one. */
   confirmed: Schema.optionalKey(GroupConfirmation),
   createdAt: IsoDateTime,
@@ -399,6 +401,8 @@ export const GoalFindingState = Schema.Literals(["not_fixed", "fixed", "left_out
 export type GoalFindingState = typeof GoalFindingState.Type;
 const FindingReason = TrimmedNonEmptyString.check(Schema.isMaxLength(280));
 export const GoalFinding = Schema.Struct({
+  /** Its number within the goal, given for good when it is stored. The server ignores a sent one. */
+  number: Schema.optionalKey(PositiveInt),
   text: TrimmedNonEmptyString.check(Schema.isMaxLength(280)),
   state: GoalFindingState,
   reason: Schema.optionalKey(FindingReason),
@@ -434,9 +438,13 @@ const COMPLETION_REPORT_KINDS = [
   "other",
 ] as const;
 
+export const GoalPhaseName = TrimmedNonEmptyString.check(Schema.isMaxLength(40));
+
 /** A report is an assertion by the event actor. A link or a successful result does not verify it. */
 export const GoalEvidenceReport = Schema.Struct({
   kind: Schema.Literals([...COMPLETION_REPORT_KINDS, "design", "research"]),
+  /** What the phase is called, shown instead of its kind, such as "Skeptical review". */
+  name: Schema.optionalKey(GoalPhaseName),
   summary: TrimmedNonEmptyString.check(Schema.isMaxLength(2000)),
   result: Schema.optionalKey(Schema.Literals(["passed", "failed", "skipped", "partial"])),
   revision: Schema.optionalKey(TrimmedNonEmptyString.check(Schema.isMaxLength(256))),
@@ -467,7 +475,12 @@ export const GoalEvidence = Schema.Struct({
 });
 export type GoalEvidence = typeof GoalEvidence.Type;
 
-export const GoalPhasesInput = Schema.Struct({ goalId: GroupId });
+/** How many of a goal's newest phases a page holds until earlier ones are asked for. */
+export const GOAL_PHASE_PAGE = 20;
+export const GoalPhasesInput = Schema.Struct({
+  goalId: GroupId,
+  limit: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 2_000 }))),
+});
 export type GoalPhasesInput = typeof GoalPhasesInput.Type;
 
 export const GoalPhaseKind = Schema.Literals([
@@ -482,6 +495,8 @@ export const GoalPhaseResult = Schema.Struct({
   sequence: NonNegativeInt,
   at: IsoDateTime,
   thread: Schema.NullOr(ScopedThreadRef),
+  /** Reported for a finished goal, where a delivery without an outcome has always meant it is done. */
+  completion: Schema.Boolean,
   report: GoalEvidenceReport,
 });
 export type GoalPhaseResult = typeof GoalPhaseResult.Type;
@@ -510,12 +525,14 @@ export const GoalPhaseAnswer = Schema.Struct({
   text: Schema.String,
   thread: Schema.NullOr(ScopedThreadRef),
   messageId: Schema.NullOr(MessageId),
+  /** An agent wrote this down about the user, so it must not read as the user's own words. */
+  reportedByAgent: Schema.Boolean,
 });
 
 /** A finding as it stands now. The phase that found it keeps it; only its mark moves. */
 export const GoalPhaseFinding = Schema.Struct({
-  number: PositiveInt,
   ...GoalFinding.fields,
+  number: PositiveInt,
   /** The later phase that last spoke about it; null while only its own phase did. */
   settledBy: Schema.NullOr(Schema.String),
 });
@@ -535,9 +552,13 @@ export const GoalPhase = Schema.Struct({
 });
 export type GoalPhase = typeof GoalPhase.Type;
 
-/** Newest first. `more` says older runs were left out. */
+/**
+ * The newest phases, newest first. `earlier` counts the ones a larger limit would add, and `more`
+ * says that turns older still were left out of all of them.
+ */
 export const GoalPhases = Schema.Struct({
   phases: Schema.Array(GoalPhase),
+  earlier: NonNegativeInt,
   more: Schema.Boolean,
 });
 export type GoalPhases = typeof GoalPhases.Type;
@@ -836,6 +857,8 @@ export class GroupError extends Schema.TaggedError<GroupError>()("GroupError", {
     "evidence-conflict",
     "finding-not-found",
     "finding-needs-check",
+    "evidence-not-member",
+    "evidence-attachment",
     "document-link-conflict",
     "document-link-already-attached",
     "document-link-limit",
@@ -890,6 +913,10 @@ export class GroupError extends Schema.TaggedError<GroupError>()("GroupError", {
         return "This goal has no finding with that number. Use the numbers listed for the goal.";
       case "finding-needs-check":
         return "Only a review or test reports findings. Use fixes for findings this work settled.";
+      case "evidence-not-member":
+        return "Only a thread that belongs to this goal, or its arc's lead, can report on it.";
+      case "evidence-attachment":
+        return "A report can name only attachments of the thread that records it.";
       case "document-link-conflict":
         return "The document link has changed. Check its latest revision.";
       case "document-link-already-attached":

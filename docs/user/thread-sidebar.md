@@ -537,7 +537,10 @@ threads, so nobody sets a current phase, and several can run at once. A review a
 time are one phase. The symbols beside a phase are the threads that worked on it. Choose one to open its
 thread. Open a phase to read what came out, who worked on it and for how long, with its pictures, changes
 and documents. When an agent reported no result, the phase shows its thread's title and the start of its
-last message, and claims nothing more.
+last message, and claims nothing more. A thread counts for the time it was linked to the goal, and one that helps
+with several goals counts only by the turns that recorded something on this one. **You** marks your own
+answers and decisions. What an agent wrote down about you says **Reported by an agent**. The page starts
+with the 20 newest phases, and a button under them reads earlier ones.
 
 A review or a test lists its findings. A finding is **Not fixed yet**, **Fixed** or **Left out on
 purpose**. You don't mark them yourself. The agent that fixes a finding names it in its own result, and

@@ -93,6 +93,7 @@ const goalPhasesVersionAtom = Atom.family((key: string) => {
     }).byGroup.get(`${environmentId}:${goalId}`);
     return JSON.stringify([
       goal.updatedAt,
+      goal.reportedSequence,
       links.map(({ id, updatedAt }) => [id, updatedAt]),
       runs,
       asked?.map(({ id }) => id).toSorted() ?? [],

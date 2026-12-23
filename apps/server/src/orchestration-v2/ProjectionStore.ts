@@ -132,7 +132,11 @@ import {
 
 import { MCP_APP_OUTPUT_KEY } from "@weave/shared/mcpApp";
 import { filedTasksFromToolItem } from "@weave/shared/toolOutput";
-import { threadHtmlRenderAttachmentIds } from "../attachmentStore.ts";
+import {
+  parseThreadSegmentFromAttachmentId,
+  threadHtmlRenderAttachmentIds,
+  toSafeThreadAttachmentSegment,
+} from "../attachmentStore.ts";
 import { readableSearchText } from "./messageSearchIndex.ts";
 import { threadHasHeldQueuedRun, threadWorkInFlight } from "./threadWork.ts";
 import {
@@ -7414,6 +7418,23 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
     });
 
     // Deleting a fork also frees what its deleted sources kept only for it.
+    /** Pictures kept with what the thread reported on goals, which no message or item holds. */
+    const goalPictureIds = Effect.fn("ProjectionStore.goalPictureIds")(function* (
+      threadId: ThreadId,
+    ) {
+      const rows = yield* sql<{ id: string }>`
+        SELECT DISTINCT json_extract(file.value, '$.attachmentId') AS id
+        FROM orchestration_group_events AS event,
+          json_each(event.payload_json, '$.evidence.report.files') AS file
+        WHERE json_extract(event.actor_json, '$.threadId') = ${threadId}
+          AND json_extract(file.value, '$.attachmentId') IS NOT NULL
+      `;
+      const segment = toSafeThreadAttachmentSegment(threadId);
+      return rows.flatMap(({ id }) =>
+        segment !== null && parseThreadSegmentFromAttachmentId(id) === segment ? [id] : [],
+      );
+    });
+
     const getThreadAttachmentIds: ProjectionStoreV2Shape["getThreadAttachmentIds"] = Effect.fn(
       "ProjectionStore.getThreadAttachmentIds",
     )(
@@ -7459,6 +7480,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
               Number.MAX_SAFE_INTEGER,
             )),
             ...released.flat(),
+            ...(yield* goalPictureIds(threadId)),
           ]),
         ];
       },

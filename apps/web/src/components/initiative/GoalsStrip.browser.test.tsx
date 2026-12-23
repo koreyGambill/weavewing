@@ -841,9 +841,14 @@ const setup = Effect.fnUntraced(function* (
     );
   });
   const history = answerRpc(WS_METHODS.groupsHistory, loadHistory);
-  const loadPhases = vi.fn((_input: GoalPhasesInput) =>
-    Effect.succeed<GoalPhases>({ phases: options.phases ?? [], more: false }),
-  );
+  const loadPhases = vi.fn(({ limit = 20 }: GoalPhasesInput) => {
+    const all = options.phases ?? [];
+    return Effect.succeed<GoalPhases>({
+      phases: all.slice(0, limit),
+      earlier: Math.max(0, all.length - limit),
+      more: false,
+    });
+  });
   const phases = answerRpc(WS_METHODS.groupsGoalPhases, loadPhases);
   const doneTickets = new Set<string>();
   const ticketStates = vi.fn(() =>
@@ -866,6 +871,18 @@ const setup = Effect.fnUntraced(function* (
     refusal,
     doneTickets,
     ticketStates,
+    /** Tells of a report on First goal, which changes nothing else about it. */
+    report: SubscriptionRef.update(live, (value) =>
+      value
+        ? {
+            ...value,
+            sequence: value.sequence + 1,
+            groups: value.groups.map((group) =>
+              group.id === firstId ? { ...group, reportedSequence: 99 } : group,
+            ),
+          }
+        : value,
+    ),
     bump: SubscriptionRef.update(live, (value) =>
       value ? { ...value, sequence: value.sequence + 1 } : value,
     ),
@@ -3437,6 +3454,7 @@ it.effect("opens a contributor, a picture and the phase that fixed a finding", (
               sequence: 5,
               at: confirmedAt,
               thread: contributors[0]!.thread,
+              completion: false,
               report: {
                 kind: "review",
                 summary: "Not yet",
@@ -3458,6 +3476,7 @@ it.effect("opens a contributor, a picture and the phase that fixed a finding", (
               sequence: 6,
               at: confirmedAt,
               thread: contributors[1]!.thread,
+              completion: false,
               report: { kind: "implementation", summary: "Exports work when empty" },
             },
           ],
@@ -3485,7 +3504,7 @@ it.effect("opens a contributor, a picture and the phase that fixed a finding", (
       await expect.element(viewer).not.toBeInTheDocument();
       const build = goal.getByRole("button", { name: /^Build Exports work/ });
       await expect.element(build).toHaveAttribute("aria-expanded", "false");
-      await goal.getByRole("button", { name: "Build: Exports work when empty" }).click();
+      await goal.getByRole("button", { name: "Build", exact: true }).click();
       await expect.element(build).toHaveAttribute("aria-expanded", "true");
       await expect.element(build).toHaveFocus();
       await phase.click();
@@ -3510,6 +3529,80 @@ it.effect("opens a contributor, a picture and the phase that fixed a finding", (
       await expect.element(page.getByText("Subagent “Second review”")).toBeVisible();
       await glyph.click();
       await expect.element(phase).toHaveAttribute("aria-expanded", "false");
+    });
+  }),
+);
+
+it.effect("reads an open goal's phases again for a new report, not for other goals' changes", () =>
+  Effect.gen(function* () {
+    using fixture = yield* setup();
+    const app = yield* Effect.promise(() => openApp(fixture.goalUrl(fixture.firstId)));
+    yield* Effect.addFinalizer(() => Effect.promise(() => app[Symbol.asyncDispose]()));
+    const settled = page.getByText(
+      "No work yet. Phases appear here once an agent works on this goal.",
+    );
+    yield* Effect.promise(async () => {
+      await expect.element(settled).toBeVisible();
+    });
+    const reads = fixture.loadPhases.mock.calls.length;
+    yield* fixture.bump;
+    yield* fixture.report;
+    yield* Effect.promise(() =>
+      vi.waitFor(() => expect(fixture.loadPhases.mock.calls.length).toBeGreaterThan(reads)),
+    );
+    expect(fixture.loadPhases).toHaveBeenCalledTimes(reads + 1);
+  }),
+);
+
+it.effect("keeps the whole status and claims nothing where a server has no phases", () =>
+  Effect.gen(function* () {
+    using fixture = yield* setup({ otherNotes: "Works on every route.\nNext: landing" });
+    using _older = answerRpc(WS_METHODS.groupsGoalPhases, () =>
+      Effect.die("Unknown request tag: groups.goalPhases"),
+    );
+    yield* Effect.promise(async () => {
+      await using _app = await openApp(fixture.goalUrl(fixture.otherId));
+      const goal = page.getByRole("article", { name: "Other goal" });
+      const unavailable = goal.getByText(/Phases and evidence are not available from this server/);
+      await expect.element(unavailable).toBeVisible();
+      await expect.element(goal.getByText(/Next: landing/)).toBeVisible();
+      await openTab("Other goal", "Evidence", goal);
+      await expect.element(unavailable).toBeVisible();
+      expect(goal.getByText(/No results recorded/).query()).toBeNull();
+    });
+  }),
+);
+
+it.effect("fetches earlier phases on request, from every tab that lists what phases hold", () =>
+  Effect.gen(function* () {
+    using fixture = yield* setup({
+      phases: Array.from({ length: 23 }, (_, index) => ({
+        id: `answer-${index}`,
+        kind: "you" as const,
+        startedAt: confirmedAt,
+        endedAt: confirmedAt,
+        contributors: [],
+        results: [],
+        findings: [],
+        answer: {
+          question: "Which one?",
+          text: `Answer ${index}`,
+          thread: null,
+          messageId: null,
+          reportedByAgent: false,
+        },
+      })),
+    });
+    yield* Effect.promise(async () => {
+      await using _app = await openApp(fixture.goalUrl(fixture.firstId));
+      const goal = page.getByRole("article", { name: "First goal" });
+      const last = goal.getByText("Answer 22");
+      await expect.element(goal.getByRole("button", { name: "3 earlier phases" })).toBeVisible();
+      await expect.element(last).not.toBeInTheDocument();
+      await openTab("First goal", "Decisions", goal);
+      await goal.getByRole("button", { name: "Look in 3 earlier phases too" }).click();
+      await expect.element(last).toBeVisible();
+      expect(fixture.loadPhases.mock.lastCall?.[0].limit).toBe(60);
     });
   }),
 );

@@ -83,6 +83,7 @@ import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as RemoteDelegation from "../peer/RemoteDelegation.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as McpHttpServer from "./McpHttpServer.ts";
+import { GoalPictures } from "../orchestration-v2/groups/GoalPictures.ts";
 import * as ThreadWorkspace from "../threadWorkspace/ThreadWorkspace.ts";
 import * as ThreadMarks from "../threadWorkspace/ThreadMarks.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
@@ -95,7 +96,19 @@ const decodeDocumentLinks = Schema.decodeUnknownSync(
   Schema.Struct({ documentLinks: Schema.Array(GroupDocumentLink) }),
 );
 
+const discardedPictures: string[][] = [];
 const layerOrchestratorToolkit = McpHttpServer.layerOrchestratorToolkit.pipe(
+  Layer.provide(
+    Layer.succeed(GoalPictures, {
+      keep: ({ paths }) =>
+        Effect.succeed({
+          files: paths.map((path) => ({ name: path, path })),
+          discard: Effect.sync(() => {
+            discardedPictures.push([...paths]);
+          }),
+        }),
+    }),
+  ),
   Layer.provide(
     Layer.merge(
       Layer.effect(
@@ -1724,8 +1737,8 @@ describe("orchestrator MCP toolkit", () => {
             [true, { files: ["no-such-artifact"] }],
             [false, { findings: [{ text: "Slow at night", state: "not_fixed" }] }],
             [false, { findings: [{ number: 1, state: "fixed" }] }],
-            [false, { findings: [{ number: 7, text: "Slow on Mondays", state: "not_fixed" }] }],
-            [true, { findings: [{ number: 7, state: "fixed" }] }],
+            [true, { findings: [{ number: 7, text: "Slow on Mondays", state: "not_fixed" }] }],
+            [true, { files: ["/tmp/kept.png"], findings: [{ number: 7, state: "fixed" }] }],
             [true, { findings: [{ state: "fixed" }] }],
           ] as const) {
             const answer = yield* invoke("weave_thread_group_update", {
@@ -1735,6 +1748,8 @@ describe("orchestrator MCP toolkit", () => {
             });
             expect([report, answer.isError === true]).toEqual([report, refused]);
           }
+          // The refused report with a picture gave its copy back, and only that one did.
+          expect(discardedPictures).toEqual([["/tmp/kept.png"]]);
           const closedAssignment = yield* invoke("delegate_task", {
             task: "Help with the completed goal",
             goalId,

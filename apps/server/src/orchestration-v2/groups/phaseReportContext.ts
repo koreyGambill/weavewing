@@ -27,10 +27,10 @@ export function renderPhaseReportContext(
     [
       `If this turn works on ${goals.length > 1 ? "one of these goals" : "this goal"}, record its result once, right before your final message: weave_thread_group_update { action: "add_evidence", groupId, report: { kind, summary, files } }.`,
       "kind says what the turn did: implementation (any change or fix), design, research, review, test, landing, release, install or other. summary is one plain headline of what came out, then details on new lines if needed. files are absolute paths of pictures or documents to keep, or ids of your artifacts.",
-      'A review or test adds result ("passed", "failed" or "partial") and findings, each { text, state: "not_fixed", "fixed" or "left_out" }, with a reason only for left_out.',
+      'A review or test adds result ("passed", "failed" or "partial") and findings, each { text, state: "not_fixed", "fixed" or "left_out" }, with a reason only for left_out. A landing, release or install adds result too.',
       ...(unfixed.length > 0
         ? [
-            'If this turn fixed a finding above, whatever its kind, add findings: [{ number, state: "fixed" }].',
+            'If this turn fixed a finding above, whatever its kind, add findings: [{ number, state: "fixed" }] without text.',
           ]
         : []),
       ...(options.leads ? [] : ["Report only your own work and leave the goal's notes alone."]),

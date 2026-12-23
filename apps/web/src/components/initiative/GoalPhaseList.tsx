@@ -22,20 +22,24 @@ import { useEnvironmentProviders } from "../../state/environments";
 import { useThreadContextSidebarStore } from "../../threadContextSidebarStore";
 import { formatDayAwareTimestamp, formatShortTimestamp } from "../../timestampFormat";
 import ChatMarkdown from "../ChatMarkdown";
+import { RelativeTime } from "../RelativeTime";
 import { ThreadGlyph } from "../ThreadGlyph";
 import { ThreadOpenLink } from "../ThreadOpenLink";
+import { WorkStatusMark } from "../WorkStatusMark";
 import { Button } from "../ui/button";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { GoalPictureGallery } from "./GoalPictureGallery";
 import {
   contributionLabel,
   contributorName,
+  fileLink,
   findingsLabel,
   isPicture,
-  PHASE_LABEL,
+  outcomeLabel,
   phaseDetails,
   phaseFiles,
   phaseHeadline,
+  phaseLabel,
   phaseTone,
   phaseVerdict,
   phaseWorkedMs,
@@ -43,6 +47,7 @@ import {
   workedLabel,
   type PhaseFile,
   type PhaseTone,
+  type WaitingThreads,
 } from "./goalPhases.logic";
 import { MessageRevealLink } from "./RecordingTurnLink";
 
@@ -61,6 +66,7 @@ const ICON: Record<GoalPhaseKind, LucideIcon> = {
 
 const TONE: Record<PhaseTone, { node: string; text: string }> = {
   running: { node: "bg-info/15 text-info", text: "text-info" },
+  waiting: { node: "bg-warning/15 text-warning", text: "text-warning" },
   you: { node: "bg-warning/15 text-warning", text: "text-warning" },
   good: { node: "bg-success/15 text-success", text: "text-success" },
   bad: { node: "bg-destructive/15 text-destructive", text: "text-destructive" },
@@ -271,13 +277,24 @@ function Findings({
                       {by && (
                         <>
                           {" in "}
-                          <button
-                            type="button"
-                            className={goalLinkClass}
-                            onClick={() => onPhase(by.id)}
-                          >
-                            {PHASE_LABEL[by.kind]}: {phaseHeadline(by).text}
-                          </button>
+                          <Tooltip>
+                            <TooltipTrigger
+                              render={
+                                <button
+                                  type="button"
+                                  className={goalLinkClass}
+                                  onClick={() => onPhase(by.id)}
+                                />
+                              }
+                            >
+                              {phaseLabel(by)}
+                            </TooltipTrigger>
+                            <TooltipPopup className="max-w-80 break-words">
+                              {phaseHeadline(by).text}
+                            </TooltipPopup>
+                          </Tooltip>
+                          {", "}
+                          <RelativeTime timestamp={by.endedAt ?? by.startedAt} />
                         </>
                       )}
                       {reason && `${by || state === "left_out" ? ": " : ""}${reason}`}
@@ -300,14 +317,22 @@ function Findings({
   );
 }
 
-function ContributorRow({ contributor, name }: { contributor: Contributor; name: string }) {
+function ContributorRow({
+  contributor,
+  waiting,
+  name,
+}: {
+  contributor: Contributor;
+  waiting: boolean;
+  name: string;
+}) {
   const { thread, state, workedMs } = contributor;
   return (
     <li className="flex flex-wrap items-center gap-x-2.25 gap-y-0.5 py-1">
       <ContributorGlyph contributor={contributor} />
       <span className="min-w-0 flex-1 wrap-anywhere">
         <span className="font-semibold">{name}</span>{" "}
-        <span className="text-muted-foreground">{contributionLabel(contributor)}</span>
+        <span className="text-muted-foreground">{contributionLabel(contributor, waiting)}</span>
       </span>
       {(workedMs > 0 || state !== "running") && (
         <span className="text-xs whitespace-nowrap tabular-nums text-muted-foreground">
@@ -360,13 +385,32 @@ export function PhaseDocument({ file }: { file: PhaseFile }) {
       </button>
     );
   if (path === undefined) return name;
+  return <ChatMarkdown inline text={fileLink(path)} cwd={undefined} threadRef={thread} />;
+}
+
+/** What a result said of its work, and the thread that said it. */
+export function ResultSource({
+  result: { thread, report },
+  contributors,
+}: {
+  result: GoalPhase["results"][number];
+  contributors: readonly Contributor[];
+}) {
+  const author = contributors.find(
+    (contributor) => contributor.thread.threadId === thread?.threadId,
+  );
   return (
-    <ChatMarkdown
-      inline
-      text={`[${path.split(/[\\/]/).at(-1)}](<${path}>)`}
-      cwd={undefined}
-      threadRef={thread}
-    />
+    <p className="text-xs text-muted-foreground wrap-anywhere">
+      {outcomeLabel(report)}
+      {" · reported by "}
+      {thread ? (
+        <ThreadOpenLink className={goalLinkClass} thread={thread}>
+          {author ? author.title : "a thread"}
+        </ThreadOpenLink>
+      ) : (
+        "you"
+      )}
+    </p>
   );
 }
 
@@ -374,6 +418,7 @@ interface PhaseContext {
   /** Every phase, for the ones a finding names. */
   phases: readonly GoalPhase[];
   goalDone: boolean;
+  waiting: WaitingThreads;
   environmentId: EnvironmentId;
   onPhase: (id: string) => void;
 }
@@ -382,6 +427,7 @@ function PhaseBody({
   phase,
   phases,
   goalDone,
+  waiting,
   environmentId,
   onPhase,
 }: PhaseContext & { phase: GoalPhase }) {
@@ -393,9 +439,16 @@ function PhaseBody({
         {answer.question && (
           <p className="max-w-[62ch] text-muted-foreground wrap-anywhere">{answer.question}</p>
         )}
-        <blockquote className="max-w-[62ch] border-s-3 border-warning ps-3 whitespace-pre-line wrap-anywhere">
-          {answer.text}
-        </blockquote>
+        {answer.reportedByAgent ? (
+          <div className="max-w-[62ch] wrap-anywhere">
+            <p className="text-xs text-muted-foreground">Reported by an agent</p>
+            <p className="whitespace-pre-line">{answer.text}</p>
+          </div>
+        ) : (
+          <blockquote className="max-w-[62ch] border-s-3 border-warning ps-3 whitespace-pre-line wrap-anywhere">
+            {answer.text}
+          </blockquote>
+        )}
         {answer.thread && (
           <p className="text-xs">
             {answer.messageId ? (
@@ -403,7 +456,7 @@ function PhaseBody({
                 <MessageRevealLink
                   thread={answer.thread}
                   messageId={answer.messageId}
-                  tooltip="Shows your message in its thread"
+                  tooltip="Shows the message in its thread"
                 >
                   Go to the message
                 </MessageRevealLink>
@@ -426,10 +479,11 @@ function PhaseBody({
   const documents = files.filter((file) => !isPicture(file));
   return (
     <div className="space-y-2.5">
-      {phaseDetails(phase).map(({ key, text }) => (
-        <p key={key} className="max-w-[62ch] whitespace-pre-line wrap-anywhere">
-          {text}
-        </p>
+      {phaseDetails(phase).map(({ result, text }) => (
+        <div key={`${result.sequence}:${result.at}`} className="max-w-[62ch]">
+          {text && <p className="whitespace-pre-line wrap-anywhere">{text}</p>}
+          <ResultSource result={result} contributors={contributors} />
+        </div>
       ))}
       <Findings findings={phase.findings} {...{ phases, goalDone, onPhase }} />
       {silent.map((contributor) => (
@@ -446,6 +500,7 @@ function PhaseBody({
             <ContributorRow
               key={contributor.thread.threadId}
               contributor={contributor}
+              waiting={waiting.has(contributor.thread.threadId)}
               name={modelName(contributor.model)}
             />
           ))}
@@ -500,7 +555,7 @@ function Phase({
   onToggle: () => void;
 }) {
   const bodyId = useId();
-  const tone = phaseTone(phase);
+  const tone = phaseTone(phase, context.waiting);
   const { text, claimed } = phaseHeadline(phase);
   const verdict = phaseVerdict(phase, context.goalDone);
   const Icon = ICON[phase.kind];
@@ -514,7 +569,11 @@ function Phase({
           TONE[tone].node,
         )}
       >
-        <Icon className="size-3.5" />
+        {tone === "waiting" ? (
+          <WorkStatusMark status="needs you" size="sm" decorative />
+        ) : (
+          <Icon className="size-3.5" />
+        )}
         {tone === "running" && (
           <span className="absolute -inset-0.5 animate-spin rounded-full border-2 border-info border-t-transparent motion-reduce:animate-none" />
         )}
@@ -529,8 +588,15 @@ function Phase({
           className="flex min-w-0 flex-1 cursor-pointer items-center gap-2.25 text-start outline-none after:absolute after:inset-0 after:rounded-lg focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-ring"
           onClick={onToggle}
         >
-          <span className={cn("w-14 shrink-0 text-xs font-semibold", TONE[tone].text)}>
-            {PHASE_LABEL[phase.kind]}
+          <span
+            className={cn(
+              "max-w-24 min-w-14 shrink-0 text-xs font-semibold @min-[33rem]/goal:max-w-40",
+              open ? "wrap-anywhere" : "truncate",
+              TONE[tone].text,
+            )}
+          >
+            {phaseLabel(phase)}
+            {tone === "waiting" && <span className="sr-only">, waiting for you</span>}
           </span>
           <span
             className={cn(
@@ -559,31 +625,24 @@ function Phase({
   );
 }
 
-/** Phases drawn before the earlier ones are asked for, so a goal of any size opens at once. */
-const PHASE_LIMIT = 20;
-
 /** A goal's phases, newest first, each opening in place. */
 export function GoalPhaseList({
   phases,
   next,
   goalDone,
+  waiting,
   environmentId,
 }: {
   phases: readonly GoalPhase[];
   next: string | null;
   goalDone: boolean;
+  waiting: WaitingThreads;
   environmentId: EnvironmentId;
 }) {
   const [toggled, setToggled] = useState<ReadonlyMap<string, boolean>>(new Map());
-  const [all, setAll] = useState(false);
-  const shown = all ? phases : phases.slice(0, PHASE_LIMIT);
-  const earlier = phases.length - shown.length;
   const list = useRef<HTMLOListElement>(null);
   function showPhase(id: string) {
-    flushSync(() => {
-      setToggled(new Map(toggled).set(id, true));
-      if (!shown.some((phase) => phase.id === id)) setAll(true);
-    });
+    flushSync(() => setToggled(new Map(toggled).set(id, true)));
     const row = list.current?.querySelector<HTMLElement>(`[data-phase="${CSS.escape(id)}"]`);
     row?.scrollIntoView({ block: "center" });
     row?.focus({ preventScroll: true });
@@ -602,27 +661,20 @@ export function GoalPhaseList({
           <p className="px-2 pt-1.25 pb-2 text-muted-foreground wrap-anywhere">Next: {next}</p>
         </li>
       )}
-      {shown.map((phase, index) => {
+      {phases.map((phase, index) => {
         const open = toggled.get(phase.id) ?? false;
         return (
           <Phase
             key={phase.id}
             phase={phase}
-            last={index === shown.length - 1}
-            {...{ phases, goalDone, environmentId }}
+            last={index === phases.length - 1}
+            {...{ phases, goalDone, waiting, environmentId }}
             onPhase={showPhase}
             open={open}
             onToggle={() => setToggled(new Map(toggled).set(phase.id, !open))}
           />
         );
       })}
-      {earlier > 0 && (
-        <li className="ps-6.5 @min-[33rem]/goal:ps-7.5">
-          <Button size="xs" variant="ghost-muted" onClick={() => setAll(true)}>
-            {earlier} earlier {earlier === 1 ? "phase" : "phases"}
-          </Button>
-        </li>
-      )}
     </ol>
   );
 }

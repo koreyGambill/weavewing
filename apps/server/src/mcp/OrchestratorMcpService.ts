@@ -1522,10 +1522,7 @@ const decodeFindings = Schema.decodeUnknownEffect(
   }),
 );
 
-/**
- * Tells new findings from updates to the ones the goal has. An agent may number its new findings
- * itself, so a number past the known ones with text is a new finding too.
- */
+/** Tells new findings, which have text, from changes to one the goal has, which name its number. */
 const splitFindings = Effect.fnUntraced(function* (
   said: ReadonlyArray<{
     readonly number?: number;
@@ -1533,20 +1530,22 @@ const splitFindings = Effect.fnUntraced(function* (
     readonly state: string;
     readonly reason?: string;
   }>,
-  known: number,
 ) {
-  const isNew = ({ number, text }: (typeof said)[number]) =>
-    number === undefined || (number > known && text !== undefined);
+  if (said.some(({ number, text }) => (number === undefined) === (text === undefined)))
+    return yield* failure(
+      "invalid_request",
+      "Give each finding either text, for a new one, or the number of one this goal lists, never both. Weavewing numbers new findings.",
+    );
   return yield* decodeFindings({
-    findings: said.filter(isNew).map(({ number: _number, ...finding }) => finding),
-    fixes: said
-      .filter((entry) => !isNew(entry))
-      .map(({ number, text: _text, ...update }) => ({ finding: number, ...update })),
+    findings: said.flatMap(({ number, ...finding }) => (number === undefined ? [finding] : [])),
+    fixes: said.flatMap(({ number, text: _text, ...update }) =>
+      number === undefined ? [] : [{ finding: number, ...update }],
+    ),
   }).pipe(
     Effect.mapError(() =>
       failure(
         "invalid_request",
-        "Each finding needs text (at most 280 characters) or the number of one the goal has, and a state.",
+        "Each finding needs a state, and text of at most 280 characters or a number.",
       ),
     ),
   );
@@ -4565,6 +4564,7 @@ const make = Effect.gen(function* () {
       function* (scope, input) {
         const service = yield* requireGroups;
         const commands: GroupCommand[] = [];
+        let discardPictures = Effect.void;
         const groupId = input.groupId;
         let caller: Pick<OrchestrationV2ThreadProjection, "thread" | "runs"> | undefined;
         if (
@@ -4686,13 +4686,19 @@ const make = Effect.gen(function* () {
                   "invalid_request",
                   "Pass initiativeId and completionSequence together for a finished goal, or neither for this turn's result.",
                 );
-              const { files: named = [], findings: said = [], ...report } = input.report;
-              const known = said.some(({ number }) => number !== undefined)
-                ? yield* service
-                    .findingCount(groupId)
-                    .pipe(Effect.mapError(threadManagementFailure))
-                : 0;
-              const { findings, fixes } = yield* splitFindings(said, known);
+              const {
+                files: named = [],
+                findings: said = [],
+                name: phaseName,
+                ...report
+              } = input.report;
+              const name = phaseName?.trim() ?? "";
+              if (name.length > 40)
+                return yield* failure(
+                  "invalid_request",
+                  "Keep a phase's name to at most 40 characters.",
+                );
+              const { findings, fixes } = yield* splitFindings(said);
               if (named.length > MAX_GOAL_RESULT_FILES || named.some((file) => file.length > 1024))
                 return yield* failure(
                   "invalid_request",
@@ -4706,27 +4712,31 @@ const make = Effect.gen(function* () {
                   : yield* threadWorkspace
                       .artifactList({ threadId: parent.thread.id })
                       .pipe(Effect.mapError(threadManagementFailure));
-              const kept =
-                goalPictures === undefined
-                  ? paths.map((path) => ({ name: path.slice(-255), path }))
-                  : yield* goalPictures.keep({
-                      threadId: parent.thread.id,
-                      paths,
-                      mayRead: limits.runtimeMode === "full-access",
-                    });
-              const files = [];
-              for (const file of named) {
+              const unknown = named.find(
+                (file) => !isPath(file) && !artifacts.some(({ id }) => id === file),
+              );
+              if (unknown !== undefined)
+                return yield* failure(
+                  "invalid_request",
+                  `"${unknown}" is neither an absolute path nor the id of one of this thread's artifacts.`,
+                );
+              const kept = yield* goalPictures === undefined
+                ? Effect.succeed({
+                    files: paths.map((path) => ({ name: path.slice(-255), path })),
+                    discard: Effect.void,
+                  })
+                : goalPictures.keep({
+                    threadId: parent.thread.id,
+                    paths,
+                    mayRead: limits.runtimeMode === "full-access",
+                  });
+              discardPictures = kept.discard;
+              const files = named.flatMap((file) => {
                 const artifact = artifacts.find(({ id }) => id === file);
-                const found = artifact
-                  ? { name: artifact.title.slice(0, 255), artifactId: artifact.id }
-                  : kept.find(({ path }) => path === file);
-                if (found === undefined)
-                  return yield* failure(
-                    "invalid_request",
-                    `"${file}" is neither an absolute path nor the id of one of this thread's artifacts.`,
-                  );
-                files.push(found);
-              }
+                return artifact
+                  ? [{ name: artifact.title.slice(0, 255), artifactId: artifact.id }]
+                  : kept.files.filter(({ path }) => path === file);
+              });
               commands.push({
                 type: "group.add-evidence",
                 groupId,
@@ -4734,6 +4744,7 @@ const make = Effect.gen(function* () {
                 ...(completionSequence === undefined ? {} : { completionSequence }),
                 report: {
                   ...report,
+                  ...(name === "" ? {} : { name }),
                   ...(findings.length === 0 ? {} : { findings }),
                   ...(fixes.length === 0 ? {} : { fixes }),
                   ...(files.length === 0 ? {} : { files }),
@@ -5054,6 +5065,7 @@ const make = Effect.gen(function* () {
         const result = yield* service
           .dispatch({ commandId, commands }, actor, undefined, callerRecordingRunId(scope, caller))
           .pipe(
+            Effect.onError(() => discardPictures),
             Effect.mapError((cause) =>
               failure(
                 cause.reason === "storage"

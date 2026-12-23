@@ -41,7 +41,9 @@ import { ServerEnvironmentIdentity } from "../../environment/ServerEnvironment.t
 import * as SqlitePersistence from "../../persistence/Sqlite.ts";
 import { CodexProviderCapabilitiesV2 } from "../Adapters/CodexAdapterV2.ts";
 import { OrchestrationEffectWorkerV2 } from "../EffectWorker.ts";
+import { createAttachmentId } from "../../attachmentStore.ts";
 import { EventSinkV2 } from "../EventSink.ts";
+import { ProjectionStoreV2 } from "../ProjectionStore.ts";
 import { OrchestratorV2 } from "../Orchestrator.ts";
 import * as ProviderAdapterRegistry from "../ProviderAdapterRegistry.ts";
 import * as ProviderReplayHarness from "../testkit/ProviderReplayHarness.ts";
@@ -1068,7 +1070,12 @@ it.effect(
       const rejected = corrections.find((result) => result._tag === "Failure");
       assert.equal(rejected?.failure.reason, "evidence-conflict");
       assert.deepEqual(yield* groups.history({ initiativeId: first }), baseline);
-      assert.deepEqual((yield* groups.list()).groups, projection.groups);
+      const reported = (yield* groups.list()).groups;
+      assert.notEqual(reported.find(({ id }) => id === goalId)?.reportedSequence, undefined);
+      assert.deepEqual(
+        reported.map(({ reportedSequence: _reported, ...group }) => group),
+        [...projection.groups],
+      );
       const latest = yield* groups.history({ initiativeId: first, evidenceFor, limit: 1 });
       assert.equal(latest.entries[0]?.evidence?.report.correctsSequence, report.sequence);
       assert.equal(latest.nextBeforeSequence, latest.entries[0]?.sequence);
@@ -2928,7 +2935,11 @@ it.effect("moves a goal and its subgoals to another initiative with everything t
     ]);
     const before = yield* groups.list();
     const record = (projection: GroupProjection, id: GroupId) => {
-      const { updatedAt: _updatedAt, ...group } = projection.groups.find((g) => g.id === id)!;
+      const {
+        updatedAt: _updatedAt,
+        reportedSequence: _reported,
+        ...group
+      } = projection.groups.find((g) => g.id === id)!;
       return group;
     };
 
@@ -3147,6 +3158,9 @@ it.effect(
         run("new-kind-on-completion", [{ ...evidence, report: design }], lead, turn.runId),
       );
       assert.equal(refused.reason, "evidence-conflict");
+      yield* run("lead-joins-goal", [
+        { type: "membership.add", groupId: goalId, threadId: lead.threadId },
+      ]);
       yield* run("phase-result", [{ type: evidence.type, groupId: goalId, report: design }], lead);
       yield* run(
         "completion-with-points",
@@ -3423,6 +3437,7 @@ it.effect("reads a goal's phases from the turns that were for it", () =>
       { type: "membership.add", groupId: second, threadId: thirdThread },
     ]);
     const own = yield* turn(memberThread, 2, 10, "For this goal");
+    const past = yield* turn(memberThread, 4, 60, "While it was still linked");
     yield* turn(memberThread, 3, 30, "Waits", "queued");
     yield* turn(thirdThread, 1, 40, "For the other goal");
     const shared = yield* turn(thirdThread, 2, 50, "For this goal too");
@@ -3445,7 +3460,13 @@ it.effect("reads a goal's phases from the turns that were for it", () =>
       shared,
     );
     const phases = yield* GoalPhases.GoalPhases;
-    const page = yield* phases.read(goalId);
+    const page = yield* phases.read({ goalId });
+    const newest = yield* phases.read({ goalId, limit: 1 });
+    assert.deepEqual(newest, {
+      phases: page.phases.slice(0, 1),
+      earlier: page.phases.length - 1,
+      more: false,
+    });
     assert.deepEqual(
       page.phases.map(({ id, kind, results, contributors }) => [
         id,
@@ -3455,11 +3476,12 @@ it.effect("reads a goal's phases from the turns that were for it", () =>
       ]),
       [
         ["answer:environment:replay:group-parent-thread:Q1", "you", [], []],
+        [past, "other", [], ["While it was still linked"]],
         [shared, "review", ["Not yet"], ["For this goal too"]],
         [own, "other", [], ["For this goal"]],
       ],
     );
-    const missing = yield* Effect.flip(phases.read(first));
+    const missing = yield* Effect.flip(phases.read({ goalId: first }));
     assert.equal(missing.reason, "group-not-found");
 
     const helper = yield* groups.phaseReportContext(memberThread);
@@ -3512,6 +3534,83 @@ it.effect("reads a goal's phases from the turns that were for it", () =>
       dispatch("arc-purpose", [{ type: "group.set-purpose", groupId: first, purpose: "X" }]),
     );
     assert.equal(onArc.reason, "goal-required");
+
+    // Two reviewers each get numbers of their own, and a turn that reports again keeps its.
+    const review = (id: string, threadId: ThreadId, runId: RunId, texts: string[]) =>
+      dispatch(
+        id,
+        [
+          {
+            type: "group.add-evidence",
+            groupId: goalId,
+            report: {
+              kind: "review",
+              summary: id,
+              findings: texts.map((text) => ({ number: 1, text, state: "not_fixed" as const })),
+            },
+          },
+        ],
+        { kind: "thread", threadId, environmentId },
+        runId,
+      );
+    yield* review("review-a", memberThread, past, ["A1", "A2"]);
+    yield* review("review-b", thirdThread, shared, ["B1"]);
+    yield* review("review-a-again", memberThread, past, ["A2", "A3"]);
+    const numbers = (yield* phases.read({ goalId })).phases.flatMap(({ findings }) =>
+      findings.map(({ number, text }) => `${number} ${text}`),
+    );
+    assert.sameMembers(numbers, ["1 Empty exports fail", "2 A1", "3 A2", "4 B1", "5 A3"]);
+
+    // Only the goal's own threads and its arc's lead report on it, each with its own files.
+    const plain = { kind: "implementation" as const, summary: "Done" };
+    const reportAs = (
+      id: string,
+      actor: GroupMembershipActor,
+      files: GoalEvidenceReport["files"],
+    ) =>
+      dispatch(
+        id,
+        [
+          {
+            type: "group.add-evidence",
+            groupId: second,
+            report: { ...plain, ...(files ? { files } : {}) },
+          },
+        ],
+        actor,
+      );
+    const as = (threadId: ThreadId) => ({ kind: "thread" as const, threadId, environmentId });
+    const outsider = yield* Effect.flip(reportAs("outsider", as(memberThread), undefined));
+    assert.equal(outsider.reason, "evidence-not-member");
+    yield* reportAs("lead", as(parentThread), undefined);
+    const pictureOf = (threadId: ThreadId) => [
+      { name: "a.png", attachmentId: createAttachmentId(threadId, "png")! },
+    ];
+    for (const [id, actor] of [
+      ["foreign", as(thirdThread)],
+      ["user", { kind: "user" }],
+    ] as const) {
+      const refused = yield* Effect.flip(reportAs(id, actor, pictureOf(memberThread)));
+      assert.equal(refused.reason, "evidence-attachment");
+    }
+    const picture = pictureOf(thirdThread);
+    yield* reportAs("own-picture", as(thirdThread), picture);
+    const projections = yield* ProjectionStoreV2;
+    assert.deepEqual(yield* projections.getThreadAttachmentIds(thirdThread), [
+      picture[0]!.attachmentId,
+    ]);
+
+    // What a thread did while linked stays when the link goes.
+    const before = (yield* phases.read({ goalId })).phases.map(({ id }) => id);
+    yield* TestClock.adjust("2 hours");
+    yield* dispatch("unlink", [
+      { type: "membership.remove", groupId: goalId, threadId: memberThread },
+    ]);
+    yield* turn(memberThread, 5, 1, "After it left");
+    assert.deepEqual(
+      (yield* phases.read({ goalId })).phases.map(({ id }) => id),
+      before,
+    );
     yield* dispatch("goal-done", [{ type: "group.set-status", groupId: goalId, status: "done" }]);
     assert.equal(yield* groups.phaseReportContext(memberThread), "");
   }).pipe(

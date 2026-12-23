@@ -709,10 +709,13 @@ finding it fixed by number, that a reviewer lists its findings, that a chat ques
 and that a goal's wanted text is not taken for something that exists. `setup.phaseReport` renders the
 request with this checkout's `renderPhaseReportContext`.
 
-On 2026-12-23, through `--transport claude-cli`, Sonnet 5.5 passed the build, review and wanted cases
-in 1 of 1 sample each. Haiku 5.5 passed the review case in 2 of 3 and the build case in 1 of 3; in one
-build sample it recorded nothing. Both passed the question control in every sample. The runs cost about
-$0.90 together.
+On 2026-12-23, through `--transport claude-cli`, Sonnet 5.5 passed the build and review cases in 1 of 1
+sample each. Haiku 5.5 passed the review case in 2 of 3 and the build case in 1 of 3; in one build sample
+it recorded nothing. Both passed the question control in every sample. The runs cost about $1 together.
+
+`goal-wanted-is-not-built` passed on Haiku (3 of 3) and Sonnet (1 of 1). The same facts in one unlabelled
+note, as goals had them before, passed just as often, so this case guards the wording but does not show
+that it helps.
 
 ## Goal reporting
 

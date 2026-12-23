@@ -30,6 +30,10 @@ import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Hex from "effect/encoding/Hex";
 import * as SqlClient from "effect/sql/SqlClient";
+import {
+  parseThreadSegmentFromAttachmentId,
+  toSafeThreadAttachmentSegment,
+} from "../../attachmentStore.ts";
 import { ServerEnvironmentIdentity } from "../../environment/ServerEnvironment.ts";
 import {
   NotificationService,
@@ -48,6 +52,7 @@ import {
   readGoalArc,
   readGroupProjection,
   readHelpedGoals,
+  readHighestFinding,
   readOpenGoals,
   readPhaseResults,
   readRecordingTurn,
@@ -57,7 +62,7 @@ import {
   validateGoalEvidence,
 } from "./GroupStore.ts";
 import { renderPhaseReportContext } from "./phaseReportContext.ts";
-import { numberedFindings, recordedStages, unfixedFindings } from "./phaseTimeline.ts";
+import { recordedStages, unfixedFindings, withFindingNumbers } from "./phaseTimeline.ts";
 import {
   renderGoalCurationContext,
   renderGoalStanding,
@@ -147,8 +152,6 @@ export class GroupService extends Context.Service<
     ) => Effect.Effect<GoalCurationContext, GroupError>;
     /** What asks a thread for this turn's result on the open goals it helps with. */
     readonly phaseReportContext: (threadId: ThreadId) => Effect.Effect<string, GroupError>;
-    /** How many findings a goal's results have reported, which is the number of its last one. */
-    readonly findingCount: (goalId: GroupId) => Effect.Effect<number, GroupError>;
     /** A goal's wanted text, status and recorded stages in words that keep the three apart. */
     readonly goalStanding: (goal: Group) => Effect.Effect<string, GroupError>;
     readonly ticketStates: (initiativeId: GroupId) => Effect.Effect<GroupTicketStates, GroupError>;
@@ -329,19 +332,65 @@ const make = Effect.gen(function* () {
                 return yield* new GroupError({ reason: "evidence-conflict" });
               }
               const { groupId, completionSequence, report } = command;
+              const { actor } = input;
               const goal = before.groups.find(({ id }) => id === groupId);
               if (goal?.kind !== "goal" || goal.homeProject.environmentId !== environmentId) {
                 return yield* new GroupError({ reason: "group-not-found" });
               }
-              const initiativeId = command.initiativeId ?? arcOf(before.groups, goal)?.id;
+              const arc = arcOf(before.groups, goal);
+              const initiativeId = command.initiativeId ?? arc?.id;
               if (initiativeId === undefined)
                 return yield* new GroupError({ reason: "goal-requires-initiative" });
-              const entry = {
+              const isActor = (thread: ScopedThreadRef | null | undefined) =>
+                actor.kind === "thread" &&
+                thread?.threadId === actor.threadId &&
+                thread.environmentId === actor.environmentId;
+              if (
+                actor.kind === "thread" &&
+                (completionSequence === undefined ||
+                  report.fixes?.length ||
+                  report.findings?.length) &&
+                !isActor(arc?.leadThread) &&
+                !before.memberships.some(
+                  (link) =>
+                    link.groupId === groupId && link.relation === "member" && isActor(link.thread),
+                )
+              )
+                return yield* new GroupError({ reason: "evidence-not-member" });
+              const segment =
+                actor.kind === "thread" ? toSafeThreadAttachmentSegment(actor.threadId) : null;
+              if (
+                report.files?.some(
+                  ({ attachmentId, artifactId }) =>
+                    (artifactId !== undefined && actor.kind !== "thread") ||
+                    (attachmentId !== undefined &&
+                      (segment === null ||
+                        parseThreadSegmentFromAttachmentId(attachmentId) !== segment)),
+                )
+              )
+                return yield* new GroupError({ reason: "evidence-attachment" });
+              const results = yield* readPhaseResults(sql, initiativeId, groupId);
+              const evidence = {
                 goalId: groupId,
                 ...(completionSequence === undefined ? {} : { completionSequence }),
                 report,
               };
-              yield* validateGoalEvidence(sql, initiativeId, entry, environmentId);
+              yield* validateGoalEvidence(sql, initiativeId, evidence, environmentId, results);
+              const entry = {
+                ...evidence,
+                report: withFindingNumbers(
+                  report,
+                  results.filter(
+                    ({ sequence, runId, completion }) =>
+                      sequence === report.correctsSequence ||
+                      (completionSequence === undefined &&
+                        !completion &&
+                        runId !== null &&
+                        runId === recordingTurn?.runId),
+                  ),
+                  report.findings?.length ? yield* readHighestFinding(sql, groupId) : 0,
+                ),
+              };
               const now = DateTime.formatIso(yield* DateTime.now);
               const sequence = yield* recordGroupChange(sql, {
                 type: "groups.dispatched",
@@ -613,9 +662,6 @@ const make = Effect.gen(function* () {
         unfixed: unfixedFindings(results),
       });
     }, Effect.mapError(storageError)),
-    findingCount: Effect.fn("GroupService.findingCount")((goalId: GroupId) =>
-      resultsOf(goalId).pipe(Effect.map((results) => numberedFindings(results).length)),
-    ),
     goalStanding: Effect.fn("GroupService.goalStanding")(function* (goal: Group) {
       const results = yield* resultsOf(goal.id);
       const now = DateTime.toEpochMillis(yield* DateTime.now);

@@ -17,6 +17,7 @@ import {
   goalPhases,
   recordedStages,
   unfixedFindings,
+  withFindingNumbers,
   type PhaseResult,
   type PhaseRun,
 } from "./phaseTimeline.ts";
@@ -70,6 +71,7 @@ const result = (
   at: at(minute),
   runId: id,
   thread,
+  completion: false,
   report: { kind: "implementation", summary: "Built it", ...report },
 });
 const phases = (input: Partial<Parameters<typeof goalPhases>[0]>) =>
@@ -152,9 +154,9 @@ describe("goalPhases", () => {
       result: "failed",
       summary: "Not yet",
       findings: [
-        { text: "Empty exports fail", state: "not_fixed" },
-        { text: "Dates are wrong", state: "not_fixed" },
-        { text: "No dark icon", state: "left_out", reason: "Wanted by nobody" },
+        { number: 1, text: "Empty exports fail", state: "not_fixed" },
+        { number: 2, text: "Dates are wrong", state: "not_fixed" },
+        { number: 3, text: "No dark icon", state: "left_out", reason: "Wanted by nobody" },
       ],
     });
     const fixed = result(build, 8, {
@@ -166,7 +168,7 @@ describe("goalPhases", () => {
     const recheck = result(again, 11, {
       kind: "review",
       fixes: [{ finding: 2, state: "not_fixed", reason: "Only in one time zone" }],
-      findings: [{ text: "A new one", state: "not_fixed" }],
+      findings: [{ number: 4, text: "A new one", state: "not_fixed" }],
     });
     const read = (runs: PhaseRun[], results: PhaseResult[]) =>
       phases({ runs, results }).find(({ id }) => id === review.id)!;
@@ -192,19 +194,115 @@ describe("goalPhases", () => {
     ]);
   });
 
+  it("shows a turn's last result, and keeps what its first one found", () => {
+    const review = run("r", "review", 1, 5);
+    const first = result(review, 3, {
+      kind: "review",
+      result: "failed",
+      summary: "Not yet",
+      findings: [{ number: 1, text: "Slow", state: "not_fixed" }],
+    });
+    const second = result(review, 4, { kind: "review", result: "passed", summary: "Fine" });
+    const [phase] = phases({ runs: [review], results: [first, second] });
+    assert.deepEqual(
+      phase!.results.map(({ report }) => report.summary),
+      ["Fine"],
+    );
+    assert.deepEqual(
+      phase!.findings.map(({ number, state }) => [number, state]),
+      [[1, "not_fixed"]],
+    );
+  });
+
+  it("numbers findings past every one the goal had, but a repeated report keeps its own", () => {
+    const review = run("r", "review", 1, 5);
+    const before = result(review, 3, {
+      findings: [{ number: 2, text: "Slow", state: "not_fixed" }],
+    });
+    const again = withFindingNumbers(
+      {
+        kind: "review",
+        summary: "Again",
+        findings: [
+          { text: "New one", state: "not_fixed" },
+          { text: "slow ", state: "not_fixed" },
+        ],
+      },
+      [before],
+      7,
+    );
+    assert.deepEqual(
+      again.findings?.map(({ number }) => number),
+      [8, 2],
+    );
+  });
+
+  it("says when an agent wrote down what the user decided or answered", () => {
+    const byAgent = { kind: "thread" as const, ...ref("a") };
+    const decision = (id: number, recordedBy: typeof byAgent | { kind: "user" }) => ({
+      id: GoalDecisionId.make(`00000000-0000-4000-8000-00000000030${id}`),
+      version: 1,
+      kind: "design" as const,
+      choice: `Choice ${id}`,
+      rationale: "Because",
+      decidedBy: "user" as const,
+      recordedBy,
+      recordedAt: at(id),
+      withdrawn: false,
+    });
+    const settled = {
+      id: "Q1",
+      prompt: "Ship it?",
+      options: [],
+      recommendedOptionIds: [],
+      multiSelect: false,
+      state: "answered",
+      createdAt: at(1),
+      closedAt: at(3),
+      answer: { chosenOptionIds: [], notes: "Yes", submittedAt: at(3) },
+      answeredBy: "agent",
+      replacedBy: null,
+    } satisfies ThreadQuestion;
+    assert.deepEqual(
+      phases({
+        goal: { ...goal, decisions: [decision(1, byAgent), decision(2, { kind: "user" })] },
+        answers: [{ thread: ref("a"), question: settled }],
+      }).map(({ answer }) => [answer?.text, answer?.reportedByAgent]),
+      [
+        ["Yes", true],
+        ["Choice 2", false],
+        ["Choice 1", true],
+      ],
+    );
+  });
+
   it("says what is recorded as built, landed, released and installed", () => {
-    const build = run("a", "implementation", 1, 9);
+    const [build, land, release, install] = [1, 2, 3, 4].map((from) => run("a", null, from, 9));
     assert.equal(
       recordedStages({}, []),
       "Recorded so far: nothing. Not recorded: built, landed, released, installed.",
     );
     assert.equal(
       recordedStages({}, [
-        result(build, 7, {}),
-        result(build, 8, { kind: "landing", revision: "abc123" }),
-        result(build, 9, { kind: "install", result: "failed" }),
+        result(build!, 7, {}),
+        result(land!, 8, { kind: "landing", revision: "abc123", result: "passed" }),
+        result(release!, 8, { kind: "release", summary: "Ready to release" }),
+        result(install!, 9, { kind: "install", result: "failed" }),
       ]),
       "Recorded so far: built, landed (abc123). Not recorded: released, installed.",
+    );
+  });
+
+  it("keeps work under two names apart, and an unnamed turn with the phase it continues", () => {
+    const turns = [1, 6, 11].map((from) => run("a", "review", from, from + 3));
+    const name = (index: number, name: string) =>
+      result(turns[index]!, turns[index]!.startedAt === at(1) ? 3 : 12, { kind: "review", name });
+    assert.deepEqual(
+      shape({ runs: turns, results: [name(0, "Skeptical review"), name(2, "Final review")] }),
+      [
+        ["review", "a 1"],
+        ["review", "a 2"],
+      ],
     );
   });
 

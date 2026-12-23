@@ -252,13 +252,14 @@ export const validateGoalEvidence = Effect.fn("GroupStore.validateGoalEvidence")
   initiativeId: GroupId,
   evidence: GoalEvidence,
   environmentId: EnvironmentId,
+  results: ReadonlyArray<PhaseResult>,
 ) {
   const { goalId, completionSequence, report } = evidence;
   if (report.findings?.length && report.kind !== "review" && report.kind !== "test")
     return yield* new GroupError({ reason: "finding-needs-check" });
   if (report.fixes?.length) {
-    const known = numberedFindings(yield* readPhaseResults(sql, initiativeId, goalId));
-    if (report.fixes.some(({ finding }) => finding > known.length))
+    const known = new Set(numberedFindings(results).map(({ number }) => number));
+    if (report.fixes.some(({ finding }) => !known.has(finding)))
       return yield* new GroupError({ reason: "finding-not-found" });
   }
   if (completionSequence === undefined) {
@@ -341,8 +342,6 @@ export const readGoalArc = Effect.fn("GroupStore.readGoalArc")(function* (
   return (yield* decodeArc(rows))[0];
 });
 
-/** Findings are numbered from a goal's first result on, so this must stay out of reach. */
-const PHASE_RESULT_LIMIT = 5_000;
 const decodePhaseResults = Schema.decodeUnknownEffect(
   Schema.Array(
     Schema.Struct({
@@ -350,6 +349,7 @@ const decodePhaseResults = Schema.decodeUnknownEffect(
       at: IsoDateTime,
       actor: Schema.fromJsonString(GroupHistoryActor),
       runId: Schema.NullOr(RunId),
+      completion: Schema.BooleanFromBit,
       report: Schema.fromJsonString(GoalEvidenceReport),
     }),
   ),
@@ -364,22 +364,35 @@ export const readPhaseResults = Effect.fn("GroupStore.readPhaseResults")(functio
   const rows = yield* sql`
     SELECT event.sequence, event.occurred_at AS "at", event.actor_json AS actor,
       json_extract(event.payload_json, '$.recordingTurn.runId') AS "runId",
+      json_extract(event.payload_json, '$.evidence.completionSequence') IS NOT NULL AS completion,
       json_extract(event.payload_json, '$.evidence.report') AS report
     FROM orchestration_initiative_history AS history
     JOIN orchestration_group_events AS event ON event.sequence = history.sequence
     WHERE history.initiative_id = ${arcId} AND history.changes_json = '[]'
       AND json_extract(event.payload_json, '$.evidence.goalId') = ${goalId}
-    ORDER BY history.sequence DESC LIMIT ${PHASE_RESULT_LIMIT}
+    ORDER BY history.sequence
   `.pipe(NodeSqliteClient.readOnly);
-  return (yield* decodePhaseResults(rows))
-    .toReversed()
-    .map(({ actor, ...result }): PhaseResult => ({
-      ...result,
-      thread:
-        actor.kind === "thread"
-          ? { environmentId: actor.environmentId, threadId: actor.threadId }
-          : null,
-    }));
+  return (yield* decodePhaseResults(rows)).map(({ actor, ...result }): PhaseResult => ({
+    ...result,
+    thread:
+      actor.kind === "thread"
+        ? { environmentId: actor.environmentId, threadId: actor.threadId }
+        : null,
+  }));
+});
+
+/** The highest finding number a goal ever gave, also in arcs it was in before. */
+export const readHighestFinding = Effect.fn("GroupStore.readHighestFinding")(function* (
+  sql: SqlClient.SqlClient,
+  goalId: GroupId,
+) {
+  const [row] = yield* sql<{ readonly highest: number | null }>`
+    SELECT MAX(json_extract(finding.value, '$.number')) AS highest
+    FROM orchestration_group_events AS event,
+      json_each(event.payload_json, '$.evidence.report.findings') AS finding
+    WHERE json_extract(event.payload_json, '$.evidence.goalId') = ${goalId}
+  `;
+  return row?.highest ?? 0;
 });
 
 const decodeHelpedGoals = Schema.decodeUnknownEffect(
@@ -974,6 +987,10 @@ export const recordGroupChange = Effect.fn("GroupStore.recordChange")(function* 
       VALUES (${initiativeId}, ${row!.sequence}, ${yield* encodeHistory(changes)})`;
   }
   if (input.evidence === undefined) yield* applyChange(sql, change);
+  else
+    yield* sql`UPDATE orchestration_group_projection
+      SET payload_json = json_set(payload_json, '$.reportedSequence', ${row!.sequence})
+      WHERE group_id = ${input.evidence.entry.goalId}`;
   return row!.sequence;
 });
 

@@ -3,12 +3,14 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   contributorName,
+  fileLink,
   findingsLabel,
   goalSummary,
   phaseDetails,
   phaseDocuments,
   phaseFiles,
   phaseHeadline,
+  phaseLabel,
   phaseTone,
   phaseVerdict,
   workedLabel,
@@ -40,6 +42,7 @@ const result = (thread: string, report: Partial<GoalEvidenceReport>) => ({
   sequence: 1,
   at,
   thread: ref(thread),
+  completion: false,
   report: { kind: "review" as const, summary: "Not yet\nTwo gaps", ...report },
 });
 const phase = (input: Partial<GoalPhase> = {}): GoalPhase => ({
@@ -60,7 +63,13 @@ const findings = (...states: ("not_fixed" | "fixed" | "left_out")[]) =>
     state,
     settledBy: null,
   }));
-const failed = [result("a", { result: "failed" })];
+/** A failed review that reported findings one to three. */
+const failed = [
+  result("a", {
+    result: "failed",
+    findings: [1, 2, 3].map((number) => ({ number, text: "Gap", state: "not_fixed" as const })),
+  }),
+];
 
 describe("phaseTone and phaseVerdict", () => {
   it.each([
@@ -84,6 +93,66 @@ describe("phaseTone and phaseVerdict", () => {
   ] as const)("reads %s", (_, input, tone, verdict) => {
     expect([phaseTone(input), phaseVerdict(input, false)]).toEqual([tone, verdict]);
   });
+});
+
+it("shows both outcomes of a joint check, and is green only when both hold", () => {
+  const joint = (test: Partial<GoalEvidenceReport> | null) =>
+    phase({
+      contributors: [contributor("a"), contributor("b", { kind: "test" })],
+      results: [
+        result("a", { result: "passed" }),
+        ...(test ? [result("b", { kind: "test", ...test })] : []),
+      ],
+    });
+  const read = (input: GoalPhase) => [phaseTone(input), phaseVerdict(input, false)];
+  expect(read(joint({ result: "failed" }))).toEqual(["bad", "Review passed · Test failed"]);
+  expect(read(joint({ result: "passed" }))).toEqual(["good", "Review passed · Test passed"]);
+  expect(read(joint({}))).toEqual(["quiet", "Review passed · Test"]);
+  expect(read(joint(null))).toEqual(["quiet", "Review passed · Test not reported"]);
+});
+
+it("does not call a delivery done until its turn says that it worked", () => {
+  const install = (report: Partial<GoalEvidenceReport>, completion = false) =>
+    phase({
+      kind: "install",
+      results: [{ ...result("a", { kind: "install", ...report }), completion }],
+    });
+  expect(phaseTone(install({}))).toBe("quiet");
+  expect(phaseTone(install({ result: "passed" }))).toBe("good");
+  expect(phaseTone(install({}, true))).toBe("good");
+});
+
+it("waits for the user only while nobody else still works on the phase", () => {
+  const running = phase({
+    endedAt: null,
+    contributors: [
+      contributor("a", { state: "running" }),
+      contributor("b", { state: "running" }),
+      contributor("c"),
+    ],
+  });
+  expect(phaseTone(running, new Set(["a"]))).toBe("running");
+  expect(phaseTone(running, new Set(["a", "b"]))).toBe("waiting");
+});
+
+it("does not put an agent's report in the user's mouth", () => {
+  const said = (reportedByAgent: boolean) =>
+    phase({
+      kind: "you",
+      answer: { question: null, text: "Ship it", thread: null, messageId: null, reportedByAgent },
+    });
+  expect([phaseLabel(said(true)), phaseHeadline(said(true)).text, phaseTone(said(true))]).toEqual([
+    "Agent",
+    "Reported by an agent: Ship it",
+    "quiet",
+  ]);
+  expect([phaseLabel(said(false)), phaseHeadline(said(false)).text]).toEqual(["You", "“Ship it”"]);
+});
+
+it("links a file whose path tries to leave the link", () => {
+  expect(fileLink("/tmp/a>](https://evil.example) [b.md")).toBe(
+    "[evil.example) \\[b.md](</tmp/a\\>](https://evil.example) [b.md>)",
+  );
 });
 
 it("leads a joint review with the reviewer's words, whoever reported last", () => {
@@ -150,6 +219,13 @@ it("takes what comes next out of the notes", () => {
     summary: "The next: step is unclear",
     next: null,
   });
+});
+
+it("calls a phase by the name its agent gave it, and by its kind without one", () => {
+  const named = result("a", { name: "Skeptical review" });
+  expect(phaseLabel(phase({ results: [named] }))).toBe("Skeptical review");
+  expect(phaseLabel(phase({ results: [named, result("a", {})] }))).toBe("Skeptical review");
+  expect(phaseLabel(phase())).toBe("Review");
 });
 
 it("says how long work took", () => {

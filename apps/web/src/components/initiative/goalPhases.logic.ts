@@ -19,7 +19,10 @@ export const PHASE_LABEL: Record<GoalPhaseKind, string> = {
   you: "You",
 };
 
-export type PhaseTone = "running" | "you" | "good" | "bad" | "quiet";
+export type PhaseTone = "running" | "waiting" | "you" | "good" | "bad" | "quiet";
+
+/** Threads that have stopped on the user, by id. */
+export type WaitingThreads = ReadonlySet<string>;
 
 const isChecking = (kind: GoalPhaseKind) => kind === "review" || kind === "test";
 
@@ -27,19 +30,84 @@ const isChecking = (kind: GoalPhaseKind) => kind === "review" || kind === "test"
 const leadingResult = ({ kind, results }: GoalPhase) =>
   results.findLast(({ report }) => report.kind === kind) ?? results.at(-1);
 
+/** What a phase is called: the name its agent gave it, or its kind of work. */
+export const phaseLabel = (phase: GoalPhase) =>
+  (phase.answer?.reportedByAgent ? "Agent" : undefined) ??
+  leadingResult(phase)?.report.name ??
+  phase.results.findLast(({ report }) => report.name)?.report.name ??
+  PHASE_LABEL[phase.kind];
+
+const isDelivery = (kind: GoalPhaseKind) =>
+  kind === "landing" || kind === "release" || kind === "install";
+
+/** The kinds of check a phase holds, each with the last result about it, if there is one. */
+function phaseChecks({ kind, contributors, results }: GoalPhase) {
+  const kinds = new Set([
+    ...contributors.map((contributor) => contributor.kind),
+    ...results.map(({ report }) => report.kind),
+    kind,
+  ]);
+  return (["review", "test"] as const)
+    .filter((check) => kinds.has(check))
+    .map((check) => ({
+      kind: check,
+      result: results.findLast(({ report }) => report.kind === check),
+    }));
+}
+
+/** How a check ended: a failed one is good again once nothing that it found is left to fix. */
+function checkTone(
+  result: GoalPhase["results"][number] | undefined,
+  findings: GoalPhase["findings"],
+): "good" | "bad" | "quiet" {
+  if (!result) return "quiet";
+  const numbers = new Set(result.report.findings?.map(({ number }) => number));
+  const found = findings.filter(({ number }) => numbers.has(number));
+  if (found.some(({ state }) => state === "not_fixed")) return "bad";
+  const outcome = result.report.result;
+  if (outcome === "passed") return "good";
+  if (outcome === "failed" || outcome === "partial") return found.length > 0 ? "good" : "bad";
+  return "quiet";
+}
+
+/** Whether everyone still at work on a phase waits for the user. */
+const phaseWaits = ({ endedAt, contributors }: GoalPhase, waiting: WaitingThreads) =>
+  endedAt === null &&
+  contributors.some(({ state }) => state === "running") &&
+  contributors.every(({ state, thread }) => state !== "running" || waiting.has(thread.threadId));
+
 /** Colour says how a phase ended only as far as that is known: a check without a verdict stays grey. */
-export function phaseTone(phase: GoalPhase): PhaseTone {
-  const { kind, endedAt, contributors } = phase;
-  if (kind === "you") return "you";
-  if (endedAt === null) return "running";
-  const { findings } = phase;
-  if (findings.length > 0 && findings.every(({ state }) => state !== "not_fixed")) return "good";
-  const outcome = leadingResult(phase)?.report.result;
+export function phaseTone(phase: GoalPhase, waiting: WaitingThreads = new Set()): PhaseTone {
+  const { kind, endedAt, contributors, findings, answer } = phase;
+  if (kind === "you") return answer?.reportedByAgent ? "quiet" : "you";
+  if (endedAt === null) return phaseWaits(phase, waiting) ? "waiting" : "running";
+  if (isChecking(kind)) {
+    if (findings.some(({ state }) => state === "not_fixed")) return "bad";
+    const tones = phaseChecks(phase).map(({ result }) => checkTone(result, findings));
+    return tones.includes("bad")
+      ? "bad"
+      : tones.every((tone) => tone === "good")
+        ? "good"
+        : "quiet";
+  }
+  const leading = leadingResult(phase);
+  const outcome = leading?.report.result;
   if (outcome === "failed" || outcome === "partial") return "bad";
   if (outcome === "passed") return "good";
-  if (outcome === "skipped" || isChecking(kind)) return "quiet";
+  if (outcome === "skipped" || (isDelivery(kind) && !leading?.completion)) return "quiet";
   return contributors.at(-1)?.state === "stopped" ? "quiet" : "good";
 }
+
+const OUTCOME = {
+  passed: "passed",
+  failed: "failed",
+  partial: "partly",
+  skipped: "skipped",
+} as const;
+
+/** A result's kind and outcome, such as "Test failed"; just the kind when it gave no outcome. */
+export const outcomeLabel = ({ kind, result }: GoalPhase["results"][number]["report"]) =>
+  result === undefined ? PHASE_LABEL[kind] : `${PHASE_LABEL[kind]} ${OUTCOME[result]}`;
 
 /** A report's first line, and what it says after it. */
 export function reportParts(summary: string) {
@@ -50,7 +118,10 @@ export function reportParts(summary: string) {
 /** What a phase achieved in one line. `claimed` marks an agent's own words. */
 export function phaseHeadline(phase: GoalPhase) {
   const { contributors, answer } = phase;
-  if (answer) return { text: `“${answer.text.split("\n")[0]}”`, claimed: true };
+  if (answer)
+    return answer.reportedByAgent
+      ? { text: `Reported by an agent: ${answer.text.split("\n")[0]}`, claimed: false }
+      : { text: `“${answer.text.split("\n")[0]}”`, claimed: true };
   const last = leadingResult(phase);
   if (last) return { text: reportParts(last.report.summary).headline, claimed: true };
   const [first] = contributors;
@@ -75,19 +146,30 @@ export function phaseVerdict(phase: GoalPhase, goalDone: boolean) {
   const unfixed = count("not_fixed");
   if (unfixed > 0) return `${unfixed} ${goalDone ? "not recorded as fixed" : "to fix"}`;
   if (count("fixed") > 0) return `${count("fixed")} fixed`;
+  const checks = phaseChecks(phase);
+  if (isChecking(phase.kind) && checks.length > 1)
+    return phase.results.length === 0
+      ? null
+      : checks
+          .map(({ kind, result }) =>
+            result ? outcomeLabel(result.report) : `${PHASE_LABEL[kind]} not reported`,
+          )
+          .join(" · ");
   const outcome = leadingResult(phase)?.report.result;
   if (outcome === "failed") return "Failed";
   if (outcome === "partial") return "Partly";
   return isChecking(phase.kind) && outcome === "passed" ? "Passed" : null;
 }
 
-/** What a phase's reports say beyond the headline its row already shows. */
+/** Each result as an opened phase shows it, without the headline its row already has. */
 export function phaseDetails(phase: GoalPhase) {
   const leading = leadingResult(phase);
-  return phase.results.flatMap((result) => {
+  return phase.results.map((result) => {
     const { headline, detail } = reportParts(result.report.summary);
-    const text = result === leading ? detail : [headline, detail].filter(Boolean).join("\n");
-    return text ? [{ key: `${result.sequence}:${result.at}`, text }] : [];
+    return {
+      result,
+      text: result === leading ? detail : [headline, detail].filter(Boolean).join("\n"),
+    };
   });
 }
 
@@ -112,6 +194,12 @@ export interface PhaseFile extends GoalResultFile {
 const PICTURE = /\.(?:png|jpe?g|gif|webp|avif)$/i;
 export const isPicture = ({ attachmentId, artifactId, path, name }: GoalResultFile) =>
   attachmentId !== undefined || (artifactId === undefined && PICTURE.test(path ?? name));
+
+/** A Markdown link to a file that a path cannot break out of. */
+export function fileLink(path: string) {
+  const name = path.split(/[\\/]/).at(-1) || path;
+  return `[${name.replaceAll(/[\\[\]<>*_`]/g, "\\$&")}](<${path.replaceAll(/[\\<>]/g, "\\$&").replaceAll(/[\r\n]/g, "")}>)`;
+}
 
 /** Everything a phase shows or names, once each. A report's own files come before observed ones. */
 export function phaseFiles({ results, contributors }: GoalPhase): readonly PhaseFile[] {
@@ -158,12 +246,11 @@ const DID: Partial<Record<GoalPhaseKind, string>> = {
   research: "looked into it",
 };
 
-export function contributionLabel({
-  kind,
-  state,
-  turns,
-}: Pick<GoalPhase["contributors"][number], "kind" | "state" | "turns">) {
-  if (state === "running") return "is working";
+export function contributionLabel(
+  { kind, state, turns }: Pick<GoalPhase["contributors"][number], "kind" | "state" | "turns">,
+  waiting = false,
+) {
+  if (state === "running") return waiting ? "is waiting for you" : "is working";
   const did = `${DID[kind] ?? "worked"}${turns > 1 ? ` in ${turns} turns` : ""}`;
   return state === "stopped" ? `${did}, then stopped` : did;
 }

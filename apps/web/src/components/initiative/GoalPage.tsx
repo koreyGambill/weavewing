@@ -3,7 +3,7 @@ import { goalNoteLead, goalProofLabel, type GoalBrief } from "@weave/client-runt
 import { goalReason, type InitiativeGoalRow } from "@weave/client-runtime/goals";
 import { goalCappedFlagThreads, goalFlags } from "@weave/client-runtime/state/thread-flags";
 import type { EnvironmentThreadShell } from "@weave/client-runtime/state/models";
-import type { EnvironmentId, GoalPhase, Group } from "@weave/contracts";
+import { GOAL_PHASE_PAGE, type EnvironmentId, type GoalPhase, type Group } from "@weave/contracts";
 import { useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { cn } from "../../lib/utils";
 import { useEnvironmentQuery } from "../../state/query";
@@ -11,19 +11,21 @@ import { GoalFlagList } from "../flags/GoalFlagList";
 import { goalFlagIndexAtom } from "../flags/threadFlags-web-state";
 import { Button } from "../ui/button";
 import { Spinner } from "../ui/spinner";
+import { WorkStatusMark, workStatusTextClass } from "../WorkStatusMark";
 import { AnswerRow, GoalAge, GoalChecks, GoalYou, RunningThreads } from "./GoalAnswers";
 import { GoalAssignments } from "./GoalAssignments";
 import { GoalCompletion } from "./GoalCompletion";
 import { GoalDecisions } from "./GoalDecisions";
 import { GoalHistory } from "./GoalHistory";
 import { GoalTimeline } from "./GoalMore";
-import { GoalPhaseList, PhaseDocument } from "./GoalPhaseList";
+import { GoalPhaseList, PhaseDocument, ResultSource } from "./GoalPhaseList";
 import {
   goalSummary,
   isPicture,
   PHASE_LABEL,
   phaseDocuments,
   phaseFiles,
+  phaseLabel,
   phaseTone,
   reportParts,
 } from "./goalPhases.logic";
@@ -75,13 +77,22 @@ function Now({
   statusAt: string | null;
   reason: ReactNode;
 }) {
-  const { now, threads, active, ran, closed } = brief;
+  const { now, threads, active, ran, closed, asks } = brief;
+  const stopped = closed ? undefined : asks.find(({ kind }) => kind !== "question");
   return (
     <AnswerRow label={closed ? "Result" : "Now"}>
       <dd className="min-w-0 space-y-0.5 wrap-anywhere">
         {status !== "" && <Status text={status} at={statusAt} />}
+        {stopped && (
+          <p className={cn("flex items-start gap-2", workStatusTextClass("needs you"))}>
+            <span className="flex h-5 items-center">
+              <WorkStatusMark status="needs you" decorative />
+            </span>
+            {stopped.text}
+          </p>
+        )}
         {reason ??
-          (now && (
+          (now && !stopped && (
             <p className={cn(now.quiet && "text-muted-foreground")}>
               {now.text} <GoalAge at={now.at} />
             </p>
@@ -114,12 +125,12 @@ function Quiet({ children, status = false }: { children: ReactNode; status?: boo
   );
 }
 
-/** Answers the user gave to this goal's questions, which no recorded decision repeats. */
+/** Answers to this goal's questions, each with who gave it: the user, or an agent about the user. */
 function Answers({ phases }: { phases: readonly GoalPhase[] }) {
   const answers = phases.filter(({ answer }) => answer?.question);
   if (answers.length === 0) return null;
   return (
-    <ul aria-label="Your answers" className="pb-3">
+    <ul aria-label="Answers" className="pb-3">
       {answers.map(({ id, startedAt, answer }) => (
         <li
           key={id}
@@ -130,7 +141,7 @@ function Answers({ phases }: { phases: readonly GoalPhase[] }) {
             <span className="block text-xs text-muted-foreground">{answer!.question}</span>
           </span>
           <span className="shrink-0 text-xs whitespace-nowrap text-muted-foreground">
-            You · <GoalAge at={startedAt} />
+            {answer!.reportedByAgent ? "Reported by an agent" : "You"} · <GoalAge at={startedAt} />
           </span>
         </li>
       ))}
@@ -140,6 +151,7 @@ function Answers({ phases }: { phases: readonly GoalPhase[] }) {
 
 const RESULT_TONE = {
   running: "text-info",
+  waiting: "text-warning",
   you: "text-warning",
   good: "text-success",
   bad: "text-destructive",
@@ -148,25 +160,38 @@ const RESULT_TONE = {
 
 function Results({ phases }: { phases: readonly GoalPhase[] }) {
   const results = phases.flatMap((phase) =>
-    phase.results
-      .toReversed()
-      .map((result) => ({ ...result, tone: phaseTone({ ...phase, results: [result] }) })),
+    phase.results.toReversed().map((result) => ({
+      result,
+      contributors: phase.contributors,
+      tone: phaseTone({
+        ...phase,
+        kind: result.report.kind,
+        contributors: [],
+        results: [result],
+        findings: phase.findings.filter(({ number }) =>
+          result.report.findings?.some((finding) => finding.number === number),
+        ),
+      }),
+    })),
   );
   if (results.length === 0) return null;
   return (
     <ul aria-label="Results">
-      {results.map(({ sequence, at, report, tone }) => (
+      {results.map(({ result, contributors, tone }) => (
         <li
-          key={`${sequence}:${at}`}
+          key={`${result.sequence}:${result.at}`}
           className="flex items-baseline justify-between gap-3 border-b border-border py-2"
         >
           <span className="min-w-0 wrap-anywhere">
-            <span className={cn("me-2 inline-block w-14 text-xs font-semibold", RESULT_TONE[tone])}>
-              {PHASE_LABEL[report.kind]}
+            <span
+              className={cn("me-2 inline-block min-w-14 text-xs font-semibold", RESULT_TONE[tone])}
+            >
+              {result.report.name ?? PHASE_LABEL[result.report.kind]}
             </span>
-            {reportParts(report.summary).headline}
+            {reportParts(result.report.summary).headline}
+            <ResultSource {...{ result, contributors }} />
           </span>
-          <GoalAge at={at} />
+          <GoalAge at={result.at} />
         </li>
       ))}
     </ul>
@@ -175,12 +200,17 @@ function Results({ phases }: { phases: readonly GoalPhase[] }) {
 
 function EvidenceTab({
   goal,
+  unread,
+  earlier,
   phases,
   brief,
   environmentId,
   children,
 }: {
   goal: Group;
+  /** What stands in for phases that could not be read; null once they are. */
+  unread: ReactNode;
+  earlier: ReactNode;
   phases: readonly GoalPhase[];
   brief: GoalBrief;
   environmentId: EnvironmentId;
@@ -199,8 +229,9 @@ function EvidenceTab({
   const reported = phases.some(({ results }) => results.length > 0);
   return (
     <div className="space-y-4">
-      {pictures.length === 0 && !reported && brief.checks.length === 0 && (
-        <Quiet>No results recorded. What the agents wrote is under Phases.</Quiet>
+      {unread}
+      {!unread && pictures.length === 0 && !reported && brief.checks.length === 0 && (
+        <Quiet>No results recorded in these phases. What the agents wrote is under Phases.</Quiet>
       )}
       {pictures.length > 0 && (
         <div className="space-y-2">
@@ -218,6 +249,7 @@ function EvidenceTab({
         </div>
       )}
       <Results phases={phases} />
+      {earlier}
       {(brief.checks.length > 0 || brief.parts.total > 0) && (
         <div>
           <p className="pb-1 text-muted-foreground">{goalProofLabel(brief, goal)}</p>
@@ -230,6 +262,8 @@ function EvidenceTab({
 }
 
 const PICTURE_LIMIT = 6;
+/** How many earlier phases one press adds. */
+const EARLIER_STEP = 40;
 
 /** An opened goal: its summary, what happens now, what waits for the user, and its phases. */
 export function GoalPage({
@@ -264,17 +298,29 @@ export function GoalPage({
   const [showChanges, setShowChanges] = useState(false);
   const tabList = useRef<HTMLDivElement>(null);
   const canRead = useAtomValue(goalPhasesQuery.permissionAtom(environmentId));
+  const [limit, setLimit] = useState(GOAL_PHASE_PAGE);
   const query = useEnvironmentQuery(
-    canRead ? goalPhasesQuery({ environmentId, input: { goalId: groupId } }) : null,
+    canRead ? goalPhasesQuery({ environmentId, input: { goalId: groupId, limit } }) : null,
   );
-  const phases = query.data?.phases ?? [];
+  // Asking for earlier phases is a new read, during which the ones at hand stay in place.
+  const [kept, setKept] = useState(query.data);
+  if (query.data !== null && query.data !== kept) setKept(query.data);
+  const page = query.data ?? kept;
+  const phases = page?.phases ?? [];
   const flagIndex = useAtomValue(goalFlagIndexAtom);
   const goalThreadIds = row.assignments.map((assignment) => assignment.link.thread.threadId);
   const flags = goalFlags(flagIndex, environmentId, groupId);
   const hasFlags =
     flags.length > 0 ||
     goalCappedFlagThreads(flagIndex, environmentId, groupId, goalThreadIds).length > 0;
-  const { summary, next } = goalSummary(goal.notes);
+  // Where the phases cannot be read, nothing else shows what comes next, so Now keeps all of it.
+  const noPhases = !canRead || (query.error !== null && page === null);
+  const { summary, next } = noPhases
+    ? { summary: goal.notes.trim(), next: null }
+    : goalSummary(goal.notes);
+  const waiting = new Set(
+    brief.asks.flatMap(({ kind, thread }) => (kind === "question" ? [] : [thread.threadId])),
+  );
   const documents = phaseDocuments(phases);
   const counts: Partial<Record<Tab, number>> = {
     Decisions:
@@ -310,7 +356,7 @@ export function GoalPage({
       {!canRead
         ? "Reading a goal's phases requires history access."
         : query.error
-          ? "Could not load this goal's phases."
+          ? "Phases and evidence are not available from this server. It may run an older Weavewing."
           : "Loading phases…"}
       {query.error && (
         <>
@@ -321,6 +367,21 @@ export function GoalPage({
         </>
       )}
     </Quiet>
+  );
+  // What the tabs list comes from the phases at hand, so each says when there is more to read.
+  const earlier = page !== null && page.earlier > 0 && (
+    <div className="-ms-2 pt-1">
+      <Button
+        size="xs"
+        variant="ghost-muted"
+        disabled={query.data === null}
+        onClick={() => setLimit(limit + EARLIER_STEP)}
+      >
+        {tab === "Phases"
+          ? `${page.earlier} earlier ${page.earlier === 1 ? "phase" : "phases"}`
+          : `Look in ${page.earlier} earlier ${page.earlier === 1 ? "phase" : "phases"} too`}
+      </Button>
+    </div>
   );
   return (
     <div className="@container/goal min-w-0 text-sm">
@@ -405,17 +466,18 @@ export function GoalPage({
       >
         {tab === "Phases" && (
           <>
-            {query.data === null ? (
+            {page === null ? (
               loading
             ) : phases.length === 0 && !next ? (
               <Quiet>No work yet. Phases appear here once an agent works on this goal.</Quiet>
             ) : (
               <GoalPhaseList
-                {...{ phases, next, environmentId }}
+                {...{ phases, next, waiting, environmentId }}
                 goalDone={goal.status === "done"}
               />
             )}
-            {query.data?.more && <Quiet>Older work is left out here.</Quiet>}
+            {earlier}
+            {page?.more && page.earlier === 0 && <Quiet>Older work is left out here.</Quiet>}
             <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-border pt-2">
               <div className="-ms-2">
                 <Button
@@ -447,11 +509,15 @@ export function GoalPage({
         {tab === "Decisions" && (
           <>
             <Answers phases={phases} />
+            {earlier}
             <GoalDecisions {...{ goal, environmentId, threads }} />
           </>
         )}
         {tab === "Evidence" && (
-          <EvidenceTab {...{ goal, phases, brief, environmentId }}>
+          <EvidenceTab
+            {...{ goal, phases, brief, environmentId, earlier }}
+            unread={page ? null : loading}
+          >
             <div className="-ms-2 empty:hidden [&_section]:ps-2">
               <GoalCompletion
                 environmentId={environmentId}
@@ -502,12 +568,13 @@ export function GoalPage({
                       <PhaseDocument file={file} />
                     </span>
                     <span className="shrink-0 text-xs whitespace-nowrap text-muted-foreground">
-                      {PHASE_LABEL[phase.kind]} · <GoalAge at={phase.endedAt ?? phase.startedAt} />
+                      {phaseLabel(phase)} · <GoalAge at={phase.endedAt ?? phase.startedAt} />
                     </span>
                   </li>
                 ))}
               </ul>
             )}
+            {earlier}
             <GroupDocuments environmentId={environmentId} group={goal} />
           </div>
         )}
