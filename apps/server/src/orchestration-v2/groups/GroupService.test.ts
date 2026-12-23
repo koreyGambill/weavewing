@@ -931,7 +931,7 @@ it.effect(
             kind: "goal",
             name: "Trace requests",
           },
-          { type: "membership.add", groupId: goalId, threadId: memberThread },
+          { type: "membership.add", groupId: goalId, threadId: memberThread, relation: "watches" },
         ],
       });
       const unparented = yield* Effect.flip(
@@ -949,7 +949,7 @@ it.effect(
               type: "membership.set-relation",
               groupId: goalId,
               threadId: memberThread,
-              relation: "watches",
+              relation: "member",
             },
             { type: "group.set-status", groupId: goalId, status: "dropped" },
           ],
@@ -974,8 +974,8 @@ it.effect(
       const member = entry.changes.find((change) => change.entity === "membership");
       assert.equal(goal?.before?.status, null);
       assert.equal(goal?.after?.status, "dropped");
-      assert.equal(member?.before?.relation, "member");
-      assert.equal(member?.after?.relation, "watches");
+      assert.equal(member?.before?.relation, "watches");
+      assert.equal(member?.after?.relation, "member");
       assert.equal(history.nextBeforeSequence, drop.sequence);
       const previous = yield* groups.history({
         initiativeId: first,

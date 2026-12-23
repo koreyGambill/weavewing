@@ -246,7 +246,6 @@ const CLEARED_TABLES: ReadonlyArray<string> = [
   "thread_reply_requests",
   "orchestration_goal_updates",
   "orchestration_goal_update_deliveries",
-  "orchestration_user_goal_updates",
 ];
 
 const PROVIDER_SESSIONS_TABLE = "orchestration_v2_projection_provider_sessions";

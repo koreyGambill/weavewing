@@ -1,4 +1,10 @@
-import { CommandId, type OrchestrationV2Run, type ThreadId } from "@weave/contracts";
+import {
+  CommandId,
+  MessageId,
+  type GroupProjection,
+  type OrchestrationV2Run,
+  type ThreadId,
+} from "@weave/contracts";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -12,7 +18,6 @@ import * as Semaphore from "effect/Semaphore";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 
-import { ServerEnvironmentIdentity } from "../../environment/ServerEnvironment.ts";
 import { forkParked } from "../../serverActivation.ts";
 import { EventSinkV2 } from "../EventSink.ts";
 import { OrchestratorV2 } from "../Orchestrator.ts";
@@ -20,36 +25,42 @@ import { isTerminalRunStatus, ThreadManagementService } from "../ThreadManagemen
 import { GroupDecision } from "./GroupDecision.ts";
 import { GroupService } from "./GroupService.ts";
 import { readGroupProjection, recordGroupChange } from "./GroupStore.ts";
-import {
-  currentUpdates,
-  endedWatches,
-  goalUpdateMessageId,
-  messageChain,
-  readPendingUpdates,
-  renderGoalUpdates,
-  updatesBehindRun,
-  type PendingGoalUpdate,
-} from "./GoalUpdates.ts";
+import { currentUpdates, endedWatches, readGoalUpdates, renderGoalUpdates } from "./GoalUpdates.ts";
 
-/** Changes this close together reach a thread as one message, and one undone in it as none. */
-export const GOAL_UPDATE_WINDOW_MS = 15_000;
+const MINUTE = 60_000;
+const DAY = 24 * 60 * MINUTE;
+
+/**
+ * How long a start waits, by how many starts came before it since a person last wrote to the
+ * thread: the first after the change it reports, a later one after the start before it. Threads
+ * that keep updating each other, by whatever path, so slow to a turn an hour.
+ */
+export const BACK_OFF = [
+  { ms: 15_000, text: "15 seconds" },
+  { ms: 2 * MINUTE, text: "2 minutes" },
+  { ms: 10 * MINUTE, text: "10 minutes" },
+  { ms: 30 * MINUTE, text: "30 minutes" },
+  { ms: 60 * MINUTE, text: "1 hour" },
+] as const;
+const backOff = (starts: number) => BACK_OFF[Math.min(starts, 4) as 0 | 1 | 2 | 3 | 4];
+/** Changes this close together reach a recipient as one message, and one undone in it as none. */
+const WINDOW_MS = BACK_OFF[0].ms;
+const MAX_WATCHERS_RUNNING = 5;
+/** Landing and installing often follow done, so a watch outlives its goal by this much. */
+const WATCH_AFTER_CLOSE_MS = 7 * DAY;
+
 const encodeNumbers = Schema.encodeEffect(Schema.fromJsonString(Schema.Array(Schema.Number)));
-const encodeStrings = Schema.encodeEffect(Schema.fromJsonString(Schema.Array(Schema.String)));
-const RETRY_MS = 60_000;
-/** A message that still cannot be sent after this long is given up. */
-const GIVE_UP_MS = 60 * 60_000;
 
 interface Delivery {
   readonly delivery_id: string;
   readonly thread_id: ThreadId;
-  readonly created_at: string;
   readonly text: string;
   readonly summary: string;
 }
 
 /**
- * Sends the goal updates that commits recorded. It sleeps until a goal changes, a thread it waits
- * for ends its turn, or a recorded update falls due, so with nothing owed it does nothing.
+ * Sends the goal updates that commits recorded. It sleeps until a goal changes, a turn it waits for
+ * ends, or something falls due, so with nothing owed it does nothing.
  */
 export class GoalUpdateDelivery extends Context.Service<
   GoalUpdateDelivery,
@@ -66,73 +77,28 @@ const make = Effect.gen(function* () {
   const engine = yield* OrchestratorV2;
   const threads = yield* ThreadManagementService;
   const groups = yield* GroupService;
-  const identity = yield* ServerEnvironmentIdentity;
   const random = yield* SecureRandom.SecureRandom;
   const sweeps = yield* Semaphore.make(1);
-  /** Threads owed an update that are in a turn. The end of a run sweeps only for these. */
-  const waitingForTurn = new Set<ThreadId>();
+  /** The threads whose next event can let an update out. */
+  let following: ReadonlySet<ThreadId> = new Set();
+  const retries = new Map<ThreadId, { readonly failures: number; readonly at: number }>();
+  const nowMs = Effect.map(DateTime.now, DateTime.toEpochMillis);
 
-  const isBusy = Effect.fn("GoalUpdateDelivery.isBusy")(function* (threadId: ThreadId) {
-    const rows = yield* sql<{ readonly status: OrchestrationV2Run["status"] }>`
-      SELECT DISTINCT status FROM orchestration_v2_projection_runs WHERE thread_id = ${threadId}
-    `;
-    return rows.some(({ status }) => !isTerminalRunStatus(status));
-  });
-
-  /**
-   * Marks everything a recipient is owed as handled and ends the watches it finishes, in one
-   * commit. For a thread that includes the message, so a restart sends that same message, once.
-   */
-  const claim = Effect.fn("GoalUpdateDelivery.claim")(function* (threadId: ThreadId | null) {
-    const deliveryId = yield* random.uuidV4();
-    const environmentId = yield* identity.getEnvironmentId;
-    let claimed: Delivery | "held" | undefined;
-    yield* groups.withGroupMutationLock(
+  /** Commits what `body` marks as delivered together with the end of the watches that finished. */
+  const endWatches = <E>(
+    body: (
+      before: GroupProjection,
+      now: string,
+    ) => Effect.Effect<{ readonly ended: ReadonlyArray<string>; readonly announce?: boolean }, E>,
+  ) =>
+    groups.withGroupMutationLock(
       sink.commitGroupChange(
         Effect.gen(function* () {
           const now = DateTime.formatIso(yield* DateTime.now);
           const before = yield* readGroupProjection(sql);
-          const pending = yield* readPendingUpdates(sql, threadId);
-          const current = currentUpdates(pending, before, threadId);
-          const updates = current.filter(({ update }) => update.kind !== "change" || !update.own);
-          if (threadId !== null && updates.length > 0 && !(yield* mayStart(threadId, updates))) {
-            claimed = "held";
-            return { committed: false, sequence: before.sequence };
-          }
-
-          const through = pending.at(-1)?.id ?? 0;
-          if (threadId === null) {
-            const ids = yield* encodeNumbers(updates.map(({ id }) => id));
-            yield* sql`DELETE FROM orchestration_user_goal_updates
-              WHERE delivered_at IS NULL AND update_id <= ${through}
-                AND update_id NOT IN (SELECT value FROM json_each(${ids}))`;
-            yield* sql`UPDATE orchestration_user_goal_updates SET delivered_at = ${now}
-              WHERE delivered_at IS NULL AND update_id <= ${through}`;
-          } else if (updates.length === 0) {
-            yield* sql`DELETE FROM orchestration_goal_updates
-              WHERE thread_id = ${threadId} AND delivery_id IS NULL AND update_id <= ${through}`;
-          } else {
-            const message = renderGoalUpdates(updates.map(({ update }) => update));
-            const chain = yield* encodeStrings(messageChain(threadId, updates));
-            yield* sql`UPDATE orchestration_goal_updates SET delivery_id = ${deliveryId}
-              WHERE thread_id = ${threadId} AND delivery_id IS NULL AND update_id <= ${through}`;
-            yield* sql`
-              INSERT INTO orchestration_goal_update_deliveries
-                (delivery_id, thread_id, created_at, text, summary, chain_json)
-              VALUES (${deliveryId}, ${threadId}, ${now}, ${message.text}, ${message.summary},
-                ${chain})
-            `;
-            claimed = {
-              delivery_id: deliveryId,
-              thread_id: threadId,
-              created_at: now,
-              ...message,
-            };
-          }
-
+          const { ended, announce = false } = yield* body(before, now);
           const decision = new GroupDecision(before, now);
-          for (const { group } of endedWatches(current))
-            decision.endWatch(group.id, threadId === null ? null : { environmentId, threadId });
+          decision.endWatches(new Set(ended));
           const sequence = yield* recordGroupChange(sql, {
             type: "watches.ended",
             before,
@@ -140,56 +106,104 @@ const make = Effect.gen(function* () {
             now,
             actor: { kind: "system" },
           });
-          // The user's updates have no sequence of their own; the commit announces them.
-          return {
-            committed: sequence !== before.sequence || (threadId === null && updates.length > 0),
-            sequence,
-          };
+          return { sequence, committed: announce || sequence !== before.sequence };
         }),
       ),
     );
-    return claimed;
+
+  /** Drops owed updates that are no longer true and returns the rest. */
+  const settleOwed = Effect.fn("GoalUpdateDelivery.settleOwed")(function* (
+    threadId: ThreadId | null,
+    projection: GroupProjection,
+  ) {
+    const pending = yield* readGoalUpdates(sql, threadId);
+    const updates = currentUpdates(pending, projection);
+    const stale = pending.filter((entry) => !updates.includes(entry)).map(({ id }) => id);
+    yield* sql`DELETE FROM orchestration_goal_updates
+      WHERE update_id IN (SELECT value FROM json_each(${yield* encodeNumbers(stale)}))`;
+    return updates;
+  });
+
+  /** Commits the message before sending it, so a restart sends that same message, once. */
+  const claim = Effect.fn("GoalUpdateDelivery.claim")(function* (
+    threadId: ThreadId,
+    starts: number,
+  ) {
+    const deliveryId = `message:goal-update:${yield* random.uuidV4()}`;
+    return yield* sql.withTransaction(
+      Effect.gen(function* () {
+        const updates = yield* settleOwed(threadId, yield* readGroupProjection(sql));
+        if (updates.length === 0) return undefined;
+        const message = renderGoalUpdates(
+          updates,
+          starts === 0 ? undefined : backOff(starts + 1).text,
+        );
+        yield* sql`UPDATE orchestration_goal_updates SET delivery_id = ${deliveryId}
+          WHERE delivery_id IS NULL AND thread_id = ${threadId}`;
+        yield* sql`
+          INSERT INTO orchestration_goal_update_deliveries
+            (delivery_id, thread_id, created_at, starts, text, summary)
+          VALUES (${deliveryId}, ${threadId}, ${DateTime.formatIso(yield* DateTime.now)},
+            ${starts + 1}, ${message.text}, ${message.summary})
+        `;
+        return { delivery_id: deliveryId, thread_id: threadId, ...message } satisfies Delivery;
+      }),
+    );
+  });
+
+  const deliverToUser = endWatches((before, now) =>
+    Effect.gen(function* () {
+      const updates = yield* settleOwed(null, before);
+      yield* sql`UPDATE orchestration_goal_updates SET delivery_id = ${`user:${now}`}
+        WHERE delivery_id IS NULL AND thread_id IS NULL`;
+      return { ended: endedWatches(updates).map(({ id }) => id), announce: updates.length > 0 };
+    }),
+  );
+
+  /** A closed thread cannot be told anything, so its watches end where everyone can see it. */
+  const retire = (threadId: ThreadId) =>
+    endWatches((before) =>
+      Effect.gen(function* () {
+        yield* sql`DELETE FROM orchestration_goal_updates WHERE thread_id = ${threadId}`;
+        yield* sql`DELETE FROM orchestration_goal_update_deliveries WHERE thread_id = ${threadId}`;
+        return {
+          ended: before.memberships.flatMap(({ thread, watch }) =>
+            thread.threadId === threadId && watch !== undefined ? [watch.id] : [],
+          ),
+        };
+      }),
+    );
+
+  /** Puts a message that was not accepted back among what is owed, to be written afresh. */
+  const release = Effect.fn("GoalUpdateDelivery.release")(function* (delivery: Delivery) {
+    const { delivery_id: deliveryId, thread_id: threadId } = delivery;
+    yield* sql.withTransaction(
+      sql`DELETE FROM orchestration_goal_update_deliveries WHERE delivery_id = ${deliveryId}`.pipe(
+        Effect.andThen(sql`UPDATE orchestration_goal_updates SET delivery_id = NULL
+          WHERE delivery_id = ${deliveryId}`),
+      ),
+    );
+    const failures = (retries.get(threadId)?.failures ?? 0) + 1;
+    const wait = Math.min(MINUTE * 2 ** (failures - 1), 60 * MINUTE);
+    retries.set(threadId, { failures, at: (yield* nowMs) + wait });
   });
 
   /**
-   * Held updates start nothing by themselves. They go out with an update that may start the thread,
-   * or once a turn that no update led to has run since.
+   * Sends a message and, once the thread accepted it, ends the watches it finished. The receipt
+   * decides whether it was accepted, so a restart never sends it again.
    */
-  const mayStart = Effect.fn("GoalUpdateDelivery.mayStart")(function* (
-    threadId: ThreadId,
-    updates: ReadonlyArray<PendingGoalUpdate>,
-  ) {
-    if (updates.some(({ held }) => held === 0)) return true;
-    const [latest] = yield* sql<{ readonly requested_at: string }>`
-      SELECT requested_at FROM orchestration_v2_projection_runs
-      WHERE thread_id = ${threadId} ORDER BY ordinal DESC LIMIT 1
-    `;
-    const since = updates.at(-1)!.occurredAt;
-    if (latest === undefined || Date.parse(latest.requested_at) <= Date.parse(since)) return false;
-    return (yield* updatesBehindRun(sql, threadId)).length === 0;
-  });
-
-  const settle = Effect.fn("GoalUpdateDelivery.settle")(function* (deliveryId: string) {
-    const sentAt = DateTime.formatIso(yield* DateTime.now);
-    yield* sql`UPDATE orchestration_goal_update_deliveries SET sent_at = ${sentAt}
-      WHERE delivery_id = ${deliveryId}`;
-  });
-
-  /** The receipt decides whether a message was sent, so a restart never sends it again. */
-  const send = Effect.fn("GoalUpdateDelivery.send")(
-    function* (delivery: Delivery) {
-      const commandId = CommandId.make(`server:goal-update:${delivery.delivery_id}`);
-      const shell = yield* engine.getThreadShell(delivery.thread_id);
-      if (
-        shell !== null &&
-        shell.archivedAt === null &&
-        !(yield* threads.commandAccepted(commandId))
-      )
-        yield* threads.sendToThread({
+  const send = Effect.fn("GoalUpdateDelivery.send")(function* (delivery: Delivery) {
+    const { delivery_id: deliveryId, thread_id: threadId } = delivery;
+    const commandId = CommandId.make(`server:${deliveryId}`);
+    if (!(yield* threads.commandAccepted(commandId))) {
+      const shell = yield* engine.getThreadShell(threadId);
+      if (shell === null || shell.archivedAt !== null) return yield* retire(threadId);
+      const failure = yield* threads
+        .sendToThread({
           projectId: shell.projectId,
-          threadId: delivery.thread_id,
+          threadId,
           commandId,
-          messageId: goalUpdateMessageId(delivery.delivery_id),
+          messageId: MessageId.make(deliveryId),
           origin: { kind: "system", event: "goal update" },
           text: delivery.text,
           notification: {
@@ -201,75 +215,156 @@ const make = Effect.gen(function* () {
           mode: "queue",
           createdBy: "agent",
           creationSource: "server",
-        });
-      yield* settle(delivery.delivery_id);
-      return true;
-    },
-    (effect, delivery) =>
-      effect.pipe(
-        Effect.catch((cause) =>
-          Effect.gen(function* () {
-            const age =
-              DateTime.toEpochMillis(yield* DateTime.now) - Date.parse(delivery.created_at);
-            const givenUp = age >= GIVE_UP_MS;
-            yield* Effect.logWarning("Could not send a goal update", {
-              threadId: delivery.thread_id,
-              givenUp,
-              cause,
-            });
-            if (givenUp) yield* settle(delivery.delivery_id);
-            return givenUp;
-          }),
-        ),
-      ),
-  );
+        })
+        .pipe(Effect.as(undefined), Effect.catch(Effect.succeed));
+      if (failure !== undefined && !(yield* threads.commandAccepted(commandId))) {
+        yield* Effect.logWarning("Could not send a goal update", { threadId, cause: failure });
+        return yield* release(delivery);
+      }
+    }
+    retries.delete(threadId);
+    yield* endWatches((_before, now) =>
+      Effect.gen(function* () {
+        yield* sql`UPDATE orchestration_goal_update_deliveries SET sent_at = ${now}
+          WHERE delivery_id = ${deliveryId}`;
+        const updates = yield* readGoalUpdates(sql, threadId, deliveryId);
+        return { ended: endedWatches(updates).map(({ id }) => id) };
+      }),
+    );
+  });
+
+  /** The starts since a person last wrote to a thread, and when the last of them was. */
+  const recentStarts = Effect.fn("GoalUpdateDelivery.recentStarts")(function* (threadId: ThreadId) {
+    const [last] = yield* sql<{ readonly created_at: string; readonly starts: number }>`
+      SELECT created_at, starts FROM orchestration_goal_update_deliveries
+      WHERE thread_id = ${threadId} ORDER BY created_at DESC LIMIT 1
+    `;
+    if (last === undefined) return { starts: 0, at: 0 };
+    // Only a person resets the count, so a message they scheduled does not.
+    const written = yield* sql`
+      SELECT 1 FROM orchestration_v2_projection_messages
+      WHERE thread_id = ${threadId} AND created_at > ${last.created_at}
+        AND COALESCE(json_extract(payload_json, '$.origin.kind'),
+          json_extract(payload_json, '$.createdBy')) = 'user'
+        AND message_id NOT LIKE 'scheduled-task-message:%'
+      LIMIT 1
+    `;
+    return { starts: written.length > 0 ? 0 : last.starts, at: Date.parse(last.created_at) };
+  });
+
+  const isBusy = Effect.fn("GoalUpdateDelivery.isBusy")(function* (threadId: ThreadId) {
+    const rows = yield* sql<{ readonly status: OrchestrationV2Run["status"] }>`
+      SELECT DISTINCT status FROM orchestration_v2_projection_runs WHERE thread_id = ${threadId}
+    `;
+    return rows.some(({ status }) => !isTerminalRunStatus(status));
+  });
+
+  /** When each watch on a closed goal or arc ends, unless its holder is still owed an update. */
+  const closedWatches = sql<{ readonly id: string; readonly closed_at: string }>`
+    SELECT watch.id, json_extract(closed.payload_json, '$.statusChangedAt') AS closed_at
+    FROM (
+      SELECT group_id, NULL AS thread_id, json_extract(payload_json, '$.userWatch.id') AS id
+      FROM orchestration_group_projection
+      UNION ALL
+      SELECT group_id, thread_id, json_extract(payload_json, '$.watch.id')
+      FROM orchestration_group_membership_projection
+    ) AS watch JOIN orchestration_group_projection AS closed USING (group_id)
+    WHERE watch.id IS NOT NULL
+      AND json_extract(closed.payload_json, '$.status') IN ('done', 'dropped')
+      AND NOT EXISTS (SELECT 1 FROM orchestration_goal_updates AS owed
+        WHERE owed.delivery_id IS NULL AND owed.thread_id IS watch.thread_id)
+  `;
 
   const sweepOnce = Effect.gen(function* () {
     let next: number | undefined;
-    const dueIn = (ms: number) => {
-      next = Math.min(next ?? ms, ms);
+    const now = yield* nowMs;
+    const isDue = (at: number) => {
+      // Timers cannot hold an endless snooze; waking once a day to look again costs nothing.
+      if (at > now) next = Math.min(next ?? DAY, at - now, DAY);
+      return at <= now;
     };
+
+    // Only a restart leaves a message committed but unsent.
     const unsent = yield* sql<Delivery>`
-      SELECT delivery_id, thread_id, created_at, text, summary
-      FROM orchestration_goal_update_deliveries WHERE sent_at IS NULL ORDER BY created_at
+      SELECT delivery_id, thread_id, text, summary FROM orchestration_goal_update_deliveries
+      WHERE sent_at IS NULL ORDER BY created_at
     `;
-    for (const delivery of unsent) if (!(yield* send(delivery))) dueIn(RETRY_MS);
+    for (const delivery of unsent) yield* send(delivery);
 
-    const owed = yield* sql<{ readonly thread_id: ThreadId; readonly since: string }>`
-      SELECT thread_id, MIN(occurred_at) AS since FROM orchestration_goal_updates
-      WHERE delivery_id IS NULL GROUP BY thread_id
+    const owed = yield* sql<{
+      readonly thread_id: ThreadId | null;
+      readonly since: string;
+      readonly watching: 0 | 1;
+      readonly snoozed_until: string | null;
+    }>`
+      SELECT owed.thread_id, MIN(owed.occurred_at) AS since,
+        MIN(json_extract(owed.payload_json, '$.kind') = 'change') AS watching,
+        json_extract(thread.payload_json, '$.snoozedUntil') AS snoozed_until
+      FROM orchestration_goal_updates AS owed
+      LEFT JOIN orchestration_v2_projection_threads AS thread USING (thread_id)
+      WHERE owed.delivery_id IS NULL GROUP BY owed.thread_id ORDER BY since
     `;
-    const now = DateTime.toEpochMillis(yield* DateTime.now);
-    for (const { thread_id: threadId, since } of owed) {
-      const wait = Date.parse(since) + GOAL_UPDATE_WINDOW_MS - now;
-      if (wait > 0) {
-        dueIn(wait);
-        continue;
+    const running = new Set(
+      (yield* sql<{ readonly thread_id: ThreadId }>`
+        SELECT run.thread_id FROM orchestration_v2_projection_runs AS run
+        JOIN orchestration_goal_update_deliveries AS delivery
+          ON delivery.delivery_id = json_extract(run.payload_json, '$.userMessageId')
+        WHERE run.status IN ('queued', 'preparing', 'starting', 'running', 'waiting')
+      `).map(({ thread_id }) => thread_id),
+    );
+    // Set before any thread's runs are read, so a turn that ends in between still sweeps.
+    following = new Set([...running, ...owed.flatMap(({ thread_id }) => thread_id ?? [])]);
+
+    const deliverTo = Effect.fnUntraced(function* ({
+      thread_id: threadId,
+      since,
+      watching,
+      snoozed_until: snoozedUntil,
+    }: (typeof owed)[number]) {
+      const windowEnd = Date.parse(since) + WINDOW_MS;
+      if (threadId === null) {
+        if (isDue(windowEnd)) yield* deliverToUser;
+        return;
       }
-      // Listed before its runs are read, so a turn that ends in between still sweeps.
-      waitingForTurn.add(threadId);
-      if (yield* isBusy(threadId)) continue;
-      waitingForTurn.delete(threadId);
-      const delivery = yield* claim(threadId);
-      // Held updates wait for a turn too.
-      if (delivery === "held") waitingForTurn.add(threadId);
-      else if (delivery !== undefined && !(yield* send(delivery))) dueIn(RETRY_MS);
-    }
+      const recent = yield* recentStarts(threadId);
+      const at = Math.max(
+        windowEnd,
+        recent.starts === 0 ? 0 : recent.at + backOff(recent.starts).ms,
+        snoozedUntil === null ? 0 : Date.parse(snoozedUntil),
+        retries.get(threadId)?.at ?? 0,
+      );
+      if (!isDue(at) || (yield* isBusy(threadId))) return;
+      if (watching === 1 && running.size >= MAX_WATCHERS_RUNNING) return;
+      const delivery = yield* claim(threadId, recent.starts);
+      if (delivery === undefined) return;
+      following = new Set([...following, threadId]);
+      yield* send(delivery);
+      const retry = retries.get(threadId);
+      if (retry === undefined) running.add(threadId);
+      else isDue(retry.at);
+    });
+    // One recipient's trouble must not keep the others waiting.
+    for (const recipient of owed)
+      yield* deliverTo(recipient).pipe(
+        Effect.catch((cause) => {
+          isDue(now + MINUTE);
+          return Effect.logWarning("Could not deliver goal updates", {
+            threadId: recipient.thread_id,
+            cause,
+          });
+        }),
+      );
 
-    const [user] = yield* sql<{ readonly since: string | null }>`
-      SELECT MIN(occurred_at) AS since FROM orchestration_user_goal_updates
-      WHERE delivered_at IS NULL
-    `;
-    if (user?.since != null) {
-      const wait = Date.parse(user.since) + GOAL_UPDATE_WINDOW_MS - now;
-      if (wait > 0) dueIn(wait);
-      else yield* claim(null);
-    }
+    const expired = (yield* closedWatches).filter(({ closed_at: closedAt }) =>
+      isDue(Date.parse(closedAt) + WATCH_AFTER_CLOSE_MS),
+    );
+    if (expired.length > 0)
+      yield* endWatches(() => Effect.succeed({ ended: expired.map(({ id }) => id) }));
     return next;
   });
   const sweep = sweepOnce.pipe(
     Effect.catchCause((cause) =>
-      Effect.logWarning("Could not deliver goal updates", { cause }).pipe(Effect.as(RETRY_MS)),
+      Effect.logWarning("Could not deliver goal updates", { cause }).pipe(Effect.as(MINUTE)),
     ),
     sweeps.withPermit,
     Effect.withSpan("GoalUpdateDelivery.sweep"),
@@ -284,9 +379,9 @@ const make = Effect.gen(function* () {
       );
       yield* forkParked(
         Stream.runForEach(engine.streamDomainEvents, (event) =>
-          event.type === "run.updated" &&
-          isTerminalRunStatus(event.payload.status) &&
-          waitingForTurn.has(event.threadId)
+          following.has(event.threadId) &&
+          (event.type === "thread.unsnoozed" ||
+            (event.type === "run.updated" && isTerminalRunStatus(event.payload.status)))
             ? Queue.offer(wake, undefined)
             : Effect.void,
         ).pipe(

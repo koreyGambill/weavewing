@@ -162,7 +162,6 @@ import Migration0149 from "./Migrations/149_ThreadRecordOverrideActivityIndex.ts
 import Migration0150 from "./Migrations/150_CommentBases.ts";
 import Migration0151 from "./Migrations/151_CacheOutcomeLookups.ts";
 import Migration0152 from "./Migrations/152_GoalUpdates.ts";
-import Migration0153 from "./Migrations/153_GoalWatches.ts";
 
 const migrationEntries = [
   [1, "OrchestrationEvents", Migration0001, true],
@@ -318,7 +317,6 @@ const migrationEntries = [
   [150, "CommentBases", Migration0150, false],
   [151, "CacheOutcomeLookups", Migration0151, false],
   [152, "GoalUpdates", Migration0152, false],
-  [153, "GoalWatches", Migration0153, false],
 ] as const;
 
 // Destructive includes incompatible schema changes and rewrites of existing data.

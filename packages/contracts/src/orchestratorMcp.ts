@@ -726,7 +726,12 @@ export const OrchestratorMcpGroupListResult = Schema.Struct({
   decisions: Group.fields.decisions,
   checks: Group.fields.checks,
   sourceCheckSnapshots: Group.fields.sourceCheckSnapshots,
+  /** Only for a blocked goal. */
+  whenWaitIsOver: Schema.optionalKey(Schema.String),
 });
+/** Tells an agent that reads a blocked goal how to get it going again. */
+export const GOAL_WAIT_OVER_HINT =
+  "If what this goal waits for has happened, call weave_thread_group_update with action wait_over and this groupId. The goal becomes active and its threads start.";
 export type OrchestratorMcpGroupListResult = typeof OrchestratorMcpGroupListResult.Type;
 
 const GroupUpdateFields = {
@@ -769,7 +774,10 @@ export const OrchestratorMcpThreadGroupUpdateInput = Schema.Union([
       }),
     ),
     once: Schema.optionalKey(
-      Schema.Boolean.annotate({ description: "Only with watches: end after the first update." }),
+      Schema.Boolean.annotate({
+        description:
+          "Only with watches: end after the first update. A failed report does not end it.",
+      }),
     ),
   }),
   Schema.Struct({

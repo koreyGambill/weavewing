@@ -13,10 +13,9 @@ import {
   ProviderInstanceId,
   ThreadId,
   type GoalEvidenceReport,
-  type GoalWatch,
   type GroupCommand,
   type GroupMembershipActor,
-  type RunId,
+  type GoalWatchInput,
   type UserGoalUpdates,
 } from "@weave/contracts";
 import * as DateTime from "effect/DateTime";
@@ -40,7 +39,6 @@ import * as ProviderAdapterRegistry from "../ProviderAdapterRegistry.ts";
 import * as ThreadManagementService from "../ThreadManagementService.ts";
 import * as ProviderReplayHarness from "../testkit/ProviderReplayHarness.ts";
 import * as GoalUpdateDelivery from "./GoalUpdateDelivery.ts";
-import { updatesBehindRun } from "./GoalUpdates.ts";
 import * as Groups from "./GroupService.ts";
 
 const environmentId = EnvironmentId.make("environment:replay");
@@ -100,9 +98,10 @@ const change = Effect.fn("goalUpdateTest.change")(function* (
 });
 const by = (threadId: ThreadId) => ({ kind: "thread", environmentId, threadId }) as const;
 
-/** Lets the joining window pass, then sends what is due. */
+const HOUR = GoalUpdateDelivery.BACK_OFF[4].ms;
+/** Waits longer than any back-off, then sends what is due. */
 const deliver = Effect.gen(function* () {
-  yield* TestClock.adjust(GoalUpdateDelivery.GOAL_UPDATE_WINDOW_MS);
+  yield* TestClock.adjust(HOUR);
   const delivery = yield* GoalUpdateDelivery.GoalUpdateDelivery;
   yield* delivery.sweep;
 });
@@ -149,8 +148,25 @@ const setStatus = (groupId: GroupId, status: "active" | "done" | "dropped"): Gro
   status,
 });
 
-const setup = Effect.gen(function* () {
+const createThread = Effect.fn("goalUpdateTest.createThread")(function* (threadId: ThreadId) {
   const engine = yield* OrchestratorV2;
+  yield* engine.dispatch({
+    type: "thread.create",
+    commandId: CommandId.make(`${threadId}:create`),
+    threadId,
+    projectId,
+    title: threadId,
+    modelSelection: { instanceId, model: "test-model" },
+    runtimeMode: "full-access",
+    interactionMode: "default",
+    branch: null,
+    worktreePath: null,
+    createdBy: "user",
+    creationSource: "web",
+  });
+});
+
+const setup = Effect.gen(function* () {
   const sink = yield* EventSinkV2;
   const acceptedAt = yield* DateTime.now;
   const timestamp = DateTime.formatIso(acceptedAt);
@@ -181,21 +197,7 @@ const setup = Effect.gen(function* () {
       },
     },
   });
-  for (const threadId of [lead, worker, other])
-    yield* engine.dispatch({
-      type: "thread.create",
-      commandId: CommandId.make(`${threadId}:create`),
-      threadId,
-      projectId,
-      title: threadId,
-      modelSelection: { instanceId, model: "test-model" },
-      runtimeMode: "full-access",
-      interactionMode: "default",
-      branch: null,
-      worktreePath: null,
-      createdBy: "user",
-      creationSource: "web",
-    });
+  for (const threadId of [lead, worker, other]) yield* createThread(threadId);
   yield* change([
     {
       type: "group.create",
@@ -260,7 +262,7 @@ it.effect("a restart between committing and sending a message sends it once", ()
     // The server stopped after the change but before any sweep.
     yield* change([block(exporter, docs)]);
     yield* change([setStatus(docs, "done")]);
-    yield* TestClock.adjust(GoalUpdateDelivery.GOAL_UPDATE_WINDOW_MS);
+    yield* TestClock.adjust(HOUR);
     yield* Effect.gen(function* () {
       const restarted = yield* GoalUpdateDelivery.GoalUpdateDelivery;
       yield* restarted.sweep;
@@ -385,7 +387,7 @@ const watch = (
   groupId: GroupId,
   threadId: ThreadId,
   options?: {
-    readonly events?: GoalWatch["events"] & {};
+    readonly events?: GoalWatchInput["events"] & {};
     readonly once?: boolean;
   },
 ): GroupCommand => ({
@@ -420,11 +422,6 @@ const report = Effect.fn("goalUpdateTest.report")(function* (
       report: value,
     },
   ]);
-});
-/** The run a thread is in, whose changes the server attributes to it. */
-const latestRunId = Effect.fn("goalUpdateTest.latestRunId")(function* (threadId: ThreadId) {
-  const engine = yield* OrchestratorV2;
-  return (yield* engine.getThreadProjection(threadId)).runs.at(-1)!.id;
 });
 const say = Effect.fn("goalUpdateTest.say")(function* (threadId: ThreadId, text: string) {
   const engine = yield* OrchestratorV2;
@@ -518,143 +515,401 @@ it.effect("a change undone before delivery, or taken back, is not sent", () =>
   }).pipe(Effect.provide(layer)),
 );
 
-it.effect("a once watch for an install outlives done, fires once and ends", () =>
+/**
+ * Runs for ten hours in which each thread answers every update by `react`, and returns the
+ * minutes at which updates started each thread.
+ */
+const answerEveryUpdate = Effect.fn("goalUpdateTest.answerEveryUpdate")(function* <E>(
+  react: (
+    threadId: ThreadId,
+  ) => Effect.Effect<unknown, E, Groups.GroupService | OrchestratorV2 | EventSinkV2>,
+) {
+  const delivery = yield* GoalUpdateDelivery.GoalUpdateDelivery;
+  const started = new Map<ThreadId, number[]>([
+    [worker, []],
+    [other, []],
+  ]);
+  const heard = Effect.fnUntraced(function* (threadId: ThreadId) {
+    return (yield* messages(threadId)).filter((text) => text.startsWith("Information")).length;
+  });
+  for (let minutes = 0; minutes < 600; minutes += 5) {
+    yield* delivery.sweep;
+    for (const [threadId, at] of started) {
+      if ((yield* heard(threadId)) === at.length) continue;
+      at.push(minutes);
+      yield* react(threadId);
+      yield* endTurns(threadId);
+    }
+    yield* TestClock.adjust("5 minutes");
+  }
+  return started;
+});
+const assertSlowed = (started: ReadonlyMap<ThreadId, ReadonlyArray<number>>) => {
+  for (const at of started.values()) {
+    if (at.length === 0) continue;
+    const late = at.filter((minute) => minute >= 300);
+    assert.isAtLeast(late.length, 3);
+    late.slice(1).forEach((minute, index) => assert.isAtLeast(minute - late[index]!, 60));
+  }
+};
+
+it.effect("a schedule that restarts a loop when a turn ends slows to one start an hour", () =>
+  Effect.gen(function* () {
+    yield* setup;
+    const engine = yield* OrchestratorV2;
+    yield* change([watch(schema, worker), block(schema)], { kind: "user" });
+    const started = yield* answerEveryUpdate(() =>
+      Effect.gen(function* () {
+        // Worker's turn ended, so its schedule fires in both threads and other changes the goal.
+        yield* TestClock.adjust("1 second");
+        for (const threadId of [worker, other])
+          yield* engine.dispatch({
+            type: "message.dispatch",
+            origin: { kind: "scheduled-task", title: "When a turn ends" },
+            commandId: CommandId.make(`schedule:${++commands}`),
+            messageId: MessageId.make(`schedule:${commands}`),
+            threadId,
+            text: "Check the schema",
+            attachments: [],
+            dispatchMode: { type: "queue_after_active" },
+            createdBy: "user",
+            creationSource: "web",
+          });
+        yield* endTurns(other);
+        const [status] = yield* goalStatus(schema);
+        yield* change(
+          [status === "blocked" ? setStatus(schema, "active") : block(schema)],
+          by(other),
+        );
+      }),
+    );
+    assertSlowed(started);
+    const heard = (yield* messages(worker)).filter((text) => text.startsWith("Information"));
+    assert.notInclude(heard[0], "slowed down");
+    assert.include(
+      heard[1],
+      "Updates to this thread are slowed down until a person writes here: the next waits at least 10 minutes.",
+    );
+    assert.include(heard.at(-1), "the next waits at least 1 hour.");
+
+    // A person's message, unlike the schedule's, brings the first wait back.
+    yield* deliver;
+    yield* endTurns(worker);
+    const before = (yield* messages(worker)).length;
+    yield* TestClock.adjust("1 second");
+    yield* say(worker, "How is it going?");
+    yield* endTurns(worker);
+    yield* change([{ type: "group.delete", groupId: schema }]);
+    yield* TestClock.adjust(GoalUpdateDelivery.BACK_OFF[0].ms);
+    const delivery = yield* GoalUpdateDelivery.GoalUpdateDelivery;
+    yield* delivery.sweep;
+    assert.lengthOf(yield* messages(worker), before + 2);
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("two threads that keep finishing each other's next prerequisite slow down too", () =>
+  Effect.gen(function* () {
+    yield* setup;
+    let count = 0;
+    const prerequisite = () =>
+      GroupId.make(`00000000-0000-4000-9000-${String(++count).padStart(12, "0")}`);
+    const create = (groupId: GroupId): GroupCommand => ({
+      type: "group.create",
+      groupId,
+      kind: "goal",
+      parentId: arc,
+      name: "Next step",
+    });
+    const waitsFor = new Map([
+      [worker, prerequisite()],
+      [other, prerequisite()],
+    ]);
+    const goalOf = new Map([
+      [worker, exporter],
+      [other, docs],
+    ]);
+    yield* change([
+      { type: "membership.add", groupId: docs, threadId: other },
+      create(waitsFor.get(worker)!),
+      create(waitsFor.get(other)!),
+      block(exporter, waitsFor.get(worker)),
+      block(docs, waitsFor.get(other)),
+    ]);
+    yield* change([setStatus(waitsFor.get(worker)!, "done")]);
+    const started = yield* answerEveryUpdate((threadId) => {
+      const partner = threadId === worker ? other : worker;
+      const next = prerequisite();
+      waitsFor.set(threadId, next);
+      return change(
+        [
+          create(next),
+          block(goalOf.get(threadId)!, next),
+          setStatus(waitsFor.get(partner)!, "done"),
+        ],
+        by(threadId),
+      );
+    });
+    assert.isNotEmpty(started.get(worker));
+    assert.isNotEmpty(started.get(other));
+    assertSlowed(started);
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("at most five watchers run at once, and the end of a turn starts the next", () =>
+  Effect.gen(function* () {
+    yield* setup;
+    const engine = yield* OrchestratorV2;
+    const watchers = Array.from({ length: 7 }, (_, n) => ThreadId.make(`watcher-${n}`));
+    for (const threadId of watchers) yield* createThread(threadId);
+    yield* change(watchers.map((threadId) => watch(schema, threadId)));
+    yield* change([block(schema)]);
+    yield* deliver;
+    const told = Effect.gen(function* () {
+      const heard: ThreadId[] = [];
+      for (const threadId of watchers)
+        if ((yield* messages(threadId)).length > 0) heard.push(threadId);
+      return heard;
+    });
+    const first = yield* told;
+    assert.lengthOf(first, 5);
+
+    const sixth = yield* engine.streamDomainEvents.pipe(
+      Stream.filter((event) => event.type === "message.updated" && !first.includes(event.threadId)),
+      Stream.take(1),
+      Stream.runDrain,
+      Effect.forkScoped({ startImmediately: true }),
+    );
+    const delivery = yield* GoalUpdateDelivery.GoalUpdateDelivery;
+    yield* delivery.start();
+    yield* endTurns(first[0]!);
+    yield* Fiber.join(sixth);
+    yield* delivery.sweep;
+    assert.lengthOf(yield* told, 6);
+  }).pipe(Effect.scoped, Effect.provide(layer)),
+);
+
+it.effect("an agent makes only itself and its own helpers watch", () =>
+  Effect.gen(function* () {
+    yield* setup;
+    const sql = yield* SqlClient.SqlClient;
+    const refused = (commandList: GroupCommand[]) =>
+      Effect.flip(change(commandList, by(worker))).pipe(Effect.map(({ reason }) => reason));
+    assert.equal(yield* refused([watch(schema, other)]), "invalid-watch");
+    yield* change([{ type: "membership.add", groupId: schema, threadId: other }], by(worker));
+    const relate = {
+      type: "membership.set-relation",
+      groupId: schema,
+      threadId: other,
+      relation: "watches",
+    } as const;
+    assert.equal(yield* refused([relate]), "invalid-watch");
+    yield* change([watch(schema, worker)], by(worker));
+    yield* change([watch(arc, lead)]);
+    yield* sql`UPDATE orchestration_v2_projection_threads
+      SET payload_json = json_set(payload_json, '$.lineage.relationshipToParent', 'subagent',
+        '$.lineage.parentThreadId', ${worker})
+      WHERE thread_id = ${other}`;
+    yield* change([relate], by(worker));
+    assert.deepEqual(yield* watching(other), [[schema, "watches"]]);
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("a wait that was replaced before delivery is not reported", () =>
+  Effect.gen(function* () {
+    yield* setup;
+    yield* change([block(exporter, schema)]);
+    yield* change([setStatus(schema, "dropped")]);
+    yield* change([block(exporter, docs)]);
+    yield* deliver;
+    assert.deepEqual(yield* messages(worker), []);
+
+    yield* change([{ type: "group.delete", groupId: docs }]);
+    yield* change([{ ...block(exporter), reason: "Needs the vendor" } as GroupCommand]);
+    yield* deliver;
+    assert.deepEqual(yield* messages(worker), []);
+
+    // Unblocked twice: only the second time is still true.
+    yield* change([{ type: "group.wait-over", groupId: exporter }]);
+    yield* TestClock.adjust("1 second");
+    yield* change([block(exporter)]);
+    yield* change([setStatus(exporter, "active")]);
+    yield* deliver;
+    assert.deepEqual(yield* messages(worker), []);
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("a failed send keeps a once watch, and is retried until it is accepted", () =>
+  Effect.gen(function* () {
+    yield* setup;
+    yield* change([watch(schema, other, { once: true })]);
+    yield* change([block(schema)]);
+    const threads = yield* ThreadManagementService.ThreadManagementService;
+    let attempts = 0;
+    const failing = Layer.succeed(ThreadManagementService.ThreadManagementService, {
+      ...threads,
+      sendToThread: (input) => {
+        attempts += 1;
+        return attempts < 3
+          ? Effect.fail(
+              new ThreadManagementService.ThreadManagementThreadArchivedError({
+                threadId: input.threadId,
+              }),
+            )
+          : threads.sendToThread(input);
+      },
+    });
+    yield* Effect.gen(function* () {
+      const delivery = yield* GoalUpdateDelivery.GoalUpdateDelivery;
+      yield* TestClock.adjust(HOUR);
+      const retryIn = yield* delivery.sweep;
+      assert.equal(retryIn, 60_000);
+      assert.deepEqual(yield* watching(other), [[schema, "watches"]]);
+      yield* delivery.sweep;
+      assert.equal(attempts, 1);
+      yield* TestClock.adjust("1 minute");
+      yield* delivery.sweep;
+      assert.equal(attempts, 2);
+      assert.deepEqual(yield* watching(other), [[schema, "watches"]]);
+      yield* TestClock.adjust("2 minutes");
+      yield* delivery.sweep;
+    }).pipe(Effect.provide(Layer.fresh(GoalUpdateDelivery.layer).pipe(Layer.provide(failing))));
+    assert.lengthOf(yield* messages(other), 1);
+    // Attempts that were never accepted started nothing, so they slow nothing down.
+    assert.notInclude((yield* messages(other))[0], "slowed down");
+    assert.deepEqual(yield* watching(other), []);
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("an update ends only the watch that earned it", () =>
+  Effect.gen(function* () {
+    yield* setup;
+    const installed = watch(schema, other, { events: ["installed"], once: true });
+    yield* change([installed]);
+    const { sequence } = yield* change([setStatus(schema, "done")]);
+    yield* report(schema, sequence, { kind: "install", summary: "First" });
+    yield* change([{ type: "membership.remove", groupId: schema, threadId: other }, installed]);
+    yield* deliver;
+    assert.deepEqual(yield* messages(other), []);
+    assert.deepEqual(yield* watching(other), [[schema, "watches"]]);
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("an archived watcher is not told, and its watches visibly end", () =>
+  Effect.gen(function* () {
+    yield* setup;
+    const engine = yield* OrchestratorV2;
+    const sql = yield* SqlClient.SqlClient;
+    yield* change([watch(schema, other, { once: true }), watch(docs, other)]);
+    yield* change([block(schema)]);
+    yield* engine.dispatch({
+      type: "thread.archive",
+      commandId: CommandId.make("archive-watcher"),
+      threadId: other,
+    });
+    yield* deliver;
+    assert.deepEqual(yield* messages(other), []);
+    assert.deepEqual(yield* watching(other), []);
+    assert.lengthOf(yield* sql`SELECT 1 FROM orchestration_goal_update_deliveries`, 0);
+    assert.lengthOf(yield* sql`SELECT 1 FROM orchestration_goal_updates`, 0);
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("a snoozed thread is told when its snooze ends, and a settled one at once", () =>
+  Effect.gen(function* () {
+    yield* setup;
+    const engine = yield* OrchestratorV2;
+    const now = yield* DateTime.now;
+    yield* change([watch(schema, other), watch(schema, worker)]);
+    yield* engine.dispatch({
+      type: "thread.snooze",
+      commandId: CommandId.make("snooze-watcher"),
+      threadId: other,
+      snoozedUntil: DateTime.formatIso(DateTime.add(now, { hours: 3 })),
+    });
+    yield* engine.dispatch({
+      type: "thread.settle",
+      commandId: CommandId.make("settle-watcher"),
+      threadId: worker,
+    });
+    yield* change([block(schema)]);
+    yield* deliver;
+    assert.lengthOf(yield* messages(worker), 1);
+    assert.deepEqual(yield* messages(other), []);
+    const delivery = yield* GoalUpdateDelivery.GoalUpdateDelivery;
+    assert.equal(yield* delivery.sweep, 2 * HOUR);
+    yield* TestClock.adjust(2 * HOUR);
+    yield* delivery.sweep;
+    assert.lengthOf(yield* messages(other), 1);
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("a failed install is told and leaves a once watch armed for the success", () =>
   Effect.gen(function* () {
     yield* setup;
     yield* change([watch(schema, other, { events: ["installed"], once: true })]);
     yield* change([block(schema)]);
     const { sequence } = yield* change([setStatus(schema, "done")]);
     yield* report(schema, sequence, { kind: "landing", summary: "On main" });
-    yield* report(schema, sequence, {
-      kind: "install",
-      summary: "It broke",
-      result: "failed",
-    });
-    const wrong = yield* report(schema, sequence, {
-      kind: "install",
-      summary: "On the wrong box",
-    });
+    yield* report(schema, sequence, { kind: "install", summary: "Disk full", result: "failed" });
+    yield* deliver;
+    assert.include((yield* messages(other))[0], 'install failed: "Disk full"');
+    assert.notInclude((yield* messages(other))[0], "On main");
+    assert.notInclude((yield* messages(other))[0], "has ended");
+    assert.deepEqual(yield* watching(other), [[schema, "watches"]]);
+    yield* endTurns(other);
+
+    const wrong = yield* report(schema, sequence, { kind: "install", summary: "Wrong box" });
     yield* report(schema, sequence, {
       kind: "install",
       summary: "On the laptop",
       correctsSequence: wrong.sequence,
     });
     yield* deliver;
-    const [installed, ...more] = yield* messages(other);
-    assert.deepEqual(more, []);
+    const installed = (yield* messages(other))[1];
     assert.include(installed, 'installed: "On the laptop"');
-    assert.notInclude(installed, "wrong box");
-    assert.notInclude(installed, "On main");
+    assert.notInclude(installed, "Wrong box");
     assert.include(installed, 'Your watch on "Schema" has ended.');
     assert.deepEqual(yield* watching(other), []);
     yield* endTurns(other);
     yield* report(schema, sequence, { kind: "install", summary: "Again" });
     yield* deliver;
-    assert.lengthOf(yield* messages(other), 1);
+    assert.lengthOf(yield* messages(other), 2);
   }).pipe(Effect.provide(layer)),
 );
 
-it.effect("a watch ends once its goal is closed and that was delivered", () =>
+it.effect("a watch ends seven days after done, or with the news that its goal was dropped", () =>
   Effect.gen(function* () {
     yield* setup;
-    // Lead only asked for blockers, but nothing it asked for can follow a deletion.
+    const delivery = yield* GoalUpdateDelivery.GoalUpdateDelivery;
     yield* change([
       watch(schema, other),
-      watch(exporter, worker),
+      // Lead only asked for blockers, but nothing it asked for can follow a deletion.
       watch(docs, lead, { events: ["blocked"] }),
     ]);
-    yield* change([setStatus(schema, "done"), { type: "group.delete", groupId: docs }]);
-    yield* change([setStatus(exporter, "dropped")], by(worker));
-    assert.deepEqual(yield* watching(other), [[schema, "watches"]]);
+    const { sequence } = yield* change([
+      setStatus(schema, "done"),
+      { type: "group.delete", groupId: docs },
+    ]);
     yield* deliver;
-    assert.include((yield* messages(other))[0], "watch it again for those events");
     assert.include((yield* messages(lead))[0], `- "Docs" (${docs}) in arc "Q1": deleted`);
-    // Worker closed its own goal: nothing to tell, and the watch is over. It still works there.
-    assert.deepEqual(yield* messages(worker), []);
-    assert.deepEqual(yield* watching(worker), []);
-    assert.deepEqual(yield* watching(other), []);
-    const groups = yield* Groups.GroupService;
-    assert.lengthOf((yield* groups.list(worker)).memberships, 1);
-  }).pipe(Effect.provide(layer)),
-);
-
-it.effect("two threads that watch each other stop, and what was held arrives later", () =>
-  Effect.gen(function* () {
-    yield* setup;
-    yield* change([watch(schema, worker), watch(docs, other)]);
-    const flip = Effect.fn("goalUpdateTest.flip")(function* (
-      goalId: GroupId,
-      actor: ThreadId,
-      runId: RunId,
-    ) {
-      const groups = yield* Groups.GroupService;
-      const [status] = yield* goalStatus(goalId);
-      yield* groups.dispatch(
-        {
-          commandId: CommandId.make(`flip:${++commands}`),
-          commands: [status === "blocked" ? setStatus(goalId, "active") : block(goalId)],
-        },
-        by(actor),
-        undefined,
-        runId,
-      );
-    });
-    yield* say(other, "Go");
-    yield* flip(schema, other, yield* latestRunId(other));
+    assert.include((yield* messages(lead))[0], 'Your watch on "Docs" has ended.');
+    assert.notInclude((yield* messages(other))[0], "has ended");
     yield* endTurns(other);
-    // Each thread answers every update by changing the goal the other watches.
-    let heard = { worker: 0, other: 1 };
-    for (let round = 0; round < 6; round++) {
-      yield* deliver;
-      const now = {
-        worker: (yield* messages(worker)).length,
-        other: (yield* messages(other)).length,
-      };
-      if (now.worker > heard.worker) yield* flip(docs, worker, yield* latestRunId(worker));
-      if (now.other > heard.other) yield* flip(schema, other, yield* latestRunId(other));
-      yield* endTurns(worker);
-      yield* endTurns(other);
-      heard = now;
-    }
-    assert.deepEqual(heard, { worker: 1, other: 2 });
-
-    // The change that was held is not lost: it goes out after the user next starts the thread.
-    yield* TestClock.adjust("1 minute");
-    yield* say(worker, "Anything new?");
-    yield* endTurns(worker);
+    yield* TestClock.adjust("6 days");
+    yield* report(schema, sequence, { kind: "install", summary: "On the laptop" });
     yield* deliver;
-    assert.include(
-      (yield* messages(worker)).at(-1),
-      `- "Schema" (${schema}) in arc "Q1": unblocked`,
-    );
-  }).pipe(Effect.provide(layer)),
-);
+    assert.include((yield* messages(other))[1], 'installed: "On the laptop"');
+    assert.deepEqual(yield* watching(other), [[schema, "watches"]]);
+    yield* TestClock.adjust("1 day");
+    yield* delivery.sweep;
+    assert.deepEqual(yield* watching(other), []);
 
-it.effect("a loop through helpers and later turns is still one chain", () =>
-  Effect.gen(function* () {
-    yield* setup;
-    const sql = yield* SqlClient.SqlClient;
-    yield* change([watch(schema, worker)]);
-    yield* change([block(schema)]);
+    yield* change([watch(exporter, other)]);
+    yield* change([setStatus(exporter, "dropped")]);
+    yield* endTurns(other);
     yield* deliver;
-    const woken = yield* latestRunId(worker);
-    const chain = [`${worker}:${schema}`];
-    assert.deepEqual(yield* updatesBehindRun(sql, worker, woken), chain);
-    // The helper that run delegated to, and the turn its result wakes, inherit the cause.
-    yield* sql`
-      INSERT INTO orchestration_v2_projection_subagents (subagent_id, thread_id, run_id,
-        parent_node_id, provider, child_thread_id, origin, status, updated_at, payload_json)
-      VALUES ('task', ${worker}, ${woken}, 'node', 'codex', ${other}, 'app_owned', 'running',
-        '2026-01-01T00:00:00.000Z', '{}')
-    `;
-    assert.deepEqual(yield* updatesBehindRun(sql, other), chain);
-    yield* sql`
-      INSERT INTO orchestration_v2_projection_runs
-        (run_id, thread_id, ordinal, provider, status, requested_at, payload_json)
-      VALUES ('woken-by-helper', ${worker}, 99, 'codex', 'completed', '2026-01-01T00:00:00.000Z',
-        '{"userMessageId":"helper-result"}')
-    `;
-    assert.deepEqual(yield* updatesBehindRun(sql, worker), chain);
+    assert.include((yield* messages(other))[2], 'Your watch on "Exporter" has ended.');
+    assert.deepEqual(yield* watching(other), []);
   }).pipe(Effect.provide(layer)),
 );
 
@@ -689,7 +944,7 @@ it.effect("links made before watches delivered anything stay silent until watche
 it.effect("what the user watches is stored quietly and streamed to clients", () =>
   Effect.gen(function* () {
     yield* setup;
-    const userWatch = (watching: GoalWatch | null, groupId = schema): GroupCommand => ({
+    const userWatch = (watching: GoalWatchInput | null, groupId = schema): GroupCommand => ({
       type: "group.set-user-watch",
       groupId,
       watch: watching,
@@ -713,7 +968,7 @@ it.effect("what the user watches is stored quietly and streamed to clients", () 
     assert.deepEqual(done?.goal, { id: schema, name: "Schema" });
     assert.deepEqual(done?.by, by(worker));
     const { groups: after } = yield* groups.list();
-    assert.isUndefined(after.find(({ id }) => id === schema)?.userWatch);
+    assert.isDefined(after.find(({ id }) => id === schema)?.userWatch);
     assert.isDefined(after.find(({ id }) => id === arc)?.userWatch);
     for (const threadId of [lead, worker, other]) assert.deepEqual(yield* messages(threadId), []);
   }).pipe(Effect.scoped, Effect.provide(layer)),

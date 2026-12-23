@@ -1,3 +1,4 @@
+import { quotedJson } from "@weave/provider-core/server/quotedText";
 import { withoutInvisibleCharacters, type Group } from "@weave/contracts";
 
 /** What a goal's member thread last did, from its latest run. */
@@ -154,7 +155,7 @@ function quoteExcerpt(singleLine: string, max: number) {
         .trimEnd()}…`
     : singleLine;
   return {
-    text: JSON.stringify(excerpt).replaceAll("<", "\\u003c").replaceAll(">", "\\u003e"),
+    text: quotedJson(excerpt).replaceAll(">", "\\u003e"),
     clipped,
   };
 }

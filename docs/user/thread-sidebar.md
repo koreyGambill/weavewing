@@ -482,12 +482,16 @@ Weavewing, ask an agent to report that it happened, and the goal's threads start
 
 A thread can watch a goal or a whole arc. It then starts with one message when a goal there needs
 you, is blocked, unblocked, paused, resumed, done or dropped, when a landing, release or install is
-reported, and when a decision is recorded. Edited notes, finished turns and passing checks never
-start it. Each message starts a turn, which uses the thread's model, so ask for fewer events when
-fewer matter: "wake me once when this is installed" starts it once. A busy thread gets everything
-that changed in one message after its turn. A watch ends when its goal is done or dropped, so watch a
-done goal again to hear that it was installed. Watching links from before this change stay in place
-and start nothing until an agent watches again.
+reported, including one that failed, and when a decision is recorded. Edited notes, finished turns
+and passing checks never start it. Each message starts a turn, which uses the thread's model, so ask
+for fewer events when fewer matter: "wake me once when this is installed" starts it for the install
+and for any failed attempt before it. A busy thread gets everything that changed in one message after
+its turn, and a snoozed one when its snooze ends. At most five watching threads run at once.
+
+When updates keep starting a thread and nobody writes to it, each start waits longer, up to an hour.
+Your next message there brings the short wait back. A watch ends when its goal is dropped, or seven
+days after it is done. An agent can make only itself and its own helpers watch. Watching links from
+before this change stay in place and start nothing until an agent watches again.
 
 **More** holds the rest of the goal, one section at a time: the full **Note** with its tickets
 and when it was last confirmed, **History**, **Threads**, **Decisions** and **Documents**.

@@ -54,6 +54,9 @@ const sameDocumentSource = (left: GroupDocumentSource, right: GroupDocumentSourc
 
 type MembershipId = GroupMembership["id"];
 
+const sameWatch = (current: GoalWatch | undefined, next: GoalWatch) =>
+  NodeUtil.isDeepStrictEqual(current, { ...next, id: current?.id });
+
 /** How a blocked goal's wait ended. A lost wait leaves the goal blocked. */
 export type WaitOutcome = { readonly goal: Group } & (
   | { readonly kind: "reported" }
@@ -350,7 +353,7 @@ export class GroupDecision {
   ) {
     const existing = this.members(groupId).find((member) => sameThread(member.thread, thread));
     if (existing !== undefined) {
-      if (watch !== undefined && !NodeUtil.isDeepStrictEqual(existing.watch, watch))
+      if (watch !== undefined && !sameWatch(existing.watch, watch))
         this.memberships.set(existing.id, { ...existing, watch, updatedAt: this.now });
       return;
     }
@@ -387,22 +390,37 @@ export class GroupDecision {
     }
   }
 
-  /** Ends a thread's watch, or the user's when `thread` is null. A member stays a member. */
-  endWatch(groupId: GroupId, thread: ScopedThreadRef | null) {
-    const group = this.groups.get(groupId);
-    if (group === undefined) return;
-    if (thread === null) {
+  /** Ends these watches, whoever holds them. A member stays a member. */
+  endWatches(ids: ReadonlySet<string>) {
+    for (const group of this.groups.values()) {
+      if (group.userWatch === undefined || !ids.has(group.userWatch.id)) continue;
       const { userWatch: _userWatch, ...rest } = group;
-      this.groups.set(groupId, { ...rest, updatedAt: this.now });
-      return;
+      this.groups.set(group.id, { ...rest, updatedAt: this.now });
     }
-    const member = this.members(groupId).find((candidate) => sameThread(candidate.thread, thread));
-    if (member?.watch === undefined) return;
-    if (member.relation === "watches") this.removeMember(group, member);
-    else {
-      const { watch: _watch, ...rest } = member;
-      this.memberships.set(member.id, { ...rest, updatedAt: this.now });
+    for (const member of this.memberships.values()) {
+      if (member.watch === undefined || !ids.has(member.watch.id)) continue;
+      const group = this.groups.get(member.groupId);
+      // Removing an arc's lead would leave the arc without one.
+      if (
+        member.relation === "watches" &&
+        group !== undefined &&
+        !sameThread(group.leadThread, member.thread)
+      )
+        this.removeMember(group, member);
+      else {
+        const { watch: _watch, ...rest } = member;
+        this.memberships.set(member.id, { ...rest, updatedAt: this.now });
+      }
     }
+  }
+
+  /** Agents set a watch only for themselves and their own helpers, because each update costs a turn. */
+  private watchFailure(
+    thread: ScopedThreadRef,
+    { actor, helpers }: { actor: GroupMembershipActor; helpers: ReadonlySet<ThreadId> },
+  ) {
+    if (actor.kind === "user" || sameThread(actor, thread) || helpers.has(thread.threadId)) return;
+    return new GroupError({ reason: "invalid-watch" });
   }
 
   removeThread(thread: ScopedThreadRef) {
@@ -424,6 +442,9 @@ export class GroupDecision {
       readonly topLevelThreads: ReadonlySet<ThreadId>;
       /** The acting thread and initiative leads. Only a thread's reorganizing needs it. */
       readonly threadAccess: ReadonlyMap<ThreadId, GroupThreadAccess>;
+      /** The acting thread's own helpers. */
+      readonly helpers: ReadonlySet<ThreadId>;
+      /** A fresh id for the membership or watch a command may add. */
       readonly membershipId: MembershipId | undefined;
     },
   ): GroupError | undefined {
@@ -920,14 +941,17 @@ export class GroupDecision {
         this.reportedWaits.set(current.id, current);
         update({ status: "active", statusChangedAt: this.now });
         break;
-      case "group.set-user-watch":
+      case "group.set-user-watch": {
         if (current.kind === "group" || context.actor.kind !== "user")
           return new GroupError({ reason: "invalid-watch" });
         if (command.watch === null) {
-          if (current.userWatch !== undefined) this.endWatch(current.id, null);
-        } else if (!NodeUtil.isDeepStrictEqual(current.userWatch, command.watch))
-          update({ userWatch: command.watch });
+          if (current.userWatch !== undefined) this.endWatches(new Set([current.userWatch.id]));
+          break;
+        }
+        const userWatch = { ...command.watch, id: context.membershipId! };
+        if (!sameWatch(current.userWatch, userWatch)) update({ userWatch });
         break;
+      }
       case "group.set-lead": {
         if (current.kind === "goal") return new GroupError({ reason: "goal-uses-initiative-lead" });
         if (command.threadId === null) {
@@ -1045,6 +1069,8 @@ export class GroupDecision {
           const watches = command.relation === "watches" && current.kind !== "group";
           if (command.watch !== undefined && !watches)
             return new GroupError({ reason: "invalid-watch" });
+          const refusal = watches ? this.watchFailure(thread, context) : undefined;
+          if (refusal !== undefined) return refusal;
           this.addMember(
             current.id,
             thread,
@@ -1052,7 +1078,7 @@ export class GroupDecision {
             context.actor,
             command.order,
             command.relation,
-            watches ? (command.watch ?? {}) : undefined,
+            watches ? { ...command.watch, id: context.membershipId! } : undefined,
           );
           break;
         }
@@ -1065,8 +1091,13 @@ export class GroupDecision {
           const { watch: previous, ...rest } = member;
           const watch =
             command.relation === "watches" && current.kind !== "group"
-              ? (previous ?? {})
+              ? (previous ?? { id: context.membershipId! })
               : undefined;
+          const refusal =
+            watch === undefined || watch === previous
+              ? undefined
+              : this.watchFailure(thread, context);
+          if (refusal !== undefined) return refusal;
           if (member.relation !== command.relation || watch !== previous) {
             this.memberships.set(member.id, {
               ...rest,

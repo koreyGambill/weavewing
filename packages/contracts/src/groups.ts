@@ -58,11 +58,17 @@ export const GoalWatchEvent = Schema.Literals([
   "decision",
 ]);
 export type GoalWatchEvent = typeof GoalWatchEvent.Type;
-/** Without `events` a watch hears of all of them. A `once` watch ends after its first update. */
-export const GoalWatch = Schema.Struct({
+/**
+ * Without `events` a watch hears of all of them. A `once` watch ends after its first update; a
+ * failed report does not count. Every watch ends seven days after its goal or arc closes.
+ */
+export const GoalWatchInput = Schema.Struct({
   events: Schema.optionalKey(Schema.Array(GoalWatchEvent).check(Schema.isNonEmpty())),
   once: Schema.optionalKey(Schema.Boolean),
 });
+export type GoalWatchInput = typeof GoalWatchInput.Type;
+/** The id tells a watch from one set later in its place. */
+export const GoalWatch = Schema.Struct({ id: Schema.String, ...GoalWatchInput.fields });
 export type GoalWatch = typeof GoalWatch.Type;
 export const GroupNotes = Schema.String.check(Schema.isMaxLength(2_000));
 const BriefRef = TrimmedNonEmptyString.check(Schema.isMaxLength(4_096));
@@ -503,7 +509,7 @@ export const GroupCommand = Schema.Union([
   Schema.Struct({
     type: Schema.Literal("group.set-user-watch"),
     ...GroupTarget,
-    watch: Schema.NullOr(GoalWatch),
+    watch: Schema.NullOr(GoalWatchInput),
   }),
   Schema.Struct({
     type: Schema.Literal("group.set-lead"),
@@ -537,7 +543,7 @@ export const GroupCommand = Schema.Union([
     ...MembershipTarget,
     relation: Schema.optionalKey(GroupMembershipRelation),
     /** Only with `watches`, which otherwise hears of everything. A member stays a member. */
-    watch: Schema.optionalKey(GoalWatch),
+    watch: Schema.optionalKey(GoalWatchInput),
     ...OptionalPosition,
   }),
   Schema.Struct({
@@ -680,6 +686,8 @@ export const UserGoalUpdate = Schema.Struct({
   id: PositiveInt,
   goal: Schema.Struct({ id: GroupId, name: Schema.String }),
   event: GoalWatchEvent,
+  /** Set when a landing, release or install was reported as not having worked. */
+  result: Schema.optionalKey(Schema.Literals(["failed", "partial"])),
   /** The reason, report or decision that came with it. */
   detail: Schema.NullOr(Schema.String),
   by: GroupHistoryActor,
@@ -819,7 +827,7 @@ export class GroupError extends Schema.TaggedError<GroupError>()("GroupError", {
       case "wait-cycle":
         return "That goal already waits for this one, directly or through other goals.";
       case "invalid-watch":
-        return "Only an arc or goal can be watched, with relation watches. Only the user can change the user's own watch.";
+        return "Only an arc or goal can be watched, with relation watches. An agent can make itself or its own helpers watch, nobody else.";
       case "goal-not-blocked":
         return "The goal is not blocked.";
       case "goal-requires-initiative":

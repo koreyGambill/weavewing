@@ -13,6 +13,7 @@ import * as GroupService from "../orchestration-v2/groups/GroupService.ts";
 import { assertNotLinked } from "./linkOrigin.ts";
 import {
   isIndefiniteThreadSnooze,
+  GOAL_WAIT_OVER_HINT,
   CommandId,
   GroupError,
   type RunId,
@@ -4469,6 +4470,7 @@ const make = Effect.gen(function* () {
           return yield* failure("invalid_request", "The goal was not found in this environment.");
         return {
           groups: [summarizeGroup(goal)],
+          ...(goal.status === "blocked" && { whenWaitIsOver: GOAL_WAIT_OVER_HINT }),
           notes: goal.notes,
           decisions: goal.decisions ?? [],
           checks: goal.checks ?? [],
@@ -4875,6 +4877,9 @@ const make = Effect.gen(function* () {
           );
           yield* assertLiveCallerForOtherThread(scope, parent, target);
           yield* assertTargetWithinLimits(limits, target.thread);
+          // Without a calling thread the change would count as the user's, who may subscribe anyone.
+          if (parent === undefined && "relation" in input && input.relation === "watches")
+            return yield* failure("target_required", "Watch from a Weavewing thread.");
           switch (input.action) {
             case "add":
               commands.push({
