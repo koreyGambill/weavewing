@@ -538,6 +538,9 @@ it.effect("maintains delegated candidate indexes across legacy rows and payload 
       SELECT payload_json FROM orchestration_v2_projection_threads WHERE thread_id = ${child}
     `;
     const original = JSON.parse(rows[0]!.payload_json);
+    // An unreadable run must not stop recovery of the other candidates.
+    yield* sql`UPDATE orchestration_v2_projection_runs SET payload_json = '{broken'
+      WHERE run_id = ${run}`;
     for (const payload of [
       "{broken",
       JSON.stringify({
