@@ -323,6 +323,7 @@ function Proof({ row, brief }: Pick<GoalAnswersProps, "row" | "brief">) {
     checks.length > leading.length ||
     leading.some((check) => goalCheckDetail(check, true) !== goalCheckDetail(check, false));
   const shown = all ? checks : leading;
+  const words = goalProofLabel(brief, row.goal).split(" ");
   const width = (count: number) => ({ width: `${(100 * count) / required}%` });
   const label = (
     <>
@@ -338,13 +339,16 @@ function Proof({ row, brief }: Pick<GoalAnswersProps, "row" | "brief">) {
       <span
         className={closed && required > 0 && !mixed ? "text-foreground" : "text-muted-foreground"}
       >
-        {goalProofLabel(brief, row.goal)}
-        {expandable && (
-          <>
-            {"\u00a0"}
-            <ChevronDownIcon aria-hidden className={cn("inline size-3", !all && "-rotate-90")} />
-          </>
-        )}
+        {words.slice(0, -1).join(" ")} {/* The arrow never wraps apart from the last word. */}
+        <span className="whitespace-nowrap">
+          {words.at(-1)}
+          {expandable && (
+            <ChevronDownIcon
+              aria-hidden
+              className={cn("ms-1 inline size-3", !all && "-rotate-90")}
+            />
+          )}
+        </span>
       </span>
     </>
   );

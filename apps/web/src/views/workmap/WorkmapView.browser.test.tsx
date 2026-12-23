@@ -275,7 +275,9 @@ it("opens Workmap beside a narrow chat", async () => {
   );
   const helperGoal = panel.getByRole("region", { name: "Restore windows" });
   await activate(helperGoal.getByRole("button", { name: /^Restore windows/ }));
-  await expect.element(helperGoal.getByRole("link", { name: /^Artifact helper/ })).toBeVisible();
+  await expect
+    .element(helperGoal.getByRole("link", { name: /^Artifact helper/ }).last())
+    .toBeVisible();
   await activate(panel.getByRole("button", { name: "Workmap view: Flow" }));
   await activate(page.getByRole("menuitemradio", { name: "List" }));
   await expect.element(helperGoal.getByRole("button", { name: /^Restore windows/ })).toBeVisible();
@@ -377,16 +379,22 @@ it("maps goal members and their latest runs, and filters initiatives by project"
   const release = canvas.getByRole("region", { name: "Release workflow" });
   const goal = (name: string) => release.getByRole("region", { name });
   const override = goal("Build artifacts");
-  await expect.element(override.getByRole("link", { name: "Artifact helper" })).toBeVisible();
+  await expect
+    .element(override.getByRole("link", { name: "Artifact helper" }).last())
+    .toBeVisible();
   await expect.element(override.getByText(/^Latest runs/)).toBeVisible();
   await expect
     .element(
-      override.getByRole("link", { name: "Artifact helper" }).getByText("3s", { exact: true }),
+      override
+        .getByRole("link", { name: "Artifact helper" })
+        .last()
+        .getByText("3s", { exact: true }),
     )
     .toBeVisible();
   const bar = (name: string) =>
     override
       .getByRole("link", { name })
+      .last()
       .element()
       .querySelector<HTMLElement>("[data-run-interval]");
   expect(bar("Artifact helper")?.style.width).toBe("75%");
@@ -397,6 +405,7 @@ it("maps goal members and their latest runs, and filters initiatives by project"
     .element(
       override
         .getByRole("link", { name: "Artifact observer" })
+        .last()
         .getByText("Duration unknown", { exact: true }),
     )
     .toBeVisible();
