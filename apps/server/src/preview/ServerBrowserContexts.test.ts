@@ -8,6 +8,7 @@ import { INCOGNITO_BROWSER_PROFILE_ID } from "@weave/contracts";
 import { chromium, type Browser, type BrowserContext, type BrowserType } from "playwright-core";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
+import { withoutDisplay } from "./PreviewBrowserHost.ts";
 import { ServerBrowserContexts } from "./ServerBrowserContexts.ts";
 
 const launches = vi.hoisted(() => ({
@@ -516,6 +517,7 @@ describe("ServerBrowserContexts", () => {
     try {
       const desktop = await launchPersistentChromium(userDataDir, {
         headless: true,
+        env: withoutDisplay(process.env),
         args: ["--remote-debugging-port=0"],
       });
       try {

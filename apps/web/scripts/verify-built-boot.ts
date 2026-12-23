@@ -16,6 +16,9 @@ if (!NodeFS.existsSync(NodePath.join(distDir, "index.html"))) {
   process.exit(1);
 }
 
+// Headless Chromium connected to a desktop display can stop drawing.
+delete process.env.DISPLAY;
+delete process.env.WAYLAND_DISPLAY;
 const browser = await chromium.launch({ channel: "chromium", headless: true });
 try {
   const page = await browser.newPage();

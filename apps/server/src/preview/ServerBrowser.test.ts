@@ -43,6 +43,7 @@ import * as Manager from "./Manager.ts";
 import * as PreviewAgentActivity from "./PreviewAgentActivity.ts";
 import * as ServerBrowser from "./ServerBrowser.ts";
 import * as PreviewBrowser from "./PreviewBrowser.ts";
+import { withoutDisplay } from "./PreviewBrowserHost.ts";
 
 vi.mock("./ServerBrowserContexts.ts", () => ({
   presentAsChrome: async () => {},
@@ -4129,7 +4130,7 @@ it.effect("a popup opens in its opener's appearance", () =>
 it.live("a page's title change without navigation reaches its session", () =>
   Effect.gen(function* () {
     const native = yield* Effect.acquireRelease(
-      Effect.promise(() => chromium.launch({ headless: true })),
+      Effect.promise(() => chromium.launch({ headless: true, env: withoutDisplay(process.env) })),
       (browser) => Effect.promise(() => browser.close()),
     );
     const context = yield* Effect.promise(() => native.newContext());
